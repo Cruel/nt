@@ -46,8 +46,13 @@ runs:
           compiler="${{ inputs.compiler }}"
         elif [[ "${{ inputs.scope }}" == emscripten* ]] && command -v em++ >/dev/null; then
           compiler=em++
-        elif [[ "${{ inputs.scope }}" == android* ]] && [[ -n "${ANDROID_NDK_HOME:-}" ]] && [[ -x "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++" ]]; then
-          compiler="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++"
+        elif [[ "${{ inputs.scope }}" == android* ]]; then
+          # Identify the actual pinned NDK, not a runner's default NDK or host compiler.
+          compiler="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++"
+          test -x "$compiler"
+          echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
+          echo "NDK compiler: $compiler"
+          stat -Lc 'NDK compiler size: %s; mtime: %y' "$compiler"
         elif command -v cl.exe >/dev/null; then
           compiler=cl.exe
         else

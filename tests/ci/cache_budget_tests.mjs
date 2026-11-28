@@ -136,3 +136,16 @@ test('legacy Coverage cache retirement requires a verified compatible artifact r
   assert.deepEqual(new Set(plan.protectedIds), new Set([2, 3]));
   assert.equal(plan.projectedBytes, 4 * GiB);
 });
+
+test('refreshable Windows GNU dependency generations compact without evicting unrelated scopes', () => {
+  const ref = 'refs/heads/master';
+  const prefix = 'windows-2025-x64-gnu-vcpkg-compiled-v1-' + 'a'.repeat(64) + '-';
+  const entries = [
+    { ...entry(1, prefix + 'r42-a1', 100, '2026-11-28T00:00:00Z'), ref },
+    { ...entry(2, prefix + 'r43-a1', 200, '2026-11-28T01:00:00Z'), ref },
+    { ...entry(3, prefix + 'r42-a1', 100, '2026-11-28T00:00:00Z'), ref: 'refs/heads/other' },
+  ];
+  const plan = planCachePrune(entries);
+  assert.deepEqual(plan.deleteIds, [1]);
+  assert.deepEqual(new Set(plan.protectedIds), new Set([2,3]));
+});

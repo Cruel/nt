@@ -37,12 +37,21 @@ test('native coverage artifact restores exact executable, CTest and gcov inputs 
     run('ctest', ['--test-dir', build, '--output-on-failure', '--no-tests=error']);
     const binary = path.join(build, 'tools/editor_tool/native-cli/noveltea');
     const bytes = readFileSync(binary);
+    const runner = path.join(build, 'tools/editor_tool/noveltea-ui-test-runner');
+    const stagedRunner = path.join(path.dirname(binary), 'noveltea-ui-test-runner');
+    for (const file of [runner, stagedRunner]) writeFileSync(file, bytes, { mode: 0o755 });
+    writeFileSync(path.join(build, 'ci-native-shards.json'), '{"profile":"coverage"}');
     const profile = path.join(build, 'engine/CMakeFiles/model.dir/src/model.cpp');
     assert.ok(existsSync(profile + '.gcda'));
     assert.ok(existsSync(profile + '.o'));
     assert.ok(existsSync(path.join(build, 'engine/libmodel.a')));
     symlinkSync('noveltea', path.join(path.dirname(binary), 'alias'));
+    writeFileSync(stagedRunner, 'different bytes', { mode: 0o755 });
+    assert.notEqual(execute('bash', [script, 'pack', artifact]).status, 0);
+    writeFileSync(stagedRunner, bytes, { mode: 0o755 });
     run('bash', [script, 'pack', artifact]);
+    const entries = run('tar', ['-I', 'zstd --long=30', '-tf', path.join(artifact, 'native-test-build.tar.zst')]).stdout;
+    assert.ok(!entries.split('\n').some(name => name.endsWith('/native-cli/noveltea-ui-test-runner')));
     assert.notEqual(execute('bash', [script, 'restore', artifact]).status, 0, 'Existing build must not be overlaid');
     for (const dir of ['build/linux-debug', 'build/prebuilt-shader-assets', 'build/prebuilt-shaderc-toolchain', 'editor/dist-electron'])
       rmSync(path.join(root, dir), { recursive: true });
@@ -63,6 +72,9 @@ test('native coverage artifact restores exact executable, CTest and gcov inputs 
     // A retry of a consumer can restore the same producer from attempt 1.
     run('bash', [script, 'restore', artifact], { GITHUB_RUN_ATTEMPT: '2' });
     assert.deepEqual(readFileSync(binary), bytes);
+    assert.deepEqual(readFileSync(stagedRunner), bytes);
+    writeFileSync(stagedRunner, 'independent file');
+    assert.deepEqual(readFileSync(runner), bytes);
     assert.equal(readlinkSync(path.join(path.dirname(binary), 'alias')), 'noveltea');
     assert.ok(existsSync(profile + '.gcno'));
     assert.ok(!existsSync(profile + '.gcda'));
@@ -135,11 +147,14 @@ test('native suite snapshots remain independent and merge their coverage union',
     const notes = path.join(build, 'engine/CMakeFiles/model.dir/src/model.cpp.gcno');
     assert.ok(existsSync(counters));
     const reports = path.join(root, 'reports');
-    run(process.execPath, [reporter, 'report', build, path.join(reports, 'ctest')]);
-    const firstSnapshot = readFileSync(path.join(reports, 'ctest/coverage.json'), 'utf8');
+    run(process.execPath, [reporter, 'report', build, path.join(reports, 'ctest-1')]);
+    const firstSnapshot = readFileSync(path.join(reports, 'ctest-1/coverage.json'), 'utf8');
     run(process.execPath, [reporter, 'reset', build]);
     assert.ok(!existsSync(counters));
     assert.ok(existsSync(notes));
+    // Additional shards retain the same denominator even with no hits.
+    for (const suite of ['ctest-2', 'ctest-cli-2', 'ctest-cli-3'])
+      run(process.execPath, [reporter, 'report', build, path.join(reports, suite)]);
     // CTest A and CTest B must not write the same .gcda, including if the
     // first test has a late-exiting daemon. Their offline merge must retain
     // counters from both tests without introducing runtime merge errors.
@@ -216,14 +231,14 @@ test('native suite snapshots remain independent and merge their coverage union',
     mkdirSync(path.dirname(partial), { recursive: true });
     const complete = readFileSync(redirected);
     writeFileSync(partial, complete.subarray(0, complete.length - 5));
-    const unexpected = spawnSync(process.execPath, [reporter, 'restore-isolated', build], {
+    const diagnostics = path.join(reports, 'ctest-cli-1/diagnostics');
+    const unexpected = spawnSync(process.execPath, [reporter, 'restore-isolated', build, diagnostics], {
       encoding: 'utf8',
       cwd: root,
     });
     assert.notEqual(unexpected.status, 0, 'Unexpected corrupt profiles must fail closed');
     assert.match(unexpected.stderr, /Incomplete GCC gcov profile/);
     assert.ok(!existsSync(counters), 'Failed merges cannot publish partial counters');
-    const diagnostics = path.join(root, 'reports/coverage/cpp/diagnostics');
     const evidence = readdirSync(diagnostics).find((name) => name.endsWith('.gcda'));
     assert.ok(evidence?.startsWith(`native_cli_test_a.process-${terminatedPid}-`));
     assert.deepEqual(
@@ -247,18 +262,23 @@ test('native suite snapshots remain independent and merge their coverage union',
     const restored = run(process.execPath, [reporter, 'restore-isolated', build]);
     assert.match(restored.stdout, /Restored merged native CLI coverage from 10 isolated roots/);
     assert.ok(existsSync(counters));
-    run(process.execPath, [reporter, 'report', build, path.join(reports, 'ctest-cli')]);
-    const first = JSON.parse(readFileSync(path.join(reports, 'ctest/summary.json'), 'utf8'));
-    const isolatedMerged = JSON.parse(readFileSync(path.join(reports, 'ctest-cli/summary.json'), 'utf8'));
+    run(process.execPath, [reporter, 'report', build, path.join(reports, 'ctest-cli-1')]);
+    const first = JSON.parse(readFileSync(path.join(reports, 'ctest-1/summary.json'), 'utf8'));
+    const isolatedMerged = JSON.parse(readFileSync(path.join(reports, 'ctest-cli-1/summary.json'), 'utf8'));
     assert.ok(isolatedMerged.branch_covered > first.branch_covered);
     run(process.execPath, [reporter, 'reset', build]);
     run(path.join(build, 'engine/probe'), ['other-branch']);
     run(process.execPath, [reporter, 'report', build, path.join(reports, 'feature-lab')]);
     const unrelated = spawnSync(path.join(build, 'engine/probe'), ['negative', 'branch']);
     assert.equal(unrelated.status, 1);
+    const mandatory = path.join(reports, 'ctest-cli-3/coverage.json');
+    const mandatoryBytes = readFileSync(mandatory);
+    rmSync(mandatory);
+    assert.notEqual(spawnSync(process.execPath, [reporter, 'merge', reports], { cwd: root }).status, 0);
+    writeFileSync(mandatory, mandatoryBytes);
     run(process.execPath, [reporter, 'merge', reports]);
     const summary = (suite) => JSON.parse(readFileSync(path.join(reports, suite, 'summary.json'), 'utf8'));
-    const ctest = summary('ctest');
+    const ctest = summary('ctest-1');
     const lab = summary('feature-lab');
     const combined = summary('combined');
     assert.equal(ctest.branch_total, lab.branch_total);
@@ -267,8 +287,8 @@ test('native suite snapshots remain independent and merge their coverage union',
     assert.ok(combined.branch_covered > lab.branch_covered);
     assert.ok(combined.branch_covered < ctest.branch_covered + lab.branch_covered);
     assert.ok(combined.branch_covered < combined.branch_total);
-    assert.equal(readFileSync(path.join(reports, 'ctest/coverage.json'), 'utf8'), firstSnapshot);
-    for (const suite of ['ctest', 'ctest-cli', 'feature-lab', 'combined']) {
+    assert.equal(readFileSync(path.join(reports, 'ctest-1/coverage.json'), 'utf8'), firstSnapshot);
+    for (const suite of ['ctest-1', 'ctest-cli-1', 'feature-lab', 'combined']) {
       assert.ok(existsSync(path.join(reports, suite, 'index.html')));
       const files = JSON.parse(readFileSync(path.join(reports, suite, 'coverage.json'), 'utf8')).files;
       assert.ok(files.length > 0);

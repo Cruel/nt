@@ -193,3 +193,32 @@ test('Feature Lab receives exact runtime bytes without the full CTest closure', 
     run(path.join(cli, 'noveltea-ui-test-runner'), []);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test('Coverage shards preserve the coverage-specific selection and private CLI lock semantics', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'nt-coverage-shards-'));
+  try {
+    const { run, execute } = fixture(root);
+    const file = path.join(root, 'CMakeLists.txt');
+    writeFileSync(file, readFileSync(file, 'utf8') +
+      '\nset_tests_properties(native_cli_public_contract native_cli_daemon_owner native_cli_shader_validation_cache_extra native_authoring_cli_text_stage PROPERTIES RESOURCE_LOCK noveltea_gcov_cli)\n');
+    run('cmake', ['-S', root, '-B', 'build/linux-debug']);
+    run('python3', [sharder, '--profile', 'coverage', 'plan']);
+    const plan = JSON.parse(readFileSync(path.join(root, planPath), 'utf8'));
+    assert.equal(plan.profile, 'coverage');
+    const tests = JSON.parse(run('ctest', ['--test-dir', 'build/linux-debug', '--show-only=json-v1'])).tests;
+    const names = Object.fromEntries(Object.entries(plan.shards).map(([key, ids]) =>
+      [key, ids.map(id => tests[id - 1].name)]));
+    assert.deepEqual(Object.keys(names), ['native-1', 'native-2', 'cli-1', 'cli-2', 'cli-3']);
+    assert.deepEqual(Object.entries(names).filter(([k]) => k.startsWith('cli-')).flatMap(([,v]) => v).sort(),
+      ['native_authoring_cli_text_stage', 'native_cli_public_contract', 'native_cli_daemon_owner', 'native_cli_shader_validation_cache_extra'].sort());
+    assert.ok(Object.entries(names).filter(([k]) => k.startsWith('cli-')).every(([,v]) => v.length > 0));
+    assert.notEqual(execute('python3', [sharder, 'run', 'native-1']).status, 0);
+    for (const shard of Object.keys(names)) {
+      const junit = path.join(root, shard + '.xml');
+      run('python3', [sharder, '--profile', 'coverage', 'run', shard, '--junit', junit]);
+      assert.ok(existsSync(junit));
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

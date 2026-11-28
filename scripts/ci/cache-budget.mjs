@@ -87,7 +87,7 @@ export function planCachePrune(entries, budgetBytes = DEFAULT_BUDGET_BYTES, repl
   const protectedIds = [];
   for (const group of groups.values()) {
     const masterCompiler = group[0].ref === 'refs/heads/master' &&
-      /-ccache-v2-/.test(group[0].key);
+      (/-ccache-v2-/.test(group[0].key) || /^windows-2025-x64-gnu-vcpkg-compiled-v1-/.test(group[0].key));
     // Keep the newest *published* compiler generation even if an in-flight
     // older job has accessed a prior snapshot more recently.
     if (masterCompiler) {

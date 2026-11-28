@@ -1409,7 +1409,7 @@ jobs:
       candidate-id: ${{ steps.diagnostic-candidate.outputs.artifact-id }}
       candidate-attempt: ${{ steps.android-attempt.outputs.attempt }}
     env:
-      CCACHE_MAXSIZE: 512M
+      CCACHE_MAXSIZE: 896M
 
     steps:
       - name: Checkout
@@ -1785,11 +1785,22 @@ jobs:
           restore-keys: |
             ${{ matrix.runner }}-host-vcpkg-
       - name: Cache compiled Windows GNU CLI dependencies
+        id: windows-gnu-vcpkg
         if: matrix.platform == 'windows'
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         with:
           path: .cache/vcpkg-binary
-          key: windows-2025-x64-gnu-vcpkg-compiled-v1-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'CMakePresets.json', 'cmake/vcpkg-triplets/**') }}
+          key: windows-2025-x64-gnu-vcpkg-compiled-v1-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'CMakePresets.json', 'cmake/vcpkg-triplets/**') }}-r${{ github.run_id }}-a${{ github.run_attempt }}
+          restore-keys: |
+            windows-2025-x64-gnu-vcpkg-compiled-v1-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'CMakePresets.json', 'cmake/vcpkg-triplets/**') }}-
+            windows-2025-x64-gnu-vcpkg-compiled-v1-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'CMakePresets.json', 'cmake/vcpkg-triplets/**') }}
+      - name: Record restored GNU dependency archive inventory
+        id: windows-gnu-vcpkg-before
+        if: matrix.platform == 'windows'
+        shell: bash
+        env:
+          INVENTORY: ${{ hashFiles('.cache/vcpkg-binary/**/*.zip') }}
+        run: echo "inventory=$INVENTORY" >> "$GITHUB_OUTPUT"
       - name: Bootstrap verified vcpkg revision
         shell: pwsh
         run: |
@@ -1843,6 +1854,17 @@ jobs:
         uses: ./.github/actions/produce-candidate
         with:
           candidate: ${{ matrix.candidate }}
+      # The outer archive hit is not a vcpkg ABI hit. Refresh when vcpkg
+      # actually populated new package archives; never freeze a stale hit.
+      - name: Save refreshed Windows GNU CLI dependencies
+        if: >-
+          matrix.platform == 'windows' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/master' && github.repository == 'Cruel/nt' &&
+          hashFiles('.cache/vcpkg-binary/**/*.zip') != steps.windows-gnu-vcpkg-before.outputs.inventory
+        uses: actions/cache/save@v5
+        with:
+          path: .cache/vcpkg-binary
+          key: ${{ steps.windows-gnu-vcpkg.outputs.cache-primary-key }}
       - name: Save qualified macOS CLI compiled vcpkg packages
         if: >-
           matrix.platform == 'macos' && github.event_name == 'push' &&
@@ -1952,7 +1974,7 @@ jobs:
     needs: shader-assets
     timeout-minutes: 100
     env:
-      CCACHE_MAXSIZE: 512M
+      CCACHE_MAXSIZE: 896M
     strategy:
       fail-fast: false
       matrix:

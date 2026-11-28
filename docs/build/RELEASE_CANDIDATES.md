@@ -213,7 +213,7 @@ The default compiler-object limit is 256M; the Windows GNU production CLI
 uses 512M, Windows release/devtools players 512M each, the Windows MSVC
 native test build 1280M, its independent public-header policy scope 256M,
 Linux Debug correctness 1536M, native GCC Coverage 2048M, and each
-Android compiler-object scope 512M. Windows MSVC uses ccache's executable
+Android Build compiler-object scope 896M. Windows MSVC uses ccache's executable
 content check plus a SHA-256 digest of the selected compiler toolchain's
 executables and DLLs, computed once per job and included as an extra hashed
 input. This avoids false misses from runner-image installation timestamps
@@ -223,6 +223,15 @@ will populate new entries. Record the binary fingerprint, runner image,
 compiler version and executable timestamp for later hit-rate comparisons. Increase these in measured increments:
 immutable cache replacement temporarily retains old and new generations.
 These are ccache size limits, not guarantees of actual cache residency.
+Android uses content-based compiler checks for the exact pinned NDK, not
+the runner's default compiler installation. The 896M cap is a measured-budget
+trial after the three 512M scopes all restored archives but had zero hits
+and hundreds of cleanups; hosted hit rates and occupancy must validate it.
+Windows GNU vcpkg archives use run/attempt generations with a compatible
+prefix and legacy fallback. Save only when the ABI-keyed ZIP inventory
+changes after successful trusted compilation and candidate creation; prune
+superseded rolling generations without deleting other scopes. vcpkg itself
+validates every package ABI. An outer archive hit never proves a package hit.
 Coverage uses checksum-pinned ccache 4.14.3 and a compile-twice probe that
 requires byte-identical object/coverage notes and a real cache hit while
 retaining `-fprofile-update=atomic`. Ubuntu's older ccache does not support

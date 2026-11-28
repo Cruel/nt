@@ -504,6 +504,9 @@ and prebuilt shader inputs, rather than the full CTest closure. The CTest archiv
 stores the duplicate UI Test runner only once: packing checks both binaries are
 byte-identical, and restoration recreates the staged sibling as a separate file.
 Neither profile strips debug information or compiles replacements.
+Long-distance zstd matching reduces repeated linked/debug data without
+altering executables; both packing and restoration use the same bounded
+1 GiB window (zstd --long=30). Coverage uses the same compression and staged runner deduplication.
 
 The unchanged **Linux desktop native correctness** check is a fail-closed aggregate of the
 producer, all six CTest shards, and Feature Lab. A failed, skipped, or cancelled dependency

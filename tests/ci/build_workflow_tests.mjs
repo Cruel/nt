@@ -614,6 +614,16 @@ test('expensive Windows production compilation restores strictly compatible obje
   assert.match(cliBuildScript, /CMAKE_CXX_COMPILER_LAUNCHER=ccache/);
   assert.match(host, /Cache compiled Windows GNU CLI dependencies/);
   assert.equal(field(step(host, 'Cache compiled Windows GNU CLI dependencies'), 'path'), '.cache/vcpkg-binary');
+  const gnuRestore = step(host, 'Cache compiled Windows GNU CLI dependencies');
+  assert.match(gnuRestore, /uses: actions\/cache\/restore@v5/);
+  assert.match(gnuRestore, /-r\$\{\{ github.run_id \}\}-a\$\{\{ github.run_attempt \}\}/);
+  assert.match(gnuRestore, /restore-keys: \|\n\s+windows-2025-x64-gnu-vcpkg-compiled-v1-.*\}\}-\n\s+windows-2025-x64-gnu-vcpkg-compiled-v1-/);
+  const gnuSave = step(host, 'Save refreshed Windows GNU CLI dependencies');
+  assert.match(gnuSave, /uses: actions\/cache\/save@v5/);
+  assert.match(gnuSave, /hashFiles\('\.cache\/vcpkg-binary\/\*\*\/\*\.zip'\) != steps\.windows-gnu-vcpkg-before\.outputs\.inventory/);
+  assert.match(gnuSave, /github.ref == 'refs\/heads\/master'/);
+  assert.match(compilerAction, /compiler="\$ANDROID_HOME\/ndk\/\$ANDROID_NDK_VERSION\/toolchains\/llvm\/prebuilt\/linux-x86_64\/bin\/clang\+\+"/);
+
 
   const playerCache = step(player, 'Restore compatible compiler objects');
   const playerBuild = step(player, 'Compile non-Linux release player with its production compiler');
@@ -657,8 +667,8 @@ test('compiler cache refresh and maintenance are explicit, scoped, and observabl
   assert.match(save, /steps\.save-start\.outputs\.refresh == 'true'/);
   assert.match(job('linux-native-build'), /CCACHE_MAXSIZE: 1536M/);
   assert.match(job('windows-native-build'), /CCACHE_MAXSIZE: 1280M/);
-  assert.match(job('android-debug-build'), /CCACHE_MAXSIZE: 512M/);
-  assert.match(job('production-android-arm64'), /CCACHE_MAXSIZE: 512M/);
+  assert.match(job('android-debug-build'), /CCACHE_MAXSIZE: 896M/);
+  assert.match(job('production-android-arm64'), /CCACHE_MAXSIZE: 896M/);
   assert.match(maintenance, /workflows: \[Build, Coverage\]/);
   assert.match(maintenance, /github\.event\.workflow_run\.event == 'push'/);
   assert.match(maintenance, /github\.event\.workflow_run\.head_branch == 'master'/);
@@ -724,12 +734,12 @@ test('CI publishes distinct informational coverage summaries and detailed artifa
   assert.ok(ctestJob.indexOf(ctest) < ctestJob.indexOf(ctestReport));
   assert.ok(cliJob.indexOf(cliReset) < cliJob.indexOf(cliCtest));
   assert.ok(cliJob.indexOf(cliCtest) < cliJob.indexOf(cliReport));
-  assert.match(ctest, /-E '\^\(native_cli_\|native_authoring_cli_\)'/);
-  assert.match(cliCtest, /-R '\^\(native_cli_\|native_authoring_cli_\)'/);
+  assert.match(ctest, /linux-native-shards\.py --profile coverage run/);
+  assert.match(cliCtest, /linux-native-shards\.py --profile coverage run/);
   // Detached daemon processes may outlive their CTest. CLI coverage is
   // isolated by CMake per test, then merged offline, not copied from a
   // suite-wide GCOV_PREFIX shared by processes with different lifetimes.
-  assert.match(cliCtest, /--parallel 1/);
+  assert.match(readFileSync('scripts/ci/linux-native-shards.py', 'utf8'), /COVERAGE_CLI, "-E", CLI_EXCLUDED\], 1/);
   assert.match(cliCtest, /native-coverage\.mjs restore-isolated build\/linux-debug/);
   assert.doesNotMatch(cliCtest, /export GCOV_PREFIX=/);
   assert.match(editorToolCmake, /RESOURCE_LOCK "noveltea_gcov_cli"/);
@@ -753,8 +763,8 @@ test('CI publishes distinct informational coverage summaries and detailed artifa
   assert.match(step(native, 'Build excluded native CLI certification target'), /--target noveltea-cli-native-certify/);
   assert.ok(labJob.indexOf(resetLab) < labJob.indexOf(lab));
   assert.ok(labJob.indexOf(lab) < labJob.indexOf(labReport));
-  assert.match(ctestReport, /native-coverage\.mjs report .*\/ctest/);
-  assert.match(cliReport, /native-coverage\.mjs report .*\/ctest-cli/);
+  assert.match(ctestReport, /native-coverage\.mjs report .*\/\$COVERAGE_REPORT/);
+  assert.match(cliReport, /native-coverage\.mjs report .*\/\$COVERAGE_REPORT/);
   assert.match(labReport, /native-coverage\.mjs report .*\/feature-lab/);
   assert.match(combined, /native-coverage\.mjs merge/);
   for (const report of [ctestReport, cliReport, labReport, combined])
@@ -770,8 +780,11 @@ test('CI publishes distinct informational coverage summaries and detailed artifa
     assert.doesNotMatch(suite, /cmake --build|setup-ccache/);
   }
   assert.equal(field(editor, 'needs'), 'native');
-  assert.equal(field(mergeJob, 'needs'), '[native-ctest, native-cli, native-feature-lab]');
-  assert.match(step(mergeJob, 'Download exact suite reports'), /artifact-ids: .*needs\.native-ctest\.outputs\.report-id.*needs\.native-cli\.outputs\.report-id.*needs\.native-feature-lab\.outputs\.report-id/);
+  assert.equal(field(mergeJob, 'needs'), '[native-ctest, native-ctest-2, native-cli, native-cli-2, native-cli-3, native-feature-lab]');
+  for (const jobId of ['native-ctest', 'native-ctest-2', 'native-cli', 'native-cli-2', 'native-cli-3', 'native-feature-lab']) {
+    assert.ok(step(mergeJob, 'Download exact suite reports').includes('needs.' + jobId + '.outputs.report-id'));
+    assert.ok(field(step(mergeJob, 'Publish combined native coverage to Codecov'), 'if').includes("needs." + jobId + ".result == 'success'"));
+  }
   assert.match(field(step(mergeJob, 'Publish combined native coverage to Codecov'), 'if'), /needs\.native-ctest\.result == 'success'.*needs\.native-cli\.result == 'success'.*needs\.native-feature-lab\.result == 'success'/);
   assert.match(step(native, 'Package exact instrumented test build'), /coverage-build-artifact\.sh pack/);
   assert.match(step(editor, 'Test and instrument editor'), /test:coverage/);

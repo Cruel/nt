@@ -152,7 +152,7 @@ function awaitExitedCoverageProcesses(isolated) {
   }
 }
 
-export function restoreIsolatedCoverageCounters(buildDirectory) {
+export function restoreIsolatedCoverageCounters(buildDirectory, diagnosticsDirectory) {
   requireCoverageBuild(buildDirectory);
   const build = path.resolve(buildDirectory);
   // Per-test GCOV_PREFIX roots and per-PID broker/worker sibling roots are
@@ -176,7 +176,7 @@ export function restoreIsolatedCoverageCounters(buildDirectory) {
       if (!existsSync(source) || !containsCounters(source)) continue;
       assertCompleteCounterTree(
         source,
-        path.join(path.dirname(build), 'reports/coverage/cpp/diagnostics'),
+        diagnosticsDirectory ?? path.join(path.dirname(build), 'reports/coverage/cpp/diagnostics'),
         entry.name,
       );
       const snapshot = path.join(work, `test-${snapshots.length}`);
@@ -260,9 +260,8 @@ export function snapshotCoverage(buildDirectory, outputDirectory) {
 export function mergeCoverage(outputRoot) {
   // Read only frozen suite snapshots, never the live counters of the last suite.
   gcovr([
-    '--add-tracefile', path.join(outputRoot, 'ctest/coverage.json'),
-    '--add-tracefile', path.join(outputRoot, 'ctest-cli/coverage.json'),
-    '--add-tracefile', path.join(outputRoot, 'feature-lab/coverage.json'),
+    ...['ctest-1', 'ctest-2', 'ctest-cli-1', 'ctest-cli-2', 'ctest-cli-3', 'feature-lab']
+      .flatMap(suite => ['--add-tracefile', path.join(outputRoot, suite, 'coverage.json')]),
     ...reportOutputs(path.join(outputRoot, 'combined')),
   ]);
 }
@@ -275,9 +274,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     snapshotCoverage(input, output);
   } else if (command === 'merge' && input && !output) {
     mergeCoverage(input);
-  } else if (command === 'restore-isolated' && input && !output) {
-    restoreIsolatedCoverageCounters(input);
+  } else if (command === 'restore-isolated' && input) {
+    restoreIsolatedCoverageCounters(input, output);
   } else {
-    throw new Error('Usage: native-coverage.mjs reset <build> | report <build> <output> | merge <output-root> | restore-isolated <build>');
+    throw new Error('Usage: native-coverage.mjs reset <build> | report <build> <output> | merge <output-root> | restore-isolated <build> [diagnostics-directory]');
   }
 }

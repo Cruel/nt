@@ -237,6 +237,8 @@ jobs:
       - name: Enforce C++ runtime and dependency policy
         run: cmake --build --preset linux-debug --target cxx-policy
 
+      - name: Plan exact Coverage CTest shards
+        run: python3 scripts/ci/linux-native-shards.py --profile coverage plan
       - name: Package exact instrumented test build
         run: bash scripts/ci/coverage-build-artifact.sh pack "$RUNNER_TEMP/noveltea-coverage-test-build"
       - name: Upload exact instrumented test build
@@ -254,13 +256,16 @@ jobs:
         run: ccache --show-stats
 
   native-ctest:
-    name: Native CTest coverage
+    name: Native CTest coverage (shard 1)
     runs-on: ubuntu-24.04
     needs: native
     timeout-minutes: 60
     outputs:
       report-id: ${{ steps.report.outputs.artifact-id }}
-    steps:
+    env:
+      COVERAGE_SHARD: native-1
+      COVERAGE_REPORT: ctest-1
+    steps: &coverage-native-steps
       - uses: actions/checkout@v6
       - name: Restore native test build
         id: restore
@@ -273,38 +278,51 @@ jobs:
 
       - name: CTest
         run: |
-          mkdir -p build/reports/coverage/cpp/ctest
+          mkdir -p build/reports/coverage/cpp/$COVERAGE_REPORT
           # Independent CTests share an atomic gcov runtime. Keep GPU tests
           # marked RUN_SERIAL and capture/verify dependencies in CMake.
-          xvfb-run -a ctest --test-dir build/linux-debug --output-on-failure --no-tests=error \
-            -E '^(native_cli_|native_authoring_cli_)' \
-            --parallel 2 \
-            --output-junit "$GITHUB_WORKSPACE/build/reports/coverage/cpp/ctest/test-results.xml"
+          xvfb-run -a python3 scripts/ci/linux-native-shards.py --profile coverage run "$COVERAGE_SHARD" \
+            --junit "$GITHUB_WORKSPACE/build/reports/coverage/cpp/$COVERAGE_REPORT/test-results.xml"
 
       - name: Report CTest coverage
         if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
         run: |
-          node scripts/native-coverage.mjs report build/linux-debug build/reports/coverage/cpp/ctest
-          node scripts/coverage-summary.mjs cpp build/reports/coverage/cpp/ctest/summary.json CTest >> "$GITHUB_STEP_SUMMARY"
+          node scripts/native-coverage.mjs report build/linux-debug build/reports/coverage/cpp/$COVERAGE_REPORT
+          node scripts/coverage-summary.mjs cpp build/reports/coverage/cpp/$COVERAGE_REPORT/summary.json CTest >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload suite coverage
         id: report
         if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
-          name: noveltea-coverage-suite-native-ctest
+          name: noveltea-coverage-suite-${{ env.COVERAGE_REPORT }}
           path: build/reports/coverage/cpp
           overwrite: true
           if-no-files-found: error
 
-  native-cli:
-    name: Native CLI CTest coverage
+  native-ctest-2:
+    name: Native CTest coverage (shard 2)
     runs-on: ubuntu-24.04
     needs: native
     timeout-minutes: 60
     outputs:
       report-id: ${{ steps.report.outputs.artifact-id }}
-    steps:
+    env:
+      COVERAGE_SHARD: native-2
+      COVERAGE_REPORT: ctest-2
+    steps: *coverage-native-steps
+
+  native-cli:
+    name: Native CLI CTest coverage (shard 1)
+    runs-on: ubuntu-24.04
+    needs: native
+    timeout-minutes: 60
+    outputs:
+      report-id: ${{ steps.report.outputs.artifact-id }}
+    env:
+      COVERAGE_SHARD: cli-1
+      COVERAGE_REPORT: ctest-cli-1
+    steps: &coverage-cli-steps
       - uses: actions/checkout@v6
       - name: Restore native test build
         id: restore
@@ -317,7 +335,7 @@ jobs:
 
       - name: Native CLI CTest
         run: |
-          mkdir -p build/reports/coverage/cpp/ctest-cli
+          mkdir -p build/reports/coverage/cpp/$COVERAGE_REPORT
           # Each CLI CTest has an isolated GCOV_PREFIX (registered by CMake).
           # A detached daemon from an earlier test can finish after CTest
           # moves on, so even serial CTests cannot safely share one .gcda tree.
@@ -330,32 +348,53 @@ jobs:
           # representative CTests collect instrumented CLI/dependency paths
           # without doing dozens of independent cold Feature Lab validations.
           result=0
-          xvfb-run -a ctest --test-dir build/linux-debug --output-on-failure --no-tests=error \
-            -R '^(native_cli_|native_authoring_cli_)' \
-            -E '^(native_cli_(incremental_validation_certification|dependency_mutation_certification|shader_validation_cache|portable_validation_cache)|native_authoring_cli_commands)$' \
-            --parallel 1 \
-            --output-junit "$GITHUB_WORKSPACE/build/reports/coverage/cpp/ctest-cli/test-results.xml" || result=$?
+          xvfb-run -a python3 scripts/ci/linux-native-shards.py --profile coverage run "$COVERAGE_SHARD" \
+            --junit "$GITHUB_WORKSPACE/build/reports/coverage/cpp/$COVERAGE_REPORT/test-results.xml" || result=$?
           # This merges snapshots via gcov-tool, then restores the .gcda next
           # to the matching .gcno before gcovr. Live per-test roots remain
           # untouched until runner teardown.
-          node scripts/native-coverage.mjs restore-isolated build/linux-debug
+          node scripts/native-coverage.mjs restore-isolated build/linux-debug "$GITHUB_WORKSPACE/build/reports/coverage/cpp/$COVERAGE_REPORT/diagnostics"
           exit "$result"
 
       - name: Report native CLI CTest coverage
         if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
         run: |
-          node scripts/native-coverage.mjs report build/linux-debug build/reports/coverage/cpp/ctest-cli
-          node scripts/coverage-summary.mjs cpp build/reports/coverage/cpp/ctest-cli/summary.json 'Native CLI CTest' >> "$GITHUB_STEP_SUMMARY"
+          node scripts/native-coverage.mjs report build/linux-debug build/reports/coverage/cpp/$COVERAGE_REPORT
+          node scripts/coverage-summary.mjs cpp build/reports/coverage/cpp/$COVERAGE_REPORT/summary.json 'Native CLI CTest' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload suite coverage
         id: report
         if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
-          name: noveltea-coverage-suite-native-cli
+          name: noveltea-coverage-suite-${{ env.COVERAGE_REPORT }}
           path: build/reports/coverage/cpp
           overwrite: true
           if-no-files-found: error
+
+  native-cli-2:
+    name: Native CLI CTest coverage (shard 2)
+    runs-on: ubuntu-24.04
+    needs: native
+    timeout-minutes: 60
+    outputs:
+      report-id: ${{ steps.report.outputs.artifact-id }}
+    env:
+      COVERAGE_SHARD: cli-2
+      COVERAGE_REPORT: ctest-cli-2
+    steps: *coverage-cli-steps
+
+  native-cli-3:
+    name: Native CLI CTest coverage (shard 3)
+    runs-on: ubuntu-24.04
+    needs: native
+    timeout-minutes: 60
+    outputs:
+      report-id: ${{ steps.report.outputs.artifact-id }}
+    env:
+      COVERAGE_SHARD: cli-3
+      COVERAGE_REPORT: ctest-cli-3
+    steps: *coverage-cli-steps
 
   native-feature-lab:
     name: Feature Lab coverage
@@ -425,10 +464,10 @@ jobs:
   native-combined:
     name: Merge native coverage reports
     runs-on: ubuntu-24.04
-    needs: [native-ctest, native-cli, native-feature-lab]
-    # Preserve partial diagnostics when all three suites produced artifacts.
+    needs: [native-ctest, native-ctest-2, native-cli, native-cli-2, native-cli-3, native-feature-lab]
+    # Preserve partial diagnostics when all six suites produced artifacts.
     # Never silently substitute reports from other attempts or other runs.
-    if: ${{ !cancelled() && needs.native-ctest.outputs.report-id != '' && needs.native-cli.outputs.report-id != '' && needs.native-feature-lab.outputs.report-id != '' }}
+    if: ${{ !cancelled() && needs.native-ctest.outputs.report-id != '' && needs.native-ctest-2.outputs.report-id != '' && needs.native-cli.outputs.report-id != '' && needs.native-cli-2.outputs.report-id != '' && needs.native-cli-3.outputs.report-id != '' && needs.native-feature-lab.outputs.report-id != '' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -444,7 +483,7 @@ jobs:
       - name: Download exact suite reports
         uses: actions/download-artifact@v7
         with:
-          artifact-ids: ${{ needs.native-ctest.outputs.report-id }},${{ needs.native-cli.outputs.report-id }},${{ needs.native-feature-lab.outputs.report-id }}
+          artifact-ids: ${{ needs.native-ctest.outputs.report-id }},${{ needs.native-ctest-2.outputs.report-id }},${{ needs.native-cli.outputs.report-id }},${{ needs.native-cli-2.outputs.report-id }},${{ needs.native-cli-3.outputs.report-id }},${{ needs.native-feature-lab.outputs.report-id }}
           path: build/reports/coverage/cpp
           merge-multiple: true
 
@@ -454,7 +493,7 @@ jobs:
           node scripts/coverage-summary.mjs cpp build/reports/coverage/cpp/combined/summary.json 'Combined (union)' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish combined native coverage to Codecov
-        if: ${{ success() && needs.native-ctest.result == 'success' && needs.native-cli.result == 'success' && needs.native-feature-lab.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: ${{ success() && needs.native-ctest.result == 'success' && needs.native-ctest-2.result == 'success' && needs.native-cli.result == 'success' && needs.native-cli-2.result == 'success' && needs.native-cli-3.result == 'success' && needs.native-feature-lab.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         uses: codecov/codecov-action@v7
         with:
           use_oidc: true

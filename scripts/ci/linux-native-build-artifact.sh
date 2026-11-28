@@ -55,7 +55,7 @@ case "$mode" in
       # hardlink; tests must not acquire new writable aliasing semantics.
       excludes+=("--exclude=$cli/noveltea-ui-test-runner")
     fi
-    time tar -I 'zstd -T4 -1' -cf "$artifact/native-test-build.tar.zst" \
+    time tar -I 'zstd -T4 -1 --long=30' -cf "$artifact/native-test-build.tar.zst" \
       --exclude='*.o' --exclude='*.obj' --exclude='*.a' \
       --exclude='*.pch' --exclude='*.gch' --exclude='*.gcno' --exclude='*.gcda' \
       --exclude='*/.git' --exclude='*/_deps/*-subbuild' --exclude='*/Testing' \
@@ -78,7 +78,7 @@ case "$mode" in
         exit 1
       }
     done
-    time tar -I zstd -xf "$artifact/native-test-build.tar.zst"
+    time tar -I "zstd --long=30" -xf "$artifact/native-test-build.tar.zst"
     if [[ "$profile" == ctest ]]; then
       test ! -e "$cli/noveltea-ui-test-runner" && test ! -L "$cli/noveltea-ui-test-runner"
       cp -p "$runner" "$cli/noveltea-ui-test-runner"

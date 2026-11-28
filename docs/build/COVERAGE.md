@@ -26,10 +26,10 @@ CLI build. The standalone release CLI is not used: its native objects are uninst
 native preparation and playback operations exercised by that workflow, not TypeScript compiler
 execution, manual station visits, or every perceptual check in the catalog.
 
-One `noveltea-coverage-cpp` artifact contains four directories:
+One `noveltea-coverage-cpp` artifact contains seven report directories:
 
-- `ctest/`: CTest-only HTML/JSON/Cobertura plus JUnit execution results.
-- `ctest-cli/`: native CLI CTest-only coverage from isolated GCOV_PREFIX trees,
+- `ctest-{1,2}/`: CTest-only HTML/JSON/Cobertura plus JUnit execution results.
+- `ctest-cli-{1,2,3}/`: native CLI CTest-only coverage from isolated GCOV_PREFIX trees,
   merged offline in balanced rounds after each process exits; its JUnit results remain separate.
   Every instrumented native CLI invocation, including foreground commands and daemon workers,
   writes to a per-process counter root; per-CTest roots remain for other test executables.
@@ -39,21 +39,32 @@ One `noveltea-coverage-cpp` artifact contains four directories:
   so only those declared PID roots are omitted from the offline merge.
   Other inputs are validated for complete GCC gcda record boundaries and terminal
   markers; unexpected truncation fails CI and preserves the bounded raw profile
-  under the native coverage artifact's `diagnostics/` directory. This prevents
+  under the affected shard's `diagnostics/` directory. This prevents
   a killed worker's partial gcda from crashing gcov-tool without turning genuine
   profile corruption into an accepted result.
 - `feature-lab/`: Lab-only HTML/JSON/Cobertura plus the authored suite's JSON execution results.
-- `combined/`: the union of covered native lines/branches from all three saved snapshots. Overlapping
+- `combined/`: the union of covered native lines/branches from all six saved snapshots. Overlapping
   coverage counts once; percentages are not averaged or added.
 
+The producer partitions the original Coverage-specific CTest selections using
+`scripts/ci/linux-native-shards.py --profile coverage`: two native shards and
+three CLI shards, balanced using measured Coverage timings with Build costs as
+fallback. Registration indices, dependencies, fixtures and other resource
+locks are preserved; only the runner-local `noveltea_gcov_cli` lock may span
+independent CLI runners, which still run CTest serially. Each consumer verifies
+the producer's exact inventory and selected registrations before testing.
+The archive retains every coverage note and exact executable byte, uses
+long-distance zstd compression, and reconstructs the identical staged UI
+runner from the original executable without writable aliasing.
+
 Each suite starts with its own counter-free copy of the instrumented build. All tests using the
-per-CTest CLI counter isolation convention run in the CLI lane, which merges their completed
+per-CTest CLI counter isolation convention run in the three independent CLI shards, each of which merges its completed
 counter trees before reporting. The total selected test set is unchanged. Combined reporting
-reads only the three exact suite artifact IDs and frozen gcovr JSON snapshots, never live counters.
+reads only the six exact suite artifact IDs and frozen gcovr JSON snapshots, never live counters.
 The measurements use the same configured native build and filters, so unexecuted compiled sources
 remain visible and denominators are comparable. Individual suite reports remain downloadable on
 failure; a combined partial report is diagnostic only, and native Codecov publication requires
-all three suites to succeed. Compare the independent views to see what the authored workflows
+all six suites to succeed. Compare the independent views to see what the authored workflows
 exercise and what additional paths they cover beyond CTest.
 
 Profile updates are atomic because runtime workers execute concurrently; ordinary shared-counter
@@ -78,7 +89,7 @@ route code and upstream-generated UI primitives are excluded in
 code, but this is not packaged Electron or native-bridge coverage. Coverage runs allow longer test
 timeouts to account for instrumentation overhead without changing normal unit-test timeouts.
 
-CI appends three labeled native line/branch tables and a separate editor line/function/branch table
+CI appends six labeled native suite line/branch tables and a combined table and a separate editor line/function/branch table
 to job summaries. Coverage also uploads `combined/cobertura.xml` under Codecov's
 `native` flag and `editor/coverage/lcov.info` under its `editor` flag. Each job authenticates
 through GitHub Actions OIDC (`id-token: write`), so no repository upload secret is needed.
@@ -117,13 +128,30 @@ normal Linux prerequisites, pnpm dependencies, uv and standalone shader-compilat
 cmake --preset linux-debug -B build/linux-coverage \
   -DNOVELTEA_ENABLE_COVERAGE=ON -DNOVELTEA_BUILD_HOST_TOOLS=ON
 cmake --build build/linux-coverage
+cmake --build build/linux-coverage --target noveltea-cli-native-certify
 pnpm -C editor exec vp pack
 
-node scripts/native-coverage.mjs reset build/linux-coverage
-mkdir -p build/reports/coverage/cpp/ctest
-xvfb-run -a ctest --test-dir build/linux-coverage --output-on-failure \
-  --output-junit "$PWD/build/reports/coverage/cpp/ctest/test-results.xml"
-node scripts/native-coverage.mjs report build/linux-coverage build/reports/coverage/cpp/ctest
+python3 scripts/ci/linux-native-shards.py --build build/linux-coverage \
+  --plan build/linux-coverage/ci-native-shards.json --profile coverage plan
+
+# Run the same partition serially locally. Start with a fresh instrumented
+# build and no prior isolated CLI counter roots. Move each frozen root aside
+# after its processes have exited; do not mix earlier runs into a new shard.
+for shard in native-1 native-2 cli-1 cli-2 cli-3; do
+  report="build/reports/coverage/cpp/ctest-${shard#native-}"
+  case "$shard" in cli-*) report="build/reports/coverage/cpp/ctest-$shard";; esac
+  node scripts/native-coverage.mjs reset build/linux-coverage
+  mkdir -p "$report"
+  test ! -e build/linux-coverage.gcov-cli
+  xvfb-run -a python3 scripts/ci/linux-native-shards.py \
+    --build build/linux-coverage --plan build/linux-coverage/ci-native-shards.json \
+    --profile coverage run "$shard" --junit "$PWD/$report/test-results.xml"
+  if [[ "$shard" == cli-* ]]; then
+    node scripts/native-coverage.mjs restore-isolated build/linux-coverage "$report/diagnostics"
+    mv build/linux-coverage.gcov-cli "$(mktemp -d build/coverage-frozen.XXXXXXXX)/gcov-cli"
+  fi
+  node scripts/native-coverage.mjs report build/linux-coverage "$report"
+done
 
 node editor/scripts/private-media-tools.mjs build/coverage-media
 node scripts/native-coverage.mjs reset build/linux-coverage
@@ -131,13 +159,12 @@ mkdir -p build/reports/coverage/cpp/feature-lab
 NOVELTEA_FFMPEG="$PWD/build/coverage-media/tools/ffmpeg/bin/ffmpeg" \
 NOVELTEA_NATIVE_TOOL_BRIDGE="$PWD/build/linux-coverage/tools/editor_tool/noveltea-tooling-bridge" \
 NOVELTEA_UI_TEST_RUNNER="$PWD/build/linux-coverage/tools/editor_tool/noveltea-ui-test-runner" \
-  xvfb-run -a node editor/dist-electron/tools/noveltea.mjs \
-    --project tests/projects/feature-lab --json test run \
+  xvfb-run -a build/linux-coverage/tools/editor_tool/native-cli/noveltea \
+    --no-daemon --project tests/projects/feature-lab --json test run \
     > build/reports/coverage/cpp/feature-lab/test-results.json
 node scripts/native-coverage.mjs report build/linux-coverage build/reports/coverage/cpp/feature-lab
 node scripts/native-coverage.mjs merge build/reports/coverage/cpp
 
-node scripts/coverage-summary.mjs cpp build/reports/coverage/cpp/ctest/summary.json CTest
 node scripts/coverage-summary.mjs cpp build/reports/coverage/cpp/feature-lab/summary.json 'Feature Lab'
 node scripts/coverage-summary.mjs cpp build/reports/coverage/cpp/combined/summary.json 'Combined (union)'
 pnpm -C editor run test:coverage
