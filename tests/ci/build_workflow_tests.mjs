@@ -617,7 +617,8 @@ test('expensive Windows production compilation restores strictly compatible obje
   const gnuRestore = step(host, 'Cache compiled Windows GNU CLI dependencies');
   assert.match(gnuRestore, /uses: actions\/cache\/restore@v5/);
   assert.match(gnuRestore, /-r\$\{\{ github.run_id \}\}-a\$\{\{ github.run_attempt \}\}/);
-  assert.match(gnuRestore, /restore-keys: \|\n\s+windows-2025-x64-gnu-vcpkg-compiled-v1-.*\}\}-\n\s+windows-2025-x64-gnu-vcpkg-compiled-v1-/);
+  assert.match(gnuRestore, /restore-keys: \|\n\s+windows-2025-x64-gnu-vcpkg-compiled-v1-.*\}\}-\n/);
+  assert.doesNotMatch(gnuRestore, /\n\s+windows-2025-x64-gnu-vcpkg-compiled-v1-.*\}\}\s*$/m);
   const gnuSave = step(host, 'Save refreshed Windows GNU CLI dependencies');
   assert.match(gnuSave, /uses: actions\/cache\/save@v5/);
   assert.match(gnuSave, /hashFiles\('\.cache\/vcpkg-binary\/\*\*\/\*\.zip'\) != steps\.windows-gnu-vcpkg-before\.outputs\.inventory/);

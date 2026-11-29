@@ -1789,7 +1789,6 @@ jobs:
           key: windows-2025-x64-gnu-vcpkg-compiled-v1-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'CMakePresets.json', 'cmake/vcpkg-triplets/**') }}-r${{ github.run_id }}-a${{ github.run_attempt }}
           restore-keys: |
             windows-2025-x64-gnu-vcpkg-compiled-v1-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'CMakePresets.json', 'cmake/vcpkg-triplets/**') }}-
-            windows-2025-x64-gnu-vcpkg-compiled-v1-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'CMakePresets.json', 'cmake/vcpkg-triplets/**') }}
       - name: Record restored GNU dependency archive inventory
         id: windows-gnu-vcpkg-before
         if: matrix.platform == 'windows'

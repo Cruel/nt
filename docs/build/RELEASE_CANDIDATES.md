@@ -228,7 +228,9 @@ the runner's default compiler installation. The 896M cap is a measured-budget
 trial after the three 512M scopes all restored archives but had zero hits
 and hundreds of cleanups; hosted hit rates and occupancy must validate it.
 Windows GNU vcpkg archives use run/attempt generations with a compatible
-prefix and legacy fallback. Save only when the ABI-keyed ZIP inventory
+generation-only prefix. The legacy exact key is not a fallback: Actions may
+prefer an exact match over a newer generation, causing repeated cold ABI
+package builds despite stable package ABI IDs. Save only when the ABI-keyed ZIP inventory
 changes after successful trusted compilation and candidate creation; prune
 superseded rolling generations without deleting other scopes. vcpkg itself
 validates every package ABI. An outer archive hit never proves a package hit.
