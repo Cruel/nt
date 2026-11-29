@@ -9,7 +9,6 @@
 #include <noveltea/core/editor_runtime_protocol.hpp>
 #include <noveltea/core/json_access.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
-#include <noveltea/core/save_state_codec.hpp>
 #include <noveltea/core/typed_save_slot_store.hpp>
 #include <noveltea/jobs/inline_job_executor.hpp>
 #include <noveltea/presentation/runtime_presentation_model.hpp>
@@ -162,8 +161,8 @@ private:
 
 class ToolingUiInputSink final : public noveltea::RuntimeUiInputSink {
 public:
-    using PresentationPreparation = std::function<
-        Result<void, Diagnostics>(const RuntimePresentationSnapshot&)>;
+    using PresentationPreparation =
+        std::function<Result<void, Diagnostics>(const RuntimePresentationSnapshot&)>;
 
     ToolingUiInputSink(std::unique_ptr<noveltea::runtime::RunningGame>& running_game,
                        std::unique_ptr<noveltea::script::ScriptRuntime>& gameplay_scripts,
@@ -207,7 +206,8 @@ public:
             candidate_scripts->synchronize_project_data_assets(m_running_game->package().project());
             candidate_scripts->set_startup_context(reset ? reset->startup_context
                                                          : m_running_game->startup_context());
-            auto prepared = candidate_scripts->prepare_project_modules(m_running_game->package().project());
+            auto prepared =
+                candidate_scripts->prepare_project_modules(m_running_game->package().project());
             if (!prepared) {
                 m_diagnostics.push_back({.code = "tooling.ui_test_reset_script_modules_failed",
                                          .message = prepared.error().message,
@@ -247,8 +247,8 @@ public:
             m_runtime_ui.set_startup_context(m_running_game->startup_context());
         }
         while (auto completion = m_presentation.take_completion()) {
-            auto completed = m_running_game->session().dispatch(
-                RuntimeInputMessage{std::move(*completion)});
+            auto completed =
+                m_running_game->session().dispatch(RuntimeInputMessage{std::move(*completion)});
             result.events.insert(result.events.end(),
                                  std::make_move_iterator(completed.events.begin()),
                                  std::make_move_iterator(completed.events.end()));
@@ -261,7 +261,8 @@ public:
                 result.disposition = noveltea::runtime::RuntimeInputDisposition::Failed;
         }
         m_events.insert(m_events.end(), result.events.begin(), result.events.end());
-        m_diagnostics.insert(m_diagnostics.end(), result.diagnostics.begin(), result.diagnostics.end());
+        m_diagnostics.insert(m_diagnostics.end(), result.diagnostics.begin(),
+                             result.diagnostics.end());
         if (result.publication) {
             m_publication = *result.publication;
             if (m_prepare_presentation) {
@@ -290,7 +291,8 @@ public:
             }
             // UI input reaches this sink while RmlUi is still dispatching the originating event.
             // Context::Update may remove data-bound elements and their event controllers, so the
-            // playback loop must settle the frame only after RuntimeUiPlaybackDriver::click returns.
+            // playback loop must settle the frame only after RuntimeUiPlaybackDriver::click
+            // returns.
         }
         return result.disposition != noveltea::runtime::RuntimeInputDisposition::Failed &&
                !has_errors(result.diagnostics);
@@ -301,9 +303,8 @@ public:
         return false;
     }
 
-    [[nodiscard]] bool
-    dispatch_layout_event(noveltea::core::MountedLayoutOwner owner,
-                          const std::function<bool()>& dispatch) override
+    [[nodiscard]] bool dispatch_layout_event(noveltea::core::MountedLayoutOwner owner,
+                                             const std::function<bool()>& dispatch) override
     {
         auto& gateway = m_running_game->session().gateway();
         noveltea::runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
@@ -331,7 +332,8 @@ public:
         return m_events;
     }
     [[nodiscard]] const Diagnostics& diagnostics() const noexcept { return m_diagnostics; }
-    [[nodiscard]] const std::optional<noveltea::runtime::RuntimePublication>& publication() const noexcept
+    [[nodiscard]] const std::optional<noveltea::runtime::RuntimePublication>&
+    publication() const noexcept
     {
         return m_publication;
     }
@@ -372,8 +374,7 @@ struct HeadlessRuntimeInput {
 
 Result<HeadlessRuntimeInput, Diagnostics>
 make_running_game_input(nlohmann::json gameplay, std::optional<nlohmann::json> shader_materials,
-                        std::string runtime_locale,
-                        std::vector<std::string> shader_variants = {},
+                        std::string runtime_locale, std::vector<std::string> shader_variants = {},
                         PreparedMediaCatalog prepared_media = {})
 {
     auto decoded_project = decode_compiled_project(gameplay, "game");
@@ -415,7 +416,8 @@ make_running_game_input(nlohmann::json gameplay, std::optional<nlohmann::json> s
         {"display",
          {{"reference_resolution",
            {{"width", decoded_project.value_if()->settings().display.reference_resolution.width},
-            {"height", decoded_project.value_if()->settings().display.reference_resolution.height}}},
+            {"height",
+             decoded_project.value_if()->settings().display.reference_resolution.height}}},
           {"world_raster_policy",
            decoded_project.value_if()->settings().display.world_raster_policy ==
                    compiled::WorldRasterPolicy::Native
@@ -430,7 +432,8 @@ make_running_game_input(nlohmann::json gameplay, std::optional<nlohmann::json> s
           {"text_scale",
            {{"enabled", decoded_project.value_if()->settings().accessibility.text_scale.enabled},
             {"minimum", decoded_project.value_if()->settings().accessibility.text_scale.minimum},
-            {"maximum", decoded_project.value_if()->settings().accessibility.text_scale.maximum}}}}},
+            {"maximum",
+             decoded_project.value_if()->settings().accessibility.text_scale.maximum}}}}},
         {"shader_variants", nlohmann::json::array()},
         {"entries", entries},
     };
@@ -459,7 +462,8 @@ make_running_game_input(nlohmann::json gameplay, std::optional<nlohmann::json> s
         bool has_shader_sources = false;
         for (const auto& shader : decoded_materials.value_if()->shaders) {
             for (const auto& stage : shader.stages) {
-                has_shader_sources = has_shader_sources || !stage.source.empty() || !stage.source_text.empty();
+                has_shader_sources =
+                    has_shader_sources || !stage.source.empty() || !stage.source_text.empty();
                 for (const auto& binary : stage.compiled) {
                     if (binary.path.starts_with("system:/"))
                         continue;
@@ -483,7 +487,8 @@ make_running_game_input(nlohmann::json gameplay, std::optional<nlohmann::json> s
     }
     auto typed_manifest = decode_runtime_package_manifest(manifest, "manifest.json");
     if (!typed_manifest)
-        return Result<HeadlessRuntimeInput, Diagnostics>::failure(std::move(typed_manifest).error());
+        return Result<HeadlessRuntimeInput, Diagnostics>::failure(
+            std::move(typed_manifest).error());
     std::optional<noveltea::ShaderMaterialProject> typed_shader_materials;
     if (shader_materials) {
         auto decoded = decode_shader_material_manifest(*shader_materials, "shader-materials.json");
@@ -491,15 +496,13 @@ make_running_game_input(nlohmann::json gameplay, std::optional<nlohmann::json> s
             return Result<HeadlessRuntimeInput, Diagnostics>::failure(std::move(decoded).error());
         typed_shader_materials = std::move(*decoded.value_if());
     }
-    auto package = assemble_compiled_package(std::move(*decoded_project.value_if()),
-                                             std::move(*typed_manifest.value_if()),
-                                             std::move(typed_shader_materials), std::move(files),
-                                             std::move(prepared_media));
+    auto package = assemble_compiled_package(
+        std::move(*decoded_project.value_if()), std::move(*typed_manifest.value_if()),
+        std::move(typed_shader_materials), std::move(files), std::move(prepared_media));
     if (!package)
         return Result<HeadlessRuntimeInput, Diagnostics>::failure(std::move(package).error());
-    return Result<HeadlessRuntimeInput, Diagnostics>::success(
-        HeadlessRuntimeInput{.package = std::move(*package.value_if()),
-                             .runtime_locale = std::move(runtime_locale)});
+    return Result<HeadlessRuntimeInput, Diagnostics>::success(HeadlessRuntimeInput{
+        .package = std::move(*package.value_if()), .runtime_locale = std::move(runtime_locale)});
 }
 
 Result<std::unique_ptr<noveltea::runtime::RunningGame>, Diagnostics>
@@ -507,10 +510,9 @@ load_running_game(HeadlessRuntimeInput input, noveltea::script::ScriptRuntime& s
                   HeadlessPresentationRuntime& presentation, TypedMemorySaveSlotStore& saves)
 {
     static noveltea::presentation::RuntimePresentationModel presentation_model;
-    static const JsonSaveStateCodec save_codec;
-    return noveltea::runtime::RunningGame::create(
-        std::move(input.package), scripts, scripts, presentation_model, presentation, saves, save_codec,
-        std::move(input.runtime_locale));
+    return noveltea::runtime::RunningGame::create(std::move(input.package), scripts, scripts,
+                                                  presentation_model, presentation, saves,
+                                                  std::move(input.runtime_locale));
 }
 
 nlohmann::json diagnostics_json(const Diagnostics& diagnostics)
@@ -575,9 +577,10 @@ project_font_config(const noveltea::core::CompiledProject& project, std::string_
     return config;
 }
 
-Result<void, Diagnostics> prepare_layout_font_leases(
-    const RuntimePresentationSnapshot& snapshot, const noveltea::core::CompiledProject& project,
-    noveltea::assets::AssetManager& assets, noveltea::jobs::InlineJobExecutor& executor)
+Result<void, Diagnostics> prepare_layout_font_leases(const RuntimePresentationSnapshot& snapshot,
+                                                     const noveltea::core::CompiledProject& project,
+                                                     noveltea::assets::AssetManager& assets,
+                                                     noveltea::jobs::InlineJobExecutor& executor)
 {
     std::unordered_set<std::string> aliases;
     for (const auto& mounted : snapshot.layouts) {
@@ -644,9 +647,8 @@ Result<void, Diagnostics> prepare_layout_font_leases(
             continue;
         }
         const auto cache_key = lease->cache_key();
-        records.push_back(
-            {.descriptor = {.request = font.request, .cache_key = cache_key},
-             .lease = noveltea::assets::StructuredAssetLease{std::move(*lease)}});
+        records.push_back({.descriptor = {.request = font.request, .cache_key = cache_key},
+                           .lease = noveltea::assets::StructuredAssetLease{std::move(*lease)}});
     }
     if (!diagnostics.empty())
         return Result<void, Diagnostics>::failure(std::move(diagnostics));
@@ -684,8 +686,8 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
         return compiled_project_admission_failure("Request requires compiled project.");
     nlohmann::json project_json = *project_it;
     if (project_json.is_string())
-        project_json = nlohmann::json::parse(
-            json_access::get_or<std::string>(project_json, {}), nullptr, false);
+        project_json = nlohmann::json::parse(json_access::get_or<std::string>(project_json, {}),
+                                             nullptr, false);
     if (project_json.is_discarded())
         return compiled_project_admission_failure("Compiled project JSON is malformed.");
     auto decoded_project = decode_compiled_project(project_json, "game");
@@ -728,9 +730,9 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
             if (!source.is_string() || !noveltea::assets::AssetPath::parse(logical_path))
                 return fail("Runtime UI Test projectTextSources contains an invalid entry.");
             const auto text = source.get<std::string>();
-            project_assets->add(
-                logical_path, noveltea::assets::AssetBytes(text.begin(), text.end()),
-                "pinned Project text source");
+            project_assets->add(logical_path,
+                                noveltea::assets::AssetBytes(text.begin(), text.end()),
+                                "pinned Project text source");
             has_project_text_sources = true;
         }
     }
@@ -767,8 +769,8 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
         if (!media->is_string())
             return compiled_project_admission_failure(
                 "Runtime UI Test preparedMediaManifest must be a string.");
-        auto decoded = decode_prepared_media_catalog_json(
-            media->get_ref<const std::string&>(), "assets/.prepared-media/manifest.json");
+        auto decoded = decode_prepared_media_catalog_json(media->get_ref<const std::string&>(),
+                                                          "assets/.prepared-media/manifest.json");
         if (!decoded)
             return compiled_project_admission_failure("Invalid prepared media for Runtime UI Test.",
                                                       diagnostics_json(decoded.error()));
@@ -789,10 +791,10 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
     ExecutorShutdownGuard executor_shutdown(executor);
     auto residency = std::make_shared<noveltea::assets::AssetResidencyManager>(
         noveltea::assets::ResidencyBudget{.source_bytes = 64 * 1024 * 1024,
-                                         .prepared_cpu_bytes = 64 * 1024 * 1024,
-                                         .gpu_bytes = 64 * 1024 * 1024,
-                                         .audio_bytes = 64 * 1024 * 1024,
-                                         .temporary_bytes = 64 * 1024 * 1024});
+                                          .prepared_cpu_bytes = 64 * 1024 * 1024,
+                                          .gpu_bytes = 64 * 1024 * 1024,
+                                          .audio_bytes = 64 * 1024 * 1024,
+                                          .temporary_bytes = 64 * 1024 * 1024});
     noveltea::assets::AssetManager frontend_assets;
     if (has_project_text_sources)
         frontend_assets.mount("project", project_assets);
@@ -822,7 +824,8 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
 
     Diagnostics rmlui_diagnostics;
     noveltea::RuntimeUI runtime_ui;
-    const auto& loaded_shader_materials = running_game.value_if()->get()->package().shader_materials();
+    const auto& loaded_shader_materials =
+        running_game.value_if()->get()->package().shader_materials();
     const auto* runtime_shader_materials =
         loaded_shader_materials ? &*loaded_shader_materials : nullptr;
     if (!runtime_ui.initialize(
@@ -833,8 +836,8 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
             true))
         return fail("RuntimeUI initialization failed.");
     runtime_ui.bind_rmlui_error_sink([&](std::string message) {
-        rmlui_diagnostics.push_back({.code = "tooling.ui_test_rmlui_error",
-                                    .message = std::move(message)});
+        rmlui_diagnostics.push_back(
+            {.code = "tooling.ui_test_rmlui_error", .message = std::move(message)});
     });
     if (!runtime_ui.configure_fonts(frontend_assets.font_config()))
         return fail("RuntimeUI font configuration failed.");
@@ -852,9 +855,11 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
     layout_manager.bind_document_host(&realizer);
     noveltea::host::PresentationLayoutReconciler layouts(layout_manager, realizer);
     layouts.bind_project(*decoded_project.value_if());
-    const auto game_hud_setting = std::find_if(
-        runtime_project.settings().system_layouts.begin(), runtime_project.settings().system_layouts.end(),
-        [](const auto& item) { return item.role == noveltea::core::compiled::SystemLayoutRole::GameHud; });
+    const auto game_hud_setting =
+        std::find_if(runtime_project.settings().system_layouts.begin(),
+                     runtime_project.settings().system_layouts.end(), [](const auto& item) {
+                         return item.role == noveltea::core::compiled::SystemLayoutRole::GameHud;
+                     });
     auto game_hud = [&]() -> noveltea::presentation::RuntimeLayoutManager::MountResult {
         if (game_hud_setting == runtime_project.settings().system_layouts.end() ||
             !game_hud_setting->layout)
@@ -869,12 +874,13 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
         return layout_manager.mount(std::move(request));
     }();
     if (!game_hud)
-        return fail("RuntimeUI Game HUD initialization failed.", diagnostics_json(game_hud.error()));
+        return fail("RuntimeUI Game HUD initialization failed.",
+                    diagnostics_json(game_hud.error()));
     const auto game_hud_instance = *game_hud.value_if();
 
     const auto command_builder_setting = std::find_if(
-        runtime_project.settings().system_layouts.begin(), runtime_project.settings().system_layouts.end(),
-        [](const auto& item) {
+        runtime_project.settings().system_layouts.begin(),
+        runtime_project.settings().system_layouts.end(), [](const auto& item) {
             return item.role == noveltea::core::compiled::SystemLayoutRole::CommandBuilder;
         });
     auto command_builder = [&]() -> noveltea::presentation::RuntimeLayoutManager::MountResult {
@@ -963,7 +969,8 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
         runtime_ui.begin_frame({});
     };
 
-    auto startup = running_game_instance->session().dispatch(RuntimeInputMessage{StartRuntimeInput{}});
+    auto startup =
+        running_game_instance->session().dispatch(RuntimeInputMessage{StartRuntimeInput{}});
     settle_headless_presentation(startup);
     apply_result(startup);
     startup.diagnostics.insert(startup.diagnostics.end(),
@@ -971,7 +978,8 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
                                std::make_move_iterator(rmlui_diagnostics.end()));
     rmlui_diagnostics.clear();
     all_events.insert(all_events.end(), startup.events.begin(), startup.events.end());
-    all_diagnostics.insert(all_diagnostics.end(), startup.diagnostics.begin(), startup.diagnostics.end());
+    all_diagnostics.insert(all_diagnostics.end(), startup.diagnostics.begin(),
+                           startup.diagnostics.end());
     if (startup.disposition == noveltea::runtime::RuntimeInputDisposition::Failed ||
         has_errors(startup.diagnostics))
         passed = false;
@@ -1022,16 +1030,16 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
             const bool present = driver->query_present(document_id, selector);
             const bool expected = expectation.op == TypedPlaybackExpectationOperator::Present;
             report.passed = present == expected;
-            report.message = report.passed ? "Expectation passed."
-                                           : "UI element presence did not match.";
+            report.message =
+                report.passed ? "Expectation passed." : "UI element presence did not match.";
             return report;
         }
         const bool visible = driver->query_visible(document_id, selector);
         const bool expected = json_access::value_or(fields, "value", false);
         const bool equal = visible == expected;
         report.passed = expectation.op == TypedPlaybackExpectationOperator::Equal ? equal : !equal;
-        report.message = report.passed ? "Expectation passed."
-                                       : "UI element visibility did not match.";
+        report.message =
+            report.passed ? "Expectation passed." : "UI element visibility did not match.";
         return report;
     };
 
@@ -1052,7 +1060,8 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
         } else if (semantic_input) {
             auto result = running_game_instance->session().dispatch(*semantic_input);
             settle_headless_presentation(result);
-            report.handled = result.disposition == noveltea::runtime::RuntimeInputDisposition::Handled;
+            report.handled =
+                result.disposition == noveltea::runtime::RuntimeInputDisposition::Handled;
             apply_result(result);
             report.events = std::move(result.events);
             report.diagnostics = std::move(result.diagnostics);
@@ -1064,7 +1073,8 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
             if (document_id == "runtime_game") {
                 document_id = realizer.document_id(game_hud_instance).value_or(document_id);
             } else if (document_id.starts_with("mount:")) {
-                auto instance = noveltea::core::ScopedLayoutInstanceId::create(document_id.substr(6));
+                auto instance =
+                    noveltea::core::ScopedLayoutInstanceId::create(document_id.substr(6));
                 if (!instance) {
                     report.diagnostics.push_back(
                         {.code = "tooling.ui_test_mount_address_invalid",
@@ -1108,8 +1118,8 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
                 }
                 document_id = *resolved;
             }
-            const auto clicked = driver->click({.document_id = document_id,
-                                                .selector = click.selector});
+            const auto clicked =
+                driver->click({.document_id = document_id, .selector = click.selector});
             runtime_ui.begin_frame({});
             report.handled =
                 clicked.status == noveltea::ui::rmlui::RuntimeUiPlaybackClickStatus::Dispatched;
@@ -1149,12 +1159,12 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
             passed = false;
         for (const auto& expectation : step.expectations) {
             auto ui_expectation_report = evaluate_ui_expectation(expectation);
-            auto expectation_report = ui_expectation_report
-                                          ? std::move(*ui_expectation_report)
-                                          : evaluate_playback_expectation(
-                                                expectation, running_game_instance->session(),
-                                                *final_publication, report.events,
-                                                report.diagnostics);
+            auto expectation_report =
+                ui_expectation_report
+                    ? std::move(*ui_expectation_report)
+                    : evaluate_playback_expectation(expectation, running_game_instance->session(),
+                                                    *final_publication, report.events,
+                                                    report.diagnostics);
             if (!expectation_report.passed)
                 passed = false;
             report.expectations.push_back(std::move(expectation_report));
@@ -1165,13 +1175,16 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
         steps.push_back(std::move(report));
     }
 
-    auto settled = running_game_instance->session().dispatch(RuntimeInputMessage{AdvanceTimeInput{}});
+    auto settled =
+        running_game_instance->session().dispatch(RuntimeInputMessage{AdvanceTimeInput{}});
     settle_headless_presentation(settled);
     apply_result(settled);
     if (!rmlui_diagnostics.empty())
-        return fail("Runtime UI Test final settlement failed.", diagnostics_json(rmlui_diagnostics));
+        return fail("Runtime UI Test final settlement failed.",
+                    diagnostics_json(rmlui_diagnostics));
     all_events.insert(all_events.end(), settled.events.begin(), settled.events.end());
-    all_diagnostics.insert(all_diagnostics.end(), settled.diagnostics.begin(), settled.diagnostics.end());
+    all_diagnostics.insert(all_diagnostics.end(), settled.diagnostics.begin(),
+                           settled.diagnostics.end());
     if (settled.disposition == noveltea::runtime::RuntimeInputDisposition::Failed ||
         has_errors(settled.diagnostics))
         passed = false;
@@ -1179,11 +1192,11 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
         return fail("Playback completed without a final runtime publication.");
     for (const auto& expectation : decoded_spec.value().final_expectations) {
         auto ui_expectation_report = evaluate_ui_expectation(expectation);
-        auto expectation_report = ui_expectation_report
-                                      ? std::move(*ui_expectation_report)
-                                      : evaluate_playback_expectation(
-                                            expectation, running_game_instance->session(),
-                                            *final_publication, all_events, all_diagnostics);
+        auto expectation_report =
+            ui_expectation_report
+                ? std::move(*ui_expectation_report)
+                : evaluate_playback_expectation(expectation, running_game_instance->session(),
+                                                *final_publication, all_events, all_diagnostics);
         if (!expectation_report.passed)
             passed = false;
         final_expectations.push_back(std::move(expectation_report));
@@ -1220,9 +1233,10 @@ nlohmann::json inspect_exported_license_viewer(
         return fail("License acceptance requires systemAssetsRoot and packagePath.");
     const auto system_root_text = request["systemAssetsRoot"].get<std::string>();
     const auto package_text = request["packagePath"].get<std::string>();
-    const auto system_root = std::filesystem::path(
-        std::u8string(system_root_text.begin(), system_root_text.end()));
-    const auto package = std::filesystem::path(std::u8string(package_text.begin(), package_text.end()));
+    const auto system_root =
+        std::filesystem::path(std::u8string(system_root_text.begin(), system_root_text.end()));
+    const auto package =
+        std::filesystem::path(std::u8string(package_text.begin(), package_text.end()));
     if (!std::filesystem::is_directory(system_root) || !std::filesystem::is_regular_file(package))
         return fail("Exported system Assets or Runtime Package are missing.");
     if (!std::filesystem::is_regular_file(system_root / "licenses/index.json"))
@@ -1243,8 +1257,8 @@ nlohmann::json inspect_exported_license_viewer(
         return fail("Actual exported notice inventory is missing or malformed.");
     for (const auto& notice : catalog.notices)
         if (notice.group == "engine" &&
-            !std::filesystem::is_regular_file(
-                system_root / notice.path.substr(std::string("system:/").size())))
+            !std::filesystem::is_regular_file(system_root /
+                                              notice.path.substr(std::string("system:/").size())))
             return fail("An indexed engine notice is missing from the finalized export: " +
                         notice.path);
 
@@ -1252,10 +1266,10 @@ nlohmann::json inspect_exported_license_viewer(
     ExecutorShutdownGuard executor_shutdown(executor);
     auto residency = std::make_shared<noveltea::assets::AssetResidencyManager>(
         noveltea::assets::ResidencyBudget{.source_bytes = 64 * 1024 * 1024,
-                                         .prepared_cpu_bytes = 64 * 1024 * 1024,
-                                         .gpu_bytes = 64 * 1024 * 1024,
-                                         .audio_bytes = 64 * 1024 * 1024,
-                                         .temporary_bytes = 64 * 1024 * 1024});
+                                          .prepared_cpu_bytes = 64 * 1024 * 1024,
+                                          .gpu_bytes = 64 * 1024 * 1024,
+                                          .audio_bytes = 64 * 1024 * 1024,
+                                          .temporary_bytes = 64 * 1024 * 1024});
     if (!assets.configure_async_requests(executor, residency))
         return fail("License acceptance could not prepare AssetManager.");
     noveltea::text::TextEngine text_engine(assets);
@@ -1266,15 +1280,15 @@ nlohmann::json inspect_exported_license_viewer(
         return fail("License acceptance failed ScriptRuntime initialization.");
     const auto bootstrap = scripts.execute_asset("system:/scripts/bootstrap.lua");
     if (!bootstrap)
-        return fail("License acceptance failed system Lua bootstrap: " +
-                    bootstrap.error().message);
+        return fail("License acceptance failed system Lua bootstrap: " + bootstrap.error().message);
 
     noveltea::RuntimeUI ui;
-    if (!ui.initialize(&assets, nullptr, &scripts, nullptr,
-                       [&](const noveltea::StyledText& value, float scale) {
-                           return text_engine.layout_text(value, scale);
-                       },
-                       true))
+    if (!ui.initialize(
+            &assets, nullptr, &scripts, nullptr,
+            [&](const noveltea::StyledText& value, float scale) {
+                return text_engine.layout_text(value, scale);
+            },
+            true))
         return fail("License acceptance could not initialize RmlUi.");
     if (!executor.run_until_idle(64))
         return fail("License acceptance Asset jobs did not settle.");
@@ -1288,9 +1302,8 @@ nlohmann::json inspect_exported_license_viewer(
         .gameplay_pause = noveltea::core::GameplayPausePolicy::Continue,
         .visibility = noveltea::core::LayoutVisibility::Visible,
         .escape_dismissal = noveltea::core::EscapeDismissalPolicy::Ignore};
-    if (!ui.load_builtin_for_layout(
-            noveltea::presentation::RuntimeLayoutBuiltinDocument::Licenses, true, policy, 4,
-            noveltea::core::MountedLayoutOwner::Shell))
+    if (!ui.load_builtin_for_layout(noveltea::presentation::RuntimeLayoutBuiltinDocument::Licenses,
+                                    true, policy, 4, noveltea::core::MountedLayoutOwner::Shell))
         return fail("The actual built-in Licenses layout could not be opened.");
     auto* driver = noveltea::ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
     auto* document = driver ? driver->document("runtime_licenses") : nullptr;
@@ -1307,10 +1320,9 @@ nlohmann::json inspect_exported_license_viewer(
     // RmlUi's data-for keeps hidden template buttons alongside its generated entries.
     std::vector<Rml::Element*> rendered;
     for (auto* button : buttons)
-        if (button && std::any_of(catalog.notices.begin(), catalog.notices.end(),
-                                  [&](const auto& notice) {
-                                      return button->GetInnerRML() == notice.label;
-                                  }))
+        if (button &&
+            std::any_of(catalog.notices.begin(), catalog.notices.end(),
+                        [&](const auto& notice) { return button->GetInnerRML() == notice.label; }))
             rendered.push_back(button);
     if (rendered.size() != catalog.notices.size())
         return fail("The Licenses list does not render every exported notice.");
@@ -1358,14 +1370,13 @@ int main(int argc, char** argv)
     const auto request_text = read_all(input);
     const auto request = nlohmann::json::parse(request_text, nullptr, false);
     const auto system_asset_root = resolve_system_asset_root(std::filesystem::absolute(argv[0]));
-    const auto response = request.is_discarded()
-                              ? fail("Request JSON is malformed.")
-                              : request.is_object() && request.value("operation", std::string{}) ==
-                                    "license-export-acceptance"
-                                  ? inspect_exported_license_viewer(request, system_asset_root)
-                              : !system_asset_root
-                                    ? fail("Runtime UI Test system assets are unavailable.")
-                                    : run_ui_test(request, *system_asset_root);
+    const auto response = request.is_discarded() ? fail("Request JSON is malformed.")
+                          : request.is_object() && request.value("operation", std::string{}) ==
+                                                       "license-export-acceptance"
+                              ? inspect_exported_license_viewer(request, system_asset_root)
+                          : !system_asset_root
+                              ? fail("Runtime UI Test system assets are unavailable.")
+                              : run_ui_test(request, *system_asset_root);
     std::ofstream output(argv[2], std::ios::binary | std::ios::trunc);
     if (!output)
         return 2;

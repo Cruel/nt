@@ -5,7 +5,6 @@
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/editor_playback_expectations.hpp>
 #include <noveltea/core/editor_runtime_protocol.hpp>
-#include <noveltea/core/save_state_codec.hpp>
 #include <noveltea/core/typed_save_slot_store.hpp>
 #include <noveltea/presentation/runtime_presentation_model.hpp>
 #include <noveltea/runtime/running_game.hpp>
@@ -288,7 +287,8 @@ Result<HeadlessRuntimeInput, Diagnostics> make_headless_running_game_input(
         bool has_shader_sources = false;
         for (const auto& shader : decoded_materials.value_if()->shaders) {
             for (const auto& stage : shader.stages) {
-                has_shader_sources = has_shader_sources || !stage.source.empty() || !stage.source_text.empty();
+                has_shader_sources =
+                    has_shader_sources || !stage.source.empty() || !stage.source_text.empty();
                 for (const auto& binary : stage.compiled) {
                     if (binary.path.starts_with("system:/"))
                         continue;
@@ -313,7 +313,8 @@ Result<HeadlessRuntimeInput, Diagnostics> make_headless_running_game_input(
 
     auto typed_manifest = decode_runtime_package_manifest(manifest, "manifest.json");
     if (!typed_manifest)
-        return Result<HeadlessRuntimeInput, Diagnostics>::failure(std::move(typed_manifest).error());
+        return Result<HeadlessRuntimeInput, Diagnostics>::failure(
+            std::move(typed_manifest).error());
     std::optional<noveltea::ShaderMaterialProject> typed_shader_materials;
     if (shader_materials) {
         auto decoded = decode_shader_material_manifest(*shader_materials, "shader-materials.json");
@@ -326,9 +327,8 @@ Result<HeadlessRuntimeInput, Diagnostics> make_headless_running_game_input(
         std::move(typed_shader_materials), std::move(files), std::move(prepared_media));
     if (!package)
         return Result<HeadlessRuntimeInput, Diagnostics>::failure(std::move(package).error());
-    return Result<HeadlessRuntimeInput, Diagnostics>::success(
-        HeadlessRuntimeInput{.package = std::move(*package.value_if()),
-                             .runtime_locale = std::move(runtime_locale)});
+    return Result<HeadlessRuntimeInput, Diagnostics>::success(HeadlessRuntimeInput{
+        .package = std::move(*package.value_if()), .runtime_locale = std::move(runtime_locale)});
 }
 
 [[nodiscard]] bool contained_by_root(const std::filesystem::path& root,
@@ -344,7 +344,8 @@ Result<HeadlessRuntimeInput, Diagnostics> make_headless_running_game_input(
     const auto relative = std::filesystem::relative(real_path, real_root, error);
     if (error || relative.empty() || relative.is_absolute())
         return false;
-    return std::none_of(relative.begin(), relative.end(), [](const auto& part) { return part == ".."; });
+    return std::none_of(relative.begin(), relative.end(),
+                        [](const auto& part) { return part == ".."; });
 }
 
 [[nodiscard]] bool safe_project_relative_path(std::string_view value)
@@ -390,7 +391,8 @@ public:
     {
         const auto found = m_sources.find(std::string(logical_path));
         if (found != m_sources.end())
-            return Result<std::string, noveltea::runtime::ScriptSourceError>::success(found->second);
+            return Result<std::string, noveltea::runtime::ScriptSourceError>::success(
+                found->second);
 
         constexpr std::string_view project_prefix = "project:/";
         if (m_project_root && logical_path.starts_with(project_prefix)) {
@@ -424,13 +426,13 @@ private:
 
 Result<std::unique_ptr<noveltea::runtime::RunningGame>, Diagnostics>
 load_headless_running_game(HeadlessRuntimeInput input, noveltea::script::ScriptRuntime& scripts,
-                           HeadlessPresentationRuntime& presentation, TypedMemorySaveSlotStore& saves)
+                           HeadlessPresentationRuntime& presentation,
+                           TypedMemorySaveSlotStore& saves)
 {
     static noveltea::presentation::RuntimePresentationModel presentation_model;
-    static const JsonSaveStateCodec save_codec;
-    return noveltea::runtime::RunningGame::create(
-        std::move(input.package), scripts, scripts, presentation_model, presentation, saves, save_codec,
-        std::move(input.runtime_locale));
+    return noveltea::runtime::RunningGame::create(std::move(input.package), scripts, scripts,
+                                                  presentation_model, presentation, saves,
+                                                  std::move(input.runtime_locale));
 }
 
 const char* export_severity_to_string(PackageExportSeverity severity)
@@ -477,8 +479,7 @@ nlohmann::json shader_compile_diagnostics_to_json(
     return result;
 }
 
-nlohmann::json reflected_inputs_to_json(
-    const std::vector<noveltea::ShaderReflectedInput>& inputs)
+nlohmann::json reflected_inputs_to_json(const std::vector<noveltea::ShaderReflectedInput>& inputs)
 {
     auto result = nlohmann::json::array();
     for (const auto& input : inputs) {
@@ -496,9 +497,9 @@ nlohmann::json reflected_inputs_to_json(
     return result;
 }
 
-nlohmann::json source_program_outputs_to_json(
-    std::string_view program,
-    const noveltea::ShaderSourceProgramCompileResult& compile_result)
+nlohmann::json
+source_program_outputs_to_json(std::string_view program,
+                               const noveltea::ShaderSourceProgramCompileResult& compile_result)
 {
     auto result = nlohmann::json::array();
     for (const auto& output : compile_result.outputs) {
@@ -585,12 +586,11 @@ Result<void, Diagnostics> certify_compiled_export(const nlohmann::json& project,
     for (const auto& entry : options.file_entries) {
         auto content = read_file(entry.source);
         if (!content) {
-            diagnostics.push_back(
-                {.code = "export.asset_read_failed",
-                 .message =
-                     "Could not read export asset '" + filesystem_path_to_utf8(entry.source) + "'.",
-                 .severity = ErrorSeverity::Error,
-                 .source_path = entry.package_path});
+            diagnostics.push_back({.code = "export.asset_read_failed",
+                                   .message = "Could not read export asset '" +
+                                              filesystem_path_to_utf8(entry.source) + "'.",
+                                   .severity = ErrorSeverity::Error,
+                                   .source_path = entry.package_path});
             continue;
         }
         source.add("project:/" + entry.package_path, *content);
@@ -736,17 +736,17 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
         if (!manifest->is_string())
             return compiled_project_admission_failure(
                 "Runtime Test preparedMediaManifest must be a string.");
-        auto decoded = decode_prepared_media_catalog_json(
-            manifest->get_ref<const std::string&>(), "assets/.prepared-media/manifest.json");
+        auto decoded = decode_prepared_media_catalog_json(manifest->get_ref<const std::string&>(),
+                                                          "assets/.prepared-media/manifest.json");
         if (!decoded)
             return compiled_project_admission_failure(
                 "Invalid prepared media for Runtime Test.",
                 compiled_diagnostics_to_json(decoded.error()));
         prepared_media = std::move(*decoded.value_if());
     }
-    auto input = make_headless_running_game_input(
-        *project, std::move(shader_material_metadata), "en", std::move(shader_variants),
-        std::move(prepared_media));
+    auto input =
+        make_headless_running_game_input(*project, std::move(shader_material_metadata), "en",
+                                         std::move(shader_variants), std::move(prepared_media));
     if (!input)
         return compiled_project_admission_failure("Compiled runtime load failed.",
                                                   compiled_diagnostics_to_json(input.error()));
@@ -774,21 +774,22 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
     const auto session = [&]() -> noveltea::runtime::RuntimeSession& {
         return running_game.session();
     };
-    const auto settle_headless_presentation = [&](noveltea::runtime::RuntimeDispatchResult& result) {
-        while (auto completion = presentation.take_completion()) {
-            auto completed = session().dispatch(RuntimeInputMessage{std::move(*completion)});
-            result.events.insert(result.events.end(),
-                                 std::make_move_iterator(completed.events.begin()),
-                                 std::make_move_iterator(completed.events.end()));
-            result.diagnostics.insert(result.diagnostics.end(),
-                                      std::make_move_iterator(completed.diagnostics.begin()),
-                                      std::make_move_iterator(completed.diagnostics.end()));
-            if (completed.publication)
-                result.publication = std::move(completed.publication);
-            if (completed.disposition == noveltea::runtime::RuntimeInputDisposition::Failed)
-                result.disposition = noveltea::runtime::RuntimeInputDisposition::Failed;
-        }
-    };
+    const auto settle_headless_presentation =
+        [&](noveltea::runtime::RuntimeDispatchResult& result) {
+            while (auto completion = presentation.take_completion()) {
+                auto completed = session().dispatch(RuntimeInputMessage{std::move(*completion)});
+                result.events.insert(result.events.end(),
+                                     std::make_move_iterator(completed.events.begin()),
+                                     std::make_move_iterator(completed.events.end()));
+                result.diagnostics.insert(result.diagnostics.end(),
+                                          std::make_move_iterator(completed.diagnostics.begin()),
+                                          std::make_move_iterator(completed.diagnostics.end()));
+                if (completed.publication)
+                    result.publication = std::move(completed.publication);
+                if (completed.disposition == noveltea::runtime::RuntimeInputDisposition::Failed)
+                    result.disposition = noveltea::runtime::RuntimeInputDisposition::Failed;
+            }
+        };
     auto startup = session().dispatch(RuntimeInputMessage{StartRuntimeInput{}});
     settle_headless_presentation(startup);
     std::optional<noveltea::runtime::RuntimePublication> final_publication;
@@ -912,8 +913,8 @@ shader_compile_options_from_json(const nlohmann::json& json,
         filesystem_path_from_utf8(json_access::value_or(json, "outputRoot", std::string{}));
     options.cache_root =
         filesystem_path_from_utf8(json_access::value_or(json, "cacheRoot", std::string{}));
-    options.engine_shader_root = filesystem_path_from_utf8(
-        json_access::value_or(json, "engineShaderRoot", std::string{}));
+    options.engine_shader_root =
+        filesystem_path_from_utf8(json_access::value_or(json, "engineShaderRoot", std::string{}));
     options.force_rebuild = json_access::value_or(json, "forceRebuild", false);
 
     std::vector<std::string> variant_names;
@@ -975,8 +976,7 @@ PackageExportOptions export_options_from_json(const nlohmann::json& json)
         required != json.end() && required->is_array()) {
         for (const auto& path : *required) {
             if (path.is_string())
-                options.required_seekable_paths.insert(
-                    json_access::get_or<std::string>(path, {}));
+                options.required_seekable_paths.insert(json_access::get_or<std::string>(path, {}));
         }
     }
     if (auto roots = json.find("assetRoots"); roots != json.end() && roots->is_array()) {
@@ -998,7 +998,8 @@ PackageExportOptions export_options_from_json(const nlohmann::json& json)
             file_entry.source =
                 filesystem_path_from_utf8(json_access::value_or(entry, "source", std::string{}));
             file_entry.package_path = json_access::value_or(entry, "packagePath", std::string{});
-            file_entry.expected_sha256 = json_access::value_or(entry, "expectedSha256", std::string{});
+            file_entry.expected_sha256 =
+                json_access::value_or(entry, "expectedSha256", std::string{});
             const auto storage = json_access::value_or(entry, "storage", std::string("auto"));
             if (storage == "stored")
                 file_entry.storage = PackageExportStorage::Stored;
@@ -1124,7 +1125,8 @@ UiTestRunnerProcessResult run_ui_test_runner_process(const std::filesystem::path
                           std::error_code(code, std::system_category()).message()};
     }
     CloseHandle(output);
-    const auto wait = WaitForSingleObject(process.hProcess, static_cast<DWORD>(timeout.count() * 1000));
+    const auto wait =
+        WaitForSingleObject(process.hProcess, static_cast<DWORD>(timeout.count() * 1000));
     if (wait == WAIT_TIMEOUT) {
         (void)TerminateProcess(process.hProcess, 124);
         (void)WaitForSingleObject(process.hProcess, INFINITE);
@@ -1200,8 +1202,7 @@ UiTestRunnerProcessResult run_ui_test_runner_process(const std::filesystem::path
         }
         if (std::chrono::steady_clock::now() >= deadline) {
             (void)kill(process, SIGKILL);
-            while (waitpid(process, &status, 0) < 0 && errno == EINTR) {
-            }
+            while (waitpid(process, &status, 0) < 0 && errno == EINTR) {}
             return {.status = 124, .detail = "timed out after 120 seconds"};
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -1210,8 +1211,7 @@ UiTestRunnerProcessResult run_ui_test_runner_process(const std::filesystem::path
         return {.status = WEXITSTATUS(status), .detail = {}};
     if (WIFSIGNALED(status)) {
         const int signal = WTERMSIG(status);
-        return {.status = 128 + signal,
-                .detail = "terminated by signal " + std::to_string(signal)};
+        return {.status = 128 + signal, .detail = "terminated by signal " + std::to_string(signal)};
     }
     return {.status = -1, .detail = "runner ended without an exit code or terminating signal"};
 #endif
@@ -1242,25 +1242,24 @@ nlohmann::json run_external_ui_playback(const nlohmann::json& request)
         input << request.dump();
     }
 #if !defined(_WIN32)
-    std::filesystem::permissions(
-        root, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace, error);
-    error.clear();
-    std::filesystem::permissions(input_path,
-                                 std::filesystem::perms::owner_read |
-                                     std::filesystem::perms::owner_write,
+    std::filesystem::permissions(root, std::filesystem::perms::owner_all,
                                  std::filesystem::perm_options::replace, error);
+    error.clear();
+    std::filesystem::permissions(
+        input_path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+        std::filesystem::perm_options::replace, error);
     error.clear();
 #endif
     const auto output_path = root / "runner.log";
-    const auto process = run_ui_test_runner_process(*runner, input_path, response_path, output_path);
+    const auto process =
+        run_ui_test_runner_process(*runner, input_path, response_path, output_path);
     const auto response_text = read_file(response_path);
     if (!response_text) {
         auto message = "Runtime UI Test runner did not produce a response (status " +
                        std::to_string(process.status) + ")";
         if (!process.detail.empty())
             message += ": " + process.detail;
-        message += ". Evidence retained at " + root.string() +
-                   " (runner output: runner.log).";
+        message += ". Evidence retained at " + root.string() + " (runner output: runner.log).";
         return fail(std::move(message));
     }
     auto response = nlohmann::json::parse(*response_text, nullptr, false);
@@ -1501,8 +1500,7 @@ nlohmann::json run_command(std::string_view command, const nlohmann::json& reque
             return fail("Shader source-program request requires programs.");
 
         auto outputs = nlohmann::json::array();
-        std::vector<noveltea::ShaderCompileDiagnostic> diagnostics =
-            std::move(variant_diagnostics);
+        std::vector<noveltea::ShaderCompileDiagnostic> diagnostics = std::move(variant_diagnostics);
         bool success = diagnostics.empty();
         for (const auto& [program, value] : programs_it->items()) {
             if (!value.is_object())
@@ -1544,8 +1542,8 @@ nlohmann::json run_command(std::string_view command, const nlohmann::json& reque
         if (!certified)
             return fail("Compiled project export readiness failed.",
                         compiled_diagnostics_to_json(certified.error()));
-        auto result =
-            ProjectPackageWriter::write_to_file(*project, filesystem_path_from_utf8(output), options);
+        auto result = ProjectPackageWriter::write_to_file(
+            *project, filesystem_path_from_utf8(output), options);
         return ok({{"success", result.success},
                    {"diagnostics", export_diagnostics_to_json(result.diagnostics)},
                    {"manifest", result.manifest},
@@ -1563,9 +1561,8 @@ namespace {
 
 NativeOperationResult invoke_json_operation(std::string_view command, std::string_view request_json)
 {
-    const auto request = request_json.empty()
-                             ? nlohmann::json::object()
-                             : nlohmann::json::parse(request_json, nullptr, false);
+    const auto request = request_json.empty() ? nlohmann::json::object()
+                                              : nlohmann::json::parse(request_json, nullptr, false);
     if (request.is_discarded()) {
         return {.exit_code = 1, .response_json = fail("Malformed request JSON").dump()};
     }
@@ -1625,21 +1622,24 @@ NativeOperationResult invoke_legacy_command(std::string_view command, std::strin
 
 } // namespace noveltea::tooling
 
-extern "C" std::uint64_t
-noveltea_tooling_compile_shaders_json(const std::uint8_t* request, std::uint64_t request_size,
-                                      std::uint8_t* response, std::uint64_t response_capacity)
+extern "C" std::uint64_t noveltea_tooling_compile_shaders_json(const std::uint8_t* request,
+                                                               std::uint64_t request_size,
+                                                               std::uint8_t* response,
+                                                               std::uint64_t response_capacity)
 {
     return noveltea::tooling::copy_result(
         noveltea::tooling::compile_shaders(noveltea::tooling::request_view(request, request_size)),
         response, response_capacity);
 }
 
-extern "C" std::uint64_t
-noveltea_tooling_run_headless_test_json(const std::uint8_t* request, std::uint64_t request_size,
-                                        std::uint8_t* response, std::uint64_t response_capacity)
+extern "C" std::uint64_t noveltea_tooling_run_headless_test_json(const std::uint8_t* request,
+                                                                 std::uint64_t request_size,
+                                                                 std::uint8_t* response,
+                                                                 std::uint64_t response_capacity)
 {
     return noveltea::tooling::copy_result(
-        noveltea::tooling::run_headless_test(noveltea::tooling::request_view(request, request_size)),
+        noveltea::tooling::run_headless_test(
+            noveltea::tooling::request_view(request, request_size)),
         response, response_capacity);
 }
 
@@ -1653,18 +1653,20 @@ extern "C" std::uint64_t noveltea_tooling_run_test_suite_json(const std::uint8_t
         response, response_capacity);
 }
 
-extern "C" std::uint64_t
-noveltea_tooling_run_ui_test_json(const std::uint8_t* request, std::uint64_t request_size,
-                                  std::uint8_t* response, std::uint64_t response_capacity)
+extern "C" std::uint64_t noveltea_tooling_run_ui_test_json(const std::uint8_t* request,
+                                                           std::uint64_t request_size,
+                                                           std::uint8_t* response,
+                                                           std::uint64_t response_capacity)
 {
     return noveltea::tooling::copy_result(
         noveltea::tooling::run_ui_test(noveltea::tooling::request_view(request, request_size)),
         response, response_capacity);
 }
 
-extern "C" std::uint64_t
-noveltea_tooling_export_package_json(const std::uint8_t* request, std::uint64_t request_size,
-                                     std::uint8_t* response, std::uint64_t response_capacity)
+extern "C" std::uint64_t noveltea_tooling_export_package_json(const std::uint8_t* request,
+                                                              std::uint64_t request_size,
+                                                              std::uint8_t* response,
+                                                              std::uint64_t response_capacity)
 {
     return noveltea::tooling::copy_result(
         noveltea::tooling::export_package(noveltea::tooling::request_view(request, request_size)),
@@ -1682,9 +1684,10 @@ noveltea_tooling_validate_font_coverage_json(const std::uint8_t* request,
         response, response_capacity);
 }
 
-extern "C" std::uint64_t
-noveltea_tooling_inspect_font_json(const std::uint8_t* request, std::uint64_t request_size,
-                                  std::uint8_t* response, std::uint64_t response_capacity)
+extern "C" std::uint64_t noveltea_tooling_inspect_font_json(const std::uint8_t* request,
+                                                            std::uint64_t request_size,
+                                                            std::uint8_t* response,
+                                                            std::uint64_t response_capacity)
 {
     return noveltea::tooling::copy_result(
         noveltea::tooling::inspect_font(noveltea::tooling::request_view(request, request_size)),
@@ -1702,9 +1705,9 @@ extern "C" std::int32_t noveltea_tooling_texturec(std::int32_t argc, const char*
 }
 
 extern "C" std::uint64_t noveltea_tooling_texturec_json(const std::uint8_t* request,
-                                                         std::uint64_t request_size,
-                                                         std::uint8_t* response,
-                                                         std::uint64_t response_capacity)
+                                                        std::uint64_t request_size,
+                                                        std::uint8_t* response,
+                                                        std::uint64_t response_capacity)
 {
     const auto input = noveltea::tooling::request_view(request, request_size);
     const auto parsed = nlohmann::json::parse(input, nullptr, false);
@@ -1727,13 +1730,11 @@ extern "C" std::uint64_t noveltea_tooling_texturec_json(const std::uint8_t* requ
     argv.reserve(storage.size());
     for (const auto& value : storage)
         argv.push_back(value.c_str());
-    const auto exit_code =
-        noveltea_bimg_texturec_main(static_cast<int>(argv.size()), argv.data());
+    const auto exit_code = noveltea_bimg_texturec_main(static_cast<int>(argv.size()), argv.data());
     std::fflush(stdout);
     std::fflush(stderr);
     return noveltea::tooling::copy_result(
-        {.exit_code = exit_code,
-         .response_json = nlohmann::json{{"exitCode", exit_code}}.dump()},
+        {.exit_code = exit_code, .response_json = nlohmann::json{{"exitCode", exit_code}}.dump()},
         response, response_capacity);
 }
 
@@ -1767,7 +1768,6 @@ extern "C" std::uint64_t noveltea_tooling_shaderc_json(const std::uint8_t* reque
     std::fflush(stdout);
     std::fflush(stderr);
     return noveltea::tooling::copy_result(
-        {.exit_code = exit_code,
-         .response_json = nlohmann::json{{"exitCode", exit_code}}.dump()},
+        {.exit_code = exit_code, .response_json = nlohmann::json{{"exitCode", exit_code}}.dump()},
         response, response_capacity);
 }

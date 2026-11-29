@@ -3,6 +3,7 @@
 #include "noveltea/core/layout_policies.hpp"
 #include "noveltea/core/property_resolver.hpp"
 #include "noveltea/core/save_state.hpp"
+#include "noveltea/core/save_state_text_codec.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -212,11 +213,10 @@ restore_material_occurrence(const SavedMaterialOccurrence& occurrence,
 
 } // namespace
 
-Result<SessionState, Diagnostics>
-FlowExecutor::restore_session(const CompiledProject& project, const SaveState& save,
-                              const SaveStateCodecPort& save_codec)
+Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledProject& project,
+                                                                const SaveState& save)
 {
-    auto valid = save_codec.validate(project, save, "save-slot");
+    auto valid = validate_save_state(project, save, "save-slot");
     if (!valid)
         return Result<SessionState, Diagnostics>::failure(valid.error());
 

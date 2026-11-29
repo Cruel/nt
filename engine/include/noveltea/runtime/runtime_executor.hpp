@@ -141,7 +141,6 @@ public:
     [[nodiscard]] static core::Result<std::unique_ptr<RuntimeExecutor>, core::Diagnostics> restore(
         const core::CompiledProject& project, runtime::ScriptInvocationPort& scripts,
         runtime::PresentationModelPort& presentation_model, const core::SaveState& save,
-        const core::SaveStateCodecPort& save_codec,
         runtime::CapabilityGeneration generation = *runtime::CapabilityGeneration::from_number(1));
     ~RuntimeExecutor() = default;
     RuntimeExecutor(const RuntimeExecutor&) = delete;

@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/core/save_state_text_codec.hpp"
 #include "noveltea/script/script_runtime.hpp"
 #include "noveltea/runtime/runtime_session.hpp"
 #include "fake_script_source.hpp"
@@ -955,8 +956,7 @@ void commit_load_candidate(Fixture& fixture, core::TypedSaveSlotId slot)
 {
     auto replacement = runtime::RuntimeSession::restore(
         fixture.project, fixture.script_port, test_support::presentation_model(),
-        fixture.presentation, fixture.saves, test_support::save_codec(), slot, "en",
-        fixture.runtime_budget);
+        fixture.presentation, fixture.saves, slot, "en", fixture.runtime_budget);
     REQUIRE(replacement);
     auto initial = (*replacement.value_if())->publish_initial_state();
     REQUIRE(initial.diagnostics.empty());
@@ -1363,8 +1363,7 @@ TEST_CASE("locale commit re-realizes an active Scene choice without re-executing
                 .is_object());
 
     auto restored = runtime::RuntimeSession::restore(
-        project, runtime, test_support::presentation_model(), presentation, saves,
-        test_support::save_codec(), slot, "en", {});
+        project, runtime, test_support::presentation_model(), presentation, saves, slot, "en", {});
     REQUIRE(restored);
     auto publication = (*restored.value_if())->publish_initial_state();
     REQUIRE(publication.diagnostics.empty());
@@ -1489,9 +1488,9 @@ TEST_CASE(
     REQUIRE(english_again.publication->gameplay_ui.text_log.entries.size() == 1);
     CHECK(english_again.publication->gameplay_ui.text_log.entries.front().text == "Choose Ada");
 
-    auto restored = runtime::RuntimeSession::restore(
-        project, runtime, test_support::presentation_model(), presentation, saves,
-        test_support::save_codec(), choice_slot, "en", {});
+    auto restored =
+        runtime::RuntimeSession::restore(project, runtime, test_support::presentation_model(),
+                                         presentation, saves, choice_slot, "en", {});
     REQUIRE(restored);
     auto restored_publication = (*restored.value_if())->publish_initial_state();
     REQUIRE(restored_publication.diagnostics.empty());
@@ -1555,8 +1554,7 @@ TEST_CASE("checkpoint restore re-realizes captured Lua Message text in the curre
           english_json["presentation"]["presentedText"]["localizedMessage"]);
 
     auto restored = runtime::RuntimeSession::restore(
-        project, runtime, test_support::presentation_model(), presentation, saves,
-        test_support::save_codec(), slot, "es", {});
+        project, runtime, test_support::presentation_model(), presentation, saves, slot, "es", {});
     REQUIRE(restored);
     auto publication = (*restored.value_if())->publish_initial_state();
     REQUIRE(publication.diagnostics.empty());
@@ -1583,8 +1581,8 @@ TEST_CASE("checkpoint restore uses the current runtime locale rather than saved 
 
     auto restored = runtime::RuntimeSession::restore(
         fixture.project, fixture.script_port, test_support::presentation_model(),
-        fixture.presentation, fixture.saves, test_support::save_codec(),
-        core::TypedSaveSlotId::manual(1), "en", fixture.runtime_budget);
+        fixture.presentation, fixture.saves, core::TypedSaveSlotId::manual(1), "en",
+        fixture.runtime_budget);
     REQUIRE(restored);
     auto publication = (*restored.value_if())->publish_initial_state();
     REQUIRE(publication.diagnostics.empty());
@@ -1907,8 +1905,7 @@ TEST_CASE("typed runtime session dispatches lifecycle debug mutation save and re
     CHECK(corrupt_request->slot == corrupt_slot);
     auto rejected_candidate = runtime::RuntimeSession::restore(
         fixture.project, fixture.script_port, test_support::presentation_model(),
-        fixture.presentation, fixture.saves, test_support::save_codec(), corrupt_slot, "en",
-        fixture.runtime_budget);
+        fixture.presentation, fixture.saves, corrupt_slot, "en", fixture.runtime_budget);
     REQUIRE_FALSE(rejected_candidate);
     CHECK(fixture.presentation.terminations.empty());
     CHECK(*fixture.session->checkpoint_service().latest_checkpoint() ==
@@ -1958,8 +1955,7 @@ TEST_CASE("On Game Ready observes the requested runtime locale before candidate 
 
     auto restored = runtime::RuntimeSession::restore(
         fixture.project, fixture.script_port, test_support::presentation_model(),
-        fixture.presentation, fixture.saves, test_support::save_codec(), slot, "en",
-        fixture.runtime_budget);
+        fixture.presentation, fixture.saves, slot, "en", fixture.runtime_budget);
     REQUIRE(restored);
     REQUIRE(fixture.script_port.ready_locales.size() == 3);
     CHECK(fixture.script_port.ready_locales.back() == "en");
@@ -2010,8 +2006,7 @@ TEST_CASE("On Game Ready runs during candidate construction before replacement c
     REQUIRE(corrupt_request.session_replacement_request);
     auto corrupt = runtime::RuntimeSession::restore(
         fixture.project, fixture.script_port, test_support::presentation_model(),
-        fixture.presentation, fixture.saves, test_support::save_codec(), corrupt_slot, "en",
-        fixture.runtime_budget);
+        fixture.presentation, fixture.saves, corrupt_slot, "en", fixture.runtime_budget);
     REQUIRE_FALSE(corrupt);
     CHECK(fixture.script_port.ready_calls == 3);
 
@@ -4116,8 +4111,7 @@ TEST_CASE("runtime script API remains attached when a requested load candidate f
     REQUIRE(requested.session_replacement_request);
     auto failed = runtime::RuntimeSession::restore(
         fixture.project, fixture.script_port, test_support::presentation_model(),
-        fixture.presentation, fixture.saves, test_support::save_codec(), bad_slot, "en",
-        fixture.runtime_budget);
+        fixture.presentation, fixture.saves, bad_slot, "en", fixture.runtime_budget);
     REQUIRE_FALSE(failed);
 
     REQUIRE(execute_session_lua(

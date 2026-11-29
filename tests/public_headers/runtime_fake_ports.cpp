@@ -1,4 +1,3 @@
-#include <noveltea/core/save_state_codec_port.hpp>
 #include <noveltea/core/typed_save_slot_store.hpp>
 #include <noveltea/runtime/runtime_ports.hpp>
 
@@ -138,28 +137,6 @@ private:
     };
 };
 
-class FakeSaveStateCodecPort final : public noveltea::core::SaveStateCodecPort {
-public:
-    [[nodiscard]] noveltea::core::Result<void, Diagnostics>
-    validate(const noveltea::core::CompiledProject&, const noveltea::core::SaveState&,
-             std::string) const override
-    {
-        return noveltea::core::Result<void, Diagnostics>::success();
-    }
-
-    [[nodiscard]] noveltea::core::Result<std::string, Diagnostics>
-    encode(const noveltea::core::CompiledProject&, const noveltea::core::SaveState&) const override
-    {
-        return noveltea::core::Result<std::string, Diagnostics>::success({});
-    }
-
-    [[nodiscard]] noveltea::core::Result<noveltea::core::SaveState, Diagnostics>
-    decode(const noveltea::core::CompiledProject&, std::string_view, std::string) const override
-    {
-        return noveltea::core::Result<noveltea::core::SaveState, Diagnostics>::failure({});
-    }
-};
-
 class FakeSaveSlotStore final : public noveltea::core::TypedSaveSlotStore {
 public:
     [[nodiscard]] noveltea::core::Result<bool, Diagnostics>
@@ -190,7 +167,6 @@ public:
 static_assert(!std::is_abstract_v<FakeScriptInvocationPort>);
 static_assert(!std::is_abstract_v<FakePresentationModelPort>);
 static_assert(!std::is_abstract_v<FakePresentationRuntimePort>);
-static_assert(!std::is_abstract_v<FakeSaveStateCodecPort>);
 static_assert(!std::is_abstract_v<FakeSaveSlotStore>);
 
 } // namespace

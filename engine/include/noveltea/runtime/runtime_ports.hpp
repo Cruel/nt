@@ -298,10 +298,4 @@ public:
     virtual void terminate(core::PresentationCancellationReason reason) = 0;
 };
 
-class ExternalRequestSink {
-public:
-    virtual ~ExternalRequestSink() = default;
-    virtual void cancel_all(RuntimeCancellationReason reason) = 0;
-};
-
 } // namespace noveltea::runtime

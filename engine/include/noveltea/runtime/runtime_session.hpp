@@ -29,15 +29,14 @@ public:
     [[nodiscard]] static core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>
     create(const core::CompiledProject& project, ScriptInvocationPort& scripts,
            PresentationModelPort& presentation_model, PresentationRuntimePort& presentation,
-           core::TypedSaveSlotStore& saves, const core::SaveStateCodecPort& save_codec,
-           std::string runtime_locale = {}, RuntimeBudgetConfiguration runtime_budget = {},
+           core::TypedSaveSlotStore& saves, std::string runtime_locale = {},
+           RuntimeBudgetConfiguration runtime_budget = {},
            MotionDurationLookup motion_duration_lookup = {});
     [[nodiscard]] static core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>
     restore(const core::CompiledProject& project, ScriptInvocationPort& scripts,
             PresentationModelPort& presentation_model, PresentationRuntimePort& presentation,
-            core::TypedSaveSlotStore& saves, const core::SaveStateCodecPort& save_codec,
-            core::TypedSaveSlotId slot, std::string runtime_locale = {},
-            RuntimeBudgetConfiguration runtime_budget = {},
+            core::TypedSaveSlotStore& saves, core::TypedSaveSlotId slot,
+            std::string runtime_locale = {}, RuntimeBudgetConfiguration runtime_budget = {},
             MotionDurationLookup motion_duration_lookup = {});
     ~RuntimeSession() override;
 
@@ -154,9 +153,8 @@ private:
 
     RuntimeSession(const core::CompiledProject& project, ScriptInvocationPort& scripts,
                    PresentationModelPort& presentation_model, PresentationRuntimePort& presentation,
-                   core::TypedSaveSlotStore& saves, const core::SaveStateCodecPort& save_codec,
-                   std::unique_ptr<RuntimeExecutor> executor, std::string runtime_locale,
-                   RuntimeBudgetConfiguration runtime_budget,
+                   core::TypedSaveSlotStore& saves, std::unique_ptr<RuntimeExecutor> executor,
+                   std::string runtime_locale, RuntimeBudgetConfiguration runtime_budget,
                    MotionDurationLookup motion_duration_lookup) noexcept;
 
     [[nodiscard]] WorkResult apply_input(const core::RuntimeInputMessage& input);

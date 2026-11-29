@@ -11,8 +11,6 @@
 
 namespace noveltea::runtime {
 
-class SessionScriptInvocationPort;
-
 class RuntimeSessionCandidate final {
 public:
     RuntimeSessionCandidate(const RuntimeSessionCandidate&) = delete;
@@ -36,12 +34,11 @@ public:
 
 private:
     friend class RunningGame;
-    RuntimeSessionCandidate(std::unique_ptr<SessionScriptInvocationPort> scripts,
-                            std::unique_ptr<RuntimeSession> session,
+    RuntimeSessionCandidate(ScriptInvocationPort* scripts, std::unique_ptr<RuntimeSession> session,
                             RuntimeDispatchResult initial_result,
                             core::PersistableValue startup_context) noexcept;
 
-    std::unique_ptr<SessionScriptInvocationPort> m_scripts;
+    ScriptInvocationPort* m_scripts = nullptr;
     std::unique_ptr<RuntimeSession> m_session;
     RuntimeDispatchResult m_initial_result;
     core::PersistableValue m_startup_context{core::PersistableValue::Object{}};
@@ -58,7 +55,7 @@ public:
     create(core::LoadedCompiledPackage package, ScriptCertificationPort& script_certifier,
            ScriptInvocationPort& scripts, PresentationModelPort& presentation_model,
            PresentationRuntimePort& presentation, core::TypedSaveSlotStore& saves,
-           const core::SaveStateCodecPort& save_codec, std::string runtime_locale = {},
+           std::string runtime_locale = {},
            core::PersistableValue startup_context = core::PersistableValue{
                core::PersistableValue::Object{}});
 
@@ -89,11 +86,10 @@ private:
     [[nodiscard]] RuntimeSession::MotionDurationLookup motion_duration_lookup() const;
 
     core::LoadedCompiledPackage m_package;
-    std::unique_ptr<SessionScriptInvocationPort> m_script_binding;
+    ScriptInvocationPort* m_scripts = nullptr;
     std::unique_ptr<RuntimeSession> m_session;
     PresentationModelPort* m_presentation_model = nullptr;
     core::TypedSaveSlotStore* m_saves = nullptr;
-    const core::SaveStateCodecPort* m_save_codec = nullptr;
     std::string m_runtime_locale;
     core::PersistableValue m_startup_context{core::PersistableValue::Object{}};
 };

@@ -186,9 +186,8 @@ bool CpuScenario::prepare(const Options& options, std::string& reason)
     model_ = std::make_unique<presentation::RuntimePresentationModel>();
     presentation_ = std::make_unique<Presentation>();
     saves_ = std::make_unique<core::TypedMemorySaveSlotStore>();
-    save_codec_ = std::make_unique<core::JsonSaveStateCodec>();
     auto created = runtime::RuntimeSession::create(*project_, *scripts_, *model_, *presentation_,
-                                                   *saves_, *save_codec_, "en");
+                                                   *saves_, "en");
     if (!created) {
         reason = "Runtime Session create failed: " + diagnostic_reason(created.error());
         return false;
@@ -265,7 +264,6 @@ bool CpuScenario::cleanup(std::string& reason)
 {
     reason.clear();
     session_.reset();
-    save_codec_.reset();
     saves_.reset();
     presentation_.reset();
     model_.reset();

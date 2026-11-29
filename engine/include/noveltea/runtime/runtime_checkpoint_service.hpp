@@ -3,7 +3,6 @@
 #include "noveltea/core/checkpoint_contracts.hpp"
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/save_state.hpp"
-#include "noveltea/core/save_state_codec_port.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -45,8 +44,8 @@ struct RuntimeTransactionMutations {
 // projection.
 class RuntimeCheckpointService final {
 public:
-    RuntimeCheckpointService(const core::CompiledProject& project, core::TypedSaveSlotStore& saves,
-                             const core::SaveStateCodecPort& save_codec) noexcept;
+    RuntimeCheckpointService(const core::CompiledProject& project,
+                             core::TypedSaveSlotStore& saves) noexcept;
 
     [[nodiscard]] const core::CheckpointGenerationState& generations() const noexcept
     {
@@ -118,7 +117,6 @@ private:
 
     const core::CompiledProject& m_project;
     core::TypedSaveSlotStore& m_saves;
-    const core::SaveStateCodecPort& m_save_codec;
     core::CheckpointGenerationState m_generations;
     core::CheckpointReadinessStatus m_readiness;
     std::optional<core::LatestSaveCheckpoint> m_latest_checkpoint;

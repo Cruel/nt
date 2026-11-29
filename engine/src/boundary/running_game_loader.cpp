@@ -5,7 +5,6 @@
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/player_bootstrap.hpp"
 #include "noveltea/core/package_export.hpp"
-#include "noveltea/core/save_state_codec.hpp"
 #include "noveltea/core/json_access.hpp"
 #include "noveltea/presentation/runtime_presentation_model.hpp"
 
@@ -586,9 +585,8 @@ load_running_game(RunningGameLoadInput input, ScriptCertificationPort& script_ce
                   core::TypedSaveSlotStore& saves)
 {
     static presentation::RuntimePresentationModel presentation_model;
-    static const core::JsonSaveStateCodec save_codec;
     return RunningGame::create(std::move(input.package), script_certifier, scripts,
-                               presentation_model, presentation, saves, save_codec,
+                               presentation_model, presentation, saves,
                                std::move(input.runtime_locale), std::move(input.startup_context));
 }
 

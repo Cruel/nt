@@ -110,69 +110,11 @@ void certify_interaction_program(core::Diagnostics& diagnostics, ScriptCertifica
 
 } // namespace
 
-class SessionScriptInvocationPort final : public ScriptInvocationPort {
-public:
-    explicit SessionScriptInvocationPort(ScriptInvocationPort& delegate) noexcept
-        : m_delegate(&delegate)
-    {
-    }
-
-    [[nodiscard]] core::Result<ScriptInvocationOutcome, ScriptInvocationError>
-    invoke(const ScriptInvocationRequest& request,
-           const RuntimeCapabilitySet& capabilities) override
-    {
-        return m_delegate->invoke(request, capabilities);
-    }
-
-    [[nodiscard]] core::Result<ScriptInvocationOutcome, ScriptInvocationError>
-    resume(const core::ScriptInvocationHandle& invocation,
-           const RuntimeCapabilitySet& capabilities) override
-    {
-        return m_delegate->resume(invocation, capabilities);
-    }
-
-    [[nodiscard]] core::Result<ProjectHookInvocationResult, ScriptInvocationError>
-    invoke_project_hook(const ProjectHookInvocationRequest& request,
-                        const RuntimeCapabilitySet& capabilities) override
-    {
-        return m_delegate->invoke_project_hook(request, capabilities);
-    }
-
-    [[nodiscard]] core::Result<void, ScriptInvocationError>
-    run_project_on_game_ready(const RuntimeCapabilitySet& capabilities) override
-    {
-        return m_delegate->run_project_on_game_ready(capabilities);
-    }
-
-    void cancel(const core::ScriptInvocationHandle& invocation,
-                ScriptCancellationReason reason) override
-    {
-        m_delegate->cancel(invocation, reason);
-    }
-
-    void invalidate_capabilities(CapabilityGeneration generation) noexcept override
-    {
-        m_delegate->invalidate_capabilities(generation);
-    }
-
-    void set_runtime_locale(std::string_view locale) noexcept override
-    {
-        m_delegate->set_runtime_locale(locale);
-    }
-
-    void synchronize_runtime_localization(const core::compiled::Localization& localization) override
-    {
-        m_delegate->synchronize_runtime_localization(localization);
-    }
-
-private:
-    ScriptInvocationPort* m_delegate = nullptr;
-};
-
-RuntimeSessionCandidate::RuntimeSessionCandidate(
-    std::unique_ptr<SessionScriptInvocationPort> scripts, std::unique_ptr<RuntimeSession> session,
-    RuntimeDispatchResult initial_result, core::PersistableValue startup_context) noexcept
-    : m_scripts(std::move(scripts)), m_session(std::move(session)),
+RuntimeSessionCandidate::RuntimeSessionCandidate(ScriptInvocationPort* scripts,
+                                                 std::unique_ptr<RuntimeSession> session,
+                                                 RuntimeDispatchResult initial_result,
+                                                 core::PersistableValue startup_context) noexcept
+    : m_scripts(scripts), m_session(std::move(session)),
       m_initial_result(std::move(initial_result)), m_startup_context(std::move(startup_context))
 {
 }
@@ -401,8 +343,7 @@ core::Result<std::unique_ptr<RunningGame>, core::Diagnostics>
 RunningGame::create(core::LoadedCompiledPackage package, ScriptCertificationPort& script_certifier,
                     ScriptInvocationPort& scripts, PresentationModelPort& presentation_model,
                     PresentationRuntimePort& presentation, core::TypedSaveSlotStore& saves,
-                    const core::SaveStateCodecPort& save_codec, std::string runtime_locale,
-                    core::PersistableValue startup_context)
+                    std::string runtime_locale, core::PersistableValue startup_context)
 {
     auto lua_diagnostics = certify_compiled_project_lua(package.project(), script_certifier);
     if (!lua_diagnostics.empty())
@@ -436,15 +377,14 @@ RunningGame::create(core::LoadedCompiledPackage package, ScriptCertificationPort
         runtime_locale = package.project().localization().default_locale;
 
     auto runtime = std::unique_ptr<RunningGame>(new RunningGame(std::move(package)));
-    runtime->m_script_binding = std::make_unique<SessionScriptInvocationPort>(scripts);
+    runtime->m_scripts = &scripts;
     runtime->m_presentation_model = &presentation_model;
     runtime->m_saves = &saves;
-    runtime->m_save_codec = &save_codec;
     runtime->m_runtime_locale = runtime_locale;
     runtime->m_startup_context = std::move(startup_context);
-    auto session = RuntimeSession::create(
-        runtime->m_package.project(), *runtime->m_script_binding, presentation_model, presentation,
-        saves, save_codec, std::move(runtime_locale), {}, runtime->motion_duration_lookup());
+    auto session = RuntimeSession::create(runtime->m_package.project(), scripts, presentation_model,
+                                          presentation, saves, std::move(runtime_locale), {},
+                                          runtime->motion_duration_lookup());
     if (!session)
         return core::Result<std::unique_ptr<RunningGame>, core::Diagnostics>::failure(
             std::move(session).error());
@@ -458,16 +398,15 @@ RunningGame::prepare_reset_candidate(const core::ResetRuntimeInput& reset,
                                      ScriptInvocationPort& scripts,
                                      PresentationRuntimePort& presentation)
 {
-    if (m_presentation_model == nullptr || m_saves == nullptr || m_save_codec == nullptr) {
+    if (m_presentation_model == nullptr || m_saves == nullptr) {
         return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
             {{.code = "runtime.running_game_dependencies_missing",
               .message = "Running game cannot construct a reset candidate"}});
     }
 
-    auto binding = std::make_unique<SessionScriptInvocationPort>(scripts);
-    auto session = RuntimeSession::create(m_package.project(), *binding, *m_presentation_model,
-                                          presentation, *m_saves, *m_save_codec, m_runtime_locale,
-                                          {}, motion_duration_lookup());
+    auto session =
+        RuntimeSession::create(m_package.project(), scripts, *m_presentation_model, presentation,
+                               *m_saves, m_runtime_locale, {}, motion_duration_lookup());
     if (!session)
         return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
             std::move(session).error());
@@ -508,25 +447,23 @@ RunningGame::prepare_reset_candidate(const core::ResetRuntimeInput& reset,
     }
 
     return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::success(
-        std::unique_ptr<RuntimeSessionCandidate>(
-            new RuntimeSessionCandidate(std::move(binding), std::move(*session.value_if()),
-                                        std::move(initial), reset.startup_context)));
+        std::unique_ptr<RuntimeSessionCandidate>(new RuntimeSessionCandidate(
+            &scripts, std::move(*session.value_if()), std::move(initial), reset.startup_context)));
 }
 
 core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>
 RunningGame::prepare_load_candidate(core::TypedSaveSlotId slot, ScriptInvocationPort& scripts,
                                     PresentationRuntimePort& presentation)
 {
-    if (m_presentation_model == nullptr || m_saves == nullptr || m_save_codec == nullptr) {
+    if (m_presentation_model == nullptr || m_saves == nullptr) {
         return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
             {{.code = "runtime.running_game_dependencies_missing",
               .message = "Running game cannot construct a load candidate"}});
     }
 
-    auto binding = std::make_unique<SessionScriptInvocationPort>(scripts);
-    auto session = RuntimeSession::restore(m_package.project(), *binding, *m_presentation_model,
-                                           presentation, *m_saves, *m_save_codec, slot,
-                                           m_runtime_locale, {}, motion_duration_lookup());
+    auto session =
+        RuntimeSession::restore(m_package.project(), scripts, *m_presentation_model, presentation,
+                                *m_saves, slot, m_runtime_locale, {}, motion_duration_lookup());
     if (!session)
         return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
             std::move(session).error());
@@ -545,25 +482,24 @@ RunningGame::prepare_load_candidate(core::TypedSaveSlotId slot, ScriptInvocation
         core::SaveOutcome{slot, core::SaveOutcomeStatus::Loaded, slot.is_autosave()}});
 
     return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::success(
-        std::unique_ptr<RuntimeSessionCandidate>(
-            new RuntimeSessionCandidate(std::move(binding), std::move(*session.value_if()),
-                                        std::move(initial), m_startup_context)));
+        std::unique_ptr<RuntimeSessionCandidate>(new RuntimeSessionCandidate(
+            &scripts, std::move(*session.value_if()), std::move(initial), m_startup_context)));
 }
 
 core::Result<void, core::Diagnostics>
 RunningGame::install_locale_catalog(core::compiled::LocalizationCatalog catalog)
 {
     auto installed = m_package.install_runtime_localization_catalog(std::move(catalog));
-    if (installed && m_script_binding)
-        m_script_binding->synchronize_runtime_localization(m_package.project().localization());
+    if (installed && m_scripts)
+        m_scripts->synchronize_runtime_localization(m_package.project().localization());
     return installed;
 }
 
 void RunningGame::retain_locale_catalogs(std::string_view active_locale)
 {
     m_package.retain_runtime_localization_catalogs(active_locale);
-    if (m_script_binding)
-        m_script_binding->synchronize_runtime_localization(m_package.project().localization());
+    if (m_scripts)
+        m_scripts->synchronize_runtime_localization(m_package.project().localization());
 }
 
 RuntimeDispatchResult RunningGame::commit_locale(std::string locale)
@@ -584,9 +520,9 @@ RunningGame::commit_candidate(std::unique_ptr<RuntimeSessionCandidate> candidate
 {
     if (!candidate)
         return nullptr;
-    auto previous = std::unique_ptr<RuntimeSessionCandidate>(new RuntimeSessionCandidate(
-        std::move(m_script_binding), std::move(m_session), {}, m_startup_context));
-    m_script_binding = std::move(candidate->m_scripts);
+    auto previous = std::unique_ptr<RuntimeSessionCandidate>(
+        new RuntimeSessionCandidate(m_scripts, std::move(m_session), {}, m_startup_context));
+    m_scripts = candidate->m_scripts;
     m_session = std::move(candidate->m_session);
     m_startup_context = std::move(candidate->m_startup_context);
     return previous;

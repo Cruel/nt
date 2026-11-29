@@ -147,7 +147,7 @@ TEST_CASE(
     const auto project = load_fixture("minimal.json");
     auto state = make_state(project);
     core::TypedMemorySaveSlotStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
 
     REQUIRE(service.publish_candidate(state));
     REQUIRE(service.latest_checkpoint());
@@ -184,7 +184,7 @@ TEST_CASE("checkpoint service preserves deterministic projection diagnostic orde
     const auto project = load_fixture("minimal.json");
     auto state = make_state(project);
     core::TypedMemorySaveSlotStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
 
     core::FlowExecutor flow(project, state);
     REQUIRE(flow.block_top(core::FlowBlockerKind::Script));
@@ -208,7 +208,7 @@ TEST_CASE("checkpoint service captures schema-less dynamic Property presence exa
     REQUIRE(properties.set(start, local, core::RuntimeValue{std::string{"checkpoint"}}));
 
     core::TypedMemorySaveSlotStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
     REQUIRE(service.publish_candidate(state));
     REQUIRE(service.latest_checkpoint());
 
@@ -233,7 +233,7 @@ TEST_CASE("checkpoint service retains desired presentation and rejects causal bl
     const auto project = load_fixture("minimal.json");
     auto state = make_state(project);
     core::TypedMemorySaveSlotStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
 
     REQUIRE(state.present_text(project, core::PresentedTextState{std::nullopt, "Visible text"}));
     REQUIRE(service.publish_candidate(state));
@@ -254,7 +254,7 @@ TEST_CASE("checkpoint service preserves retained bytes when encoding fails")
     const auto project = load_fixture("scene-program.json");
     auto state = make_state(project);
     core::TypedMemorySaveSlotStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
     REQUIRE(service.publish_candidate(state));
     const auto retained = *service.latest_checkpoint();
     const auto retained_generations = service.generations();
@@ -277,7 +277,7 @@ TEST_CASE("checkpoint service preserves retained state when candidate validation
     const auto project = load_fixture("minimal.json");
     auto state = make_state(project);
     core::TypedMemorySaveSlotStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
     REQUIRE(service.publish_candidate(state));
     const auto retained = *service.latest_checkpoint();
     const auto retained_generations = service.generations();
@@ -313,7 +313,7 @@ TEST_CASE("checkpoint settlement reports suspended Lua with deterministic revisi
     core::FlowExecutor flow(project, state);
     REQUIRE(flow.block_top(core::FlowBlockerKind::Script));
     core::TypedMemorySaveSlotStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
     const RuntimeCheckpointFacts facts{
         .flow_blocker = state.blocker(),
         .presentation_status = {core::CheckpointStatusRevision::from_number(1), {}},
@@ -335,7 +335,7 @@ TEST_CASE("manual checkpoint save immediately writes the latest retained checkpo
     const auto project = load_fixture("scene-program.json");
     auto state = make_state(project);
     RecordingSaveStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
     REQUIRE(service.publish_candidate(state));
     const auto retained = *service.latest_checkpoint();
 
@@ -365,7 +365,7 @@ TEST_CASE("multiple manual checkpoint requests write the same retained revision"
     const auto project = load_fixture("scene-program.json");
     auto state = make_state(project);
     RecordingSaveStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
     REQUIRE(service.publish_candidate(state));
     REQUIRE(set_global(state, project, "count", std::int64_t{6}));
 
@@ -388,7 +388,7 @@ TEST_CASE("manual checkpoint save remains available while new promotion is ineli
     const auto project = load_fixture("scene-program.json");
     auto state = make_state(project);
     RecordingSaveStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
     REQUIRE(service.publish_candidate(state));
     const auto retained_bytes = service.latest_checkpoint()->encoded_save;
     const auto manual = core::TypedSaveSlotId::manual(3);
@@ -419,7 +419,7 @@ TEST_CASE("deferred autosave targets the next publication and retries identical 
     const auto project = load_fixture("scene-program.json");
     auto state = make_state(project);
     RecordingSaveStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
     REQUIRE(service.publish_candidate(state));
     (void)service.request(core::DeferredAutosaveRequest{});
     REQUIRE(service.settle(state, ready_facts(), {}));
@@ -444,7 +444,7 @@ TEST_CASE("immediate retained write never captures and reports missing retained 
     const auto project = load_fixture("minimal.json");
     auto state = make_state(project);
     RecordingSaveStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
     const auto slot = core::TypedSaveSlotId::autosave();
     auto missing = service.request(core::ImmediateRetainedCheckpointWriteRequest{slot});
     REQUIRE(std::holds_alternative<core::CheckpointSaveFailed>(missing));
@@ -462,7 +462,7 @@ TEST_CASE("manual save without retained state reports missing checkpoint immedia
     const auto project = load_fixture("minimal.json");
     auto state = make_state(project);
     RecordingSaveStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
     core::FlowExecutor flow(project, state);
     REQUIRE(flow.block_top(core::FlowBlockerKind::Presentation));
     const auto slot = core::TypedSaveSlotId::manual(9);
@@ -477,7 +477,7 @@ TEST_CASE("loaded checkpoint becomes exact retained baseline and service reset c
     const auto project = load_fixture("minimal.json");
     auto state = make_state(project);
     RecordingSaveStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
     REQUIRE(service.publish_candidate(state));
     const auto original_revision = service.latest_checkpoint()->revision;
 
@@ -520,7 +520,7 @@ TEST_CASE("checkpoint thumbnail is revision-bound and updates every matching ret
     const auto project = load_fixture("minimal.json");
     auto state = make_state(project);
     core::TypedMemorySaveSlotStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
     const auto presentation = core::PresentationSnapshotRevision::from_number(7);
     REQUIRE(service.publish_candidate(state, presentation));
     REQUIRE(service.latest_checkpoint());
@@ -571,7 +571,7 @@ TEST_CASE("delayed checkpoint thumbnails do not overwrite a newer save in the sa
     const auto project = load_fixture("minimal.json");
     auto state = make_state(project);
     core::TypedMemorySaveSlotStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
     const auto slot = core::TypedSaveSlotId::manual(1);
     const auto untouched = core::TypedSaveSlotId::manual(2);
     REQUIRE(service.publish_candidate(state, core::PresentationSnapshotRevision::from_number(7)));
@@ -614,7 +614,7 @@ TEST_CASE("delayed checkpoint thumbnails preserve deleted and externally replace
     const auto project = load_fixture("minimal.json");
     auto state = make_state(project);
     core::TypedMemorySaveSlotStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
     REQUIRE(service.publish_candidate(state, core::PresentationSnapshotRevision::from_number(7)));
     const auto deleted = core::TypedSaveSlotId::manual(1);
     const auto replaced = core::TypedSaveSlotId::manual(2);
@@ -655,7 +655,7 @@ TEST_CASE("delayed checkpoint thumbnail retries preserve completed writes and ex
     const auto project = load_fixture("minimal.json");
     auto state = make_state(project);
     ThumbnailSaveStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
     REQUIRE(service.publish_candidate(state, core::PresentationSnapshotRevision::from_number(7)));
     const auto first = core::TypedSaveSlotId::manual(1);
     const auto second = core::TypedSaveSlotId::manual(2);
@@ -710,7 +710,7 @@ TEST_CASE("discarding a missed saved thumbnail advances the pending capture queu
     const auto project = load_fixture("minimal.json");
     auto state = make_state(project);
     core::TypedMemorySaveSlotStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
 
     REQUIRE(service.publish_candidate(state, core::PresentationSnapshotRevision::from_number(7)));
     REQUIRE(std::holds_alternative<core::CheckpointWriteSucceeded>(service.request(
@@ -736,7 +736,7 @@ TEST_CASE("checkpoint thumbnail token prevents stale attachment across revision 
     const auto project = load_fixture("minimal.json");
     auto state = make_state(project);
     core::TypedMemorySaveSlotStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
     const auto presentation = core::PresentationSnapshotRevision::from_number(3);
     const auto slot = core::TypedSaveSlotId::manual(3);
     REQUIRE(service.publish_candidate(state, presentation));
@@ -771,7 +771,7 @@ TEST_CASE("checkpoint observation exposes readiness and replay distance without 
     const auto project = load_fixture("minimal.json");
     auto state = make_state(project);
     core::TypedMemorySaveSlotStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
     auto facts = ready_facts();
     facts.presentation_revision = core::PresentationSnapshotRevision::from_number(4);
     REQUIRE(service.settle(state, facts, {.structural = true}));
@@ -802,7 +802,7 @@ TEST_CASE("checkpoint readiness rejects reconstructible activity for another sna
     const auto project = load_fixture("minimal.json");
     auto state = make_state(project);
     core::TypedMemorySaveSlotStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
     auto facts = ready_facts();
     facts.presentation_revision = core::PresentationSnapshotRevision::from_number(9);
     facts.presentation_status = {core::CheckpointStatusRevision::from_number(2),
@@ -828,7 +828,7 @@ TEST_CASE("loaded checkpoint rejects metadata that describes different save cont
     const auto project = load_fixture("minimal.json");
     auto state = make_state(project);
     core::TypedMemorySaveSlotStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
     auto decoded = core::make_save_state(project, state);
     REQUIRE(decoded);
     core::SaveCheckpointMetadata mismatched{.project = decoded.value().metadata.project,
@@ -847,7 +847,7 @@ TEST_CASE("loaded checkpoint without thumbnail captures only when the restored s
     const auto project = load_fixture("minimal.json");
     auto state = make_state(project);
     core::TypedMemorySaveSlotStore saves;
-    RuntimeCheckpointService service(project, saves, test_support::save_codec());
+    RuntimeCheckpointService service(project, saves);
     auto decoded = core::make_save_state(project, state);
     REQUIRE(decoded);
 

@@ -45,7 +45,6 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/runtime_presentation_contracts.hpp
     engine/include/noveltea/core/runtime_value.hpp
     engine/include/noveltea/core/save_state.hpp
-    engine/include/noveltea/core/save_state_codec_port.hpp
     engine/include/noveltea/core/session_operation_id.hpp
     engine/include/noveltea/core/session_state.hpp
     engine/include/noveltea/core/strong_id.hpp
@@ -88,6 +87,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_content
     engine/include/noveltea/core/rich_text_codec.hpp
     engine/include/noveltea/core/runtime_user_settings_codec.hpp
     engine/include/noveltea/core/save_state_codec.hpp
+    engine/include/noveltea/core/save_state_text_codec.hpp
     engine/include/noveltea/render/material_codec.hpp
     engine/include/noveltea/render/shader_compiler.hpp
     engine/include/noveltea/render/shader_manifest.hpp

@@ -2,7 +2,6 @@
 
 #include "benchmark_runner.hpp"
 #include "noveltea/core/compiled_project.hpp"
-#include "noveltea/core/save_state_codec.hpp"
 #include "noveltea/core/typed_save_slot_store.hpp"
 #include "noveltea/presentation/runtime_presentation_model.hpp"
 #include "noveltea/runtime/flow_prediction.hpp"
@@ -48,7 +47,6 @@ private:
     std::unique_ptr<presentation::RuntimePresentationModel> model_;
     std::unique_ptr<Presentation> presentation_;
     std::unique_ptr<core::TypedMemorySaveSlotStore> saves_;
-    std::unique_ptr<core::JsonSaveStateCodec> save_codec_;
     std::unique_ptr<runtime::RuntimeSession> session_;
 };
 

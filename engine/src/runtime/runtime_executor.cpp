@@ -963,10 +963,9 @@ RuntimeExecutor::create(const core::CompiledProject& project, ScriptInvocationPo
 core::Result<std::unique_ptr<RuntimeExecutor>, core::Diagnostics>
 RuntimeExecutor::restore(const core::CompiledProject& project, ScriptInvocationPort& scripts,
                          PresentationModelPort& presentation_model, const core::SaveState& save,
-                         const core::SaveStateCodecPort& save_codec,
                          CapabilityGeneration generation)
 {
-    auto state = core::FlowExecutor::restore_session(project, save, save_codec);
+    auto state = core::FlowExecutor::restore_session(project, save);
     auto* value = state.value_if();
     if (value == nullptr)
         return core::Result<std::unique_ptr<RuntimeExecutor>, core::Diagnostics>::failure(
