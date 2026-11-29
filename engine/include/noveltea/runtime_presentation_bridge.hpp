@@ -34,19 +34,7 @@ struct RuntimePresentationFastForwardResult {
     core::Diagnostics diagnostics;
 };
 
-class RuntimePresentationOperationHandler {
-public:
-    virtual ~RuntimePresentationOperationHandler() = default;
-    [[nodiscard]] virtual RuntimePresentationDispatchResult flush() = 0;
-    [[nodiscard]] virtual core::Diagnostics
-    set_active_text_phase(core::ActiveTextPresentationPhase phase) = 0;
-    [[nodiscard]] virtual core::Diagnostics
-    reconcile_publication(const core::RuntimePresentationSnapshot& snapshot) = 0;
-    virtual void terminate(core::PresentationCancellationReason reason) = 0;
-};
-
-class RuntimePresentationBridge final : public RuntimePresentationOperationHandler,
-                                        public runtime::PresentationRuntimePort,
+class RuntimePresentationBridge final : public runtime::PresentationRuntimePort,
                                         private core::PresentationSnapshotBackendPort,
                                         private core::PresentationOperationBackendPort {
 public:
@@ -58,11 +46,10 @@ public:
     accept(const core::PresentationOperation& operation) override;
     [[nodiscard]] core::Result<runtime::PresentationAcceptance, core::Diagnostics>
     accept(const core::AudioOperation& operation) override;
-    [[nodiscard]] RuntimePresentationDispatchResult flush() override;
+    [[nodiscard]] RuntimePresentationDispatchResult flush();
+    [[nodiscard]] core::Diagnostics set_active_text_phase(core::ActiveTextPresentationPhase phase);
     [[nodiscard]] core::Diagnostics
-    set_active_text_phase(core::ActiveTextPresentationPhase phase) override;
-    [[nodiscard]] core::Diagnostics
-    reconcile_publication(const core::RuntimePresentationSnapshot& snapshot) override;
+    reconcile_publication(const core::RuntimePresentationSnapshot& snapshot);
     [[nodiscard]] core::Diagnostics update_active_scene_prediction(
         const std::optional<runtime::RuntimeSceneExecutionSnapshot>& active_scene,
         const runtime::FlowPredictionContext& context = {});

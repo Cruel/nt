@@ -13,7 +13,7 @@
 #include "noveltea/runtime_audio_adapter.hpp"
 #include "noveltea/runtime_presentation_bridge.hpp"
 #include "noveltea/jobs/inline_job_executor.hpp"
-#include "host/runtime_ui_asset_service.hpp"
+#include "host/project_audio_asset_resolver.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -26,16 +26,16 @@
 #include <vector>
 
 using namespace noveltea;
-using noveltea::host::RuntimeUiProjectAssetService;
+using noveltea::host::ProjectAudioAssetResolver;
 
 static_assert(!std::is_copy_constructible_v<RuntimeAudioAdapter>);
 static_assert(!std::is_copy_assignable_v<RuntimeAudioAdapter>);
 static_assert(!std::is_move_constructible_v<RuntimeAudioAdapter>);
 static_assert(!std::is_move_assignable_v<RuntimeAudioAdapter>);
-static_assert(!std::is_copy_constructible_v<RuntimeUiProjectAssetService>);
-static_assert(!std::is_copy_assignable_v<RuntimeUiProjectAssetService>);
-static_assert(!std::is_move_constructible_v<RuntimeUiProjectAssetService>);
-static_assert(!std::is_move_assignable_v<RuntimeUiProjectAssetService>);
+static_assert(!std::is_copy_constructible_v<ProjectAudioAssetResolver>);
+static_assert(!std::is_copy_assignable_v<ProjectAudioAssetResolver>);
+static_assert(!std::is_move_constructible_v<ProjectAudioAssetResolver>);
+static_assert(!std::is_move_assignable_v<ProjectAudioAssetResolver>);
 
 namespace {
 
@@ -206,7 +206,7 @@ public:
     bool seekable = true;
 };
 
-class MutableAudioAssetService final : public RuntimeUiAssetService {
+class MutableAudioAssetService final : public RuntimeAudioAssetResolver {
 public:
     void bind(core::AssetId asset, std::string path)
     {
@@ -311,7 +311,7 @@ TEST_CASE("runtime audio adapter executes typed playback and completes exact pen
     REQUIRE(audio.initialize(assets));
     assets.bind_audio_loader(&audio);
     PublishedAudioAssets published_audio(assets);
-    RuntimeUiProjectAssetService resolver;
+    ProjectAudioAssetResolver resolver;
     resolver.install(project);
     RuntimeAudioAdapter adapter(audio, resolver, assets);
 
@@ -363,7 +363,7 @@ TEST_CASE("runtime audio play operations overlap by default and channel stop end
     REQUIRE(audio.initialize(assets));
     assets.bind_audio_loader(&audio);
     PublishedAudioAssets published_audio(assets);
-    RuntimeUiProjectAssetService resolver;
+    ProjectAudioAssetResolver resolver;
     resolver.install(project);
     RuntimeAudioAdapter adapter(audio, resolver, assets);
     const auto asset = core::AssetId::create("audio-voice").value();
@@ -410,7 +410,7 @@ TEST_CASE("runtime audio applies semantic gain pan pause mix and owner lifetime"
     REQUIRE(audio.initialize(assets));
     assets.bind_audio_loader(&audio);
     PublishedAudioAssets published_audio(assets);
-    RuntimeUiProjectAssetService resolver;
+    ProjectAudioAssetResolver resolver;
     resolver.install(project);
     RuntimeAudioAdapter adapter(audio, resolver, assets);
 
@@ -464,7 +464,7 @@ TEST_CASE("Voice ducking releases when the active Voice terminates")
     REQUIRE(audio.initialize(assets));
     assets.bind_audio_loader(&audio);
     PublishedAudioAssets published_audio(assets);
-    RuntimeUiProjectAssetService resolver;
+    ProjectAudioAssetResolver resolver;
     resolver.install(project);
     RuntimeAudioAdapter adapter(audio, resolver, assets);
     auto mix = project.settings().audio;
@@ -508,7 +508,7 @@ TEST_CASE("runtime audio adapter destruction releases active backend tracks")
     REQUIRE(audio.initialize(assets));
     assets.bind_audio_loader(&audio);
     PublishedAudioAssets published_audio(assets);
-    RuntimeUiProjectAssetService resolver;
+    ProjectAudioAssetResolver resolver;
     resolver.install(project);
 
     {
@@ -539,7 +539,7 @@ TEST_CASE("runtime presentation bridge owns live audio barrier until backend ter
     REQUIRE(audio.initialize(assets));
     assets.bind_audio_loader(&audio);
     PublishedAudioAssets published_audio(assets);
-    RuntimeUiProjectAssetService resolver;
+    ProjectAudioAssetResolver resolver;
     resolver.install(project);
     RuntimeAudioAdapter adapter(audio, resolver, assets);
     RuntimePresentationBridge bridge(adapter);
@@ -583,7 +583,7 @@ TEST_CASE("standalone causal audio waits for an asynchronous demand lease before
     AudioSystem audio(std::move(backend));
     REQUIRE(audio.initialize(assets));
     assets.bind_audio_loader(&audio);
-    RuntimeUiProjectAssetService resolver;
+    ProjectAudioAssetResolver resolver;
     resolver.install(project);
     RuntimeAudioAdapter adapter(audio, resolver, assets);
     RuntimePresentationBridge bridge(adapter);
@@ -639,7 +639,7 @@ TEST_CASE("standalone cosmetic audio drops asynchronously with a diagnostic on l
     AudioSystem audio(std::move(backend));
     REQUIRE(audio.initialize(assets));
     assets.bind_audio_loader(&audio);
-    RuntimeUiProjectAssetService resolver;
+    ProjectAudioAssetResolver resolver;
     resolver.install(project);
     RuntimeAudioAdapter adapter(audio, resolver, assets);
     RuntimePresentationBridge bridge(adapter);
@@ -691,7 +691,7 @@ TEST_CASE(
     REQUIRE(audio.initialize(assets));
     assets.bind_audio_loader(&audio);
     PublishedAudioAssets published_audio(assets);
-    RuntimeUiProjectAssetService resolver;
+    ProjectAudioAssetResolver resolver;
     resolver.install(project);
     RuntimeAudioAdapter adapter(audio, resolver, assets);
     const auto asset = core::AssetId::create("audio-voice").value();
@@ -791,7 +791,7 @@ TEST_CASE(
     REQUIRE(audio.initialize(assets));
     assets.bind_audio_loader(&audio);
     PublishedAudioAssets published_audio(assets);
-    RuntimeUiProjectAssetService resolver;
+    ProjectAudioAssetResolver resolver;
     resolver.install(project);
     RuntimeAudioAdapter adapter(audio, resolver, assets);
     const auto asset = core::AssetId::create("audio-voice").value();
@@ -841,7 +841,7 @@ TEST_CASE("runtime presentation bridge owns ActiveText barrier without hidden ba
     REQUIRE(audio.initialize(assets));
     assets.bind_audio_loader(&audio);
     PublishedAudioAssets published_audio(assets);
-    RuntimeUiProjectAssetService resolver;
+    ProjectAudioAssetResolver resolver;
     resolver.install(project);
     RuntimeAudioAdapter adapter(audio, resolver, assets);
     RuntimePresentationBridge bridge(adapter);
@@ -871,7 +871,7 @@ TEST_CASE("runtime presentation bridge tracks nonlooping music until backend ter
     REQUIRE(audio.initialize(assets));
     assets.bind_audio_loader(&audio);
     PublishedAudioAssets published_audio(assets);
-    RuntimeUiProjectAssetService resolver;
+    ProjectAudioAssetResolver resolver;
     resolver.install(project);
     RuntimeAudioAdapter adapter(audio, resolver, assets);
     RuntimePresentationBridge bridge(adapter);
@@ -912,7 +912,7 @@ TEST_CASE("runtime presentation bridge retains exact script audio completion tar
     REQUIRE(audio.initialize(assets));
     assets.bind_audio_loader(&audio);
     PublishedAudioAssets published_audio(assets);
-    RuntimeUiProjectAssetService resolver;
+    ProjectAudioAssetResolver resolver;
     resolver.install(project);
     RuntimeAudioAdapter adapter(audio, resolver, assets);
     RuntimePresentationBridge bridge(adapter);
@@ -1266,7 +1266,7 @@ TEST_CASE("locale media transition publishes one shared generation to supplement
     AudioSystem audio(std::move(backend));
     REQUIRE(audio.initialize(assets));
     assets.bind_audio_loader(&audio);
-    RuntimeUiProjectAssetService resolver;
+    ProjectAudioAssetResolver resolver;
     resolver.install(project);
     RuntimeAudioAdapter adapter(audio, resolver, assets);
     RuntimePresentationBridge bridge(adapter);
@@ -1300,7 +1300,7 @@ TEST_CASE("runtime audio adapter completes an awaited fade-out after AudioSystem
     REQUIRE(audio.initialize(assets));
     assets.bind_audio_loader(&audio);
     PublishedAudioAssets published_audio(assets);
-    RuntimeUiProjectAssetService resolver;
+    ProjectAudioAssetResolver resolver;
     resolver.install(project);
     RuntimeAudioAdapter adapter(audio, resolver, assets);
     const auto asset = core::AssetId::create("audio-voice").value();
@@ -1351,7 +1351,7 @@ TEST_CASE("checkpoint load reset stops audio without fabricating completion")
     REQUIRE(audio.initialize(assets));
     assets.bind_audio_loader(&audio);
     PublishedAudioAssets published_audio(assets);
-    RuntimeUiProjectAssetService resolver;
+    ProjectAudioAssetResolver resolver;
     resolver.install(project);
     RuntimeAudioAdapter adapter(audio, resolver, assets);
 

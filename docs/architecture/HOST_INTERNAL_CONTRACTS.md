@@ -15,22 +15,13 @@ facade.
 
 ## Runtime dispatch and publication
 
-`runtime_host_contracts.hpp` defines:
-
-- `HostRuntimeDispatchResult`, a move boundary over exactly one settled
-  `runtime::RuntimeDispatchResult`. It preserves input disposition, the optional coherent
-  `RuntimePublication`, ordered `RuntimeEvent` values, diagnostics, and budget outcome without
-  reopening runtime transactions;
-- `RuntimeInputSink`, the typed target used by RuntimeUI and preview input sources;
-- `RuntimeInputSource`, the explicit binding contract for those sources; and
-- `RuntimePublicationSink`, the one-way typed publication application seam that RuntimeUI will
-  implement during its host detachment; and
-- `RuntimeObservationSink`, the optional typed preview/devtools seam for the observations and ordered
-  events retained by `GameHost` without exposing mutable runtime state.
-
-An accepted host result means only that the runtime disposition is not `Failed`. It does not imply
-that a new publication was produced. Events and diagnostics remain ordered output from the same
-dispatch and must not cause recursive dispatch.
+`runtime_host_contracts.hpp` defines `HostRuntimeDiagnosticRecord`, pairing a retained
+`core::Diagnostic` with the `HostFrameStage` that emitted it. `GameHost` returns
+`runtime::RuntimeDispatchResult` directly without an intermediate host copy; an accepted result
+means only that the runtime disposition is not `Failed`, and does not imply that a new publication
+was produced. Events and diagnostics remain ordered output from the same dispatch and must not cause
+recursive dispatch. `GameHost` pushes immutable gameplay UI projections through `RuntimeUiHost` and
+retains its latest publication, observations, and ordered events for direct read-only inspection.
 
 `HostInputRouter` remains the sole RmlUi/Layout admission authority. After it projects host pointer
 coordinates and admits gameplay, `WorldHotspotController` performs backend-neutral hit testing and
@@ -58,25 +49,12 @@ Results distinguish creation, replacement, update, removal, recreation, no-op, s
 failure and retain typed diagnostics. This is the seam later owned by `LayoutRealizer`; it is not a
 second logical Layout manager.
 
-## Preview requests
-
-`preview_host_contracts.hpp` defines a request envelope with a request ID and host generation. Its
-closed payload variant covers the currently retained preview workflows: decoded Layout and shader
-documents, project loading, typed runtime input, tooling Lua, fast-forward/debug snapshots, display
-override, screenshots, and direct preview audio.
-
-The request contains no JSON value or backend handle. JSON parsing and protocol validation remain at
-the editor/content boundary. `PreviewResult` returns an explicit disposition, typed runtime/text/
-capture payload where applicable, and diagnostics. Later `PreviewHost` must reject stale host
-generations rather than retaining callbacks into replaced runtime or backend state.
-
-## Lifecycle, backend notification, and frame stages
+## Generations and frame stages
 
 `host_lifecycle_contracts.hpp` defines:
 
-- explicit host lifecycle states and shutdown reasons;
-- monotonic host and backend generations;
-- typed before/after backend-reset and backend-reload notifications; and
+- monotonic `HostGeneration` and `BackendGeneration` identifiers used to reject stale completions,
+  Layout realizations, and captures; and
 - stable `HostFrameStage` identifiers in execution order for diagnostics and characterization tests.
 
 The frame-stage vocabulary records orchestration order only. It does not make lower runtime or

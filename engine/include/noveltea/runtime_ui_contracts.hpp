@@ -56,11 +56,4 @@ public:
                                                      const std::function<bool()>& dispatch) = 0;
 };
 
-class RuntimeUiAssetService {
-public:
-    virtual ~RuntimeUiAssetService() = default;
-
-    [[nodiscard]] virtual std::optional<std::string> resolve(const core::AssetId& asset) const = 0;
-};
-
 } // namespace noveltea

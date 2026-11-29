@@ -1,8 +1,9 @@
 #pragma once
 
-#include "noveltea/runtime_ui_contracts.hpp"
+#include "noveltea/runtime_audio_adapter.hpp"
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace noveltea::core {
@@ -11,15 +12,15 @@ class CompiledProject;
 
 namespace noveltea::host {
 
-class RuntimeUiProjectAssetService final : public RuntimeUiAssetService {
+class ProjectAudioAssetResolver final : public RuntimeAudioAssetResolver {
 public:
-    RuntimeUiProjectAssetService() = default;
-    ~RuntimeUiProjectAssetService() override = default;
+    ProjectAudioAssetResolver() = default;
+    ~ProjectAudioAssetResolver() override = default;
 
-    RuntimeUiProjectAssetService(const RuntimeUiProjectAssetService&) = delete;
-    RuntimeUiProjectAssetService& operator=(const RuntimeUiProjectAssetService&) = delete;
-    RuntimeUiProjectAssetService(RuntimeUiProjectAssetService&&) = delete;
-    RuntimeUiProjectAssetService& operator=(RuntimeUiProjectAssetService&&) = delete;
+    ProjectAudioAssetResolver(const ProjectAudioAssetResolver&) = delete;
+    ProjectAudioAssetResolver& operator=(const ProjectAudioAssetResolver&) = delete;
+    ProjectAudioAssetResolver(ProjectAudioAssetResolver&&) = delete;
+    ProjectAudioAssetResolver& operator=(ProjectAudioAssetResolver&&) = delete;
 
     void install(const core::CompiledProject& project, std::string_view active_locale = {});
     void clear() noexcept { m_assets.clear(); }

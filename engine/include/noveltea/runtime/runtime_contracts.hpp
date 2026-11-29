@@ -110,6 +110,13 @@ struct RuntimeDispatchResult {
     std::vector<RuntimeEvent> events;
     core::Diagnostics diagnostics;
     RuntimeBudgetOutcome budget;
+
+    [[nodiscard]] bool accepted() const noexcept
+    {
+        return disposition != RuntimeInputDisposition::Failed;
+    }
+
+    [[nodiscard]] bool has_publication() const noexcept { return publication.has_value(); }
 };
 
 enum class MutationImpact : std::uint8_t {

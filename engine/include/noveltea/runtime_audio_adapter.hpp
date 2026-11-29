@@ -3,10 +3,11 @@
 #include "noveltea/audio/audio_system.hpp"
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/presentation/runtime_presentation.hpp"
-#include "noveltea/runtime_ui_contracts.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace noveltea {
@@ -21,9 +22,16 @@ struct RuntimeAudioPreparationFailure {
     core::Diagnostic diagnostic;
 };
 
+class RuntimeAudioAssetResolver {
+public:
+    virtual ~RuntimeAudioAssetResolver() = default;
+
+    [[nodiscard]] virtual std::optional<std::string> resolve(const core::AssetId& asset) const = 0;
+};
+
 class RuntimeAudioAdapter final {
 public:
-    RuntimeAudioAdapter(AudioSystem& audio, const RuntimeUiAssetService& assets,
+    RuntimeAudioAdapter(AudioSystem& audio, const RuntimeAudioAssetResolver& assets,
                         assets::AssetManager& typed_assets) noexcept
         : m_audio(audio), m_assets(assets), m_typed_assets(typed_assets)
     {
@@ -122,7 +130,7 @@ private:
     void refresh_mix_and_pause() noexcept;
 
     AudioSystem& m_audio;
-    const RuntimeUiAssetService& m_assets;
+    const RuntimeAudioAssetResolver& m_assets;
     assets::AssetManager& m_typed_assets;
     std::vector<ActiveTrack> m_active;
     std::vector<RealizedDesiredTrack> m_desired;

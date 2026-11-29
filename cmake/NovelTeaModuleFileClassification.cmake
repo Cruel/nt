@@ -327,9 +327,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/host/presentation_layout_reconciler.hpp
     engine/src/host/preview_host.cpp
     engine/src/host/preview_host.hpp
-    engine/src/host/preview_host_contracts.hpp
+    engine/src/host/project_audio_asset_resolver.hpp
     engine/src/host/runtime_host_contracts.hpp
-    engine/src/host/runtime_ui_asset_service.hpp
     engine/src/host/runtime_ui_host.hpp
     engine/src/host/screenshot_capture.cpp
     engine/src/host/screenshot_capture.hpp
@@ -364,7 +363,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/runtime_audio_adapter.cpp
     engine/src/runtime_presentation_bridge.cpp
     engine/src/runtime_preview_controller.cpp
-    engine/src/host/runtime_ui_asset_service.cpp
+    engine/src/host/project_audio_asset_resolver.cpp
     engine/src/surface.cpp
     engine/src/text/text_asset_loader.cpp
     engine/src/text/text_breaks.cpp

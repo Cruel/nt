@@ -1,8 +1,8 @@
 #pragma once
 
 #include "host/layout_realization_contracts.hpp"
+#include "host/project_audio_asset_resolver.hpp"
 #include "host/runtime_host_contracts.hpp"
-#include "host/runtime_ui_asset_service.hpp"
 #include "host/runtime_ui_host.hpp"
 
 #include "noveltea/assets/asset_manager.hpp"
@@ -88,7 +88,7 @@ struct GameHostLoadHooks {
         restore_previous_resources;
 };
 
-class GameHost final : public RuntimeInputSink {
+class GameHost final {
 public:
     struct Dependencies {
         assets::AssetManager& content_assets;
@@ -97,8 +97,6 @@ public:
         RuntimeUiHost& runtime_ui;
         LayoutRealizationSink* layout_realizer = nullptr;
         AudioSystem& audio;
-        RuntimePublicationSink* preview_publication_sink = nullptr;
-        RuntimeObservationSink* observation_sink = nullptr;
         core::RuntimeClock& runtime_clock;
         GameHostHostValues& host_values;
         presentation::RuntimeSystemLayoutHost& system_layout_host;
@@ -138,12 +136,12 @@ public:
     load_compiled_project(GameHostLoadRequest request,
                           std::shared_ptr<assets::ZipAssetSource> runtime_package_source,
                           const GameHostLoadHooks& hooks);
-    [[nodiscard]] HostRuntimeDispatchResult
-    submit_runtime_input(core::RuntimeInputMessage input) override;
-    [[nodiscard]] HostRuntimeDispatchResult commit_runtime_locale(std::string locale);
-    [[nodiscard]] HostRuntimeDispatchResult reconcile_committed_locale_cues();
-    [[nodiscard]] HostRuntimeDispatchResult submit_runtime_input(GameSessionGeneration generation,
-                                                                 core::RuntimeInputMessage input);
+    [[nodiscard]] runtime::RuntimeDispatchResult
+    submit_runtime_input(core::RuntimeInputMessage input);
+    [[nodiscard]] runtime::RuntimeDispatchResult commit_runtime_locale(std::string locale);
+    [[nodiscard]] runtime::RuntimeDispatchResult reconcile_committed_locale_cues();
+    [[nodiscard]] runtime::RuntimeDispatchResult
+    submit_runtime_input(GameSessionGeneration generation, core::RuntimeInputMessage input);
     [[nodiscard]] bool submit_runtime_ui_shell_command(core::RuntimeShellCommand command);
     [[nodiscard]] bool advance(GameHostAdvanceInput input);
     [[nodiscard]] bool dispatch_pending_runtime_inputs();
@@ -163,7 +161,7 @@ public:
                                core::RuntimeInputMessage input);
     [[nodiscard]] bool suspend_host() noexcept;
     [[nodiscard]] bool resume_host() noexcept;
-    [[nodiscard]] bool begin_backend_reset(BackendResetReason reason) noexcept;
+    [[nodiscard]] bool begin_backend_reset() noexcept;
     [[nodiscard]] core::Result<void, core::Diagnostics> finish_backend_reset();
     void shutdown() noexcept;
 
@@ -213,14 +211,6 @@ public:
         return m_dependencies.layout_realizer;
     }
     [[nodiscard]] AudioSystem& audio() noexcept { return m_dependencies.audio; }
-    [[nodiscard]] RuntimePublicationSink* preview_publication_sink() const noexcept
-    {
-        return m_dependencies.preview_publication_sink;
-    }
-    [[nodiscard]] RuntimeObservationSink* observation_sink() const noexcept
-    {
-        return m_dependencies.observation_sink;
-    }
     [[nodiscard]] core::RuntimeClock& runtime_clock() noexcept
     {
         return m_dependencies.runtime_clock;
@@ -233,14 +223,6 @@ public:
     void bind_layout_realizer(LayoutRealizationSink* layout_realizer) noexcept
     {
         m_dependencies.layout_realizer = layout_realizer;
-    }
-    void bind_preview_publication_sink(RuntimePublicationSink* sink) noexcept
-    {
-        m_dependencies.preview_publication_sink = sink;
-    }
-    void bind_observation_sink(RuntimeObservationSink* sink) noexcept
-    {
-        m_dependencies.observation_sink = sink;
     }
 
     [[nodiscard]] core::TypedSaveSlotStore& save_slots() noexcept { return *m_save_slots; }
@@ -336,22 +318,22 @@ private:
     prepare_runtime_replacement_candidate(const core::RuntimeInputMessage& input,
                                           script::ScriptRuntime& candidate_scripts,
                                           RunningGamePresentationPort& candidate_presentation);
-    [[nodiscard]] HostRuntimeDispatchResult
+    [[nodiscard]] runtime::RuntimeDispatchResult
     replace_runtime_session(const core::RuntimeInputMessage& input,
                             std::vector<script::ScriptDebugMessage>& committed_debug_messages);
-    [[nodiscard]] HostRuntimeDispatchResult
+    [[nodiscard]] runtime::RuntimeDispatchResult
     submit_generation_replacement(core::RuntimeInputMessage input, bool stopping);
-    [[nodiscard]] HostRuntimeDispatchResult
+    [[nodiscard]] runtime::RuntimeDispatchResult
     submit_regular_runtime_input(core::RuntimeInputMessage input, bool stopping);
     void rollback_runtime_locale(const std::string& previous_locale,
                                  core::Diagnostics& application_diagnostics);
     void finalize_runtime_dispatch(
-        HostRuntimeDispatchResult& result, const core::RuntimeInputMessage& input, bool stopping,
-        bool runtime_replaced, const core::RuntimeInputMessage* replacement_input,
+        runtime::RuntimeDispatchResult& result, const core::RuntimeInputMessage& input,
+        bool stopping, bool runtime_replaced, const core::RuntimeInputMessage* replacement_input,
         std::span<const script::ScriptDebugMessage> replacement_debug_messages);
-    [[nodiscard]] HostRuntimeDispatchResult
+    [[nodiscard]] runtime::RuntimeDispatchResult
     stale_runtime_input_result(GameSessionGeneration generation);
-    [[nodiscard]] HostRuntimeDispatchResult lifecycle_noop_result() const noexcept;
+    [[nodiscard]] runtime::RuntimeDispatchResult lifecycle_noop_result() const noexcept;
     void retain_runtime_diagnostics(HostFrameStage stage, const core::Diagnostics& diagnostics);
     [[nodiscard]] bool apply_runtime_publication(const runtime::RuntimePublication& publication,
                                                  std::span<const runtime::RuntimeEvent> events,
@@ -368,7 +350,7 @@ private:
 
     // Declaration order is intentional: the copied asset lookup outlives the audio adapter, and
     // the audio adapter outlives the presentation bridge that borrows it.
-    RuntimeUiProjectAssetService m_runtime_ui_asset_service;
+    ProjectAudioAssetResolver m_project_audio_assets;
     RuntimeAudioAdapter m_runtime_audio_adapter;
     RuntimePresentationBridge m_runtime_presentation;
     presentation::RuntimeLayoutManager m_runtime_layouts;

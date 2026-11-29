@@ -345,7 +345,6 @@ Engine::Impl::Impl()
       m_layout_realizer(m_assets, m_runtime_ui), m_game_host(host::GameHost::Dependencies {
           .content_assets = m_assets, .script_invocations = m_scripts, .save_slots = m_typed_saves,
           .runtime_ui = m_runtime_ui, .layout_realizer = &m_layout_realizer, .audio = m_audio,
-          .preview_publication_sink = nullptr, .observation_sink = nullptr,
           .runtime_clock = m_runtime_clock, .host_values = m_game_host_values,
           .system_layout_host = *this, .world_transitions = &m_world_transitions,
           .script_certifier = m_scripts,

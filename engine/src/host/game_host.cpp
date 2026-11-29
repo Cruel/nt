@@ -34,9 +34,9 @@ bool replaces_runtime_generation(const core::RuntimeInputMessage& input) noexcep
            std::holds_alternative<core::LoadRuntimeInput>(input);
 }
 
-HostRuntimeDispatchResult failed_runtime_replacement(core::Diagnostics diagnostics)
+runtime::RuntimeDispatchResult failed_runtime_replacement(core::Diagnostics diagnostics)
 {
-    HostRuntimeDispatchResult result;
+    runtime::RuntimeDispatchResult result;
     result.disposition = runtime::RuntimeInputDisposition::Failed;
     result.diagnostics = std::move(diagnostics);
     return result;
@@ -324,7 +324,7 @@ private:
 
 GameHost::GameHost(Dependencies dependencies) noexcept
     : m_dependencies(dependencies), m_save_slots(&dependencies.save_slots),
-      m_runtime_audio_adapter(dependencies.audio, m_runtime_ui_asset_service,
+      m_runtime_audio_adapter(dependencies.audio, m_project_audio_assets,
                               dependencies.content_assets),
       m_runtime_presentation(m_runtime_audio_adapter),
       m_system_layouts(dependencies.system_layout_host)
@@ -610,8 +610,8 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
 
         m_runtime_audio_adapter.set_mix_settings(
             m_running_game->package().project().settings().audio);
-        m_runtime_ui_asset_service.install(m_running_game->package().project(),
-                                           m_running_game->runtime_locale());
+        m_project_audio_assets.install(m_running_game->package().project(),
+                                       m_running_game->runtime_locale());
         m_dependencies.script_certifier.synchronize_project_data_assets(
             m_running_game->package().project());
         if (hooks.restore_previous_resources) {
@@ -640,8 +640,8 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
     m_runtime_publication = **candidate_publication;
     m_runtime_events = std::move(candidate_events);
     m_runtime_observations = (*candidate_publication)->observations;
-    m_runtime_ui_asset_service.install(m_running_game->package().project(),
-                                       m_running_game->runtime_locale());
+    m_project_audio_assets.install(m_running_game->package().project(),
+                                   m_running_game->runtime_locale());
     m_dependencies.script_certifier.synchronize_project_data_assets(
         m_running_game->package().project());
 
@@ -725,7 +725,7 @@ GameHost::prepare_runtime_replacement_candidate(const core::RuntimeInputMessage&
                                                   candidate_scripts, candidate_presentation);
 }
 
-HostRuntimeDispatchResult
+runtime::RuntimeDispatchResult
 GameHost::replace_runtime_session(const core::RuntimeInputMessage& input,
                                   std::vector<script::ScriptDebugMessage>& committed_debug_messages)
 {
@@ -809,10 +809,10 @@ GameHost::replace_runtime_session(const core::RuntimeInputMessage& input,
     previous_scripts.reset();
     previous_presentation.reset();
     candidate_debug.release_to(committed_debug_messages);
-    return HostRuntimeDispatchResult::from_runtime(std::move(runtime_result));
+    return runtime_result;
 }
 
-HostRuntimeDispatchResult GameHost::submit_runtime_input(core::RuntimeInputMessage input)
+runtime::RuntimeDispatchResult GameHost::submit_runtime_input(core::RuntimeInputMessage input)
 {
     return submit_runtime_input(m_session_generation, std::move(input));
 }
@@ -831,10 +831,10 @@ void GameHost::rollback_runtime_locale(const std::string& previous_locale,
     core::append_diagnostics(application_diagnostics, std::move(rollback_diagnostics));
 }
 
-HostRuntimeDispatchResult GameHost::commit_runtime_locale(std::string locale)
+runtime::RuntimeDispatchResult GameHost::commit_runtime_locale(std::string locale)
 {
     if (!m_running_game) {
-        HostRuntimeDispatchResult result;
+        runtime::RuntimeDispatchResult result;
         result.disposition = runtime::RuntimeInputDisposition::Failed;
         result.diagnostics = one({.code = "host.locale_change_without_game",
                                   .message = "Locale change requires an active running game"});
@@ -842,7 +842,7 @@ HostRuntimeDispatchResult GameHost::commit_runtime_locale(std::string locale)
     }
     if (m_dispatch_active || m_backend_reset_active ||
         (mandatory_assets_pending() && !m_runtime_presentation.mandatory_asset_commit_held())) {
-        HostRuntimeDispatchResult result;
+        runtime::RuntimeDispatchResult result;
         result.disposition = runtime::RuntimeInputDisposition::Failed;
         result.diagnostics =
             one({.code = "host.locale_change_not_ready",
@@ -856,7 +856,7 @@ HostRuntimeDispatchResult GameHost::commit_runtime_locale(std::string locale)
     if (!result.diagnostics.empty()) {
         retain_runtime_diagnostics(HostFrameStage::AdvanceRuntime, result.diagnostics);
         m_dispatch_active = false;
-        return HostRuntimeDispatchResult::from_runtime(std::move(result));
+        return result;
     }
 
     core::Diagnostics application_diagnostics;
@@ -883,19 +883,19 @@ HostRuntimeDispatchResult GameHost::commit_runtime_locale(std::string locale)
         core::append_diagnostics(result.diagnostics, std::move(application_diagnostics));
         result.disposition = runtime::RuntimeInputDisposition::Failed;
     } else {
-        m_runtime_ui_asset_service.install(m_running_game->package().project(),
-                                           m_running_game->runtime_locale());
+        m_project_audio_assets.install(m_running_game->package().project(),
+                                       m_running_game->runtime_locale());
         deliver_runtime_ui_events(result.events);
     }
     m_system_layouts.refresh();
     m_dispatch_active = false;
-    return HostRuntimeDispatchResult::from_runtime(std::move(result));
+    return result;
 }
 
-HostRuntimeDispatchResult GameHost::reconcile_committed_locale_cues()
+runtime::RuntimeDispatchResult GameHost::reconcile_committed_locale_cues()
 {
     if (!m_running_game) {
-        HostRuntimeDispatchResult result;
+        runtime::RuntimeDispatchResult result;
         result.disposition = runtime::RuntimeInputDisposition::Failed;
         result.diagnostics =
             one({.code = "host.locale_cue_reconciliation_without_game",
@@ -903,7 +903,7 @@ HostRuntimeDispatchResult GameHost::reconcile_committed_locale_cues()
         return result;
     }
     if (m_dispatch_active || m_backend_reset_active || mandatory_assets_pending()) {
-        HostRuntimeDispatchResult result;
+        runtime::RuntimeDispatchResult result;
         result.disposition = runtime::RuntimeInputDisposition::Failed;
         result.diagnostics = one(
             {.code = "host.locale_cue_reconciliation_not_ready",
@@ -944,7 +944,7 @@ HostRuntimeDispatchResult GameHost::reconcile_committed_locale_cues()
     }
     m_system_layouts.refresh();
     m_dispatch_active = false;
-    return HostRuntimeDispatchResult::from_runtime(std::move(result));
+    return result;
 }
 
 bool GameHost::submit_runtime_ui_shell_command(GameSessionGeneration generation,
@@ -1015,13 +1015,13 @@ bool GameHost::dispatch_runtime_ui_layout_event(GameSessionGeneration generation
     return consumed;
 }
 
-HostRuntimeDispatchResult GameHost::submit_runtime_input(GameSessionGeneration generation,
-                                                         core::RuntimeInputMessage input)
+runtime::RuntimeDispatchResult GameHost::submit_runtime_input(GameSessionGeneration generation,
+                                                              core::RuntimeInputMessage input)
 {
     if (!accepts(generation))
         return stale_runtime_input_result(generation);
     if (m_backend_reset_active) {
-        HostRuntimeDispatchResult result;
+        runtime::RuntimeDispatchResult result;
         result.disposition = runtime::RuntimeInputDisposition::Failed;
         result.diagnostics = one(
             {.code = "host.runtime_input_during_backend_reset",
@@ -1031,7 +1031,7 @@ HostRuntimeDispatchResult GameHost::submit_runtime_input(GameSessionGeneration g
     }
     if (m_runtime_presentation.mandatory_assets_pending() && !is_stop_input(input) &&
         !replaces_runtime_generation(input)) {
-        HostRuntimeDispatchResult result;
+        runtime::RuntimeDispatchResult result;
         result.disposition = runtime::RuntimeInputDisposition::Failed;
         result.diagnostics = one(
             {.code = "host.runtime_input_blocked_by_mandatory_assets",
@@ -1039,7 +1039,7 @@ HostRuntimeDispatchResult GameHost::submit_runtime_input(GameSessionGeneration g
         return result;
     }
     if (!m_running_game) {
-        HostRuntimeDispatchResult result;
+        runtime::RuntimeDispatchResult result;
         result.disposition = runtime::RuntimeInputDisposition::Failed;
         result.diagnostics = one({.code = "host.runtime_input_without_game",
                                   .message = "Runtime input requires an active running game"});
@@ -1051,7 +1051,7 @@ HostRuntimeDispatchResult GameHost::submit_runtime_input(GameSessionGeneration g
     if (is_stop_input(input) && m_lifecycle_state == LoadedGameLifecycleState::Stopped)
         return lifecycle_noop_result();
     if (m_dispatch_active) {
-        HostRuntimeDispatchResult result;
+        runtime::RuntimeDispatchResult result;
         result.disposition = runtime::RuntimeInputDisposition::Failed;
         result.diagnostics =
             one({.code = "host.reentrant_runtime_dispatch",
@@ -1070,8 +1070,8 @@ HostRuntimeDispatchResult GameHost::submit_runtime_input(GameSessionGeneration g
                                 : submit_regular_runtime_input(std::move(input), stopping);
 }
 
-HostRuntimeDispatchResult GameHost::submit_generation_replacement(core::RuntimeInputMessage input,
-                                                                  bool stopping)
+runtime::RuntimeDispatchResult
+GameHost::submit_generation_replacement(core::RuntimeInputMessage input, bool stopping)
 {
     std::vector<script::ScriptDebugMessage> replacement_debug_messages;
     auto result = replace_runtime_session(input, replacement_debug_messages);
@@ -1081,8 +1081,8 @@ HostRuntimeDispatchResult GameHost::submit_generation_replacement(core::RuntimeI
     return result;
 }
 
-HostRuntimeDispatchResult GameHost::submit_regular_runtime_input(core::RuntimeInputMessage input,
-                                                                 bool stopping)
+runtime::RuntimeDispatchResult
+GameHost::submit_regular_runtime_input(core::RuntimeInputMessage input, bool stopping)
 {
     auto runtime_result = m_running_game->session().dispatch(input);
     if (runtime_result.session_replacement_request && runtime_result.diagnostics.empty()) {
@@ -1098,9 +1098,8 @@ HostRuntimeDispatchResult GameHost::submit_regular_runtime_input(core::RuntimeIn
         runtime_result.disposition = runtime::RuntimeInputDisposition::Failed;
     }
 
-    auto result = HostRuntimeDispatchResult::from_runtime(std::move(runtime_result));
-    finalize_runtime_dispatch(result, input, stopping, false, nullptr, {});
-    return result;
+    finalize_runtime_dispatch(runtime_result, input, stopping, false, nullptr, {});
+    return runtime_result;
 }
 
 #if defined(__EMSCRIPTEN__)
@@ -1109,7 +1108,7 @@ HostRuntimeDispatchResult GameHost::submit_regular_runtime_input(core::RuntimeIn
 __attribute__((noinline))
 #endif
 void GameHost::finalize_runtime_dispatch(
-    HostRuntimeDispatchResult& result, const core::RuntimeInputMessage& input, bool stopping,
+    runtime::RuntimeDispatchResult& result, const core::RuntimeInputMessage& input, bool stopping,
     bool runtime_replaced, const core::RuntimeInputMessage* replacement_input,
     std::span<const script::ScriptDebugMessage> replacement_debug_messages)
 {
@@ -1145,10 +1144,6 @@ void GameHost::finalize_runtime_dispatch(
         application_accepted =
             apply_runtime_publication(*result.publication, result.events, application_diagnostics);
         publication_deferred = m_runtime_presentation.mandatory_assets_pending();
-    } else if (m_dependencies.observation_sink) {
-        m_runtime_events = result.events;
-        m_dependencies.observation_sink->observe_runtime_outputs(m_runtime_observations,
-                                                                 result.events);
     } else {
         m_runtime_events = result.events;
     }
@@ -1330,9 +1325,8 @@ bool GameHost::resume_host() noexcept
     return true;
 }
 
-bool GameHost::begin_backend_reset(BackendResetReason reason) noexcept
+bool GameHost::begin_backend_reset() noexcept
 {
-    (void)reason;
     if (m_backend_reset_active)
         return false;
     m_backend_reset_active = true;
@@ -1423,7 +1417,7 @@ void GameHost::detach_runtime_bindings() noexcept
     m_dependencies.runtime_ui.clear_gameplay_cursor();
     m_system_layouts.reset();
     m_runtime_layouts.reset();
-    m_runtime_ui_asset_service.clear();
+    m_project_audio_assets.clear();
     m_dependencies.script_certifier.clear_project_data_assets();
 }
 
@@ -1457,9 +1451,10 @@ void GameHost::deliver_runtime_ui_events(std::span<const runtime::RuntimeEvent> 
     }
 }
 
-HostRuntimeDispatchResult GameHost::stale_runtime_input_result(GameSessionGeneration generation)
+runtime::RuntimeDispatchResult
+GameHost::stale_runtime_input_result(GameSessionGeneration generation)
 {
-    HostRuntimeDispatchResult result;
+    runtime::RuntimeDispatchResult result;
     result.disposition = runtime::RuntimeInputDisposition::Failed;
     result.diagnostics =
         one({.code = "host.stale_runtime_input_generation",
@@ -1470,9 +1465,9 @@ HostRuntimeDispatchResult GameHost::stale_runtime_input_result(GameSessionGenera
     return result;
 }
 
-HostRuntimeDispatchResult GameHost::lifecycle_noop_result() const noexcept
+runtime::RuntimeDispatchResult GameHost::lifecycle_noop_result() const noexcept
 {
-    HostRuntimeDispatchResult result;
+    runtime::RuntimeDispatchResult result;
     result.disposition = runtime::RuntimeInputDisposition::Handled;
     return result;
 }
@@ -1553,19 +1548,6 @@ bool GameHost::publish_runtime_publication(const runtime::RuntimePublication& pu
         accepted = false;
     }
 
-    if (m_dependencies.preview_publication_sink) {
-        auto preview =
-            m_dependencies.preview_publication_sink->apply_runtime_publication(publication);
-        if (!preview) {
-            auto diagnostics = std::move(preview).error();
-            retain_runtime_diagnostics(HostFrameStage::UpdateRuntimeUi, diagnostics);
-            core::append_diagnostics(application_diagnostics, std::move(diagnostics));
-            accepted = false;
-        }
-    }
-    if (m_dependencies.observation_sink) {
-        m_dependencies.observation_sink->observe_runtime_outputs(publication.observations, events);
-    }
     return accepted;
 }
 

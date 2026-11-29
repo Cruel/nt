@@ -92,41 +92,6 @@ public:
     std::optional<RecreateLayoutRealizationsRequest> last_recreate;
 };
 
-class FakePublicationSink final : public RuntimePublicationSink {
-public:
-    [[nodiscard]] core::Result<void, core::Diagnostics>
-    apply_runtime_publication(const runtime::RuntimePublication& publication) override
-    {
-        revisions.push_back(publication.revision);
-        if (fail_next) {
-            fail_next = false;
-            return core::Result<void, core::Diagnostics>::failure(
-                {{.code = "host.test_preview_publication_failed",
-                  .message = "Preview publication failed for test"}});
-        }
-        if (on_apply)
-            on_apply();
-        return core::Result<void, core::Diagnostics>::success();
-    }
-
-    std::vector<runtime::RuntimePublicationRevision> revisions;
-    bool fail_next = false;
-    std::function<void()> on_apply;
-};
-
-class FakeObservationSink final : public RuntimeObservationSink {
-public:
-    void observe_runtime_outputs(const runtime::RuntimeObservationSnapshot& observations,
-                                 std::span<const runtime::RuntimeEvent> events) override
-    {
-        snapshots.push_back(observations);
-        event_batches.emplace_back(events.begin(), events.end());
-    }
-
-    std::vector<runtime::RuntimeObservationSnapshot> snapshots;
-    std::vector<std::vector<runtime::RuntimeEvent>> event_batches;
-};
-
 class FakeSystemLayoutHost final : public RuntimeSystemLayoutHost {
 public:
     [[nodiscard]] core::Result<core::MountedLayoutInstanceId, core::Diagnostics>
@@ -218,6 +183,8 @@ public:
             return false;
         gameplay_values = values;
         startup_context = values.startup_context;
+        if (on_apply_gameplay_ui)
+            on_apply_gameplay_ui();
         return true;
     }
 
@@ -289,6 +256,7 @@ public:
     std::size_t gameplay_cursor_clear_count = 0;
     std::size_t shell_clear_count = 0;
     bool accept_gameplay_values = true;
+    std::function<void()> on_apply_gameplay_ui;
 };
 
 std::string minimal_compiled_project_fixture()
@@ -564,8 +532,6 @@ TEST_CASE("GameHost owns runtime integration state and borrows explicit host dep
     FakeRuntimeUiHost runtime_ui;
     FakeLayoutRealizer layout_realizer;
     AudioSystem audio;
-    FakePublicationSink preview_sink;
-    FakeObservationSink observation_sink;
     core::RuntimeClock runtime_clock;
     GameHostHostValues host_values;
     FakeSystemLayoutHost system_layout_host;
@@ -576,8 +542,6 @@ TEST_CASE("GameHost owns runtime integration state and borrows explicit host dep
                    .runtime_ui = runtime_ui,
                    .layout_realizer = &layout_realizer,
                    .audio = audio,
-                   .preview_publication_sink = &preview_sink,
-                   .observation_sink = &observation_sink,
                    .runtime_clock = runtime_clock,
                    .host_values = host_values,
                    .system_layout_host = system_layout_host,
@@ -591,8 +555,6 @@ TEST_CASE("GameHost owns runtime integration state and borrows explicit host dep
     CHECK(&host.runtime_ui() == &runtime_ui);
     CHECK(host.layout_realizer() == &layout_realizer);
     CHECK(&host.audio() == &audio);
-    CHECK(host.preview_publication_sink() == &preview_sink);
-    CHECK(host.observation_sink() == &observation_sink);
     CHECK(&host.runtime_clock() == &runtime_clock);
     CHECK(&host.host_values() == &host_values);
 
@@ -645,8 +607,6 @@ TEST_CASE("GameHost prepares and atomically installs a running game")
     FakeRuntimeUiHost runtime_ui;
     FakeLayoutRealizer layout_realizer;
     AudioSystem audio;
-    FakePublicationSink preview_sink;
-    FakeObservationSink observation_sink;
     core::RuntimeClock runtime_clock;
     GameHostHostValues host_values;
     FakeSystemLayoutHost system_layout_host;
@@ -657,8 +617,6 @@ TEST_CASE("GameHost prepares and atomically installs a running game")
                    .runtime_ui = runtime_ui,
                    .layout_realizer = &layout_realizer,
                    .audio = audio,
-                   .preview_publication_sink = &preview_sink,
-                   .observation_sink = &observation_sink,
                    .runtime_clock = runtime_clock,
                    .host_values = host_values,
                    .system_layout_host = system_layout_host,
@@ -797,8 +755,6 @@ TEST_CASE("GameHost publishes JSON data Asset IDs to frontend Layout Lua")
                    .runtime_ui = runtime_ui,
                    .layout_realizer = &layout_realizer,
                    .audio = audio,
-                   .preview_publication_sink = nullptr,
-                   .observation_sink = nullptr,
                    .runtime_clock = runtime_clock,
                    .host_values = host_values,
                    .system_layout_host = system_layout_host,
@@ -847,8 +803,6 @@ TEST_CASE(
     FakeRuntimeUiHost runtime_ui;
     FakeLayoutRealizer layout_realizer;
     AudioSystem audio;
-    FakePublicationSink preview_sink;
-    FakeObservationSink observation_sink;
     core::RuntimeClock runtime_clock;
     GameHostHostValues host_values;
     FakeSystemLayoutHost system_layout_host;
@@ -859,8 +813,6 @@ TEST_CASE(
                    .runtime_ui = runtime_ui,
                    .layout_realizer = &layout_realizer,
                    .audio = audio,
-                   .preview_publication_sink = &preview_sink,
-                   .observation_sink = &observation_sink,
                    .runtime_clock = runtime_clock,
                    .host_values = host_values,
                    .system_layout_host = system_layout_host,
@@ -920,8 +872,6 @@ TEST_CASE("GameHost constructs stopped loads in a dedicated Project Lua VM")
     FakeRuntimeUiHost runtime_ui;
     FakeLayoutRealizer layout_realizer;
     AudioSystem audio;
-    FakePublicationSink preview_sink;
-    FakeObservationSink observation_sink;
     core::RuntimeClock runtime_clock;
     GameHostHostValues host_values;
     FakeSystemLayoutHost system_layout_host;
@@ -932,8 +882,6 @@ TEST_CASE("GameHost constructs stopped loads in a dedicated Project Lua VM")
                    .runtime_ui = runtime_ui,
                    .layout_realizer = &layout_realizer,
                    .audio = audio,
-                   .preview_publication_sink = &preview_sink,
-                   .observation_sink = &observation_sink,
                    .runtime_clock = runtime_clock,
                    .host_values = host_values,
                    .system_layout_host = system_layout_host,
@@ -1013,8 +961,6 @@ TEST_CASE("RunningGame synchronizes detached locale catalog residency into Proje
     FakeRuntimeUiHost runtime_ui;
     FakeLayoutRealizer layout_realizer;
     AudioSystem audio;
-    FakePublicationSink preview_sink;
-    FakeObservationSink observation_sink;
     core::RuntimeClock runtime_clock;
     GameHostHostValues host_values;
     FakeSystemLayoutHost system_layout_host;
@@ -1025,8 +971,6 @@ TEST_CASE("RunningGame synchronizes detached locale catalog residency into Proje
                    .runtime_ui = runtime_ui,
                    .layout_realizer = &layout_realizer,
                    .audio = audio,
-                   .preview_publication_sink = &preview_sink,
-                   .observation_sink = &observation_sink,
                    .runtime_clock = runtime_clock,
                    .host_values = host_values,
                    .system_layout_host = system_layout_host,
@@ -1073,8 +1017,6 @@ TEST_CASE("PreviewHost rejects commands carrying a stale runtime handle")
     RuntimeUI runtime_ui;
     FakeLayoutRealizer layout_realizer;
     AudioSystem audio;
-    FakePublicationSink preview_sink;
-    FakeObservationSink observation_sink;
     core::RuntimeClock runtime_clock;
     GameHostHostValues host_values;
     FakeSystemLayoutHost system_layout_host;
@@ -1084,8 +1026,6 @@ TEST_CASE("PreviewHost rejects commands carrying a stale runtime handle")
                    .runtime_ui = runtime_ui,
                    .layout_realizer = &layout_realizer,
                    .audio = audio,
-                   .preview_publication_sink = &preview_sink,
-                   .observation_sink = &observation_sink,
                    .runtime_clock = runtime_clock,
                    .host_values = host_values,
                    .system_layout_host = system_layout_host,
@@ -1136,8 +1076,6 @@ TEST_CASE("PreviewHost exact-exit navigation transitions the active Room")
     RuntimeUI runtime_ui;
     FakeLayoutRealizer game_layout_realizer;
     AudioSystem audio;
-    FakePublicationSink preview_sink;
-    FakeObservationSink observation_sink;
     core::RuntimeClock runtime_clock;
     GameHostHostValues host_values;
     FakeSystemLayoutHost system_layout_host;
@@ -1147,8 +1085,6 @@ TEST_CASE("PreviewHost exact-exit navigation transitions the active Room")
                    .runtime_ui = runtime_ui,
                    .layout_realizer = &game_layout_realizer,
                    .audio = audio,
-                   .preview_publication_sink = &preview_sink,
-                   .observation_sink = &observation_sink,
                    .runtime_clock = runtime_clock,
                    .host_values = host_values,
                    .system_layout_host = system_layout_host,
@@ -1217,8 +1153,6 @@ TEST_CASE("PreviewHost keeps the active document when authored environment appli
     core::TypedMemorySaveSlotStore saves;
     FakeLayoutRealizer game_layout_realizer;
     AudioSystem audio;
-    FakePublicationSink preview_sink;
-    FakeObservationSink observation_sink;
     core::RuntimeClock runtime_clock;
     GameHostHostValues host_values;
     FakeSystemLayoutHost system_layout_host;
@@ -1228,8 +1162,6 @@ TEST_CASE("PreviewHost keeps the active document when authored environment appli
                    .runtime_ui = runtime_ui,
                    .layout_realizer = &game_layout_realizer,
                    .audio = audio,
-                   .preview_publication_sink = &preview_sink,
-                   .observation_sink = &observation_sink,
                    .runtime_clock = runtime_clock,
                    .host_values = host_values,
                    .system_layout_host = system_layout_host,
@@ -1343,8 +1275,6 @@ TEST_CASE("PreviewHost executes loaded preview Lua with scoped tooling capabilit
     RuntimeUI runtime_ui;
     FakeLayoutRealizer layout_realizer;
     AudioSystem audio;
-    FakePublicationSink preview_sink;
-    FakeObservationSink observation_sink;
     core::RuntimeClock runtime_clock;
     GameHostHostValues host_values;
     FakeSystemLayoutHost system_layout_host;
@@ -1354,8 +1284,6 @@ TEST_CASE("PreviewHost executes loaded preview Lua with scoped tooling capabilit
                    .runtime_ui = runtime_ui,
                    .layout_realizer = &layout_realizer,
                    .audio = audio,
-                   .preview_publication_sink = &preview_sink,
-                   .observation_sink = &observation_sink,
                    .runtime_clock = runtime_clock,
                    .host_values = host_values,
                    .system_layout_host = system_layout_host,
@@ -1424,8 +1352,6 @@ TEST_CASE("GameHost rebinds RuntimeUI input to the committed session generation"
     core::TypedMemorySaveSlotStore saves;
     FakeLayoutRealizer layout_realizer;
     AudioSystem audio;
-    FakePublicationSink preview_sink;
-    FakeObservationSink observation_sink;
     core::RuntimeClock runtime_clock;
     GameHostHostValues host_values;
     FakeSystemLayoutHost system_layout_host;
@@ -1437,8 +1363,6 @@ TEST_CASE("GameHost rebinds RuntimeUI input to the committed session generation"
                    .runtime_ui = runtime_ui,
                    .layout_realizer = &layout_realizer,
                    .audio = audio,
-                   .preview_publication_sink = &preview_sink,
-                   .observation_sink = &observation_sink,
                    .runtime_clock = runtime_clock,
                    .host_values = host_values,
                    .system_layout_host = system_layout_host,
@@ -1493,8 +1417,6 @@ TEST_CASE("GameHost preserves the current game when candidate preparation fails"
     FakeRuntimeUiHost runtime_ui;
     FakeLayoutRealizer layout_realizer;
     AudioSystem audio;
-    FakePublicationSink preview_sink;
-    FakeObservationSink observation_sink;
     core::RuntimeClock runtime_clock;
     GameHostHostValues host_values;
     FakeSystemLayoutHost system_layout_host;
@@ -1505,8 +1427,6 @@ TEST_CASE("GameHost preserves the current game when candidate preparation fails"
                    .runtime_ui = runtime_ui,
                    .layout_realizer = &layout_realizer,
                    .audio = audio,
-                   .preview_publication_sink = &preview_sink,
-                   .observation_sink = &observation_sink,
                    .runtime_clock = runtime_clock,
                    .host_values = host_values,
                    .system_layout_host = system_layout_host,
@@ -1698,8 +1618,6 @@ TEST_CASE("GameHost rolls back when initial predecessor realization fails")
     FakeRuntimeUiHost runtime_ui;
     FakeLayoutRealizer layout_realizer;
     AudioSystem audio;
-    FakePublicationSink preview_sink;
-    FakeObservationSink observation_sink;
     core::RuntimeClock runtime_clock;
     GameHostHostValues host_values;
     FakeSystemLayoutHost system_layout_host;
@@ -1710,8 +1628,6 @@ TEST_CASE("GameHost rolls back when initial predecessor realization fails")
                    .runtime_ui = runtime_ui,
                    .layout_realizer = &layout_realizer,
                    .audio = audio,
-                   .preview_publication_sink = &preview_sink,
-                   .observation_sink = &observation_sink,
                    .runtime_clock = runtime_clock,
                    .host_values = host_values,
                    .system_layout_host = system_layout_host,
@@ -1821,8 +1737,6 @@ TEST_CASE("Rejected runtime package validation does not advance the live asset g
     FakeRuntimeUiHost runtime_ui;
     FakeLayoutRealizer layout_realizer;
     AudioSystem audio;
-    FakePublicationSink preview_sink;
-    FakeObservationSink observation_sink;
     core::RuntimeClock runtime_clock;
     GameHostHostValues host_values;
     FakeSystemLayoutHost system_layout_host;
@@ -1833,8 +1747,6 @@ TEST_CASE("Rejected runtime package validation does not advance the live asset g
                    .runtime_ui = runtime_ui,
                    .layout_realizer = &layout_realizer,
                    .audio = audio,
-                   .preview_publication_sink = &preview_sink,
-                   .observation_sink = &observation_sink,
                    .runtime_clock = runtime_clock,
                    .host_values = host_values,
                    .system_layout_host = system_layout_host,
@@ -1930,8 +1842,6 @@ TEST_CASE("GameHost dispatches once and applies one coherent runtime publication
     FakeRuntimeUiHost runtime_ui;
     FakeLayoutRealizer layout_realizer;
     AudioSystem audio;
-    FakePublicationSink preview_sink;
-    FakeObservationSink observation_sink;
     core::RuntimeClock runtime_clock;
     GameHostHostValues host_values;
     FakeSystemLayoutHost system_layout_host;
@@ -1943,8 +1853,6 @@ TEST_CASE("GameHost dispatches once and applies one coherent runtime publication
                    .runtime_ui = runtime_ui,
                    .layout_realizer = &layout_realizer,
                    .audio = audio,
-                   .preview_publication_sink = &preview_sink,
-                   .observation_sink = &observation_sink,
                    .runtime_clock = runtime_clock,
                    .host_values = host_values,
                    .system_layout_host = system_layout_host,
@@ -1966,7 +1874,7 @@ TEST_CASE("GameHost dispatches once and applies one coherent runtime publication
                                        hooks));
 
     std::size_t publication_callbacks = 0;
-    preview_sink.on_apply = [&]() {
+    runtime_ui.on_apply_gameplay_ui = [&]() {
         ++publication_callbacks;
         host.enqueue_runtime_input(core::RuntimeInputMessage{core::StopRuntimeInput{}});
     };
@@ -1977,20 +1885,11 @@ TEST_CASE("GameHost dispatches once and applies one coherent runtime publication
     REQUIRE(dispatched.publication.has_value());
     REQUIRE(host.runtime_publication().has_value());
     CHECK(host.runtime_publication()->revision == dispatched.publication->revision);
-    REQUIRE(preview_sink.revisions.size() == 1);
-    CHECK(preview_sink.revisions.front() == dispatched.publication->revision);
-    REQUIRE(observation_sink.snapshots.size() == 1);
-    REQUIRE(observation_sink.snapshots.front().values.size() ==
+    REQUIRE(host.runtime_observations().values.size() ==
             dispatched.publication->observations.values.size());
-    for (std::size_t index = 0; index < observation_sink.snapshots.front().values.size(); ++index) {
-        CHECK(observation_sink.snapshots.front().values[index].index() ==
+    for (std::size_t index = 0; index < host.runtime_observations().values.size(); ++index) {
+        CHECK(host.runtime_observations().values[index].index() ==
               dispatched.publication->observations.values[index].index());
-    }
-    REQUIRE(observation_sink.event_batches.size() == 1);
-    REQUIRE(observation_sink.event_batches.front().size() == dispatched.events.size());
-    for (std::size_t index = 0; index < observation_sink.event_batches.front().size(); ++index) {
-        CHECK(observation_sink.event_batches.front()[index].index() ==
-              dispatched.events[index].index());
     }
     REQUIRE(host.runtime_events().size() == dispatched.events.size());
     for (std::size_t index = 0; index < host.runtime_events().size(); ++index)
@@ -2001,17 +1900,17 @@ TEST_CASE("GameHost dispatches once and applies one coherent runtime publication
     CHECK(publication_callbacks == 1);
     CHECK(host.lifecycle_state() == LoadedGameLifecycleState::Running);
 
-    preview_sink.on_apply = {};
+    runtime_ui.on_apply_gameplay_ui = {};
     CHECK(host.dispatch_pending_runtime_inputs());
     CHECK(host.pending_runtime_inputs().empty());
     CHECK(host.lifecycle_state() == LoadedGameLifecycleState::Stopped);
 
-    preview_sink.fail_next = true;
+    runtime_ui.accept_gameplay_values = false;
     auto failed_application =
         host.submit_runtime_input(core::RuntimeInputMessage{core::StartRuntimeInput{}});
     CHECK_FALSE(failed_application.accepted());
     REQUIRE_FALSE(failed_application.diagnostics.empty());
-    CHECK(failed_application.diagnostics.back().code == "host.test_preview_publication_failed");
+    CHECK(failed_application.diagnostics.back().code == "host.runtime_ui_publication_rejected");
     REQUIRE_FALSE(host.runtime_diagnostic_records().empty());
     CHECK(host.runtime_diagnostic_records().back().stage == HostFrameStage::UpdateRuntimeUi);
     REQUIRE_FALSE(diagnostic_stages.empty());
@@ -2034,8 +1933,6 @@ TEST_CASE("GameHost advances only admitted loaded-game runtime work")
     FakeRuntimeUiHost runtime_ui;
     FakeLayoutRealizer layout_realizer;
     AudioSystem audio;
-    FakePublicationSink preview_sink;
-    FakeObservationSink observation_sink;
     core::RuntimeClock runtime_clock;
     GameHostHostValues host_values;
     FakeSystemLayoutHost system_layout_host;
@@ -2046,8 +1943,6 @@ TEST_CASE("GameHost advances only admitted loaded-game runtime work")
                    .runtime_ui = runtime_ui,
                    .layout_realizer = &layout_realizer,
                    .audio = audio,
-                   .preview_publication_sink = &preview_sink,
-                   .observation_sink = &observation_sink,
                    .runtime_clock = runtime_clock,
                    .host_values = host_values,
                    .system_layout_host = system_layout_host,
@@ -2106,8 +2001,6 @@ TEST_CASE("GameHost failed reset and load candidates preserve the live session a
     FakeRuntimeUiHost runtime_ui;
     FakeLayoutRealizer layout_realizer;
     AudioSystem audio;
-    FakePublicationSink preview_sink;
-    FakeObservationSink observation_sink;
     core::RuntimeClock runtime_clock;
     GameHostHostValues host_values;
     FakeSystemLayoutHost system_layout_host;
@@ -2121,8 +2014,6 @@ TEST_CASE("GameHost failed reset and load candidates preserve the live session a
                    .runtime_ui = runtime_ui,
                    .layout_realizer = &layout_realizer,
                    .audio = audio,
-                   .preview_publication_sink = &preview_sink,
-                   .observation_sink = &observation_sink,
                    .runtime_clock = runtime_clock,
                    .host_values = host_values,
                    .system_layout_host = system_layout_host,
@@ -2234,8 +2125,6 @@ TEST_CASE("GameHost lifecycle transitions are idempotent and replace runtime gen
     FakeRuntimeUiHost runtime_ui;
     FakeLayoutRealizer layout_realizer;
     AudioSystem audio;
-    FakePublicationSink preview_sink;
-    FakeObservationSink observation_sink;
     core::RuntimeClock runtime_clock;
     GameHostHostValues host_values;
     FakeSystemLayoutHost system_layout_host;
@@ -2246,8 +2135,6 @@ TEST_CASE("GameHost lifecycle transitions are idempotent and replace runtime gen
                    .runtime_ui = runtime_ui,
                    .layout_realizer = &layout_realizer,
                    .audio = audio,
-                   .preview_publication_sink = &preview_sink,
-                   .observation_sink = &observation_sink,
                    .runtime_clock = runtime_clock,
                    .host_values = host_values,
                    .system_layout_host = system_layout_host,
@@ -2473,8 +2360,6 @@ TEST_CASE("GameHost suspend backend reset and shutdown ordering is idempotent")
     FakeRuntimeUiHost runtime_ui;
     FakeLayoutRealizer layout_realizer;
     AudioSystem audio;
-    FakePublicationSink preview_sink;
-    FakeObservationSink observation_sink;
     core::RuntimeClock runtime_clock;
     GameHostHostValues host_values;
     FakeSystemLayoutHost system_layout_host;
@@ -2485,8 +2370,6 @@ TEST_CASE("GameHost suspend backend reset and shutdown ordering is idempotent")
                    .runtime_ui = runtime_ui,
                    .layout_realizer = &layout_realizer,
                    .audio = audio,
-                   .preview_publication_sink = &preview_sink,
-                   .observation_sink = &observation_sink,
                    .runtime_clock = runtime_clock,
                    .host_values = host_values,
                    .system_layout_host = system_layout_host,
@@ -2527,8 +2410,8 @@ TEST_CASE("GameHost suspend backend reset and shutdown ordering is idempotent")
     const auto reset_session = host.session_generation();
     const auto reset_backend = host.backend_generation();
     host.enqueue_runtime_input(core::RuntimeInputMessage{core::ContinueInput{}});
-    CHECK(host.begin_backend_reset(BackendResetReason::ExplicitRequest));
-    CHECK_FALSE(host.begin_backend_reset(BackendResetReason::ExplicitRequest));
+    CHECK(host.begin_backend_reset());
+    CHECK_FALSE(host.begin_backend_reset());
     CHECK(host.session_generation() == reset_session);
     CHECK(host.backend_generation().number() == reset_backend.number() + 1);
     CHECK(host.pending_runtime_inputs().empty());
