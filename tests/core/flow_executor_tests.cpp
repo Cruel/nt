@@ -931,3 +931,175 @@ TEST_CASE("awaited Scene and Room finite operations register exact causal owners
     CHECK(std::holds_alternative<RoomNavigationOperationTarget>(
         operation_target(FinitePresentationOperation{room_operation})));
 }
+
+TEST_CASE("detached Scene start failure preserves foreground Flow state")
+{
+    const auto opening = id<SceneId>("opening");
+    const auto project = make_project(opening);
+    auto state = make_state(project);
+    FlowExecutor executor(project, state);
+
+    auto blocked = executor.block_top(FlowBlockerKind::Input);
+    REQUIRE(blocked);
+    const auto foreground_id = flow_frame_id(state.flow_stack().back());
+    const auto foreground_blocker = std::get<InputFlowBlocker>(blocked.value());
+
+    auto missing_owner =
+        executor.start_detached(id<SceneId>("nested"), compiled::DetachedSceneOwner::Flow, {});
+    REQUIRE_FALSE(missing_owner);
+    CHECK(missing_owner.error().front().code == "runtime.detached_owner_unavailable");
+
+    auto missing_room = executor.start_detached(
+        id<SceneId>("nested"), compiled::DetachedSceneOwner::ActiveRoom, {}, foreground_id);
+    REQUIRE_FALSE(missing_room);
+    CHECK(missing_room.error().front().code == "runtime.detached_owner_unavailable");
+
+    auto missing_scene = executor.start_detached(
+        id<SceneId>("missing"), compiled::DetachedSceneOwner::RuntimeSession, {}, foreground_id);
+    REQUIRE_FALSE(missing_scene);
+    CHECK(missing_scene.error().front().code == "execution.invalid_detached_start");
+
+    CHECK(state.detached_flow_executions().empty());
+    CHECK(std::holds_alternative<FlowMode>(state.mode()));
+    REQUIRE(state.flow_stack().size() == 1);
+    CHECK(flow_frame_id(state.flow_stack().back()) == foreground_id);
+    REQUIRE(state.blocker());
+    const auto* restored_blocker = std::get_if<InputFlowBlocker>(&*state.blocker());
+    REQUIRE(restored_blocker != nullptr);
+    CHECK(restored_blocker->owner == foreground_blocker.owner);
+    CHECK(restored_blocker->handle == foreground_blocker.handle);
+    CHECK_FALSE(state.execution_fault());
+}
+
+TEST_CASE("detached Flow fault and discard restore foreground context and isolate provenance")
+{
+    const auto opening = id<SceneId>("opening");
+    const auto project = make_project(opening);
+    auto state = make_state(project);
+    FlowExecutor executor(project, state);
+
+    auto blocked = executor.block_top(FlowBlockerKind::Input);
+    REQUIRE(blocked);
+    const auto foreground_id = flow_frame_id(state.flow_stack().back());
+    const auto foreground_blocker = std::get<InputFlowBlocker>(blocked.value());
+
+    REQUIRE(executor.start_detached(
+        id<SceneId>("nested"), compiled::DetachedSceneOwner::RuntimeSession, {}, foreground_id));
+    REQUIRE(state.detached_flow_executions().size() == 1);
+    const auto detached_id =
+        flow_frame_id(state.detached_flow_executions().front().context.flow_stack.back());
+
+    auto summary = executor.run_detached_flows([&]() -> DetachedFlowStepResult {
+        CHECK(flow_frame_id(state.flow_stack().back()) == detached_id);
+        auto invalid_terminal =
+            executor.apply_scene_terminal(compiled::CompleteGameSceneTerminal{});
+        REQUIRE_FALSE(invalid_terminal);
+        return {.diagnostics = std::move(invalid_terminal).error(), .failed = true};
+    });
+
+    REQUIRE_FALSE(summary.diagnostics.empty());
+    CHECK(summary.diagnostics.front().code == "execution.detached_scene_invalid_terminal");
+    CHECK(summary.state_changed);
+    CHECK(state.detached_flow_executions().empty());
+    CHECK_FALSE(state.execution_fault());
+    CHECK(std::holds_alternative<FlowMode>(state.mode()));
+    REQUIRE(state.flow_stack().size() == 1);
+    CHECK(flow_frame_id(state.flow_stack().back()) == foreground_id);
+    REQUIRE(state.blocker());
+    const auto* restored_blocker = std::get_if<InputFlowBlocker>(&*state.blocker());
+    REQUIRE(restored_blocker != nullptr);
+    CHECK(restored_blocker->owner == foreground_blocker.owner);
+    CHECK(restored_blocker->handle == foreground_blocker.handle);
+
+    const auto provenance =
+        std::ranges::find_if(state.execution_provenance(), [&](const ExecutionProvenance& entry) {
+            return entry.frame == detached_id;
+        });
+    REQUIRE(provenance != state.execution_provenance().end());
+    CHECK(provenance->relationship == ExecutionRelationship::Detached);
+    CHECK(provenance->source == foreground_id);
+    CHECK(provenance->state == ExecutionState::Failed);
+}
+
+TEST_CASE("detached Flow owner expiry, nested spawns, and discard_all_detached preserve foreground")
+{
+    const auto hall = id<RoomId>("hall");
+    const auto garden = id<RoomId>("garden");
+    const auto project = make_project(hall);
+    auto state = make_state(project);
+    FlowExecutor executor(project, state);
+    finish_initial_room_transition(executor);
+
+    REQUIRE(executor.start_transient(id<SceneId>("opening")));
+    const auto foreground_id = flow_frame_id(state.flow_stack().back());
+
+    REQUIRE(executor.start_detached(id<SceneId>("nested"), compiled::DetachedSceneOwner::Flow, {},
+                                    foreground_id));
+    REQUIRE(executor.start_detached(id<SceneId>("nested"), compiled::DetachedSceneOwner::ActiveRoom,
+                                    {}, foreground_id));
+    REQUIRE(executor.start_detached(
+        id<SceneId>("nested"), compiled::DetachedSceneOwner::RuntimeSession, {}, foreground_id));
+    REQUIRE(state.detached_flow_executions().size() == 3);
+
+    const auto flow_owned_id =
+        flow_frame_id(state.detached_flow_executions()[0].context.flow_stack.back());
+    const auto room_owned_id =
+        flow_frame_id(state.detached_flow_executions()[1].context.flow_stack.back());
+    const auto session_owned_id =
+        flow_frame_id(state.detached_flow_executions()[2].context.flow_stack.back());
+
+    // Spawning a nested detached Scene during a step must execute cleanly in the same pass.
+    std::vector<FlowFrameId> stepped_frames;
+    bool spawned_nested = false;
+    auto nested_summary = executor.run_detached_flows([&]() -> DetachedFlowStepResult {
+        const auto current_id = flow_frame_id(state.flow_stack().back());
+        stepped_frames.push_back(current_id);
+        if (!spawned_nested && current_id == session_owned_id) {
+            spawned_nested = true;
+            auto started = executor.start_detached(id<SceneId>("nested"),
+                                                   compiled::DetachedSceneOwner::RuntimeSession, {},
+                                                   current_id);
+            REQUIRE(started);
+        }
+        return {};
+    });
+    CHECK(nested_summary.diagnostics.empty());
+    CHECK_FALSE(nested_summary.state_changed);
+    CHECK(stepped_frames.size() == 4);
+    REQUIRE(state.detached_flow_executions().size() == 4);
+    CHECK(flow_frame_id(state.flow_stack().back()) == foreground_id);
+
+    // Returning foreground to Room ends the Flow owner, and entering another Room ends ActiveRoom.
+    REQUIRE(executor.return_from_scene(std::nullopt));
+    REQUIRE(std::holds_alternative<RoomMode>(state.mode()));
+    REQUIRE(state.commit_room_entry(project, garden));
+
+    std::vector<FlowFrameId> surviving_frames;
+    auto expiry_summary = executor.run_detached_flows([&]() -> DetachedFlowStepResult {
+        surviving_frames.push_back(flow_frame_id(state.flow_stack().back()));
+        return {};
+    });
+    CHECK(expiry_summary.diagnostics.empty());
+    CHECK(expiry_summary.state_changed);
+    CHECK(surviving_frames.size() == 2);
+    REQUIRE(state.detached_flow_executions().size() == 2);
+    CHECK(std::holds_alternative<RoomMode>(state.mode()));
+    CHECK(std::get<RoomMode>(state.mode()).room == hall);
+
+    const auto state_of = [&](const FlowFrameId& frame) {
+        const auto it = std::ranges::find_if(
+            state.execution_provenance(),
+            [&](const ExecutionProvenance& entry) { return entry.frame == frame; });
+        REQUIRE(it != state.execution_provenance().end());
+        return it->state;
+    };
+    CHECK(state_of(flow_owned_id) == ExecutionState::Cancelled);
+    CHECK(state_of(room_owned_id) == ExecutionState::Cancelled);
+    CHECK(state_of(session_owned_id) == ExecutionState::Running);
+
+    executor.discard_all_detached();
+    CHECK(state.detached_flow_executions().empty());
+    CHECK(state_of(session_owned_id) == ExecutionState::Cancelled);
+    CHECK(std::holds_alternative<RoomMode>(state.mode()));
+    CHECK(std::get<RoomMode>(state.mode()).room == hall);
+}

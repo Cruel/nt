@@ -190,9 +190,6 @@ private:
                             std::vector<core::RuntimeObservation>& observations,
                             core::Diagnostics& diagnostics,
                             std::chrono::milliseconds elapsed = std::chrono::milliseconds{0});
-    [[nodiscard]] bool
-    detached_owner_alive(const core::DetachedFlowExecution& execution) const noexcept;
-    [[nodiscard]] bool flow_frame_alive(const core::FlowFrameId& frame) const noexcept;
     [[nodiscard]] core::Diagnostics execute_deferred_command(const DeferredRuntimeCommand& command);
     [[nodiscard]] bool
     source_owner_is_current(const DeferredRuntimeCommand& command) const noexcept;

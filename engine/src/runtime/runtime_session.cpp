@@ -517,8 +517,8 @@ core::Diagnostics RuntimeSession::settle_transaction()
         .detached_flow_blockers =
             [&]() {
                 std::vector<std::optional<core::FlowBlocker>> blockers;
-                blockers.reserve(m_kernel->state().m_detached_flow_executions.size());
-                for (const auto& execution : m_kernel->state().m_detached_flow_executions)
+                blockers.reserve(m_kernel->state().detached_flow_executions().size());
+                for (const auto& execution : m_kernel->state().detached_flow_executions())
                     blockers.push_back(execution.context.blocker);
                 return blockers;
             }(),
@@ -571,14 +571,7 @@ void RuntimeSession::invalidate_kernel(ScriptCancellationReason reason) noexcept
 {
     if (!m_kernel)
         return;
-    for (auto& execution : m_kernel->state().m_detached_flow_executions) {
-        auto foreground = m_kernel->flow().take_execution_context();
-        m_kernel->flow().install_execution_context(std::move(execution.context));
-        (void)m_kernel->flow().discard_detached();
-        execution.context = m_kernel->flow().take_execution_context();
-        m_kernel->flow().install_execution_context(std::move(foreground));
-    }
-    m_kernel->state().m_detached_flow_executions.clear();
+    m_kernel->flow().discard_all_detached();
     if (const auto* blocker = active_blocker<core::ScriptFlowBlocker>(*m_kernel))
         m_scripts.cancel(blocker->handle, reason);
     const auto generation = m_kernel->gateway().generation();
@@ -767,56 +760,14 @@ bool RuntimeSession::source_owner_is_current(
            core::flow_frame_id(m_kernel->state().flow_stack().back()) == *command.source.frame;
 }
 
-bool RuntimeSession::flow_frame_alive(const core::FlowFrameId& frame) const noexcept
-{
-    if (std::ranges::any_of(m_kernel->state().flow_stack(), [&](const core::FlowFrame& candidate) {
-            return core::flow_frame_id(candidate) == frame;
-        }))
-        return true;
-    return std::ranges::any_of(
-        m_kernel->state().m_detached_flow_executions, [&](const core::DetachedFlowExecution& item) {
-            return std::ranges::any_of(item.context.flow_stack,
-                                       [&](const core::FlowFrame& candidate) {
-                                           return core::flow_frame_id(candidate) == frame;
-                                       });
-        });
-}
-
-bool RuntimeSession::detached_owner_alive(
-    const core::DetachedFlowExecution& execution) const noexcept
-{
-    switch (execution.owner) {
-    case core::compiled::DetachedSceneOwner::Flow:
-        return execution.flow_owner && flow_frame_alive(*execution.flow_owner);
-    case core::compiled::DetachedSceneOwner::ActiveRoom:
-        return m_kernel->state().room_visit() &&
-               m_kernel->state().room_entry_sequence() == execution.room_entry_sequence;
-    case core::compiled::DetachedSceneOwner::RuntimeSession:
-        return true;
-    }
-    return false;
-}
-
 core::Diagnostics RuntimeSession::start_detached_scene(const StartDetachedSceneCommand& command,
                                                        const RuntimeSourceContext& source)
 {
-    if (command.owner == core::compiled::DetachedSceneOwner::Flow && !source.frame)
-        return {diagnostic("runtime.detached_owner_unavailable",
-                           "Flow-owned detached Scene requires an initiating Flow frame")};
-
-    auto foreground = m_kernel->flow().take_execution_context();
-    m_kernel->flow().install_execution_context(core::FlowExecutor::ExecutionContext{
-        core::FlowMode{}, {}, std::nullopt, std::nullopt, false, true});
-    auto started = m_kernel->flow().start_detached(command.scene, command.inputs, source.frame);
-    auto detached = m_kernel->flow().take_execution_context();
-    m_kernel->flow().install_execution_context(std::move(foreground));
+    auto started =
+        m_kernel->flow().start_detached(command.scene, command.owner, command.inputs, source.frame);
     if (!started)
         return std::move(started).error();
 
-    m_kernel->state().m_detached_flow_executions.push_back(core::DetachedFlowExecution{
-        command.owner,
-        command.owner == core::compiled::DetachedSceneOwner::Flow ? source.frame : std::nullopt,
-        m_kernel->state().room_entry_sequence(), std::move(detached)});
     record_structural_mutation();
     return {};
 }
@@ -826,36 +777,25 @@ void RuntimeSession::run_detached_flows(std::vector<runtime::RuntimeEvent>& even
                                         core::Diagnostics& diagnostics,
                                         std::chrono::milliseconds elapsed)
 {
-    auto& detached_executions = m_kernel->state().m_detached_flow_executions;
-    if (m_running_detached_flows || detached_executions.empty())
+    if (m_running_detached_flows || m_kernel->state().detached_flow_executions().empty())
         return;
 
-    m_running_detached_flows = true;
-    for (std::size_t index = 0; index < detached_executions.size();) {
-        if (!detached_owner_alive(detached_executions[index])) {
-            auto foreground = m_kernel->flow().take_execution_context();
-            m_kernel->flow().install_execution_context(
-                std::move(detached_executions[index].context));
-            (void)m_kernel->flow().discard_detached();
-            detached_executions[index].context = m_kernel->flow().take_execution_context();
-            m_kernel->flow().install_execution_context(std::move(foreground));
-            detached_executions.erase(detached_executions.begin() + index);
-            record_structural_mutation();
-            continue;
-        }
-
-        auto foreground = m_kernel->flow().take_execution_context();
-        m_kernel->flow().install_execution_context(std::move(detached_executions[index].context));
-
+    struct ScopedFlag {
+        bool& flag;
+        explicit ScopedFlag(bool& target) noexcept : flag(target) { flag = true; }
+        ~ScopedFlag() noexcept { flag = false; }
+    };
+    const ScopedFlag running_guard(m_running_detached_flows);
+    auto summary = m_kernel->flow().run_detached_flows([&]() -> core::DetachedFlowStepResult {
+        core::DetachedFlowStepResult step;
         bool can_run = true;
-        bool branch_failed = false;
         if (elapsed.count() > 0) {
             if (const auto* blocker = active_blocker<core::DurationFlowBlocker>(*m_kernel)) {
                 auto advanced = m_kernel->advance(blocker->owner, blocker->handle, elapsed);
                 if (!advanced) {
-                    core::append_diagnostics(diagnostics, std::move(advanced).error());
+                    core::append_diagnostics(step.diagnostics, std::move(advanced).error());
                     can_run = false;
-                    branch_failed = true;
+                    step.failed = true;
                 } else {
                     can_run = *advanced.value_if();
                     if (can_run)
@@ -864,34 +804,20 @@ void RuntimeSession::run_detached_flows(std::vector<runtime::RuntimeEvent>& even
             }
         }
 
-        core::Diagnostics branch_diagnostics;
         if (can_run && !m_kernel->state().blocker() &&
-            std::holds_alternative<core::FlowMode>(m_kernel->state().mode()))
-            branch_diagnostics = run_kernel(events, observations);
-
-        const bool finished = !std::holds_alternative<core::FlowMode>(m_kernel->state().mode()) ||
-                              m_kernel->state().flow_stack().empty();
-        branch_failed = branch_failed || !branch_diagnostics.empty();
-        if (branch_failed) {
-            (void)m_kernel->flow().discard_detached();
+            std::holds_alternative<core::FlowMode>(m_kernel->state().mode())) {
+            auto branch_diagnostics = run_kernel(events, observations);
+            if (!branch_diagnostics.empty()) {
+                core::append_diagnostics(step.diagnostics, std::move(branch_diagnostics));
+                step.failed = true;
+            }
         }
-        auto stored_context = m_kernel->flow().take_execution_context();
-        m_kernel->flow().install_execution_context(std::move(foreground));
-        detached_executions[index].context = std::move(stored_context);
-
-        if (!branch_diagnostics.empty()) {
-            core::append_diagnostics(diagnostics, std::move(branch_diagnostics));
-            detached_executions.erase(detached_executions.begin() + index);
-            continue;
-        }
-        if (branch_failed || finished) {
-            detached_executions.erase(detached_executions.begin() + index);
-            record_structural_mutation();
-            continue;
-        }
-        ++index;
-    }
-    m_running_detached_flows = false;
+        return step;
+    });
+    if (!summary.diagnostics.empty())
+        core::append_diagnostics(diagnostics, std::move(summary.diagnostics));
+    if (summary.state_changed)
+        record_structural_mutation();
 }
 
 void RuntimeSession::attach_command_context(core::Diagnostics& diagnostics,
@@ -1573,9 +1499,9 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
     std::vector<runtime::ActiveDialoguePredictionRoot> detached_dialogue_predictions;
     std::vector<runtime::ActiveScenePredictionRoot> detached_suspended_scene_predictions;
     std::vector<runtime::ActiveDialoguePredictionRoot> detached_suspended_dialogue_predictions;
-    detached_scene_predictions.reserve(session_state.m_detached_flow_executions.size());
-    detached_dialogue_predictions.reserve(session_state.m_detached_flow_executions.size());
-    for (const auto& detached : session_state.m_detached_flow_executions) {
+    detached_scene_predictions.reserve(session_state.detached_flow_executions().size());
+    detached_dialogue_predictions.reserve(session_state.detached_flow_executions().size());
+    for (const auto& detached : session_state.detached_flow_executions()) {
         if (detached.context.flow_stack.empty())
             continue;
         const auto& top = detached.context.flow_stack.back();
@@ -1887,14 +1813,7 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                 } else if constexpr (std::is_same_v<T, core::StopRuntimeInput>) {
                     m_running = false;
                     m_command_builder.reset();
-                    for (auto& execution : m_kernel->state().m_detached_flow_executions) {
-                        auto foreground = m_kernel->flow().take_execution_context();
-                        m_kernel->flow().install_execution_context(std::move(execution.context));
-                        (void)m_kernel->flow().discard_detached();
-                        execution.context = m_kernel->flow().take_execution_context();
-                        m_kernel->flow().install_execution_context(std::move(foreground));
-                    }
-                    m_kernel->state().m_detached_flow_executions.clear();
+                    m_kernel->flow().discard_all_detached();
                     if (const auto* blocker = active_blocker<core::ScriptFlowBlocker>(*m_kernel)) {
                         m_scripts.cancel(blocker->handle,
                                          runtime::ScriptCancellationReason::RuntimeStop);

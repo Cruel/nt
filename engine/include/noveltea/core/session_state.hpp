@@ -217,6 +217,11 @@ public:
     [[nodiscard]] bool game_completed() const noexcept { return m_game_completed; }
     [[nodiscard]] const FlowStack& flow_stack() const noexcept { return m_flow_stack; }
     [[nodiscard]] const std::optional<FlowBlocker>& blocker() const noexcept { return m_blocker; }
+    [[nodiscard]] const std::vector<DetachedFlowExecution>&
+    detached_flow_executions() const noexcept
+    {
+        return m_detached_flow_executions;
+    }
     [[nodiscard]] const std::vector<ExecutionProvenance>& execution_provenance() const noexcept
     {
         return m_execution_provenance;

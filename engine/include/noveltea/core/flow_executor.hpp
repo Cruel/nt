@@ -5,6 +5,7 @@
 #include "noveltea/runtime/runtime_world.hpp"
 
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <variant>
 
@@ -27,10 +28,18 @@ using FlowRunOutcome =
     std::variant<FlowBlockedOutcome, FlowModeChangedOutcome, FlowBudgetYieldOutcome,
                  FlowPresentationBoundaryOutcome, FlowFaultOutcome>;
 
+struct DetachedFlowStepResult {
+    Diagnostics diagnostics;
+    bool failed = false;
+};
+
+struct DetachedFlowRunSummary {
+    Diagnostics diagnostics;
+    bool state_changed = false;
+};
+
 class FlowExecutor {
 public:
-    using ExecutionContext = FlowExecutionContext;
-
     FlowExecutor(const CompiledProject& project, SessionState& state) noexcept
         : m_project(project), m_state(state), m_standalone_world(std::in_place, project, state),
           m_world(&*m_standalone_world)
@@ -53,8 +62,12 @@ public:
     [[nodiscard]] Result<void, Diagnostics> start_transient(const SceneId& scene);
     [[nodiscard]] Result<void, Diagnostics> start_transient(const DialogueId& dialogue);
     [[nodiscard]] Result<void, Diagnostics>
-    start_detached(const SceneId& scene, std::vector<compiled::SceneInputBinding> inputs,
+    start_detached(const SceneId& scene, compiled::DetachedSceneOwner owner,
+                   std::vector<compiled::SceneInputBinding> inputs,
                    std::optional<FlowFrameId> source = std::nullopt);
+    [[nodiscard]] DetachedFlowRunSummary
+    run_detached_flows(const std::function<DetachedFlowStepResult()>& step);
+    void discard_all_detached() noexcept;
     [[nodiscard]] Result<void, Diagnostics>
     start_interaction(InteractionInvocationContext invocation, InteractionProgramRef program);
     [[nodiscard]] Result<void, Diagnostics>
@@ -158,12 +171,12 @@ public:
 
     [[nodiscard]] FlowRunOutcome run_until_blocked(std::size_t instruction_budget);
     [[nodiscard]] Result<void, Diagnostics> discard_fault();
-    [[nodiscard]] Result<void, Diagnostics> discard_detached();
-    [[nodiscard]] ExecutionContext take_execution_context() noexcept;
-    void install_execution_context(ExecutionContext context) noexcept;
 
 private:
     friend struct FlowExecutorTestAccess;
+
+    using ExecutionContext = FlowExecutionContext;
+    class ScopedExecutionContext;
 
     [[nodiscard]] Result<void, Diagnostics> fail(Diagnostics diagnostics);
     [[nodiscard]] Result<void, Diagnostics> ensure_flow_ready() const;
@@ -190,6 +203,11 @@ private:
     void set_stack_execution_state(const FlowStack& stack, ExecutionState state) noexcept;
     void discard_handed_off_dialogue_for_active_scene() noexcept;
     void clear_blocker_for(const FlowFrameId& owner) noexcept;
+    [[nodiscard]] bool flow_frame_alive(const FlowFrameId& frame) const noexcept;
+    [[nodiscard]] bool detached_owner_alive(const DetachedFlowExecution& execution) const noexcept;
+    void discard_active_detached() noexcept;
+    [[nodiscard]] ExecutionContext take_execution_context() noexcept;
+    void install_execution_context(ExecutionContext context) noexcept;
     [[nodiscard]] bool& running_flag() noexcept;
 
     const CompiledProject& m_project;

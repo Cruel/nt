@@ -619,20 +619,65 @@ Result<void, Diagnostics> FlowExecutor::start_transient(const SceneId& scene)
     return Result<void, Diagnostics>::success();
 }
 
+class FlowExecutor::ScopedExecutionContext {
+public:
+    ScopedExecutionContext(FlowExecutor& executor, ExecutionContext next) noexcept
+        : m_executor(executor), m_previous(executor.take_execution_context())
+    {
+        m_executor.install_execution_context(std::move(next));
+    }
+    ScopedExecutionContext(const ScopedExecutionContext&) = delete;
+    ScopedExecutionContext& operator=(const ScopedExecutionContext&) = delete;
+    ScopedExecutionContext(ScopedExecutionContext&&) = delete;
+    ScopedExecutionContext& operator=(ScopedExecutionContext&&) = delete;
+    ~ScopedExecutionContext() noexcept { restore(); }
+
+    [[nodiscard]] ExecutionContext take_and_restore() noexcept
+    {
+        ExecutionContext current = m_executor.take_execution_context();
+        restore();
+        return current;
+    }
+
+private:
+    void restore() noexcept
+    {
+        if (m_restored)
+            return;
+        m_executor.install_execution_context(std::move(m_previous));
+        m_restored = true;
+    }
+
+    FlowExecutor& m_executor;
+    ExecutionContext m_previous;
+    bool m_restored = false;
+};
+
 Result<void, Diagnostics>
-FlowExecutor::start_detached(const SceneId& scene, std::vector<compiled::SceneInputBinding> inputs,
+FlowExecutor::start_detached(const SceneId& scene, compiled::DetachedSceneOwner owner,
+                             std::vector<compiled::SceneInputBinding> inputs,
                              std::optional<FlowFrameId> source)
 {
+    if (owner == compiled::DetachedSceneOwner::Flow && !source)
+        return Result<void, Diagnostics>::failure(
+            execution_error("runtime.detached_owner_unavailable",
+                            "Flow-owned detached Scene requires an initiating Flow frame"));
+    if (owner == compiled::DetachedSceneOwner::ActiveRoom && !m_state.m_room_visit)
+        return Result<void, Diagnostics>::failure(
+            execution_error("runtime.detached_owner_unavailable",
+                            "Active Room detached ownership requires a Current Room"));
+
+    ScopedExecutionContext scope(
+        *this, ExecutionContext{FlowMode{}, {}, std::nullopt, std::nullopt, false, true});
     const auto* definition = m_project.find_scene(scene);
-    if (definition == nullptr || !m_state.m_flow_stack.empty() ||
-        !std::holds_alternative<FlowMode>(m_state.m_mode) || !m_state.m_detached_flow_active)
-        return fail(execution_error("execution.invalid_detached_start",
-                                    "Detached Scene requires an empty detached Flow context"));
+    if (definition == nullptr)
+        return Result<void, Diagnostics>::failure(execution_error(
+            "execution.invalid_detached_start", "Detached Scene requires a valid Scene"));
     auto resolved_inputs = resolve_scene_inputs(*definition, std::move(inputs));
     if (!resolved_inputs)
-        return fail(std::move(resolved_inputs).error());
+        return Result<void, Diagnostics>::failure(std::move(resolved_inputs).error());
     if (m_state.m_next_frame_id == std::numeric_limits<std::uint64_t>::max())
-        return fail(
+        return Result<void, Diagnostics>::failure(
             execution_error("execution.frame_id_exhausted", "Flow frame IDs are exhausted"));
     const FlowFrameId id{m_state.m_next_frame_id++};
     m_state.m_flow_stack.emplace_back(SceneFrame{id,
@@ -644,6 +689,10 @@ FlowExecutor::start_detached(const SceneId& scene, std::vector<compiled::SceneIn
                                                  std::nullopt,
                                                  std::nullopt});
     record_execution_provenance(id, ExecutionRelationship::Detached, source);
+    auto detached = scope.take_and_restore();
+    m_state.m_detached_flow_executions.push_back(DetachedFlowExecution{
+        owner, owner == compiled::DetachedSceneOwner::Flow ? source : std::nullopt,
+        m_state.m_room_entry_sequence, std::move(detached)});
     return Result<void, Diagnostics>::success();
 }
 
@@ -1410,18 +1459,113 @@ Result<void, Diagnostics> FlowExecutor::discard_fault()
     return Result<void, Diagnostics>::success();
 }
 
-Result<void, Diagnostics> FlowExecutor::discard_detached()
+bool FlowExecutor::flow_frame_alive(const FlowFrameId& frame) const noexcept
+{
+    if (std::ranges::any_of(m_state.m_flow_stack, [&](const FlowFrame& candidate) {
+            return flow_frame_id(candidate) == frame;
+        }))
+        return true;
+    return std::ranges::any_of(
+        m_state.m_detached_flow_executions, [&](const DetachedFlowExecution& item) {
+            return std::ranges::any_of(item.context.flow_stack, [&](const FlowFrame& candidate) {
+                return flow_frame_id(candidate) == frame;
+            });
+        });
+}
+
+bool FlowExecutor::detached_owner_alive(const DetachedFlowExecution& execution) const noexcept
+{
+    switch (execution.owner) {
+    case compiled::DetachedSceneOwner::Flow:
+        return execution.flow_owner && flow_frame_alive(*execution.flow_owner);
+    case compiled::DetachedSceneOwner::ActiveRoom:
+        return m_state.m_room_visit &&
+               m_state.m_room_entry_sequence == execution.room_entry_sequence;
+    case compiled::DetachedSceneOwner::RuntimeSession:
+        return true;
+    }
+    return false;
+}
+
+DetachedFlowRunSummary
+FlowExecutor::run_detached_flows(const std::function<DetachedFlowStepResult()>& step)
+{
+    DetachedFlowRunSummary summary;
+    if (m_state.m_detached_flow_active || m_state.m_detached_flow_executions.empty())
+        return summary;
+
+    // Index-based iteration lets a detached step append nested detached Scenes without
+    // invalidation.
+    for (std::size_t index = 0; index < m_state.m_detached_flow_executions.size();) {
+        if (!detached_owner_alive(m_state.m_detached_flow_executions[index])) {
+            {
+                ScopedExecutionContext scope(
+                    *this, std::move(m_state.m_detached_flow_executions[index].context));
+                discard_active_detached();
+            }
+            m_state.m_detached_flow_executions.erase(m_state.m_detached_flow_executions.begin() +
+                                                     static_cast<std::ptrdiff_t>(index));
+            summary.state_changed = true;
+            continue;
+        }
+
+        DetachedFlowStepResult branch_result;
+        bool finished = false;
+        bool branch_failed = false;
+        ExecutionContext stored_context = [&]() {
+            ScopedExecutionContext scope(
+                *this, std::move(m_state.m_detached_flow_executions[index].context));
+            if (step)
+                branch_result = step();
+            if (branch_result.diagnostics.empty() && m_state.m_execution_fault)
+                branch_result.diagnostics = *m_state.m_execution_fault;
+            finished =
+                !std::holds_alternative<FlowMode>(m_state.m_mode) || m_state.m_flow_stack.empty();
+            branch_failed = branch_result.failed || !branch_result.diagnostics.empty() ||
+                            m_state.m_execution_fault.has_value();
+            if (branch_failed)
+                discard_active_detached();
+            return scope.take_and_restore();
+        }();
+
+        if (!branch_result.diagnostics.empty())
+            append_diagnostics(summary.diagnostics, std::move(branch_result.diagnostics));
+
+        if (index >= m_state.m_detached_flow_executions.size())
+            break;
+
+        if (branch_failed || finished) {
+            m_state.m_detached_flow_executions.erase(m_state.m_detached_flow_executions.begin() +
+                                                     static_cast<std::ptrdiff_t>(index));
+            summary.state_changed = true;
+            continue;
+        }
+
+        m_state.m_detached_flow_executions[index].context = std::move(stored_context);
+        ++index;
+    }
+    return summary;
+}
+
+void FlowExecutor::discard_all_detached() noexcept
+{
+    for (auto& execution : m_state.m_detached_flow_executions) {
+        ScopedExecutionContext scope(*this, std::move(execution.context));
+        discard_active_detached();
+    }
+    m_state.m_detached_flow_executions.clear();
+}
+
+void FlowExecutor::discard_active_detached() noexcept
 {
     if (!m_state.m_detached_flow_active)
-        return Result<void, Diagnostics>::failure(
-            execution_error("execution.not_detached", "Flow context is not detached"));
+        return;
     set_stack_execution_state(m_state.m_flow_stack, ExecutionState::Cancelled);
     remove_scene_presentation(m_state, m_state.m_flow_stack);
     m_state.m_flow_stack.clear();
     m_state.m_blocker.reset();
     m_state.m_execution_fault.reset();
     m_state.m_mode = EndedMode{};
-    return Result<void, Diagnostics>::success();
 }
 
 FlowExecutor::ExecutionContext FlowExecutor::take_execution_context() noexcept
