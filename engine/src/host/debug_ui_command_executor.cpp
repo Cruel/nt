@@ -1,7 +1,6 @@
 #include "host/debug_ui_command_executor.hpp"
 
 #include "noveltea/runtime/runtime_command_gateway.hpp"
-#include "noveltea/script/runtime_script_api.hpp"
 
 #include <string>
 #include <type_traits>
@@ -48,10 +47,7 @@ DebugUiCommandExecutor::execute(const DebugUiCommand& command,
                                       "Debug UI command could not acquire Tooling capabilities."));
                 }
 
-                script::RuntimeScriptApi api;
-                api.replace_capabilities(*capabilities);
-                auto result = api.set_gameplay_paused(value.paused);
-                api.clear_capabilities();
+                auto result = capabilities->set_gameplay_paused(value.paused);
                 if (!result) {
                     return core::Result<DebugUiCommandEffect, core::Diagnostics>::failure(
                         std::move(result).error());

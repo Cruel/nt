@@ -204,7 +204,7 @@ The target names are:
 | `script::TypedExecutionKernel` | `runtime::RuntimeExecutor` | Program execution and typed feature behavior against session-owned state |
 | `script::RuntimeCheckpointService` | `runtime::RuntimeCheckpointService` | Checkpoint readiness, generations, retained checkpoint, and save commands |
 | `core::ScriptHostServices` | `runtime::RuntimeCommandGateway` plus command/request queues | Typed semantic queries and commands for scripts and other frontends |
-| `script::RuntimeScriptApi` | retained under `noveltea::script` | Lua-facing adapter over approved runtime capabilities |
+| `script::RuntimeScriptApi` | collapsed into `runtime::RuntimeCapabilitySet` | Capability-checked query and command execution owned directly by `noveltea_runtime` |
 | `script::ScriptRuntime` | retained under `noveltea::script` | Sandboxed Lua VM and binding backend |
 | `script::ScriptInvoker` | retained under `noveltea::script` or hidden implementation | Invocation/coroutine adapter implementing the runtime script port |
 
@@ -898,12 +898,14 @@ is fixed: the runtime defines the semantic invocation contract; the Lua subsyste
 This prevents `noveltea_runtime` from depending on sol2 or Lua headers while allowing compiled
 programs to invoke scripts.
 
-### RuntimeScriptApi
+### Lua capability bindings
 
-`RuntimeScriptApi` remains the sole authored gameplay gateway bound into Lua. It adapts author-facing
-Lua modules to one admitted `RuntimeCapabilitySet`.
+Lua bindings in `noveltea_script_lua` adapt author-facing Lua modules directly onto the active
+`runtime::RuntimeCapabilitySet` held in `ScriptRuntime`'s private invocation binding state.
+Non-Lua callers (such as `DebugUiCommandExecutor`) invoke `RuntimeCapabilitySet` directly without
+going through `noveltea_script_lua`.
 
-It must:
+The Lua binding surface must:
 
 - use strong IDs and typed values;
 - validate options before mutation or command enqueue;
@@ -1310,7 +1312,7 @@ The current implementation is migrated according to this table.
 | `ScriptHostServices` internal request queue | Split into deferred runtime commands and the reserved true external-request lifecycle. |
 | internal navigation/Flow requests encoded as `TypedHostRequest` | Deleted after the internal command cutover. |
 | `RuntimeScriptApiTarget` broad interface | Replaced with capability groups and restricted sets. |
-| `RuntimeScriptApi` Lua surface | Retained and adapted with approved capability parity. |
+| `RuntimeScriptApi` wrapper class | Collapsed into `runtime::RuntimeCapabilitySet`; Lua bindings adapt directly to it with approved capability parity. |
 | `RuntimeUI::dispatch_typed_runtime_input` orchestration | Moved to the host/runtime facade; RuntimeUI is an input/view adapter. |
 | runtime presentation/audio output brokerage through RuntimeUI | Replaced with the direct synchronous presentation runtime port. |
 | `TypedRuntimeUIViewState` | Retained as the gameplay UI subview and published coherently with presentation. |

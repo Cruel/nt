@@ -21,13 +21,6 @@
 
 namespace noveltea::runtime {
 
-enum class RuntimePresentationOwnerScope : std::uint8_t {
-    Scene,
-    Session,
-    CurrentRoom,
-    Room,
-};
-
 class RuntimeCommandGatewayServices {
 public:
     virtual ~RuntimeCommandGatewayServices() = default;

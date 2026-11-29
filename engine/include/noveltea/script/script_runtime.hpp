@@ -21,7 +21,6 @@ namespace noveltea::script {
 namespace detail {
 struct ScriptRuntimeAccess;
 }
-class RuntimeScriptApi;
 class WallClock;
 
 struct ScriptEnvironmentHandle {

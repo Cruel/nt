@@ -40,7 +40,8 @@ The important boundaries are:
   orchestration.
 - `RuntimeUI`: private RmlUi and ActiveText presentation adapter consuming revisioned
   `RuntimeUiGameplayValues` that contain the typed runtime UI view.
-- `RuntimeScriptApi`: the sole authored-script/Layout-event gameplay gateway.
+- `RuntimeCapabilitySet`: capability-checked query and command interface in `noveltea_runtime`
+  consumed directly by Lua bindings and non-Lua tooling/host callers.
 - `TypedSaveSlotStore`: native typed save persistence; players provide a filesystem store and
   previews may use the in-memory store.
 
@@ -143,10 +144,10 @@ flow, mutable state, save state, or completion queue.
 
 ## Lua
 
-`ScriptRuntime` provides the sandboxed Lua VM. `RuntimeScriptApi` is bound to the active typed
-session and exposes approved typed operations. Lua source is certified during preview/export
-readiness and again while loading a runtime package. The old dispatcher-backed `Game.*` bindings
-and runtime script executor no longer exist.
+`ScriptRuntime` provides the sandboxed Lua VM and binds authored Lua modules directly onto the
+active `runtime::RuntimeCapabilitySet` for each invocation. Lua source is certified during
+preview/export readiness and again while loading a runtime package. The old dispatcher-backed
+`Game.*` bindings and runtime script executor no longer exist.
 
 ## Presentation Inventory
 

@@ -618,8 +618,8 @@ Layouts carry dedicated Lua from the workspace-owned `layout.lua` companion when
 `noveltea` model callbacks through `data-event-*` or ordinary Lua-backed RmlUi events. Gameplay Lua
 handlers use the typed `Game.ui.*` input surface, shell documents use `Game.shell.*`, and authored
 gameplay presentation uses the typed
-`noveltea.layouts.*` and `noveltea.presentation.*` modules backed by `RuntimeScriptApi` and
-engine-selected capability profiles.
+`noveltea.layouts.*` and `noveltea.presentation.*` modules backed by `runtime::RuntimeCapabilitySet`
+and engine-selected capability profiles.
 
 Lua is the only runtime scripting target. Layout script execution is controlled by `script.enabled`,
 and namespace metadata participates in the compiled Layout script contract.

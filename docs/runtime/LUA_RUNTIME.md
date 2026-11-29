@@ -73,11 +73,12 @@ Message-valued Property/API result instead of reintroducing string-as-key semant
 
 ## Gameplay Gateway
 
-`RuntimeScriptApi` is the sole public authored-script and Layout-event gameplay gateway. The active
-execution kernel owns a `runtime::RuntimeCommandGateway`, and `RuntimeScriptApi` adapts only the
-engine-issued `RuntimeCapabilitySet` admitted for the current invocation. Bindings accept stable
-strong IDs and typed values, then return explicit success, failure, or yield outcomes. Missing,
-disallowed, and stale capability generations fail without dereferencing replaced runtime state.
+Authored scripts and Layout events access gameplay solely through Lua bindings over the active
+`runtime::RuntimeCapabilitySet`. The active execution kernel owns a
+`runtime::RuntimeCommandGateway`, and `ScriptRuntime` attaches only the engine-issued
+`RuntimeCapabilitySet` admitted for the current invocation. Bindings accept stable strong IDs and
+typed values, then return explicit success, failure, or yield outcomes. Missing, disallowed, and
+stale capability generations fail without dereferencing replaced runtime state.
 
 The gateway covers approved runtime behavior such as:
 
@@ -180,7 +181,7 @@ Room presentation occurrences are not ownership and do not prevent Interactable 
 `provenance` reports `declared`, `archetype`, `compiled-definition`, or `clone`, with source
 identity/Archetype metadata where applicable.
 
-`noveltea.project.room(id)`, `character(id)`, and `interactable(id)` now return typed gameplay identity references rather than copied definition summaries. `noveltea.project.feature(owner_kind, owner_id, feature_id)` returns the corresponding qualified Feature identity reference. A reference stores only its semantic kind and stable ID(s); methods such as `prop`, `set_prop`, `unset_prop`, `location`, and `set_location` resolve through the `RuntimeScriptApi` capability active at the moment of the call. Retaining a reference in Lua therefore retains identity only: it cannot retain an old command gateway, session object, or prior invocation authority.
+`noveltea.project.room(id)`, `character(id)`, and `interactable(id)` now return typed gameplay identity references rather than copied definition summaries. `noveltea.project.feature(owner_kind, owner_id, feature_id)` returns the corresponding qualified Feature identity reference. A reference stores only its semantic kind and stable ID(s); methods such as `prop`, `set_prop`, `unset_prop`, `location`, and `set_location` resolve through the `runtime::RuntimeCapabilitySet` active at the moment of the call. Retaining a reference in Lua therefore retains identity only: it cannot retain an old command gateway, session object, or prior invocation authority.
 
 Scoped presentation owner options select `scene`, `session`, `current-room`, or a named `room`.
 Scene ownership resolves the nearest active Scene frame, including while that Scene is blocked in a
@@ -316,8 +317,8 @@ ownership, pause policy, causality, and skip policy; the closed Purpose set is `
 transient `loop` option. Missing IDs, non-audio Assets, invalid Purpose/options, or unavailable
 backend execution return an explicit diagnostic and do not silently succeed.
 
-`RuntimeScriptApi` routes the request through `RuntimeCommandGateway`, and the active runtime session
-produces a typed `AudioOperation`. The engine-owned `RuntimePresentationBridge` accepts and orders
+The active `RuntimeCapabilitySet` routes the request through `RuntimeCommandGateway`, and the active
+runtime session produces a typed `AudioOperation`. The engine-owned `RuntimePresentationBridge` accepts and orders
 that operation, then `RuntimeAudioAdapter`
 resolves the compiled Asset through the active project and executes it through `AudioSystem`. Lua
 closures never capture `RuntimeSession`, `AudioSystem`, an audio backend, an asset loader, or a
@@ -411,5 +412,5 @@ the runtime session starts.
 - Do not expose arbitrary JSON project/save state.
 - Do not capture legacy session/controller/dispatcher pointers in Lua closures.
 - Do not capture renderer, audio, platform, or other backend service pointers in public Lua closures.
-- Add gameplay helpers through `RuntimeScriptApi` with strong IDs, typed results, and representative
+- Add gameplay helpers through `runtime::RuntimeCapabilitySet` and the Lua capability bindings with strong IDs, typed results, and representative
   failure-path tests.

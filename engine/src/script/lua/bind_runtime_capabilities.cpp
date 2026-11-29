@@ -1,6 +1,5 @@
+#include "script/lua/lua_binding_helpers.hpp"
 #include "script/lua/script_runtime_internal.hpp"
-
-#include "noveltea/script/runtime_script_api.hpp"
 
 #include <lua.hpp>
 #include <sol/sol.hpp>
@@ -19,67 +18,57 @@
 namespace noveltea::script {
 namespace {
 
-using MutationResult = std::tuple<bool, sol::object>;
-using ObjectResult = std::tuple<sol::object, sol::object>;
-
-sol::object nil(sol::state_view lua) { return sol::make_object(lua, sol::lua_nil); }
-
-template<class T> sol::optional<T> table_option(const sol::table& table, std::string_view key)
-{
-    return table.raw_get<sol::optional<T>>(std::string{key});
-}
+using detail::diagnostic_message;
+using detail::failure;
+using detail::mutation;
+using detail::MutationResult;
+using detail::nil;
+using detail::ObjectResult;
+using detail::parse_id;
+using detail::table_option;
+using detail::with_capabilities;
 
 core::Diagnostics invalid(std::string code, std::string message)
 {
-    return core::Diagnostics{
-        core::Diagnostic{.code = std::move(code), .message = std::move(message)}};
+    return detail::invalid_argument(std::move(code), std::move(message));
 }
 
-std::string diagnostic_message(const core::Diagnostics& diagnostics)
+template<class Fn>
+auto with_presentation_query(const LuaRuntimeBindingState* binding,
+                             runtime::RuntimeCapabilityGroup group,
+                             runtime::RuntimePresentationOwnerScope scope,
+                             std::optional<core::RoomId> room, Fn&& fn)
 {
-    return diagnostics.empty() ? "typed runtime operation failed" : diagnostics.front().message;
+    return with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+        auto owner = caps.query_presentation_owner(group, scope, std::move(room));
+        using Result = decltype(fn(caps, *owner.value_if()));
+        if (!owner)
+            return Result::failure(std::move(owner).error());
+        return fn(caps, *owner.value_if());
+    });
 }
 
-MutationResult mutation(sol::state_view lua, const core::Result<void, core::Diagnostics>& result)
+template<class Fn>
+auto with_presentation_command(const LuaRuntimeBindingState* binding,
+                               runtime::RuntimeCapabilityGroup group,
+                               runtime::RuntimePresentationOwnerScope scope,
+                               std::optional<core::RoomId> room, Fn&& fn)
 {
-    return result
-               ? MutationResult{true, nil(lua)}
-               : MutationResult{false, sol::make_object(lua, diagnostic_message(result.error()))};
-}
-
-ObjectResult failure(sol::state_view lua, const core::Diagnostics& diagnostics)
-{
-    return {nil(lua), sol::make_object(lua, diagnostic_message(diagnostics))};
-}
-
-template<class Id> core::Result<Id, core::Diagnostics> parse_id(std::string value)
-{
-    return Id::create(std::move(value));
+    return with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+        auto owner = caps.command_presentation_owner(group, scope, std::move(room));
+        using Result = decltype(fn(caps, std::move(*owner.value_if())));
+        if (!owner)
+            return Result::failure(std::move(owner).error());
+        return fn(caps, std::move(*owner.value_if()));
+    });
 }
 
 core::Result<core::RuntimeValue, core::Diagnostics>
 parse_layout_runtime_value(const sol::object& object)
 {
-    using Result = core::Result<core::RuntimeValue, core::Diagnostics>;
-    if (!object.valid() || object == sol::lua_nil)
-        return Result::success(core::RuntimeValue{std::monostate{}});
-    switch (object.get_type()) {
-    case sol::type::boolean:
-        return Result::success(core::RuntimeValue{object.as<bool>()});
-    case sol::type::number:
-        if (object.is<std::int64_t>())
-            return Result::success(core::RuntimeValue{object.as<std::int64_t>()});
-        if (const double value = object.as<double>(); std::isfinite(value))
-            return Result::success(core::RuntimeValue{value});
-        break;
-    case sol::type::string:
-        return Result::success(core::RuntimeValue{object.as<std::string>()});
-    default:
-        break;
-    }
-    return Result::failure(
-        invalid("runtime.invalid_layout_input_value",
-                "Layout literal inputs must be nil, boolean, finite number, integer, or string"));
+    return detail::parse_lua_runtime_value(
+        object, false, "runtime.invalid_layout_input_value",
+        "Layout literal inputs must be nil, boolean, finite number, integer, or string");
 }
 
 core::Result<core::LayoutStandardFacet, core::Diagnostics>
@@ -623,23 +612,21 @@ parse_motion_policy(const sol::table& policy)
     return Result::success(std::move(value));
 }
 
-core::Result<MaterialOccurrenceCommand, core::Diagnostics>
-parse_material_occurrence(const sol::table& target)
+core::Result<core::MaterialSelectionTarget, core::Diagnostics>
+parse_material_selection_target(const sol::table& target)
 {
-    using Result = core::Result<MaterialOccurrenceCommand, core::Diagnostics>;
+    using Result = core::Result<core::MaterialSelectionTarget, core::Diagnostics>;
     const auto kind = table_option<std::string>(target, "kind");
     if (!kind)
         return Result::failure(
             invalid("runtime.invalid_material_occurrence", "Material occurrence requires kind"));
-    if (*kind == "material")
-        return Result::success(MaterialWideOccurrenceCommand{});
     if (*kind == "interactable-definition") {
         const auto id_name = table_option<std::string>(target, "id");
         if (!id_name)
             return Result::failure(invalid("runtime.invalid_material_occurrence",
                                            "Interactable Definition occurrence requires id"));
         auto id = parse_id<core::InteractableDefinitionId>(*id_name);
-        return id ? Result::success(MaterialInteractableDefinitionOccurrenceCommand{*id.value_if()})
+        return id ? Result::success(core::InteractableDefinitionMaterialOccurrence{*id.value_if()})
                   : Result::failure(id.error());
     }
     if (*kind == "interactable") {
@@ -648,11 +635,52 @@ parse_material_occurrence(const sol::table& target)
             return Result::failure(invalid("runtime.invalid_material_occurrence",
                                            "Interactable occurrence requires id"));
         auto id = parse_id<core::InteractableInstanceId>(*id_name);
-        return id ? Result::success(MaterialInteractableOccurrenceCommand{*id.value_if()})
+        return id ? Result::success(core::InteractableMaterialOccurrence{*id.value_if()})
+                  : Result::failure(id.error());
+    }
+    if (*kind == "material" || *kind == "background" || *kind == "scene-actor" ||
+        *kind == "scoped-actor" || *kind == "prop" || *kind == "environment" ||
+        *kind == "reserved-layout" || *kind == "scoped-layout" || *kind == "room-overlay" ||
+        *kind == "postprocess")
+        return Result::failure(
+            invalid("runtime.invalid_material_selection_target",
+                    "Material selection target must be an Interactable Definition or concrete "
+                    "Interactable Instance"));
+    return Result::failure(invalid("runtime.invalid_material_occurrence",
+                                   "Unknown Material occurrence kind '" + *kind + "'"));
+}
+
+core::Result<core::MaterialOccurrence, core::Diagnostics>
+parse_material_occurrence(const sol::table& target, const core::PresentationOwner& owner,
+                          const core::MaterialId& material)
+{
+    using Result = core::Result<core::MaterialOccurrence, core::Diagnostics>;
+    const auto kind = table_option<std::string>(target, "kind");
+    if (!kind)
+        return Result::failure(
+            invalid("runtime.invalid_material_occurrence", "Material occurrence requires kind"));
+    if (*kind == "material")
+        return Result::success(core::MaterialWideMaterialOccurrence{});
+    if (*kind == "interactable-definition") {
+        const auto id_name = table_option<std::string>(target, "id");
+        if (!id_name)
+            return Result::failure(invalid("runtime.invalid_material_occurrence",
+                                           "Interactable Definition occurrence requires id"));
+        auto id = parse_id<core::InteractableDefinitionId>(*id_name);
+        return id ? Result::success(core::InteractableDefinitionMaterialOccurrence{*id.value_if()})
+                  : Result::failure(id.error());
+    }
+    if (*kind == "interactable") {
+        const auto id_name = table_option<std::string>(target, "id");
+        if (!id_name)
+            return Result::failure(invalid("runtime.invalid_material_occurrence",
+                                           "Interactable occurrence requires id"));
+        auto id = parse_id<core::InteractableInstanceId>(*id_name);
+        return id ? Result::success(core::InteractableMaterialOccurrence{*id.value_if()})
                   : Result::failure(id.error());
     }
     if (*kind == "background")
-        return Result::success(MaterialBackgroundOccurrenceCommand{});
+        return Result::success(core::BackgroundMaterialOccurrence{});
     if (*kind == "scene-actor" || *kind == "scoped-actor") {
         const auto layer_name = table_option<std::string>(target, "layer");
         if (!layer_name)
@@ -667,18 +695,27 @@ parse_material_occurrence(const sol::table& target)
                 return Result::failure(invalid("runtime.invalid_material_occurrence",
                                                "Scene Actor occurrence requires slot_id"));
             auto slot = parse_id<core::ActorSlotId>(*slot_name);
-            return slot ? Result::success(MaterialSceneActorOccurrenceCommand{*slot.value_if(),
-                                                                              *layer.value_if()})
-                        : Result::failure(slot.error());
+            if (!slot)
+                return Result::failure(slot.error());
+            const auto* scene = std::get_if<core::ScenePresentationOwner>(&owner);
+            if (scene == nullptr)
+                return Result::failure(invalid(
+                    "runtime.material_scene_actor_owner_mismatch",
+                    "Scene Actor Material occurrence requires Scene presentation ownership"));
+            return Result::success(core::ActorMaterialOccurrence{
+                core::ActorPresentationKey{core::SceneActorKey{*scene, *slot.value_if()}},
+                *layer.value_if()});
         }
         const auto instance_name = table_option<std::string>(target, "instance_id");
         if (!instance_name)
             return Result::failure(invalid("runtime.invalid_material_occurrence",
                                            "Scoped Actor occurrence requires instance_id"));
         auto instance = parse_id<decltype(core::ScopedActorKey::instance)>(*instance_name);
-        return instance ? Result::success(MaterialScopedActorOccurrenceCommand{
-                              core::ScopedActorKey{*instance.value_if()}, *layer.value_if()})
-                        : Result::failure(instance.error());
+        return instance
+                   ? Result::success(core::ActorMaterialOccurrence{
+                         core::ActorPresentationKey{core::ScopedActorKey{*instance.value_if()}},
+                         *layer.value_if()})
+                   : Result::failure(instance.error());
     }
     if (*kind == "prop") {
         const auto name = table_option<std::string>(target, "instance_id");
@@ -686,7 +723,7 @@ parse_material_occurrence(const sol::table& target)
             return Result::failure(invalid("runtime.invalid_material_occurrence",
                                            "Prop occurrence requires instance_id"));
         auto id = parse_id<core::PresentationPropInstanceId>(*name);
-        return id ? Result::success(MaterialPropOccurrenceCommand{*id.value_if()})
+        return id ? Result::success(core::PropMaterialOccurrence{*id.value_if()})
                   : Result::failure(id.error());
     }
     if (*kind == "environment") {
@@ -695,7 +732,7 @@ parse_material_occurrence(const sol::table& target)
             return Result::failure(invalid("runtime.invalid_material_occurrence",
                                            "Environment occurrence requires instance_id"));
         auto id = parse_id<core::PresentationEnvironmentInstanceId>(*name);
-        return id ? Result::success(MaterialEnvironmentOccurrenceCommand{*id.value_if()})
+        return id ? Result::success(core::EnvironmentMaterialOccurrence{*id.value_if()})
                   : Result::failure(id.error());
     }
     if (*kind == "reserved-layout") {
@@ -704,7 +741,10 @@ parse_material_occurrence(const sol::table& target)
             return Result::failure(invalid("runtime.invalid_material_occurrence",
                                            "Reserved Layout occurrence requires slot"));
         auto slot = parse_layout_slot(*slot_name);
-        return slot ? Result::success(MaterialReservedLayoutOccurrenceCommand{*slot.value_if()})
+        return slot ? Result::success(core::LayoutMaterialOccurrence{
+                          core::MountedLayoutPresentationKey{
+                              core::ReservedLayoutMountKey{*slot.value_if()}},
+                          material})
                     : Result::failure(slot.error());
     }
     if (*kind == "scoped-layout") {
@@ -713,7 +753,10 @@ parse_material_occurrence(const sol::table& target)
             return Result::failure(invalid("runtime.invalid_material_occurrence",
                                            "Scoped Layout occurrence requires instance_id"));
         auto id = parse_id<core::ScopedLayoutInstanceId>(*name);
-        return id ? Result::success(MaterialScopedLayoutOccurrenceCommand{*id.value_if()})
+        return id ? Result::success(core::LayoutMaterialOccurrence{
+                        core::MountedLayoutPresentationKey{
+                            core::ScopedLayoutMountKey{*id.value_if()}},
+                        material})
                   : Result::failure(id.error());
     }
     if (*kind == "room-overlay") {
@@ -728,8 +771,10 @@ parse_material_occurrence(const sol::table& target)
             return Result::failure(room.error());
         if (!overlay)
             return Result::failure(overlay.error());
-        return Result::success(
-            MaterialRoomOverlayOccurrenceCommand{*room.value_if(), *overlay.value_if()});
+        return Result::success(core::LayoutMaterialOccurrence{
+            core::MountedLayoutPresentationKey{
+                core::RoomOverlayLayoutMountKey{*room.value_if(), *overlay.value_if()}},
+            material});
     }
     if (*kind == "postprocess") {
         const auto name = table_option<std::string>(target, "instance_id");
@@ -737,7 +782,7 @@ parse_material_occurrence(const sol::table& target)
             return Result::failure(invalid("runtime.invalid_material_occurrence",
                                            "Postprocess occurrence requires instance_id"));
         auto id = parse_id<core::PostprocessEffectInstanceId>(*name);
-        return id ? Result::success(MaterialPostprocessOccurrenceCommand{*id.value_if()})
+        return id ? Result::success(core::PostprocessMaterialOccurrence{*id.value_if()})
                   : Result::failure(id.error());
     }
     return Result::failure(invalid("runtime.invalid_material_occurrence",
@@ -999,10 +1044,10 @@ const char* layout_composition_name(core::PresentationCompositionGroup value) no
     return "invalid";
 }
 
-core::Result<std::optional<LayoutTransitionCommandOptions>, core::Diagnostics>
+core::Result<std::optional<runtime::LayoutFadeRequest>, core::Diagnostics>
 parse_layout_transition(const sol::optional<sol::table>& options)
 {
-    using Result = core::Result<std::optional<LayoutTransitionCommandOptions>, core::Diagnostics>;
+    using Result = core::Result<std::optional<runtime::LayoutFadeRequest>, core::Diagnostics>;
     if (!options)
         return Result::success(std::nullopt);
 
@@ -1030,8 +1075,8 @@ parse_layout_transition(const sol::optional<sol::table>& options)
         return Result::failure(
             invalid("runtime.invalid_layout_transition",
                     "Layout fade transitions require duration_ms greater than zero"));
-    return Result::success(LayoutTransitionCommandOptions{std::chrono::milliseconds{*duration},
-                                                          skippable.value_or(true)});
+    return Result::success(
+        runtime::LayoutFadeRequest{std::chrono::milliseconds{*duration}, skippable.value_or(true)});
 }
 
 struct ParsedPresentationOwnerOptions {
@@ -1205,10 +1250,10 @@ core::Result<core::TextMarkup, core::Diagnostics> parse_markup(const std::string
 
 } // namespace
 
-void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
+void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding)
 {
     sol::state_view lua(state);
-    if (api == nullptr) {
+    if (binding == nullptr) {
         clear_runtime_capabilities(state);
         return;
     }
@@ -1218,21 +1263,32 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
     sol::table room_presentation = lua.create_table();
     room_presentation.set_function(
         "set_character_visible",
-        [api](std::string character_id, bool visible, sol::this_state state) -> MutationResult {
+        [binding](std::string character_id, bool visible, sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto parsed = parse_id<core::CharacterId>(std::move(character_id));
             const auto* id = parsed.value_if();
-            return id ? mutation(view, api->set_composed_character_visible(*id, visible))
+            return id ? mutation(view,
+                                 with_capabilities(binding,
+                                                   [&](const runtime::RuntimeCapabilitySet& caps) {
+                                                       return caps.set_composed_character_visible(
+                                                           *id, visible);
+                                                   }))
                       : mutation(view, core::Result<void, core::Diagnostics>::failure(
                                            std::move(parsed).error()));
         });
     room_presentation.set_function(
         "set_interactable_visible",
-        [api](std::string interactable_id, bool visible, sol::this_state state) -> MutationResult {
+        [binding](std::string interactable_id, bool visible,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto parsed = parse_id<core::InteractableInstanceId>(std::move(interactable_id));
             const auto* id = parsed.value_if();
-            return id ? mutation(view, api->set_composed_interactable_visible(*id, visible))
+            return id ? mutation(view, with_capabilities(
+                                           binding,
+                                           [&](const runtime::RuntimeCapabilitySet& caps) {
+                                               return caps.set_composed_interactable_visible(
+                                                   *id, visible);
+                                           }))
                       : mutation(view, core::Result<void, core::Diagnostics>::failure(
                                            std::move(parsed).error()));
         });
@@ -1241,8 +1297,8 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
     sol::table instances = lua.create_table();
     instances.set_function(
         "create",
-        [api](std::string kind, std::string source_kind, std::string source_id,
-              sol::optional<sol::table> options, sol::this_state state) -> ObjectResult {
+        [binding](std::string kind, std::string source_kind, std::string source_id,
+                  sol::optional<sol::table> options, sol::this_state state) -> ObjectResult {
             sol::state_view view(state);
             const bool enabled =
                 options ? table_option<bool>(*options, "enabled").value_or(true) : true;
@@ -1270,10 +1326,14 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
                 const bool presentation_none =
                     options ? table_option<bool>(*options, "presentation_none").value_or(false)
                             : false;
-                auto result = api->create_interactable_quantity(
-                    *definition_value, 1, std::move(location), enabled, visible,
-                    presentation_none ? runtime::InteractableRoomPresentationPolicy::None
-                                      : runtime::InteractableRoomPresentationPolicy::Resolve);
+                auto result =
+                    with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                        return caps.create_interactable_quantity(
+                            *definition_value, 1, std::move(location), enabled, visible,
+                            presentation_none
+                                ? runtime::InteractableRoomPresentationPolicy::None
+                                : runtime::InteractableRoomPresentationPolicy::Resolve);
+                    });
                 const auto* mutation_value = result.value_if();
                 if (mutation_value == nullptr)
                     return failure(view, result.error());
@@ -1290,7 +1350,10 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             if (source_value == nullptr)
                 return failure(view, source.error());
             if (kind == "room") {
-                auto result = api->create_room(std::move(*source_value));
+                auto result =
+                    with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                        return caps.create_room(std::move(*source_value));
+                    });
                 const auto* value = result.value_if();
                 return value ? ObjectResult{sol::make_object(view, value->text()), nil(view)}
                              : failure(view, result.error());
@@ -1304,8 +1367,11 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
                         return failure(view, parsed.error());
                     location = *room;
                 }
-                auto result = api->create_character(std::move(*source_value), std::move(location),
-                                                    enabled, visible);
+                auto result =
+                    with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                        return caps.create_character(std::move(*source_value), std::move(location),
+                                                     enabled, visible);
+                    });
                 const auto* value = result.value_if();
                 return value ? ObjectResult{sol::make_object(view, value->text()), nil(view)}
                              : failure(view, result.error());
@@ -1316,8 +1382,8 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
         });
     instances.set_function(
         "replace_configuration",
-        [api](std::string kind, std::string id, std::string source_kind, std::string source_id,
-              sol::this_state state) -> MutationResult {
+        [binding](std::string kind, std::string id, std::string source_kind, std::string source_id,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto instance = parse_gameplay_instance_ref(kind, std::move(id));
             const auto* instance_value = instance.value_if();
@@ -1330,35 +1396,46 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             if (source_value == nullptr)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(source.error()));
-            return mutation(view, api->replace_instance_configuration(*instance_value,
-                                                                      std::move(*source_value)));
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.replace_instance_configuration(*instance_value,
+                                                               std::move(*source_value));
+                }));
         });
     instances.set_function(
         "clear_configuration",
-        [api](std::string kind, std::string id, sol::this_state state) -> MutationResult {
+        [binding](std::string kind, std::string id, sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto instance = parse_gameplay_instance_ref(kind, std::move(id));
             const auto* value = instance.value_if();
             return value
-                       ? mutation(view, api->clear_instance_configuration(*value))
+                       ? mutation(view, with_capabilities(
+                                            binding,
+                                            [&](const runtime::RuntimeCapabilitySet& caps) {
+                                                return caps.clear_instance_configuration(*value);
+                                            }))
                        : mutation(view,
                                   core::Result<void, core::Diagnostics>::failure(instance.error()));
         });
     instances.set_function(
         "destroy",
-        [api](std::string kind, std::string id, sol::this_state state) -> MutationResult {
+        [binding](std::string kind, std::string id, sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto instance = parse_gameplay_instance_ref(kind, std::move(id));
             const auto* value = instance.value_if();
             return value
-                       ? mutation(view, api->destroy_instance(*value))
+                       ? mutation(view,
+                                  with_capabilities(binding,
+                                                    [&](const runtime::RuntimeCapabilitySet& caps) {
+                                                        return caps.destroy_instance(*value);
+                                                    }))
                        : mutation(view,
                                   core::Result<void, core::Diagnostics>::failure(instance.error()));
         });
     instances.set_function(
         "retarget_exit",
-        [api](std::string room, std::string exit, std::string target,
-              sol::this_state state) -> MutationResult {
+        [binding](std::string room, std::string exit, std::string target,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto room_id = parse_id<core::RoomId>(std::move(room));
             auto exit_id = parse_id<core::RoomExitId>(std::move(exit));
@@ -1375,17 +1452,23 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             if (!target_value)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(target_id.error()));
-            return mutation(view, api->retarget_room_exit(*room_value, *exit_value, *target_value));
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.retarget_room_exit(*room_value, *exit_value, *target_value);
+                }));
         });
     instances.set_function(
         "provenance",
-        [api](std::string kind, std::string id, sol::this_state state) -> ObjectResult {
+        [binding](std::string kind, std::string id, sol::this_state state) -> ObjectResult {
             sol::state_view view(state);
             auto instance = parse_gameplay_instance_ref(kind, std::move(id));
             const auto* instance_value = instance.value_if();
             if (instance_value == nullptr)
                 return failure(view, instance.error());
-            auto result = api->instance_provenance(*instance_value);
+            auto result =
+                with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.instance_provenance(*instance_value);
+                });
             const auto* provenance = result.value_if();
             if (provenance == nullptr)
                 return failure(view, result.error());
@@ -1401,26 +1484,33 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
     noveltea["instances"] = instances;
 
     sol::table random = lua.create_table();
-    random.set_function("seed", [api](std::int64_t seed, sol::this_state state) {
+    random.set_function("seed", [binding](std::int64_t seed, sol::this_state state) {
         sol::state_view view(state);
         if (seed < 0)
             return mutation(view, core::Result<void, core::Diagnostics>::failure(
                                       invalid("runtime.invalid_random_seed",
                                               "Random seed must be a non-negative integer")));
-        return mutation(view, api->seed_random(static_cast<std::uint64_t>(seed)));
+        return mutation(view,
+                        with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                            return caps.seed_random(static_cast<std::uint64_t>(seed));
+                        }));
     });
-    random.set_function(
-        "integer",
-        [api](std::int64_t minimum, std::int64_t maximum, sol::this_state state) -> ObjectResult {
-            sol::state_view view(state);
-            auto result = api->random_integer(minimum, maximum);
-            const auto* value = result.value_if();
-            return value ? ObjectResult{sol::make_object(view, *value), nil(view)}
-                         : failure(view, result.error());
-        });
-    random.set_function("number", [api](sol::this_state state) -> ObjectResult {
+    random.set_function("integer",
+                        [binding](std::int64_t minimum, std::int64_t maximum,
+                                  sol::this_state state) -> ObjectResult {
+                            sol::state_view view(state);
+                            auto result = with_capabilities(
+                                binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                                    return caps.random_integer(minimum, maximum);
+                                });
+                            const auto* value = result.value_if();
+                            return value ? ObjectResult{sol::make_object(view, *value), nil(view)}
+                                         : failure(view, result.error());
+                        });
+    random.set_function("number", [binding](sol::this_state state) -> ObjectResult {
         sol::state_view view(state);
-        auto result = api->random_unit();
+        auto result = with_capabilities(
+            binding, [](const runtime::RuntimeCapabilitySet& caps) { return caps.random_unit(); });
         const auto* value = result.value_if();
         return value ? ObjectResult{sol::make_object(view, *value), nil(view)}
                      : failure(view, result.error());
@@ -1442,8 +1532,8 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
     sol::table map = lua.create_table();
     map.set_function(
         "activate",
-        [api](std::string map_id, std::string connection_id,
-              sol::this_state state) -> MutationResult {
+        [binding](std::string map_id, std::string connection_id,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto parsed_map = parse_id<core::MapId>(std::move(map_id));
             auto parsed_connection = parse_id<core::MapConnectionId>(std::move(connection_id));
@@ -1455,20 +1545,26 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             if (!connection_value)
                 return mutation(view, core::Result<void, core::Diagnostics>::failure(
                                           parsed_connection.error()));
-            return mutation(view, api->activate_map_connection(std::move(*map_value),
-                                                               std::move(*connection_value)));
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.activate_map_connection(std::move(*map_value),
+                                                        std::move(*connection_value));
+                }));
         });
     noveltea["map"] = map;
 
     sol::table layouts = lua.create_table();
     layouts.set_function(
-        "get", [api](std::string slot_name, sol::this_state state) -> ObjectResult {
+        "get", [binding](std::string slot_name, sol::this_state state) -> ObjectResult {
             sol::state_view view(state);
             auto slot = parse_layout_slot(slot_name);
             const auto* slot_value = slot.value_if();
             if (!slot_value)
                 return failure(view, slot.error());
-            auto result = api->layout(*slot_value);
+            auto result =
+                with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.layout(*slot_value);
+                });
             const auto* layout = result.value_if();
             if (!layout)
                 return failure(view, result.error());
@@ -1476,8 +1572,8 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
         });
     layouts.set_function(
         "set",
-        [api](std::string slot_name, std::string layout_id,
-              sol::this_state state) -> MutationResult {
+        [binding](std::string slot_name, std::string layout_id,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto slot = parse_layout_slot(slot_name);
             auto layout = parse_id<core::LayoutId>(std::move(layout_id));
@@ -1488,20 +1584,27 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             if (!layout_value)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(layout.error()));
-            return mutation(view, api->set_layout(*slot_value, std::move(*layout_value)));
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.set_layout(*slot_value, std::move(*layout_value));
+                }));
         });
-    layouts.set_function("clear", [api](std::string slot_name, sol::this_state state) {
+    layouts.set_function("clear", [binding](std::string slot_name, sol::this_state state) {
         sol::state_view view(state);
         auto slot = parse_layout_slot(slot_name);
         const auto* slot_value = slot.value_if();
         return slot_value
-                   ? mutation(view, api->clear_layout(*slot_value))
+                   ? mutation(view,
+                              with_capabilities(binding,
+                                                [&](const runtime::RuntimeCapabilitySet& caps) {
+                                                    return caps.clear_layout(*slot_value);
+                                                }))
                    : mutation(view, core::Result<void, core::Diagnostics>::failure(slot.error()));
     });
     layouts.set_function(
         "mount",
-        [api](std::string instance_name, std::string layout_name, sol::optional<sol::table> options,
-              sol::this_state state) -> MutationResult {
+        [binding](std::string instance_name, std::string layout_name,
+                  sol::optional<sol::table> options, sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto instance = parse_id<core::ScopedLayoutInstanceId>(std::move(instance_name));
             auto layout = parse_id<core::LayoutId>(std::move(layout_name));
@@ -1574,37 +1677,43 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(signals.error()));
 
-            CustomLayoutCommandOptions command_options;
-            command_options.owner_scope = owner_value->scope;
-            command_options.room = std::move(owner_value->room);
-            command_options.plane = *plane.value_if();
-            command_options.scale_overrides =
-                core::LayoutScaleOverrides{.ui = ui_scale, .text = text_scale};
-            command_options.order =
-                options ? table_option<std::int32_t>(*options, "order").value_or(0) : 0;
-            command_options.clock = *clock.value_if();
-            command_options.input = *input.value_if();
-            command_options.gameplay_pause = *pause.value_if();
-            command_options.visibility =
-                options && !table_option<bool>(*options, "visible").value_or(true)
-                    ? core::LayoutVisibility::Hidden
-                    : core::LayoutVisibility::Visible;
-            command_options.escape_dismissal =
-                options && table_option<bool>(*options, "dismiss_on_escape").value_or(false)
-                    ? core::EscapeDismissalPolicy::Dismiss
-                    : core::EscapeDismissalPolicy::Ignore;
-            command_options.composition_group = *composition.value_if();
-            command_options.entrance = std::move(*entrance.value_if());
-            command_options.inputs = std::move(*inputs.value_if());
-            command_options.connected_signals = std::move(*signals.value_if());
-            return mutation(view, api->set_custom_layout(std::move(*instance_value),
-                                                         std::move(*layout_value),
-                                                         std::move(command_options)));
+            core::MountedLayoutPolicy policy{
+                .plane = *plane.value_if(),
+                .local_order =
+                    options ? table_option<std::int32_t>(*options, "order").value_or(0) : 0,
+                .clock = *clock.value_if(),
+                .input = *input.value_if(),
+                .gameplay_pause = *pause.value_if(),
+                .visibility = options && !table_option<bool>(*options, "visible").value_or(true)
+                                  ? core::LayoutVisibility::Hidden
+                                  : core::LayoutVisibility::Visible,
+                .escape_dismissal =
+                    options && table_option<bool>(*options, "dismiss_on_escape").value_or(false)
+                        ? core::EscapeDismissalPolicy::Dismiss
+                        : core::EscapeDismissalPolicy::Ignore,
+                .entrance_operation = std::nullopt,
+                .exit_operation = std::nullopt};
+            core::LayoutScaleOverrides scale_overrides{.ui = ui_scale, .text = text_scale};
+            return mutation(view,
+                            with_presentation_command(
+                                binding, runtime::RuntimeCapabilityGroup::Presentation,
+                                owner_value->scope, std::move(owner_value->room),
+                                [&](const runtime::RuntimeCapabilitySet& caps,
+                                    core::PresentationOwner resolved_owner) {
+                                    return caps.upsert_mounted_layout(
+                                        core::DesiredMountedLayout{
+                                            core::ScopedLayoutMountKey{std::move(*instance_value)},
+                                            std::move(resolved_owner), std::move(*layout_value),
+                                            policy, scale_overrides, *composition.value_if(),
+                                            std::nullopt, std::move(*inputs.value_if()),
+                                            std::move(*signals.value_if())},
+                                        std::move(*entrance.value_if()));
+                                }));
         });
     layouts.set_function(
         "unmount",
-        [api](std::string instance_name, sol::optional<sol::table> options,
-              sol::this_state state) -> MutationResult {
+        [binding](std::string instance_name, sol::optional<sol::table> options,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto instance = parse_id<core::ScopedLayoutInstanceId>(std::move(instance_name));
             auto owner = parse_presentation_owner_options(options);
@@ -1619,14 +1728,21 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
                                 core::Result<void, core::Diagnostics>::failure(owner.error()));
             if (!exit)
                 return mutation(view, core::Result<void, core::Diagnostics>::failure(exit.error()));
-            return mutation(view, api->clear_custom_layout(
-                                      std::move(*instance_value), owner_value->scope,
-                                      std::move(owner_value->room), std::move(*exit.value_if())));
+            return mutation(view,
+                            with_presentation_command(
+                                binding, runtime::RuntimeCapabilityGroup::Presentation,
+                                owner_value->scope, std::move(owner_value->room),
+                                [&](const runtime::RuntimeCapabilitySet& caps,
+                                    core::PresentationOwner resolved_owner) {
+                                    return caps.remove_mounted_layout(
+                                        core::ScopedLayoutMountKey{std::move(*instance_value)},
+                                        std::move(resolved_owner), std::move(*exit.value_if()));
+                                }));
         });
     layouts.set_function(
         "mounted",
-        [api](std::string instance_name, sol::optional<sol::table> options,
-              sol::this_state state) -> ObjectResult {
+        [binding](std::string instance_name, sol::optional<sol::table> options,
+                  sol::this_state state) -> ObjectResult {
             sol::state_view view(state);
             auto instance = parse_id<core::ScopedLayoutInstanceId>(std::move(instance_name));
             auto owner = parse_presentation_owner_options(options);
@@ -1636,8 +1752,14 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
                 return failure(view, instance.error());
             if (!owner_value)
                 return failure(view, owner.error());
-            auto result = api->custom_layout(std::move(*instance_value), owner_value->scope,
-                                             std::move(owner_value->room));
+            auto result = with_presentation_query(
+                binding, runtime::RuntimeCapabilityGroup::Presentation, owner_value->scope,
+                std::move(owner_value->room),
+                [&](const runtime::RuntimeCapabilitySet& caps,
+                    const core::PresentationOwner& resolved_owner) {
+                    return caps.mounted_layout(
+                        core::ScopedLayoutMountKey{std::move(*instance_value)}, resolved_owner);
+                });
             const auto* mounted = result.value_if();
             if (!mounted)
                 return failure(view, result.error());
@@ -1665,14 +1787,18 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
 
     sol::table presentation = lua.create_table();
     sol::table cursor = lua.create_table();
-    cursor.set_function("set", [api](std::string name, sol::this_state state) -> MutationResult {
-        sol::state_view view(state);
-        return mutation(view, api->set_gameplay_cursor(std::move(name)));
-    });
+    cursor.set_function(
+        "set", [binding](std::string name, sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.set_gameplay_cursor(std::move(name));
+                }));
+        });
     cursor.set_function(
         "set_image",
-        [api](std::string asset_name, sol::optional<sol::table> options,
-              sol::this_state state) -> MutationResult {
+        [binding](std::string asset_name, sol::optional<sol::table> options,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto asset = parse_id<core::AssetId>(std::move(asset_name));
             auto* asset_value = asset.value_if();
@@ -1692,21 +1818,30 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
                                   "runtime.invalid_cursor_hotspot",
                                   "Cursor hotspot_x and hotspot_y must be provided together")));
             }
-            return mutation(view, api->set_gameplay_cursor_image(std::move(*asset_value), hotspot_x,
-                                                                 hotspot_y));
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.set_gameplay_cursor_image(std::move(*asset_value), hotspot_x,
+                                                          hotspot_y);
+                }));
         });
-    cursor.set_function("hide", [api](sol::this_state state) -> MutationResult {
+    cursor.set_function("hide", [binding](sol::this_state state) -> MutationResult {
         sol::state_view view(state);
-        return mutation(view, api->set_gameplay_cursor("none"));
+        return mutation(view,
+                        with_capabilities(binding, [](const runtime::RuntimeCapabilitySet& caps) {
+                            return caps.set_gameplay_cursor("none");
+                        }));
     });
-    cursor.set_function("clear", [api](sol::this_state state) -> MutationResult {
+    cursor.set_function("clear", [binding](sol::this_state state) -> MutationResult {
         sol::state_view view(state);
-        return mutation(view, api->clear_gameplay_cursor());
+        return mutation(view,
+                        with_capabilities(binding, [](const runtime::RuntimeCapabilitySet& caps) {
+                            return caps.clear_gameplay_cursor();
+                        }));
     });
     presentation["cursor"] = cursor;
     presentation.set_function(
         "set_background",
-        [api](sol::optional<sol::table> options, sol::this_state state) -> MutationResult {
+        [binding](sol::optional<sol::table> options, sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto owner = parse_presentation_owner_options(options);
             auto* owner_value = owner.value_if();
@@ -1718,20 +1853,18 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             auto* fit_value = fit.value_if();
             if (!fit_value)
                 return mutation(view, core::Result<void, core::Diagnostics>::failure(fit.error()));
-            BackgroundCommandOptions command_options;
-            command_options.owner_scope = owner_value->scope;
-            command_options.room = std::move(owner_value->room);
-            command_options.fit = *fit_value;
+            core::compiled::BackgroundPresentation background{
+                std::nullopt, std::nullopt, *fit_value, std::nullopt, {}, {}};
             if (options) {
                 if (const auto color = table_option<std::string>(*options, "color"))
-                    command_options.color = *color;
+                    background.color = *color;
                 if (const auto asset_name = table_option<std::string>(*options, "asset")) {
                     auto asset = parse_id<core::AssetId>(*asset_name);
                     auto* asset_value = asset.value_if();
                     if (!asset_value)
                         return mutation(
                             view, core::Result<void, core::Diagnostics>::failure(asset.error()));
-                    command_options.asset = std::move(*asset_value);
+                    background.asset = std::move(*asset_value);
                 }
                 if (const auto material_name = table_option<std::string>(*options, "material")) {
                     auto material = parse_id<core::MaterialId>(*material_name);
@@ -1739,32 +1872,53 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
                     if (!material_value)
                         return mutation(
                             view, core::Result<void, core::Diagnostics>::failure(material.error()));
-                    command_options.material = std::move(*material_value);
+                    background.material = std::move(*material_value);
                 }
             }
-            return mutation(view, api->set_background(std::move(command_options)));
+            return mutation(view,
+                            with_presentation_command(
+                                binding, runtime::RuntimeCapabilityGroup::Presentation,
+                                owner_value->scope, std::move(owner_value->room),
+                                [&](const runtime::RuntimeCapabilitySet& caps,
+                                    core::PresentationOwner resolved_owner) {
+                                    return caps.upsert_background_override(
+                                        core::DesiredBackgroundOverride{std::move(resolved_owner),
+                                                                        std::move(background)});
+                                }));
         });
     presentation.set_function(
         "clear_background",
-        [api](sol::optional<sol::table> options, sol::this_state state) -> MutationResult {
+        [binding](sol::optional<sol::table> options, sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto owner = parse_presentation_owner_options(options);
             auto* owner_value = owner.value_if();
             if (!owner_value)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(owner.error()));
-            return mutation(
-                view, api->clear_background(owner_value->scope, std::move(owner_value->room)));
+            return mutation(view, with_presentation_command(
+                                      binding, runtime::RuntimeCapabilityGroup::Presentation,
+                                      owner_value->scope, std::move(owner_value->room),
+                                      [](const runtime::RuntimeCapabilitySet& caps,
+                                         core::PresentationOwner resolved_owner) {
+                                          return caps.remove_background_override(
+                                              std::move(resolved_owner));
+                                      }));
         });
     presentation.set_function(
         "background",
-        [api](sol::optional<sol::table> options, sol::this_state state) -> ObjectResult {
+        [binding](sol::optional<sol::table> options, sol::this_state state) -> ObjectResult {
             sol::state_view view(state);
             auto owner = parse_presentation_owner_options(options);
             auto* owner_value = owner.value_if();
             if (!owner_value)
                 return failure(view, owner.error());
-            auto result = api->background(owner_value->scope, std::move(owner_value->room));
+            auto result =
+                with_presentation_query(binding, runtime::RuntimeCapabilityGroup::Presentation,
+                                        owner_value->scope, std::move(owner_value->room),
+                                        [](const runtime::RuntimeCapabilitySet& caps,
+                                           const core::PresentationOwner& resolved_owner) {
+                                            return caps.background_override(resolved_owner);
+                                        });
             const auto* background = result.value_if();
             if (!background)
                 return failure(view, result.error());
@@ -1781,9 +1935,9 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
         });
     presentation.set_function(
         "set_actor",
-        [api](std::string instance_name, std::string character_name, std::string profile_name,
-              std::string pose_name, std::string expression_name, sol::optional<sol::table> options,
-              sol::this_state state) -> MutationResult {
+        [binding](std::string instance_name, std::string character_name, std::string profile_name,
+                  std::string pose_name, std::string expression_name,
+                  sol::optional<sol::table> options, sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto instance =
                 parse_id<core::StrongId<core::ScopedActorInstanceTag>>(std::move(instance_name));
@@ -1823,46 +1977,53 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(position.error()));
 
-            ScopedActorCommandOptions command_options;
-            command_options.owner_scope = owner_value->scope;
-            command_options.room = std::move(owner_value->room);
-            command_options.position = *position_value;
-            command_options.offset = {
-                options ? table_option<double>(*options, "offset_x").value_or(0.0) : 0.0,
-                options ? table_option<double>(*options, "offset_y").value_or(0.0) : 0.0};
-            command_options.scale =
-                options ? table_option<double>(*options, "scale").value_or(1.0) : 1.0;
-            command_options.visible =
+            const core::ActorLogicalPlacement placement{
+                *position_value,
+                {options ? table_option<double>(*options, "offset_x").value_or(0.0) : 0.0,
+                 options ? table_option<double>(*options, "offset_y").value_or(0.0) : 0.0},
+                options ? table_option<double>(*options, "scale").value_or(1.0) : 1.0};
+            const bool visible =
                 options ? table_option<bool>(*options, "visible").value_or(true) : true;
+            std::optional<core::CharacterAppearanceId> appearance;
+            std::optional<core::CharacterIdleId> idle;
             if (options) {
                 if (const auto appearance_name =
                         table_option<std::string>(*options, "appearance")) {
-                    auto appearance = parse_id<core::CharacterAppearanceId>(*appearance_name);
-                    auto* appearance_value = appearance.value_if();
+                    auto parsed_appearance =
+                        parse_id<core::CharacterAppearanceId>(*appearance_name);
+                    auto* appearance_value = parsed_appearance.value_if();
                     if (!appearance_value)
                         return mutation(view, core::Result<void, core::Diagnostics>::failure(
-                                                  appearance.error()));
-                    command_options.appearance = std::move(*appearance_value);
+                                                  parsed_appearance.error()));
+                    appearance = std::move(*appearance_value);
                 }
                 if (const auto idle_name = table_option<std::string>(*options, "idle")) {
-                    auto idle = parse_id<core::CharacterIdleId>(*idle_name);
-                    auto* idle_value = idle.value_if();
+                    auto parsed_idle = parse_id<core::CharacterIdleId>(*idle_name);
+                    auto* idle_value = parsed_idle.value_if();
                     if (!idle_value)
-                        return mutation(
-                            view, core::Result<void, core::Diagnostics>::failure(idle.error()));
-                    command_options.idle = std::move(*idle_value);
+                        return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                                  parsed_idle.error()));
+                    idle = std::move(*idle_value);
                 }
             }
             return mutation(
-                view, api->set_scoped_actor(core::ScopedActorKey{std::move(*instance_value)},
-                                            std::move(*character_value), std::move(*profile_value),
-                                            std::move(*pose_value), std::move(*expression_value),
-                                            std::move(command_options)));
+                view, with_presentation_command(
+                          binding, runtime::RuntimeCapabilityGroup::Presentation,
+                          owner_value->scope, std::move(owner_value->room),
+                          [&](const runtime::RuntimeCapabilitySet& caps,
+                              core::PresentationOwner resolved_owner) {
+                              return caps.upsert_actor_presentation(core::DesiredActorPresentation{
+                                  core::ScopedActorKey{std::move(*instance_value)},
+                                  std::move(resolved_owner), std::move(*character_value),
+                                  std::move(*profile_value), std::move(*pose_value),
+                                  std::move(*expression_value), std::move(appearance),
+                                  std::move(idle), placement, visible, true});
+                          }));
         });
     presentation.set_function(
         "clear_actor",
-        [api](std::string instance_name, sol::optional<sol::table> options,
-              sol::this_state state) -> MutationResult {
+        [binding](std::string instance_name, sol::optional<sol::table> options,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto instance =
                 parse_id<core::StrongId<core::ScopedActorInstanceTag>>(std::move(instance_name));
@@ -1875,14 +2036,20 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             if (!owner_value)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(owner.error()));
-            return mutation(
-                view, api->clear_scoped_actor(core::ScopedActorKey{std::move(*instance_value)},
-                                              owner_value->scope, std::move(owner_value->room)));
+            return mutation(view, with_presentation_command(
+                                      binding, runtime::RuntimeCapabilityGroup::Presentation,
+                                      owner_value->scope, std::move(owner_value->room),
+                                      [&](const runtime::RuntimeCapabilitySet& caps,
+                                          core::PresentationOwner resolved_owner) {
+                                          return caps.remove_actor_presentation(
+                                              core::ScopedActorKey{std::move(*instance_value)},
+                                              std::move(resolved_owner));
+                                      }));
         });
     presentation.set_function(
         "actor",
-        [api](std::string instance_name, sol::optional<sol::table> options,
-              sol::this_state state) -> ObjectResult {
+        [binding](std::string instance_name, sol::optional<sol::table> options,
+                  sol::this_state state) -> ObjectResult {
             sol::state_view view(state);
             auto instance =
                 parse_id<core::StrongId<core::ScopedActorInstanceTag>>(std::move(instance_name));
@@ -1893,8 +2060,14 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
                 return failure(view, instance.error());
             if (!owner_value)
                 return failure(view, owner.error());
-            auto result = api->scoped_actor(core::ScopedActorKey{std::move(*instance_value)},
-                                            owner_value->scope, std::move(owner_value->room));
+            auto result = with_presentation_query(
+                binding, runtime::RuntimeCapabilityGroup::Presentation, owner_value->scope,
+                std::move(owner_value->room),
+                [&](const runtime::RuntimeCapabilitySet& caps,
+                    const core::PresentationOwner& resolved_owner) {
+                    return caps.actor_presentation(core::ScopedActorKey{std::move(*instance_value)},
+                                                   resolved_owner);
+                });
             const auto* actor = result.value_if();
             if (!actor)
                 return failure(view, result.error());
@@ -1910,8 +2083,8 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
         });
     presentation.set_function(
         "set_prop",
-        [api](std::string instance_name, sol::optional<sol::table> options,
-              sol::this_state state) -> MutationResult {
+        [binding](std::string instance_name, sol::optional<sol::table> options,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto instance = parse_id<core::PresentationPropInstanceId>(std::move(instance_name));
             auto owner = parse_presentation_owner_options(options);
@@ -1933,32 +2106,31 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             const auto number = [&options](const char* key, double fallback) {
                 return options ? table_option<double>(*options, key).value_or(fallback) : fallback;
             };
-            PresentationPropCommandOptions command_options;
-            command_options.owner_scope = owner_value->scope;
-            command_options.room = std::move(owner_value->room);
-            command_options.bounds = {number("x", 0.0), number("y", 0.0), number("width", 0.0),
-                                      number("height", 0.0)};
-            command_options.plane = *plane_value;
-            command_options.order =
+            const core::compiled::NormalizedRect bounds{
+                number("x", 0.0), number("y", 0.0), number("width", 0.0), number("height", 0.0)};
+            const std::int32_t order =
                 options ? table_option<std::int32_t>(*options, "order").value_or(0) : 0;
-            command_options.visible =
+            const bool visible =
                 options ? table_option<bool>(*options, "visible").value_or(true) : true;
+            std::optional<core::AssetId> asset;
+            std::optional<core::MaterialId> material;
+            std::optional<core::compiled::RoomPlacementRef> placement;
             if (options) {
                 if (const auto asset_name = table_option<std::string>(*options, "asset")) {
-                    auto asset = parse_id<core::AssetId>(*asset_name);
-                    auto* asset_value = asset.value_if();
+                    auto parsed_asset = parse_id<core::AssetId>(*asset_name);
+                    auto* asset_value = parsed_asset.value_if();
                     if (!asset_value)
-                        return mutation(
-                            view, core::Result<void, core::Diagnostics>::failure(asset.error()));
-                    command_options.asset = std::move(*asset_value);
+                        return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                                  parsed_asset.error()));
+                    asset = std::move(*asset_value);
                 }
                 if (const auto material_name = table_option<std::string>(*options, "material")) {
-                    auto material = parse_id<core::MaterialId>(*material_name);
-                    auto* material_value = material.value_if();
+                    auto parsed_material = parse_id<core::MaterialId>(*material_name);
+                    auto* material_value = parsed_material.value_if();
                     if (!material_value)
-                        return mutation(
-                            view, core::Result<void, core::Diagnostics>::failure(material.error()));
-                    command_options.material = std::move(*material_value);
+                        return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                                  parsed_material.error()));
+                    material = std::move(*material_value);
                 }
                 const auto placement_room = table_option<std::string>(*options, "placement_room");
                 const auto placement_id = table_option<std::string>(*options, "placement_id");
@@ -1970,26 +2142,35 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
                             "Prop placement_room and placement_id must be provided together")));
                 if (placement_room) {
                     auto room = parse_id<core::RoomId>(*placement_room);
-                    auto placement = parse_id<core::RoomPlacementId>(*placement_id);
+                    auto parsed_placement = parse_id<core::RoomPlacementId>(*placement_id);
                     auto* room_value = room.value_if();
-                    auto* placement_value = placement.value_if();
+                    auto* placement_value = parsed_placement.value_if();
                     if (!room_value)
                         return mutation(
                             view, core::Result<void, core::Diagnostics>::failure(room.error()));
                     if (!placement_value)
                         return mutation(view, core::Result<void, core::Diagnostics>::failure(
-                                                  placement.error()));
-                    command_options.placement = core::compiled::RoomPlacementRef{
-                        std::move(*room_value), std::move(*placement_value)};
+                                                  parsed_placement.error()));
+                    placement = core::compiled::RoomPlacementRef{std::move(*room_value),
+                                                                 std::move(*placement_value)};
                 }
             }
-            return mutation(view, api->set_presentation_prop(std::move(*instance_value),
-                                                             std::move(command_options)));
+            return mutation(
+                view, with_presentation_command(
+                          binding, runtime::RuntimeCapabilityGroup::Presentation,
+                          owner_value->scope, std::move(owner_value->room),
+                          [&](const runtime::RuntimeCapabilitySet& caps,
+                              core::PresentationOwner resolved_owner) {
+                              return caps.upsert_presentation_prop(core::DesiredPresentationProp{
+                                  std::move(*instance_value), std::move(resolved_owner),
+                                  std::move(asset), std::move(material), std::move(placement),
+                                  bounds, *plane_value, order, visible});
+                          }));
         });
     presentation.set_function(
         "clear_prop",
-        [api](std::string instance_name, sol::optional<sol::table> options,
-              sol::this_state state) -> MutationResult {
+        [binding](std::string instance_name, sol::optional<sol::table> options,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto instance = parse_id<core::PresentationPropInstanceId>(std::move(instance_name));
             auto owner = parse_presentation_owner_options(options);
@@ -2001,14 +2182,20 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             if (!owner_value)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(owner.error()));
-            return mutation(view, api->clear_presentation_prop(std::move(*instance_value),
-                                                               owner_value->scope,
-                                                               std::move(owner_value->room)));
+            return mutation(view,
+                            with_presentation_command(
+                                binding, runtime::RuntimeCapabilityGroup::Presentation,
+                                owner_value->scope, std::move(owner_value->room),
+                                [&](const runtime::RuntimeCapabilitySet& caps,
+                                    core::PresentationOwner resolved_owner) {
+                                    return caps.remove_presentation_prop(std::move(*instance_value),
+                                                                         std::move(resolved_owner));
+                                }));
         });
     presentation.set_function(
         "prop",
-        [api](std::string instance_name, sol::optional<sol::table> options,
-              sol::this_state state) -> ObjectResult {
+        [binding](std::string instance_name, sol::optional<sol::table> options,
+                  sol::this_state state) -> ObjectResult {
             sol::state_view view(state);
             auto instance = parse_id<core::PresentationPropInstanceId>(std::move(instance_name));
             auto owner = parse_presentation_owner_options(options);
@@ -2018,8 +2205,13 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
                 return failure(view, instance.error());
             if (!owner_value)
                 return failure(view, owner.error());
-            auto result = api->presentation_prop(std::move(*instance_value), owner_value->scope,
-                                                 std::move(owner_value->room));
+            auto result = with_presentation_query(
+                binding, runtime::RuntimeCapabilityGroup::Presentation, owner_value->scope,
+                std::move(owner_value->room),
+                [&](const runtime::RuntimeCapabilitySet& caps,
+                    const core::PresentationOwner& resolved_owner) {
+                    return caps.presentation_prop(*instance_value, resolved_owner);
+                });
             const auto* prop = result.value_if();
             if (!prop)
                 return failure(view, result.error());
@@ -2040,8 +2232,8 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
         });
     presentation.set_function(
         "set_environment",
-        [api](std::string instance_name, std::string material_name,
-              sol::optional<sol::table> options, sol::this_state state) -> MutationResult {
+        [binding](std::string instance_name, std::string material_name,
+                  sol::optional<sol::table> options, sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto instance = parse_id<core::PresentationEnvironmentInstanceId>(instance_name);
             auto material = parse_id<core::MaterialId>(std::move(material_name));
@@ -2109,26 +2301,30 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
                 return options ? table_option<bool>(*options, key).value_or(fallback) : fallback;
             };
 
-            EnvironmentLoopCommandOptions command_options{
-                owner_value->scope,
-                std::move(owner_value->room),
-                std::move(asset),
-                std::move(*stop_key_value),
-                {number("x", 0.0), number("y", 0.0), number("width", 1.0), number("height", 1.0)},
-                *plane_value,
-                integer("order", 0),
-                *clock_value,
-                {number("scroll_x", 0.0), number("scroll_y", 0.0)},
-                number("opacity", 1.0),
-                boolean("visible", true)};
-            return mutation(view, api->set_environment(std::move(*instance_value),
-                                                       std::move(*material_value),
-                                                       std::move(command_options)));
+            const core::compiled::NormalizedRect bounds{
+                number("x", 0.0), number("y", 0.0), number("width", 1.0), number("height", 1.0)};
+            const core::compiled::Vector2 scroll{number("scroll_x", 0.0), number("scroll_y", 0.0)};
+            const std::int32_t order = integer("order", 0);
+            const double opacity = number("opacity", 1.0);
+            const bool visible = boolean("visible", true);
+            return mutation(view,
+                            with_presentation_command(
+                                binding, runtime::RuntimeCapabilityGroup::Presentation,
+                                owner_value->scope, std::move(owner_value->room),
+                                [&](const runtime::RuntimeCapabilitySet& caps,
+                                    core::PresentationOwner resolved_owner) {
+                                    return caps.upsert_presentation_environment(
+                                        core::DesiredPresentationEnvironment{
+                                            std::move(*instance_value), std::move(resolved_owner),
+                                            std::move(*stop_key_value), std::move(asset),
+                                            std::move(*material_value), bounds, *plane_value, order,
+                                            *clock_value, scroll, opacity, visible});
+                                }));
         });
     presentation.set_function(
         "clear_environment",
-        [api](std::string instance_name, sol::optional<sol::table> options,
-              sol::this_state state) -> MutationResult {
+        [binding](std::string instance_name, sol::optional<sol::table> options,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto instance =
                 parse_id<core::PresentationEnvironmentInstanceId>(std::move(instance_name));
@@ -2141,14 +2337,20 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             if (!owner_value)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(owner.error()));
-            return mutation(view,
-                            api->clear_environment(std::move(*instance_value), owner_value->scope,
-                                                   std::move(owner_value->room)));
+            return mutation(view, with_presentation_command(
+                                      binding, runtime::RuntimeCapabilityGroup::Presentation,
+                                      owner_value->scope, std::move(owner_value->room),
+                                      [&](const runtime::RuntimeCapabilitySet& caps,
+                                          core::PresentationOwner resolved_owner) {
+                                          return caps.remove_presentation_environment(
+                                              std::move(*instance_value),
+                                              std::move(resolved_owner));
+                                      }));
         });
     presentation.set_function(
         "environment",
-        [api](std::string instance_name, sol::optional<sol::table> options,
-              sol::this_state state) -> ObjectResult {
+        [binding](std::string instance_name, sol::optional<sol::table> options,
+                  sol::this_state state) -> ObjectResult {
             sol::state_view view(state);
             auto instance =
                 parse_id<core::PresentationEnvironmentInstanceId>(std::move(instance_name));
@@ -2159,8 +2361,13 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
                 return failure(view, instance.error());
             if (!owner_value)
                 return failure(view, owner.error());
-            auto result = api->environment(std::move(*instance_value), owner_value->scope,
-                                           std::move(owner_value->room));
+            auto result = with_presentation_query(
+                binding, runtime::RuntimeCapabilityGroup::Presentation, owner_value->scope,
+                std::move(owner_value->room),
+                [&](const runtime::RuntimeCapabilitySet& caps,
+                    const core::PresentationOwner& resolved_owner) {
+                    return caps.presentation_environment(*instance_value, resolved_owner);
+                });
             const auto* environment = result.value_if();
             if (!environment)
                 return failure(view, result.error());
@@ -2178,8 +2385,8 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
         });
     presentation.set_function(
         "stop_environments",
-        [api](std::string stop_key_name, sol::optional<sol::table> options,
-              sol::this_state state) -> MutationResult {
+        [binding](std::string stop_key_name, sol::optional<sol::table> options,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto stop_key =
                 parse_id<core::PresentationEnvironmentStopKey>(std::move(stop_key_name));
@@ -2192,14 +2399,20 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             if (!owner_value)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(owner.error()));
-            return mutation(view,
-                            api->stop_environments(std::move(*stop_key_value), owner_value->scope,
-                                                   std::move(owner_value->room)));
+            return mutation(view, with_presentation_command(
+                                      binding, runtime::RuntimeCapabilityGroup::Presentation,
+                                      owner_value->scope, std::move(owner_value->room),
+                                      [&](const runtime::RuntimeCapabilitySet& caps,
+                                          core::PresentationOwner resolved_owner) {
+                                          return caps.remove_presentation_environments(
+                                              std::move(*stop_key_value),
+                                              std::move(resolved_owner));
+                                      }));
         });
     presentation.set_function(
         "set_motion_selection",
-        [api](sol::table target, std::string motion_name, sol::table policy,
-              sol::optional<sol::table> options, sol::this_state state) -> MutationResult {
+        [binding](sol::table target, std::string motion_name, sol::table policy,
+                  sol::optional<sol::table> options, sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto parsed_target = parse_motion_selection_target(target);
             auto motion = parse_id<core::AnimationMotionId>(std::move(motion_name));
@@ -2269,15 +2482,21 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
                 return mutation(
                     view, core::Result<void, core::Diagnostics>::failure(
                               invalid("runtime.invalid_motion_policy", "Invalid motion policy")));
-            return mutation(view, api->set_motion_selection(
-                                      std::move(*parsed_target.value_if()),
-                                      std::move(*motion.value_if()), std::move(value),
-                                      owner.value_if()->scope, std::move(owner.value_if()->room)));
+            return mutation(
+                view, with_presentation_command(
+                          binding, runtime::RuntimeCapabilityGroup::Presentation,
+                          owner.value_if()->scope, std::move(owner.value_if()->room),
+                          [&](const runtime::RuntimeCapabilitySet& caps,
+                              core::PresentationOwner resolved_owner) {
+                              return caps.upsert_motion_selection(core::DesiredMotionSelection{
+                                  std::move(resolved_owner), std::move(*parsed_target.value_if()),
+                                  std::move(*motion.value_if()), std::move(value)});
+                          }));
         });
     presentation.set_function(
         "clear_motion_selection",
-        [api](sol::table target, sol::optional<sol::table> options,
-              sol::this_state state) -> MutationResult {
+        [binding](sol::table target, sol::optional<sol::table> options,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto parsed_target = parse_motion_selection_target(target);
             auto owner = parse_presentation_owner_options(options);
@@ -2287,15 +2506,21 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             if (!owner)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(owner.error()));
-            return mutation(view, api->clear_motion_selection(std::move(*parsed_target.value_if()),
-                                                              owner.value_if()->scope,
-                                                              std::move(owner.value_if()->room)));
+            return mutation(view, with_presentation_command(
+                                      binding, runtime::RuntimeCapabilityGroup::Presentation,
+                                      owner.value_if()->scope, std::move(owner.value_if()->room),
+                                      [&](const runtime::RuntimeCapabilitySet& caps,
+                                          core::PresentationOwner resolved_owner) {
+                                          return caps.remove_motion_selection(
+                                              std::move(*parsed_target.value_if()),
+                                              std::move(resolved_owner));
+                                      }));
         });
     presentation.set_function(
         "_play_motion",
-        [api](std::string interactable_name, std::string motion_name, sol::table policy,
-              sol::optional<sol::table> options, bool await_completion,
-              sol::this_state state) -> MutationResult {
+        [binding](std::string interactable_name, std::string motion_name, sol::table policy,
+                  sol::optional<sol::table> options, bool await_completion,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto interactable =
                 parse_id<core::InteractableInstanceId>(std::move(interactable_name));
@@ -2328,7 +2553,6 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             }
             const bool skippable =
                 options ? table_option<bool>(*options, "skippable").value_or(true) : true;
-            std::optional<core::DesiredMotionSelection> transition_target;
             const auto transition_name =
                 options ? table_option<std::string>(*options, "transition_motion") : std::nullopt;
             std::optional<core::AnimationMotionId> transition_motion;
@@ -2353,65 +2577,100 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
                 transition_motion = std::move(*parsed.value_if());
                 transition_policy = std::move(*parsed_policy.value_if());
             }
-            return mutation(view,
-                            api->request_motion(
-                                std::move(*interactable.value_if()), std::move(*motion.value_if()),
-                                std::move(*playback.value_if()), std::move(transition_motion),
-                                std::move(transition_policy), owner.value_if()->scope,
-                                std::move(owner.value_if()->room), await_completion, skippable));
+            return mutation(
+                view, with_capabilities(
+                          binding,
+                          [&](const runtime::RuntimeCapabilitySet& caps)
+                              -> core::Result<void, core::Diagnostics> {
+                              std::optional<core::DesiredMotionSelection> transition_target;
+                              if (transition_motion) {
+                                  auto resolved_owner = caps.command_presentation_owner(
+                                      runtime::RuntimeCapabilityGroup::Presentation,
+                                      owner.value_if()->scope, std::move(owner.value_if()->room));
+                                  if (!resolved_owner)
+                                      return core::Result<void, core::Diagnostics>::failure(
+                                          std::move(resolved_owner).error());
+                                  transition_target = core::DesiredMotionSelection{
+                                      std::move(*resolved_owner.value_if()),
+                                      core::InteractableMotionTarget{*interactable.value_if()},
+                                      std::move(*transition_motion), std::move(*transition_policy)};
+                              }
+                              return caps.request_motion(runtime::MotionRequest{
+                                  std::move(*interactable.value_if()),
+                                  std::move(*motion.value_if()), std::move(*playback.value_if()),
+                                  std::move(transition_target), await_completion, skippable});
+                          }));
         });
     presentation.set_function(
         "set_material_selection",
-        [api](sol::table target, std::string material_name, sol::optional<sol::table> options,
-              sol::this_state state) -> MutationResult {
+        [binding](sol::table target, std::string material_name, sol::optional<sol::table> options,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
-            auto occurrence = parse_material_occurrence(target);
+            auto selection_target = parse_material_selection_target(target);
             auto material = parse_id<core::MaterialId>(std::move(material_name));
             auto owner = parse_presentation_owner_options(options);
-            if (!occurrence)
-                return mutation(view,
-                                core::Result<void, core::Diagnostics>::failure(occurrence.error()));
+            if (!selection_target)
+                return mutation(
+                    view, core::Result<void, core::Diagnostics>::failure(selection_target.error()));
             if (!material)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(material.error()));
             if (!owner)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(owner.error()));
-            return mutation(view, api->set_material_selection(std::move(*occurrence.value_if()),
-                                                              std::move(*material.value_if()),
-                                                              owner.value_if()->scope,
-                                                              std::move(owner.value_if()->room)));
+            return mutation(
+                view,
+                with_presentation_command(
+                    binding, runtime::RuntimeCapabilityGroup::Presentation, owner.value_if()->scope,
+                    std::move(owner.value_if()->room),
+                    [&](const runtime::RuntimeCapabilitySet& caps,
+                        core::PresentationOwner resolved_owner) {
+                        return caps.upsert_material_selection(core::DesiredMaterialSelection{
+                            std::move(resolved_owner), std::move(*selection_target.value_if()),
+                            std::move(*material.value_if())});
+                    }));
         });
     presentation.set_function(
         "clear_material_selection",
-        [api](sol::table target, sol::optional<sol::table> options,
-              sol::this_state state) -> MutationResult {
+        [binding](sol::table target, sol::optional<sol::table> options,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
-            auto occurrence = parse_material_occurrence(target);
+            auto selection_target = parse_material_selection_target(target);
             auto owner = parse_presentation_owner_options(options);
-            if (!occurrence)
-                return mutation(view,
-                                core::Result<void, core::Diagnostics>::failure(occurrence.error()));
+            if (!selection_target)
+                return mutation(
+                    view, core::Result<void, core::Diagnostics>::failure(selection_target.error()));
             if (!owner)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(owner.error()));
-            return mutation(view, api->clear_material_selection(std::move(*occurrence.value_if()),
-                                                                owner.value_if()->scope,
-                                                                std::move(owner.value_if()->room)));
+            return mutation(view, with_presentation_command(
+                                      binding, runtime::RuntimeCapabilityGroup::Presentation,
+                                      owner.value_if()->scope, std::move(owner.value_if()->room),
+                                      [&](const runtime::RuntimeCapabilitySet& caps,
+                                          core::PresentationOwner resolved_owner) {
+                                          return caps.remove_material_selection(
+                                              std::move(*selection_target.value_if()),
+                                              std::move(resolved_owner));
+                                      }));
         });
     presentation.set_function("material_selection",
-                              [api](sol::table target, sol::optional<sol::table> options,
-                                    sol::this_state state) -> ObjectResult {
+                              [binding](sol::table target, sol::optional<sol::table> options,
+                                        sol::this_state state) -> ObjectResult {
                                   sol::state_view view(state);
-                                  auto occurrence = parse_material_occurrence(target);
+                                  auto selection_target = parse_material_selection_target(target);
                                   auto owner = parse_presentation_owner_options(options);
-                                  if (!occurrence)
-                                      return failure(view, occurrence.error());
+                                  if (!selection_target)
+                                      return failure(view, selection_target.error());
                                   if (!owner)
                                       return failure(view, owner.error());
-                                  auto result = api->material_selection(
-                                      *occurrence.value_if(), owner.value_if()->scope,
-                                      std::move(owner.value_if()->room));
+                                  auto result = with_presentation_query(
+                                      binding, runtime::RuntimeCapabilityGroup::Presentation,
+                                      owner.value_if()->scope, std::move(owner.value_if()->room),
+                                      [&](const runtime::RuntimeCapabilitySet& caps,
+                                          const core::PresentationOwner& resolved_owner) {
+                                          return caps.material_selection(
+                                              *selection_target.value_if(), resolved_owner);
+                                      });
                                   const auto* selection = result.value_if();
                                   if (!selection)
                                       return failure(view, result.error());
@@ -2423,11 +2682,10 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
                               });
     presentation.set_function(
         "set_material_parameter",
-        [api](sol::table target, std::string material_name, std::string parameter,
-              sol::object value, sol::optional<sol::table> options,
-              sol::this_state state) -> MutationResult {
+        [binding](sol::table target, std::string material_name, std::string parameter,
+                  sol::object value, sol::optional<sol::table> options,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
-            auto occurrence = parse_material_occurrence(target);
             auto material = parse_id<core::MaterialId>(std::move(material_name));
             auto parsed_value = parse_material_parameter_value(value);
             auto owner = parse_presentation_owner_options(options);
@@ -2435,9 +2693,6 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
                 options ? table_option<std::string>(*options, "clock").value_or("gameplay")
                         : "gameplay";
             auto clock = parse_material_clock(clock_name);
-            if (!occurrence)
-                return mutation(view,
-                                core::Result<void, core::Diagnostics>::failure(occurrence.error()));
             if (!material)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(material.error()));
@@ -2450,31 +2705,38 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             if (!clock)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(clock.error()));
-            MaterialParameterCommandOptions command_options{
-                owner.value_if()->scope, std::move(owner.value_if()->room), *clock.value_if()};
-            return mutation(view, api->set_material_parameter(std::move(*occurrence.value_if()),
-                                                              std::move(*material.value_if()),
-                                                              std::move(parameter),
-                                                              std::move(*parsed_value.value_if()),
-                                                              std::move(command_options)));
+            return mutation(
+                view,
+                with_presentation_command(
+                    binding, runtime::RuntimeCapabilityGroup::Presentation, owner.value_if()->scope,
+                    std::move(owner.value_if()->room),
+                    [&](const runtime::RuntimeCapabilitySet& caps,
+                        core::PresentationOwner resolved_owner)
+                        -> core::Result<void, core::Diagnostics> {
+                        auto occurrence =
+                            parse_material_occurrence(target, resolved_owner, *material.value_if());
+                        if (!occurrence)
+                            return core::Result<void, core::Diagnostics>::failure(
+                                std::move(occurrence).error());
+                        return caps.upsert_material_parameter(core::DesiredMaterialParameter{
+                            std::move(resolved_owner), std::move(*occurrence.value_if()),
+                            std::move(*material.value_if()), std::move(parameter),
+                            std::move(*parsed_value.value_if()), std::nullopt, *clock.value_if()});
+                    }));
         });
     presentation.set_function(
         "bind_material_parameter",
-        [api](sol::table target, std::string material_name, std::string parameter,
-              sol::table binding, sol::optional<sol::table> options,
-              sol::this_state state) -> MutationResult {
+        [binding](sol::table target, std::string material_name, std::string parameter,
+                  sol::table parameter_binding, sol::optional<sol::table> options,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
-            auto occurrence = parse_material_occurrence(target);
             auto material = parse_id<core::MaterialId>(std::move(material_name));
-            auto parsed_binding = parse_material_parameter_binding(binding);
+            auto parsed_binding = parse_material_parameter_binding(parameter_binding);
             auto owner = parse_presentation_owner_options(options);
             const std::string clock_name =
                 options ? table_option<std::string>(*options, "clock").value_or("gameplay")
                         : "gameplay";
             auto clock = parse_material_clock(clock_name);
-            if (!occurrence)
-                return mutation(view,
-                                core::Result<void, core::Diagnostics>::failure(occurrence.error()));
             if (!material)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(material.error()));
@@ -2487,53 +2749,82 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             if (!clock)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(clock.error()));
-            MaterialParameterCommandOptions command_options{
-                owner.value_if()->scope, std::move(owner.value_if()->room), *clock.value_if()};
-            return mutation(view,
-                            api->bind_material_parameter(
-                                std::move(*occurrence.value_if()), std::move(*material.value_if()),
-                                std::move(parameter), std::move(*parsed_binding.value_if()),
-                                std::move(command_options)));
+            return mutation(
+                view,
+                with_presentation_command(
+                    binding, runtime::RuntimeCapabilityGroup::Presentation, owner.value_if()->scope,
+                    std::move(owner.value_if()->room),
+                    [&](const runtime::RuntimeCapabilitySet& caps,
+                        core::PresentationOwner resolved_owner)
+                        -> core::Result<void, core::Diagnostics> {
+                        auto occurrence =
+                            parse_material_occurrence(target, resolved_owner, *material.value_if());
+                        if (!occurrence)
+                            return core::Result<void, core::Diagnostics>::failure(
+                                std::move(occurrence).error());
+                        return caps.upsert_material_parameter(core::DesiredMaterialParameter{
+                            std::move(resolved_owner), std::move(*occurrence.value_if()),
+                            std::move(*material.value_if()), std::move(parameter), std::nullopt,
+                            std::move(*parsed_binding.value_if()), *clock.value_if()});
+                    }));
         });
     presentation.set_function(
         "clear_material_parameter",
-        [api](sol::table target, std::string material_name, std::string parameter,
-              sol::optional<sol::table> options, sol::this_state state) -> MutationResult {
+        [binding](sol::table target, std::string material_name, std::string parameter,
+                  sol::optional<sol::table> options, sol::this_state state) -> MutationResult {
             sol::state_view view(state);
-            auto occurrence = parse_material_occurrence(target);
             auto material = parse_id<core::MaterialId>(std::move(material_name));
             auto owner = parse_presentation_owner_options(options);
-            if (!occurrence)
-                return mutation(view,
-                                core::Result<void, core::Diagnostics>::failure(occurrence.error()));
             if (!material)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(material.error()));
             if (!owner)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(owner.error()));
-            return mutation(view, api->clear_material_parameter(
-                                      std::move(*occurrence.value_if()),
-                                      std::move(*material.value_if()), std::move(parameter),
-                                      owner.value_if()->scope, std::move(owner.value_if()->room)));
+            return mutation(
+                view, with_presentation_command(
+                          binding, runtime::RuntimeCapabilityGroup::Presentation,
+                          owner.value_if()->scope, std::move(owner.value_if()->room),
+                          [&](const runtime::RuntimeCapabilitySet& caps,
+                              core::PresentationOwner resolved_owner)
+                              -> core::Result<void, core::Diagnostics> {
+                              auto occurrence = parse_material_occurrence(target, resolved_owner,
+                                                                          *material.value_if());
+                              if (!occurrence)
+                                  return core::Result<void, core::Diagnostics>::failure(
+                                      std::move(occurrence).error());
+                              return caps.remove_material_parameter(
+                                  std::move(*occurrence.value_if()), std::move(resolved_owner),
+                                  std::move(*material.value_if()), std::move(parameter));
+                          }));
         });
     presentation.set_function(
         "material_parameter",
-        [api](sol::table target, std::string material_name, std::string parameter,
-              sol::optional<sol::table> options, sol::this_state state) -> ObjectResult {
+        [binding](sol::table target, std::string material_name, std::string parameter,
+                  sol::optional<sol::table> options, sol::this_state state) -> ObjectResult {
             sol::state_view view(state);
-            auto occurrence = parse_material_occurrence(target);
             auto material = parse_id<core::MaterialId>(std::move(material_name));
             auto owner = parse_presentation_owner_options(options);
-            if (!occurrence)
-                return failure(view, occurrence.error());
             if (!material)
                 return failure(view, material.error());
             if (!owner)
                 return failure(view, owner.error());
-            auto result =
-                api->material_parameter(*occurrence.value_if(), *material.value_if(), parameter,
-                                        owner.value_if()->scope, std::move(owner.value_if()->room));
+            auto result = with_presentation_query(
+                binding, runtime::RuntimeCapabilityGroup::Presentation, owner.value_if()->scope,
+                std::move(owner.value_if()->room),
+                [&](const runtime::RuntimeCapabilitySet& caps,
+                    const core::PresentationOwner& resolved_owner)
+                    -> core::Result<std::optional<core::DesiredMaterialParameter>,
+                                    core::Diagnostics> {
+                    auto occurrence =
+                        parse_material_occurrence(target, resolved_owner, *material.value_if());
+                    if (!occurrence)
+                        return core::Result<std::optional<core::DesiredMaterialParameter>,
+                                            core::Diagnostics>::failure(std::move(occurrence)
+                                                                            .error());
+                    return caps.material_parameter(*occurrence.value_if(), resolved_owner,
+                                                   *material.value_if(), parameter);
+                });
             const auto* resolved = result.value_if();
             if (!resolved)
                 return failure(view, result.error());
@@ -2566,8 +2857,8 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
         });
     presentation.set_function(
         "set_postprocess",
-        [api](std::string instance_name, std::string material_name,
-              sol::optional<sol::table> options, sol::this_state state) -> MutationResult {
+        [binding](std::string instance_name, std::string material_name,
+                  sol::optional<sol::table> options, sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto instance = parse_id<core::PostprocessEffectInstanceId>(std::move(instance_name));
             auto material = parse_id<core::MaterialId>(std::move(material_name));
@@ -2594,21 +2885,32 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             if (!clock)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(clock.error()));
-            PostprocessEffectCommandOptions command_options{
-                owner.value_if()->scope,
-                std::move(owner.value_if()->room),
-                *scope.value_if(),
-                options ? table_option<std::int32_t>(*options, "order").value_or(0) : 0,
-                *clock.value_if(),
-                options ? table_option<bool>(*options, "visible").value_or(true) : true};
-            return mutation(view, api->set_postprocess_effect(std::move(*instance.value_if()),
-                                                              std::move(*material.value_if()),
-                                                              std::move(command_options)));
+            const std::int32_t order =
+                options ? table_option<std::int32_t>(*options, "order").value_or(0) : 0;
+            const bool visible =
+                options ? table_option<bool>(*options, "visible").value_or(true) : true;
+            return mutation(
+                view, with_presentation_command(
+                          binding, runtime::RuntimeCapabilityGroup::Presentation,
+                          owner.value_if()->scope, std::move(owner.value_if()->room),
+                          [&](const runtime::RuntimeCapabilitySet& caps,
+                              core::PresentationOwner resolved_owner) {
+                              return caps.upsert_postprocess_effect(
+                                  core::DesiredPostprocessEffect{std::move(*instance.value_if()),
+                                                                 std::move(resolved_owner),
+                                                                 std::move(*material.value_if()),
+                                                                 *scope.value_if(),
+                                                                 order,
+                                                                 *clock.value_if(),
+                                                                 {},
+                                                                 {},
+                                                                 visible});
+                          }));
         });
     presentation.set_function(
         "clear_postprocess",
-        [api](std::string instance_name, sol::optional<sol::table> options,
-              sol::this_state state) -> MutationResult {
+        [binding](std::string instance_name, sol::optional<sol::table> options,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto instance = parse_id<core::PostprocessEffectInstanceId>(std::move(instance_name));
             auto owner = parse_presentation_owner_options(options);
@@ -2618,14 +2920,20 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             if (!owner)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(owner.error()));
-            return mutation(view, api->clear_postprocess_effect(std::move(*instance.value_if()),
-                                                                owner.value_if()->scope,
-                                                                std::move(owner.value_if()->room)));
+            return mutation(view, with_presentation_command(
+                                      binding, runtime::RuntimeCapabilityGroup::Presentation,
+                                      owner.value_if()->scope, std::move(owner.value_if()->room),
+                                      [&](const runtime::RuntimeCapabilitySet& caps,
+                                          core::PresentationOwner resolved_owner) {
+                                          return caps.remove_postprocess_effect(
+                                              std::move(*instance.value_if()),
+                                              std::move(resolved_owner));
+                                      }));
         });
     presentation.set_function(
         "postprocess",
-        [api](std::string instance_name, sol::optional<sol::table> options,
-              sol::this_state state) -> ObjectResult {
+        [binding](std::string instance_name, sol::optional<sol::table> options,
+                  sol::this_state state) -> ObjectResult {
             sol::state_view view(state);
             auto instance = parse_id<core::PostprocessEffectInstanceId>(std::move(instance_name));
             auto owner = parse_presentation_owner_options(options);
@@ -2633,9 +2941,13 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
                 return failure(view, instance.error());
             if (!owner)
                 return failure(view, owner.error());
-            auto result =
-                api->postprocess_effect(std::move(*instance.value_if()), owner.value_if()->scope,
-                                        std::move(owner.value_if()->room));
+            auto result = with_presentation_query(
+                binding, runtime::RuntimeCapabilityGroup::Presentation, owner.value_if()->scope,
+                std::move(owner.value_if()->room),
+                [&](const runtime::RuntimeCapabilitySet& caps,
+                    const core::PresentationOwner& resolved_owner) {
+                    return caps.postprocess_effect(*instance.value_if(), resolved_owner);
+                });
             const auto* resolved = result.value_if();
             if (!resolved)
                 return failure(view, result.error());
@@ -2665,8 +2977,8 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
     sol::table audio = lua.create_table();
     audio.set_function(
         "_play",
-        [api](std::string asset_id, std::string purpose_name, sol::optional<sol::table> options,
-              bool await_completion, sol::this_state state) -> MutationResult {
+        [binding](std::string asset_id, std::string purpose_name, sol::optional<sol::table> options,
+                  bool await_completion, sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto asset = parse_id<core::AssetId>(std::move(asset_id));
             auto purpose = parse_audio_purpose(purpose_name);
@@ -2682,20 +2994,22 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             const auto action = fade.count() == 0 ? core::compiled::AudioAction::Play
                                                   : core::compiled::AudioAction::FadeIn;
             return mutation(
-                view,
-                api->request_audio(
-                    action, *purpose_value, std::move(*asset_value), fade, option_gain(options),
-                    option_pan(options), await_completion,
-                    (await_completion || *purpose_value == core::compiled::AudioPurpose::Voice)
-                        ? core::compiled::AudioCausality::Causal
-                        : core::compiled::AudioCausality::Disposable,
-                    option_audio_pause_policy(options, core::compiled::AudioPausePolicy::Gameplay),
-                    option_audio_skip_behavior(options)));
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.request_audio(
+                        action, *purpose_value, std::move(*asset_value), fade, option_gain(options),
+                        option_pan(options), await_completion,
+                        (await_completion || *purpose_value == core::compiled::AudioPurpose::Voice)
+                            ? core::compiled::AudioCausality::Causal
+                            : core::compiled::AudioCausality::Disposable,
+                        option_audio_pause_policy(options,
+                                                  core::compiled::AudioPausePolicy::Gameplay),
+                        option_audio_skip_behavior(options));
+                }));
         });
     audio.set_function(
         "play_ui",
-        [api](std::string asset_id, sol::optional<sol::table> options,
-              sol::this_state state) -> MutationResult {
+        [binding](std::string asset_id, sol::optional<sol::table> options,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto asset = parse_id<core::AssetId>(std::move(asset_id));
             auto* asset_value = asset.value_if();
@@ -2703,18 +3017,19 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(asset.error()));
             return mutation(
-                view, api->request_audio(core::compiled::AudioAction::Play,
-                                         core::compiled::AudioPurpose::UiSound,
-                                         std::move(*asset_value), std::chrono::milliseconds{0},
-                                         option_gain(options), option_pan(options), false,
-                                         core::compiled::AudioCausality::Disposable,
-                                         core::compiled::AudioPausePolicy::Unscaled,
-                                         core::compiled::AudioSkipBehavior::Suppress));
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.request_audio(
+                        core::compiled::AudioAction::Play, core::compiled::AudioPurpose::UiSound,
+                        std::move(*asset_value), std::chrono::milliseconds{0}, option_gain(options),
+                        option_pan(options), false, core::compiled::AudioCausality::Disposable,
+                        core::compiled::AudioPausePolicy::Unscaled,
+                        core::compiled::AudioSkipBehavior::Suppress);
+                }));
         });
     audio.set_function(
         "_stop",
-        [api](std::string purpose_name, sol::optional<sol::table> options, bool await_completion,
-              sol::this_state state) -> MutationResult {
+        [binding](std::string purpose_name, sol::optional<sol::table> options,
+                  bool await_completion, sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto purpose = parse_audio_purpose(purpose_name);
             const auto* purpose_value = purpose.value_if();
@@ -2725,16 +3040,19 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             const auto action = fade.count() == 0 ? core::compiled::AudioAction::Stop
                                                   : core::compiled::AudioAction::FadeOut;
             return mutation(
-                view, api->request_audio(action, *purpose_value, std::nullopt, fade, 1.0, 0.0,
-                                         await_completion, core::compiled::AudioCausality::Causal,
-                                         option_audio_pause_policy(
-                                             options, core::compiled::AudioPausePolicy::Gameplay),
-                                         core::compiled::AudioSkipBehavior::Stop));
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.request_audio(
+                        action, *purpose_value, std::nullopt, fade, 1.0, 0.0, await_completion,
+                        core::compiled::AudioCausality::Causal,
+                        option_audio_pause_policy(options,
+                                                  core::compiled::AudioPausePolicy::Gameplay),
+                        core::compiled::AudioSkipBehavior::Stop);
+                }));
         });
     audio.set_function(
         "set_loop",
-        [api](std::string instance_name, std::string asset_name, std::string purpose_name,
-              sol::optional<sol::table> options, sol::this_state state) -> MutationResult {
+        [binding](std::string instance_name, std::string asset_name, std::string purpose_name,
+                  sol::optional<sol::table> options, sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto instance = parse_id<core::DesiredAudioInstanceId>(std::move(instance_name));
             auto asset = parse_id<core::AssetId>(std::move(asset_name));
@@ -2757,15 +3075,13 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             if (!owner_value)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(owner.error()));
-            DesiredAudioCommandOptions command_options;
-            command_options.owner_scope = owner_value->scope;
-            command_options.room = std::move(owner_value->room);
-            command_options.gain = option_gain(options);
-            command_options.pan = option_pan(options);
-            command_options.pause_policy =
+            const double gain = option_gain(options);
+            const double pan = option_pan(options);
+            const auto pause_policy =
                 option_audio_pause_policy(options, core::compiled::AudioPausePolicy::Gameplay);
-            command_options.fade_in = option_fade_in(options);
-            command_options.fade_out = option_fade_out(options);
+            const auto fade_in = option_fade_in(options);
+            const auto fade_out = option_fade_out(options);
+            std::optional<core::DesiredAudioReplacementKey> replacement_key;
             if (options) {
                 const auto replacement_name =
                     table_option<std::string>(*options, "replacement_key");
@@ -2776,17 +3092,25 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
                     if (!replacement_value)
                         return mutation(view, core::Result<void, core::Diagnostics>::failure(
                                                   replacement.error()));
-                    command_options.replacement_key = std::move(*replacement_value);
+                    replacement_key = std::move(*replacement_value);
                 }
             }
-            return mutation(view, api->set_desired_audio(std::move(*instance_value), *purpose_value,
-                                                         std::move(*asset_value),
-                                                         std::move(command_options)));
+            return mutation(
+                view, with_presentation_command(
+                          binding, runtime::RuntimeCapabilityGroup::Audio, owner_value->scope,
+                          std::move(owner_value->room),
+                          [&](const runtime::RuntimeCapabilitySet& caps,
+                              core::PresentationOwner resolved_owner) {
+                              return caps.upsert_desired_audio(core::DesiredAudioInstance{
+                                  std::move(*instance_value), std::move(resolved_owner),
+                                  *purpose_value, pause_policy, std::move(*asset_value), gain, pan,
+                                  std::nullopt, fade_in, fade_out, std::move(replacement_key)});
+                          }));
         });
     audio.set_function(
         "set_music",
-        [api](std::string asset_name, sol::optional<sol::table> options,
-              sol::this_state state) -> MutationResult {
+        [binding](std::string asset_name, sol::optional<sol::table> options,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto instance = core::DesiredAudioInstanceId::create("background-music");
             auto replacement = core::DesiredAudioReplacementKey::create("background-music");
@@ -2801,24 +3125,29 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             if (!owner_value)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(owner.error()));
-            DesiredAudioCommandOptions command_options;
-            command_options.owner_scope = owner_value->scope;
-            command_options.room = std::move(owner_value->room);
-            command_options.gain = option_gain(options);
-            command_options.pan = option_pan(options);
-            command_options.pause_policy =
+            const double gain = option_gain(options);
+            const double pan = option_pan(options);
+            const auto pause_policy =
                 option_audio_pause_policy(options, core::compiled::AudioPausePolicy::Gameplay);
-            command_options.fade_in = option_fade_in(options);
-            command_options.fade_out = option_fade_out(options);
-            command_options.replacement_key = *replacement.value_if();
-            return mutation(view, api->set_desired_audio(
-                                      *instance.value_if(), core::compiled::AudioPurpose::Music,
-                                      std::move(*asset_value), std::move(command_options)));
+            const auto fade_in = option_fade_in(options);
+            const auto fade_out = option_fade_out(options);
+            return mutation(view,
+                            with_presentation_command(
+                                binding, runtime::RuntimeCapabilityGroup::Audio, owner_value->scope,
+                                std::move(owner_value->room),
+                                [&](const runtime::RuntimeCapabilitySet& caps,
+                                    core::PresentationOwner resolved_owner) {
+                                    return caps.upsert_desired_audio(core::DesiredAudioInstance{
+                                        *instance.value_if(), std::move(resolved_owner),
+                                        core::compiled::AudioPurpose::Music, pause_policy,
+                                        std::move(*asset_value), gain, pan, std::nullopt, fade_in,
+                                        fade_out, *replacement.value_if()});
+                                }));
         });
     audio.set_function(
         "clear_loop",
-        [api](std::string instance_name, sol::optional<sol::table> options,
-              sol::this_state state) -> MutationResult {
+        [binding](std::string instance_name, sol::optional<sol::table> options,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto instance = parse_id<core::DesiredAudioInstanceId>(std::move(instance_name));
             auto owner = parse_presentation_owner_options(
@@ -2831,14 +3160,20 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             if (!owner_value)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(owner.error()));
-            return mutation(view,
-                            api->clear_desired_audio(std::move(*instance_value), owner_value->scope,
-                                                     std::move(owner_value->room)));
+            return mutation(
+                view, with_presentation_command(binding, runtime::RuntimeCapabilityGroup::Audio,
+                                                owner_value->scope, std::move(owner_value->room),
+                                                [&](const runtime::RuntimeCapabilitySet& caps,
+                                                    core::PresentationOwner resolved_owner) {
+                                                    return caps.remove_desired_audio(
+                                                        std::move(*instance_value),
+                                                        std::move(resolved_owner));
+                                                }));
         });
     audio.set_function(
         "clear_purpose",
-        [api](std::string purpose_name, sol::optional<sol::table> options,
-              sol::this_state state) -> MutationResult {
+        [binding](std::string purpose_name, sol::optional<sol::table> options,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto purpose = parse_audio_purpose(purpose_name);
             auto owner = parse_presentation_owner_options(
@@ -2851,13 +3186,18 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
             if (!owner_value)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(owner.error()));
-            return mutation(view,
-                            api->clear_desired_audio_purpose(*purpose_value, owner_value->scope,
-                                                             std::move(owner_value->room)));
+            return mutation(
+                view, with_presentation_command(binding, runtime::RuntimeCapabilityGroup::Audio,
+                                                owner_value->scope, std::move(owner_value->room),
+                                                [&](const runtime::RuntimeCapabilitySet& caps,
+                                                    core::PresentationOwner resolved_owner) {
+                                                    return caps.remove_desired_audio_purpose(
+                                                        *purpose_value, std::move(resolved_owner));
+                                                }));
         });
     audio.set_function("state",
-                       [api](std::string instance_name, sol::optional<sol::table> options,
-                             sol::this_state state) -> ObjectResult {
+                       [binding](std::string instance_name, sol::optional<sol::table> options,
+                                 sol::this_state state) -> ObjectResult {
                            sol::state_view view(state);
                            auto instance =
                                parse_id<core::DesiredAudioInstanceId>(std::move(instance_name));
@@ -2869,9 +3209,13 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
                                return failure(view, instance.error());
                            if (!owner_value)
                                return failure(view, owner.error());
-                           auto result =
-                               api->desired_audio(std::move(*instance_value), owner_value->scope,
-                                                  std::move(owner_value->room));
+                           auto result = with_presentation_query(
+                               binding, runtime::RuntimeCapabilityGroup::Audio, owner_value->scope,
+                               std::move(owner_value->room),
+                               [&](const runtime::RuntimeCapabilitySet& caps,
+                                   const core::PresentationOwner& resolved_owner) {
+                                   return caps.desired_audio(*instance_value, resolved_owner);
+                               });
                            const auto* value = result.value_if();
                            if (!value)
                                return failure(view, result.error());
@@ -2906,9 +3250,9 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
     sol::table text_log = lua.create_table();
     text_log.set_function(
         "append",
-        [api](std::string kind_name, std::string origin_name, std::string text,
-              sol::optional<std::string> markup_name, sol::optional<std::string> speaker_name,
-              sol::this_state state) -> MutationResult {
+        [binding](std::string kind_name, std::string origin_name, std::string text,
+                  sol::optional<std::string> markup_name, sol::optional<std::string> speaker_name,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto kind = parse_log_kind(kind_name);
             auto markup = parse_markup(markup_name.value_or("plain"));
@@ -2932,32 +3276,47 @@ void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api)
                                     core::Result<void, core::Diagnostics>::failure(parsed.error()));
                 speaker = std::move(*parsed_value);
             }
-            return mutation(view, api->append_text_log(core::TextLogEntry{
-                                      *kind_value, core::SystemTextLogOrigin{}, std::move(speaker),
-                                      std::move(text), *markup_value, std::nullopt}));
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.append_text_log(core::TextLogEntry{
+                        *kind_value, core::SystemTextLogOrigin{}, std::move(speaker),
+                        std::move(text), *markup_value, std::nullopt});
+                }));
         });
-    text_log.set_function("clear", [api](sol::this_state state) {
-        return mutation(sol::state_view(state), api->clear_text_log());
+    text_log.set_function("clear", [binding](sol::this_state state) {
+        return mutation(sol::state_view(state),
+                        with_capabilities(binding, [](const runtime::RuntimeCapabilitySet& caps) {
+                            return caps.clear_text_log();
+                        }));
     });
     noveltea["text_log"] = text_log;
 
     sol::table game = lua["Game"].get_or_create<sol::table>();
-    game.set_function("pause", [api](sol::this_state state) {
-        return mutation(sol::state_view(state), api->set_gameplay_paused(true));
+    game.set_function("pause", [binding](sol::this_state state) {
+        return mutation(sol::state_view(state),
+                        with_capabilities(binding, [](const runtime::RuntimeCapabilitySet& caps) {
+                            return caps.set_gameplay_paused(true);
+                        }));
     });
-    game.set_function("resume", [api](sol::this_state state) {
-        return mutation(sol::state_view(state), api->set_gameplay_paused(false));
+    game.set_function("resume", [binding](sol::this_state state) {
+        return mutation(sol::state_view(state),
+                        with_capabilities(binding, [](const runtime::RuntimeCapabilitySet& caps) {
+                            return caps.set_gameplay_paused(false);
+                        }));
     });
-    game.set_function("paused", [api](sol::this_state state) -> ObjectResult {
+    game.set_function("paused", [binding](sol::this_state state) -> ObjectResult {
         sol::state_view view(state);
-        auto result = api->gameplay_paused();
+        auto result = with_capabilities(binding, [](const runtime::RuntimeCapabilitySet& caps) {
+            return caps.gameplay_paused();
+        });
         const auto* value = result.value_if();
         return value ? ObjectResult{sol::make_object(view, *value), nil(view)}
                      : failure(view, result.error());
     });
-    game.set_function("locale", [api](sol::this_state state) -> ObjectResult {
+    game.set_function("locale", [binding](sol::this_state state) -> ObjectResult {
         sol::state_view view(state);
-        auto result = api->locale();
+        auto result = with_capabilities(
+            binding, [](const runtime::RuntimeCapabilitySet& caps) { return caps.locale(); });
         const auto* value = result.value_if();
         return value ? ObjectResult{sol::make_object(view, *value), nil(view)}
                      : failure(view, result.error());

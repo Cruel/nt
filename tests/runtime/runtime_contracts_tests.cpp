@@ -258,5 +258,64 @@ TEST_CASE("capability sets issue non-forgeable query and command authority")
     CHECK(composition.room_composition_draft() == nullptr);
 }
 
+TEST_CASE("capability sets enforce query, command, and staleness boundaries directly")
+{
+    const auto project = load_project();
+    auto created = core::SessionState::create(project);
+    REQUIRE(created);
+    auto state = std::move(created).value();
+    RuntimeWorld world(project, state);
+    const auto generation = *CapabilityGeneration::from_number(5);
+    RuntimeCommandGateway gateway(project, state, world, generation);
+    RuntimeCapabilityIssuer issuer(gateway, generation);
+
+    const auto ready = issuer.issue(RuntimeCapabilityProfile::OnGameReady);
+    REQUIRE(ready.has_value());
+    const auto audio_owner = ready->query_presentation_owner(
+        RuntimeCapabilityGroup::Audio, RuntimePresentationOwnerScope::Session);
+    REQUIRE(audio_owner);
+    const auto audio_id = core::DesiredAudioInstanceId::create("bgm").value();
+    const auto audio_state = ready->desired_audio(audio_id, *audio_owner.value_if());
+    REQUIRE(audio_state);
+    CHECK_FALSE(audio_state.value().has_value());
+
+    const auto denied_audio_owner = ready->command_presentation_owner(
+        RuntimeCapabilityGroup::Audio, RuntimePresentationOwnerScope::Session);
+    REQUIRE_FALSE(denied_audio_owner);
+    REQUIRE_FALSE(denied_audio_owner.error().empty());
+    CHECK(denied_audio_owner.error().front().code == "runtime.capability_denied");
+
+    const auto denied_audio_remove = ready->remove_desired_audio(audio_id, *audio_owner.value_if());
+    REQUIRE_FALSE(denied_audio_remove);
+    REQUIRE_FALSE(denied_audio_remove.error().empty());
+    CHECK(denied_audio_remove.error().front().code == "runtime.capability_denied");
+
+    const auto tooling = issuer.issue(RuntimeCapabilityProfile::Tooling);
+    REQUIRE(tooling.has_value());
+    REQUIRE(tooling->set_gameplay_paused(true));
+    const auto paused = tooling->gameplay_paused();
+    REQUIRE(paused);
+    CHECK(paused.value());
+
+    const auto expression = issuer.issue(RuntimeCapabilityProfile::SynchronousExpression);
+    REQUIRE(expression.has_value());
+    REQUIRE(expression->gameplay_paused());
+    const auto denied_pause = expression->set_gameplay_paused(false);
+    REQUIRE_FALSE(denied_pause);
+    REQUIRE_FALSE(denied_pause.error().empty());
+    CHECK(denied_pause.error().front().code == "runtime.capability_denied");
+
+    gateway.invalidate();
+    const auto stale_pause = expression->gameplay_paused();
+    REQUIRE_FALSE(stale_pause);
+    REQUIRE_FALSE(stale_pause.error().empty());
+    CHECK(stale_pause.error().front().code == "runtime.capability_stale");
+
+    const auto stale_audio = ready->desired_audio(audio_id, *audio_owner.value_if());
+    REQUIRE_FALSE(stale_audio);
+    REQUIRE_FALSE(stale_audio.error().empty());
+    CHECK(stale_audio.error().front().code == "runtime.capability_stale");
+}
+
 } // namespace
 } // namespace noveltea::runtime

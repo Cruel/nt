@@ -2,8 +2,11 @@
 
 #include <cstddef>
 #include <functional>
+#include <optional>
 
+#include "noveltea/core/runtime_value.hpp"
 #include "noveltea/core/text_content.hpp"
+#include "noveltea/runtime/runtime_capabilities.hpp"
 #include "noveltea/script/script_runtime.hpp"
 
 struct lua_State;
@@ -11,10 +14,14 @@ struct lua_State;
 namespace noveltea::script {
 
 class ScriptRuntime;
-class RuntimeScriptApi;
 
 struct RuntimeMessageReference {
     core::MessageRef value;
+};
+
+struct LuaRuntimeBindingState {
+    std::optional<runtime::RuntimeCapabilitySet> capabilities;
+    core::PersistableValue startup_context{core::PersistableValue::Object{}};
 };
 
 namespace detail {
@@ -37,9 +44,9 @@ void install_debug_api(lua_State* state,
 
 namespace noveltea::script {
 
-void bind_typed_script_host(lua_State* state, RuntimeScriptApi* api);
+void bind_typed_script_host(lua_State* state, LuaRuntimeBindingState* binding);
 void clear_typed_script_host(lua_State* state);
-void bind_runtime_capabilities(lua_State* state, RuntimeScriptApi* api);
+void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding);
 void clear_runtime_capabilities(lua_State* state);
 
 } // namespace noveltea::script

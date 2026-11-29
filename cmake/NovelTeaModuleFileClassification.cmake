@@ -155,6 +155,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_runtime
     engine/src/runtime/shared_evaluator.cpp
     engine/src/runtime/typed_save_slot_store.cpp
     engine/src/runtime/running_game.cpp
+    engine/src/runtime/runtime_capabilities.cpp
     engine/src/runtime/runtime_checkpoint_service.cpp
     engine/src/runtime/runtime_command_gateway.cpp
     engine/src/runtime/runtime_executor.cpp
@@ -189,7 +190,6 @@ set(NOVELTEA_MODULE_FILES_noveltea_presentation
 )
 
 set(NOVELTEA_MODULE_FILES_noveltea_script_lua
-    engine/include/noveltea/script/runtime_script_api.hpp
     engine/include/noveltea/script/script_result.hpp
     engine/include/noveltea/script/script_runtime.hpp
     engine/include/noveltea/script/script_value.hpp
@@ -200,10 +200,10 @@ set(NOVELTEA_MODULE_FILES_noveltea_script_lua
     engine/src/script/lua/bind_noveltea.cpp
     engine/src/script/lua/bind_runtime_capabilities.cpp
     engine/src/script/lua/bind_typed_script_host.cpp
+    engine/src/script/lua/lua_binding_helpers.hpp
     engine/src/script/lua/script_runtime.cpp
     engine/src/script/lua/script_runtime_internal.hpp
     engine/src/script/lua/sol_access.hpp
-    engine/src/script/lua/runtime_script_api.cpp
 )
 
 set(NOVELTEA_MODULE_FILES_noveltea_engine

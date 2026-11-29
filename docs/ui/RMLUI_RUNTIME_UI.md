@@ -173,14 +173,14 @@ provenance and hash together.
 
 ## Layout Events and Lua
 
-Layout events use Lua and the single `RuntimeScriptApi` gateway. Do not expose arbitrary project or
-save JSON, dispatcher/controller pointers, or a second gameplay binding table.
+Layout events use Lua bound directly to the active `runtime::RuntimeCapabilitySet`. Do not expose
+arbitrary project or save JSON, dispatcher/controller pointers, or a second gameplay binding table.
 
 Each realized document retains its typed mounted owner. RuntimeUI isolates gameplay-owned and
 shell-owned documents into distinct authority contexts even when plane, clock, and input policy are
 otherwise identical. While RmlUi dispatches an event for one context, RuntimeUI installs the
-engine-issued `GameplayLayoutEvent` or `ShellLayoutEvent` capability set into the existing
-`RuntimeScriptApi`, then clears it immediately after dispatch. The sets are reissued after runtime
+engine-issued `GameplayLayoutEvent` or `ShellLayoutEvent` capability set into `ScriptRuntime`, then
+clears it immediately after dispatch. The sets are reissued after runtime
 generation changes such as reset or load. Gameplay Layout events may use the admitted scoped
 presentation, audio, state, and input commands without yielding. Shell Layout events remain
 restricted to shell-safe game/save commands and cannot mutate gameplay presentation or variables.

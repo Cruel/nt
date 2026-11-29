@@ -1,7 +1,6 @@
 #include "noveltea/script/script_runtime.hpp"
 #include "noveltea/core/data_asset.hpp"
 #include "noveltea/core/message_realization.hpp"
-#include "noveltea/script/runtime_script_api.hpp"
 
 #include "noveltea/script/wall_clock.hpp"
 #include "script/lua/bind_wall_clock.hpp"
@@ -516,7 +515,7 @@ struct ScriptRuntime::Impl {
     bool initialized = false;
     sol::protected_function traceback;
     std::unordered_map<std::uint64_t, InvocationRecord> invocations;
-    std::unique_ptr<RuntimeScriptApi> runtime_api;
+    LuaRuntimeBindingState runtime_binding;
     std::unordered_map<std::uint64_t, int> environments;
     std::uint64_t next_environment = 1;
     std::unordered_map<std::string, ProjectModule> project_modules;
@@ -680,8 +679,8 @@ core::Result<void, ScriptError> ScriptRuntime::initialize(ScriptRuntimeConfig co
     lua_pushlightuserdata(state, &data_null_sentinel);
     lua_setfield(state, -2, "null");
     lua_setglobal(state, "Data");
-    m_impl->runtime_api = std::make_unique<RuntimeScriptApi>();
-    bind_typed_script_host(m_impl->lua.lua_state(), m_impl->runtime_api.get());
+    m_impl->runtime_binding = {};
+    bind_typed_script_host(m_impl->lua.lua_state(), &m_impl->runtime_binding);
     m_impl->initialized = true;
     return Result::success();
 }
@@ -694,8 +693,7 @@ void ScriptRuntime::set_debug_sink(std::function<void(const ScriptDebugMessage&)
 void ScriptRuntime::shutdown()
 {
     if (m_impl) {
-        if (m_impl->runtime_api)
-            m_impl->runtime_api->clear_capabilities();
+        m_impl->runtime_binding.capabilities.reset();
         clear_project_modules();
         m_impl->initialized = false;
         m_impl->invocations.clear();
@@ -710,14 +708,14 @@ bool ScriptRuntime::is_initialized() const { return m_impl && m_impl->initialize
 
 void ScriptRuntime::set_startup_context(core::PersistableValue context)
 {
-    if (m_impl && m_impl->runtime_api)
-        m_impl->runtime_api->set_startup_context(std::move(context));
+    if (m_impl)
+        m_impl->runtime_binding.startup_context = std::move(context);
 }
 
 core::PersistableValue ScriptRuntime::startup_context() const
 {
-    if (m_impl && m_impl->runtime_api)
-        return m_impl->runtime_api->startup_context();
+    if (m_impl)
+        return m_impl->runtime_binding.startup_context;
     return core::PersistableValue{core::PersistableValue::Object{}};
 }
 
@@ -858,12 +856,12 @@ core::Result<void, runtime::ScriptInvocationError>
 ScriptRuntime::prepare_project_modules(const core::CompiledProject& project)
 {
     using Result = core::Result<void, runtime::ScriptInvocationError>;
-    if (!is_initialized() || !m_impl->runtime_api)
+    if (!is_initialized())
         return Result::failure(make_error(ScriptErrorCode::NotInitialized,
                                           "ScriptRuntime is not initialized", "project-modules"));
 
     clear_project_modules();
-    m_impl->runtime_api->clear_capabilities();
+    m_impl->runtime_binding.capabilities.reset();
     m_impl->localization = project.localization();
     m_impl->runtime_locale = project.localization().default_locale;
     synchronize_project_data_assets(project);
@@ -1057,7 +1055,7 @@ ScriptRuntime::push_project_import(lua_State* state, std::string_view module_id,
                                    std::optional<std::string_view> export_name,
                                    std::optional<std::string_view> requester)
 {
-    if (!is_initialized() || !m_impl->runtime_api)
+    if (!is_initialized())
         return make_error(ScriptErrorCode::NotInitialized, "ScriptRuntime is not initialized",
                           "module:" + std::string(module_id));
 
@@ -1139,7 +1137,7 @@ ScriptRuntime::push_project_import(lua_State* state, std::string_view module_id,
         if (lua_setupvalue(state, -2, 1) == nullptr)
             lua_pop(state, 1);
 
-        m_impl->runtime_api->clear_capabilities();
+        m_impl->runtime_binding.capabilities.reset();
         const int status = lua_pcall(state, 0, LUA_MULTRET, 0);
         if (status != LUA_OK) {
             const std::string raw = lua_value_message(state, -1);
@@ -1193,7 +1191,7 @@ core::Result<void, runtime::ScriptInvocationError> ScriptRuntime::run_project_bo
     if (m_impl->hooks_frozen)
         return Result::failure(make_error(ScriptErrorCode::RuntimeFailed,
                                           "Hook Registry is already frozen", "bootstrap"));
-    m_impl->runtime_api->clear_capabilities();
+    m_impl->runtime_binding.capabilities.reset();
     m_impl->bootstrap_running = true;
     struct BootstrapScope final {
         bool& active;
@@ -1320,11 +1318,11 @@ ScriptRuntime::invoke_project_hook(const runtime::ProjectHookInvocationRequest& 
             "Hook invocation capability profile does not match the frozen registry contract",
             winner->source_path));
 
-    m_impl->runtime_api->replace_capabilities(capabilities);
+    m_impl->runtime_binding.capabilities = capabilities;
     struct CapabilityScope final {
-        RuntimeScriptApi& api;
-        ~CapabilityScope() { api.clear_capabilities(); }
-    } capability_scope{*m_impl->runtime_api};
+        LuaRuntimeBindingState& binding;
+        ~CapabilityScope() { binding.capabilities.reset(); }
+    } capability_scope{m_impl->runtime_binding};
 
     lua_State* state = m_impl->lua.lua_state();
     const int stack_base = lua_gettop(state);
@@ -1400,7 +1398,7 @@ core::Result<void, runtime::ScriptInvocationError>
 ScriptRuntime::run_project_on_game_ready(const runtime::RuntimeCapabilitySet& capabilities)
 {
     using Result = core::Result<void, runtime::ScriptInvocationError>;
-    if (!is_initialized() || !m_impl->runtime_api)
+    if (!is_initialized())
         return Result::failure(make_error(ScriptErrorCode::NotInitialized,
                                           "ScriptRuntime is not initialized", "on-game-ready"));
     if (!m_impl->hooks_frozen)
@@ -1439,11 +1437,11 @@ ScriptRuntime::run_project_on_game_ready(const runtime::RuntimeCapabilitySet& ca
     for (const auto& id : loaded)
         visit(visit, id);
 
-    m_impl->runtime_api->replace_capabilities(capabilities);
+    m_impl->runtime_binding.capabilities = capabilities;
     struct CapabilityScope final {
-        RuntimeScriptApi& api;
-        ~CapabilityScope() { api.clear_capabilities(); }
-    } capability_scope{*m_impl->runtime_api};
+        LuaRuntimeBindingState& binding;
+        ~CapabilityScope() { binding.capabilities.reset(); }
+    } capability_scope{m_impl->runtime_binding};
     m_impl->game_ready_running = true;
     struct ReadyScope final {
         bool& active;
@@ -1852,18 +1850,18 @@ ScriptRuntime::invoke_in_environment(ScriptEnvironmentHandle environment,
                                      const runtime::RuntimeCapabilitySet& capabilities)
 {
     using Result = core::Result<runtime::ScriptInvocationOutcome, runtime::ScriptInvocationError>;
-    if (!is_initialized() || !m_impl->runtime_api)
+    if (!is_initialized())
         return Result::failure(make_error(ScriptErrorCode::NotInitialized,
                                           "ScriptRuntime is not initialized", request.chunk_name));
     if (request.owner || request.invocation)
         return Result::failure(make_error(ScriptErrorCode::YieldForbidden,
                                           "focused Lua invocation cannot yield",
                                           request.chunk_name));
-    m_impl->runtime_api->replace_capabilities(capabilities);
+    m_impl->runtime_binding.capabilities = capabilities;
     struct Scope final {
-        RuntimeScriptApi& api;
-        ~Scope() { api.clear_capabilities(); }
-    } scope{*m_impl->runtime_api};
+        LuaRuntimeBindingState& binding;
+        ~Scope() { binding.capabilities.reset(); }
+    } scope{m_impl->runtime_binding};
     if (request.result_kind == runtime::ScriptInvocationResultKind::Boolean) {
         auto value = evaluate_bool_in_environment(environment, request.source, request.chunk_name);
         return value ? Result::success(runtime::ScriptInvocationCompleted{*value.value_if()})
@@ -1912,7 +1910,7 @@ ScriptRuntime::invoke(const runtime::ScriptInvocationRequest& request,
                       const runtime::RuntimeCapabilitySet& capabilities)
 {
     using Result = core::Result<runtime::ScriptInvocationOutcome, runtime::ScriptInvocationError>;
-    if (!is_initialized() || !m_impl->runtime_api) {
+    if (!is_initialized()) {
         return Result::failure(make_error(ScriptErrorCode::NotInitialized,
                                           "ScriptRuntime is not initialized", request.chunk_name));
     }
@@ -1930,11 +1928,11 @@ ScriptRuntime::invoke(const runtime::ScriptInvocationRequest& request,
                        request.chunk_name));
     }
 
-    m_impl->runtime_api->replace_capabilities(capabilities);
+    m_impl->runtime_binding.capabilities = capabilities;
     struct CapabilityScope final {
-        RuntimeScriptApi& api;
-        ~CapabilityScope() { api.clear_capabilities(); }
-    } capability_scope{*m_impl->runtime_api};
+        LuaRuntimeBindingState& binding;
+        ~CapabilityScope() { binding.capabilities.reset(); }
+    } capability_scope{m_impl->runtime_binding};
     if (yielding) {
         if (request.result_kind != runtime::ScriptInvocationResultKind::None) {
             return Result::failure(
@@ -1993,7 +1991,7 @@ ScriptRuntime::resume(const core::ScriptInvocationHandle& invocation,
                       const runtime::RuntimeCapabilitySet& capabilities)
 {
     using Result = core::Result<runtime::ScriptInvocationOutcome, runtime::ScriptInvocationError>;
-    if (!is_initialized() || !m_impl->runtime_api) {
+    if (!is_initialized()) {
         return Result::failure(make_error(ScriptErrorCode::NotInitialized,
                                           "ScriptRuntime is not initialized", "resume"));
     }
@@ -2010,11 +2008,11 @@ ScriptRuntime::resume(const core::ScriptInvocationHandle& invocation,
             "Lua resume capability profile or generation does not match the active invocation",
             found->second.chunk));
     }
-    m_impl->runtime_api->replace_capabilities(capabilities);
+    m_impl->runtime_binding.capabilities = capabilities;
     struct CapabilityScope final {
-        RuntimeScriptApi& api;
-        ~CapabilityScope() { api.clear_capabilities(); }
-    } capability_scope{*m_impl->runtime_api};
+        LuaRuntimeBindingState& binding;
+        ~CapabilityScope() { binding.capabilities.reset(); }
+    } capability_scope{m_impl->runtime_binding};
     return resume_invocation(invocation);
 }
 
@@ -2045,14 +2043,14 @@ void ScriptRuntime::synchronize_runtime_localization(
 void ScriptRuntime::replace_runtime_capabilities(
     runtime::RuntimeCapabilitySet capabilities) noexcept
 {
-    if (is_initialized() && m_impl->runtime_api)
-        m_impl->runtime_api->replace_capabilities(std::move(capabilities));
+    if (is_initialized())
+        m_impl->runtime_binding.capabilities = std::move(capabilities);
 }
 
 void ScriptRuntime::clear_runtime_capabilities() noexcept
 {
-    if (is_initialized() && m_impl->runtime_api)
-        m_impl->runtime_api->clear_capabilities();
+    if (is_initialized())
+        m_impl->runtime_binding.capabilities.reset();
 }
 
 core::Result<ScriptInvocationOutcome, ScriptError> ScriptRuntime::begin_invocation(

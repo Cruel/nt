@@ -38,7 +38,7 @@ current production files has exactly one primary target:
 | `noveltea_content` | 41 | Loaded package/manifest/resource assembly, project/package/save/settings/rich-text/material codecs, compiled wire decoding, editor protocol, export/bootstrap, shader manifest, and shader compilation boundary logic |
 | `noveltea_runtime` | 37 | Flow execution, runtime messages and ports, capabilities, commands, clocks, session restore/storage, checkpointing, `RuntimeSession`, `RuntimeExecutor`, and `RunningGame` |
 | `noveltea_presentation` | 14 | Room resolution, presentation-operation target assembly, desired-presentation projection/publication, presentation coordination, and logical mounted-Layout/system-Layout management |
-| `noveltea_script_lua` | 11 | Lua VM ownership, sol2 bindings, certification/invocation implementation, Lua value/result adaptation, and `RuntimeScriptApi` |
+| `noveltea_script_lua` | 11 | Lua VM ownership, sol2 bindings over `runtime::RuntimeCapabilitySet`, certification/invocation implementation, and Lua value/result adaptation |
 | `noveltea_engine` | 176 | Engine/GameHost/preview/devtools, SDL, bgfx, RmlUi, miniaudio, assets, text and ActiveText backends, tweening, concrete world realization, and runtime-facing backend adapters |
 
 The relatively large engine classification is deliberate. It is the single concrete host/backend
@@ -102,8 +102,8 @@ classes were already under `noveltea::runtime`.
 Presentation implementation headers and sources now live under `engine/include/noveltea/presentation`
 and `engine/src/presentation`. Shared value contracts remain domain-owned under `noveltea::core`, while
 logical Layout management moved from the root namespace to `noveltea::presentation`. All Lua adapter
-implementation, including `RuntimeScriptApi`, now lives under `engine/src/script/lua` and remains in
-`noveltea::script`.
+implementation now lives under `engine/src/script/lua` and remains in `noveltea::script`, while
+capability-checked query and command execution lives in `noveltea_runtime` (`RuntimeCapabilitySet`).
 
 All repository consumers use the final paths directly. The reorganization introduced no forwarding headers,
 legacy namespace aliases, duplicate source ownership, or temporary compatibility targets.

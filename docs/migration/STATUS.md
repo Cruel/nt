@@ -9,8 +9,8 @@ current AuthoringProject -> compileAuthoringProject -> noveltea.compiled.project
   -> LoadedCompiledPackage -> RunningGame -> RuntimeSession
 ```
 
-`SessionState`, `SaveState`, the closed runtime message vocabulary, and `RuntimeScriptApi` are the
-only gameplay state, persistence, communication, and Lua mutation surfaces. Preview, playback,
+`SessionState`, `SaveState`, the closed runtime message vocabulary, and `RuntimeCapabilitySet` are
+the only gameplay state, persistence, communication, and capability-checked mutation surfaces. Preview, playback,
 package/platform export, sandbox, player, Web, and Android consume the same canonical compiled
 artifact.
 

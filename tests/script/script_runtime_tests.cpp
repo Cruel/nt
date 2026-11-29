@@ -4,7 +4,6 @@
 #include "noveltea/core/flow_executor.hpp"
 #include "noveltea/core/session_state.hpp"
 #include "noveltea/runtime/runtime_command_gateway.hpp"
-#include "noveltea/script/runtime_script_api.hpp"
 #include "noveltea/script/script_runtime.hpp"
 #include "script/lua/script_runtime_internal.hpp"
 #include "fake_script_source.hpp"
@@ -1309,6 +1308,8 @@ TEST_CASE("On Game Ready runs loaded module handlers dependency-first with read-
               "  assert(retained_room.kind == 'room' and retained_room.id == 'start')\n"
               "  local mood, present, err = retained_room:prop('mood')\n"
               "  assert(err == nil and present and mood == 'calm')\n"
+              "  local audio_state, audio_err = audio.state('missing-loop')\n"
+              "  assert(audio_err == nil and audio_state == nil)\n"
               "  local ok, write_err = retained_room:set_prop('mood', 'tense')\n"
               "  assert(not ok and type(write_err) == 'string')\n"
               "  order.value = order.value .. 'a'\n"
@@ -1878,7 +1879,7 @@ TEST_CASE("Lua runtime Interactable APIs create by Definition and reserve clonin
         "runtime-instance-destroy"));
 }
 
-TEST_CASE("runtime script API enforces capability profiles and stale generations")
+TEST_CASE("runtime capability set enforces capability profiles and stale generations")
 {
     auto project = load_script_project();
     auto state_result = core::SessionState::create(project);
@@ -1891,21 +1892,19 @@ TEST_CASE("runtime script API enforces capability profiles and stale generations
     auto expression = issuer.issue(runtime::RuntimeCapabilityProfile::SynchronousExpression);
     REQUIRE(expression.has_value());
 
-    script::RuntimeScriptApi api;
-    api.replace_capabilities(*expression);
     const auto count = core::PropertyId::create("count").value();
-    REQUIRE(api.global_property(count));
+    REQUIRE(expression->global_property(count));
 
-    auto denied = api.set_global_property(count, std::int64_t{9});
+    auto denied = expression->set_global_property(count, std::int64_t{9});
     REQUIRE_FALSE(denied);
     REQUIRE_FALSE(denied.error().empty());
-    CHECK(denied.error().front().code == "runtime.script_capability_denied");
+    CHECK(denied.error().front().code == "runtime.capability_denied");
 
     gateway.invalidate();
-    auto stale = api.global_property(count);
+    auto stale = expression->global_property(count);
     REQUIRE_FALSE(stale);
     REQUIRE_FALSE(stale.error().empty());
-    CHECK(stale.error().front().code == "runtime.script_capability_stale");
+    CHECK(stale.error().front().code == "runtime.capability_stale");
 }
 
 TEST_CASE("script invocation capabilities are scoped to the active frontend call")

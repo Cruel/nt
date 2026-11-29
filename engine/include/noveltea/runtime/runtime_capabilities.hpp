@@ -3,17 +3,21 @@
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/domain_ids.hpp"
 #include "noveltea/core/result.hpp"
+#include "noveltea/core/typed_save_slot_id.hpp"
+#include "noveltea/runtime/runtime_commands.hpp"
 #include "noveltea/runtime/runtime_identity.hpp"
 #include "noveltea/runtime/runtime_query_provider.hpp"
+#include "noveltea/runtime/runtime_world.hpp"
 
+#include <chrono>
 #include <compare>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <unordered_set>
-
-namespace noveltea::script {
-class RuntimeScriptApi;
-}
+#include <vector>
 
 namespace noveltea::core {
 struct RoomPresentationDraft;
@@ -23,6 +27,13 @@ namespace noveltea::runtime {
 
 class RuntimeCommandGateway;
 class RuntimeQueryProvider;
+
+enum class RuntimePresentationOwnerScope : std::uint8_t {
+    Scene,
+    Session,
+    CurrentRoom,
+    Room,
+};
 
 class RuntimeCursorCommandProvider {
 public:
@@ -176,9 +187,254 @@ public:
                    : nullptr;
     }
 
+    [[nodiscard]] core::Result<core::PresentationOwner, core::Diagnostics>
+    query_presentation_owner(RuntimeCapabilityGroup group, RuntimePresentationOwnerScope scope,
+                             std::optional<core::RoomId> room = std::nullopt) const;
+    [[nodiscard]] core::Result<core::PresentationOwner, core::Diagnostics>
+    command_presentation_owner(RuntimeCapabilityGroup group, RuntimePresentationOwnerScope scope,
+                               std::optional<core::RoomId> room = std::nullopt) const;
+
+    [[nodiscard]] core::Result<core::ProjectDefinitionSummary, core::Diagnostics>
+    definition(core::ProjectDefinitionKind kind, std::string id) const;
+    [[nodiscard]] core::Result<core::RuntimeValue, core::Diagnostics>
+    global_property(const core::PropertyId& id) const;
+    [[nodiscard]] core::Result<core::PropertyLookupResult, core::Diagnostics>
+    global_property_lookup(const core::PropertyId& id) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_global_property(const core::PropertyId& id, core::RuntimeValue value) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    unset_global_property(const core::PropertyId& id) const;
+    [[nodiscard]] core::Result<core::PropertyLookupResult, core::Diagnostics>
+    property(const core::PropertyOwnerRef& owner, const core::PropertyId& property) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_property(core::PropertyOwnerRef owner, core::PropertyId property,
+                 core::RuntimeValue value) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    unset_property(const core::PropertyOwnerRef& owner, const core::PropertyId& property) const;
+
+    [[nodiscard]] core::Result<core::RoomId, core::Diagnostics>
+    create_room(RuntimeInstanceConfigurationRequest source) const;
+    [[nodiscard]] core::Result<core::CharacterId, core::Diagnostics>
+    create_character(RuntimeInstanceConfigurationRequest source,
+                     core::CharacterWorldLocation location = core::compiled::UnplacedLocation{},
+                     bool enabled = true, bool visible = true) const;
+    [[nodiscard]] core::Result<InteractableQuantityMutation, core::Diagnostics>
+    create_interactable_quantity(core::InteractableDefinitionId definition, std::uint64_t quantity,
+                                 core::compiled::InteractableLocation location, bool enabled = true,
+                                 bool visible = true,
+                                 InteractableRoomPresentationPolicy presentation =
+                                     InteractableRoomPresentationPolicy::Resolve) const;
+    [[nodiscard]] core::Result<InteractableQuantityMutation, core::Diagnostics>
+    split_interactable_quantity(core::InteractableInstanceId source, std::uint64_t quantity) const;
+    [[nodiscard]] core::Result<InteractableQuantityMutation, core::Diagnostics>
+    merge_interactable_quantities(core::InteractableInstanceId receiver,
+                                  core::InteractableInstanceId donor) const;
+    [[nodiscard]] core::Result<InteractableQuantityMutation, core::Diagnostics>
+    transfer_interactable_quantity(core::InteractableInstanceId source, std::uint64_t quantity,
+                                   core::compiled::InteractableLocation location) const;
+    [[nodiscard]] core::Result<InteractableQuantityMutation, core::Diagnostics>
+    transfer_interactable_quantity(InteractableQuantityFilter filter, std::uint64_t quantity,
+                                   core::compiled::InteractableLocation location) const;
+    [[nodiscard]] core::Result<InteractableQuantityMutation, core::Diagnostics>
+    add_interactable_quantity(core::InteractableDefinitionId definition, std::uint64_t quantity,
+                              core::compiled::InteractableLocation location) const;
+    [[nodiscard]] core::Result<InteractableQuantityMutation, core::Diagnostics>
+    consume_interactable_quantity(core::InteractableInstanceId instance,
+                                  std::uint64_t quantity) const;
+    [[nodiscard]] core::Result<InteractableQuantityMutation, core::Diagnostics>
+    consume_interactable_quantity(InteractableQuantityFilter filter, std::uint64_t quantity) const;
+    [[nodiscard]] core::Result<std::uint64_t, core::Diagnostics>
+    aggregate_interactable_quantity(const InteractableQuantityFilter& filter) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    replace_instance_configuration(core::GameplayInstanceRef instance,
+                                   RuntimeInstanceConfigurationRequest source) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    clear_instance_configuration(core::GameplayInstanceRef instance) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    retarget_room_exit(core::RoomId room, core::RoomExitId exit, core::RoomId target) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    destroy_instance(core::GameplayInstanceRef instance) const;
+    [[nodiscard]] core::Result<core::RuntimeInstanceProvenance, core::Diagnostics>
+    instance_provenance(const core::GameplayInstanceRef& instance) const;
+    [[nodiscard]] core::Result<core::compiled::InteractableLocation, core::Diagnostics>
+    interactable_location(const core::InteractableInstanceId& interactable) const;
+    [[nodiscard]] core::Result<std::uint64_t, core::Diagnostics>
+    interactable_quantity(const core::InteractableInstanceId& interactable) const;
+    [[nodiscard]] core::Result<core::CharacterWorldLocation, core::Diagnostics>
+    character_location(const core::CharacterId& character) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    request_interactable_location(core::InteractableInstanceId interactable,
+                                  core::compiled::InteractableLocation target) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    request_character_location(core::CharacterId character,
+                               core::CharacterWorldLocation target) const;
+
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    request_navigation(core::compiled::RoomExitRef exit) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    request_transient(core::SceneId scene) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    request_transient(core::DialogueId dialogue) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics> request_child(core::SceneId scene) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    request_child(core::DialogueId dialogue) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    request_tail_replacement(core::FlowTarget target) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    request_notification(std::string message) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics> seed_random(std::uint64_t seed) const;
+    [[nodiscard]] core::Result<std::int64_t, core::Diagnostics>
+    random_integer(std::int64_t minimum, std::int64_t maximum) const;
+    [[nodiscard]] core::Result<double, core::Diagnostics> random_unit() const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    activate_map_connection(core::MapId map, core::MapConnectionId connection) const;
+
+    [[nodiscard]] core::Result<std::optional<core::LayoutId>, core::Diagnostics>
+    layout(core::compiled::LayoutSlot slot) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics> set_layout(core::compiled::LayoutSlot slot,
+                                                                   core::LayoutId layout) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    clear_layout(core::compiled::LayoutSlot slot) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    upsert_mounted_layout(core::DesiredMountedLayout value,
+                          std::optional<LayoutFadeRequest> entrance = std::nullopt) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    remove_mounted_layout(core::MountedLayoutPresentationKey key, core::PresentationOwner owner,
+                          std::optional<LayoutFadeRequest> exit = std::nullopt) const;
+    [[nodiscard]] core::Result<std::optional<core::DesiredMountedLayout>, core::Diagnostics>
+    mounted_layout(const core::MountedLayoutPresentationKey& key,
+                   const core::PresentationOwner& owner) const;
+
+    [[nodiscard]] core::Result<void, core::Diagnostics> set_gameplay_cursor(std::string name) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_gameplay_cursor_image(core::AssetId asset,
+                              std::optional<std::uint32_t> hotspot_x = std::nullopt,
+                              std::optional<std::uint32_t> hotspot_y = std::nullopt) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics> clear_gameplay_cursor() const;
+
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    upsert_background_override(core::DesiredBackgroundOverride value) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    remove_background_override(core::PresentationOwner owner) const;
+    [[nodiscard]] core::Result<std::optional<core::DesiredBackgroundOverride>, core::Diagnostics>
+    background_override(const core::PresentationOwner& owner) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    upsert_actor_presentation(core::DesiredActorPresentation value) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    remove_actor_presentation(core::ActorPresentationKey key, core::PresentationOwner owner) const;
+    [[nodiscard]] core::Result<std::optional<core::DesiredActorPresentation>, core::Diagnostics>
+    actor_presentation(const core::ActorPresentationKey& key,
+                       const core::PresentationOwner& owner) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    upsert_presentation_prop(core::DesiredPresentationProp value) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    remove_presentation_prop(core::PresentationPropInstanceId instance,
+                             core::PresentationOwner owner) const;
+    [[nodiscard]] core::Result<std::optional<core::DesiredPresentationProp>, core::Diagnostics>
+    presentation_prop(const core::PresentationPropInstanceId& instance,
+                      const core::PresentationOwner& owner) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    upsert_presentation_environment(core::DesiredPresentationEnvironment value) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    remove_presentation_environment(core::PresentationEnvironmentInstanceId instance,
+                                    core::PresentationOwner owner) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    remove_presentation_environments(core::PresentationEnvironmentStopKey stop_key,
+                                     core::PresentationOwner owner) const;
+    [[nodiscard]] core::Result<std::optional<core::DesiredPresentationEnvironment>,
+                               core::Diagnostics>
+    presentation_environment(const core::PresentationEnvironmentInstanceId& instance,
+                             const core::PresentationOwner& owner) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    upsert_motion_selection(core::DesiredMotionSelection value) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    remove_motion_selection(core::MotionSelectionTarget target,
+                            core::PresentationOwner owner) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics> request_motion(MotionRequest request) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    upsert_material_selection(core::DesiredMaterialSelection value) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    remove_material_selection(core::MaterialSelectionTarget target,
+                              core::PresentationOwner owner) const;
+    [[nodiscard]] core::Result<std::optional<core::DesiredMaterialSelection>, core::Diagnostics>
+    material_selection(const core::MaterialSelectionTarget& target,
+                       const core::PresentationOwner& owner) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    upsert_material_parameter(core::DesiredMaterialParameter value) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    remove_material_parameter(core::MaterialOccurrence occurrence, core::PresentationOwner owner,
+                              core::MaterialId material, std::string parameter) const;
+    [[nodiscard]] core::Result<std::optional<core::DesiredMaterialParameter>, core::Diagnostics>
+    material_parameter(const core::MaterialOccurrence& occurrence,
+                       const core::PresentationOwner& owner, const core::MaterialId& material,
+                       std::string_view parameter) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    upsert_postprocess_effect(core::DesiredPostprocessEffect value) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    remove_postprocess_effect(core::PostprocessEffectInstanceId instance,
+                              core::PresentationOwner owner) const;
+    [[nodiscard]] core::Result<std::optional<core::DesiredPostprocessEffect>, core::Diagnostics>
+    postprocess_effect(const core::PostprocessEffectInstanceId& instance,
+                       const core::PresentationOwner& owner) const;
+
+    [[nodiscard]] core::Result<bool, core::Diagnostics> gameplay_paused() const;
+    [[nodiscard]] core::Result<std::string, core::Diagnostics> locale() const;
+    [[nodiscard]] core::Result<void, core::Diagnostics> set_gameplay_paused(bool paused) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    restart(core::PersistableValue startup_context, bool show_title = false) const;
+
+    [[nodiscard]] core::Result<void, core::Diagnostics> request_audio(
+        core::compiled::AudioAction action, core::compiled::AudioPurpose purpose,
+        std::optional<core::AssetId> asset, std::chrono::milliseconds fade, double gain, double pan,
+        bool await_completion,
+        core::compiled::AudioCausality causality = core::compiled::AudioCausality::Causal,
+        core::compiled::AudioPausePolicy pause_policy = core::compiled::AudioPausePolicy::Gameplay,
+        core::compiled::AudioSkipBehavior skip_behavior =
+            core::compiled::AudioSkipBehavior::Suppress) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    upsert_desired_audio(core::DesiredAudioInstance value) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    remove_desired_audio(core::DesiredAudioInstanceId instance,
+                         core::PresentationOwner owner) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    remove_desired_audio_purpose(core::compiled::AudioPurpose purpose,
+                                 core::PresentationOwner owner) const;
+    [[nodiscard]] core::Result<std::optional<core::DesiredAudioInstance>, core::Diagnostics>
+    desired_audio(const core::DesiredAudioInstanceId& instance,
+                  const core::PresentationOwner& owner) const;
+
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    append_text_log(core::TextLogEntry entry) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics> clear_text_log() const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_composed_character_visible(const core::CharacterId& character, bool visible) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_composed_interactable_visible(const core::InteractableInstanceId& interactable,
+                                      bool visible) const;
+
+    [[nodiscard]] core::Result<void, core::Diagnostics> continue_game() const;
+    [[nodiscard]] core::Result<void, core::Diagnostics> choose(std::size_t zero_based_index) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    navigate(std::size_t zero_based_index) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    select_interactable(core::InteractableInstanceId interactable) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics> clear_selection() const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    run_interaction(core::VerbId verb, std::vector<core::InteractionSubjectBinding> bindings) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics> save(core::TypedSaveSlotId slot) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics> load(core::TypedSaveSlotId slot) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics> autosave() const;
+
 private:
-    friend class noveltea::script::RuntimeScriptApi;
     friend class RuntimeCapabilityIssuer;
+    [[nodiscard]] core::Result<const RuntimeQueryProvider*, core::Diagnostics>
+    require_provider(RuntimeCapabilityGroup group, std::string_view operation) const;
+    [[nodiscard]] core::Result<const RuntimeCommandGateway*, core::Diagnostics>
+    require_query(RuntimeCapabilityGroup group, std::string_view operation) const;
+    [[nodiscard]] core::Result<RuntimeCommandGateway*, core::Diagnostics>
+    require_command(RuntimeCapabilityGroup group, std::string_view operation) const;
+    [[nodiscard]] core::Result<RuntimeCursorCommandProvider*, core::Diagnostics>
+    require_cursor_command(std::string_view operation) const;
     [[nodiscard]] const RuntimeCommandGateway*
     query_gateway(RuntimeCapabilityGroup group) const noexcept
     {
@@ -195,10 +451,6 @@ private:
         return group == RuntimeCapabilityGroup::Cursor && m_commands.has(group)
                    ? m_commands.m_cursor_commands
                    : nullptr;
-    }
-    [[nodiscard]] const RuntimeCommandGateway* gateway() const noexcept
-    {
-        return m_queries.m_gateway;
     }
     [[nodiscard]] const RuntimeQueryProvider*
     query_provider(RuntimeCapabilityGroup group) const noexcept
