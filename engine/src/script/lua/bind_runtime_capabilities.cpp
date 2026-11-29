@@ -2837,21 +2837,22 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             if ((*resolved)->value)
                 object["value"] = material_parameter_value_object(view, *(*resolved)->value);
             if ((*resolved)->binding) {
-                sol::table binding = view.create_table();
+                sol::table binding_table = view.create_table();
                 std::visit(
-                    [&view, &binding](const auto& typed) {
+                    [&view, &binding_table](const auto& typed) {
                         using T = std::decay_t<decltype(typed)>;
                         if constexpr (std::is_same_v<T, core::MaterialPropertyBinding>) {
-                            binding["kind"] = "property";
-                            binding["property"] = typed.property.text();
-                            binding["target"] = material_property_target_table(view, typed.target);
+                            binding_table["kind"] = "property";
+                            binding_table["property"] = typed.property.text();
+                            binding_table["target"] =
+                                material_property_target_table(view, typed.target);
                         } else {
-                            binding["kind"] = "standard-facet";
-                            binding["facet"] = material_standard_facet_name(typed.facet);
+                            binding_table["kind"] = "standard-facet";
+                            binding_table["facet"] = material_standard_facet_name(typed.facet);
                         }
                     },
                     *(*resolved)->binding);
-                object["binding"] = binding;
+                object["binding"] = binding_table;
             }
             return {sol::make_object(view, object), nil(view)};
         });
