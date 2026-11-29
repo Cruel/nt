@@ -486,8 +486,8 @@ the original native/representative-CLI selectors. The six independently schedule
 shards (four native, two CLI) keep the original per-runner parallelism (two native workers, one CLI worker). Registration
 indices preserve duplicate test names; dependency, fixture, and resource-lock groups stay
 together, and CTest retains its own RUN_SERIAL scheduling. Historical costs from
-`scripts/ci/linux-native-test-costs.json` only balance the partition; missing weights cannot
-remove tests. Planning checks the exact union against both original CTest selections and
+`scripts/ci/linux-native-test-costs.json` (refreshed from Build 46193343097) only balance the partition;
+missing weights cannot remove tests. Planning checks the exact union against both original CTest selections and
 each actual CTest shard selection, failing on an empty shard or inconsistent grouping.
 Each consumer verifies the restored inventory and its CTest selection before executing it.
 
@@ -706,3 +706,8 @@ That helper builds the release player with Gradle's debug-signing option, then s
   instrumentation and debugger capabilities. Host composition may additionally include the native
   Dear ImGui frontend; optimized editor-preview builds intentionally do not. Default `ON`.
 - Shader compilation (`NOVELTEA_COMPILE_SHADERS`): set `OFF` to use prebuilt shaders. Default `ON`.
+
+Linux native runner preparation skips removal of unrelated hosted toolchains when
+at least 80 GiB (Build) or 85 GiB (Coverage) is already free. Lower-capacity
+runners retain the previous full cleanup path. The thresholds are conservative
+operational estimates, not a replacement for build/pack failure checks.

@@ -406,3 +406,28 @@ test('Extended Windows stress runs on authenticated Build bytes and all repetiti
   failed['windows-stress'] = { result: 'failure' };
   assert.throws(() => makeReceipt(context, failed), /windows-stress must succeed/);
 });
+
+test('Extended compiler snapshots are scoped and published only after trusted exact-head lane success', () => {
+  const publisher = YAML.parse(readFileSync(
+    new URL('../../.github/actions/publish-compiler-snapshot/action.yml', import.meta.url), 'utf8'));
+  for (const id of ['linux-cooperative', 'linux-sanitize', 'web-benchmark', 'android-cooperative']) {
+    const job = extended.jobs[id];
+    assert.ok(job, id);
+    const setup = job.steps.find(s => s.uses === './.github/actions/setup-ccache');
+    assert.equal(setup.with.storage, 'extended-artifact', id);
+    const publish = job.steps.find(s => s.uses === './.github/actions/publish-compiler-snapshot');
+    assert.ok(publish, id);
+    for (const condition of ["success()", "github.repository == 'Cruel/nt'", "github.ref == 'refs/heads/master'",
+      "github.event_name == 'schedule'", "github.event_name == 'workflow_dispatch'",
+      "needs.source.outputs.preview == 'false'", "needs.source.outputs.source_sha == github.sha",
+      "steps.ccache.outputs.snapshot-name != ''"])
+      assert.ok(publish.if.includes(condition), condition);
+    assert.equal(publish['continue-on-error'], true);
+    assert.equal(job.steps.at(-1), publish);
+    assert.equal(publish.with.name, '${{ steps.ccache.outputs.snapshot-name }}');
+  }
+  const upload = publisher.runs.steps.find(s => s.uses === 'actions/upload-artifact@v7');
+  assert.equal(upload.with['retention-days'], 7);
+  assert.equal(upload.with['compression-level'], 0);
+  assert.match(publisher.runs.steps[0].run, /sha256sum ccache.tar > SHA256SUMS/);
+});

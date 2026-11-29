@@ -287,7 +287,8 @@ merely because their keys match. It fails visibly if conservative pruning
 cannot reach its 9.5 GiB internal ceiling (leaving headroom under GitHub's
 10 GiB limit); it never deletes unique configurations to satisfy a number.
 The maintenance workflow runs daily and after completed trusted-master push
-Build/Coverage runs with `actions:write`. It does not execute maintenance code
+Build/Coverage runs or canonical master Extended schedule/dispatch runs with
+`actions:write`. It does not execute maintenance code
 from PRs or foreign repositories. For a
 genuine cold-cache benchmark, deliberately invalidate a pinned scope on a
 separate development run and measure restore/compile time; do not delete
@@ -304,8 +305,11 @@ when no snapshot was restored, or when the restored snapshot has less than three
 days remaining. Snapshots expire after seven days; maintenance retains at most
 two successful snapshots for each active compatibility prefix and retires the
 legacy master Coverage cache only after a successful trusted replacement exists.
-Artifact storage/transfer is a separate cost. Extended Qualification restores
-compiled dependency and compiler caches without publishing new entries.
+Artifact storage/transfer is a separate cost. Extended Qualification uses
+independent bounded seven-day compiler snapshot artifacts with the same
+compatibility, checksum and successful-run checks; publication requires the
+exact trusted master HEAD and successful lane checks. Shared Actions cache
+entries remain read-only for Extended.
 `node scripts/ci/cache-budget.mjs allocation` models occupancy, zero additional
 shared Coverage cache allocation, a 128 MiB safety reserve and remaining
 production headroom below 10 GiB; see [Extended Qualification](EXTENDED_QUALIFICATION.md). The

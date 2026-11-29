@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { findCoverageSnapshots, legacyCoverageCachePrefix, validPrefix } from './coverage-cache.mjs';
+import { findCompilerSnapshots, legacyCoverageCachePrefix, validPrefix, validExtendedPrefix, snapshotKind } from './coverage-cache.mjs';
 
 const GiB = 1024 ** 3;
 const MiB = 1024 ** 2;
@@ -195,16 +195,27 @@ async function main(argv) {
         if (validPrefix.test(prefix)) prefixes.add(prefix);
       }
     }
+    // Extended compiler snapshots are independently scoped. Only exact
+    // successful master schedule/dispatch producers can contribute them.
+    if (run?.name === 'Extended Qualification' && run.conclusion === 'success' &&
+        ['schedule', 'workflow_dispatch'].includes(run.event) &&
+        run.head_branch === 'master' && run.head_repository?.full_name === repo && Number.isSafeInteger(run.id)) {
+      const artifacts = JSON.parse(gh(['api', `repos/${repo}/actions/runs/${run.id}/artifacts?per_page=100`])).artifacts;
+      for (const artifact of artifacts) {
+        const prefix = artifact.name.replace(/^noveltea-extended-ccache-/, '') + '-';
+        if (validExtendedPrefix.test(prefix)) prefixes.add(prefix);
+      }
+    }
     for (const prefix of prefixes) {
-      const snapshots = findCoverageSnapshots(prefix);
+      const snapshots = findCompilerSnapshots(prefix);
       if (snapshots.length === 0) continue;
-      replacedCoveragePrefixes.push(prefix);
-      process.stdout.write(`Coverage cache replacement: ${prefix} artifact ${snapshots[0].id} from trusted successful run ${snapshots[0].workflow_run.id}.\n`);
+      if (validPrefix.test(prefix)) replacedCoveragePrefixes.push(prefix);
+      process.stdout.write(`${snapshotKind(prefix)} cache snapshot: ${prefix} artifact ${snapshots[0].id} from trusted successful run ${snapshots[0].workflow_run.id}.\n`);
       // Keep two successful snapshots per exact compiler configuration. Other
       // artifacts and failed/foreign runs are never considered for deletion.
       for (const snapshot of snapshots.slice(2)) {
         gh(['api', '--method', 'DELETE', `repos/${repo}/actions/artifacts/${snapshot.id}`]);
-        process.stdout.write(`Deleted superseded Coverage compiler snapshot artifact ${snapshot.id}.\n`);
+        process.stdout.write(`Deleted superseded compiler snapshot artifact ${snapshot.id}.\n`);
       }
     }
   }
@@ -212,7 +223,7 @@ async function main(argv) {
   if (command === 'allocation') {
     const allocation = planCiCacheAllocation(plan.originalBytes);
     const remainingMiB = Math.floor(allocation.remainingProductionBytes / MiB);
-    process.stdout.write(`Observed: ${(plan.originalBytes / GiB).toFixed(2)} GiB; Coverage incremental allowance: ${allocation.coverageBytes / MiB} MiB; Extended: restore-only; safety: 128 MiB; production budget before 10 GiB: ${remainingMiB} MiB.\n`);
+    process.stdout.write(`Observed: ${(plan.originalBytes / GiB).toFixed(2)} GiB; Coverage incremental allowance: ${allocation.coverageBytes / MiB} MiB; Extended: zero shared allocation (artifact snapshots); safety: 128 MiB; production budget before 10 GiB: ${remainingMiB} MiB.\n`);
     if (!allocation.withinLimit) process.exitCode = 1;
     return;
   }

@@ -5,7 +5,7 @@ on:
     - cron: "17 4 * * *"
   workflow_dispatch:
   workflow_run:
-    workflows: [Build, Coverage]
+    workflows: [Build, Coverage, Extended Qualification]
     types: [completed]
     branches: [master]
 
@@ -24,7 +24,9 @@ jobs:
     if: >-
       github.repository == 'Cruel/nt' && github.ref == 'refs/heads/master' &&
       (github.event_name != 'workflow_run' ||
-        (github.event.workflow_run.event == 'push' &&
+        ((github.event.workflow_run.event == 'push' ||
+          (github.event.workflow_run.name == 'Extended Qualification' &&
+           (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch'))) &&
          github.event.workflow_run.head_branch == 'master' &&
          github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-24.04

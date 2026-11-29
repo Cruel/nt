@@ -206,6 +206,9 @@ jobs:
     needs: [source, shader-assets]
     timeout-minutes: 120
 
+    env:
+      CCACHE_MAXSIZE: 1024M
+
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -234,7 +237,7 @@ jobs:
         uses: ./.github/actions/setup-ccache
         with:
           scope: linux-no-threads
-          fallback-scope: linux-debug
+          storage: extended-artifact
 
       - name: Download shader assets
         uses: actions/download-artifact@v7
@@ -261,6 +264,18 @@ jobs:
         if: always()
         run: ccache --show-stats
 
+      - name: Publish trusted Extended compiler snapshot
+        if: >-
+          success() && github.repository == 'Cruel/nt' && github.ref == 'refs/heads/master' &&
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+          needs.source.outputs.preview == 'false' && needs.source.outputs.source_sha == github.sha &&
+          steps.ccache.outputs.snapshot-name != ''
+        continue-on-error: true
+        uses: ./.github/actions/publish-compiler-snapshot
+        with:
+          name: ${{ steps.ccache.outputs.snapshot-name }}
+          renew: ${{ steps.ccache.outputs.snapshot-renew }}
+
 
   linux-sanitize:
     name: Linux ASan / UBSan robustness
@@ -268,8 +283,8 @@ jobs:
     needs: [source, shader-assets]
     timeout-minutes: 150
     env:
-      # Extended instrumentation must not crowd the 10 GiB shared Actions cache.
-      CCACHE_MAXSIZE: 256M
+      # Bounded compiler objects only, stored outside the shared Actions cache.
+      CCACHE_MAXSIZE: 2048M
 
     steps:
       - name: Checkout
@@ -342,6 +357,7 @@ jobs:
         uses: ./.github/actions/setup-ccache
         with:
           scope: linux-sanitize
+          storage: extended-artifact
 
       - name: Download shader assets
         uses: actions/download-artifact@v7
@@ -401,6 +417,18 @@ jobs:
         run: |
           xvfb-run -a ctest --test-dir build/linux-sanitize --output-on-failure \
             -R 'noveltea_(rmlui_(readback|feature_fixtures|resize_readback)_(capture|verify)|presentation_readback_(capture|verify)|world_(presentation|transition)_readback_(capture|verify)|(layout_scale|postprocess_scope|texture_sampling)_readback_(capture|verify)|sandbox_runtime_.*_smoke|native_video_texture_smoke)'
+
+      - name: Publish trusted Extended compiler snapshot
+        if: >-
+          success() && github.repository == 'Cruel/nt' && github.ref == 'refs/heads/master' &&
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+          needs.source.outputs.preview == 'false' && needs.source.outputs.source_sha == github.sha &&
+          steps.ccache.outputs.snapshot-name != ''
+        continue-on-error: true
+        uses: ./.github/actions/publish-compiler-snapshot
+        with:
+          name: ${{ steps.ccache.outputs.snapshot-name }}
+          renew: ${{ steps.ccache.outputs.snapshot-renew }}
 
 
   windows-stress:
@@ -679,6 +707,10 @@ jobs:
     needs: [source, shader-assets]
     timeout-minutes: 90
 
+    env:
+      CCACHE_MAXSIZE: 256M
+      CCACHE_COMPILERCHECK: content
+
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -717,7 +749,8 @@ jobs:
         uses: ./.github/actions/setup-ccache
         with:
           scope: emscripten-benchmark-${{ env.EMSDK_VERSION }}
-          fallback-scope: emscripten-${{ env.EMSDK_VERSION }}
+          storage: extended-artifact
+          compiler: ${{ github.workspace }}/.cache/emsdk/upstream/bin/clang++
 
       - name: Download shader assets
         uses: actions/download-artifact@v7
@@ -759,12 +792,27 @@ jobs:
         if: always()
         run: ccache --show-stats
 
+      - name: Publish trusted Extended compiler snapshot
+        if: >-
+          success() && github.repository == 'Cruel/nt' && github.ref == 'refs/heads/master' &&
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+          needs.source.outputs.preview == 'false' && needs.source.outputs.source_sha == github.sha &&
+          steps.ccache.outputs.snapshot-name != ''
+        continue-on-error: true
+        uses: ./.github/actions/publish-compiler-snapshot
+        with:
+          name: ${{ steps.ccache.outputs.snapshot-name }}
+          renew: ${{ steps.ccache.outputs.snapshot-renew }}
+
 
   android-cooperative:
     name: Android cooperative no-threads compatibility
     runs-on: ubuntu-24.04
     needs: [source, shader-assets]
     timeout-minutes: 90
+
+    env:
+      CCACHE_MAXSIZE: 896M
 
     steps:
       - name: Checkout
@@ -814,7 +862,7 @@ jobs:
         uses: ./.github/actions/setup-ccache
         with:
           scope: android-no-threads-ndk${{ env.ANDROID_NDK_VERSION }}
-          fallback-scope: android-ndk${{ env.ANDROID_NDK_VERSION }}
+          storage: extended-artifact
 
       - name: Download shader assets
         uses: actions/download-artifact@v7
@@ -831,6 +879,18 @@ jobs:
       - name: Show ccache statistics
         if: always()
         run: ccache --show-stats
+
+      - name: Publish trusted Extended compiler snapshot
+        if: >-
+          success() && github.repository == 'Cruel/nt' && github.ref == 'refs/heads/master' &&
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+          needs.source.outputs.preview == 'false' && needs.source.outputs.source_sha == github.sha &&
+          steps.ccache.outputs.snapshot-name != ''
+        continue-on-error: true
+        uses: ./.github/actions/publish-compiler-snapshot
+        with:
+          name: ${{ steps.ccache.outputs.snapshot-name }}
+          renew: ${{ steps.ccache.outputs.snapshot-renew }}
 
 
   android-emulator:

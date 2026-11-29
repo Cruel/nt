@@ -1,0 +1,45 @@
+name: Publish bounded compiler snapshot
+description: Save compiler outputs outside the shared Actions cache quota after trusted qualification.
+inputs:
+  name:
+    description: Exact compatibility-scoped artifact name from setup-ccache.
+    required: true
+  renew:
+    description: Whether the prior artifact is missing or nearing expiry.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Prepare bounded compiler snapshot
+      id: prepare
+      shell: bash
+      env:
+        SNAPSHOT_NAME: ${{ inputs.name }}
+        RENEW: ${{ inputs.renew }}
+      run: |
+        set -euo pipefail
+        [[ "$SNAPSHOT_NAME" =~ ^noveltea-extended-ccache-Linux-X64-ccache-v2- ]]
+        ccache --max-size="$CCACHE_MAXSIZE"
+        ccache --cleanup
+        refresh="$(ccache --print-stats | node scripts/ci/cache-budget.mjs refresh)"
+        if [[ "$RENEW" == true || "$refresh" == true ]]; then
+          dir="$RUNNER_TEMP/noveltea-extended-ccache-publish"
+          mkdir -p "$dir"
+          tar -cf "$dir/ccache.tar" -C "$CCACHE_DIR" .
+          (cd "$dir" && sha256sum ccache.tar > SHA256SUMS)
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+        fi
+    - name: Upload compiler snapshot outside shared quota
+      if: steps.prepare.outputs.publish == 'true'
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ runner.temp }}/noveltea-extended-ccache-publish
+        overwrite: true
+        retention-days: 7
+        compression-level: 0
+        if-no-files-found: error
+    - name: Remove compiler snapshot staging directory
+      if: always()
+      shell: bash
+      run: rm -rf "$RUNNER_TEMP/noveltea-extended-ccache-publish"

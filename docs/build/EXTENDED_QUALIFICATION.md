@@ -69,9 +69,18 @@ publication fails closed.
 ## Cache budget and completion boundary
 
 Coverage retains a 2048M instrumented compiler-object cache in seven-day
-workflow artifacts outside the shared Actions cache quota; Extended
-restores compiled dependency and compiler caches **read-only**, rather than
-introducing competing compiler cache generations. Downloaded vcpkg source/SDK
+workflow artifacts outside the shared Actions cache quota. Extended likewise
+uses bounded compiler snapshots outside that quota: 2048M sanitizer, 1024M
+Linux cooperative, 896M Android cooperative and 256M Web benchmark. Shared
+compiled dependencies and compiler caches remain **read-only**. Each distinct
+compiler/configuration scope restores only exact-ID, SHA-256-verified snapshots
+from a successful canonical master schedule/dispatch run. Only successful
+lanes qualifying the workflow's exact master HEAD may publish, never previews
+or older selected SHAs. Missing/unusable snapshots fall back to a read-only
+compatible cache or cold compilation; upload failure is nonfatal. Snapshots
+expire after seven days, and maintenance retains the latest two successful
+snapshots per scope when a new trusted producer completes. They are acceleration
+inputs, not qualification receipts, and no test is skipped on a hit. Downloaded vcpkg source/SDK
 checkouts are pinned and bootstrapped but are not cached. The shared vcpkg bootstrap
 continues to pin its source regardless of a cache hit. Run
 `node scripts/ci/cache-budget.mjs allocation` for the current occupancy,

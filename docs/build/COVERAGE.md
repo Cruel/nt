@@ -111,8 +111,9 @@ Frozen native coverage snapshots use two gcov reporter workers; the separate
 suite counters, filters, reports and merged coverage union remain unchanged.
 Coverage installs checksum-pinned ccache 4.14.3 and verifies an actual cache
 hit reproduces both the object and coverage notes under GCC's atomic profiling
-flags before building. Extended Qualification restores caches read-only to
-prioritize Build's 10 GiB cache capacity.
+flags before building. Extended Qualification restores shared caches read-only
+and publishes its own bounded compiler snapshot artifacts outside the 10 GiB
+shared budget.
 
 Download `noveltea-coverage-editor` for editor HTML, Istanbul JSON, summary JSON and LCOV. gcovr uses repository-relative paths; Vitest's raw Istanbul JSON uses resolved source paths
 (LCOV provides relative paths). These per-file report sets can support a future baseline ratchet or

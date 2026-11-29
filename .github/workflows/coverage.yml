@@ -92,11 +92,7 @@ jobs:
       # have filled their workspace volume before even finishing compilation.
       # These unrelated toolchains are not used by the Linux desktop job.
       - name: Reclaim disk for native coverage build
-        run: |
-          df -h "$GITHUB_WORKSPACE"
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
-            /opt/hostedtoolcache/CodeQL
-          df -h "$GITHUB_WORKSPACE"
+        run: bash scripts/ci/reclaim-native-disk.sh 85
 
       - name: Install pnpm
         uses: pnpm/action-setup@v6

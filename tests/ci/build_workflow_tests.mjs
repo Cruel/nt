@@ -669,7 +669,7 @@ test('compiler cache refresh and maintenance are explicit, scoped, and observabl
   assert.match(job('windows-native-build'), /CCACHE_MAXSIZE: 1280M/);
   assert.match(job('android-debug-build'), /CCACHE_MAXSIZE: 896M/);
   assert.match(job('production-android-arm64'), /CCACHE_MAXSIZE: 896M/);
-  assert.match(maintenance, /workflows: \[Build, Coverage\]/);
+  assert.match(maintenance, /workflows: \[Build, Coverage, Extended Qualification\]/);
   assert.match(maintenance, /github\.event\.workflow_run\.event == 'push'/);
   assert.match(maintenance, /github\.event\.workflow_run\.head_branch == 'master'/);
   assert.match(maintenance, /github\.event\.workflow_run\.head_repository\.full_name == github\.repository/);
@@ -1252,8 +1252,9 @@ test('CI leaves compile concurrency automatic while serializing heavyweight Linu
 test('Linux native coverage reserves runner disk before its instrumented build', () => {
   const build = coverageJob('native');
   const reclaim = step(build, 'Reclaim disk for native coverage build');
-  assert.match(reclaim, /sudo rm -rf \/usr\/share\/dotnet \/usr\/local\/lib\/android/);
-  assert.match(reclaim, /\/opt\/hostedtoolcache\/CodeQL/);
+  assert.match(reclaim, /bash scripts\/ci\/reclaim-native-disk\.sh 85/);
+  assert.match(step(job('linux-native-build'), 'Reclaim unused toolchains before Linux native build'),
+    /bash scripts\/ci\/reclaim-native-disk\.sh 80/);
   assert.ok(
     build.indexOf('Reclaim disk for native coverage build') <
       build.indexOf('Set up vcpkg'),
