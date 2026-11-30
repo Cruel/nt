@@ -3209,15 +3209,18 @@ int run(const std::vector<std::string>& argv)
                               : "Narrative coverage has invalid source or report input.");
         }
         if (family == "narrative" && operation == "metrics") {
-            if (!args.project.empty() || args.command.size() != 3 || args.command[2].empty() ||
-                args.command[2].starts_with("--"))
-                return usage(args.json, "Expected narrative metrics <catalog-root>; "
-                                        "--project and command options are not supported.");
+            const bool summary = args.command.size() == 4 && args.command[3] == "--summary";
+            if (!args.project.empty() || (args.command.size() != 3 && !summary) ||
+                args.command[2].empty() || args.command[2].starts_with("--"))
+                return usage(args.json, "Expected narrative metrics <catalog-root> [--summary]; "
+                                        "--project is not supported.");
             auto metrics = narrative::metrics_report(native_path_from_utf8(args.command[2]));
             auto diagnostics = metrics.at("diagnostics");
             for (auto& item : diagnostics)
                 item["sourceUrl"] = item.at("path");
             metrics.erase("diagnostics");
+            if (summary)
+                compact_narrative_metrics(metrics);
             const bool valid = diagnostics.empty();
             return emit({{"success", valid},
                          {"exitCode", valid ? 0 : 1},

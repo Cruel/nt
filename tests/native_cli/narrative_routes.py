@@ -1,4 +1,5 @@
 """Route-aware native estimates, Story-wide footprint, and production-budget cases."""
+from collections import Counter
 import hashlib
 import json
 import os
@@ -30,12 +31,13 @@ with tempfile.TemporaryDirectory(prefix='nt-narrative-routes-') as scratch:
     env = dict(os.environ, NOVELTEA_USER_CONFIG_ROOT=str(root / 'no-config'))
 
     def invoke(command='metrics', path=story, *, code=0, extra=()):
-        run = subprocess.run([str(binary), '--json', 'narrative', command, str(path), *extra],
+        run = subprocess.run([str(binary), '--no-daemon', '--json', 'narrative', command, str(path), *extra],
                              cwd=root, env=env, capture_output=True, text=True)
         assert (run.returncode, run.stderr) == (code, ''), (
             run.returncode, run.stderr, run.stdout[:1000])
         data = json.loads(run.stdout)
-        assert data['protocolVersion'] == 1 and data['success'] == (code == 0)
+        assert data['protocolVersion'] == 1 and data['exitCode'] == code
+        assert data['success'] == (code == 0)
         return data
 
     # Two reachable endings arise from typed Choice/Relationship consequences.
@@ -160,6 +162,33 @@ One reusable ending scene after both branches converge.
     before = fingerprint(story)
     first_run = invoke()
     data = first_run['metrics']
+
+    def json_size(response):
+        return len(json.dumps(response, separators=(',', ':'), ensure_ascii=False).encode('utf-8'))
+
+    def check_summary(full):
+        response = invoke(extra=('--summary',))
+        summary = response['metrics']
+        assert set(response) == {'success', 'exitCode', 'diagnostics', 'metrics', 'protocolVersion'}
+        assert not response['diagnostics']
+        assert set(summary) == ((set(full) - {'routes', 'sourceRevisions', 'budgetFindings'})
+                                | {'budgetFindingsSummary', 'fullDetail'})
+        for field in set(full) & set(summary):
+            assert summary[field] == full[field], field
+        findings = full['budgetFindings']
+        assert summary['budgetFindingsSummary'] == {
+            'totalCount': len(findings),
+            'bySeverity': dict(Counter(f['severity'] for f in findings)),
+            'byCode': dict(Counter(f['code'] for f in findings)),
+            'detailsOmitted': bool(findings),
+        }
+        assert '--summary' in summary['fullDetail']
+        assert invoke(extra=('--summary',)) == response
+        return json_size(response)
+
+    compact_size = check_summary(data)
+    full_size = json_size(first_run)
+    assert compact_size < full_size / 4
     assert invoke()['metrics'] == data
     assert fingerprint(story) == before
     assert not (root / 'no-config').exists()
@@ -374,7 +403,18 @@ steps: []
 ---
 The player may witness optional discovery {index}.
 ''', encoding='utf-8')
+        if index == 1:
+            expanded_response = invoke()
+            expanded = expanded_response['metrics']
+            expanded_size = check_summary(expanded)
+            print('Route counts and JSON bytes:', len(routes), len(expanded['routes']),
+                  full_size, compact_size, json_size(expanded_response), expanded_size)
+            assert len(expanded['routes']) > len(routes)
+            assert json_size(expanded_response) > 64 * 1024
+            assert expanded_size < 64 * 1024
+            assert expanded_size < compact_size * 2
     crowded = invoke()['metrics']
+    check_summary(crowded)
     assert crowded['routeCoverage']['status'] == 'unverified', crowded['routeCoverage']
     assert crowded['routeCoverage']['truncated'] is True
     assert crowded['routeBounds']['guaranteedMinutes'] is None

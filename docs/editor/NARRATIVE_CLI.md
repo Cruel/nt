@@ -201,7 +201,7 @@ permission; the current CLI cannot certify it.
 
 ## Read-only Story planning metrics
 
-`noveltea --json narrative metrics <catalog-root>` validates the native canonical
+`noveltea --json narrative metrics <catalog-root> [--summary]` validates the native canonical
 Story catalog and returns a read-only, `metricsVersion: 1` envelope, independent
 of an engine Project, Room/Asset inventory, runtime package, daemon, Node or a
 Git checkout. Unsupported fields, incompatible planning dimensions, negative
@@ -209,6 +209,17 @@ counts/durations, reversed ranges, and duplicate or undeclared route estimates
 are errors. Source revision evidence includes the pinned upstream
 `contractRevision`, deterministic `catalogSourceRevision`, and per-record
 `sourceRevisions`. An unchanged source tree yields byte-equivalent JSON.
+
+Use `--summary` for planning and review callers with limited output budgets. The
+`metrics` object keeps the same metadata, Foundation, Milestones, route estimates
+and bounds, coverage, Content footprint, and state divergences as the full report.
+It omits `routes` and `sourceRevisions`, and replaces the `budgetFindings` array
+with `budgetFindingsSummary` (`totalCount`, `bySeverity`, `byCode`, and
+`detailsOmitted`, true when findings were omitted). `metrics.fullDetail` directs
+callers to repeat the command without `--summary` for the full report. Summary
+mode changes presentation only, not route analysis, and is not a fixed byte cap:
+retained Story-level evidence can still grow with the catalog. The default full
+report is unchanged.
 
 The `metrics.foundation` object carries Creative Direction pacing and production
 budgets, reusable illustration concepts (not counts of engine Rooms), and an
@@ -303,7 +314,7 @@ These findings diagnose planned production risk, **not** creative quality,
 permissions, a verified production asset inventory, or actual elapsed playtime.
 
 Malformed catalogs fail with exit code 1 and source-located diagnostics; they
-do not return partial route estimates. Usage errors (extra arguments, `--base`,
+do not return partial route estimates. Usage errors (extra arguments, duplicate `--summary`, `--base`,
 `--project`) fail with exit code 2. This command observes the working filesystem,
 including dirty or uncommitted Story files, and reports a source fingerprint;
 it neither verifies human authorization nor changes Git protected-decision

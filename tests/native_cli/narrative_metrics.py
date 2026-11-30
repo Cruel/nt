@@ -30,12 +30,12 @@ with tempfile.TemporaryDirectory(prefix='nt-narrative-metrics-') as temporary:
     env = dict(os.environ, NOVELTEA_USER_CONFIG_ROOT=str(root / 'forbidden-config'))
 
     def invoke(*args, code=0):
-        run = subprocess.run([str(binary), '--json', *args], cwd=root, env=env,
+        run = subprocess.run([str(binary), '--no-daemon', '--json', *args], cwd=root, env=env,
                              capture_output=True, encoding='utf-8')
         assert run.returncode == code, (run.returncode, run.stdout, run.stderr)
         assert not run.stderr, run.stderr
         result = json.loads(run.stdout)
-        assert result['protocolVersion'] == 1
+        assert result['protocolVersion'] == 1 and result['exitCode'] == code
         assert result['success'] == (code == 0)
         return result
 
@@ -49,6 +49,13 @@ with tempfile.TemporaryDirectory(prefix='nt-narrative-metrics-') as temporary:
         assert any(item['code'] == diagnostic and item['pointer'].startswith(pointer)
                    for item in actual['diagnostics']), actual['diagnostics']
         assert 'milestones' not in actual['metrics']
+        compact = metrics(1, '--summary')
+        assert compact['diagnostics'] == actual['diagnostics']
+        assert set(compact['metrics']) == {
+            'metricsVersion', 'contractRevision', 'catalogSourceRevision', 'fullDetail',
+        }
+        for field in ('metricsVersion', 'contractRevision', 'catalogSourceRevision'):
+            assert compact['metrics'][field] == actual['metrics'][field]
         assert invoke('narrative', 'validate', str(story), code=1)['diagnostics']
         path.write_text(before)
 
@@ -59,6 +66,13 @@ with tempfile.TemporaryDirectory(prefix='nt-narrative-metrics-') as temporary:
     assert baseline['coverage']['unresolvedAlternatives'] == 2
     assert baseline['route']['totalMinutes'] is None
     assert baseline['foundation']['approvedFirstPlaythroughMinutes'] is None
+    summary = metrics(0, '--summary')['metrics']
+    assert summary['budgetFindingsSummary'] == {
+        'totalCount': 0, 'bySeverity': {}, 'byCode': {}, 'detailsOmitted': False,
+    }
+    for scope in ((), ('narrative',), ('narrative', 'metrics')):
+        help_text = invoke(*scope, '--help')['help']
+        assert 'narrative metrics <catalog-root> [--summary]' in help_text
 
     direction = story / 'creative-direction/last-bell.md'
     modify(direction, 'status: draft', 'status: approved')
@@ -187,7 +201,8 @@ duration_minutes:
     expect_invalid(direction, 'min_minutes: 20.5', 'min_minutes: .inf',
                    '', diagnostic='yaml')
 
-    for args in [(), ('--base', 'HEAD'), ('--unknown',), ('extra',)]:
+    for args in [(), ('--base', 'HEAD'), ('--unknown',), ('extra',), ('--summary', '--summary'),
+                 ('--summary', '--unknown'), ('--summary', 'true')]:
         result = metrics(2, *args) if args else invoke('narrative', 'metrics', code=2)
         assert result['diagnostics'][0]['code'] == 'CLI_USAGE'
     assert invoke('--project', str(root), 'narrative', 'metrics', str(story),

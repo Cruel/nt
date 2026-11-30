@@ -78,11 +78,12 @@ and bounded Milestone handoff clusters. A `passed` minimum does not establish
 creative quality, VN production feasibility, asset availability, or engine
 playability. See [Narrative CLI](NARRATIVE_CLI.md#native-narrative-readiness-and-milestone-handoff).
 
-`noveltea [--json] narrative metrics <catalog-root>` reports read-only,
+`noveltea [--json] narrative metrics <catalog-root> [--summary]` reports read-only,
 source-revision-bound Creative Direction targets, per-Milestone Narrative and
 Exploration estimates, route-specific ranges, distinct Authored Content/artwork
 footprints, and production-budget findings without a Project or runtime package.
-Missing estimates remain unknown rather than zero.
+Missing estimates remain unknown rather than zero. Use `--summary` for planning-sized JSON
+without route enumeration, per-file source revisions, or detailed budget findings.
 See [Narrative CLI](NARRATIVE_CLI.md#read-only-story-planning-metrics).
 
 ## Private media-tool diagnosis
@@ -132,7 +133,7 @@ noveltea project import <bundle.ntproject> <destination-directory>
 noveltea validate
 noveltea narrative validate <catalog-root> [--base <verified-commit>]
                            [--summary [--position <narrative-position-id>]...]
-noveltea narrative metrics <catalog-root>
+noveltea narrative metrics <catalog-root> [--summary]
 noveltea narrative context <catalog-root> --kind dialogue --id <event-id> [--position <position-id>]
 noveltea narrative readiness <catalog-root> [--stage interactive] [--view design|approved]
                            [--milestone <milestone-id>]...

@@ -139,6 +139,31 @@ void compact_narrative_result(Json& result, Json positions)
     result["summary"] = std::move(summary);
 }
 
+void compact_narrative_metrics(Json& metrics)
+{
+    metrics.erase("routes");
+    metrics.erase("sourceRevisions");
+    // Invalid catalogs have no planning aggregates or findings to summarize.
+    if (metrics.contains("budgetFindings")) {
+        const auto& findings = metrics.at("budgetFindings");
+        Json by_severity = Json::object(), by_code = Json::object();
+        for (const auto& finding : findings) {
+            const auto severity = finding.at("severity").get<std::string>();
+            const auto code = finding.at("code").get<std::string>();
+            by_severity[severity] = by_severity.value(severity, 0u) + 1;
+            by_code[code] = by_code.value(code, 0u) + 1;
+        }
+        Json summary = {{"totalCount", findings.size()},
+                        {"bySeverity", std::move(by_severity)},
+                        {"byCode", std::move(by_code)},
+                        {"detailsOmitted", !findings.empty()}};
+        metrics.erase("budgetFindings");
+        metrics["budgetFindingsSummary"] = std::move(summary);
+    }
+    metrics["fullDetail"] = "Repeat the same command without --summary for per-route details, "
+                            "source revisions and all budget findings.";
+}
+
 std::string narrative_result_message(const Json& result)
 {
     std::ostringstream out;
