@@ -3,7 +3,6 @@
 
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/assets/asset_cache_keys.hpp"
-#include "noveltea/assets/asset_progress.hpp"
 #include "noveltea/assets/asset_residency.hpp"
 #include "noveltea/assets/asset_source.hpp"
 #include "noveltea/assets/mandatory_asset_gate.hpp"
@@ -74,16 +73,6 @@ public:
         initialized = false;
         active.clear();
     }
-    assets::AssetLoadResult<assets::AudioAsset>
-    load_audio(const assets::AudioAssetRequest& request) override
-    {
-        last_request = request;
-        return {assets::AudioAsset{.clip = AudioClipHandle{next_clip++},
-                                   .path = request.path,
-                                   .mode = request.mode,
-                                   .kind = request.kind},
-                {}};
-    }
     std::unique_ptr<assets::AssetPreparationTask<assets::AudioAsset>>
     create_audio_preparation_task(const assets::AssetManager&,
                                   const assets::AudioAssetRequest& request) override
@@ -122,15 +111,13 @@ public:
                         core::Diagnostics>::failure({{.code = "test.audio_preparation_failed",
                                                       .message = "fake audio preparation failed"}});
                 }
-                auto loaded = m_owner.load_audio(m_request);
-                if (!loaded) {
-                    return core::Result<
-                        assets::PreparedAsset<assets::AudioAsset>,
-                        core::Diagnostics>::failure({{.code = "test.audio_preparation_failed",
-                                                      .message = loaded.error}});
-                }
+                m_owner.last_request = m_request;
+                assets::AudioAsset asset{.clip = AudioClipHandle{m_owner.next_clip++},
+                                         .path = m_request.path,
+                                         .mode = m_request.mode,
+                                         .kind = m_request.kind};
                 return core::Result<assets::PreparedAsset<assets::AudioAsset>,
-                                    core::Diagnostics>::success({.asset = std::move(*loaded.value),
+                                    core::Diagnostics>::success({.asset = std::move(asset),
                                                                  .cost = {.audio_bytes = 1},
                                                                  .destroy_on_owner = {}});
             }
@@ -230,7 +217,7 @@ class PublishedAudioAssets final {
 public:
     explicit PublishedAudioAssets(assets::AssetManager& assets)
         : m_assets(assets), m_executor(shared_executor()),
-          m_publication(m_assets, assets::MandatoryPublicationScopeKind::Runtime)
+          m_publication(m_assets, assets::AssetLeaseLookupScope::Runtime)
     {
         m_residency = std::make_shared<assets::AssetResidencyManager>(assets::ResidencyBudget{
             .source_bytes = 64 * 1024 * 1024,
@@ -587,7 +574,6 @@ TEST_CASE("standalone causal audio waits for an asynchronous demand lease before
     resolver.install(project);
     RuntimeAudioAdapter adapter(audio, resolver, assets);
     RuntimePresentationBridge bridge(adapter);
-    assets::AssetProgressOrchestrator progress(assets);
 
     const core::AudioOperation operation{.id = core::AudioOperationId::from_number(901),
                                          .action = core::compiled::AudioAction::Play,
@@ -602,7 +588,7 @@ TEST_CASE("standalone causal audio waits for an asynchronous demand lease before
     CHECK(pending.diagnostics.empty());
     CHECK(backend_ptr->active_voice_count() == 0);
     REQUIRE(bridge.checkpoint_status().active_barriers.size() == 1);
-    CHECK(progress.urgency_on_owner() == assets::AssetProgressUrgency::Blocking);
+    CHECK(assets.asset_progress_urgency_on_owner() == assets::AssetProgressUrgency::Blocking);
 
     REQUIRE(executor.run_until_idle(32));
     auto delivered = bridge.flush();
@@ -643,7 +629,6 @@ TEST_CASE("standalone cosmetic audio drops asynchronously with a diagnostic on l
     resolver.install(project);
     RuntimeAudioAdapter adapter(audio, resolver, assets);
     RuntimePresentationBridge bridge(adapter);
-    assets::AssetProgressOrchestrator progress(assets);
 
     const core::AudioOperation operation{.id = core::AudioOperationId::from_number(902),
                                          .action = core::compiled::AudioAction::Play,
@@ -658,7 +643,7 @@ TEST_CASE("standalone cosmetic audio drops asynchronously with a diagnostic on l
     CHECK(delivered.diagnostics.empty());
     CHECK(backend_ptr->active_voice_count() == 0);
     CHECK(bridge.checkpoint_status().active_barriers.empty());
-    CHECK(progress.urgency_on_owner() == assets::AssetProgressUrgency::Background);
+    CHECK(assets.asset_progress_urgency_on_owner() == assets::AssetProgressUrgency::Background);
 
     backend_ptr->fail_preparation = true;
     REQUIRE(executor.run_until_idle(32));

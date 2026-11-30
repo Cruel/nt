@@ -1,4 +1,5 @@
 #include <noveltea/text/text_asset_loader.hpp>
+#include <noveltea/jobs/job_executor.hpp>
 #include "text/text_engine.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -67,6 +68,30 @@ std::vector<PositionedGlyph> glyphs_for(const TextLayout& layout)
     return glyphs;
 }
 
+class ImmediateJobContext final : public noveltea::jobs::JobContext {
+public:
+    [[nodiscard]] bool cancellation_requested() const noexcept override { return false; }
+    [[nodiscard]] bool cooperative_budget_expired() const noexcept override { return false; }
+    void report_progress(noveltea::jobs::JobProgress) noexcept override {}
+};
+
+noveltea::assets::FontAsset prepare_font(noveltea::text::TextFontAssetLoader& loader,
+                                         const noveltea::assets::FontAssetRequest& request)
+{
+    auto task = loader.create_font_preparation_task(request);
+    REQUIRE(task != nullptr);
+    ImmediateJobContext context;
+    while (true) {
+        const auto outcome = task->step(context);
+        REQUIRE(outcome.status != noveltea::jobs::JobStepStatus::Failed);
+        if (outcome.status == noveltea::jobs::JobStepStatus::Completed)
+            break;
+    }
+    auto finalized = task->finalize_on_owner();
+    REQUIRE(finalized);
+    return std::move(finalized.value().asset);
+}
+
 } // namespace
 
 TEST_CASE("TextFontAssetLoader resolves system and compatibility aliases")
@@ -76,16 +101,17 @@ TEST_CASE("TextFontAssetLoader resolves system and compatibility aliases")
     noveltea::text::TextFontAssetLoader loader(assets, engine);
     assets.bind_font_loader(&loader);
 
-    auto regular = loader.load_font(noveltea::assets::FontAssetRequest{});
-    REQUIRE(regular);
-    CHECK(regular.value->face);
-    CHECK(regular.value->resolved_alias == std::string(kSystemFontAlias));
+    auto regular = prepare_font(loader, noveltea::assets::FontAssetRequest{});
+    CHECK(regular.face);
+    CHECK(regular.resolved_alias == std::string(kSystemFontAlias));
 
-    auto bold = loader.load_font(noveltea::assets::FontAssetRequest{
-        .alias = "Liberation Sans", .source_path = std::nullopt, .style = TextFontBold});
-    REQUIRE(bold);
-    CHECK(bold.value->face == regular.value->face);
-    CHECK((bold.value->synthetic_style & TextFontBold) != 0u);
+    auto bold = prepare_font(loader, noveltea::assets::FontAssetRequest{.alias = "Liberation Sans",
+                                                                        .source_path = std::nullopt,
+                                                                        .style = TextFontBold});
+    CHECK(bold.face);
+    CHECK(bold.resolved_alias == std::string(kSystemFontAlias));
+    CHECK(bold.requested_style == TextFontBold);
+    CHECK((bold.synthetic_style & TextFontBold) != 0u);
 }
 
 TEST_CASE("TextEngine resolves regular-only font families with synthetic style fallback")

@@ -112,13 +112,6 @@ private:
 
 class FocusedTextureLoader final : public assets::TextureAssetLoader {
 public:
-    assets::AssetLoadResult<assets::TextureAsset>
-    load_texture(const assets::TextureAssetRequest& request) override
-    {
-        return {assets::TextureAsset{.handle = 1, .path = request.path, .sampler = request.sampler},
-                {}};
-    }
-
     std::unique_ptr<assets::AssetPreparationTask<assets::TextureAsset>>
     create_texture_preparation_task(const assets::TextureAssetRequest& request) override
     {
@@ -156,28 +149,18 @@ class FocusedRasterResourceLoader final : public assets::MaterialAssetLoader,
                                           public assets::ShaderProgramAssetLoader {
 public:
     FocusedRasterResourceLoader() { m_material.role = ShaderRole::Engine2D; }
-    assets::AssetLoadResult<assets::MaterialAsset>
-    load_material(const assets::MaterialAssetRequest& request) override
-    {
-        return {assets::MaterialAsset{.definition = &m_material, .id = request.id}, {}};
-    }
     std::unique_ptr<assets::AssetPreparationTask<assets::MaterialAsset>>
     create_material_preparation_task(const assets::MaterialAssetRequest& request) override
     {
         return std::make_unique<FocusedRasterPreparationTask<assets::MaterialAsset>>(
-            *load_material(request).value);
-    }
-    assets::AssetLoadResult<assets::ShaderProgramAsset>
-    load_shader_program(const assets::ShaderProgramAssetRequest& request) override
-    {
-        return {assets::ShaderProgramAsset{.handle = 3, .key = request.resolution.key}, {}};
+            assets::MaterialAsset{.definition = &m_material, .id = request.id});
     }
     std::unique_ptr<assets::AssetPreparationTask<assets::ShaderProgramAsset>>
     create_shader_program_preparation_task(
         const assets::ShaderProgramAssetRequest& request) override
     {
         return std::make_unique<FocusedRasterPreparationTask<assets::ShaderProgramAsset>>(
-            *load_shader_program(request).value);
+            assets::ShaderProgramAsset{.handle = 3, .key = request.resolution.key});
     }
 
 private:

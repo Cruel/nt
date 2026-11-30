@@ -2,7 +2,6 @@
 
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/asset_manager.hpp"
-#include "noveltea/assets/asset_progress.hpp"
 #include "noveltea/assets/mandatory_asset_gate.hpp"
 #include "noveltea/jobs/cooperative_job_executor.hpp"
 #include "noveltea/jobs/sdl_thread_pool_job_executor.hpp"
@@ -109,11 +108,6 @@ struct MatrixState {
 class MatrixFontLoader final : public assets::FontAssetLoader {
 public:
     explicit MatrixFontLoader(MatrixState& state) : m_state(state) {}
-    assets::AssetLoadResult<assets::FontAsset>
-    load_font(const assets::FontAssetRequest& request) override
-    {
-        return {assets::FontAsset{.resolved_alias = request.alias}, {}};
-    }
     std::unique_ptr<assets::AssetPreparationTask<assets::FontAsset>>
     create_font_preparation_task(const assets::FontAssetRequest& request) override
     {
@@ -129,11 +123,6 @@ private:
 class MatrixTextureLoader final : public assets::TextureAssetLoader {
 public:
     explicit MatrixTextureLoader(MatrixState& state) : m_state(state) {}
-    assets::AssetLoadResult<assets::TextureAsset>
-    load_texture(const assets::TextureAssetRequest& request) override
-    {
-        return {assets::TextureAsset{.handle = 11, .path = request.path}, {}};
-    }
     std::unique_ptr<assets::AssetPreparationTask<assets::TextureAsset>>
     create_texture_preparation_task(const assets::TextureAssetRequest& request) override
     {
@@ -150,12 +139,6 @@ private:
 class TemporaryMatrixTextureLoader final : public assets::TextureAssetLoader {
 public:
     explicit TemporaryMatrixTextureLoader(MatrixState& state) : m_state(state) {}
-
-    assets::AssetLoadResult<assets::TextureAsset>
-    load_texture(const assets::TextureAssetRequest& request) override
-    {
-        return {assets::TextureAsset{.handle = 15, .path = request.path}, {}};
-    }
 
     std::unique_ptr<assets::AssetPreparationTask<assets::TextureAsset>>
     create_texture_preparation_task(const assets::TextureAssetRequest& request) override
@@ -216,12 +199,6 @@ class RetryingMatrixTextureLoader final : public assets::TextureAssetLoader {
 public:
     explicit RetryingMatrixTextureLoader(MatrixState& state) : m_state(state) {}
 
-    assets::AssetLoadResult<assets::TextureAsset>
-    load_texture(const assets::TextureAssetRequest& request) override
-    {
-        return {assets::TextureAsset{.handle = 14, .path = request.path}, {}};
-    }
-
     std::unique_ptr<assets::AssetPreparationTask<assets::TextureAsset>>
     create_texture_preparation_task(const assets::TextureAssetRequest& request) override
     {
@@ -241,11 +218,6 @@ private:
 class MatrixShaderLoader final : public assets::ShaderProgramAssetLoader {
 public:
     explicit MatrixShaderLoader(MatrixState& state) : m_state(state) {}
-    assets::AssetLoadResult<assets::ShaderProgramAsset>
-    load_shader_program(const assets::ShaderProgramAssetRequest& request) override
-    {
-        return {assets::ShaderProgramAsset{.handle = 12, .key = request.resolution.key}, {}};
-    }
     std::unique_ptr<assets::AssetPreparationTask<assets::ShaderProgramAsset>>
     create_shader_program_preparation_task(
         const assets::ShaderProgramAssetRequest& request) override
@@ -263,11 +235,6 @@ private:
 class MatrixMaterialLoader final : public assets::MaterialAssetLoader {
 public:
     explicit MatrixMaterialLoader(MatrixState& state) : m_state(state) {}
-    assets::AssetLoadResult<assets::MaterialAsset>
-    load_material(const assets::MaterialAssetRequest& request) override
-    {
-        return {assets::MaterialAsset{.id = request.id}, {}};
-    }
     std::unique_ptr<assets::AssetPreparationTask<assets::MaterialAsset>>
     create_material_preparation_task(const assets::MaterialAssetRequest& request) override
     {
@@ -285,15 +252,6 @@ private:
 class MatrixAudioLoader final : public assets::AudioAssetLoader {
 public:
     explicit MatrixAudioLoader(MatrixState& state) : m_state(state) {}
-    assets::AssetLoadResult<assets::AudioAsset>
-    load_audio(const assets::AudioAssetRequest& request) override
-    {
-        return {assets::AudioAsset{.clip = AudioClipHandle{13},
-                                   .path = request.path,
-                                   .mode = request.mode,
-                                   .kind = request.kind},
-                {}};
-    }
     std::unique_ptr<assets::AssetPreparationTask<assets::AudioAsset>>
     create_audio_preparation_task(const assets::AudioAssetRequest& request) override
     {
@@ -414,7 +372,6 @@ template<class Executor> void run_owner_frame_asset_progress_matrix(Executor& ex
     TemporaryMatrixTextureLoader textures(state);
     REQUIRE(manager.configure_async_requests(executor, residency));
     manager.bind_texture_loader(&textures);
-    assets::AssetProgressOrchestrator progress(manager);
 
     auto first =
         manager.request_texture(assets::TextureAssetRequest{.path = "project:/textures/first.png"},
@@ -424,20 +381,20 @@ template<class Executor> void run_owner_frame_asset_progress_matrix(Executor& ex
                                 assets::AssetRequestReason::Demand);
     REQUIRE(first);
     REQUIRE(second);
-    CHECK(progress.urgency_on_owner() == assets::AssetProgressUrgency::Blocking);
+    CHECK(manager.asset_progress_urgency_on_owner() == assets::AssetProgressUrgency::Blocking);
 
     auto* first_handle = first.value_if();
     auto* second_handle = second.value_if();
     REQUIRE(first_handle != nullptr);
     REQUIRE(second_handle != nullptr);
     REQUIRE(drive_until(executor, [&] {
-        progress.service_owner_frame();
+        manager.service_asset_progress_on_owner();
         return first_handle->state() == assets::AssetRequestState::Ready &&
                second_handle->state() == assets::AssetRequestState::Ready;
     }));
 
     CHECK(state.finalized == 2);
-    CHECK(progress.urgency_on_owner() == assets::AssetProgressUrgency::Idle);
+    CHECK(manager.asset_progress_urgency_on_owner() == assets::AssetProgressUrgency::Idle);
     auto first_lease = std::move(*first_handle).take_ready();
     auto second_lease = std::move(*second_handle).take_ready();
     REQUIRE(first_lease);
@@ -476,21 +433,20 @@ TEST_CASE("owner-frame asset progress safety retry survives a missed capacity wa
     TemporaryMatrixTextureLoader textures(state);
     REQUIRE(manager.configure_async_requests(executor, residency));
     manager.bind_texture_loader(&textures);
-    assets::AssetProgressOrchestrator progress(manager);
 
     auto requested =
         manager.request_texture(assets::TextureAssetRequest{.path = "project:/textures/safety.png"},
                                 assets::AssetRequestReason::Demand);
     REQUIRE(requested);
     REQUIRE(requested.value_if()->state() == assets::AssetRequestState::Pending);
-    CHECK(progress.urgency_on_owner() == assets::AssetProgressUrgency::Blocking);
+    CHECK(manager.asset_progress_urgency_on_owner() == assets::AssetProgressUrgency::Blocking);
 
     // This reservation is not owned by the request orchestrator, so releasing it cannot emit the
     // shared asset-progress wake signal. The next owner-frame service must still discover and retry
     // the viable deferred request.
     external_reservation.reservation.reset();
     REQUIRE(drive_until(executor, [&] {
-        progress.service_owner_frame();
+        manager.service_asset_progress_on_owner();
         return requested.value_if()->state() == assets::AssetRequestState::Ready;
     }));
 
@@ -508,7 +464,6 @@ template<class Executor> void run_background_asset_progress_matrix(Executor& exe
     MatrixTextureLoader textures(state);
     REQUIRE(manager.configure_async_requests(executor, residency));
     manager.bind_texture_loader(&textures);
-    assets::AssetProgressOrchestrator progress(manager);
 
     auto generation = manager.create_prefetch_generation_on_owner();
     REQUIRE(generation);
@@ -516,13 +471,13 @@ template<class Executor> void run_background_asset_progress_matrix(Executor& exe
         assets::TextureAssetRequest{.path = "project:/textures/possible-next.png"},
         *generation.value_if());
     REQUIRE(ticket);
-    CHECK(progress.urgency_on_owner() == assets::AssetProgressUrgency::Background);
+    CHECK(manager.asset_progress_urgency_on_owner() == assets::AssetProgressUrgency::Background);
 
     REQUIRE(drive_until(executor, [&] {
-        progress.service_owner_frame();
+        manager.service_asset_progress_on_owner();
         return state.finalized == 1;
     }));
-    CHECK(progress.urgency_on_owner() == assets::AssetProgressUrgency::Idle);
+    CHECK(manager.asset_progress_urgency_on_owner() == assets::AssetProgressUrgency::Idle);
     ticket.value_if()->reset();
     shutdown(executor);
 }
@@ -551,19 +506,18 @@ TEST_CASE("background demand keeps demand priority without blocking host progres
     TemporaryMatrixTextureLoader textures(state);
     REQUIRE(manager.configure_async_requests(executor, residency));
     manager.bind_texture_loader(&textures);
-    assets::AssetProgressOrchestrator progress(manager);
 
     auto requested = manager.request_texture(
         assets::TextureAssetRequest{.path = "project:/textures/cosmetic.png"},
         assets::AssetRequestReason::Demand, assets::AssetRequestUrgency::Background);
     REQUIRE(requested);
-    CHECK(progress.urgency_on_owner() == assets::AssetProgressUrgency::Background);
+    CHECK(manager.asset_progress_urgency_on_owner() == assets::AssetProgressUrgency::Background);
 
     REQUIRE(drive_until(executor, [&] {
-        progress.service_owner_frame();
+        manager.service_asset_progress_on_owner();
         return requested.value_if()->state() == assets::AssetRequestState::Ready;
     }));
-    CHECK(progress.urgency_on_owner() == assets::AssetProgressUrgency::Idle);
+    CHECK(manager.asset_progress_urgency_on_owner() == assets::AssetProgressUrgency::Idle);
     auto lease = std::move(*requested.value_if()).take_ready();
     REQUIRE(lease);
     lease.reset();
@@ -586,8 +540,7 @@ template<class Executor> void run_twenty_asset_matrix(Executor& executor)
     manager.bind_shader_program_loader(&shaders);
     manager.bind_material_loader(&materials);
     manager.bind_audio_loader(&audio);
-    assets::MandatoryPublicationScope publication(manager,
-                                                  assets::MandatoryPublicationScopeKind::Runtime);
+    assets::MandatoryPublicationScope publication(manager, assets::AssetLeaseLookupScope::Runtime);
 
     const auto requests = matrix_requests(manager.source_generation_on_owner());
     const auto started = assets::MandatoryAssetRequestGroup::Clock::time_point{};
@@ -750,8 +703,7 @@ template<class Executor> void run_prefetch_outcome_matrix(Executor& executor)
 
     auto mandatory_leases = mandatory.take_ready_leases_on_owner();
     REQUIRE(mandatory_leases);
-    assets::MandatoryPublicationScope publication(manager,
-                                                  assets::MandatoryPublicationScopeKind::Runtime);
+    assets::MandatoryPublicationScope publication(manager, assets::AssetLeaseLookupScope::Runtime);
     auto transaction =
         publication.begin_transaction_on_owner(std::move(*mandatory_leases), generation);
     REQUIRE(transaction.commit_on_owner(false));
@@ -829,8 +781,7 @@ TEST_CASE("candidate rollback preserves the last valid published lease set",
     jobs::CooperativeJobExecutor executor;
     auto residency = std::make_shared<assets::AssetResidencyManager>(matrix_budget());
     assets::AssetManager manager;
-    assets::MandatoryPublicationScope publication(manager,
-                                                  assets::MandatoryPublicationScopeKind::Runtime);
+    assets::MandatoryPublicationScope publication(manager, assets::AssetLeaseLookupScope::Runtime);
     MatrixState state;
     MatrixTextureLoader textures(state);
     REQUIRE(manager.configure_async_requests(executor, residency));
@@ -886,8 +837,7 @@ TEST_CASE("publication commit retains exactly one predecessor lease set until ex
     jobs::CooperativeJobExecutor executor;
     auto residency = std::make_shared<assets::AssetResidencyManager>(matrix_budget());
     assets::AssetManager manager;
-    assets::MandatoryPublicationScope publication(manager,
-                                                  assets::MandatoryPublicationScopeKind::Runtime);
+    assets::MandatoryPublicationScope publication(manager, assets::AssetLeaseLookupScope::Runtime);
     MatrixState state;
     MatrixTextureLoader textures(state);
     REQUIRE(manager.configure_async_requests(executor, residency));
@@ -947,8 +897,7 @@ TEST_CASE("publication transaction rejects stale source generation without repla
     jobs::CooperativeJobExecutor executor;
     auto residency = std::make_shared<assets::AssetResidencyManager>(matrix_budget());
     assets::AssetManager manager;
-    assets::MandatoryPublicationScope publication(manager,
-                                                  assets::MandatoryPublicationScopeKind::Runtime);
+    assets::MandatoryPublicationScope publication(manager, assets::AssetLeaseLookupScope::Runtime);
     MatrixState state;
     MatrixTextureLoader textures(state);
     REQUIRE(manager.configure_async_requests(executor, residency));
@@ -1000,10 +949,10 @@ TEST_CASE("runtime and focused publication scopes retain independent candidates 
     jobs::CooperativeJobExecutor executor;
     auto residency = std::make_shared<assets::AssetResidencyManager>(matrix_budget());
     assets::AssetManager manager;
-    assets::MandatoryPublicationScope runtime_publication(
-        manager, assets::MandatoryPublicationScopeKind::Runtime);
+    assets::MandatoryPublicationScope runtime_publication(manager,
+                                                          assets::AssetLeaseLookupScope::Runtime);
     assets::MandatoryPublicationScope focused_publication(
-        manager, assets::MandatoryPublicationScopeKind::FocusedPreview);
+        manager, assets::AssetLeaseLookupScope::FocusedPreview);
     MatrixState state;
     MatrixTextureLoader textures(state);
     REQUIRE(manager.configure_async_requests(executor, residency));
@@ -1070,10 +1019,10 @@ TEST_CASE("runtime and focused lease lookup never cross publication scopes after
     auto residency = std::make_shared<assets::AssetResidencyManager>(matrix_budget());
     assets::AssetManager manager;
     manager.mount("project", std::make_shared<assets::MemoryAssetSource>());
-    assets::MandatoryPublicationScope runtime_publication(
-        manager, assets::MandatoryPublicationScopeKind::Runtime);
+    assets::MandatoryPublicationScope runtime_publication(manager,
+                                                          assets::AssetLeaseLookupScope::Runtime);
     assets::MandatoryPublicationScope focused_publication(
-        manager, assets::MandatoryPublicationScopeKind::FocusedPreview);
+        manager, assets::AssetLeaseLookupScope::FocusedPreview);
     MatrixState state;
     MatrixTextureLoader textures(state);
     REQUIRE(manager.configure_async_requests(executor, residency));
@@ -1141,8 +1090,7 @@ TEST_CASE("mandatory publication lifecycle remains visible through profiler tele
                                                                      executor.mode());
     assets::AssetManager manager;
     manager.mount("project", std::make_shared<assets::MemoryAssetSource>());
-    assets::MandatoryPublicationScope publication(manager,
-                                                  assets::MandatoryPublicationScopeKind::Runtime);
+    assets::MandatoryPublicationScope publication(manager, assets::AssetLeaseLookupScope::Runtime);
     MatrixState state;
     MatrixTextureLoader textures(state);
     REQUIRE(manager.configure_async_requests(executor, residency, &profiler));

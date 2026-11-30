@@ -2,6 +2,7 @@
 
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/audio/audio_backend.hpp"
+#include "noveltea/jobs/job_executor.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -68,6 +69,13 @@ assets::AssetManager audio_assets()
     return assets;
 }
 
+class ImmediateJobContext final : public jobs::JobContext {
+public:
+    [[nodiscard]] bool cancellation_requested() const noexcept override { return false; }
+    [[nodiscard]] bool cooperative_budget_expired() const noexcept override { return false; }
+    void report_progress(jobs::JobProgress) noexcept override {}
+};
+
 void verify_resource_progress(const jobs::JobExecutionConfig& job_execution)
 {
     auto assets = audio_assets();
@@ -91,13 +99,28 @@ void verify_resource_progress(const jobs::JobExecutionConfig& job_execution)
         CHECK(info.resource_manager_no_threading);
     }
 
-    auto audio = backend->load_audio(assets::AudioAssetRequest{
-        .path = "project:/audio/build-mode.wav",
-        .mode = AudioLoadMode::Decode,
-        .kind = AudioClipKind::Sfx,
-    });
+    auto task =
+        backend->create_audio_preparation_task(assets, assets::AudioAssetRequest{
+                                                           .path = "project:/audio/build-mode.wav",
+                                                           .mode = AudioLoadMode::Decode,
+                                                           .kind = AudioClipKind::Sfx,
+                                                       });
+    REQUIRE(task != nullptr);
+    ImmediateJobContext context;
+    while (true) {
+        const auto outcome = task->step(context);
+        REQUIRE(outcome.status != jobs::JobStepStatus::Failed);
+        if (outcome.status == jobs::JobStepStatus::Completed) {
+            if (task->reservation_update_required_on_owner()) {
+                task->reservation_update_granted_on_owner();
+                continue;
+            }
+            break;
+        }
+    }
+    auto audio = task->finalize_on_owner();
     REQUIRE(audio);
-    const auto voice = backend->play(audio.value->clip, {});
+    const auto voice = backend->play(audio.value().asset.clip, {});
     REQUIRE(voice);
 
     const auto stats = backend->stats();

@@ -200,7 +200,6 @@ struct AudioAsset {
 class FontAssetLoader {
 public:
     virtual ~FontAssetLoader() = default;
-    [[nodiscard]] virtual AssetLoadResult<FontAsset> load_font(const FontAssetRequest& request) = 0;
     [[nodiscard]] virtual std::unique_ptr<AssetPreparationTask<FontAsset>>
     create_font_preparation_task(const FontAssetRequest& request) = 0;
 };
@@ -208,8 +207,6 @@ public:
 class TextureAssetLoader {
 public:
     virtual ~TextureAssetLoader() = default;
-    [[nodiscard]] virtual AssetLoadResult<TextureAsset>
-    load_texture(const TextureAssetRequest& request) = 0;
     [[nodiscard]] virtual std::unique_ptr<AssetPreparationTask<TextureAsset>>
     create_texture_preparation_task(const TextureAssetRequest& request) = 0;
 };
@@ -224,8 +221,6 @@ public:
 class ShaderProgramAssetLoader {
 public:
     virtual ~ShaderProgramAssetLoader() = default;
-    [[nodiscard]] virtual AssetLoadResult<ShaderProgramAsset>
-    load_shader_program(const ShaderProgramAssetRequest& request) = 0;
     [[nodiscard]] virtual std::unique_ptr<AssetPreparationTask<ShaderProgramAsset>>
     create_shader_program_preparation_task(const ShaderProgramAssetRequest& request) = 0;
 };
@@ -233,8 +228,6 @@ public:
 class MaterialAssetLoader {
 public:
     virtual ~MaterialAssetLoader() = default;
-    [[nodiscard]] virtual AssetLoadResult<MaterialAsset>
-    load_material(const MaterialAssetRequest& request) = 0;
     [[nodiscard]] virtual std::unique_ptr<AssetPreparationTask<MaterialAsset>>
     create_material_preparation_task(const MaterialAssetRequest& request) = 0;
 };
@@ -242,10 +235,8 @@ public:
 class AudioAssetLoader {
 public:
     virtual ~AudioAssetLoader() = default;
-    [[nodiscard]] virtual AssetLoadResult<AudioAsset>
-    load_audio(const AudioAssetRequest& request) = 0;
     [[nodiscard]] virtual std::unique_ptr<AssetPreparationTask<AudioAsset>>
-    create_audio_preparation_task(const AudioAssetRequest& request);
+    create_audio_preparation_task(const AudioAssetRequest& request) = 0;
 };
 
 } // namespace noveltea::assets

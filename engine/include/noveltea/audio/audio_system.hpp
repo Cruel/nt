@@ -30,8 +30,6 @@ public:
     [[nodiscard]] AudioBackendInfo backend_info() const;
     [[nodiscard]] AudioBackendStats backend_stats() const;
 
-    [[nodiscard]] assets::AssetLoadResult<assets::AudioAsset>
-    load_audio(const assets::AudioAssetRequest& request) override;
     [[nodiscard]] std::unique_ptr<assets::AssetPreparationTask<assets::AudioAsset>>
     create_audio_preparation_task(const assets::AudioAssetRequest& request) override;
 

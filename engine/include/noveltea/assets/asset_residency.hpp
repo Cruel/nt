@@ -328,70 +328,7 @@ struct ResidencyProfilerRecord {
 };
 #endif
 
-class ResidencyManager {
-public:
-    virtual ~ResidencyManager() = default;
-
-    [[nodiscard]] virtual PreparationReservationResult
-    reserve_preparation_on_owner(ResidencyCost cost, AssetRequestReason reason) noexcept = 0;
-    [[nodiscard]] virtual PreparationReservationResizeResult
-    resize_preparation_on_owner(PreparationReservation& reservation, ResidencyCost cost,
-                                AssetRequestReason reason) noexcept
-    {
-        (void)reservation;
-        (void)cost;
-        (void)reason;
-        return {.admission = ResidencyAdmission::Deferred,
-                .diagnostics = {
-                    {.code = "assets.preparation_resize_unsupported",
-                     .message = "residency manager cannot resize preparation reservations"}}};
-    }
-    [[nodiscard]] virtual ResidencyAdmissionResult
-    admit_on_owner(ResidencyAdmissionRequest request) noexcept = 0;
-    [[nodiscard]] virtual ResidencyAdmissionResult
-    enrich_resident_on_owner(const AssetCacheKey& cache_key, ResidencyCost additional_cost,
-                             AssetRequestReason reason) noexcept
-    {
-        (void)cache_key;
-        (void)additional_cost;
-        (void)reason;
-        return {.admission = ResidencyAdmission::Deferred,
-                .committed_cost = {},
-                .diagnostics = {{.code = "assets.resident_enrichment_unsupported",
-                                 .message = "residency manager cannot grow a resident asset"}}};
-    }
-    [[nodiscard]] virtual core::Result<ReservationPin, core::Diagnostic>
-    pin_resident_on_owner(const AssetCacheKey& cache_key) noexcept = 0;
-    [[nodiscard]] virtual bool retain_pin_on_owner(const AssetCacheKey& cache_key) noexcept = 0;
-    virtual void release_pin_on_owner(const AssetCacheKey& cache_key) noexcept = 0;
-    [[nodiscard]] virtual bool resident_on_owner(const AssetCacheKey& cache_key) const noexcept = 0;
-    [[nodiscard]] virtual std::optional<ResidencyClass>
-    classification_on_owner(const AssetCacheKey& cache_key) const noexcept = 0;
-    virtual void mark_used_on_owner(const AssetCacheKey& cache_key) noexcept = 0;
-    [[nodiscard]] virtual bool
-    attach_prefetch_interest_on_owner(const AssetCacheKey& cache_key,
-                                      PrefetchGenerationId generation) noexcept = 0;
-    virtual void release_prefetch_interest_on_owner(const AssetCacheKey& cache_key,
-                                                    PrefetchGenerationId generation) noexcept = 0;
-    [[nodiscard]] virtual ResidencyEvictionResult enforce_budgets_on_owner() noexcept = 0;
-    [[nodiscard]] virtual bool evict_on_owner(const AssetCacheKey& cache_key,
-                                              ResidencyEvictionReason reason) noexcept = 0;
-    [[nodiscard]] virtual ResidencyAccountingSnapshot accounting_on_owner() const noexcept = 0;
-    [[nodiscard]] virtual ResidencyCost warm_cost_on_owner() const noexcept = 0;
-    [[nodiscard]] virtual ResolvedAssetMemoryPolicy policy_on_owner() const noexcept = 0;
-
-private:
-#if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
-    friend class AssetManager;
-
-    [[nodiscard]] virtual std::vector<ResidencyProfilerRecord> profiler_records_on_owner() const
-    {
-        return {};
-    }
-#endif
-};
-
-class AssetResidencyManager final : public ResidencyManager {
+class AssetResidencyManager final {
 public:
     struct Impl;
 
@@ -401,7 +338,7 @@ public:
     explicit AssetResidencyManager(
         ResolvedAssetMemoryPolicy policy, core::AssetTelemetrySink* telemetry = nullptr,
         jobs::JobExecutionMode execution_mode = jobs::JobExecutionMode::Cooperative);
-    ~AssetResidencyManager() override;
+    ~AssetResidencyManager();
 
     AssetResidencyManager(const AssetResidencyManager&) = delete;
     AssetResidencyManager& operator=(const AssetResidencyManager&) = delete;
@@ -409,40 +346,41 @@ public:
     AssetResidencyManager& operator=(AssetResidencyManager&&) noexcept;
 
     [[nodiscard]] PreparationReservationResult
-    reserve_preparation_on_owner(ResidencyCost cost, AssetRequestReason reason) noexcept override;
+    reserve_preparation_on_owner(ResidencyCost cost, AssetRequestReason reason) noexcept;
     [[nodiscard]] PreparationReservationResizeResult
     resize_preparation_on_owner(PreparationReservation& reservation, ResidencyCost cost,
-                                AssetRequestReason reason) noexcept override;
+                                AssetRequestReason reason) noexcept;
     [[nodiscard]] ResidencyAdmissionResult
-    admit_on_owner(ResidencyAdmissionRequest request) noexcept override;
+    admit_on_owner(ResidencyAdmissionRequest request) noexcept;
     [[nodiscard]] ResidencyAdmissionResult
     enrich_resident_on_owner(const AssetCacheKey& cache_key, ResidencyCost additional_cost,
-                             AssetRequestReason reason) noexcept override;
+                             AssetRequestReason reason) noexcept;
     [[nodiscard]] core::Result<ReservationPin, core::Diagnostic>
-    pin_resident_on_owner(const AssetCacheKey& cache_key) noexcept override;
-    [[nodiscard]] bool retain_pin_on_owner(const AssetCacheKey& cache_key) noexcept override;
-    void release_pin_on_owner(const AssetCacheKey& cache_key) noexcept override;
-    [[nodiscard]] bool resident_on_owner(const AssetCacheKey& cache_key) const noexcept override;
+    pin_resident_on_owner(const AssetCacheKey& cache_key) noexcept;
+    [[nodiscard]] bool retain_pin_on_owner(const AssetCacheKey& cache_key) noexcept;
+    void release_pin_on_owner(const AssetCacheKey& cache_key) noexcept;
+    [[nodiscard]] bool resident_on_owner(const AssetCacheKey& cache_key) const noexcept;
     [[nodiscard]] std::optional<ResidencyClass>
-    classification_on_owner(const AssetCacheKey& cache_key) const noexcept override;
-    void mark_used_on_owner(const AssetCacheKey& cache_key) noexcept override;
-    [[nodiscard]] bool
-    attach_prefetch_interest_on_owner(const AssetCacheKey& cache_key,
-                                      PrefetchGenerationId generation) noexcept override;
+    classification_on_owner(const AssetCacheKey& cache_key) const noexcept;
+    void mark_used_on_owner(const AssetCacheKey& cache_key) noexcept;
+    [[nodiscard]] bool attach_prefetch_interest_on_owner(const AssetCacheKey& cache_key,
+                                                         PrefetchGenerationId generation) noexcept;
     void release_prefetch_interest_on_owner(const AssetCacheKey& cache_key,
-                                            PrefetchGenerationId generation) noexcept override;
-    [[nodiscard]] ResidencyEvictionResult enforce_budgets_on_owner() noexcept override;
+                                            PrefetchGenerationId generation) noexcept;
+    [[nodiscard]] ResidencyEvictionResult enforce_budgets_on_owner() noexcept;
     [[nodiscard]] bool evict_on_owner(const AssetCacheKey& cache_key,
-                                      ResidencyEvictionReason reason) noexcept override;
-    [[nodiscard]] ResidencyAccountingSnapshot accounting_on_owner() const noexcept override;
-    [[nodiscard]] ResidencyCost warm_cost_on_owner() const noexcept override;
-    [[nodiscard]] ResolvedAssetMemoryPolicy policy_on_owner() const noexcept override;
+                                      ResidencyEvictionReason reason) noexcept;
+    [[nodiscard]] ResidencyAccountingSnapshot accounting_on_owner() const noexcept;
+    [[nodiscard]] ResidencyCost warm_cost_on_owner() const noexcept;
+    [[nodiscard]] ResolvedAssetMemoryPolicy policy_on_owner() const noexcept;
     [[nodiscard]] ResidencyEvictionResult
     reconfigure_policy_on_owner(ResolvedAssetMemoryPolicy policy) noexcept;
 
 private:
 #if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
-    [[nodiscard]] std::vector<ResidencyProfilerRecord> profiler_records_on_owner() const override;
+    friend class AssetManager;
+
+    [[nodiscard]] std::vector<ResidencyProfilerRecord> profiler_records_on_owner() const;
 #endif
 
     std::shared_ptr<Impl> m_impl;

@@ -126,11 +126,6 @@ struct MandatoryAssetGateResult {
     core::Diagnostics diagnostics;
 };
 
-enum class MandatoryPublicationScopeKind : std::uint8_t {
-    Runtime,
-    FocusedPreview,
-};
-
 class MandatoryPublicationScope;
 class MandatoryAssetGate;
 
@@ -162,7 +157,7 @@ private:
 // move-only transaction; abandoning that transaction rolls the candidate back automatically.
 class MandatoryPublicationScope {
 public:
-    MandatoryPublicationScope(AssetManager& assets, MandatoryPublicationScopeKind kind) noexcept;
+    MandatoryPublicationScope(AssetManager& assets, AssetLeaseLookupScope kind) noexcept;
     ~MandatoryPublicationScope();
 
     MandatoryPublicationScope(const MandatoryPublicationScope&) = delete;
@@ -183,7 +178,7 @@ private:
     void rollback_candidate_on_owner() noexcept;
 
     AssetManager& m_assets;
-    MandatoryPublicationScopeKind m_kind;
+    AssetLeaseLookupScope m_kind;
     bool m_candidate_active = false;
 };
 

@@ -29,11 +29,6 @@ constexpr std::uint64_t kStreamingPageCount = 2;
 constexpr std::uint64_t kStreamingAudioBytes =
     kStreamingPageCount * kPreparedAudioSampleRate * kPreparedAudioPurposes * sizeof(float);
 
-template<class T> assets::AssetLoadResult<T> fail(std::string message)
-{
-    return {std::nullopt, std::move(message)};
-}
-
 const char* ma_error_name(ma_result result)
 {
     switch (result) {
@@ -612,7 +607,6 @@ public:
                 unregister_clip_source(clip);
         }
         m_clips.clear();
-        m_clip_lookup.clear();
         m_vfs.clear();
 
         for (auto& group : m_groups) {
@@ -638,106 +632,6 @@ public:
         m_next_voice_id = 1;
         m_pause_depth = 0;
         m_stats = {};
-    }
-
-    assets::AssetLoadResult<assets::AudioAsset>
-    load_audio(const assets::AudioAssetRequest& request) override
-    {
-        if (!m_initialized || !m_assets) {
-            return fail<assets::AudioAsset>("miniaudio backend is not initialized");
-        }
-        if (request.path.empty()) {
-            return fail<assets::AudioAsset>("audio asset path is empty");
-        }
-
-        const std::string key = request.path + "|" +
-                                std::to_string(static_cast<int>(request.mode)) + "|" +
-                                std::to_string(static_cast<int>(request.kind));
-        if (auto it = m_clip_lookup.find(key); it != m_clip_lookup.end()) {
-            const auto clip_it = m_clips.find(it->second.id);
-            if (clip_it == m_clips.end())
-                return fail<assets::AudioAsset>("audio clip lookup referenced a missing clip");
-            const Clip& clip = clip_it->second;
-            return {
-                assets::AudioAsset{
-                    .clip = it->second, .path = clip.path, .mode = clip.mode, .kind = clip.kind},
-                {}};
-        }
-
-        Clip clip;
-        clip.handle = AudioClipHandle{m_next_clip_id++};
-        clip.path = request.path;
-        clip.mode = resolved_mode(request.mode, request.kind);
-        clip.kind = request.kind;
-        clip.resource_name = make_resource_name(clip.handle);
-
-        if (clip.mode == AudioLoadMode::Stream) {
-            auto factory = m_assets->reader_factory(request.path);
-            if (!factory) {
-                return fail<assets::AudioAsset>("failed to resolve stream source '" + request.path +
-                                                "': " + factory.error.message);
-            }
-            auto metadata = factory.value->stat();
-            if (!metadata) {
-                return fail<assets::AudioAsset>("failed to inspect stream source '" + request.path +
-                                                "': " + metadata.error.message);
-            }
-            if (!metadata.value->seekable) {
-                return fail<assets::AudioAsset>(
-                    "long-form audio requires a directly seekable source: '" + request.path + "'");
-            }
-            auto opened = factory.value->open();
-            if (!opened) {
-                return fail<assets::AudioAsset>("failed to open stream source '" + request.path +
-                                                "': " + opened.error.message);
-            }
-            auto end_seek = (*opened.value)->seek(0, assets::AssetSeekOrigin::End);
-            auto begin_seek = (*opened.value)->seek(0, assets::AssetSeekOrigin::Begin);
-            if (!end_seek || !begin_seek) {
-                const auto& error = !end_seek ? end_seek.error : begin_seek.error;
-                return fail<assets::AudioAsset>(
-                    "stream source failed direct seek validation for '" + request.path +
-                    "': " + error.message);
-            }
-            clip.storage = ClipStorage::Stream;
-            m_vfs.register_factory(clip.resource_name, std::move(*factory.value));
-        } else {
-            auto blob = m_assets->read_binary(request.path);
-            if (!blob) {
-                return fail<assets::AudioAsset>("failed to read audio asset '" + request.path +
-                                                "': " + blob.error.message);
-            }
-            if (blob.value->bytes.empty()) {
-                return fail<assets::AudioAsset>("audio asset is empty: " + request.path);
-            }
-            clip.storage = ClipStorage::RegisteredEncoded;
-            clip.encoded_bytes = std::move(blob.value->bytes);
-            const auto result = ma_resource_manager_register_encoded_data(
-                &m_resource_manager, clip.resource_name.c_str(), clip.encoded_bytes.data(),
-                clip.encoded_bytes.size());
-            if (result != MA_SUCCESS) {
-                ++m_stats.backend_errors;
-                return fail<assets::AudioAsset>("miniaudio failed to register encoded data for '" +
-                                                request.path + "': " + ma_error_name(result));
-            }
-        }
-
-        AudioClipHandle handle = clip.handle;
-        const auto [stored_it, inserted] = m_clips.emplace(handle.id, std::move(clip));
-        if (!inserted) {
-            return fail<assets::AudioAsset>("audio clip insertion failed");
-        }
-        m_clip_lookup.emplace(key, handle);
-        const Clip& stored = stored_it->second;
-        ++m_stats.clips_loaded;
-        std::fprintf(stderr,
-                     "[audio:miniaudio] loaded clip id=%u path='%s' encoded-bytes=%zu mode=%d "
-                     "kind=%d\n",
-                     handle.id, stored.path.c_str(), stored.encoded_bytes.size(),
-                     static_cast<int>(stored.mode), static_cast<int>(stored.kind));
-        return {assets::AudioAsset{
-                    .clip = handle, .path = stored.path, .mode = stored.mode, .kind = stored.kind},
-                {}};
     }
 
     std::unique_ptr<assets::AssetPreparationTask<assets::AudioAsset>>
@@ -768,8 +662,6 @@ public:
             source_flags |= MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_STREAM;
             if (desc.loop)
                 source_flags |= MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_LOOPING;
-        } else if (clip.storage == ClipStorage::RegisteredEncoded) {
-            source_flags |= MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_DECODE;
         }
         ma_result result =
             ma_resource_manager_data_source_init(&m_resource_manager, clip.resource_name.c_str(),
@@ -958,7 +850,6 @@ public:
 
 private:
     enum class ClipStorage : std::uint8_t {
-        RegisteredEncoded,
         RegisteredDecoded,
         Stream,
     };
@@ -969,8 +860,7 @@ private:
         std::string resource_name;
         AudioLoadMode mode = AudioLoadMode::Auto;
         AudioClipKind kind = AudioClipKind::Auto;
-        ClipStorage storage = ClipStorage::RegisteredEncoded;
-        assets::AssetBytes encoded_bytes;
+        ClipStorage storage = ClipStorage::RegisteredDecoded;
         std::vector<float> pcm_frames;
         std::uint32_t active_voice_count = 0;
         bool release_requested = false;
@@ -1088,9 +978,7 @@ private:
 
     void erase_clip_on_owner(std::unordered_map<std::uint32_t, Clip>::iterator clip_it) noexcept
     {
-        const auto handle = clip_it->second.handle;
         unregister_clip_source(clip_it->second);
-        std::erase_if(m_clip_lookup, [&](const auto& item) { return item.second == handle; });
         m_clips.erase(clip_it);
     }
 
@@ -1202,7 +1090,6 @@ private:
     uint32_t m_pause_depth = 0;
     AudioBackendStats m_stats{};
     std::unordered_map<uint32_t, Clip> m_clips;
-    std::unordered_map<std::string, AudioClipHandle> m_clip_lookup;
     std::unordered_map<uint32_t, std::unique_ptr<Voice>> m_voices;
     Group m_groups[4]{};
 };

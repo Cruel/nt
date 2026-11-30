@@ -139,22 +139,19 @@ public:
 
 class FakeFontAssetLoader final : public FontAssetLoader {
 public:
-    AssetLoadResult<FontAsset> load_font(const FontAssetRequest& request) override
+    std::unique_ptr<AssetPreparationTask<FontAsset>>
+    create_font_preparation_task(const FontAssetRequest& request) override
     {
-        last_request = request;
-        return {FontAsset{.face = noveltea::FontHandle{42},
+        return std::make_unique<TestLoaderPreparationTask<FontAsset>>([this, request]() {
+            last_request = request;
+            return AssetLoadResult<FontAsset>{
+                FontAsset{.face = noveltea::FontHandle{42},
                           .family = noveltea::FontFamilyHandle{7},
                           .resolved_alias = request.alias.empty() ? "default" : request.alias,
                           .requested_style = request.style,
                           .synthetic_style = request.style},
                 {}};
-    }
-
-    std::unique_ptr<AssetPreparationTask<FontAsset>>
-    create_font_preparation_task(const FontAssetRequest& request) override
-    {
-        return std::make_unique<TestLoaderPreparationTask<FontAsset>>(
-            [this, request]() { return load_font(request); });
+        });
     }
 
     std::optional<FontAssetRequest> last_request;
@@ -162,21 +159,20 @@ public:
 
 class FakeTextureAssetLoader final : public TextureAssetLoader {
 public:
-    AssetLoadResult<TextureAsset> load_texture(const TextureAssetRequest& request) override
-    {
-        ++call_count;
-        call_thread = std::this_thread::get_id();
-        last_request = request;
-        if (fail)
-            return {std::nullopt, "test texture load failed"};
-        return {TextureAsset{.handle = 11, .path = request.path, .width = 4, .height = 5}, {}};
-    }
-
     std::unique_ptr<AssetPreparationTask<TextureAsset>>
     create_texture_preparation_task(const TextureAssetRequest& request) override
     {
         return std::make_unique<TestLoaderPreparationTask<TextureAsset>>(
-            [this, request]() { return load_texture(request); }, cost);
+            [this, request]() -> AssetLoadResult<TextureAsset> {
+                ++call_count;
+                call_thread = std::this_thread::get_id();
+                last_request = request;
+                if (fail)
+                    return {std::nullopt, "test texture load failed"};
+                return {TextureAsset{.handle = 11, .path = request.path, .width = 4, .height = 5},
+                        {}};
+            },
+            cost);
     }
 
     std::optional<TextureAssetRequest> last_request;
@@ -196,18 +192,14 @@ public:
 
 class FakeShaderProgramAssetLoader final : public ShaderProgramAssetLoader {
 public:
-    AssetLoadResult<ShaderProgramAsset>
-    load_shader_program(const ShaderProgramAssetRequest& request) override
-    {
-        last_request = request;
-        return {ShaderProgramAsset{.handle = 12, .key = request.resolution.key}, {}};
-    }
-
     std::unique_ptr<AssetPreparationTask<ShaderProgramAsset>>
     create_shader_program_preparation_task(const ShaderProgramAssetRequest& request) override
     {
-        return std::make_unique<TestLoaderPreparationTask<ShaderProgramAsset>>(
-            [this, request]() { return load_shader_program(request); });
+        return std::make_unique<TestLoaderPreparationTask<ShaderProgramAsset>>([this, request]() {
+            last_request = request;
+            return AssetLoadResult<ShaderProgramAsset>{
+                ShaderProgramAsset{.handle = 12, .key = request.resolution.key}, {}};
+        });
     }
 
     std::optional<ShaderProgramAssetRequest> last_request;
@@ -215,17 +207,14 @@ public:
 
 class FakeMaterialAssetLoader final : public MaterialAssetLoader {
 public:
-    AssetLoadResult<MaterialAsset> load_material(const MaterialAssetRequest& request) override
-    {
-        last_request = request;
-        return {MaterialAsset{.definition = &material, .id = request.id}, {}};
-    }
-
     std::unique_ptr<AssetPreparationTask<MaterialAsset>>
     create_material_preparation_task(const MaterialAssetRequest& request) override
     {
-        return std::make_unique<TestLoaderPreparationTask<MaterialAsset>>(
-            [this, request]() { return load_material(request); });
+        return std::make_unique<TestLoaderPreparationTask<MaterialAsset>>([this, request]() {
+            last_request = request;
+            return AssetLoadResult<MaterialAsset>{
+                MaterialAsset{.definition = &material, .id = request.id}, {}};
+        });
     }
 
     noveltea::MaterialDefinition material;
@@ -234,21 +223,17 @@ public:
 
 class FakeAudioAssetLoader final : public AudioAssetLoader {
 public:
-    AssetLoadResult<AudioAsset> load_audio(const AudioAssetRequest& request) override
-    {
-        last_request = request;
-        return {AudioAsset{.clip = noveltea::AudioClipHandle{99},
-                           .path = request.path,
-                           .mode = request.mode,
-                           .kind = request.kind},
-                {}};
-    }
-
     std::unique_ptr<AssetPreparationTask<AudioAsset>>
     create_audio_preparation_task(const AudioAssetRequest& request) override
     {
-        return std::make_unique<TestLoaderPreparationTask<AudioAsset>>(
-            [this, request]() { return load_audio(request); });
+        return std::make_unique<TestLoaderPreparationTask<AudioAsset>>([this, request]() {
+            last_request = request;
+            return AssetLoadResult<AudioAsset>{AudioAsset{.clip = noveltea::AudioClipHandle{99},
+                                                          .path = request.path,
+                                                          .mode = request.mode,
+                                                          .kind = request.kind},
+                                               {}};
+        });
     }
 
     std::optional<AudioAssetRequest> last_request;

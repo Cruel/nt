@@ -499,7 +499,7 @@ private:
 
 template<class T> struct AsyncAssetState : std::enable_shared_from_this<AsyncAssetState<T>> {
     AsyncAssetState(jobs::JobExecutor& configured_executor,
-                    std::shared_ptr<ResidencyManager> configured_residency,
+                    std::shared_ptr<AssetResidencyManager> configured_residency,
                     core::AssetTelemetrySink* configured_telemetry,
                     std::function<void()> configured_capacity_released = {})
         : executor(configured_executor), residency(std::move(configured_residency)),
@@ -1771,7 +1771,7 @@ template<class T> struct AsyncAssetState : std::enable_shared_from_this<AsyncAss
 
     jobs::OwnerThreadGuard owner_thread;
     jobs::JobExecutor& executor;
-    std::shared_ptr<ResidencyManager> residency;
+    std::shared_ptr<AssetResidencyManager> residency;
     core::AssetTelemetrySink* telemetry = nullptr;
     std::function<void()> capacity_released;
     std::map<AssetCacheKey, std::shared_ptr<AsyncAssetEntry<T>>> entries;
@@ -1796,7 +1796,7 @@ allocate_asset_source_generation() noexcept
 template<class T> class AssetRequestOrchestrator {
 public:
     AssetRequestOrchestrator(jobs::JobExecutor& executor,
-                             std::shared_ptr<ResidencyManager> residency,
+                             std::shared_ptr<AssetResidencyManager> residency,
                              core::AssetTelemetrySink* telemetry = nullptr,
                              std::function<void()> capacity_released = {})
         : m_state(std::make_shared<detail::AsyncAssetState<T>>(

@@ -1356,8 +1356,7 @@ focused_visual_catalog(const core::editor::TypedEditorRoomPreviewDocument& docum
 
 FocusedPreviewPresenter::FocusedPreviewPresenter(Dependencies dependencies) noexcept
     : m_dependencies(std::move(dependencies)),
-      m_publication_scope(m_dependencies.assets,
-                          assets::MandatoryPublicationScopeKind::FocusedPreview),
+      m_publication_scope(m_dependencies.assets, assets::AssetLeaseLookupScope::FocusedPreview),
       m_passive_input(*this)
 {
 }

@@ -776,11 +776,6 @@ public:
 class RecordingFontLoader final : public assets::FontAssetLoader {
 public:
     explicit RecordingFontLoader(DispatchRecorder& recorder) : m_recorder(recorder) {}
-    assets::AssetLoadResult<assets::FontAsset>
-    load_font(const assets::FontAssetRequest& request) override
-    {
-        return {assets::FontAsset{.resolved_alias = request.alias}, {}};
-    }
     std::unique_ptr<assets::AssetPreparationTask<assets::FontAsset>>
     create_font_preparation_task(const assets::FontAssetRequest& request) override
     {
@@ -836,11 +831,6 @@ private:
 class RecordingTextureLoader final : public assets::TextureAssetLoader {
 public:
     explicit RecordingTextureLoader(DispatchRecorder& recorder) : m_recorder(recorder) {}
-    assets::AssetLoadResult<assets::TextureAsset>
-    load_texture(const assets::TextureAssetRequest& request) override
-    {
-        return {assets::TextureAsset{.handle = 1, .path = request.path}, {}};
-    }
     std::unique_ptr<assets::AssetPreparationTask<assets::TextureAsset>>
     create_texture_preparation_task(const assets::TextureAssetRequest& request) override
     {
@@ -904,11 +894,6 @@ private:
 class RecordingShaderLoader final : public assets::ShaderProgramAssetLoader {
 public:
     explicit RecordingShaderLoader(DispatchRecorder& recorder) : m_recorder(recorder) {}
-    assets::AssetLoadResult<assets::ShaderProgramAsset>
-    load_shader_program(const assets::ShaderProgramAssetRequest& request) override
-    {
-        return {assets::ShaderProgramAsset{.handle = 2, .key = request.resolution.key}, {}};
-    }
     std::unique_ptr<assets::AssetPreparationTask<assets::ShaderProgramAsset>>
     create_shader_program_preparation_task(
         const assets::ShaderProgramAssetRequest& request) override
@@ -926,11 +911,6 @@ private:
 class RecordingMaterialLoader final : public assets::MaterialAssetLoader {
 public:
     explicit RecordingMaterialLoader(DispatchRecorder& recorder) : m_recorder(recorder) {}
-    assets::AssetLoadResult<assets::MaterialAsset>
-    load_material(const assets::MaterialAssetRequest& request) override
-    {
-        return {assets::MaterialAsset{.definition = definition, .id = request.id}, {}};
-    }
     std::unique_ptr<assets::AssetPreparationTask<assets::MaterialAsset>>
     create_material_preparation_task(const assets::MaterialAssetRequest& request) override
     {
@@ -951,15 +931,6 @@ private:
 class RecordingAudioLoader final : public assets::AudioAssetLoader {
 public:
     explicit RecordingAudioLoader(DispatchRecorder& recorder) : m_recorder(recorder) {}
-    assets::AssetLoadResult<assets::AudioAsset>
-    load_audio(const assets::AudioAssetRequest& request) override
-    {
-        return {assets::AudioAsset{.clip = AudioClipHandle{1},
-                                   .path = request.path,
-                                   .mode = request.mode,
-                                   .kind = request.kind},
-                {}};
-    }
     std::unique_ptr<assets::AssetPreparationTask<assets::AudioAsset>>
     create_audio_preparation_task(const assets::AudioAssetRequest& request) override
     {
@@ -2324,7 +2295,7 @@ TEST_CASE(
     CHECK(leases->find_texture(stale_descriptor.cache_key) == nullptr);
 
     assets::MandatoryPublicationScope publication(fixture.manager,
-                                                  assets::MandatoryPublicationScopeKind::Runtime);
+                                                  assets::AssetLeaseLookupScope::Runtime);
     auto transaction =
         publication.begin_transaction_on_owner(std::move(*leases), request_generation);
     CHECK(fixture.manager.leased_texture_on_owner(request) != nullptr);

@@ -75,7 +75,7 @@ assert_file_contains(
     "mandatory lease lookup must remain publication-scope aware")
 assert_file_contains(
     engine/src/engine.cpp
-    "m_asset_progress\\.service_owner_frame"
+    "m_assets\\.service_asset_progress_on_owner"
     "engine owner frames must service shared asset progress")
 
 message(STATUS "NovelTea asset lifecycle boundary policy passed")

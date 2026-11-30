@@ -1191,8 +1191,7 @@ void Renderer::create_2d()
     m_texture_status = "procedural checker";
 
     m_shader_program_cache = std::make_unique<BgfxShaderProgramCache>(*m_assets);
-    m_typed_asset_loader =
-        std::make_unique<BgfxTypedAssetLoader>(*m_assets, *m_shader_program_cache);
+    m_typed_asset_loader = std::make_unique<BgfxTypedAssetLoader>(*m_assets);
     m_typed_asset_loader->set_fallback_texture(bgfx::TextureHandle{m_checker_texture});
     m_typed_asset_loader->set_shader_material_project(m_shader_materials);
     m_assets->bind_texture_loader(m_typed_asset_loader.get());

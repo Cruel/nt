@@ -125,16 +125,6 @@ private:
 
 class CursorTextureLoader final : public noveltea::assets::TextureAssetLoader {
 public:
-    [[nodiscard]] noveltea::assets::AssetLoadResult<noveltea::assets::TextureAsset>
-    load_texture(const noveltea::assets::TextureAssetRequest& request) override
-    {
-        if (fail)
-            return {std::nullopt, "cursor texture failed"};
-        return {noveltea::assets::TextureAsset{
-                    .handle = 1, .path = request.path, .width = 1, .height = 1},
-                {}};
-    }
-
     [[nodiscard]] std::unique_ptr<
         noveltea::assets::AssetPreparationTask<noveltea::assets::TextureAsset>>
     create_texture_preparation_task(const noveltea::assets::TextureAssetRequest& request) override

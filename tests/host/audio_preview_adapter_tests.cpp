@@ -1,7 +1,6 @@
 #include "host/audio_preview_adapter.hpp"
 
 #include "noveltea/assets/asset_manager.hpp"
-#include "noveltea/assets/asset_progress.hpp"
 #include "noveltea/assets/asset_residency.hpp"
 #include "noveltea/audio/audio_backend.hpp"
 #include "noveltea/jobs/inline_job_executor.hpp"
@@ -31,16 +30,6 @@ public:
     {
         initialized = false;
         active.clear();
-    }
-
-    assets::AssetLoadResult<assets::AudioAsset>
-    load_audio(const assets::AudioAssetRequest& request) override
-    {
-        return {assets::AudioAsset{.clip = AudioClipHandle{next_clip++},
-                                   .path = request.path,
-                                   .mode = request.mode,
-                                   .kind = request.kind},
-                {}};
     }
 
     std::unique_ptr<assets::AssetPreparationTask<assets::AudioAsset>>
@@ -74,16 +63,12 @@ public:
                         failure({{.code = "test.preview_audio_preparation_canceled",
                                   .message = "fake preview audio preparation was canceled"}});
                 }
-                auto loaded = m_owner.load_audio(m_request);
-                if (!loaded) {
-                    return core::Result<
-                        assets::PreparedAsset<assets::AudioAsset>,
-                        core::Diagnostics>::failure({{.code =
-                                                          "test.preview_audio_preparation_failed",
-                                                      .message = loaded.error}});
-                }
+                assets::AudioAsset asset{.clip = AudioClipHandle{m_owner.next_clip++},
+                                         .path = m_request.path,
+                                         .mode = m_request.mode,
+                                         .kind = m_request.kind};
                 return core::Result<assets::PreparedAsset<assets::AudioAsset>,
-                                    core::Diagnostics>::success({.asset = std::move(*loaded.value),
+                                    core::Diagnostics>::success({.asset = std::move(asset),
                                                                  .cost = {.audio_bytes = 1},
                                                                  .destroy_on_owner = {}});
             }
@@ -182,10 +167,9 @@ TEST_CASE("preview audio track controls cannot replace or stop gameplay track id
     REQUIRE(audio.track_active("bgm"));
 
     AudioPreviewAdapter preview(audio, assets);
-    assets::AssetProgressOrchestrator progress(assets);
     REQUIRE(preview.play_track("bgm", "project:/preview.ogg"));
     REQUIRE(preview.track_active("bgm"));
-    CHECK(progress.urgency_on_owner() == assets::AssetProgressUrgency::Background);
+    CHECK(assets.asset_progress_urgency_on_owner() == assets::AssetProgressUrgency::Background);
     REQUIRE(executor.run_until_idle(8));
     preview.update();
     REQUIRE(audio.track_active("bgm"));

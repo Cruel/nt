@@ -234,12 +234,6 @@ public:
     {
     }
 
-    assets::AssetLoadResult<assets::TextureAsset>
-    load_texture(const assets::TextureAssetRequest&) override
-    {
-        return {std::nullopt, "synchronous texture loading is not used by this test loader"};
-    }
-
     std::unique_ptr<assets::AssetPreparationTask<assets::TextureAsset>>
     create_texture_preparation_task(const assets::TextureAssetRequest& request) override
     {
@@ -333,12 +327,6 @@ public:
             {.sampler = "s_source", .source = "project:/textures/source.png"});
     }
 
-    assets::AssetLoadResult<assets::ShaderProgramAsset>
-    load_shader_program(const assets::ShaderProgramAssetRequest&) override
-    {
-        return {std::nullopt, "synchronous shader loading is not used by this test loader"};
-    }
-
     std::unique_ptr<assets::AssetPreparationTask<assets::ShaderProgramAsset>>
     create_shader_program_preparation_task(
         const assets::ShaderProgramAssetRequest& request) override
@@ -346,12 +334,6 @@ public:
         return std::make_unique<
             bgfx_backend::ShaderMaterialPreparationTask<assets::ShaderProgramAsset>>(
             m_assets, *this, request);
-    }
-
-    assets::AssetLoadResult<assets::MaterialAsset>
-    load_material(const assets::MaterialAssetRequest&) override
-    {
-        return {std::nullopt, "synchronous material loading is not used by this test loader"};
     }
 
     std::unique_ptr<assets::AssetPreparationTask<assets::MaterialAsset>>
@@ -415,11 +397,6 @@ public:
     TestFontLoader(const assets::AssetManager& assets, std::shared_ptr<PreparationProbe> probe)
         : m_assets(assets), m_probe(std::move(probe))
     {
-    }
-
-    assets::AssetLoadResult<assets::FontAsset> load_font(const assets::FontAssetRequest&) override
-    {
-        return {std::nullopt, "synchronous font loading is not used by this test loader"};
     }
 
     std::unique_ptr<assets::AssetPreparationTask<assets::FontAsset>>

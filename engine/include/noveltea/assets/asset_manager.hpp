@@ -21,10 +21,15 @@ class EditorAssetProfilerService;
 
 namespace noveltea::assets {
 
-class AssetProgressOrchestrator;
 class MandatoryPublicationScope;
 
 class StructuredAssetLeaseSet;
+
+enum class AssetProgressUrgency : std::uint8_t {
+    Idle,
+    Background,
+    Blocking,
+};
 
 enum class AssetLeaseLookupScope : std::uint8_t {
     Runtime,
@@ -87,8 +92,13 @@ public:
 
     [[nodiscard]] core::DiagnosticResult<void>
     configure_async_requests(jobs::JobExecutor& executor,
-                             std::shared_ptr<ResidencyManager> residency,
+                             std::shared_ptr<AssetResidencyManager> residency,
                              core::AssetTelemetrySink* telemetry = nullptr) noexcept;
+    // Owner-frame policy boundary for asynchronous asset progress. Presentation consumers never
+    // retry deferred requests directly; the host scheduler queries semantic urgency and services
+    // deferred progress here once per owner frame.
+    [[nodiscard]] AssetProgressUrgency asset_progress_urgency_on_owner() const noexcept;
+    void service_asset_progress_on_owner() noexcept;
     [[nodiscard]] AssetSourceGeneration source_generation_on_owner() const noexcept;
     [[nodiscard]] core::Result<AssetSourceGeneration, core::Diagnostic>
     refresh_namespace_on_owner(std::string_view namespace_name) noexcept;
@@ -174,20 +184,17 @@ public:
     [[nodiscard]] std::vector<std::string> describe_mounts() const;
 
 private:
-    friend class AssetProgressOrchestrator;
     friend class MandatoryPublicationScope;
     // Raw publication slots are an implementation detail of MandatoryPublicationScope. Production
     // consumers must use publication transactions instead of staging/committing these slots
     // directly.
-    void stage_candidate_leases_on_owner(StructuredAssetLeaseSet leases) noexcept;
-    void commit_candidate_leases_on_owner() noexcept;
-    void rollback_candidate_leases_on_owner() noexcept;
-    void clear_previous_published_leases_on_owner() noexcept;
-    void clear_published_leases_on_owner() noexcept;
-    void stage_focused_candidate_leases_on_owner(StructuredAssetLeaseSet leases) noexcept;
-    void commit_focused_candidate_leases_on_owner() noexcept;
-    void rollback_focused_candidate_leases_on_owner() noexcept;
-    void clear_focused_published_leases_on_owner() noexcept;
+    void stage_candidate_leases_on_owner(AssetLeaseLookupScope scope,
+                                         StructuredAssetLeaseSet leases) noexcept;
+    void commit_candidate_leases_on_owner(AssetLeaseLookupScope scope,
+                                          bool retain_predecessor) noexcept;
+    void rollback_candidate_leases_on_owner(AssetLeaseLookupScope scope) noexcept;
+    void clear_previous_published_leases_on_owner(AssetLeaseLookupScope scope) noexcept;
+    void clear_published_leases_on_owner(AssetLeaseLookupScope scope) noexcept;
 #if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
     friend class core::EditorAssetProfilerService;
     friend class MandatoryAssetGate;

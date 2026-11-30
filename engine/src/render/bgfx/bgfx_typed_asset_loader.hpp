@@ -1,7 +1,6 @@
 #pragma once
 
 #include "noveltea/assets/asset_manager.hpp"
-#include "render/bgfx/bgfx_shader_program_cache.hpp"
 
 #include <bgfx/bgfx.h>
 
@@ -9,7 +8,6 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace noveltea::bgfx_backend {
@@ -170,39 +168,23 @@ class BgfxTypedAssetLoader final : public assets::TextureAssetLoader,
                                    private HotspotMaskPreparationOwner,
                                    private ShaderMaterialPreparationOwner {
 public:
-    BgfxTypedAssetLoader(const assets::AssetManager& assets, BgfxShaderProgramCache& programs);
+    explicit BgfxTypedAssetLoader(const assets::AssetManager& assets);
     ~BgfxTypedAssetLoader() override;
 
     void set_shader_material_project(const ShaderMaterialProject* project);
     void set_fallback_texture(bgfx::TextureHandle texture);
-    void clear_textures();
 
-    [[nodiscard]] assets::AssetLoadResult<assets::TextureAsset>
-    load_texture(const assets::TextureAssetRequest& request) override;
     [[nodiscard]] std::unique_ptr<assets::AssetPreparationTask<assets::TextureAsset>>
     create_texture_preparation_task(const assets::TextureAssetRequest& request) override;
     [[nodiscard]] std::unique_ptr<assets::AssetPreparationTask<assets::HotspotMaskAsset>>
     create_hotspot_mask_preparation_task(const assets::HotspotMaskAssetRequest& request) override;
-    [[nodiscard]] assets::AssetLoadResult<assets::ShaderProgramAsset>
-    load_shader_program(const assets::ShaderProgramAssetRequest& request) override;
     [[nodiscard]] std::unique_ptr<assets::AssetPreparationTask<assets::ShaderProgramAsset>>
     create_shader_program_preparation_task(
         const assets::ShaderProgramAssetRequest& request) override;
-    [[nodiscard]] assets::AssetLoadResult<assets::MaterialAsset>
-    load_material(const assets::MaterialAssetRequest& request) override;
     [[nodiscard]] std::unique_ptr<assets::AssetPreparationTask<assets::MaterialAsset>>
     create_material_preparation_task(const assets::MaterialAssetRequest& request) override;
 
 private:
-    struct CachedTexture {
-        bgfx::TextureHandle handle = BGFX_INVALID_HANDLE;
-        uint16_t width = 0;
-        uint16_t height = 0;
-        uint8_t mip_count = 1;
-    };
-
-    [[nodiscard]] assets::AssetLoadResult<assets::TextureAsset>
-    load_decoded_texture(const assets::TextureAssetRequest& request);
     [[nodiscard]] core::Result<assets::PreparedAsset<assets::TextureAsset>, core::Diagnostics>
     finalize_texture_on_owner(PreparedTextureUpload prepared) noexcept override;
     [[nodiscard]] core::Result<assets::PreparedAsset<assets::HotspotMaskAsset>, core::Diagnostics>
@@ -214,10 +196,8 @@ private:
                                std::uint64_t prepared_cpu_bytes) noexcept override;
 
     const assets::AssetManager& m_assets;
-    BgfxShaderProgramCache& m_programs;
     const ShaderMaterialProject* m_shader_materials = nullptr;
     bgfx::TextureHandle m_fallback_texture = BGFX_INVALID_HANDLE;
-    std::unordered_map<std::string, CachedTexture> m_textures;
     std::unique_ptr<NativeVideoTextureLoader> m_native_video;
 };
 

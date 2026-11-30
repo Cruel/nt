@@ -26,6 +26,19 @@ foreach(path IN LISTS asset_manager_files)
         "synchronous prepared AssetManager facade must remain deleted")
 endforeach()
 
+set(async_loader_port_files
+    engine/include/noveltea/assets/typed_assets.hpp
+    engine/include/noveltea/audio/audio_backend.hpp
+    engine/include/noveltea/audio/audio_system.hpp
+    engine/include/noveltea/text/text_asset_loader.hpp
+    engine/src/render/bgfx/bgfx_typed_asset_loader.hpp)
+foreach(path IN LISTS async_loader_port_files)
+    assert_file_lacks(
+        "${path}"
+        "load_(font|texture|shader_program|material|audio)[ \t\r\n]*\\("
+        "synchronous loader port methods must remain deleted")
+endforeach()
+
 assert_file_lacks(
     engine/include/noveltea/audio/audio_system.hpp
     "play[ \t\r\n]*\\([ \t\r\n]*AudioClipHandle|play_sfx|play_track_alias|play_sfx_alias|play_track[ \t\r\n]*\\([^;]*const std::string&[ \t\r\n]+path"

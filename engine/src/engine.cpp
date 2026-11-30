@@ -2092,7 +2092,7 @@ bool Engine::Impl::tick()
 #endif
     if (measure_perf)
         perf_checkpoints[1] = SDL_GetPerformanceCounter();
-    const auto asset_urgency = m_asset_progress.urgency_on_owner();
+    const auto asset_urgency = m_assets.asset_progress_urgency_on_owner();
     if (asset_urgency == assets::AssetProgressUrgency::Blocking) {
         service_loading_frame_jobs();
     } else {
@@ -2100,7 +2100,7 @@ bool Engine::Impl::tick()
     }
     if (measure_perf)
         perf_checkpoints[2] = SDL_GetPerformanceCounter();
-    m_asset_progress.service_owner_frame();
+    m_assets.service_asset_progress_on_owner();
     service_pending_runtime_locale_change();
     apply_pending_debug_ui_commands();
     if (measure_perf)

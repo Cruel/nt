@@ -122,20 +122,22 @@ gameplay failure. All request sources converge on the same SDL realization/cache
 uses normalized realized dimensions and hotspot geometry so equivalent physical realizations are shared
 independently of whether the request came from a named cursor, RCSS, a Hotspot fallback, or Lua.
 
-`AssetProgressOrchestrator` is the owner-frame progress boundary above `AssetManager`. It derives a
-small `Idle`/`Background`/`Blocking` urgency from live typed request state so the engine can choose its
-own normal-versus-loading job-service budget without knowing which presentation consumer created the
-requests. `AssetRequestReason` remains the preparation/admission priority signal, while
-`AssetRequestUrgency` independently states whether a pending consumer blocks host progress. Mandatory
-publication and causal audio use `Blocking`; disposable cosmetic audio and editor audio preview use
-`Background` even though they retain `Demand` priority. Temporary-reservation release raises a
-shared owner-thread wake signal across typed asset domains, and owner-frame servicing retries viable
-deferred non-prefetch requests of either urgency; the same deferred scan is also the safety fallback
-if a wake signal is missed. Runtime input suppression remains `GameHost` presentation policy and is
-not implied by generic Blocking asset work. Speculative prefetch stays Background work and remains
-rejectable under memory pressure rather than becoming publication-blocking work. Presentation
-consumers do not expose or call deferred-retry APIs; they observe request/publication state while
-`AssetProgressOrchestrator` owns deferred progress.
+`AssetManager::asset_progress_urgency_on_owner()` and
+`AssetManager::service_asset_progress_on_owner()` form the owner-frame progress boundary on
+`AssetManager`. It derives a small `Idle`/`Background`/`Blocking` urgency from live typed request
+state so the engine can choose its own normal-versus-loading job-service budget without knowing
+which presentation consumer created the requests. `AssetRequestReason` remains the
+preparation/admission priority signal, while `AssetRequestUrgency` independently states whether a
+pending consumer blocks host progress. Mandatory publication and causal audio use `Blocking`;
+disposable cosmetic audio and editor audio preview use `Background` even though they retain `Demand`
+priority. Temporary-reservation release raises a shared owner-thread wake signal across typed asset
+domains, and owner-frame servicing retries viable deferred non-prefetch requests of either urgency;
+the same deferred scan is also the safety fallback if a wake signal is missed. Runtime input
+suppression remains `GameHost` presentation policy and is not implied by generic Blocking asset
+work. Speculative prefetch stays Background work and remains rejectable under memory pressure rather
+than becoming publication-blocking work. Presentation consumers do not expose or call deferred-retry
+APIs; they observe request/publication state while `AssetManager` owner-frame servicing owns
+deferred progress.
 
 Runtime packages remain one indexed ZIP source. Production never converts a complete `.ntpkg` or all
 of its entries into `MemoryAssetSource`; that source remains available for tests and deliberately

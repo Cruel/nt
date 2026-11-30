@@ -1,7 +1,6 @@
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/core/data_asset_codec.hpp"
 #include "noveltea/assets/asset_cache_keys.hpp"
-#include "noveltea/assets/asset_progress.hpp"
 #include "noveltea/assets/mandatory_asset_gate.hpp"
 
 #include <SDL3/SDL_error.h>
@@ -324,14 +323,8 @@ private:
 
 } // namespace
 
-std::unique_ptr<AssetPreparationTask<AudioAsset>>
-AudioAssetLoader::create_audio_preparation_task(const AudioAssetRequest&)
-{
-    return {};
-}
-
 struct AssetManager::AsyncState {
-    AsyncState(jobs::JobExecutor& executor, std::shared_ptr<ResidencyManager> residency,
+    AsyncState(jobs::JobExecutor& executor, std::shared_ptr<AssetResidencyManager> residency,
                core::AssetTelemetrySink* telemetry)
         : residency(std::move(residency)), telemetry(telemetry),
           fonts(executor, this->residency, telemetry, [this] { progress_wakeup_requested = true; }),
@@ -398,7 +391,7 @@ struct AssetManager::AsyncState {
         return requested;
     }
 
-    std::shared_ptr<ResidencyManager> residency;
+    std::shared_ptr<AssetResidencyManager> residency;
     core::AssetTelemetrySink* telemetry = nullptr;
     bool progress_wakeup_requested = false;
     AssetRequestOrchestrator<FontAsset> fonts;
@@ -409,13 +402,25 @@ struct AssetManager::AsyncState {
     AssetRequestOrchestrator<AudioAsset> audio;
 };
 
-struct AssetManager::LeaseState {
+struct PublicationSlot {
     std::optional<StructuredAssetLeaseSet> candidate;
     std::optional<StructuredAssetLeaseSet> published;
     std::optional<StructuredAssetLeaseSet> previous_published;
+};
+
+struct AssetManager::LeaseState {
+    std::array<PublicationSlot, 2> scopes;
     std::optional<StructuredAssetLeaseSet> supplemental;
-    std::optional<StructuredAssetLeaseSet> focused_candidate;
-    std::optional<StructuredAssetLeaseSet> focused_published;
+
+    [[nodiscard]] PublicationSlot& slot(AssetLeaseLookupScope scope) noexcept
+    {
+        return scopes[scope == AssetLeaseLookupScope::FocusedPreview ? 1u : 0u];
+    }
+
+    [[nodiscard]] const PublicationSlot& slot(AssetLeaseLookupScope scope) const noexcept
+    {
+        return scopes[scope == AssetLeaseLookupScope::FocusedPreview ? 1u : 0u];
+    }
 };
 
 AssetManager::AssetManager() : m_leases(std::make_unique<LeaseState>())
@@ -429,16 +434,11 @@ AssetManager::~AssetManager() = default;
 AssetManager::AssetManager(AssetManager&&) noexcept = default;
 AssetManager& AssetManager::operator=(AssetManager&&) noexcept = default;
 
-AssetProgressOrchestrator::AssetProgressOrchestrator(AssetManager& assets) noexcept
-    : m_assets(assets)
+AssetProgressUrgency AssetManager::asset_progress_urgency_on_owner() const noexcept
 {
-}
-
-AssetProgressUrgency AssetProgressOrchestrator::urgency_on_owner() const noexcept
-{
-    if (m_assets.m_async == nullptr)
+    if (m_async == nullptr)
         return AssetProgressUrgency::Idle;
-    const auto progress = m_assets.m_async->progress_on_owner();
+    const auto progress = m_async->progress_on_owner();
     if (progress.blocking)
         return AssetProgressUrgency::Blocking;
     if (progress.background)
@@ -446,17 +446,17 @@ AssetProgressUrgency AssetProgressOrchestrator::urgency_on_owner() const noexcep
     return AssetProgressUrgency::Idle;
 }
 
-void AssetProgressOrchestrator::service_owner_frame() noexcept
+void AssetManager::service_asset_progress_on_owner() noexcept
 {
-    if (m_assets.m_async == nullptr)
+    if (m_async == nullptr)
         return;
-    if (m_assets.m_async->consume_progress_wakeup_on_owner()) {
-        (void)m_assets.m_async->retry_deferred_on_owner();
+    if (m_async->consume_progress_wakeup_on_owner()) {
+        (void)m_async->retry_deferred_on_owner();
         return;
     }
-    if (!m_assets.m_async->progress_on_owner().deferred_request)
+    if (!m_async->progress_on_owner().deferred_request)
         return;
-    (void)m_assets.m_async->retry_deferred_requests_on_owner();
+    (void)m_async->retry_deferred_requests_on_owner();
 }
 
 AssetPath::AssetPath(std::string logical)
@@ -1188,7 +1188,7 @@ std::optional<AudioAssetRequest> AssetManager::resolve_audio_alias(std::string_v
 
 core::DiagnosticResult<void>
 AssetManager::configure_async_requests(jobs::JobExecutor& executor,
-                                       std::shared_ptr<ResidencyManager> residency,
+                                       std::shared_ptr<AssetResidencyManager> residency,
                                        core::AssetTelemetrySink* telemetry) noexcept
 {
     if (residency == nullptr) {
@@ -1485,47 +1485,119 @@ AssetManager::refresh_namespace_on_owner(std::string_view namespace_name) noexce
     return core::Result<AssetSourceGeneration, core::Diagnostic>::success(m_source_generation);
 }
 
+namespace {
+
+struct AsyncDispatchDiagnostics {
+    const char* unavailable_code;
+    const char* missing_loader_message;
+    const char* task_unavailable_code;
+    const char* task_unavailable_message;
+};
+
+template<class Asset, class Loader, class Orchestrator, class MakeTask>
+core::Result<AssetRequestHandle<Asset>, core::Diagnostic>
+dispatch_typed_request(bool async_configured, Loader* loader, Orchestrator* orchestrator,
+                       const AssetCacheKey& key, AssetRequestReason reason,
+                       AssetRequestUrgency urgency, const AsyncDispatchDiagnostics& diag,
+                       MakeTask&& make_task) noexcept
+{
+    if (!async_configured || loader == nullptr) {
+        return core::Result<AssetRequestHandle<Asset>, core::Diagnostic>::failure(
+            {.code = diag.unavailable_code,
+             .message = !async_configured ? "async asset requests are not configured"
+                                          : diag.missing_loader_message});
+    }
+    auto task = make_task();
+    if (task == nullptr) {
+        return core::Result<AssetRequestHandle<Asset>, core::Diagnostic>::failure(
+            {.code = diag.task_unavailable_code, .message = diag.task_unavailable_message});
+    }
+    return orchestrator->request_on_owner(key, reason, std::move(task), urgency);
+}
+
+template<class Loader, class Orchestrator, class MakeTask>
+core::Result<PrefetchTicket, core::Diagnostic>
+dispatch_typed_prefetch(bool async_configured, Loader* loader, Orchestrator* orchestrator,
+                        const AssetCacheKey& key, PrefetchGenerationId generation,
+                        const AsyncDispatchDiagnostics& diag, MakeTask&& make_task) noexcept
+{
+    if (!async_configured || loader == nullptr) {
+        return core::Result<PrefetchTicket, core::Diagnostic>::failure(
+            {.code = diag.unavailable_code,
+             .message = !async_configured ? "async asset requests are not configured"
+                                          : diag.missing_loader_message});
+    }
+    auto task = make_task();
+    if (task == nullptr) {
+        return core::Result<PrefetchTicket, core::Diagnostic>::failure(
+            {.code = diag.task_unavailable_code, .message = diag.task_unavailable_message});
+    }
+    return orchestrator->prefetch_on_owner(key, generation, std::move(task));
+}
+
+constexpr AsyncDispatchDiagnostics kFontDispatch{
+    "assets.async_font_unavailable",
+    "no typed font loader is bound",
+    "assets.font_preparation_unavailable",
+    "bound font loader cannot create asynchronous preparation tasks",
+};
+constexpr AsyncDispatchDiagnostics kTextureDispatch{
+    "assets.async_texture_unavailable",
+    "no typed texture loader is bound",
+    "assets.texture_preparation_unavailable",
+    "bound texture loader cannot create asynchronous preparation tasks",
+};
+constexpr AsyncDispatchDiagnostics kHotspotMaskDispatch{
+    "assets.hotspot_mask.unavailable",
+    "no hotspot mask loader is bound",
+    "assets.hotspot_mask.preparation_unavailable",
+    "bound hotspot mask loader cannot create a preparation task",
+};
+constexpr AsyncDispatchDiagnostics kShaderDispatch{
+    "assets.async_shader_unavailable",
+    "no typed shader program loader is bound",
+    "assets.shader_preparation_unavailable",
+    "bound shader loader cannot create asynchronous preparation tasks",
+};
+constexpr AsyncDispatchDiagnostics kMaterialDispatch{
+    "assets.async_material_unavailable",
+    "no typed material loader is bound",
+    "assets.material_preparation_unavailable",
+    "bound material loader cannot create asynchronous preparation tasks",
+};
+constexpr AsyncDispatchDiagnostics kAudioDispatch{
+    "assets.async_audio_unavailable",
+    "no typed audio loader is bound",
+    "assets.audio_preparation_unavailable",
+    "bound audio loader cannot create asynchronous preparation tasks",
+};
+
+} // namespace
+
 core::Result<AssetRequestHandle<FontAsset>, core::Diagnostic>
 AssetManager::request_font(const FontAssetRequest& request, AssetRequestReason reason,
                            AssetRequestUrgency urgency) noexcept
 {
-    if (m_async == nullptr || m_font_loader == nullptr) {
-        return core::Result<AssetRequestHandle<FontAsset>, core::Diagnostic>::failure(
-            {.code = "assets.async_font_unavailable",
-             .message = m_async == nullptr ? "async asset requests are not configured"
-                                           : "no typed font loader is bound"});
-    }
     auto resolved = canonical_font_source_request(request, m_font_config);
-    auto task = m_font_loader->create_font_preparation_task(resolved);
-    if (task == nullptr) {
-        return core::Result<AssetRequestHandle<FontAsset>, core::Diagnostic>::failure(
-            {.code = "assets.font_preparation_unavailable",
-             .message = "bound font loader cannot create asynchronous preparation tasks"});
-    }
-    return m_async->fonts.request_on_owner(make_font_cache_key(resolved, m_source_generation),
-                                           reason, std::move(task), urgency);
+    const auto key = make_font_cache_key(resolved, m_source_generation);
+    return dispatch_typed_request<FontAsset>(
+        m_async != nullptr, m_font_loader, m_async ? &m_async->fonts : nullptr, key, reason,
+        urgency, kFontDispatch,
+        [&] { return m_font_loader->create_font_preparation_task(resolved); });
 }
 
 core::Result<AssetRequestHandle<TextureAsset>, core::Diagnostic>
 AssetManager::request_texture(const TextureAssetRequest& request, AssetRequestReason reason,
                               AssetRequestUrgency urgency) const noexcept
 {
-    if (m_async == nullptr || m_texture_loader == nullptr) {
-        return core::Result<AssetRequestHandle<TextureAsset>, core::Diagnostic>::failure(
-            {.code = "assets.async_texture_unavailable",
-             .message = m_async == nullptr ? "async asset requests are not configured"
-                                           : "no typed texture loader is bound"});
-    }
     const auto key = make_texture_cache_key(request, m_source_generation);
-    auto task = request.video_session
-                    ? request.video_session->create_texture_preparation_task(request)
-                    : m_texture_loader->create_texture_preparation_task(request);
-    if (task == nullptr) {
-        return core::Result<AssetRequestHandle<TextureAsset>, core::Diagnostic>::failure(
-            {.code = "assets.texture_preparation_unavailable",
-             .message = "bound texture loader cannot create asynchronous preparation tasks"});
-    }
-    return m_async->textures.request_on_owner(key, reason, std::move(task), urgency);
+    return dispatch_typed_request<TextureAsset>(
+        m_async != nullptr, m_texture_loader, m_async ? &m_async->textures : nullptr, key, reason,
+        urgency, kTextureDispatch, [&] {
+            return request.video_session
+                       ? request.video_session->create_texture_preparation_task(request)
+                       : m_texture_loader->create_texture_preparation_task(request);
+        });
 }
 
 core::Result<AssetRequestHandle<HotspotMaskAsset>, core::Diagnostic>
@@ -1533,10 +1605,10 @@ AssetManager::request_hotspot_mask(const HotspotMaskAssetRequest& request,
                                    AssetRequestReason reason, AssetRequestUrgency urgency) noexcept
 {
     if (m_async == nullptr || m_hotspot_mask_loader == nullptr) {
-        return core::Result<AssetRequestHandle<HotspotMaskAsset>, core::Diagnostic>::failure(
-            {.code = "assets.hotspot_mask.unavailable",
-             .message = m_async == nullptr ? "async asset requests are not configured"
-                                           : "no hotspot mask loader is bound"});
+        return dispatch_typed_request<HotspotMaskAsset>(
+            m_async != nullptr, m_hotspot_mask_loader, m_async ? &m_async->hotspot_masks : nullptr,
+            AssetCacheKey{}, reason, urgency, kHotspotMaskDispatch,
+            [] { return std::unique_ptr<AssetPreparationTask<HotspotMaskAsset>>{}; });
     }
     const auto key = make_hotspot_mask_cache_key(request, m_source_generation);
     const auto [found, inserted] = m_hotspot_mask_requests.emplace(key, request);
@@ -1545,13 +1617,10 @@ AssetManager::request_hotspot_mask(const HotspotMaskAssetRequest& request,
             {.code = "assets.hotspot_mask.request_mismatch",
              .message = "hotspot mask owner was requested with different dimensions or regions"});
     }
-    auto task = m_hotspot_mask_loader->create_hotspot_mask_preparation_task(request);
-    if (task == nullptr) {
-        return core::Result<AssetRequestHandle<HotspotMaskAsset>, core::Diagnostic>::failure(
-            {.code = "assets.hotspot_mask.preparation_unavailable",
-             .message = "bound hotspot mask loader cannot create a preparation task"});
-    }
-    return m_async->hotspot_masks.request_on_owner(key, reason, std::move(task), urgency);
+    return dispatch_typed_request<HotspotMaskAsset>(
+        true, m_hotspot_mask_loader, &m_async->hotspot_masks, key, reason, urgency,
+        kHotspotMaskDispatch,
+        [&] { return m_hotspot_mask_loader->create_hotspot_mask_preparation_task(request); });
 }
 
 core::Result<AssetRequestHandle<ShaderProgramAsset>, core::Diagnostic>
@@ -1559,102 +1628,55 @@ AssetManager::request_shader_program(const ShaderProgramAssetRequest& request,
                                      AssetRequestReason reason,
                                      AssetRequestUrgency urgency) noexcept
 {
-    if (m_async == nullptr || m_shader_program_loader == nullptr) {
-        return core::Result<AssetRequestHandle<ShaderProgramAsset>, core::Diagnostic>::failure(
-            {.code = "assets.async_shader_unavailable",
-             .message = m_async == nullptr ? "async asset requests are not configured"
-                                           : "no typed shader program loader is bound"});
-    }
-    auto task = m_shader_program_loader->create_shader_program_preparation_task(request);
-    if (task == nullptr) {
-        return core::Result<AssetRequestHandle<ShaderProgramAsset>, core::Diagnostic>::failure(
-            {.code = "assets.shader_preparation_unavailable",
-             .message = "bound shader loader cannot create asynchronous preparation tasks"});
-    }
-    return m_async->shaders.request_on_owner(
-        make_shader_program_cache_key(request, m_source_generation), reason, std::move(task),
-        urgency);
+    const auto key = make_shader_program_cache_key(request, m_source_generation);
+    return dispatch_typed_request<ShaderProgramAsset>(
+        m_async != nullptr, m_shader_program_loader, m_async ? &m_async->shaders : nullptr, key,
+        reason, urgency, kShaderDispatch,
+        [&] { return m_shader_program_loader->create_shader_program_preparation_task(request); });
 }
 
 core::Result<AssetRequestHandle<MaterialAsset>, core::Diagnostic>
 AssetManager::request_material(const MaterialAssetRequest& request, AssetRequestReason reason,
                                AssetRequestUrgency urgency) noexcept
 {
-    if (m_async == nullptr || m_material_loader == nullptr) {
-        return core::Result<AssetRequestHandle<MaterialAsset>, core::Diagnostic>::failure(
-            {.code = "assets.async_material_unavailable",
-             .message = m_async == nullptr ? "async asset requests are not configured"
-                                           : "no typed material loader is bound"});
-    }
-    auto task = m_material_loader->create_material_preparation_task(request);
-    if (task == nullptr) {
-        return core::Result<AssetRequestHandle<MaterialAsset>, core::Diagnostic>::failure(
-            {.code = "assets.material_preparation_unavailable",
-             .message = "bound material loader cannot create asynchronous preparation tasks"});
-    }
-    return m_async->materials.request_on_owner(
-        make_material_cache_key(request, m_source_generation), reason, std::move(task), urgency);
+    const auto key = make_material_cache_key(request, m_source_generation);
+    return dispatch_typed_request<MaterialAsset>(
+        m_async != nullptr, m_material_loader, m_async ? &m_async->materials : nullptr, key, reason,
+        urgency, kMaterialDispatch,
+        [&] { return m_material_loader->create_material_preparation_task(request); });
 }
 
 core::Result<AssetRequestHandle<AudioAsset>, core::Diagnostic>
 AssetManager::request_audio(const AudioAssetRequest& request, AssetRequestReason reason,
                             AssetRequestUrgency urgency) noexcept
 {
-    if (m_async == nullptr || m_audio_loader == nullptr) {
-        return core::Result<AssetRequestHandle<AudioAsset>, core::Diagnostic>::failure(
-            {.code = "assets.async_audio_unavailable",
-             .message = m_async == nullptr ? "async asset requests are not configured"
-                                           : "no typed audio loader is bound"});
-    }
-    auto task = m_audio_loader->create_audio_preparation_task(request);
-    if (task == nullptr) {
-        return core::Result<AssetRequestHandle<AudioAsset>, core::Diagnostic>::failure(
-            {.code = "assets.audio_preparation_unavailable",
-             .message = "bound audio loader cannot create asynchronous preparation tasks"});
-    }
-    return m_async->audio.request_on_owner(make_audio_cache_key(request, m_source_generation),
-                                           reason, std::move(task), urgency);
+    const auto key = make_audio_cache_key(request, m_source_generation);
+    return dispatch_typed_request<AudioAsset>(
+        m_async != nullptr, m_audio_loader, m_async ? &m_async->audio : nullptr, key, reason,
+        urgency, kAudioDispatch,
+        [&] { return m_audio_loader->create_audio_preparation_task(request); });
 }
 
 core::Result<PrefetchTicket, core::Diagnostic>
 AssetManager::prefetch_font(const FontAssetRequest& request,
                             PrefetchGenerationId generation) noexcept
 {
-    if (m_async == nullptr || m_font_loader == nullptr) {
-        return core::Result<PrefetchTicket, core::Diagnostic>::failure(
-            {.code = "assets.async_font_unavailable",
-             .message = m_async == nullptr ? "async asset requests are not configured"
-                                           : "no typed font loader is bound"});
-    }
     auto resolved = canonical_font_source_request(request, m_font_config);
-    auto task = m_font_loader->create_font_preparation_task(resolved);
-    if (task == nullptr) {
-        return core::Result<PrefetchTicket, core::Diagnostic>::failure(
-            {.code = "assets.font_preparation_unavailable",
-             .message = "bound font loader cannot create asynchronous preparation tasks"});
-    }
-    return m_async->fonts.prefetch_on_owner(make_font_cache_key(resolved, m_source_generation),
-                                            generation, std::move(task));
+    const auto key = make_font_cache_key(resolved, m_source_generation);
+    return dispatch_typed_prefetch(
+        m_async != nullptr, m_font_loader, m_async ? &m_async->fonts : nullptr, key, generation,
+        kFontDispatch, [&] { return m_font_loader->create_font_preparation_task(resolved); });
 }
 
 core::Result<PrefetchTicket, core::Diagnostic>
 AssetManager::prefetch_texture(const TextureAssetRequest& request,
                                PrefetchGenerationId generation) const noexcept
 {
-    if (m_async == nullptr || m_texture_loader == nullptr) {
-        return core::Result<PrefetchTicket, core::Diagnostic>::failure(
-            {.code = "assets.async_texture_unavailable",
-             .message = m_async == nullptr ? "async asset requests are not configured"
-                                           : "no typed texture loader is bound"});
-    }
     const auto key = make_texture_cache_key(request, m_source_generation);
-    auto task = m_texture_loader->create_texture_preparation_task(request);
-    if (task == nullptr) {
-        return core::Result<PrefetchTicket, core::Diagnostic>::failure(
-            {.code = "assets.texture_preparation_unavailable",
-             .message = "bound texture loader cannot create asynchronous preparation tasks"});
-    }
-    return m_async->textures.prefetch_on_owner(key, generation, std::move(task));
+    return dispatch_typed_prefetch(
+        m_async != nullptr, m_texture_loader, m_async ? &m_async->textures : nullptr, key,
+        generation, kTextureDispatch,
+        [&] { return m_texture_loader->create_texture_preparation_task(request); });
 }
 
 core::Result<PrefetchTicket, core::Diagnostic>
@@ -1662,10 +1684,10 @@ AssetManager::prefetch_hotspot_mask(const HotspotMaskAssetRequest& request,
                                     PrefetchGenerationId generation) noexcept
 {
     if (m_async == nullptr || m_hotspot_mask_loader == nullptr) {
-        return core::Result<PrefetchTicket, core::Diagnostic>::failure(
-            {.code = "assets.hotspot_mask.unavailable",
-             .message = m_async == nullptr ? "async asset requests are not configured"
-                                           : "no hotspot mask loader is bound"});
+        return dispatch_typed_prefetch(
+            m_async != nullptr, m_hotspot_mask_loader, m_async ? &m_async->hotspot_masks : nullptr,
+            AssetCacheKey{}, generation, kHotspotMaskDispatch,
+            [] { return std::unique_ptr<AssetPreparationTask<HotspotMaskAsset>>{}; });
     }
     const auto key = make_hotspot_mask_cache_key(request, m_source_generation);
     const auto [found, inserted] = m_hotspot_mask_requests.emplace(key, request);
@@ -1674,110 +1696,87 @@ AssetManager::prefetch_hotspot_mask(const HotspotMaskAssetRequest& request,
             {.code = "assets.hotspot_mask.request_mismatch",
              .message = "hotspot mask owner was requested with different dimensions or regions"});
     }
-    auto task = m_hotspot_mask_loader->create_hotspot_mask_preparation_task(request);
-    if (task == nullptr) {
-        return core::Result<PrefetchTicket, core::Diagnostic>::failure(
-            {.code = "assets.hotspot_mask.preparation_unavailable",
-             .message = "bound hotspot mask loader cannot create a preparation task"});
-    }
-    return m_async->hotspot_masks.prefetch_on_owner(key, generation, std::move(task));
+    return dispatch_typed_prefetch(
+        true, m_hotspot_mask_loader, &m_async->hotspot_masks, key, generation, kHotspotMaskDispatch,
+        [&] { return m_hotspot_mask_loader->create_hotspot_mask_preparation_task(request); });
 }
 
 core::Result<PrefetchTicket, core::Diagnostic>
 AssetManager::prefetch_shader_program(const ShaderProgramAssetRequest& request,
                                       PrefetchGenerationId generation) noexcept
 {
-    if (m_async == nullptr || m_shader_program_loader == nullptr) {
-        return core::Result<PrefetchTicket, core::Diagnostic>::failure(
-            {.code = "assets.async_shader_unavailable",
-             .message = m_async == nullptr ? "async asset requests are not configured"
-                                           : "no typed shader program loader is bound"});
-    }
-    auto task = m_shader_program_loader->create_shader_program_preparation_task(request);
-    if (task == nullptr) {
-        return core::Result<PrefetchTicket, core::Diagnostic>::failure(
-            {.code = "assets.shader_preparation_unavailable",
-             .message = "bound shader loader cannot create asynchronous preparation tasks"});
-    }
-    return m_async->shaders.prefetch_on_owner(
-        make_shader_program_cache_key(request, m_source_generation), generation, std::move(task));
+    const auto key = make_shader_program_cache_key(request, m_source_generation);
+    return dispatch_typed_prefetch(
+        m_async != nullptr, m_shader_program_loader, m_async ? &m_async->shaders : nullptr, key,
+        generation, kShaderDispatch,
+        [&] { return m_shader_program_loader->create_shader_program_preparation_task(request); });
 }
 
 core::Result<PrefetchTicket, core::Diagnostic>
 AssetManager::prefetch_material(const MaterialAssetRequest& request,
                                 PrefetchGenerationId generation) noexcept
 {
-    if (m_async == nullptr || m_material_loader == nullptr) {
-        return core::Result<PrefetchTicket, core::Diagnostic>::failure(
-            {.code = "assets.async_material_unavailable",
-             .message = m_async == nullptr ? "async asset requests are not configured"
-                                           : "no typed material loader is bound"});
-    }
-    auto task = m_material_loader->create_material_preparation_task(request);
-    if (task == nullptr) {
-        return core::Result<PrefetchTicket, core::Diagnostic>::failure(
-            {.code = "assets.material_preparation_unavailable",
-             .message = "bound material loader cannot create asynchronous preparation tasks"});
-    }
-    return m_async->materials.prefetch_on_owner(
-        make_material_cache_key(request, m_source_generation), generation, std::move(task));
+    const auto key = make_material_cache_key(request, m_source_generation);
+    return dispatch_typed_prefetch(
+        m_async != nullptr, m_material_loader, m_async ? &m_async->materials : nullptr, key,
+        generation, kMaterialDispatch,
+        [&] { return m_material_loader->create_material_preparation_task(request); });
 }
 
 core::Result<PrefetchTicket, core::Diagnostic>
 AssetManager::prefetch_audio(const AudioAssetRequest& request,
                              PrefetchGenerationId generation) noexcept
 {
-    if (m_async == nullptr || m_audio_loader == nullptr) {
-        return core::Result<PrefetchTicket, core::Diagnostic>::failure(
-            {.code = "assets.async_audio_unavailable",
-             .message = m_async == nullptr ? "async asset requests are not configured"
-                                           : "no typed audio loader is bound"});
-    }
-    auto task = m_audio_loader->create_audio_preparation_task(request);
-    if (task == nullptr) {
-        return core::Result<PrefetchTicket, core::Diagnostic>::failure(
-            {.code = "assets.audio_preparation_unavailable",
-             .message = "bound audio loader cannot create asynchronous preparation tasks"});
-    }
-    return m_async->audio.prefetch_on_owner(make_audio_cache_key(request, m_source_generation),
-                                            generation, std::move(task));
+    const auto key = make_audio_cache_key(request, m_source_generation);
+    return dispatch_typed_prefetch(
+        m_async != nullptr, m_audio_loader, m_async ? &m_async->audio : nullptr, key, generation,
+        kAudioDispatch, [&] { return m_audio_loader->create_audio_preparation_task(request); });
 }
 
-void AssetManager::stage_candidate_leases_on_owner(StructuredAssetLeaseSet leases) noexcept
+void AssetManager::stage_candidate_leases_on_owner(AssetLeaseLookupScope scope,
+                                                   StructuredAssetLeaseSet leases) noexcept
 {
     if (m_leases == nullptr)
         m_leases = std::make_unique<LeaseState>();
-    m_leases->candidate = std::move(leases);
+    m_leases->slot(scope).candidate = std::move(leases);
 }
 
-void AssetManager::commit_candidate_leases_on_owner() noexcept
-{
-    if (m_leases == nullptr || !m_leases->candidate)
-        return;
-    m_leases->previous_published = std::move(m_leases->published);
-    m_leases->published = std::move(m_leases->candidate);
-    m_leases->candidate.reset();
-}
-
-void AssetManager::rollback_candidate_leases_on_owner() noexcept
-{
-    if (m_leases != nullptr)
-        m_leases->candidate.reset();
-}
-
-void AssetManager::clear_previous_published_leases_on_owner() noexcept
-{
-    if (m_leases != nullptr)
-        m_leases->previous_published.reset();
-}
-
-void AssetManager::clear_published_leases_on_owner() noexcept
+void AssetManager::commit_candidate_leases_on_owner(AssetLeaseLookupScope scope,
+                                                    bool retain_predecessor) noexcept
 {
     if (m_leases == nullptr)
         return;
-    m_leases->candidate.reset();
-    m_leases->published.reset();
-    m_leases->previous_published.reset();
+    auto& slot = m_leases->slot(scope);
+    if (!slot.candidate)
+        return;
+    if (scope == AssetLeaseLookupScope::Runtime && retain_predecessor)
+        slot.previous_published = std::move(slot.published);
+    else
+        slot.previous_published.reset();
+    slot.published = std::move(slot.candidate);
+    slot.candidate.reset();
+}
+
+void AssetManager::rollback_candidate_leases_on_owner(AssetLeaseLookupScope scope) noexcept
+{
+    if (m_leases != nullptr)
+        m_leases->slot(scope).candidate.reset();
+}
+
+void AssetManager::clear_previous_published_leases_on_owner(AssetLeaseLookupScope scope) noexcept
+{
+    if (m_leases != nullptr)
+        m_leases->slot(scope).previous_published.reset();
+}
+
+void AssetManager::clear_published_leases_on_owner(AssetLeaseLookupScope scope) noexcept
+{
+    if (m_leases == nullptr)
+        return;
+    auto& slot = m_leases->slot(scope);
+    slot.candidate.reset();
+    slot.published.reset();
+    slot.previous_published.reset();
 }
 
 void AssetManager::set_supplemental_leases_on_owner(StructuredAssetLeaseSet leases) noexcept
@@ -1793,48 +1792,22 @@ void AssetManager::clear_supplemental_leases_on_owner() noexcept
         m_leases->supplemental.reset();
 }
 
-void AssetManager::stage_focused_candidate_leases_on_owner(StructuredAssetLeaseSet leases) noexcept
-{
-    if (m_leases == nullptr)
-        m_leases = std::make_unique<LeaseState>();
-    m_leases->focused_candidate = std::move(leases);
-}
-
-void AssetManager::commit_focused_candidate_leases_on_owner() noexcept
-{
-    if (m_leases == nullptr || !m_leases->focused_candidate)
-        return;
-    m_leases->focused_published = std::move(m_leases->focused_candidate);
-    m_leases->focused_candidate.reset();
-}
-
-void AssetManager::rollback_focused_candidate_leases_on_owner() noexcept
-{
-    if (m_leases != nullptr)
-        m_leases->focused_candidate.reset();
-}
-
-void AssetManager::clear_focused_published_leases_on_owner() noexcept
-{
-    if (m_leases == nullptr)
-        return;
-    m_leases->focused_candidate.reset();
-    m_leases->focused_published.reset();
-}
-
 bool AssetManager::has_candidate_leases_on_owner() const noexcept
 {
-    return m_leases != nullptr && m_leases->candidate.has_value();
+    return m_leases != nullptr &&
+           m_leases->slot(AssetLeaseLookupScope::Runtime).candidate.has_value();
 }
 
 bool AssetManager::has_published_leases_on_owner() const noexcept
 {
-    return m_leases != nullptr && m_leases->published.has_value();
+    return m_leases != nullptr &&
+           m_leases->slot(AssetLeaseLookupScope::Runtime).published.has_value();
 }
 
 bool AssetManager::has_previous_published_leases_on_owner() const noexcept
 {
-    return m_leases != nullptr && m_leases->previous_published.has_value();
+    return m_leases != nullptr &&
+           m_leases->slot(AssetLeaseLookupScope::Runtime).previous_published.has_value();
 }
 
 bool AssetManager::has_supplemental_leases_on_owner() const noexcept
@@ -1844,49 +1817,35 @@ bool AssetManager::has_supplemental_leases_on_owner() const noexcept
 
 bool AssetManager::has_focused_candidate_leases_on_owner() const noexcept
 {
-    return m_leases != nullptr && m_leases->focused_candidate.has_value();
+    return m_leases != nullptr &&
+           m_leases->slot(AssetLeaseLookupScope::FocusedPreview).candidate.has_value();
 }
 
 bool AssetManager::has_focused_published_leases_on_owner() const noexcept
 {
-    return m_leases != nullptr && m_leases->focused_published.has_value();
+    return m_leases != nullptr &&
+           m_leases->slot(AssetLeaseLookupScope::FocusedPreview).published.has_value();
 }
 
 namespace {
 
 template<class Lease, class ExactLookup, class CommittedLookup>
-const Lease* find_leased_asset(AssetLeaseLookupScope scope,
-                               const std::optional<StructuredAssetLeaseSet>& candidate,
-                               const std::optional<StructuredAssetLeaseSet>& published,
-                               const std::optional<StructuredAssetLeaseSet>& previous_published,
+const Lease* find_leased_asset(const PublicationSlot& slot,
                                const std::optional<StructuredAssetLeaseSet>& supplemental,
-                               const std::optional<StructuredAssetLeaseSet>& focused_candidate,
-                               const std::optional<StructuredAssetLeaseSet>& focused_published,
                                ExactLookup&& exact_lookup,
                                CommittedLookup&& committed_lookup) noexcept
 {
-    if (scope == AssetLeaseLookupScope::FocusedPreview) {
-        if (focused_candidate) {
-            if (const auto* lease = exact_lookup(*focused_candidate))
-                return lease;
-        }
-        if (focused_published) {
-            if (const auto* lease = committed_lookup(*focused_published))
-                return lease;
-        }
-    } else {
-        if (candidate) {
-            if (const auto* lease = exact_lookup(*candidate))
-                return lease;
-        }
-        if (published) {
-            if (const auto* lease = committed_lookup(*published))
-                return lease;
-        }
-        if (previous_published) {
-            if (const auto* lease = committed_lookup(*previous_published))
-                return lease;
-        }
+    if (slot.candidate) {
+        if (const auto* lease = exact_lookup(*slot.candidate))
+            return lease;
+    }
+    if (slot.published) {
+        if (const auto* lease = committed_lookup(*slot.published))
+            return lease;
+    }
+    if (slot.previous_published) {
+        if (const auto* lease = committed_lookup(*slot.previous_published))
+            return lease;
     }
     return supplemental ? exact_lookup(*supplemental) : nullptr;
 }
@@ -1902,8 +1861,7 @@ AssetManager::leased_font_on_owner(const FontAssetRequest& request,
     if (m_leases == nullptr)
         return nullptr;
     return find_leased_asset<AssetLease<FontAsset>>(
-        scope, m_leases->candidate, m_leases->published, m_leases->previous_published,
-        m_leases->supplemental, m_leases->focused_candidate, m_leases->focused_published,
+        m_leases->slot(scope), m_leases->supplemental,
         [&](const auto& set) { return set.find_font(key); },
         [&](const auto& set) { return set.find_font_by_identity(key.stable_identity); });
 }
@@ -1916,8 +1874,7 @@ AssetManager::leased_texture_on_owner(const TextureAssetRequest& request,
     if (m_leases == nullptr)
         return nullptr;
     return find_leased_asset<AssetLease<TextureAsset>>(
-        scope, m_leases->candidate, m_leases->published, m_leases->previous_published,
-        m_leases->supplemental, m_leases->focused_candidate, m_leases->focused_published,
+        m_leases->slot(scope), m_leases->supplemental,
         [&](const auto& set) { return set.find_texture(key); },
         [&](const auto& set) { return set.find_texture_by_identity(key.stable_identity); });
 }
@@ -1930,8 +1887,7 @@ AssetManager::leased_hotspot_mask_on_owner(const HotspotMaskAssetRequest& reques
     if (m_leases == nullptr)
         return nullptr;
     return find_leased_asset<AssetLease<HotspotMaskAsset>>(
-        scope, m_leases->candidate, m_leases->published, m_leases->previous_published,
-        m_leases->supplemental, m_leases->focused_candidate, m_leases->focused_published,
+        m_leases->slot(scope), m_leases->supplemental,
         [&](const auto& set) { return set.find_hotspot_mask(key); },
         [&](const auto& set) { return set.find_hotspot_mask_by_identity(key.stable_identity); });
 }
@@ -1944,8 +1900,7 @@ AssetManager::leased_shader_program_on_owner(const ShaderProgramAssetRequest& re
     if (m_leases == nullptr)
         return nullptr;
     return find_leased_asset<AssetLease<ShaderProgramAsset>>(
-        scope, m_leases->candidate, m_leases->published, m_leases->previous_published,
-        m_leases->supplemental, m_leases->focused_candidate, m_leases->focused_published,
+        m_leases->slot(scope), m_leases->supplemental,
         [&](const auto& set) { return set.find_shader_program(key); },
         [&](const auto& set) { return set.find_shader_program_by_identity(key.stable_identity); });
 }
@@ -1958,8 +1913,7 @@ AssetManager::leased_material_on_owner(const MaterialAssetRequest& request,
     if (m_leases == nullptr)
         return nullptr;
     return find_leased_asset<AssetLease<MaterialAsset>>(
-        scope, m_leases->candidate, m_leases->published, m_leases->previous_published,
-        m_leases->supplemental, m_leases->focused_candidate, m_leases->focused_published,
+        m_leases->slot(scope), m_leases->supplemental,
         [&](const auto& set) { return set.find_material(key); },
         [&](const auto& set) { return set.find_material_by_identity(key.stable_identity); });
 }
@@ -1972,8 +1926,7 @@ AssetManager::leased_audio_on_owner(const AudioAssetRequest& request,
     if (m_leases == nullptr)
         return nullptr;
     return find_leased_asset<AssetLease<AudioAsset>>(
-        scope, m_leases->candidate, m_leases->published, m_leases->previous_published,
-        m_leases->supplemental, m_leases->focused_candidate, m_leases->focused_published,
+        m_leases->slot(scope), m_leases->supplemental,
         [&](const auto& set) { return set.find_audio(key); },
         [&](const auto& set) { return set.find_audio_by_identity(key.stable_identity); });
 }
@@ -1994,11 +1947,13 @@ std::string AssetManager::describe_texture_lease_lookup_on_owner(const TextureAs
     const auto describe = [](const std::optional<StructuredAssetLeaseSet>& leases) {
         return leases ? leases->describe_texture_keys() : std::string{"<absent>"};
     };
-    result += " candidate=[" + describe(m_leases->candidate) + "]";
-    result += " published=[" + describe(m_leases->published) + "]";
-    result += " previous-published=[" + describe(m_leases->previous_published) + "]";
-    result += " focused-candidate=[" + describe(m_leases->focused_candidate) + "]";
-    result += " focused-published=[" + describe(m_leases->focused_published) + "]";
+    const auto& runtime = m_leases->slot(AssetLeaseLookupScope::Runtime);
+    const auto& focused = m_leases->slot(AssetLeaseLookupScope::FocusedPreview);
+    result += " candidate=[" + describe(runtime.candidate) + "]";
+    result += " published=[" + describe(runtime.published) + "]";
+    result += " previous-published=[" + describe(runtime.previous_published) + "]";
+    result += " focused-candidate=[" + describe(focused.candidate) + "]";
+    result += " focused-published=[" + describe(focused.published) + "]";
     result += " supplemental=[" + describe(m_leases->supplemental) + "]";
     return result;
 }

@@ -61,14 +61,10 @@ public:
     ~TextFontAssetLoader() override;
 
     void set_default_alias(std::string alias);
-    [[nodiscard]] assets::AssetLoadResult<assets::FontAsset>
-    load_font(const assets::FontAssetRequest& request) override;
     [[nodiscard]] std::unique_ptr<assets::AssetPreparationTask<assets::FontAsset>>
     create_font_preparation_task(const assets::FontAssetRequest& request) override;
 
 private:
-    void ensure_configured_families();
-    [[nodiscard]] FontFamilyHandle ensure_system_family();
     [[nodiscard]] std::optional<FontFamilyDesc>
     preparation_family_for_request(const assets::FontAssetRequest& request) const;
     [[nodiscard]] core::Result<assets::PreparedAsset<assets::FontAsset>, core::Diagnostics>
@@ -77,8 +73,6 @@ private:
 
     const assets::AssetManager& m_assets;
     TextEngine& m_text_engine;
-    FontFamilyHandle m_system_family{};
-    std::vector<std::string> m_registered_family_aliases;
     std::string m_default_alias = std::string(kSystemFontAlias);
     std::shared_ptr<FontSourceResidencyState> m_residency_state;
 };

@@ -43,9 +43,9 @@ core::Diagnostic group_diagnostic(std::string code, std::string message)
     return {.code = std::move(code), .message = std::move(message)};
 }
 
-std::string_view publication_diagnostic_code(MandatoryPublicationScopeKind scope) noexcept
+std::string_view publication_diagnostic_code(AssetLeaseLookupScope scope) noexcept
 {
-    return scope == MandatoryPublicationScopeKind::Runtime
+    return scope == AssetLeaseLookupScope::Runtime
                ? std::string_view{"assets.mandatory_publication.runtime"}
                : std::string_view{"assets.mandatory_publication.focused_preview"};
 }
@@ -259,52 +259,30 @@ core::Result<StructuredAssetRequestHandle, core::Diagnostic>
 submit_request(AssetManager& assets, const StructuredAssetRequestDescriptor& descriptor,
                AssetRequestReason reason) noexcept
 {
+    const auto wrap =
+        [](auto result) -> core::Result<StructuredAssetRequestHandle, core::Diagnostic> {
+        if (!result) {
+            return core::Result<StructuredAssetRequestHandle, core::Diagnostic>::failure(
+                std::move(result).error());
+        }
+        return core::Result<StructuredAssetRequestHandle, core::Diagnostic>::success(
+            StructuredAssetRequestHandle{std::move(*result.value_if())});
+    };
     return std::visit(
         [&](const auto& request) -> core::Result<StructuredAssetRequestHandle, core::Diagnostic> {
             using T = std::decay_t<decltype(request)>;
-            if constexpr (std::is_same_v<T, FontAssetRequest>) {
-                auto result = assets.request_font(request, reason);
-                if (!result)
-                    return core::Result<StructuredAssetRequestHandle, core::Diagnostic>::failure(
-                        std::move(result).error());
-                return core::Result<StructuredAssetRequestHandle, core::Diagnostic>::success(
-                    StructuredAssetRequestHandle{std::move(*result.value_if())});
-            } else if constexpr (std::is_same_v<T, TextureAssetRequest>) {
-                auto result = assets.request_texture(request, reason);
-                if (!result)
-                    return core::Result<StructuredAssetRequestHandle, core::Diagnostic>::failure(
-                        std::move(result).error());
-                return core::Result<StructuredAssetRequestHandle, core::Diagnostic>::success(
-                    StructuredAssetRequestHandle{std::move(*result.value_if())});
-            } else if constexpr (std::is_same_v<T, HotspotMaskAssetRequest>) {
-                auto result = assets.request_hotspot_mask(request, reason);
-                if (!result)
-                    return core::Result<StructuredAssetRequestHandle, core::Diagnostic>::failure(
-                        std::move(result).error());
-                return core::Result<StructuredAssetRequestHandle, core::Diagnostic>::success(
-                    StructuredAssetRequestHandle{std::move(*result.value_if())});
-            } else if constexpr (std::is_same_v<T, ShaderProgramAssetRequest>) {
-                auto result = assets.request_shader_program(request, reason);
-                if (!result)
-                    return core::Result<StructuredAssetRequestHandle, core::Diagnostic>::failure(
-                        std::move(result).error());
-                return core::Result<StructuredAssetRequestHandle, core::Diagnostic>::success(
-                    StructuredAssetRequestHandle{std::move(*result.value_if())});
-            } else if constexpr (std::is_same_v<T, MaterialAssetRequest>) {
-                auto result = assets.request_material(request, reason);
-                if (!result)
-                    return core::Result<StructuredAssetRequestHandle, core::Diagnostic>::failure(
-                        std::move(result).error());
-                return core::Result<StructuredAssetRequestHandle, core::Diagnostic>::success(
-                    StructuredAssetRequestHandle{std::move(*result.value_if())});
-            } else {
-                auto result = assets.request_audio(request, reason);
-                if (!result)
-                    return core::Result<StructuredAssetRequestHandle, core::Diagnostic>::failure(
-                        std::move(result).error());
-                return core::Result<StructuredAssetRequestHandle, core::Diagnostic>::success(
-                    StructuredAssetRequestHandle{std::move(*result.value_if())});
-            }
+            if constexpr (std::is_same_v<T, FontAssetRequest>)
+                return wrap(assets.request_font(request, reason));
+            else if constexpr (std::is_same_v<T, TextureAssetRequest>)
+                return wrap(assets.request_texture(request, reason));
+            else if constexpr (std::is_same_v<T, HotspotMaskAssetRequest>)
+                return wrap(assets.request_hotspot_mask(request, reason));
+            else if constexpr (std::is_same_v<T, ShaderProgramAssetRequest>)
+                return wrap(assets.request_shader_program(request, reason));
+            else if constexpr (std::is_same_v<T, MaterialAssetRequest>)
+                return wrap(assets.request_material(request, reason));
+            else
+                return wrap(assets.request_audio(request, reason));
         },
         descriptor.request);
 }
@@ -756,7 +734,7 @@ bool MandatoryPublicationTransaction::active_on_owner() const noexcept
 }
 
 MandatoryPublicationScope::MandatoryPublicationScope(AssetManager& assets,
-                                                     MandatoryPublicationScopeKind kind) noexcept
+                                                     AssetLeaseLookupScope kind) noexcept
     : m_assets(assets), m_kind(kind)
 {
 }
@@ -767,10 +745,7 @@ MandatoryPublicationTransaction MandatoryPublicationScope::begin_transaction_on_
     StructuredAssetLeaseSet leases, AssetSourceGeneration source_generation) noexcept
 {
     rollback_candidate_on_owner();
-    if (m_kind == MandatoryPublicationScopeKind::Runtime)
-        m_assets.stage_candidate_leases_on_owner(std::move(leases));
-    else
-        m_assets.stage_focused_candidate_leases_on_owner(std::move(leases));
+    m_assets.stage_candidate_leases_on_owner(m_kind, std::move(leases));
     m_candidate_active = true;
     m_assets.record_lifecycle_telemetry_on_owner(
         core::AssetTelemetryEventKind::MandatoryCandidateStaged,
@@ -797,13 +772,7 @@ MandatoryPublicationScope::commit_candidate_on_owner(AssetSourceGeneration sourc
              .message = "Mandatory publication candidate belongs to a retired source generation"});
     }
 
-    if (m_kind == MandatoryPublicationScopeKind::Runtime) {
-        m_assets.commit_candidate_leases_on_owner();
-        if (!retain_predecessor)
-            m_assets.clear_previous_published_leases_on_owner();
-    } else {
-        m_assets.commit_focused_candidate_leases_on_owner();
-    }
+    m_assets.commit_candidate_leases_on_owner(m_kind, retain_predecessor);
     m_candidate_active = false;
     m_assets.record_lifecycle_telemetry_on_owner(
         core::AssetTelemetryEventKind::MandatoryPublicationCommitted,
@@ -815,10 +784,7 @@ void MandatoryPublicationScope::rollback_candidate_on_owner() noexcept
 {
     if (!m_candidate_active)
         return;
-    if (m_kind == MandatoryPublicationScopeKind::Runtime)
-        m_assets.rollback_candidate_leases_on_owner();
-    else
-        m_assets.rollback_focused_candidate_leases_on_owner();
+    m_assets.rollback_candidate_leases_on_owner(m_kind);
     m_candidate_active = false;
     m_assets.record_lifecycle_telemetry_on_owner(
         core::AssetTelemetryEventKind::MandatoryPublicationRolledBack,
@@ -827,9 +793,9 @@ void MandatoryPublicationScope::rollback_candidate_on_owner() noexcept
 
 void MandatoryPublicationScope::release_predecessor_on_owner() noexcept
 {
-    if (m_kind == MandatoryPublicationScopeKind::Runtime &&
+    if (m_kind == AssetLeaseLookupScope::Runtime &&
         m_assets.has_previous_published_leases_on_owner()) {
-        m_assets.clear_previous_published_leases_on_owner();
+        m_assets.clear_previous_published_leases_on_owner(m_kind);
         m_assets.record_lifecycle_telemetry_on_owner(
             core::AssetTelemetryEventKind::MandatoryPredecessorReleased,
             publication_diagnostic_code(m_kind));
@@ -839,10 +805,7 @@ void MandatoryPublicationScope::release_predecessor_on_owner() noexcept
 void MandatoryPublicationScope::clear_on_owner() noexcept
 {
     rollback_candidate_on_owner();
-    if (m_kind == MandatoryPublicationScopeKind::Runtime)
-        m_assets.clear_published_leases_on_owner();
-    else
-        m_assets.clear_focused_published_leases_on_owner();
+    m_assets.clear_published_leases_on_owner(m_kind);
 }
 
 RuntimeMandatoryPublicationTransaction::RuntimeMandatoryPublicationTransaction(
@@ -907,8 +870,7 @@ void RuntimeMandatoryPublicationTransaction::rollback_on_owner() noexcept
 
 struct MandatoryAssetGate::Impl {
     explicit Impl(AssetManager& manager) noexcept
-        : assets(manager), publication(manager, MandatoryPublicationScopeKind::Runtime),
-          prefetch(manager)
+        : assets(manager), publication(manager, AssetLeaseLookupScope::Runtime), prefetch(manager)
     {
     }
 

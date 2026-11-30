@@ -18,19 +18,7 @@ float clamp_volume(float value)
     return value;
 }
 
-template<class T> assets::AssetLoadResult<T> fail(std::string message)
-{
-    return {std::nullopt, std::move(message)};
-}
-
 } // namespace
-
-std::unique_ptr<assets::AssetPreparationTask<assets::AudioAsset>>
-AudioBackend::create_audio_preparation_task(const assets::AssetManager&,
-                                            const assets::AudioAssetRequest&)
-{
-    return {};
-}
 
 AudioSystem::AudioSystem() = default;
 AudioSystem::AudioSystem(std::unique_ptr<AudioBackend> backend) : m_backend(std::move(backend)) {}
@@ -91,15 +79,6 @@ AudioBackendStats AudioSystem::backend_stats() const
     if (!m_backend)
         return {};
     return m_backend->stats();
-}
-
-assets::AssetLoadResult<assets::AudioAsset>
-AudioSystem::load_audio(const assets::AudioAssetRequest& request)
-{
-    if (!m_backend || !m_initialized) {
-        return fail<assets::AudioAsset>("audio backend is not initialized");
-    }
-    return m_backend->load_audio(request);
 }
 
 std::unique_ptr<assets::AssetPreparationTask<assets::AudioAsset>>

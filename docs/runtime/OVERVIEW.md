@@ -63,12 +63,12 @@ Use this entrypoint before changing runtime state, playback, Lua scripting, runt
 ## Asset Progress and Presentation Publication
 
 Runtime asset preparation is asynchronous and is serviced through
-`assets::AssetProgressOrchestrator`, owned by the engine owner-frame loop. Request execution priority
+`AssetManager::service_asset_progress_on_owner()`, driven by the engine owner-frame loop. Request execution priority
 and host-blocking urgency are separate contracts: `AssetRequestReason` controls preparation priority,
 while `AssetRequestUrgency` determines whether pending work selects the engine's loading-frame job
 budget. Mandatory publication and causal audio are Blocking; disposable cosmetic audio and editor
 audio-preview requests remain Background while still using Demand priority. Deferred request
-servicing belongs to the progress orchestrator rather than to presentation consumers.
+servicing belongs to `AssetManager`'s owner-frame progress boundary rather than to presentation consumers.
 
 Mandatory presentation assets publish transactionally through `MandatoryPublicationScope`. A ready
 lease set becomes a candidate, remains pinned while backend state is realized, and becomes current
