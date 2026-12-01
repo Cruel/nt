@@ -94,7 +94,8 @@ public:
     [[nodiscard]] noveltea::core::Result<noveltea::core::RuntimePresentationSnapshot, Diagnostics>
     project(const noveltea::core::CompiledProject&, const noveltea::runtime::RuntimeWorld&,
             const noveltea::core::SessionState&, const noveltea::core::ResolvedRoomPresentation*,
-            const std::vector<noveltea::core::SceneStageRoomPresentation>*) const override
+            const std::vector<noveltea::core::SceneStageRoomPresentation>*,
+            noveltea::core::StageProjectionTransaction*) const override
     {
         return noveltea::core::Result<noveltea::core::RuntimePresentationSnapshot,
                                       Diagnostics>::failure({});

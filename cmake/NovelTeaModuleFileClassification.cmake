@@ -183,12 +183,14 @@ set(NOVELTEA_MODULE_FILES_noveltea_presentation
     engine/include/noveltea/presentation/presentation_coordinator.hpp
     engine/include/noveltea/presentation/presentation_operation_requests.hpp
     engine/include/noveltea/presentation/room_presentation.hpp
+    engine/include/noveltea/presentation/room_stage_projection.hpp
     engine/include/noveltea/presentation/runtime_presentation.hpp
     engine/include/noveltea/presentation/runtime_layout_manager.hpp
     engine/include/noveltea/presentation/runtime_system_layouts.hpp
     engine/src/presentation/presentation_coordinator.cpp
     engine/src/presentation/presentation_operation_requests.cpp
     engine/src/presentation/room_presentation.cpp
+    engine/src/presentation/room_stage_projection.cpp
     engine/src/presentation/runtime_presentation.cpp
     engine/src/presentation/runtime_presentation_model.cpp
     engine/src/presentation/runtime_layout_manager.cpp

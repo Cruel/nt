@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/core/runtime_messages.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/runtime/runtime_command_gateway.hpp"
 #include "noveltea/runtime/runtime_commands.hpp"
 #include "noveltea/runtime/runtime_contracts.hpp"
@@ -257,6 +258,7 @@ private:
     bool m_dispatch_active = false;
     bool m_force_publication = false;
     std::optional<RuntimePublication> m_current_publication;
+    core::StageOccurrences m_stage_occurrences;
     std::optional<PredictionRequirementsCache> m_prediction_requirements;
     RuntimePublicationRevision m_next_publication_revision =
         *RuntimePublicationRevision::from_number(1);

@@ -1270,6 +1270,7 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
     m_script_view = gameplay_ui;
 
     const auto* room_resolution = m_kernel->room_presentation();
+    core::StageProjectionTransaction stages{m_stage_occurrences};
     core::Result<core::RuntimePresentationSnapshot, core::Diagnostics> presentation =
         retain_previous_presentation && m_current_publication
             ? core::Result<core::RuntimePresentationSnapshot, core::Diagnostics>::success(
@@ -1277,7 +1278,7 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
             : m_presentation_model.project(
                   m_project, m_kernel->world(), m_kernel->state(),
                   room_resolution == nullptr ? nullptr : &room_resolution->presentation,
-                  &m_kernel->scene_stage_presentations());
+                  &m_kernel->scene_stage_presentations(), &stages);
     if (!presentation) {
         core::append_diagnostics(result.diagnostics, std::move(presentation).error());
         result.disposition = runtime::RuntimeInputDisposition::Failed;
@@ -1688,6 +1689,12 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         build_prediction_context(navigation_context, active_scene_prediction,
                                  active_dialogue_prediction, resident_room_prediction);
 
+    auto published_stages = m_current_publication ? m_current_publication->stages : nullptr;
+    if (stages.candidate) {
+        m_stage_occurrences = std::move(*stages.candidate);
+        published_stages =
+            std::make_shared<const core::StageSnapshot>(m_stage_occurrences.snapshot());
+    }
     runtime::RuntimePublication publication{.revision = m_next_publication_revision,
                                             .gameplay_ui = std::move(gameplay_ui),
                                             .presentation = std::move(presentation_value),
@@ -1697,7 +1704,8 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
                                             .active_scene = std::move(active_scene),
                                             .active_dialogue = std::move(active_dialogue),
                                             .resident_room_prediction =
-                                                std::move(resident_room_prediction)};
+                                                std::move(resident_room_prediction),
+                                            .stages = std::move(published_stages)};
     m_next_publication_revision = *subsequent;
     m_current_publication = publication;
     result.publication = std::move(publication);

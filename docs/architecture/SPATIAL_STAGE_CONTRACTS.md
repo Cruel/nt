@@ -78,3 +78,40 @@ closure, and `missing_compiled_features()` compares requirements with host suppo
 Ordinary 2D definitions require no optional feature. This is a compiled feature, not an
 OS permission. The graph exposes consumer contracts; actual package and runtime consumer
 wiring is part of later #652 slices.
+
+## Legacy Room lowering (#655)
+
+`RoomStageProjection` lowers the resolved visual records, rather than evaluating Room
+conditions or invoking `compose` again. The default Canvas mount is owned by the Current
+Room visit or Scene invocation, not by the Room definition alone. A programmatic ordered
+list of Stage/slot pairs replaces the default Canvas; list order is the stacking order.
+
+| Legacy family | Stage representation | Semantic or transitional metadata |
+| --- | --- | --- |
+| Room background | Root Node with color and/or raster/material Visuals | Background fit and material property owner |
+| Camera | Camera Node, Canvas2D projection and viewport output | Existing camera view and edge policy |
+| Character | Character or cast occurrence Node with one child Node per layer | Pose, expression, appearance, animation clips and speaking state |
+| Interactable | Node keyed by resolved placement occurrence; optional Visual | Instance/Definition identity, enabled state and material scope |
+| Prop | Node keyed by Room prop or scoped instance, Visual and bounds | Material/property owner and placement reference |
+| Environment | Instance Node, Visual, tint, material and bounds | Scroll, clock and stop key |
+| Room Overlay | Named marker Node with visibility and order | Screen Layout remains a separate mount; not a diegetic LayoutSurface |
+| Room Anchor / placement | Named geometry Node with Canvas bounds | Authored Room reference |
+| Rectangular Hotspot | InputRegion on its background or Interactable Node | Semantic target, cursor, highlight and label |
+| Visual-alpha Hotspot | InputRegion sampling the owning Visual | Semantic target; animation/video alpha comes from the sampled Visual |
+| Non-interactive Hotspot | InputRegion with admission disabled | No gameplay target is created |
+| Scene stage policy | Inherited: retain underlying mount; staged Room: invocation-owned Canvas; blank: invocation-owned background Canvas | Legacy Scene layout and operation ownership |
+
+Only a visible Current Room mount admits Exploration input. Hidden predecessor mounts
+retain their occurrence identity while a foreground Scene replaces their output. Scene
+Room visuals use the same authored node keys even when legacy actor/prop/environment
+records require invocation-qualified identities. Runtime publication prepares a separate
+occurrence registry and commits it only after legacy presentation acceptance.
+
+The temporary adapter retains exact legacy metadata (including double-precision geometry,
+material-wide and Interactable-Definition-wide overrides, Layout and Postprocess scopes,
+sequencing and completion). It checks the mounted family/layer membership and reads
+visibility and painter ordering from the mounted nodes. The V1 disk codec is unchanged.
+The live Canvas and save cutover belongs to #656, focused preview migration to #659, and
+the remaining legacy API removal to #662. At this intermediate point the adapter is not a
+general renderer for authored Stage definitions; full geometry/UV parity, detached Scene
+mount lifecycle and semantic replay certification require further work in #655.

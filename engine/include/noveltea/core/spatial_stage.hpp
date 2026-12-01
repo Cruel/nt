@@ -94,6 +94,10 @@ struct InputRegion {
     std::variant<Rect, InputBox> shape;
     std::optional<AssetId> alpha_mask;
     float alpha_threshold = 0.5f;
+    // Animated and video-backed Regions sample their owning Visual, not a fixed image.
+    bool sample_visual_alpha = false;
+    bool admits_input = true;
+    std::int32_t input_order = 0;
 };
 
 struct LayoutSurface {
@@ -111,12 +115,15 @@ struct StageNode {
     std::vector<StageAttachment> attachments;
     std::optional<CompositionId> composition;
     std::vector<StageNode> children;
+    bool visible = true;
+    std::optional<Rect> canvas_bounds;
 };
 
 struct ViewportOutput {
     // Normalized rectangle relative to the fitted game viewport.
     Rect bounds{0, 0, 1, 1};
     bool admits_input = true;
+    bool visible = true;
 };
 
 struct StageOutput {
@@ -153,6 +160,8 @@ struct MountedStageNode {
     Transform authored_transform;
     CanvasPlacement canvas;
     std::vector<StageAttachment> attachments;
+    bool visible = true;
+    std::optional<Rect> canvas_bounds;
 };
 
 struct MountedStage {
@@ -244,11 +253,18 @@ public:
     StageOccurrences() = default;
     StageOccurrences(const StageOccurrences&) = delete;
     StageOccurrences& operator=(const StageOccurrences&) = delete;
+    StageOccurrences(StageOccurrences&&) noexcept = default;
+    StageOccurrences& operator=(StageOccurrences&&) noexcept = default;
 
     // Replaces the complete set of mounted Stages atomically. Retained authored occurrences
     // keep their handle; a removed occurrence can never regain its old handle.
-    [[nodiscard]] Result<void, Diagnostics> recompose(const SpatialDefinitions& definitions,
-                                                      const std::vector<StageMount>& mounts);
+    [[nodiscard]] Result<void, Diagnostics>
+    recompose(const SpatialDefinitions& definitions, const std::vector<StageMount>& mounts,
+              const std::map<StageMountKey, Stage>& resolved = {});
+    // A candidate retains occurrence lineage without modifying the committed registry.
+    [[nodiscard]] Result<StageOccurrences, Diagnostics>
+    prepare(const SpatialDefinitions& definitions, const std::vector<StageMount>& mounts,
+            const std::map<StageMountKey, Stage>& resolved = {}) const;
     // Borrowed nodes are invalidated by successful recomposition; retain IDs instead.
     [[nodiscard]] const MountedStageNode* resolve(StageOccurrenceId occurrence) const;
     [[nodiscard]] const MountedStageNode* resolve(const StageNodeKey& key) const;
@@ -258,6 +274,11 @@ private:
     StageSnapshot m_snapshot;
     std::map<StageNodeKey, StageOccurrenceId> m_keys;
     std::map<StageOccurrenceId, std::pair<std::size_t, std::size_t>> m_indices;
+};
+
+struct StageProjectionTransaction {
+    const StageOccurrences& previous;
+    std::optional<StageOccurrences> candidate = std::nullopt;
 };
 
 [[nodiscard]] Result<SavedStageDesiredState, Diagnostics>

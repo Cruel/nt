@@ -11,6 +11,7 @@
 namespace noveltea::core {
 
 class SessionState;
+struct StageProjectionTransaction;
 
 struct RoomPresentationVisualCatalog {
     struct Placement {
@@ -70,7 +71,8 @@ public:
     [[nodiscard]] static Result<RuntimePresentationSnapshot, Diagnostics>
     project(const CompiledProject& project, const runtime::RuntimeWorld& world,
             const SessionState& state, const ResolvedRoomPresentation* room_presentation = nullptr,
-            const std::vector<SceneStageRoomPresentation>* scene_stages = nullptr);
+            const std::vector<SceneStageRoomPresentation>* scene_stages = nullptr,
+            StageProjectionTransaction* stages = nullptr);
 };
 
 class RuntimePresentationSnapshotPublisher {

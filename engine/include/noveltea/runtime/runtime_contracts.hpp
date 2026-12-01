@@ -11,9 +11,14 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <variant>
 #include <vector>
+
+namespace noveltea::core {
+struct StageSnapshot;
+}
 
 namespace noveltea::runtime {
 
@@ -58,6 +63,7 @@ struct RuntimePublication {
     std::optional<RuntimeSceneExecutionSnapshot> active_scene;
     std::optional<RuntimeDialogueExecutionSnapshot> active_dialogue;
     std::optional<ResidentRoomPredictionRoot> resident_room_prediction;
+    std::shared_ptr<const core::StageSnapshot> stages = nullptr;
 };
 
 struct NotificationEvent {

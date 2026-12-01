@@ -6,6 +6,7 @@
 #include <noveltea/core/property_resolver.hpp>
 #include <noveltea/presentation/presentation_operation_requests.hpp>
 #include <noveltea/presentation/room_presentation.hpp>
+#include <noveltea/presentation/room_stage_projection.hpp>
 #include <noveltea/presentation/runtime_presentation.hpp>
 #include <noveltea/core/session_state.hpp>
 
@@ -563,8 +564,10 @@ TEST_CASE("staged Scene Room composition is visual-only and nested Stage unwind 
     const ScenePresentationOwner caller_owner{caller.frame_id, caller.scene};
     std::vector<SceneStageRoomPresentation> caller_stages{
         SceneStageRoomPresentation{caller_owner, staged.value()}};
-    auto caller_snapshot =
-        PresentationProjector::project(project, world, state, &active_room, &caller_stages);
+    StageOccurrences occurrences;
+    StageProjectionTransaction caller_projection{occurrences};
+    auto caller_snapshot = PresentationProjector::project(project, world, state, &active_room,
+                                                          &caller_stages, &caller_projection);
     if (!caller_snapshot) {
         std::string message;
         for (const auto& diagnostic : caller_snapshot.error())
@@ -575,25 +578,122 @@ TEST_CASE("staged Scene Room composition is visual-only and nested Stage unwind 
     CHECK(caller_snapshot.value().current_room == id<RoomId>("start"));
     REQUIRE(caller_snapshot.value().background);
     CHECK(caller_snapshot.value().background->fit == compiled::BackgroundFit::Contain);
+    REQUIRE(caller_projection.candidate);
+    occurrences = std::move(*caller_projection.candidate);
+    REQUIRE(occurrences.snapshot().outputs.size() == 2);
+    const auto room_camera = occurrences.snapshot().outputs.front().camera;
+    const auto caller_camera = occurrences.snapshot().outputs.back().camera;
+    CHECK_FALSE(std::get<ViewportOutput>(occurrences.snapshot().outputs.front().target).visible);
+    CHECK_FALSE(
+        std::get<ViewportOutput>(occurrences.snapshot().outputs.back().target).admits_input);
 
     const auto caller_position = caller.position;
     REQUIRE(flow.call_child(id<SceneId>("closing"), caller_position));
     REQUIRE(flow.mark_scene_stage_initialized(id<SceneId>("closing")));
-    auto child_snapshot =
-        PresentationProjector::project(project, world, state, &active_room, &caller_stages);
+    StageProjectionTransaction child_projection{occurrences};
+    auto child_snapshot = PresentationProjector::project(project, world, state, &active_room,
+                                                         &caller_stages, &child_projection);
     REQUIRE(child_snapshot);
     CHECK(child_snapshot.value().current_room == id<RoomId>("start"));
     REQUIRE(child_snapshot.value().background);
     CHECK(child_snapshot.value().background->color == std::optional<std::string>{"#0f172a"});
+    REQUIRE(child_projection.candidate);
+    occurrences = std::move(*child_projection.candidate);
+    REQUIRE(occurrences.snapshot().outputs.size() == 3);
+    CHECK(occurrences.snapshot().outputs.front().camera == room_camera);
+    CHECK(occurrences.snapshot().outputs[1].camera == caller_camera);
+    const auto child_camera = occurrences.snapshot().outputs.back().camera;
 
     REQUIRE(flow.return_from_flow());
-    auto restored_snapshot =
-        PresentationProjector::project(project, world, state, &active_room, &caller_stages);
+    StageProjectionTransaction restored_projection{occurrences};
+    auto restored_snapshot = PresentationProjector::project(project, world, state, &active_room,
+                                                            &caller_stages, &restored_projection);
     REQUIRE(restored_snapshot);
     CHECK(restored_snapshot.value().current_room == id<RoomId>("start"));
     REQUIRE(restored_snapshot.value().background);
     CHECK(restored_snapshot.value().background->fit == compiled::BackgroundFit::Contain);
+    REQUIRE(restored_projection.candidate);
+    occurrences = std::move(*restored_projection.candidate);
+    REQUIRE(occurrences.snapshot().outputs.size() == 2);
+    CHECK(occurrences.snapshot().outputs.front().camera == room_camera);
+    CHECK(occurrences.snapshot().outputs.back().camera == caller_camera);
+    CHECK_FALSE(occurrences.resolve(child_camera));
     CHECK(world.effective_room(id<CharacterId>("hero")) == id<RoomId>("start"));
+}
+
+TEST_CASE("Room Stage lowering retains a Current Room mount across a Scene invocation", "[spatial]")
+{
+    const auto project = fixture();
+    auto created = SessionState::create(project);
+    REQUIRE(created);
+    auto state = std::move(created).value();
+    REQUIRE(state.commit_room_entry(project, id<RoomId>("start"), std::nullopt));
+    RuntimeWorld world(project, state);
+    const auto room = resolve_room(project, state);
+    const auto snapshot = PresentationProjector::project(project, world, state, &room);
+    REQUIRE(snapshot);
+    const auto* definition = world.resolved_configuration(room.visit.room);
+    REQUIRE(definition);
+    const auto current_owner = state.current_room_presentation_owner();
+    REQUIRE(current_owner);
+    const RoomStageSource current{*current_owner, room.visit.room, definition, snapshot.value(),
+                                  room.overlays};
+    const auto& frame = std::get<SceneFrame>(state.flow_stack().back());
+    const RoomStageSource staged{ScenePresentationOwner{frame.frame_id, frame.scene},
+                                 room.visit.room, definition, snapshot.value(), room.overlays};
+    RoomStageProjection projection;
+    REQUIRE(projection.recompose(project, world, {current}));
+    const auto& initial = projection.snapshot();
+    REQUIRE(initial.stages.size() == 1);
+    REQUIRE(initial.outputs.size() == 1);
+    CHECK(std::get<ViewportOutput>(initial.outputs.front().target).admits_input);
+    const auto camera = initial.outputs.front().camera;
+    CHECK(std::ranges::any_of(initial.stages.front().nodes, [](const auto& node) {
+        return node.key.address.terminal.size() == 2 &&
+               std::ranges::any_of(node.attachments, [](const auto& attachment) {
+                   return std::holds_alternative<Visual>(attachment);
+               });
+    }));
+    REQUIRE(projection.recompose(project, world, {current, staged}));
+    const auto& nested = projection.snapshot();
+    REQUIRE(nested.stages.size() == 2);
+    REQUIRE(nested.outputs.size() == 2);
+    CHECK(nested.outputs.front().camera == camera);
+    CHECK_FALSE(std::get<ViewportOutput>(nested.outputs.back().target).admits_input);
+    CHECK(nested.outputs.back().camera != camera);
+    CHECK(nested.stages.front().stage == nested.stages.back().stage);
+    const auto child_camera = nested.outputs.back().camera;
+    REQUIRE(projection.recompose(project, world, {current}));
+    REQUIRE(projection.snapshot().outputs.size() == 1);
+    CHECK(projection.snapshot().outputs.front().camera == camera);
+    CHECK_FALSE(projection.resolve(child_camera));
+
+    auto bridged = RoomStageProjection::legacy_snapshot(projection.snapshot().stages.front(),
+                                                        snapshot.value());
+    REQUIRE(bridged);
+    CHECK(bridged.value() == snapshot.value());
+
+    SpatialDefinitions authored;
+    const auto canvas_id = id<StageId>("authored-canvas");
+    StageNode camera_node{.id = id<StageNodeId>("camera")};
+    camera_node.attachments.emplace_back(Camera{Canvas2D{}});
+    authored.stages.emplace(canvas_id, Stage{canvas_id,
+                                             StageSpace::Canvas2D,
+                                             {camera_node},
+                                             {{{{}, {camera_node.id}}, ViewportOutput{}}}});
+    auto explicit_mounts = current;
+    const auto lower = id<StageMountSlotId>("lower");
+    const auto upper = id<StageMountSlotId>("upper");
+    explicit_mounts.mounts = {{upper, canvas_id}, {lower, canvas_id}};
+    REQUIRE(projection.recompose(project, world, {explicit_mounts}, authored));
+    REQUIRE(projection.snapshot().stages.size() == 2);
+    CHECK(projection.snapshot().stages.front().key.slot == upper);
+    CHECK(projection.snapshot().stages.back().key.slot == lower);
+    const auto upper_camera = projection.snapshot().outputs.front().camera;
+    explicit_mounts.mounts = {{upper, canvas_id}, {upper, canvas_id}};
+    CHECK_FALSE(projection.recompose(project, world, {explicit_mounts}, authored));
+    CHECK(projection.snapshot().outputs.front().camera == upper_camera);
+    CHECK(projection.resolve(upper_camera) != nullptr);
 }
 
 TEST_CASE("direct Dialogue Stage Slots project ordinary Character presentation actors")

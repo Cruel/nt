@@ -60,15 +60,16 @@ bool valid_region(const InputRegion& region)
     if (const auto* rect = std::get_if<Rect>(&region.shape))
         return valid_rectangle(*rect);
     const auto& box = std::get<InputBox>(region.shape);
-    return !region.alpha_mask && finite(box.minimum) && finite(box.maximum) &&
-           box.minimum.x < box.maximum.x && box.minimum.y < box.maximum.y &&
+    return !region.alpha_mask && !region.sample_visual_alpha && finite(box.minimum) &&
+           finite(box.maximum) && box.minimum.x < box.maximum.x && box.minimum.y < box.maximum.y &&
            box.minimum.z < box.maximum.z;
 }
 
 bool alpha_admits(const InputRegion& region, std::optional<float> alpha)
 {
-    return !region.alpha_mask ||
-           (alpha && std::isfinite(*alpha) && *alpha >= region.alpha_threshold && *alpha <= 1);
+    return region.admits_input &&
+           ((!region.alpha_mask && !region.sample_visual_alpha) ||
+            (alpha && std::isfinite(*alpha) && *alpha >= region.alpha_threshold && *alpha <= 1));
 }
 
 struct ExpandedNode {
@@ -190,6 +191,8 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
     if (!local_matrix(node.transform))
         return fail<void>("spatial.invalid_transform",
                           "Invalid Stage Node transform: " + node.id.text());
+    if (node.canvas_bounds && !valid_rectangle(*node.canvas_bounds))
+        return fail<void>("spatial.invalid_canvas_bounds", "Invalid Stage Node canvas bounds");
     const bool canvas = space == StageSpace::Canvas2D;
     if (!std::isfinite(node.canvas.zpos) || node.canvas.plane > PresentationPlane::WorldOverlay ||
         (canvas && node.transform.billboard != Billboard::None))
@@ -266,7 +269,7 @@ std::optional<std::size_t> pick_stage_output(const StageSnapshot& snapshot, Vec2
         return std::nullopt;
     for (std::size_t i = snapshot.outputs.size(); i > 0; --i) {
         const auto* viewport = std::get_if<ViewportOutput>(&snapshot.outputs[i - 1].target);
-        if (viewport && viewport->admits_input && valid_output(*viewport) &&
+        if (viewport && viewport->visible && viewport->admits_input && valid_output(*viewport) &&
             viewport->bounds.contains(pointer))
             return i - 1;
     }
@@ -338,8 +341,22 @@ std::optional<SpatialHitResult> pick_world_hit(const std::vector<SpatialPickCand
     return nearest->hit;
 }
 
-Result<void, Diagnostics> StageOccurrences::recompose(const SpatialDefinitions& definitions,
-                                                      const std::vector<StageMount>& mounts)
+Result<void, Diagnostics>
+StageOccurrences::recompose(const SpatialDefinitions& definitions,
+                            const std::vector<StageMount>& mounts,
+                            const std::map<StageMountKey, Stage>& resolved)
+{
+    auto candidate = prepare(definitions, mounts, resolved);
+    if (!candidate)
+        return Result<void, Diagnostics>::failure(std::move(candidate.error()));
+    *this = std::move(candidate).value();
+    return Result<void, Diagnostics>::success();
+}
+
+Result<StageOccurrences, Diagnostics>
+StageOccurrences::prepare(const SpatialDefinitions& definitions,
+                          const std::vector<StageMount>& mounts,
+                          const std::map<StageMountKey, Stage>& resolved) const
 {
     StageSnapshot next;
     decltype(m_keys) keys;
@@ -347,14 +364,19 @@ Result<void, Diagnostics> StageOccurrences::recompose(const SpatialDefinitions& 
     std::set<StageMountKey> mount_keys;
     for (const auto& mount : mounts) {
         if (!mount_keys.insert(mount.key).second)
-            return fail<void>("spatial.duplicate_mount", "Duplicate Stage mount slot");
+            return fail<StageOccurrences>("spatial.duplicate_mount", "Duplicate Stage mount slot");
+        const auto override = resolved.find(mount.key);
         const auto found = definitions.stages.find(mount.stage);
-        if (found == definitions.stages.end() || found->first != found->second.id)
-            return fail<void>("spatial.missing_stage", "Unknown Stage: " + mount.stage.text());
-        const auto& stage = found->second;
+        const Stage* definition = override != resolved.end()          ? &override->second
+                                  : found != definitions.stages.end() ? &found->second
+                                                                      : nullptr;
+        if (!definition || definition->id != mount.stage)
+            return fail<StageOccurrences>("spatial.missing_stage",
+                                          "Unknown Stage: " + mount.stage.text());
+        const auto& stage = *definition;
         auto expanded = StageExpansion(definitions, stage.space).expand(stage);
         if (!expanded)
-            return Result<void, Diagnostics>::failure(std::move(expanded.error()));
+            return Result<StageOccurrences, Diagnostics>::failure(std::move(expanded.error()));
         MountedStage mounted{mount.key, stage.id, stage.space, {}, stage.outputs};
         const auto stage_index = next.stages.size();
         for (const auto& entry : expanded.value()) {
@@ -369,25 +391,29 @@ Result<void, Diagnostics> StageOccurrences::recompose(const SpatialDefinitions& 
                 retained ? std::optional{old->occurrence}
                          : allocate_process_identity<StageOccurrenceId>(g_next_stage_occurrence);
             if (!occurrence)
-                return fail<void>("spatial.occurrence_exhausted", "Stage occurrence IDs exhausted");
+                return fail<StageOccurrences>("spatial.occurrence_exhausted",
+                                              "Stage occurrence IDs exhausted");
             const auto& node = *entry.definition;
             keys.emplace(key, *occurrence);
             indices.emplace(*occurrence, std::pair{stage_index, mounted.nodes.size()});
             mounted.nodes.push_back({key, entry.authored, *occurrence, parent, node.transform,
-                                     node.canvas, node.attachments});
+                                     node.canvas, node.attachments, node.visible,
+                                     node.canvas_bounds});
         }
         for (const auto& output : stage.outputs) {
             const auto camera = keys.find(StageNodeKey{mount.key, output.camera});
             if (camera == keys.end())
-                return fail<void>("spatial.missing_camera", "Stage output has no mounted Camera");
+                return fail<StageOccurrences>("spatial.missing_camera",
+                                              "Stage output has no mounted Camera");
             next.outputs.push_back({mount.key, camera->second, output.target});
         }
         next.stages.push_back(std::move(mounted));
     }
-    m_snapshot = std::move(next);
-    m_keys = std::move(keys);
-    m_indices = std::move(indices);
-    return Result<void, Diagnostics>::success();
+    StageOccurrences candidate;
+    candidate.m_snapshot = std::move(next);
+    candidate.m_keys = std::move(keys);
+    candidate.m_indices = std::move(indices);
+    return Result<StageOccurrences, Diagnostics>::success(std::move(candidate));
 }
 
 const MountedStageNode* StageOccurrences::resolve(StageOccurrenceId id) const

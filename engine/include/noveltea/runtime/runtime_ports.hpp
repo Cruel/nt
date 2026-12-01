@@ -21,7 +21,8 @@
 
 namespace noveltea::core {
 class CompiledProject;
-}
+struct StageProjectionTransaction;
+} // namespace noveltea::core
 
 namespace noveltea::runtime {
 
@@ -256,7 +257,8 @@ public:
     project(const core::CompiledProject& project, const RuntimeWorld& world,
             const core::SessionState& state,
             const core::ResolvedRoomPresentation* room_presentation = nullptr,
-            const std::vector<core::SceneStageRoomPresentation>* scene_stages = nullptr) const = 0;
+            const std::vector<core::SceneStageRoomPresentation>* scene_stages = nullptr,
+            core::StageProjectionTransaction* stages = nullptr) const = 0;
 };
 
 struct PresentationAcceptance {

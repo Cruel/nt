@@ -1,6 +1,7 @@
 #include "noveltea/presentation/runtime_presentation.hpp"
 
 #include "noveltea/presentation/room_presentation.hpp"
+#include "noveltea/presentation/room_stage_projection.hpp"
 #include "noveltea/core/property_resolver.hpp"
 #include "noveltea/core/session_state.hpp"
 
@@ -1175,11 +1176,10 @@ RoomPresentationSnapshotProjector::project(const CompiledProject& project,
     return Result<RuntimePresentationSnapshot, Diagnostics>::success(std::move(result));
 }
 
-Result<RuntimePresentationSnapshot, Diagnostics>
-PresentationProjector::project(const CompiledProject& project, const runtime::RuntimeWorld& world,
-                               const SessionState& state,
-                               const ResolvedRoomPresentation* room_presentation,
-                               const std::vector<SceneStageRoomPresentation>* scene_stages)
+Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
+    const CompiledProject& project, const runtime::RuntimeWorld& world, const SessionState& state,
+    const ResolvedRoomPresentation* room_presentation,
+    const std::vector<SceneStageRoomPresentation>* scene_stages, StageProjectionTransaction* stages)
 {
     RuntimePresentationSnapshot result;
     Diagnostics diagnostics;
@@ -1192,6 +1192,15 @@ PresentationProjector::project(const CompiledProject& project, const runtime::Ru
         bool visible = true;
     };
     std::vector<StageLayout> stage_layouts;
+    struct StageDraft {
+        PresentationOwner owner;
+        std::optional<RoomId> room;
+        const compiled::RoomDefinition* definition;
+        RuntimePresentationSnapshot baseline;
+        std::span<const RoomOverlayView> overlays;
+        RoomStageOrigins origins = {};
+    };
+    std::vector<StageDraft> stage_drafts;
     bool scene_stage_replaced_world = false;
 
     if (state.room_visit()) {
@@ -1226,6 +1235,13 @@ PresentationProjector::project(const CompiledProject& project, const runtime::Ru
             append_diagnostics(diagnostics, std::move(baseline.error()));
         } else {
             auto value = std::move(*baseline.value_if());
+            if (stages) {
+                if (const auto owner = state.current_room_presentation_owner()) {
+                    const auto room = room_presentation->visit.room;
+                    stage_drafts.push_back({*owner, room, world.resolved_configuration(room), value,
+                                            room_presentation->overlays});
+                }
+            }
             result.background = std::move(value.background);
             result.actors = std::move(value.actors);
             result.interactables = std::move(value.interactables);
@@ -1271,6 +1287,8 @@ PresentationProjector::project(const CompiledProject& project, const runtime::Ru
                         project, background_material_application(blank->background))};
             if (blank->layout)
                 stage_layouts.push_back({owner, "blank", *blank->layout, 0, true});
+            if (stages)
+                stage_drafts.push_back({owner, std::nullopt, nullptr, result, {}});
             continue;
         }
 
@@ -1298,6 +1316,9 @@ PresentationProjector::project(const CompiledProject& project, const runtime::Ru
             continue;
         }
         auto staged_value = std::move(*staged_snapshot.value_if());
+        if (stages)
+            stage_drafts.push_back({owner, staged->room, world.resolved_configuration(staged->room),
+                                    staged_value, resolved->resolution.presentation.overlays});
         result.background = std::move(staged_value.background);
         if (result.background)
             result.background->material_owner = PresentationOwner{owner};
@@ -1333,7 +1354,10 @@ PresentationProjector::project(const CompiledProject& project, const runtime::Ru
                 append_diagnostics(diagnostics, instance.error());
                 continue;
             }
-            result.actors[index].key = ScopedActorKey{*instance.value_if()};
+            const ActorPresentationKey scoped = ScopedActorKey{*instance.value_if()};
+            if (stages)
+                stage_drafts.back().origins.actors.emplace(scoped, result.actors[index].key);
+            result.actors[index].key = scoped;
             result.actors[index].material_owner = PresentationOwner{owner};
         }
         for (std::size_t index = 0; index < result.props.size(); ++index) {
@@ -1353,7 +1377,10 @@ PresentationProjector::project(const CompiledProject& project, const runtime::Ru
                 append_diagnostics(diagnostics, instance.error());
                 continue;
             }
-            result.props[index].key = ScopedPropPresentationKey{*instance.value_if()};
+            const PresentationPropKey scoped = ScopedPropPresentationKey{*instance.value_if()};
+            if (stages)
+                stage_drafts.back().origins.props.emplace(scoped, result.props[index].key);
+            result.props[index].key = scoped;
             result.props[index].owner = PresentationOwner{owner};
         }
         for (std::size_t index = 0; index < result.environments.size(); ++index) {
@@ -1369,6 +1396,9 @@ PresentationProjector::project(const CompiledProject& project, const runtime::Ru
                                                           : std::move(stop_key.error()));
                 continue;
             }
+            if (stages)
+                stage_drafts.back().origins.environments.emplace(
+                    *instance.value_if(), result.environments[index].instance);
             result.environments[index].instance = *instance.value_if();
             result.environments[index].stop_key = *stop_key.value_if();
             result.environments[index].owner = PresentationOwner{owner};
@@ -2289,6 +2319,35 @@ PresentationProjector::project(const CompiledProject& project, const runtime::Ru
     diagnostics.erase(std::unique(diagnostics.begin(), diagnostics.end()), diagnostics.end());
     if (!diagnostics.empty())
         return Result<RuntimePresentationSnapshot, Diagnostics>::failure(std::move(diagnostics));
+    if (stages) {
+        if (stage_drafts.empty())
+            stage_drafts.push_back(
+                {state.session_presentation_owner(), std::nullopt, nullptr, {}, {}});
+        std::vector<RoomStageSource> sources;
+        sources.reserve(stage_drafts.size());
+        for (std::size_t index = 0; index < stage_drafts.size(); ++index) {
+            const auto& draft = stage_drafts[index];
+            const bool visible = index + 1 == stage_drafts.size();
+            sources.push_back({draft.owner,
+                               draft.room,
+                               draft.definition,
+                               visible ? result : draft.baseline,
+                               draft.overlays,
+                               {},
+                               visible,
+                               &draft.origins});
+        }
+        auto candidate = RoomStageProjection::prepare(stages->previous, project, world, sources);
+        if (!candidate)
+            return Result<RuntimePresentationSnapshot, Diagnostics>::failure(candidate.error());
+        auto legacy =
+            RoomStageProjection::legacy_snapshot(candidate.value_if()->snapshot().stages.back(),
+                                                 std::move(result), &stage_drafts.back().origins);
+        if (!legacy)
+            return legacy;
+        result = std::move(*legacy.value_if());
+        stages->candidate = std::move(*candidate.value_if());
+    }
     return Result<RuntimePresentationSnapshot, Diagnostics>::success(std::move(result));
 }
 

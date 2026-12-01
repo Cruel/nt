@@ -61,13 +61,15 @@ RuntimePresentationModel::resolve_staged_room(const core::CompiledProject& proje
 }
 
 core::Result<core::RuntimePresentationSnapshot, core::Diagnostics>
-RuntimePresentationModel::project(
-    const core::CompiledProject& project, const runtime::RuntimeWorld& world,
-    const core::SessionState& state, const core::ResolvedRoomPresentation* room_presentation,
-    const std::vector<core::SceneStageRoomPresentation>* scene_stages) const
+RuntimePresentationModel::project(const core::CompiledProject& project,
+                                  const runtime::RuntimeWorld& world,
+                                  const core::SessionState& state,
+                                  const core::ResolvedRoomPresentation* room_presentation,
+                                  const std::vector<core::SceneStageRoomPresentation>* scene_stages,
+                                  core::StageProjectionTransaction* stages) const
 {
     return core::PresentationProjector::project(project, world, state, room_presentation,
-                                                scene_stages);
+                                                scene_stages, stages);
 }
 
 } // namespace noveltea::presentation
