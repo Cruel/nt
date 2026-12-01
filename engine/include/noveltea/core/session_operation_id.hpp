@@ -3,10 +3,25 @@
 #include "noveltea/core/flow.hpp"
 
 #include <compare>
+#include <atomic>
 #include <cstdint>
+#include <limits>
+#include <optional>
 #include <variant>
 
 namespace noveltea::core {
+
+template<class Id>
+std::optional<Id> allocate_process_identity(std::atomic<std::uint64_t>& next) noexcept
+{
+    std::uint64_t current = next.load(std::memory_order_relaxed);
+    while (current != std::numeric_limits<std::uint64_t>::max()) {
+        if (next.compare_exchange_weak(current, current + 1, std::memory_order_relaxed,
+                                       std::memory_order_relaxed))
+            return Id::from_number(current);
+    }
+    return std::nullopt;
+}
 
 template<class Tag> class SessionOperationId {
 public:

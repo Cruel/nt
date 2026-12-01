@@ -1,0 +1,80 @@
+# Backend-neutral spatial Stage contracts
+
+The Stage foundation (#654) belongs to `noveltea_domain`. Its public interfaces are
+`core/spatial_stage.hpp`, `core/spatial_math.hpp` and `core/feature_contract_graph.hpp`.
+They do not depend on engine or graphics backend types. This is an additive foundation:
+existing Room presentation and save codecs are unchanged. Room lowering, runtime state and
+save integration, authoring/package integration, and renderer realization are subsequent
+slices of #652, not parallel replacement implementations in this slice.
+
+## Definitions and occurrence identity
+
+Stages have one space (`Canvas2D` or `World3D`), an ordered node hierarchy, and ordered
+outputs referencing Camera attachments. A Composition is a reusable node hierarchy, not
+an independent output. Instancing a Composition nests its roots below the instance node.
+Sibling node IDs are unique within their parent; IDs need not be globally unique.
+
+- Authored identity is the Stage or Composition record ID and full node path in that record.
+- Durable identity is the presentation owner, mount-slot ID, ordered full paths of
+  Composition instance nodes, and terminal node path. Saved identity uses the existing
+  `SavedPresentationOwner` mapping; Shell owners are excluded. For example, two instances
+  of the same Composition have different instance path segments even when the terminal
+  node is identical. Direct sibling nodes also have distinct terminal paths.
+- `StageOccurrenceId` is a process-unique, monotonically allocated live handle, not a
+  durable ID. Atomic recomposition retains an occurrence if its key, authored identity and
+  parent occurrence remain the same. Removal/remount allocates a new handle. Borrowed
+  node pointers are invalidated by successful recomposition. Restore remaps the owner,
+  resolves the durable key against the new mount and reports/drops missing keys.
+
+The desired sparse transform map is distinct from authored definitions, mounted snapshots,
+and evaluated transforms. The Phase 1 transform order is authored base, desired overrides,
+finite-operation samples, disposable samples, and finally parent matrix composition.
+Each override replaces only explicitly present fields. No per-frame operation sample or
+live handle is persisted by the foundation's save/restore helpers.
+
+## Spatial conventions
+
+Transforms use column-major matrices and column vectors. Authored Euler angles are in
+degrees and use `Ry * Rx * Rz`; evaluation uses normalized quaternions and shortest-path
+SLERP. A local matrix is `T(position) * R * S * T(-pivot)`; world is `parent * local`.
+Non-finite and degenerate transforms fail; invertible negative scale is supported.
+
+Canvas coordinates are Y-down, and Canvas draws sort stably by presentation plane and
+integer painter order. With reference distance `d > 0`, parallax factor is `d/(d+zpos)`;
+the denominator must be positive. Camera pan is scaled by this factor. `zzoom=true`
+compensates the depth-dependent scale, and `false` applies it. Forward Canvas projection
+and inverse picking use the same view matrix. World coordinates are right-handed, Y-up,
+in meters. Opaque geometry is submitted before transparent/billboard geometry (which
+sorts far-to-near with stable ties); the graphics backend owns depth testing.
+
+A Camera's pose is derived from its owning node's world matrix. Scale and shear are not
+camera projection parameters; the basis is orthonormalized. 3D Cameras look along local
+-Z and provide canonical clip depth [-1, 1], with viewport coordinates Y-down.
+Perspective and orthographic rays honor near/far planes; billboard evaluation supports
+Y-axis and full camera-facing orientation and retains the node's pivot. Canvas uses the
+separate planar view matrix with reference size, zoom and parallax.
+
+Stage output order is bottom-to-top; Screen UI consumption and blocking input modes
+take precedence. The topmost input-admitting viewport containing the pointer is selected,
+even when it yields no node hit. Render-surface outputs do not directly admit screen
+input. Hit results carry the live node and region IDs, local/world point, distance for
+3D, and optional UV and normal. Alpha-masked regions require an available sample meeting
+the threshold; opaque geometry can occlude a 3D hit without providing an input region.
+
+## Shared Feature Contract graph
+
+`FeatureContractGraph::compile` builds one typed dependency graph of Stage, Composition,
+Asset, Animation, Material and Layout records. Resource-to-resource edges come from the
+compiled content adapter; attachment edges are derived centrally. Missing reachable
+dependencies and Composition cycles fail validation, including unused declared
+Compositions. Expansion is bounded to 16 nested Composition instances, 128 node levels,
+and 65,536 expanded nodes per Stage to prevent pathological recursion and expansion.
+
+The same closure supports validation and package inclusion (all declared Stage and
+Composition roots), mandatory readiness (mounted roots), speculative prefetch (predicted
+Stage roots), runtime demand (explicit roots), and residency (current, candidate and
+predecessor mount union). `required_features()` derives `spatial-3d` from the declared
+closure, and `missing_compiled_features()` compares requirements with host support.
+Ordinary 2D definitions require no optional feature. This is a compiled feature, not an
+OS permission. The graph exposes consumer contracts; actual package and runtime consumer
+wiring is part of later #652 slices.

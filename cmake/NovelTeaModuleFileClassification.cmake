@@ -21,6 +21,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/domain_ids.hpp
     engine/include/noveltea/core/execution_primitives.hpp
     engine/include/noveltea/core/feature_state.hpp
+    engine/include/noveltea/core/feature_contract_graph.hpp
     engine/include/noveltea/core/feature_view.hpp
     engine/include/noveltea/core/flow.hpp
     engine/include/noveltea/core/gameplay_pause.hpp
@@ -47,6 +48,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/save_state.hpp
     engine/include/noveltea/core/session_operation_id.hpp
     engine/include/noveltea/core/session_state.hpp
+    engine/include/noveltea/core/spatial_math.hpp
+    engine/include/noveltea/core/spatial_stage.hpp
     engine/include/noveltea/core/strong_id.hpp
     engine/include/noveltea/core/text_content.hpp
     engine/include/noveltea/core/typed_save_slot_id.hpp
@@ -61,12 +64,15 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/src/core/compiled_project_validation.hpp
     engine/src/core/diagnostic.cpp
     engine/src/core/gameplay_pause.cpp
+    engine/src/core/feature_contract_graph.cpp
     engine/src/core/message_realization.cpp
     engine/src/core/property_resolver.cpp
     engine/src/core/rich_text.cpp
     engine/src/core/runtime_user_settings.cpp
     engine/src/core/save_state.cpp
     engine/src/core/session_state.cpp
+    engine/src/core/spatial_math.cpp
+    engine/src/core/spatial_stage.cpp
     engine/src/render/material.cpp
     engine/src/render/material_contract.cpp
     engine/src/render/material_contract_registry.generated.hpp

@@ -1,0 +1,62 @@
+#pragma once
+
+#include "noveltea/core/spatial_stage.hpp"
+
+#include <span>
+#include <string_view>
+
+namespace noveltea::core {
+
+using FeatureDependency =
+    std::variant<StageId, CompositionId, AssetId, AnimationId, MaterialId, LayoutId>;
+using FeatureResource = std::variant<AssetId, AnimationId, MaterialId, LayoutId>;
+using FeatureResources = std::map<FeatureResource, std::vector<FeatureResource>>;
+
+inline constexpr std::string_view spatial_3d_feature = "spatial-3d";
+
+struct FeatureClosure {
+    std::set<FeatureDependency> reachable;
+    std::set<FeatureResource> resources;
+    std::set<std::string> required_features;
+};
+
+// The graph is compiled once from immutable Stage/Composition and resource declarations.
+// Consumers differ by their roots, not by independent dependency walkers.
+class FeatureContractGraph {
+public:
+    [[nodiscard]] static Result<FeatureContractGraph, Diagnostics>
+    compile(const SpatialDefinitions& definitions, const FeatureResources& resources);
+
+    [[nodiscard]] const FeatureClosure& validation() const { return m_declared; }
+    [[nodiscard]] const FeatureClosure& package_inclusion() const { return m_declared; }
+    [[nodiscard]] Result<FeatureClosure, Diagnostics>
+    mandatory_readiness(std::span<const StageMount> mounted) const;
+    [[nodiscard]] Result<FeatureClosure, Diagnostics>
+    speculative_prefetch(std::span<const StageId> predicted) const;
+    [[nodiscard]] Result<FeatureClosure, Diagnostics>
+    runtime_demand(std::span<const FeatureDependency> demanded) const;
+    [[nodiscard]] Result<FeatureClosure, Diagnostics>
+    residency(std::span<const StageMount> current, std::span<const StageMount> candidate,
+              std::span<const StageMount> predecessor) const;
+    [[nodiscard]] const std::set<std::string>& required_features() const
+    {
+        return m_declared.required_features;
+    }
+    [[nodiscard]] std::set<std::string>
+    missing_compiled_features(const std::set<std::string>& compiled_features) const;
+
+private:
+    struct Node {
+        std::set<FeatureDependency> edges;
+        bool requires_spatial_3d = false;
+        std::size_t direct_nodes = 0;
+        std::map<CompositionId, std::size_t> composition_counts;
+    };
+    std::map<FeatureDependency, Node> m_nodes;
+    FeatureClosure m_declared;
+
+    [[nodiscard]] Result<FeatureClosure, Diagnostics>
+    closure(std::span<const FeatureDependency> roots) const;
+};
+
+} // namespace noveltea::core

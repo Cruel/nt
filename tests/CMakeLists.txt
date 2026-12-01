@@ -226,6 +226,8 @@ add_executable(noveltea_presentation_tests
     core/presentation_checkpoint_contracts_tests.cpp
     core/presentation_coordinator_tests.cpp
     core/runtime_presentation_tests.cpp
+    core/spatial_math_tests.cpp
+    core/spatial_stage_tests.cpp
     core/save_state_tests.cpp
     ui/runtime_layout_manager_tests.cpp
     ui/runtime_system_layouts_tests.cpp

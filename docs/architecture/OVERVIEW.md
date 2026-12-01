@@ -41,6 +41,8 @@ Use this entrypoint before changing top-level engine/framework architecture, sub
   for complete, deferred, rejected, duplicate, and tooling dispositions.
 - `docs/rendering/PRESENTATION_STATE_AND_TRANSITION_SPEC.md` defines current presentation ownership,
   persistence, checkpoint classes, state-versus-operation boundaries, and transition behavior.
+- `docs/architecture/SPATIAL_STAGE_CONTRACTS.md` defines the backend-neutral Stage foundation,
+  occurrence identity, spatial math and shared Feature Contract dependency closure introduced by #654.
 - `docs/OVERVIEW.md` maps the full documentation hierarchy.
 - `docs/build/OVERVIEW.md` describes build/toolchain documentation.
 - `docs/migration/OVERVIEW.md` describes migration status and legacy-reference policy.

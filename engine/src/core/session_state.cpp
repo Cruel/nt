@@ -17,18 +17,6 @@ std::atomic<std::uint64_t> g_next_presentation_session_id{1};
 std::atomic<std::uint64_t> g_next_shell_presentation_scope_id{1};
 std::atomic<std::uint64_t> g_next_room_visit_instance_id{1};
 
-template<class Id>
-std::optional<Id> allocate_process_identity(std::atomic<std::uint64_t>& next) noexcept
-{
-    std::uint64_t current = next.load(std::memory_order_relaxed);
-    while (current != std::numeric_limits<std::uint64_t>::max()) {
-        if (next.compare_exchange_weak(current, current + 1, std::memory_order_relaxed,
-                                       std::memory_order_relaxed))
-            return Id::from_number(current);
-    }
-    return std::nullopt;
-}
-
 Diagnostics feature_error(std::string code, std::string message)
 {
     return Diagnostics{Diagnostic{.code = std::move(code), .message = std::move(message)}};

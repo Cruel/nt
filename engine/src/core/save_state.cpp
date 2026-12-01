@@ -12,8 +12,6 @@ void add_preflight_error(Diagnostics& diagnostics, std::string code, std::string
     diagnostics.push_back(Diagnostic{.code = std::move(code), .message = std::move(message)});
 }
 
-using SavedFrameMap = std::unordered_map<std::uint64_t, SavedFlowFrameId>;
-
 std::optional<SavedFlowFrameId> saved_owner(const SavedFrameMap& frame_ids,
                                             const FlowFrameId& owner) noexcept
 {
@@ -89,6 +87,8 @@ save_blocker(const SavedFrameMap& frame_ids, const std::optional<FlowBlocker>& b
                                .message = "Opaque Lua coroutine suspension is not serializable"}});
 }
 
+} // namespace
+
 Result<std::optional<SavedPresentationOwner>, Diagnostics>
 save_presentation_owner(const SessionState& session, const SavedFrameMap& frame_ids,
                         const PresentationOwner& owner)
@@ -143,6 +143,52 @@ save_presentation_owner(const SessionState& session, const SavedFrameMap& frame_
         },
         owner);
 }
+
+Result<PresentationOwner, Diagnostics>
+restore_presentation_owner(const SavedPresentationOwner& owner, const RestoredFrameMap& frame_ids,
+                           const SessionState& state)
+{
+    const auto invalid_owner = [](std::string message) {
+        return Diagnostics{Diagnostic{.code = "save_restore.invalid_presentation_owner",
+                                      .message = std::move(message)}};
+    };
+    return std::visit(
+        [&frame_ids, &state,
+         &invalid_owner](const auto& value) -> Result<PresentationOwner, Diagnostics> {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, SavedScenePresentationOwner>) {
+                const auto invocation = frame_ids.find(value.invocation.value);
+                if (invocation == frame_ids.end())
+                    return Result<PresentationOwner, Diagnostics>::failure(
+                        invalid_owner("Saved Scene presentation owner could not be remapped."));
+                return Result<PresentationOwner, Diagnostics>::success(
+                    ScenePresentationOwner{invocation->second, value.scene});
+            } else if constexpr (std::is_same_v<T, SavedDialoguePresentationOwner>) {
+                const auto invocation = frame_ids.find(value.invocation.value);
+                if (invocation == frame_ids.end())
+                    return Result<PresentationOwner, Diagnostics>::failure(
+                        invalid_owner("Saved Dialogue presentation owner could not be remapped."));
+                return Result<PresentationOwner, Diagnostics>::success(
+                    DialoguePresentationOwner{invocation->second, value.dialogue});
+            } else if constexpr (std::is_same_v<T, SavedCurrentRoomPresentationOwner>) {
+                const auto current = state.current_room_presentation_owner();
+                if (!current || current->room != value.room)
+                    return Result<PresentationOwner, Diagnostics>::failure(
+                        invalid_owner("Saved current-Room presentation owner cannot bind to the "
+                                      "restored visit."));
+                return Result<PresentationOwner, Diagnostics>::success(*current);
+            } else if constexpr (std::is_same_v<T, SavedRoomPresentationOwner>) {
+                return Result<PresentationOwner, Diagnostics>::success(
+                    RoomPresentationOwner{value.room});
+            } else {
+                return Result<PresentationOwner, Diagnostics>::success(
+                    state.session_presentation_owner());
+            }
+        },
+        owner);
+}
+
+namespace {
 
 Result<SavedActorPresentationKey, Diagnostics> save_actor_key(const SavedFrameMap& frame_ids,
                                                               const ActorPresentationKey& key)

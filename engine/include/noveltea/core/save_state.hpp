@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -190,6 +191,15 @@ using SavedPresentationOwner =
     std::variant<SavedScenePresentationOwner, SavedDialoguePresentationOwner,
                  SavedCurrentRoomPresentationOwner, SavedRoomPresentationOwner,
                  SavedSessionPresentationOwner>;
+
+using SavedFrameMap = std::unordered_map<std::uint64_t, SavedFlowFrameId>;
+using RestoredFrameMap = std::unordered_map<std::uint64_t, FlowFrameId>;
+[[nodiscard]] Result<std::optional<SavedPresentationOwner>, Diagnostics>
+save_presentation_owner(const SessionState& session, const SavedFrameMap& frame_ids,
+                        const PresentationOwner& owner);
+[[nodiscard]] Result<PresentationOwner, Diagnostics>
+restore_presentation_owner(const SavedPresentationOwner& owner, const RestoredFrameMap& frame_ids,
+                           const SessionState& state);
 
 struct SavedSceneActorKey {
     SavedScenePresentationOwner owner;

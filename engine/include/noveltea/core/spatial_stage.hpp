@@ -1,0 +1,282 @@
+#pragma once
+
+#include "noveltea/core/save_state.hpp"
+#include "noveltea/core/spatial_math.hpp"
+
+#include <map>
+#include <set>
+#include <span>
+
+namespace noveltea::core {
+
+using StageId = StrongId<struct StageIdTag>;
+using StageMountSlotId = StrongId<struct StageMountSlotIdTag>;
+using StageNodeId = StrongId<struct StageNodeIdTag>;
+using CompositionId = StrongId<struct CompositionIdTag>;
+using InputRegionId = StrongId<struct InputRegionIdTag>;
+using RenderSurfaceId = StrongId<struct RenderSurfaceIdTag>;
+using StageOccurrenceId = SessionSequence<struct StageOccurrenceIdTag>;
+using StageNodePath = std::vector<StageNodeId>;
+
+enum class StageSpace {
+    Canvas2D,
+    World3D
+};
+
+struct AuthoredStageNodeId {
+    std::variant<StageId, CompositionId> record;
+    StageNodePath path;
+    auto operator<=>(const AuthoredStageNodeId&) const = default;
+};
+
+// Each segment is the complete node path to the Composition instance within its record.
+struct StageNodeAddress {
+    std::vector<StageNodePath> composition_instances;
+    StageNodePath terminal;
+    auto operator<=>(const StageNodeAddress&) const = default;
+};
+
+struct StageMountKey {
+    PresentationOwner owner;
+    StageMountSlotId slot;
+    auto operator<=>(const StageMountKey&) const = default;
+};
+
+struct StageNodeKey {
+    StageMountKey mount;
+    StageNodeAddress address;
+    auto operator<=>(const StageNodeKey&) const = default;
+};
+
+struct SavedStageNodeKey {
+    SavedPresentationOwner owner;
+    StageMountSlotId slot;
+    StageNodeAddress address;
+    auto operator<=>(const SavedStageNodeKey&) const = default;
+};
+
+struct CanvasPlacement {
+    PresentationPlane plane = PresentationPlane::WorldContent;
+    std::int32_t painter_order = 0;
+    float zpos = 0;
+    bool zzoom = true;
+};
+
+struct Visual {
+    std::optional<compiled::Visual> source;
+    std::optional<compiled::MaterialApplication> material;
+    bool transparent = true;
+    std::optional<Color> color;
+    Rect bounds{0, 0, 1, 1};
+};
+
+enum class MeshPrimitive {
+    Box,
+    Plane
+};
+struct Mesh {
+    MeshPrimitive primitive;
+    std::optional<AssetId> texture;
+    std::optional<compiled::MaterialApplication> material;
+    bool transparent = false;
+};
+
+struct Camera {
+    CameraProjection projection;
+};
+
+struct InputBox {
+    Vec3 minimum;
+    Vec3 maximum;
+};
+struct InputRegion {
+    InputRegionId id;
+    std::variant<Rect, InputBox> shape;
+    std::optional<AssetId> alpha_mask;
+    float alpha_threshold = 0.5f;
+};
+
+struct LayoutSurface {
+    LayoutId layout;
+    RenderSurfaceId surface;
+    std::optional<compiled::MaterialApplication> material;
+};
+
+using StageAttachment = std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface>;
+
+struct StageNode {
+    StageNodeId id;
+    Transform transform{};
+    CanvasPlacement canvas{};
+    std::vector<StageAttachment> attachments;
+    std::optional<CompositionId> composition;
+    std::vector<StageNode> children;
+};
+
+struct ViewportOutput {
+    // Normalized rectangle relative to the fitted game viewport.
+    Rect bounds{0, 0, 1, 1};
+    bool admits_input = true;
+};
+
+struct StageOutput {
+    StageNodeAddress camera;
+    std::variant<ViewportOutput, RenderSurfaceId> target;
+};
+
+struct Stage {
+    StageId id;
+    StageSpace space;
+    std::vector<StageNode> nodes;
+    std::vector<StageOutput> outputs;
+};
+
+struct Composition {
+    CompositionId id;
+    std::vector<StageNode> nodes;
+};
+
+struct StageMount {
+    StageMountKey key;
+    StageId stage;
+};
+
+// Desired state is separate from immutable definitions and evaluated matrices.
+using StageDesiredState = std::map<StageNodeKey, TransformOverride>;
+using SavedStageDesiredState = std::map<SavedStageNodeKey, TransformOverride>;
+
+struct MountedStageNode {
+    StageNodeKey key;
+    AuthoredStageNodeId authored;
+    StageOccurrenceId occurrence;
+    std::optional<StageOccurrenceId> parent;
+    Transform authored_transform;
+    CanvasPlacement canvas;
+    std::vector<StageAttachment> attachments;
+};
+
+struct MountedStage {
+    StageMountKey key;
+    StageId stage;
+    StageSpace space;
+    std::vector<MountedStageNode> nodes;
+    std::vector<StageOutput> outputs;
+};
+
+struct EvaluatedStageNode {
+    StageOccurrenceId occurrence;
+    EvaluatedTransform transform;
+};
+
+struct SpatialHitResult {
+    StageOccurrenceId node;
+    InputRegionId region;
+    Vec3 local_position;
+    Vec3 world_position;
+    std::optional<float> ray_distance; // Present for 3D, absent for canvas.
+    std::optional<Vec2> uv;
+    std::optional<Vec3> surface_normal;
+};
+
+struct StageOutputSnapshot {
+    StageMountKey stage;
+    StageOccurrenceId camera;
+    std::variant<ViewportOutput, RenderSurfaceId> target;
+};
+
+struct StageSnapshot {
+    // Both vectors are in stacking order, bottom to top.
+    std::vector<MountedStage> stages;
+    std::vector<StageOutputSnapshot> outputs;
+};
+
+struct StageDrawItem {
+    CanvasPlacement canvas;
+    float camera_depth = 0; // Positive depth in front of the 3D Camera.
+    bool transparent = false;
+    Billboard billboard = Billboard::None;
+};
+
+// Canvas draws by plane then integer painter order. 3D submits opaque depth-tested
+// draws first, then transparent/billboard draws far to near (stable authored-order ties).
+[[nodiscard]] Result<std::vector<std::size_t>, Diagnostics>
+stage_draw_order(StageSpace space, std::span<const StageDrawItem> items);
+
+// The selection is by output, not by whether any node in that output is hit.
+[[nodiscard]] std::optional<std::size_t> pick_stage_output(const StageSnapshot& snapshot,
+                                                           Vec2 normalized_pointer,
+                                                           LayoutInputMode screen_ui,
+                                                           bool screen_consumed);
+
+[[nodiscard]] std::optional<SpatialHitResult>
+pick_input_region(StageOccurrenceId node, const InputRegion& region, const SpatialRay& ray,
+                  const Mat4& world, std::optional<float> sampled_alpha = std::nullopt);
+[[nodiscard]] std::optional<SpatialHitResult>
+pick_canvas_region(StageOccurrenceId node, const InputRegion& region, Vec2 stage_point,
+                   const Mat4& world, std::optional<float> sampled_alpha = std::nullopt);
+
+struct SpatialPickCandidate {
+    std::optional<SpatialHitResult> hit;
+    float distance;
+    bool opaque_occluder = false;
+};
+
+// Nearest visible hit, with stable input order for ties; opaque geometry may have no input region.
+[[nodiscard]] std::optional<SpatialHitResult>
+pick_world_hit(const std::vector<SpatialPickCandidate>& candidates);
+
+struct SpatialDefinitions {
+    std::map<StageId, Stage> stages;
+    std::map<CompositionId, Composition> compositions;
+};
+
+inline constexpr std::size_t max_composition_depth = 16;
+inline constexpr std::size_t max_stage_node_depth = 128;
+inline constexpr std::size_t max_expanded_stage_nodes = 65536;
+
+[[nodiscard]] Result<void, Diagnostics>
+validate_stage_node(const StageNode& node, std::optional<StageSpace> space = std::nullopt);
+[[nodiscard]] Result<void, Diagnostics>
+validate_stage_definition(const SpatialDefinitions& definitions, const Stage& stage);
+
+class StageOccurrences {
+public:
+    StageOccurrences() = default;
+    StageOccurrences(const StageOccurrences&) = delete;
+    StageOccurrences& operator=(const StageOccurrences&) = delete;
+
+    // Replaces the complete set of mounted Stages atomically. Retained authored occurrences
+    // keep their handle; a removed occurrence can never regain its old handle.
+    [[nodiscard]] Result<void, Diagnostics> recompose(const SpatialDefinitions& definitions,
+                                                      const std::vector<StageMount>& mounts);
+    // Borrowed nodes are invalidated by successful recomposition; retain IDs instead.
+    [[nodiscard]] const MountedStageNode* resolve(StageOccurrenceId occurrence) const;
+    [[nodiscard]] const MountedStageNode* resolve(const StageNodeKey& key) const;
+    [[nodiscard]] const StageSnapshot& snapshot() const { return m_snapshot; }
+
+private:
+    StageSnapshot m_snapshot;
+    std::map<StageNodeKey, StageOccurrenceId> m_keys;
+    std::map<StageOccurrenceId, std::pair<std::size_t, std::size_t>> m_indices;
+};
+
+[[nodiscard]] Result<SavedStageDesiredState, Diagnostics>
+save_stage_desired_state(const StageDesiredState& desired, const SessionState& session,
+                         const SavedFrameMap& frames);
+
+struct RestoredStageDesiredState {
+    StageDesiredState desired;
+    Diagnostics diagnostics;
+};
+
+[[nodiscard]] RestoredStageDesiredState
+restore_stage_desired_state(const SavedStageDesiredState& saved, const StageOccurrences& mounted,
+                            const SessionState& session, const RestoredFrameMap& frames);
+
+using StageTransformSamples = std::map<StageOccurrenceId, TransformOverride>;
+[[nodiscard]] Result<std::vector<EvaluatedStageNode>, Diagnostics>
+evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
+               const StageTransformSamples& finite_operations,
+               const StageTransformSamples& disposable);
+
+} // namespace noveltea::core
