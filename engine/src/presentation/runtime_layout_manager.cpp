@@ -290,12 +290,9 @@ void RuntimeLayoutManager::bind_document_host(RuntimeLayoutDocumentHost* host) n
     m_host = host;
 }
 
-RuntimeLayoutManager::MountResult RuntimeLayoutManager::mount(RuntimeLayoutMountRequest request)
+RuntimeLayoutManager::MountResult
+RuntimeLayoutManager::PublicationDraft::mount(RuntimeLayoutMountRequest request)
 {
-    if (!m_host)
-        return MountResult::failure(
-            failure("layout.host_unavailable", "Layout realization host is unavailable"));
-
     const auto requested_visibility = request.policy.visibility;
     if (const auto* builtin = std::get_if<RuntimeLayoutBuiltinSource>(&request.source);
         builtin && builtin->document != RuntimeLayoutBuiltinDocument::None) {
@@ -315,8 +312,7 @@ RuntimeLayoutManager::MountResult RuntimeLayoutManager::mount(RuntimeLayoutMount
             failure("layout.instance_exhausted", "Mounted Layout instance identity is exhausted"));
 
     const auto instance = core::MountedLayoutInstanceId::from_number(m_next_instance_id);
-    auto candidate = m_mounted_layouts;
-    candidate.push_back(RuntimeMountedLayout{
+    m_candidate.push_back(RuntimeMountedLayout{
         .mounted = {.instance = instance,
                     .layout = *layout.value_if(),
                     .owner = request.owner,
@@ -339,24 +335,17 @@ RuntimeLayoutManager::MountResult RuntimeLayoutManager::mount(RuntimeLayoutMount
         .publication_revision = request.publication_revision,
         .room_geometry = std::move(request.room_geometry),
     });
-    auto reconciled = reconcile_candidate(candidate);
-    if (!reconciled)
-        return MountResult::failure(std::move(reconciled).error());
-
-    m_mounted_layouts = std::move(candidate);
     m_next_instance_id = m_next_instance_id == std::numeric_limits<std::uint64_t>::max()
                              ? 0
                              : m_next_instance_id + 1;
+    m_changed = true;
     return MountResult::success(instance);
 }
 
-RuntimeLayoutManager::UpdateResult RuntimeLayoutManager::update(core::MountedLayoutInstanceId id,
-                                                                RuntimeLayoutMountRequest request)
+RuntimeLayoutManager::UpdateResult
+RuntimeLayoutManager::PublicationDraft::update(core::MountedLayoutInstanceId id,
+                                               RuntimeLayoutMountRequest request)
 {
-    if (!m_host)
-        return UpdateResult::failure(
-            failure("layout.host_unavailable", "Layout realization host is unavailable"));
-
     const auto requested_visibility = request.policy.visibility;
     if (const auto* builtin = std::get_if<RuntimeLayoutBuiltinSource>(&request.source);
         builtin && builtin->document != RuntimeLayoutBuiltinDocument::None) {
@@ -372,10 +361,9 @@ RuntimeLayoutManager::UpdateResult RuntimeLayoutManager::update(core::MountedLay
     if (!layout)
         return UpdateResult::failure(layout.error());
 
-    auto candidate = m_mounted_layouts;
-    const auto it = std::find_if(candidate.begin(), candidate.end(),
+    const auto it = std::find_if(m_candidate.begin(), m_candidate.end(),
                                  [id](const auto& value) { return value.mounted.instance == id; });
-    if (it == candidate.end())
+    if (it == m_candidate.end())
         return UpdateResult::failure(
             failure("layout.instance_missing", "Mounted Layout instance does not exist"));
 
@@ -402,12 +390,50 @@ RuntimeLayoutManager::UpdateResult RuntimeLayoutManager::update(core::MountedLay
         .publication_revision = request.publication_revision,
         .room_geometry = std::move(request.room_geometry),
     };
-    auto reconciled = reconcile_candidate(candidate);
-    if (!reconciled)
-        return UpdateResult::failure(std::move(reconciled).error());
-
-    m_mounted_layouts = std::move(candidate);
+    m_changed = true;
     return UpdateResult::success();
+}
+
+RuntimeLayoutManager::UpdateResult
+RuntimeLayoutManager::publish(const std::function<UpdateResult(PublicationDraft&)>& prepare)
+{
+    if (!m_host)
+        return UpdateResult::failure(
+            failure("layout.host_unavailable", "Layout realization host is unavailable"));
+
+    PublicationDraft draft(*this);
+    auto prepared = prepare(draft);
+    if (!prepared)
+        return prepared;
+    if (!draft.m_changed)
+        return UpdateResult::success();
+    auto reconciled = reconcile_candidate(draft.m_candidate);
+    if (!reconciled)
+        return reconciled;
+    m_mounted_layouts = std::move(draft.m_candidate);
+    m_next_instance_id = draft.m_next_instance_id;
+    return UpdateResult::success();
+}
+
+RuntimeLayoutManager::MountResult RuntimeLayoutManager::mount(RuntimeLayoutMountRequest request)
+{
+    std::optional<core::MountedLayoutInstanceId> mounted;
+    auto published = publish([&](PublicationDraft& draft) {
+        auto result = draft.mount(std::move(request));
+        if (!result)
+            return UpdateResult::failure(std::move(result).error());
+        mounted = result.value();
+        return UpdateResult::success();
+    });
+    if (!published)
+        return MountResult::failure(std::move(published).error());
+    return MountResult::success(*mounted);
+}
+
+RuntimeLayoutManager::UpdateResult RuntimeLayoutManager::update(core::MountedLayoutInstanceId id,
+                                                                RuntimeLayoutMountRequest request)
+{
+    return publish([&](PublicationDraft& draft) { return draft.update(id, std::move(request)); });
 }
 
 RuntimeLayoutManager::MountResult RuntimeLayoutManager::mount_builtin_title(bool visible)
@@ -451,21 +477,27 @@ RuntimeLayoutManager::mount_game_hud_layout(std::string layout_id,
     return mount(std::move(request));
 }
 
+bool RuntimeLayoutManager::PublicationDraft::replace_policy(core::MountedLayoutInstanceId id,
+                                                            core::MountedLayoutPolicy policy)
+{
+    const auto it = std::find_if(m_candidate.begin(), m_candidate.end(),
+                                 [id](const auto& value) { return value.mounted.instance == id; });
+    if (it == m_candidate.end())
+        return false;
+    it->mounted.policy = std::move(policy);
+    m_changed = true;
+    return true;
+}
+
 bool RuntimeLayoutManager::replace_policy(core::MountedLayoutInstanceId id,
                                           core::MountedLayoutPolicy policy)
 {
-    if (!m_host)
-        return false;
-    auto candidate = m_mounted_layouts;
-    const auto it = std::find_if(candidate.begin(), candidate.end(),
-                                 [id](const auto& value) { return value.mounted.instance == id; });
-    if (it == candidate.end())
-        return false;
-    it->mounted.policy = std::move(policy);
-    if (!reconcile_candidate(candidate))
-        return false;
-    m_mounted_layouts = std::move(candidate);
-    return true;
+    return static_cast<bool>(publish([&](PublicationDraft& draft) {
+        if (!draft.replace_policy(id, std::move(policy)))
+            return UpdateResult::failure(
+                failure("layout.instance_missing", "Mounted Layout instance does not exist"));
+        return UpdateResult::success();
+    }));
 }
 
 bool RuntimeLayoutManager::show(core::MountedLayoutInstanceId id)

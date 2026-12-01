@@ -1277,10 +1277,11 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
         m_presentation_layouts.bind_project(project);
         auto snapshot_backend = m_game_host.runtime_presentation().bind_snapshot_backend(
             [this, &project](const core::RuntimePresentationSnapshot& snapshot) {
-                const auto previous_revision = m_presentation_layouts.current_revision();
                 auto world = m_world_presentation.reconcile(
-                    snapshot, {static_cast<float>(m_renderer.reference_width()),
-                               static_cast<float>(m_renderer.reference_height())});
+                    snapshot,
+                    {static_cast<float>(m_renderer.reference_width()),
+                     static_cast<float>(m_renderer.reference_height())},
+                    [&]() { return m_presentation_layouts.reconcile(snapshot); });
                 if (!world)
                     return core::Result<void, core::Diagnostics>::failure(std::move(world).error());
                 if (*world.value_if()) {
@@ -1288,22 +1289,9 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                     sync_world_hotspot_cursor();
                 }
 
-                auto layouts = m_presentation_layouts.reconcile(snapshot);
-                if (layouts) {
-                    m_renderer.set_runtime_postprocess_stack(
-                        runtime_postprocess_stack(project, snapshot));
-                    return layouts;
-                }
-
-                m_world_presentation.discard_revision(snapshot.revision);
-                if (previous_revision) {
-                    (void)m_world_presentation.restore_revision(*previous_revision);
-                } else {
-                    m_world_presentation.reset();
-                }
-                m_world_hotspots.presentation_changed();
-                sync_world_hotspot_cursor();
-                return layouts;
+                m_renderer.set_runtime_postprocess_stack(
+                    runtime_postprocess_stack(project, snapshot));
+                return core::Result<void, core::Diagnostics>::success();
             });
         if (!snapshot_backend)
             return core::Result<void, core::Diagnostics>::failure(

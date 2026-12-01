@@ -1334,8 +1334,10 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         presentation_changed = !same_snapshot_value(presentation_value, *source_snapshot);
     }
 
+    const bool stage_changed =
+        stages.candidate && stages.candidate->snapshot() != m_stage_occurrences.snapshot();
     if (pending && !std::holds_alternative<PendingMotionOperation>(*pending) && source_snapshot &&
-        same_snapshot_value(presentation_value, *source_snapshot)) {
+        !stage_changed && same_snapshot_value(presentation_value, *source_snapshot)) {
         const auto completion = pending_completion(*pending);
         if (completion) {
             auto completed = m_kernel->complete(completion->owner,
@@ -1359,14 +1361,12 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         return;
     }
 
-    const bool stage_changed =
-        stages.candidate && stages.candidate->snapshot() != m_stage_occurrences.snapshot();
     const bool changed =
         pending.has_value() || !m_current_publication || m_force_publication ||
         m_transaction_impacts.contains(runtime::MutationImpact::GameplayUiInvalidated) ||
         m_transaction_impacts.contains(runtime::MutationImpact::PresentationInvalidated) ||
         m_transaction_impacts.contains(runtime::MutationImpact::ObservationInvalidated) ||
-        presentation_changed || stage_changed;
+        presentation_changed || stage_changed || !stages.missing_desired.empty();
     if (!changed)
         return;
 
@@ -1384,7 +1384,7 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
             core::PresentationSnapshotRevision::from_number(source_snapshot->revision.number() + 1);
     } else if (!m_current_publication) {
         presentation_value.revision = core::PresentationSnapshotRevision::from_number(1);
-    } else if (presentation_changed) {
+    } else if (presentation_changed || stage_changed) {
         if (m_current_publication->presentation.revision.number() ==
             std::numeric_limits<std::uint64_t>::max()) {
             result.diagnostics.push_back(
@@ -1692,6 +1692,19 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
                                  active_dialogue_prediction, resident_room_prediction);
 
     auto published_stages = m_current_publication ? m_current_publication->stages : nullptr;
+    for (const auto& key : stages.missing_desired) {
+        auto removed = m_kernel->state().set_stage_node_transform(m_project, key, {});
+        if (!removed) {
+            core::append_diagnostics(result.diagnostics, std::move(removed).error());
+            continue;
+        }
+        record_structural_mutation();
+        result.diagnostics.push_back(
+            {.code = "spatial.saved_node_missing",
+             .message = "Dropping desired transform for missing Stage Node: " +
+                        key.mount.slot.text() + "/" + key.address.terminal.back().text(),
+             .severity = core::ErrorSeverity::Warning});
+    }
     if (stage_changed) {
         m_stage_occurrences = std::move(*stages.candidate);
         published_stages =

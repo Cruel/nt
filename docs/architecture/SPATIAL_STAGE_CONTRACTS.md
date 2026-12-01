@@ -2,10 +2,9 @@
 
 The Stage foundation (#654) belongs to `noveltea_domain`. Its public interfaces are
 `core/spatial_stage.hpp`, `core/spatial_math.hpp` and `core/feature_contract_graph.hpp`.
-They do not depend on engine or graphics backend types. This is an additive foundation:
-existing Room presentation and save codecs are unchanged. Room lowering, runtime state and
+They do not depend on engine or graphics backend types. Room lowering, runtime state and
 save integration, authoring/package integration, and renderer realization are subsequent
-slices of #652, not parallel replacement implementations in this slice.
+slices of #652. The intermediate cutover status is described below.
 
 ## Definitions and occurrence identity
 
@@ -128,13 +127,26 @@ visibility, painter ordering and raster/material identities from mounted nodes. 
 fit, crop UVs and camera clamping use common helpers in the Stage lowering and legacy
 renderer; authored hotspot edges are mapped into the visible source UV interval. Focused
 Room preview supplies its bounded geometry and resource catalog to the same lowering
-and consumes the temporary adapter. The V1 disk codec is unchanged.
+and consumes the temporary adapter.
 The live Canvas and save cutover belongs to #656, focused preview migration to #659, and
 the remaining legacy API removal to #662. At this intermediate point the adapter is not a
 general renderer for authored Stage definitions. Detached Scene invocations retain
 dormant Stage mounts while the foreground output stays visible; the mounts disappear
 when the invocation completes or is cancelled. Changes to the Stage registry participate
 in runtime publication independently of changes to the legacy snapshot.
+
+The #656 intermediate save contract uses the `sc2:` prefix and persists Stage Node desired
+transform overrides by durable owner and node key. Restore remaps owners and resolves keys
+against mounted occurrences; missing nodes under mounted owners are dropped with a diagnostic
+after successful runtime publication. Overrides under dormant owners are retained. The Stage
+snapshot exposes the resolved desired state and changes to it advance the presentation revision.
+Legacy family save records are still present pending the authoritative operation/save cutover.
+
+Canvas output evaluation uses the same camera/parallax and hierarchical transform matrices
+for Sprite corners and Input Region picking, including source UVs for alpha sampling. It is
+backend-neutral; the live renderer still consumes the temporary legacy adapter. While that
+adapter is in use, world resource preparation must succeed before Layout admission, and Layout
+edits are admitted as a single candidate rather than a sequence of visible mount updates.
 
 Disposable transform samples do not enter saved state or semantic interaction messages.
 A live admitted Region resolves to its stable gameplay target before dispatch; a typed

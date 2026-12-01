@@ -4,6 +4,8 @@
 #include "noveltea/core/spatial_math.hpp"
 #include "noveltea/core/stage_node_key.hpp"
 
+#include <array>
+#include <functional>
 #include <map>
 #include <set>
 #include <span>
@@ -213,8 +215,54 @@ struct StageSnapshot {
     // Both vectors are in stacking order, bottom to top.
     std::vector<MountedStage> stages;
     std::vector<StageOutputSnapshot> outputs;
+    // Only overrides belonging to currently mounted nodes. The authoritative
+    // state remains in SessionState, including dormant Room-owned values.
+    StageDesiredState desired = {};
     bool operator==(const StageSnapshot&) const = default;
 };
+
+// One evaluated Canvas output. Sprite corners are in the target's logical
+// coordinates and retain arbitrary planar affine transforms (including shear).
+// Input uses the same world and view matrices, not reconstructed rectangles.
+struct CanvasSpriteDraw {
+    StageOccurrenceId node;
+    std::size_t attachment_index;
+    Visual visual;
+    std::array<Vec2, 4> corners;
+    CanvasPlacement canvas;
+};
+
+struct CanvasInputTarget {
+    StageOccurrenceId node;
+    InputRegion region;
+    Mat4 world;
+    Mat4 view;
+};
+
+struct CanvasStageOutputFrame {
+    StageMountKey stage;
+    StageOccurrenceId camera;
+    Rect viewport;
+    bool admits_input;
+    std::vector<CanvasSpriteDraw> sprites;
+    // Front to back, with region input priority within a single node.
+    std::vector<CanvasInputTarget> regions;
+};
+
+using CanvasAlphaSampler =
+    std::function<std::optional<float>(StageOccurrenceId, const InputRegion&, Vec2)>;
+
+// The target viewport is in logical pixels; a ViewportOutput maps its normalized
+// rectangle into it. A surface output uses the supplied surface extent directly.
+[[nodiscard]] Result<CanvasStageOutputFrame, Diagnostics>
+evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& output,
+                       Rect target_viewport, const StageDesiredState& desired,
+                       const std::map<StageOccurrenceId, TransformOverride>& finite = {},
+                       const std::map<StageOccurrenceId, TransformOverride>& disposable = {});
+
+[[nodiscard]] std::optional<SpatialHitResult>
+pick_canvas_output(const CanvasStageOutputFrame& output, Vec2 pointer,
+                   const CanvasAlphaSampler& alpha = {});
 
 struct StageDrawItem {
     CanvasPlacement canvas;
@@ -287,6 +335,10 @@ public:
     [[nodiscard]] const MountedStageNode* resolve(StageOccurrenceId occurrence) const;
     [[nodiscard]] const MountedStageNode* resolve(const StageNodeKey& key) const;
     [[nodiscard]] const StageSnapshot& snapshot() const { return m_snapshot; }
+    // Returns stale durable keys for active owners; unmounted owners remain dormant.
+    // Validates the complete evaluated candidate before changing its snapshot.
+    [[nodiscard]] Result<std::vector<StageNodeKey>, Diagnostics>
+    bind_desired(const StageDesiredState& desired);
 
 private:
     StageSnapshot m_snapshot;
@@ -297,6 +349,7 @@ private:
 struct StageProjectionTransaction {
     const StageOccurrences& previous;
     std::optional<StageOccurrences> candidate = std::nullopt;
+    std::vector<StageNodeKey> missing_desired = {};
 };
 
 [[nodiscard]] Result<SavedStageDesiredState, Diagnostics>

@@ -142,6 +142,71 @@ TEST_CASE("Mounted Stage identity survives recomposition but never remount", "[s
     CHECK(occurrences.resolve(live));
 }
 
+TEST_CASE("Canvas output uses the same affine projection for sprites and alpha picking",
+          "[spatial]")
+{
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("canvas");
+    auto camera = node("camera");
+    camera.transform.position = {20, 0, 0};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    auto parent = node("parent");
+    parent.transform.position = {20, 10, 0};
+    auto sprite = node("sprite");
+    sprite.canvas.zpos = 100;
+    sprite.canvas.zzoom = false;
+    sprite.attachments.emplace_back(Visual{.source = std::nullopt,
+                                           .material = std::nullopt,
+                                           .color = Color{1, 1, 1, 1},
+                                           .bounds = {0, 0, 20, 20}});
+    sprite.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("region"),
+                                                .shape = Rect{0, 0, 20, 20},
+                                                .alpha_mask = std::nullopt,
+                                                .sample_visual_alpha = true});
+    parent.children.push_back(sprite);
+    auto hidden = node("hidden");
+    hidden.visible = false;
+    hidden.children.push_back(sprite);
+    source.stages.emplace(stage_id, Stage{stage_id,
+                                          StageSpace::Canvas2D,
+                                          {camera, parent, hidden},
+                                          {{address({"camera"}), ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const auto mounted = mount(shell(), "main", "canvas");
+    REQUIRE(occurrences.recompose(source, {mounted}));
+    const StageNodeKey key{mounted.key, address({"parent", "sprite"})};
+    REQUIRE(occurrences.bind_desired({{key, {.position = Vec3{10, 0, 0}}}}));
+    const auto& snapshot = occurrences.snapshot();
+    REQUIRE(snapshot.outputs.size() == 1);
+    const auto frame = evaluate_canvas_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                              {0, 0, 100, 100}, snapshot.desired);
+    REQUIRE(frame);
+    REQUIRE(frame.value().sprites.size() == 1);
+    REQUIRE(frame.value().regions.size() == 1);
+    const auto& draw = frame.value().sprites.front();
+    // At z=100, d=100: pan=10, zoom=0.5. World (30,10) maps to (35,30).
+    CHECK(draw.corners[0].x == Approx(35));
+    CHECK(draw.corners[0].y == Approx(30));
+    CHECK(draw.corners[2].x == Approx(45));
+    CHECK(draw.corners[2].y == Approx(40));
+    CHECK_FALSE(pick_canvas_output(frame.value(), {40, 35}));
+    CHECK_FALSE(
+        pick_canvas_output(frame.value(), {40, 35}, [](auto, const auto&, auto) { return 0.f; }));
+    const auto hit =
+        pick_canvas_output(frame.value(), {40, 35}, [&](auto occurrence, const auto&, Vec2 uv) {
+            CHECK(occurrence == draw.node);
+            CHECK(uv.x == Approx(0.5f));
+            CHECK(uv.y == Approx(0.5f));
+            return 1.f;
+        });
+    REQUIRE(hit);
+    CHECK(hit->node == draw.node);
+    CHECK(hit->local_position == Vec3{10, 10, 0});
+    CHECK(hit->world_position == Vec3{40, 20, 0});
+    CHECK_FALSE(
+        pick_canvas_output(frame.value(), {25, 35}, [](auto, const auto&, auto) { return 1.f; }));
+}
+
 TEST_CASE("Saved Stage keys remap owners and distinguish direct and nested siblings", "[spatial]")
 {
     const auto project = scene_project();
@@ -246,6 +311,21 @@ TEST_CASE("Saved Stage keys remap owners and distinguish direct and nested sibli
     CHECK(rebound.desired.find({fresh_first.key, d})->second.position->x == 4);
     CHECK(rebound.desired.find({fresh_first.key, a})->second.position->x == 1);
     CHECK(rebound.desired.find({fresh_first.key, b})->second.position->x == 2);
+    const auto missing = occurrences.bind_desired(restored.value().stage_desired_state());
+    REQUIRE(missing);
+    REQUIRE(missing.value().size() == 1);
+    CHECK(missing.value().front() == StageNodeKey{fresh_first.key, c});
+    CHECK(occurrences.snapshot().desired == rebound.desired);
+    const auto evaluated = evaluate_stage(occurrences.snapshot().stages.front(),
+                                          occurrences.snapshot().desired, {}, {});
+    REQUIRE(evaluated);
+    const auto* retained = occurrences.resolve(StageNodeKey{fresh_first.key, d});
+    REQUIRE(retained);
+    const auto node = std::ranges::find_if(evaluated.value(), [&](const auto& value) {
+        return value.occurrence == retained->occurrence;
+    });
+    REQUIRE(node != evaluated.value().end());
+    CHECK(transform_point(node->transform.world, {}).x == Approx(4));
     CHECK(rebound.desired.find({fresh_second.key, a})->second.position->x == 5);
 }
 

@@ -438,6 +438,11 @@ public:
 
     [[nodiscard]] core::Result<bool, core::Diagnostics>
     reconcile(const core::RuntimePresentationSnapshot& snapshot, Size viewport);
+    // Finish resource preparation before admitting the other publication participants.
+    // A rejected participant leaves the committed frame, leases, and hit generation untouched.
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    reconcile(const core::RuntimePresentationSnapshot& snapshot, Size viewport,
+              const std::function<core::Result<void, core::Diagnostics>()>& admit);
     void invalidate_resources() noexcept { m_resources_dirty = true; }
     void realize(const core::RuntimeClockUpdate& clock);
     [[nodiscard]] core::Diagnostics take_media_diagnostics()

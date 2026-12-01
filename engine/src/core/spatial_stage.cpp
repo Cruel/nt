@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <numeric>
 #include <type_traits>
@@ -526,6 +527,37 @@ const MountedStageNode* StageOccurrences::resolve(const StageNodeKey& key) const
     return it == m_keys.end() ? nullptr : resolve(it->second);
 }
 
+Result<std::vector<StageNodeKey>, Diagnostics>
+StageOccurrences::bind_desired(const StageDesiredState& desired)
+{
+    StageDesiredState mounted;
+    std::set<PresentationOwner> owners;
+    for (const auto& stage : m_snapshot.stages)
+        owners.insert(stage.key.owner);
+    std::vector<StageNodeKey> missing;
+    for (const auto& [key, value] : desired) {
+        if (resolve(key))
+            mounted.emplace(key, value);
+        else if (owners.contains(key.mount.owner))
+            missing.push_back(key);
+    }
+    if (mounted.empty()) {
+        m_snapshot.desired.clear();
+        return Result<std::vector<StageNodeKey>, Diagnostics>::success(std::move(missing));
+    }
+    for (const auto& stage : m_snapshot.stages) {
+        if (!std::ranges::any_of(mounted,
+                                 [&](const auto& entry) { return entry.first.mount == stage.key; }))
+            continue;
+        auto evaluated = evaluate_stage(stage, mounted, {}, {});
+        if (!evaluated)
+            return Result<std::vector<StageNodeKey>, Diagnostics>::failure(
+                std::move(evaluated).error());
+    }
+    m_snapshot.desired = std::move(mounted);
+    return Result<std::vector<StageNodeKey>, Diagnostics>::success(std::move(missing));
+}
+
 Result<SavedStageDesiredState, Diagnostics>
 save_stage_desired_state(const StageDesiredState& desired, const SessionState& session,
                          const SavedFrameMap& frames)
@@ -600,6 +632,133 @@ evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
         evaluated.push_back({node.occurrence, *transform});
     }
     return Result<std::vector<EvaluatedStageNode>, Diagnostics>::success(std::move(evaluated));
+}
+
+Result<CanvasStageOutputFrame, Diagnostics>
+evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& output,
+                       Rect target_viewport, const StageDesiredState& desired,
+                       const StageTransformSamples& finite, const StageTransformSamples& disposable)
+{
+    if (stage.space != StageSpace::Canvas2D || stage.key != output.stage ||
+        !valid_rectangle(target_viewport))
+        return fail<CanvasStageOutputFrame>("spatial.invalid_canvas_output",
+                                            "Canvas output requires a matching Stage and viewport");
+    bool visible = true;
+    bool admits_input = false;
+    if (const auto* viewport = std::get_if<ViewportOutput>(&output.target)) {
+        if (!valid_output(*viewport))
+            return fail<CanvasStageOutputFrame>("spatial.invalid_viewport",
+                                                "Invalid normalized Stage viewport");
+        const auto& bounds = viewport->bounds;
+        target_viewport = {target_viewport.x + bounds.x * target_viewport.width,
+                           target_viewport.y + bounds.y * target_viewport.height,
+                           bounds.width * target_viewport.width,
+                           bounds.height * target_viewport.height};
+        visible = viewport->visible;
+        admits_input = viewport->admits_input && visible;
+    }
+    CanvasStageOutputFrame frame{stage.key, output.camera, target_viewport, admits_input, {}, {}};
+    if (!visible)
+        return Result<CanvasStageOutputFrame, Diagnostics>::success(std::move(frame));
+
+    auto evaluated = evaluate_stage(stage, desired, finite, disposable);
+    if (!evaluated)
+        return Result<CanvasStageOutputFrame, Diagnostics>::failure(std::move(evaluated).error());
+    const auto camera = std::ranges::find_if(
+        stage.nodes, [&](const auto& node) { return node.occurrence == output.camera; });
+    if (camera == stage.nodes.end())
+        return fail<CanvasStageOutputFrame>("spatial.missing_camera", "Missing mounted Camera");
+    const Canvas2D* projection = nullptr;
+    for (const auto& attachment : camera->attachments)
+        if (const auto* lens = std::get_if<Camera>(&attachment))
+            projection = std::get_if<Canvas2D>(&lens->projection);
+    if (!projection)
+        return fail<CanvasStageOutputFrame>("spatial.invalid_camera", "Canvas Camera is missing");
+    const auto camera_index = static_cast<std::size_t>(camera - stage.nodes.begin());
+    const auto& camera_world = evaluated.value()[camera_index].transform.world;
+    if (!canvas_view_matrix(*projection, camera_world, target_viewport, 0, true))
+        return fail<CanvasStageOutputFrame>("spatial.invalid_camera", "Invalid Canvas Camera pose");
+
+    std::map<StageOccurrenceId, bool> visibility;
+    std::vector<StageDrawItem> ordering;
+    ordering.reserve(stage.nodes.size());
+    for (const auto& node : stage.nodes) {
+        visibility.emplace(node.occurrence,
+                           node.visible && (!node.parent || visibility.at(*node.parent)));
+        ordering.push_back({node.canvas});
+    }
+    auto sorted = stage_draw_order(stage.space, ordering);
+    if (!sorted)
+        return Result<CanvasStageOutputFrame, Diagnostics>::failure(std::move(sorted).error());
+    std::vector<std::vector<CanvasInputTarget>> input_by_node;
+    for (const auto index : sorted.value()) {
+        const auto& node = stage.nodes[index];
+        if (!visibility.at(node.occurrence))
+            continue;
+        const auto view = canvas_view_matrix(*projection, camera_world, target_viewport,
+                                             node.canvas.zpos, node.canvas.zzoom);
+        if (!view)
+            return fail<CanvasStageOutputFrame>("spatial.invalid_parallax",
+                                                "Canvas node has invalid parallax depth");
+        const auto& world = evaluated.value()[index].transform.world;
+        const auto projected = multiply(*view, world);
+        std::vector<CanvasInputTarget> regions;
+        for (std::size_t i = 0; i < node.attachments.size(); ++i) {
+            const auto& attachment = node.attachments[i];
+            if (const auto* visual = std::get_if<Visual>(&attachment)) {
+                const auto& b = visual->bounds;
+                const auto point = [&](float x, float y) {
+                    const auto p = transform_point(projected, {x, y, 0});
+                    return Vec2{p.x, p.y};
+                };
+                frame.sprites.push_back(
+                    {node.occurrence,
+                     i,
+                     *visual,
+                     {point(b.x, b.y), point(b.x + b.width, b.y),
+                      point(b.x + b.width, b.y + b.height), point(b.x, b.y + b.height)},
+                     node.canvas});
+            } else if (const auto* region = std::get_if<InputRegion>(&attachment);
+                       region && region->admits_input && admits_input) {
+                regions.push_back({node.occurrence, *region, world, *view});
+            }
+        }
+        std::sort(regions.begin(), regions.end(), [](const auto& a, const auto& b) {
+            if (a.region.input_order != b.region.input_order)
+                return a.region.input_order > b.region.input_order;
+            return a.region.id < b.region.id;
+        });
+        input_by_node.push_back(std::move(regions));
+    }
+    for (auto it = input_by_node.rbegin(); it != input_by_node.rend(); ++it)
+        frame.regions.insert(frame.regions.end(), std::make_move_iterator(it->begin()),
+                             std::make_move_iterator(it->end()));
+    return Result<CanvasStageOutputFrame, Diagnostics>::success(std::move(frame));
+}
+
+std::optional<SpatialHitResult> pick_canvas_output(const CanvasStageOutputFrame& output,
+                                                   Vec2 pointer, const CanvasAlphaSampler& alpha)
+{
+    if (!output.admits_input || !output.viewport.contains(pointer))
+        return std::nullopt;
+    for (const auto& target : output.regions) {
+        const auto inverse = inverse_affine(target.view);
+        if (!inverse)
+            continue;
+        const auto p = transform_point(*inverse, {pointer.x, pointer.y, 0});
+        // Geometry supplies the exact source UV before consulting the owning
+        // sprite's current alpha sample. Missing samples never admit input.
+        auto hit = pick_canvas_region(target.node, target.region, {p.x, p.y}, target.world, 1);
+        if (!hit)
+            continue;
+        if (target.region.alpha_mask || target.region.sample_visual_alpha) {
+            if (!alpha || !hit->uv ||
+                !alpha_admits(target.region, alpha(target.node, target.region, *hit->uv)))
+                continue;
+        }
+        return hit;
+    }
+    return std::nullopt;
 }
 
 } // namespace noveltea::core

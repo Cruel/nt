@@ -514,6 +514,62 @@ TEST_CASE("PresentationLayoutReconciler re-primes an exact retained contextual L
     CHECK(layouts.mounted_layouts().front().mounted.instance == original_instance);
 }
 
+TEST_CASE("PresentationLayoutReconciler does not expose an earlier update when a later load fails")
+{
+    assets::AssetManager assets;
+    FakeLayoutBackend backend;
+    LayoutRealizer realizer(assets, backend, LayoutRealizer::BorrowedBackendForTesting{});
+    const auto project = load_project("minimal.json");
+    REQUIRE(realizer.bind_session(project, *HostGeneration::from_number(7)));
+    presentation::RuntimeLayoutManager layouts;
+    layouts.bind_document_host(&realizer);
+    PresentationLayoutReconciler reconciler(layouts, realizer);
+    reconciler.bind_project(project);
+
+    const auto owner = core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)};
+    const auto make_mount = [&](const char* key, std::string_view layout) {
+        return core::PresentationMountedLayout{
+            .key = core::ScopedLayoutMountKey{core::ScopedLayoutInstanceId::create(key).value()},
+            .owner = owner,
+            .layout = core::LayoutId::create(std::string(layout)).value(),
+            .policy = policy(0, core::LayoutVisibility::Visible),
+            .composition_group = core::PresentationCompositionGroup::Interface,
+        };
+    };
+    core::RuntimePresentationSnapshot source;
+    source.revision = core::PresentationSnapshotRevision::from_number(1);
+    source.layouts = {make_mount("a-existing", core::compiled::builtin_verb_menu_layout_id)};
+    REQUIRE(reconciler.reconcile(source));
+    REQUIRE(layouts.mounted_layouts().size() == 1);
+    const auto original = layouts.mounted_layouts().front();
+    const auto document = realizer.document_id(original.mounted.instance);
+    REQUIRE(document);
+    REQUIRE(backend.visible_documents.contains(*document));
+    const auto previous_order = backend.order;
+
+    auto candidate = source;
+    candidate.revision = core::PresentationSnapshotRevision::from_number(2);
+    candidate.layouts.front().policy.visibility = core::LayoutVisibility::Hidden;
+    candidate.layouts.front().policy.input = core::LayoutInputMode::None;
+    candidate.layouts.push_back(make_mount("z-late", core::compiled::builtin_inventory_layout_id));
+    backend.fail_next_load = true;
+    auto failed = reconciler.reconcile(candidate);
+    REQUIRE_FALSE(failed);
+    CHECK(reconciler.current_revision() == source.revision);
+    REQUIRE(layouts.mounted_layouts().size() == 1);
+    CHECK(layouts.mounted_layouts().front().mounted == original.mounted);
+    CHECK(backend.visible_documents.contains(*document));
+    CHECK(backend.order == previous_order);
+    CHECK(realizer.document_id(original.mounted.instance) == document);
+    CHECK(backend.mount_contexts.at(*document).publication_revision == source.revision);
+
+    REQUIRE(reconciler.reconcile(candidate));
+    CHECK(reconciler.current_revision() == candidate.revision);
+    REQUIRE(layouts.mounted_layouts().size() == 2);
+    CHECK_FALSE(backend.visible_documents.contains(*document));
+    CHECK(realizer.document_id(original.mounted.instance) == document);
+}
+
 TEST_CASE("PresentationLayoutReconciler remounts authored Layouts across runtime sessions")
 {
     assets::AssetManager assets;

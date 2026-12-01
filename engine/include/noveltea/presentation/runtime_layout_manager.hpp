@@ -6,6 +6,7 @@
 #include "noveltea/core/runtime_presentation_contracts.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <string>
@@ -157,6 +158,33 @@ public:
 
     using MountResult = core::Result<core::MountedLayoutInstanceId, core::Diagnostics>;
     using UpdateResult = core::Result<void, core::Diagnostics>;
+
+    // A publication edits one detached candidate; the document host sees the
+    // complete set only once, after every mount and policy has been validated.
+    class PublicationDraft {
+    public:
+        [[nodiscard]] MountResult mount(RuntimeLayoutMountRequest request);
+        [[nodiscard]] UpdateResult update(core::MountedLayoutInstanceId id,
+                                          RuntimeLayoutMountRequest request);
+        [[nodiscard]] bool replace_policy(core::MountedLayoutInstanceId id,
+                                          core::MountedLayoutPolicy policy);
+
+    private:
+        friend class RuntimeLayoutManager;
+        explicit PublicationDraft(const RuntimeLayoutManager& manager)
+            : m_candidate(manager.m_mounted_layouts),
+              m_next_instance_id(manager.m_next_instance_id),
+              m_maximum_instance_id(manager.m_maximum_instance_id)
+        {
+        }
+        std::vector<RuntimeMountedLayout> m_candidate;
+        std::uint64_t m_next_instance_id;
+        std::uint64_t m_maximum_instance_id;
+        bool m_changed = false;
+    };
+    [[nodiscard]] UpdateResult
+    publish(const std::function<UpdateResult(PublicationDraft&)>& prepare);
+
     [[nodiscard]] MountResult mount(RuntimeLayoutMountRequest request);
     [[nodiscard]] UpdateResult update(core::MountedLayoutInstanceId instance_id,
                                       RuntimeLayoutMountRequest request);

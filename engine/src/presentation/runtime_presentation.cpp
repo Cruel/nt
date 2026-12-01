@@ -2392,12 +2392,17 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
         auto candidate = RoomStageProjection::prepare(stages->previous, project, world, sources);
         if (!candidate)
             return Result<RuntimePresentationSnapshot, Diagnostics>::failure(candidate.error());
+        auto desired = candidate.value_if()->bind_desired(state.stage_desired_state());
+        if (!desired)
+            return Result<RuntimePresentationSnapshot, Diagnostics>::failure(
+                std::move(desired).error());
         auto legacy = RoomStageProjection::legacy_snapshot(
             candidate.value_if()->snapshot().stages[foreground], std::move(result),
             &stage_drafts[foreground].origins);
         if (!legacy)
             return legacy;
         result = std::move(*legacy.value_if());
+        stages->missing_desired = std::move(desired).value();
         stages->candidate = std::move(*candidate.value_if());
     }
     return Result<RuntimePresentationSnapshot, Diagnostics>::success(std::move(result));

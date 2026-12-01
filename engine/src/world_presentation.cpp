@@ -1200,18 +1200,32 @@ core::Result<bool, core::Diagnostics>
 WorldPresentationBackend::reconcile(const core::RuntimePresentationSnapshot& snapshot,
                                     Size viewport)
 {
+    return reconcile(snapshot, viewport, {});
+}
+
+core::Result<bool, core::Diagnostics> WorldPresentationBackend::reconcile(
+    const core::RuntimePresentationSnapshot& snapshot, Size viewport,
+    const std::function<core::Result<void, core::Diagnostics>()>& admit)
+{
     if (!valid_viewport(viewport)) {
         return core::Result<bool, core::Diagnostics>::failure({diagnostic(
             "presentation.world_viewport_invalid",
             "World presentation requires a finite positive logical viewport", "world")});
     }
     if (!m_resources_dirty && m_snapshot && *m_snapshot == snapshot &&
-        m_viewport.width == viewport.width && m_viewport.height == viewport.height)
+        m_viewport.width == viewport.width && m_viewport.height == viewport.height) {
+        if (admit) {
+            auto admitted = admit();
+            if (!admitted)
+                return core::Result<bool, core::Diagnostics>::failure(std::move(admitted).error());
+        }
         return core::Result<bool, core::Diagnostics>::success(false);
+    }
 
     WorldPresentationFrame candidate;
     candidate.revision = snapshot.revision;
     candidate.material_parameters = snapshot.material_parameters;
+    auto animation_epoch_generation = m_animation_epoch_generation;
     if (snapshot.camera)
         candidate.camera = resolved_camera(*snapshot.camera);
     core::Diagnostics diagnostics;
@@ -1716,7 +1730,7 @@ WorldPresentationBackend::reconcile(const core::RuntimePresentationSnapshot& sna
                 occurrence.loop_ms = draw->motion_loop_ms;
             }
             if (occurrence.epoch == 0)
-                occurrence.epoch = ++m_animation_epoch_generation;
+                occurrence.epoch = ++animation_epoch_generation;
             if (draw != candidate.draws.end()) {
                 draw->raster_animation_epoch = occurrence.epoch;
                 if (m_frame && draw->video_stream) {
@@ -1756,6 +1770,12 @@ WorldPresentationBackend::reconcile(const core::RuntimePresentationSnapshot& sna
         for (const auto& layer : actor.layers)
             remember(layer.visual, WorldDrawFamily::Actor, world_actor_identity(actor.key),
                      core::LayoutClockDomain::Gameplay, layer.id);
+    if (admit) {
+        auto admitted = admit();
+        if (!admitted)
+            return core::Result<bool, core::Diagnostics>::failure(std::move(admitted).error());
+    }
+    m_animation_epoch_generation = animation_epoch_generation;
     if (m_snapshots.contains(snapshot.revision.number()))
         ++m_unchanged_structure_rebuilds;
     rebuild_batches(candidate);

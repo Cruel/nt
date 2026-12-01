@@ -144,164 +144,166 @@ PresentationLayoutReconciler::reconcile(const core::RuntimePresentationSnapshot&
               [](const auto& lhs, const auto& rhs) { return lhs.identity < rhs.identity; });
 
     std::unordered_map<std::string, MountedPresentationLayout> next;
-    std::vector<core::MountedLayoutInstanceId> newly_mounted;
-    const auto rollback_new_mounts = [&]() {
-        for (auto it = newly_mounted.rbegin(); it != newly_mounted.rend(); ++it)
-            (void)m_layouts.unmount(*it);
-    };
-    const auto retain_layout = [&](const MountedPresentationLayout& layout) {
-        auto source_policy = layout.policy;
-        source_policy.input = core::LayoutInputMode::None;
-        source_policy.gameplay_pause = core::GameplayPausePolicy::Continue;
-        source_policy.visibility = core::LayoutVisibility::Hidden;
-        source_policy.escape_dismissal = core::EscapeDismissalPolicy::Ignore;
-        source_policy.entrance_operation.reset();
-        source_policy.exit_operation.reset();
-        (void)m_layouts.replace_policy(layout.instance, source_policy);
-        (void)m_realizer.apply_policy(layout.instance, source_policy,
-                                      layout_composition_group(layout.composition_group));
-        (void)m_realizer.set_opacity(layout.instance, 1.0f);
-        (void)m_realizer.set_visible(layout.instance, false);
-        m_retained[layout.revision.number()].push_back(layout);
-    };
+    auto retained = m_retained;
+    auto publication = m_layouts.publish([&](presentation::RuntimeLayoutManager::PublicationDraft&
+                                                 draft) {
+        const auto retain_layout = [&](const MountedPresentationLayout& layout) {
+            auto source_policy = layout.policy;
+            source_policy.input = core::LayoutInputMode::None;
+            source_policy.gameplay_pause = core::GameplayPausePolicy::Continue;
+            source_policy.visibility = core::LayoutVisibility::Hidden;
+            source_policy.escape_dismissal = core::EscapeDismissalPolicy::Ignore;
+            source_policy.entrance_operation.reset();
+            source_policy.exit_operation.reset();
+            if (!draft.replace_policy(layout.instance, source_policy))
+                return false;
+            retained[layout.revision.number()].push_back(layout);
+            return true;
+        };
 
-    for (const auto& item : desired) {
-        const bool builtin_inventory =
-            item.layout.text() == core::compiled::builtin_inventory_layout_id;
-        const bool builtin_verb_menu =
-            item.layout.text() == core::compiled::builtin_verb_menu_layout_id;
-        if (!builtin_inventory && !builtin_verb_menu && !m_project->find_layout(item.layout)) {
-            rollback_new_mounts();
-            return core::Result<void, core::Diagnostics>::failure(
-                {{.code = "presentation.layout_missing",
-                  .message = "Presentation Layout is missing: " + item.layout.text()}});
-        }
+        for (const auto& item : desired) {
+            const bool builtin_inventory =
+                item.layout.text() == core::compiled::builtin_inventory_layout_id;
+            const bool builtin_verb_menu =
+                item.layout.text() == core::compiled::builtin_verb_menu_layout_id;
+            if (!builtin_inventory && !builtin_verb_menu && !m_project->find_layout(item.layout)) {
+                return core::Result<void, core::Diagnostics>::failure(
+                    {{.code = "presentation.layout_missing",
+                      .message = "Presentation Layout is missing: " + item.layout.text()}});
+            }
 
-        const auto existing = m_current.find(item.identity);
-        std::optional<std::size_t> retained_match;
-        auto retained_revision = m_retained.find(snapshot.revision.number());
-        if (existing == m_current.end() && retained_revision != m_retained.end()) {
-            const auto found = std::find_if(
-                retained_revision->second.begin(), retained_revision->second.end(),
-                [&](const auto& value) {
-                    return value.semantic_owner == item.semantic_owner && value.key == item.key;
-                });
-            if (found != retained_revision->second.end())
-                retained_match = static_cast<std::size_t>(
-                    std::distance(retained_revision->second.begin(), found));
-        }
-        if (existing != m_current.end() && existing->second.layout == item.layout &&
-            existing->second.semantic_owner == item.semantic_owner &&
-            existing->second.owner == item.owner && existing->second.policy == item.policy &&
-            existing->second.scale_overrides == item.scale_overrides &&
-            existing->second.occurrence == item.occurrence &&
-            existing->second.inputs == item.inputs &&
-            existing->second.connected_signals == item.connected_signals &&
-            existing->second.state_shape == item.state_shape &&
-            existing->second.state_values == item.state_values &&
-            existing->second.material_parameters == item.material_parameters &&
-            existing->second.material_textures == item.material_textures &&
-            existing->second.material_camera_zoom == item.material_camera_zoom &&
-            existing->second.trigger_context == item.trigger_context &&
-            existing->second.composition_group == item.composition_group &&
-            existing->second.room_geometry == item.room_geometry) {
-            auto reused = existing->second;
-            reused.key = item.key;
-            reused.revision = snapshot.revision;
-            next.emplace(item.identity, std::move(reused));
-            continue;
-        }
+            const auto existing = m_current.find(item.identity);
+            std::optional<std::size_t> retained_match;
+            auto retained_revision = retained.find(snapshot.revision.number());
+            if (existing == m_current.end() && retained_revision != retained.end()) {
+                const auto found = std::find_if(
+                    retained_revision->second.begin(), retained_revision->second.end(),
+                    [&](const auto& value) {
+                        return value.semantic_owner == item.semantic_owner && value.key == item.key;
+                    });
+                if (found != retained_revision->second.end())
+                    retained_match = static_cast<std::size_t>(
+                        std::distance(retained_revision->second.begin(), found));
+            }
+            if (existing != m_current.end() && existing->second.layout == item.layout &&
+                existing->second.semantic_owner == item.semantic_owner &&
+                existing->second.owner == item.owner && existing->second.policy == item.policy &&
+                existing->second.scale_overrides == item.scale_overrides &&
+                existing->second.occurrence == item.occurrence &&
+                existing->second.inputs == item.inputs &&
+                existing->second.connected_signals == item.connected_signals &&
+                existing->second.state_shape == item.state_shape &&
+                existing->second.state_values == item.state_values &&
+                existing->second.material_parameters == item.material_parameters &&
+                existing->second.material_textures == item.material_textures &&
+                existing->second.material_camera_zoom == item.material_camera_zoom &&
+                existing->second.trigger_context == item.trigger_context &&
+                existing->second.composition_group == item.composition_group &&
+                existing->second.room_geometry == item.room_geometry) {
+                auto reused = existing->second;
+                reused.key = item.key;
+                reused.revision = snapshot.revision;
+                next.emplace(item.identity, std::move(reused));
+                continue;
+            }
 
-        presentation::RuntimeLayoutMountRequest request;
-        request.layout_id = item.layout.text();
-        request.owner = item.owner;
-        request.policy = item.policy;
-        request.scale_overrides = item.scale_overrides;
-        request.semantic_owner = item.semantic_owner;
-        request.semantic_key = item.key;
-        request.occurrence = item.occurrence;
-        request.inputs = item.inputs;
-        request.connected_signals = item.connected_signals;
-        request.state_shape = item.state_shape;
-        request.state_values = item.state_values;
-        request.material_parameters = item.material_parameters;
-        request.material_textures = item.material_textures;
-        request.material_camera_zoom = item.material_camera_zoom;
-        request.trigger_context = item.trigger_context;
-        request.room_geometry = item.room_geometry;
-        request.source =
-            builtin_inventory
-                ? presentation::RuntimeLayoutSource{presentation::RuntimeLayoutBuiltinSource{
-                      presentation::RuntimeLayoutBuiltinDocument::Inventory}}
-            : builtin_verb_menu
-                ? presentation::RuntimeLayoutSource{presentation::RuntimeLayoutBuiltinSource{
-                      presentation::RuntimeLayoutBuiltinDocument::VerbMenu}}
-                : presentation::RuntimeLayoutSource{presentation::RuntimeLayoutProjectSource{}};
-        request.composition_group = item.composition_group;
-        request.publication_revision = snapshot.revision;
-        if (existing != m_current.end() && existing->second.layout == item.layout) {
-            auto updated = m_layouts.update(existing->second.instance, std::move(request));
-            if (!updated) {
-                rollback_new_mounts();
-                return core::Result<void, core::Diagnostics>::failure(std::move(updated).error());
+            presentation::RuntimeLayoutMountRequest request;
+            request.layout_id = item.layout.text();
+            request.owner = item.owner;
+            request.policy = item.policy;
+            request.scale_overrides = item.scale_overrides;
+            request.semantic_owner = item.semantic_owner;
+            request.semantic_key = item.key;
+            request.occurrence = item.occurrence;
+            request.inputs = item.inputs;
+            request.connected_signals = item.connected_signals;
+            request.state_shape = item.state_shape;
+            request.state_values = item.state_values;
+            request.material_parameters = item.material_parameters;
+            request.material_textures = item.material_textures;
+            request.material_camera_zoom = item.material_camera_zoom;
+            request.trigger_context = item.trigger_context;
+            request.room_geometry = item.room_geometry;
+            request.source =
+                builtin_inventory
+                    ? presentation::RuntimeLayoutSource{presentation::RuntimeLayoutBuiltinSource{
+                          presentation::RuntimeLayoutBuiltinDocument::Inventory}}
+                : builtin_verb_menu
+                    ? presentation::RuntimeLayoutSource{presentation::RuntimeLayoutBuiltinSource{
+                          presentation::RuntimeLayoutBuiltinDocument::VerbMenu}}
+                    : presentation::RuntimeLayoutSource{presentation::RuntimeLayoutProjectSource{}};
+            request.composition_group = item.composition_group;
+            request.publication_revision = snapshot.revision;
+            if (existing != m_current.end() && existing->second.layout == item.layout) {
+                auto updated = draft.update(existing->second.instance, std::move(request));
+                if (!updated) {
+                    return core::Result<void, core::Diagnostics>::failure(
+                        std::move(updated).error());
+                }
+                next.insert_or_assign(
+                    item.identity,
+                    MountedPresentationLayout{
+                        item.key, existing->second.instance, item.layout, item.semantic_owner,
+                        item.owner, item.policy, item.scale_overrides, item.occurrence, item.inputs,
+                        item.connected_signals, item.state_shape, item.state_values,
+                        item.material_parameters, item.material_textures, item.material_camera_zoom,
+                        item.trigger_context, item.composition_group, snapshot.revision,
+                        item.room_geometry});
+                continue;
+            }
+            if (retained_match && retained_revision != retained.end() &&
+                *retained_match < retained_revision->second.size()) {
+                const auto retained_instance = retained_revision->second[*retained_match].instance;
+                auto updated = draft.update(retained_instance, std::move(request));
+                if (!updated) {
+                    return core::Result<void, core::Diagnostics>::failure(
+                        std::move(updated).error());
+                }
+                retained_revision->second.erase(retained_revision->second.begin() +
+                                                static_cast<std::ptrdiff_t>(*retained_match));
+                if (retained_revision->second.empty())
+                    retained.erase(retained_revision);
+                next.insert_or_assign(
+                    item.identity,
+                    MountedPresentationLayout{
+                        item.key, retained_instance, item.layout, item.semantic_owner, item.owner,
+                        item.policy, item.scale_overrides, item.occurrence, item.inputs,
+                        item.connected_signals, item.state_shape, item.state_values,
+                        item.material_parameters, item.material_textures, item.material_camera_zoom,
+                        item.trigger_context, item.composition_group, snapshot.revision,
+                        item.room_geometry});
+                continue;
+            }
+
+            auto mounted = draft.mount(std::move(request));
+            if (!mounted) {
+                return core::Result<void, core::Diagnostics>::failure(std::move(mounted).error());
             }
             next.insert_or_assign(
                 item.identity,
                 MountedPresentationLayout{
-                    item.key, existing->second.instance, item.layout, item.semantic_owner,
-                    item.owner, item.policy, item.scale_overrides, item.occurrence, item.inputs,
+                    item.key, *mounted.value_if(), item.layout, item.semantic_owner, item.owner,
+                    item.policy, item.scale_overrides, item.occurrence, item.inputs,
                     item.connected_signals, item.state_shape, item.state_values,
                     item.material_parameters, item.material_textures, item.material_camera_zoom,
                     item.trigger_context, item.composition_group, snapshot.revision,
                     item.room_geometry});
-            continue;
-        }
-        if (retained_match && retained_revision != m_retained.end() &&
-            *retained_match < retained_revision->second.size()) {
-            const auto retained_instance = retained_revision->second[*retained_match].instance;
-            auto updated = m_layouts.update(retained_instance, std::move(request));
-            if (!updated) {
-                rollback_new_mounts();
-                return core::Result<void, core::Diagnostics>::failure(std::move(updated).error());
-            }
-            retained_revision->second.erase(retained_revision->second.begin() +
-                                            static_cast<std::ptrdiff_t>(*retained_match));
-            if (retained_revision->second.empty())
-                m_retained.erase(retained_revision);
-            next.insert_or_assign(item.identity,
-                                  MountedPresentationLayout{
-                                      item.key, retained_instance, item.layout, item.semantic_owner,
-                                      item.owner, item.policy, item.scale_overrides,
-                                      item.occurrence, item.inputs, item.connected_signals,
-                                      item.state_shape, item.state_values, item.material_parameters,
-                                      item.material_textures, item.material_camera_zoom,
-                                      item.trigger_context, item.composition_group,
-                                      snapshot.revision, item.room_geometry});
-            continue;
         }
 
-        auto mounted = m_layouts.mount(std::move(request));
-        if (!mounted) {
-            rollback_new_mounts();
-            return core::Result<void, core::Diagnostics>::failure(std::move(mounted).error());
+        for (const auto& [identity, previous] : m_current) {
+            const auto next_layout = next.find(identity);
+            if (next_layout != next.end() && next_layout->second.instance == previous.instance)
+                continue;
+            if (!retain_layout(previous))
+                return core::Result<void, core::Diagnostics>::failure(
+                    {{.code = "presentation.layout_missing_predecessor",
+                      .message = "Retained Layout instance no longer exists"}});
         }
-        newly_mounted.push_back(*mounted.value_if());
-        next.insert_or_assign(
-            item.identity, MountedPresentationLayout{
-                               item.key, *mounted.value_if(), item.layout, item.semantic_owner,
-                               item.owner, item.policy, item.scale_overrides, item.occurrence,
-                               item.inputs, item.connected_signals, item.state_shape,
-                               item.state_values, item.material_parameters, item.material_textures,
-                               item.material_camera_zoom, item.trigger_context,
-                               item.composition_group, snapshot.revision, item.room_geometry});
-    }
-
-    for (const auto& [identity, previous] : m_current) {
-        const auto next_layout = next.find(identity);
-        if (next_layout != next.end() && next_layout->second.instance == previous.instance)
-            continue;
-        retain_layout(previous);
-    }
+        return core::Result<void, core::Diagnostics>::success();
+    });
+    if (!publication)
+        return publication;
+    m_retained = std::move(retained);
     m_current = std::move(next);
     m_current_revision = snapshot.revision;
     return core::Result<void, core::Diagnostics>::success();

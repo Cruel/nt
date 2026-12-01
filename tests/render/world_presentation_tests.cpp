@@ -472,6 +472,55 @@ TEST_CASE("world resource invalidation re-resolves an unchanged semantic snapsho
     CHECK(backend.unchanged_batch_rebuilds() == restored_rebuilds);
 }
 
+TEST_CASE("world publication preserves the committed frame on late same-revision rejection")
+{
+    FakeWorldResources resources;
+    resources.add_texture("background", 7, 640, 360);
+    WorldPresentationBackend backend(resources);
+    auto snapshot = base_snapshot();
+    snapshot.background = PresentationBackground{.asset = id<AssetId>("background"),
+                                                 .color = std::nullopt,
+                                                 .fit = compiled::BackgroundFit::Cover,
+                                                 .material = std::nullopt};
+    const Size viewport{1280, 720};
+    REQUIRE(backend.reconcile(snapshot, viewport));
+    const auto generation = backend.generation();
+    const auto rebuilds = backend.unchanged_structure_rebuilds();
+    const auto old_lease = backend.frame()->draws.front().texture_lease;
+    REQUIRE(old_lease);
+
+    resources.replace_texture_handle("background", 8);
+    backend.invalidate_resources();
+    bool admitted = false;
+    auto rejected = backend.reconcile(snapshot, viewport, [&]() {
+        admitted = true;
+        // The world resource has prepared, but no new frame is observable yet.
+        CHECK(resources.resolve_calls == 2);
+        CHECK(backend.generation() == generation);
+        REQUIRE(backend.frame());
+        CHECK(backend.frame()->draws.front().command.texture.handle == 7);
+        return Result<void, Diagnostics>::failure(
+            {{.code = "test.late_failure", .message = "Layout preparation failed"}});
+    });
+    REQUIRE_FALSE(rejected);
+    CHECK(admitted);
+    CHECK(backend.generation() == generation);
+    CHECK(backend.unchanged_structure_rebuilds() == rebuilds);
+    REQUIRE(backend.frame(snapshot.revision));
+    CHECK(backend.frame(snapshot.revision)
+              ->world_composition_batch.commands()
+              .front()
+              .texture.handle == 7);
+    CHECK((*old_lease)->handle == 7);
+    CHECK(backend.viewport() == viewport);
+
+    // The failed attempt must not consume the resource invalidation or the old revision.
+    REQUIRE(backend.reconcile(snapshot, viewport));
+    CHECK(backend.frame()->world_composition_batch.commands().front().texture.handle == 8);
+    CHECK(backend.generation() == generation + 1);
+    CHECK((*old_lease)->handle == 7);
+}
+
 TEST_CASE("world actor layout centralizes logical slots room anchors and pose layering")
 {
     FakeWorldResources resources;
