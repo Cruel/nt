@@ -51,18 +51,23 @@ not an `AssetManager` production path.
 ## Spatial presentation foundation
 
 The bgfx `RenderHost` owns device initialization, reset, frame submission and shutdown,
-material resource lifetime, and a bounded registry of color render surfaces. The existing
+screenshot requests, capture targets and asynchronous readback, material resource lifetime,
+and a bounded registry of color render surfaces. The existing
 `Renderer` facade retains composition policy during the spatial presentation migration.
 `RenderSurface` is a generation-checked lease, not a bgfx texture or framebuffer index.
 Persistent targets are reused at unchanged extents; release invalidates the lease and
 destroys its backing resources. Targets use RGBA8 with clamp sampling and no depth attachment.
 Compositing preserves the existing premultiplied-alpha convention.
 
-The current fixed view schedule declares one logical producer per sampled surface each
-frame; the producer's final view must precede the sampling view. Invalid, recycled,
-undeclared, feedback, and out-of-order samples produce diagnostics. Multi-pass postprocess
-chains allocate distinct intermediate surfaces for each producer rather than rewriting one
-surface within a frame. The separate pass planner validates general acyclic dependency graphs.
+`RenderPassContext` binds a declared surface lease to its producer's view interval, submits
+indexed static or transient geometry, and resolves named material surface samplers. The
+current fixed view schedule declares one logical producer per sampled surface each frame;
+the producer's final view must precede the sampling view. Invalid, recycled, undeclared,
+feedback, and out-of-order samples produce diagnostics. Multi-pass postprocess chains
+declare their dependency graph atomically and allocate distinct intermediate surfaces for
+each producer rather than rewriting one surface within a frame. The planner validates
+acyclic dependencies before accepting the declarations. The legacy UI adapter still receives
+the host-resolved framebuffer at its existing integration boundary.
 Static retained world batches skip clock-only rebuilding; resource invalidation and semantic
 changes still reconcile normally. Clock-sensitive animation, media and material commands retain
 the existing realization path.

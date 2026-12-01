@@ -118,6 +118,10 @@ public:
     }
 
     void fail_asset(const char* asset) { m_failed_asset = asset; }
+    void replace_texture_handle(const char* asset, std::uint16_t handle)
+    {
+        m_textures.at(asset).handle = handle;
+    }
 
     Result<WorldPreparedVisual, Diagnostics> resolve(std::optional<AssetId> asset,
                                                      std::optional<core::MaterialId> material,
@@ -438,10 +442,34 @@ TEST_CASE("world resource invalidation re-resolves an unchanged semantic snapsho
     CHECK(backend.frame()->revision == snapshot.revision);
 
     backend.invalidate_resources();
+    resources.replace_texture_handle("background", 8);
     auto refreshed = backend.reconcile(snapshot, {1280.0f, 720.0f});
     REQUIRE(refreshed);
     CHECK(refreshed.value());
     CHECK(resources.resolve_calls == 2);
+    REQUIRE(backend.frame());
+    CHECK(backend.frame()->revision == snapshot.revision);
+    REQUIRE(backend.frame()->world_composition_batch.commands().size() == 1);
+    CHECK(backend.frame()->world_composition_batch.commands().front().texture.handle == 8);
+
+    // A locale-dependent replacement can fail without replacing the published
+    // lease set or the semantic snapshot revision.
+    resources.fail_asset("background");
+    backend.invalidate_resources();
+    const auto failed = backend.reconcile(snapshot, {1280.0f, 720.0f});
+    REQUIRE_FALSE(failed);
+    REQUIRE(backend.frame());
+    CHECK(backend.frame()->revision == snapshot.revision);
+    CHECK(backend.frame()->world_composition_batch.commands().front().texture.handle == 8);
+    resources.fail_asset("");
+    resources.replace_texture_handle("background", 7);
+    backend.invalidate_resources();
+    REQUIRE(backend.reconcile(snapshot, {1280.0f, 720.0f}));
+    CHECK(backend.frame()->revision == snapshot.revision);
+    CHECK(backend.frame()->world_composition_batch.commands().front().texture.handle == 7);
+    const auto restored_rebuilds = backend.unchanged_batch_rebuilds();
+    backend.realize(RuntimeClockUpdate{});
+    CHECK(backend.unchanged_batch_rebuilds() == restored_rebuilds);
 }
 
 TEST_CASE("world actor layout centralizes logical slots room anchors and pose layering")

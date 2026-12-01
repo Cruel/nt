@@ -38,6 +38,12 @@ metadata and package hashes; no timing samples are discarded.
 Debug, GNU 12.2.0, Linux, OpenGL 4.3, SDL X11 under Xvfb. bgfx reports zero
 PCI vendor/device IDs and a null GPU driver version. Do not treat these
 measurements as a hardware-GPU performance certification.
+An independent GLX context probe during the subsequent RenderHost completion work
+on the same Xvfb host reported Mesa/X.org, llvmpipe (LLVM 15.0.6, 256 bits),
+OpenGL 4.5 compatibility profile, Mesa 22.3.6. The installed Mesa DRI and GLX
+packages were `22.3.6-1+deb12u2`; Xvfb was `2:21.1.7-3+deb12u12`.
+This identifies the later host environment, not a driver string captured in the
+original bgfx reports; the original driver field remains null.
 All twelve trials completed.
 
 | Workload | Profile | Trial p50 frame wall time (ms) | Trial p95 (ms) |

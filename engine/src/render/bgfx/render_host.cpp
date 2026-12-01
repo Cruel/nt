@@ -1,4 +1,8 @@
 #include "render/bgfx/render_host.hpp"
+#include "render/bgfx/bgfx_renderer_internal.hpp"
+#include <cstring>
+#include <cstdio>
+#include <cstdlib>
 
 #include <SDL3/SDL_log.h>
 #if defined(NOVELTEA_PLATFORM_ANDROID)
@@ -8,6 +12,52 @@
 namespace noveltea::bgfx_backend {
 
 namespace {
+class RendererCallback final : public bgfx::CallbackI {
+public:
+    void fatal(const char* file_path, uint16_t line, bgfx::Fatal::Enum code,
+               const char* message) override
+    {
+        std::fprintf(stderr, "[bgfx] fatal %s:%u: %s\n", file_path ? file_path : "<unknown>", line,
+                     message ? message : "");
+        if (code != bgfx::Fatal::DebugCheck) {
+            std::abort();
+        }
+    }
+
+    void traceVargs(const char*, uint16_t, const char*, va_list) override {}
+    void profilerBegin(const char*, uint32_t, const char*, uint16_t) override {}
+    void profilerBeginLiteral(const char*, uint32_t, const char*, uint16_t) override {}
+    void profilerEnd() override {}
+    uint32_t cacheReadSize(uint64_t) override { return 0; }
+    bool cacheRead(uint64_t, void*, uint32_t) override { return false; }
+    void cacheWrite(uint64_t, const void*, uint32_t) override {}
+
+    void screenShot(const char*, uint32_t, uint32_t, uint32_t,
+#if BGFX_API_VERSION >= 143
+                    bgfx::TextureFormat::Enum,
+#endif
+                    const void*, uint32_t, bool) override
+    {
+    }
+
+    void captureBegin(uint32_t, uint32_t, uint32_t, bgfx::TextureFormat::Enum, bool) override {}
+    void captureEnd() override {}
+    void captureFrame(const void*, uint32_t) override {}
+};
+
+RendererCallback s_renderer_callback;
+
+void make_pixel_ortho(float* out, float width, float height)
+{
+    std::memset(out, 0, sizeof(float) * 16);
+    out[0] = 2.0f / width;
+    out[5] = -2.0f / height;
+    out[10] = 1.0f;
+    out[12] = -1.0f;
+    out[13] = 1.0f;
+    out[15] = 1.0f;
+}
+
 void destroy_surface_resource(RenderSurfaceResource resource)
 {
     bgfx::destroy(bgfx::FrameBufferHandle{resource.framebuffer});
@@ -17,12 +67,427 @@ void destroy_surface_resource(RenderSurfaceResource resource)
 
 RenderHost::~RenderHost() { shutdown(); }
 
+core::DiagnosticResult<void>
+RenderPassContext::set_target(std::optional<RenderSurface> target) const
+{
+    return m_host.set_view_target(m_view, target);
+}
+
+core::DiagnosticResult<void> RenderHost::set_view_target(bgfx::ViewId view,
+                                                         std::optional<RenderSurface> target)
+{
+    using Result = core::DiagnosticResult<void>;
+    if (!m_initialized || view >= m_view_targets.size() || view >= bgfx::getCaps()->limits.maxViews)
+        return Result::failure({"render_pass.view_unavailable", "Invalid render view"});
+    bgfx::FrameBufferHandle framebuffer = BGFX_INVALID_HANDLE;
+    if (target) {
+        const auto resource = m_frame_producers.target(m_surfaces, *target, view);
+        if (!resource)
+            return Result::failure(resource.error());
+        framebuffer = {resource.value().framebuffer};
+    }
+    bgfx::setViewFrameBuffer(view, framebuffer);
+    m_view_targets[view] = target;
+    return Result::success();
+}
+
+bool RenderHost::initialize(const RendererConfig& config, IntegerSize backbuffer_size)
+{
+    if (m_initialized)
+        return true;
+
+    if (!config.native_window) {
+        std::fprintf(stderr, "[renderer] no native window provided\n");
+        return false;
+    }
+
+    bgfx::PlatformData pd{};
+    pd.type = config.native_window_type == NativeWindowHandleType::Wayland
+                  ? bgfx::NativeWindowHandleType::Wayland
+                  : bgfx::NativeWindowHandleType::Default;
+
+    bgfx::Init init;
+#if defined(__APPLE__) && defined(NOVELTEA_PLATFORM_DESKTOP)
+    init.type = bgfx::RendererType::Metal;
+    constexpr const char* requested_renderer = "Metal";
+#elif defined(NOVELTEA_PLATFORM_DESKTOP)
+    init.type = bgfx::RendererType::OpenGL;
+    constexpr const char* requested_renderer = "OpenGL";
+#else
+    init.type = bgfx::RendererType::Count; // auto-detect (Android: GLES, Web: GLES/WebGL)
+    constexpr const char* requested_renderer = "auto";
+#endif
+    init.platformData = pd;
+    init.callback = &s_renderer_callback;
+    init.swapChain.nwh = config.native_window;
+    init.swapChain.ndt = config.native_display;
+    init.swapChain.width = static_cast<uint32_t>(backbuffer_size.width);
+    init.swapChain.height = static_cast<uint32_t>(backbuffer_size.height);
+    // Keep swapchain MSAA off. RmlUi resolves its own offscreen MSAA before final presentation,
+    // matching the upstream GL3 renderer's normal-backbuffer final pass.
+    init.reset = (config.vsync ? BGFX_RESET_VSYNC : 0);
+
+    SDL_Log("[renderer] starting bgfx::init requested=%s window=%p display=%p", requested_renderer,
+            config.native_window, config.native_display);
+#if defined(NOVELTEA_PLATFORM_ANDROID)
+    // SDL's Android window property is borrowed. EGL may still use it after
+    // Android calls surfaceDestroyed on the Activity's UI thread.
+    ANativeWindow_acquire(static_cast<ANativeWindow*>(config.native_window));
+    m_android_native_window = config.native_window;
+#endif
+    if (!bgfx::init(init)) {
+#if defined(NOVELTEA_PLATFORM_ANDROID)
+        ANativeWindow_release(static_cast<ANativeWindow*>(m_android_native_window));
+        m_android_native_window = nullptr;
+#endif
+        std::fprintf(stderr, "[renderer] bgfx::init failed\n");
+        return false;
+    }
+    m_initialized = true;
+    return true;
+}
+
+#if defined(NOVELTEA_PLATFORM_ANDROID)
+bool RenderHost::rebind_android_surface(void* native_window, bool vsync, IntegerSize size)
+{
+    if (!m_initialized || !native_window)
+        return false;
+    ANativeWindow_acquire(static_cast<ANativeWindow*>(native_window));
+    void* old_native_window = m_android_native_window;
+    m_android_native_window = native_window;
+    // bgfx::reset accepts a replacement main-window swap chain; the pinned
+    // Android EGL context requires the repository's narrow native-window
+    // rebind patch to use the new handle when creating the next EGL surface.
+    // The existing GL context and application-owned textures survive.
+    reset(vsync, size, native_window);
+    bgfx::touch(0);
+    frame();
+    // This project configures bgfx's renderer as single-threaded. The reset
+    // and EGL surface replacement have completed before frame() returns.
+    if (old_native_window)
+        ANativeWindow_release(static_cast<ANativeWindow*>(old_native_window));
+    SDL_Log("[renderer] Android EGL surface rebound window=%p", native_window);
+    return true;
+}
+#endif
+
+core::DiagnosticResult<BgfxMaterialBindResult> RenderPassContext::bind_material(
+    const ShaderMaterialProject& project, const MaterialId& material, BgfxMaterialBindInputs inputs,
+    std::span<const RenderSurfaceSamplerBinding> surfaces, std::optional<RenderSurface> output,
+    std::vector<ShaderProgramDiagnostic>* diagnostics) const
+{
+    using Result = core::DiagnosticResult<BgfxMaterialBindResult>;
+    if (!m_host.material_binder)
+        return Result::failure({"render_pass.material_unavailable", "Material binder unavailable"});
+    std::vector<BgfxMaterialBindInputs::SurfaceSampler> resolved;
+    resolved.reserve(surfaces.size());
+    for (const auto& binding : surfaces) {
+        if (binding.name.empty() || std::ranges::any_of(resolved, [&](const auto& entry) {
+                return entry.name == binding.name;
+            }))
+            return Result::failure(
+                {"render_pass.invalid_sampler", "Empty or duplicate surface sampler"});
+        const auto texture = m_host.sampler_texture(binding.surface, m_view, output);
+        if (!texture)
+            return Result::failure(texture.error());
+        resolved.push_back({binding.name, texture.value()});
+    }
+    inputs.surface_samplers = resolved;
+    return Result::success(
+        m_host.material_binder->bind_material(project, material, inputs, diagnostics));
+}
+
+void RenderHost::record_view(bgfx::ViewId view) noexcept
+{
+    if (view < m_spatial_views.size() && !m_spatial_views[view]) {
+        m_spatial_views.set(view);
+        ++m_spatial_counters.passes;
+    }
+}
+
+bool RenderHost::request_screenshot_capture(RendererScreenshotRequest request)
+{
+    const auto valid_uv = [](const Rect& uv) {
+        return uv.width > 0.0f && uv.height > 0.0f && uv.x >= 0.0f && uv.y >= 0.0f &&
+               uv.x + uv.width <= 1.0f && uv.y + uv.height <= 1.0f;
+    };
+    if (!m_initialized || request.request_id == 0 || !valid_uv(request.source_uv) ||
+        m_pending_screenshot_capture || m_active_screenshot_capture ||
+        m_outstanding_screenshot_capture)
+        return false;
+    const auto readback_bytes = screenshot_rgba8_byte_size(request.width, request.height);
+    const auto* caps = bgfx::getCaps();
+    if (!readback_bytes || (caps != nullptr && (request.width > caps->limits.maxTextureSize ||
+                                                request.height > caps->limits.maxTextureSize)))
+        return false;
+    m_pending_screenshot_capture = request;
+    return true;
+}
+
+bool RenderHost::game_viewport_capture_pending() const noexcept
+{
+    return m_pending_screenshot_capture.has_value() || m_active_screenshot_capture.has_value() ||
+           m_outstanding_screenshot_capture.has_value();
+}
+
+std::uint16_t RenderHost::screenshot_output_framebuffer() const noexcept
+{
+    return m_active_screenshot_capture ? framebuffer_index(m_screenshot_scene_target) : UINT16_MAX;
+}
+
+std::optional<RendererScreenshotCapture> RenderHost::take_screenshot_capture()
+{
+    if (!m_outstanding_screenshot_capture || m_bgfx_frame < m_screenshot_readback_ready_frame)
+        return std::nullopt;
+
+    const auto request_id = *m_outstanding_screenshot_capture;
+    const auto* caps = bgfx::getCaps();
+    const bool yflip = caps != nullptr && caps->originBottomLeft;
+    RendererScreenshotCapture capture{
+        request_id,
+        m_screenshot_output_width,
+        m_screenshot_output_height,
+        static_cast<std::uint32_t>(m_screenshot_output_width) * 4u,
+        RendererScreenshotPixelFormat::Rgba8,
+        yflip,
+        std::move(m_screenshot_readback_pixels),
+    };
+    m_outstanding_screenshot_capture.reset();
+    m_screenshot_readback_ready_frame = 0;
+    return capture;
+}
+
+bool RenderHost::allocate_screenshot_surface(RenderSurface& surface, std::uint16_t width,
+                                             std::uint16_t height)
+{
+    const auto result = create_color_surface({width, height});
+    if (!result) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[renderer] %s: %s", result.error().code.c_str(),
+                     result.error().message.c_str());
+        return false;
+    }
+    surface = result.value();
+    return true;
+}
+
+std::uint16_t RenderHost::sample_screenshot_surface(RenderSurface surface, bgfx::ViewId view,
+                                                    std::optional<RenderSurface> output) const
+{
+    const auto result = sampler_texture(surface, view, output);
+    if (!result) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[renderer] %s: %s", result.error().code.c_str(),
+                     result.error().message.c_str());
+        return UINT16_MAX;
+    }
+    return result.value().idx;
+}
+
+void RenderHost::begin_screenshot(IntegerSize raster)
+{
+    if (m_pending_screenshot_capture && !m_active_screenshot_capture &&
+        !m_outstanding_screenshot_capture) {
+        auto request = *m_pending_screenshot_capture;
+        m_pending_screenshot_capture.reset();
+        if (prepare_screenshot_capture_surfaces(request, raster))
+            m_active_screenshot_capture = request;
+    }
+    if (m_active_screenshot_capture &&
+        (!declare_producer(m_screenshot_scene_target, ViewPresentationClear,
+                           ViewFullGamePostprocessEnd) ||
+         !declare_producer(m_screenshot_output_target, ViewScreenshotResize,
+                           ViewScreenshotResize))) {
+        m_active_screenshot_capture.reset();
+    }
+}
+
+bool RenderHost::prepare_screenshot_capture_surfaces(const RendererScreenshotRequest& request,
+                                                     IntegerSize raster)
+{
+    if (!m_initialized || !screenshot_rgba8_byte_size(request.width, request.height))
+        return false;
+    const auto* caps = bgfx::getCaps();
+    if (caps == nullptr ||
+        !bgfx::isTextureValid(0, false, 1, bgfx::TextureFormat::RGBA8,
+                              BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK) ||
+        request.width > caps->limits.maxTextureSize || request.height > caps->limits.maxTextureSize)
+        return false;
+
+    const auto scene_width_value = static_cast<std::uint32_t>(std::max(raster.width, 1));
+    const auto scene_height_value = static_cast<std::uint32_t>(std::max(raster.height, 1));
+    if (!screenshot_rgba8_byte_size(scene_width_value, scene_height_value) ||
+        scene_width_value > caps->limits.maxTextureSize ||
+        scene_height_value > caps->limits.maxTextureSize)
+        return false;
+
+    const auto scene_width = static_cast<std::uint16_t>(scene_width_value);
+    const auto scene_height = static_cast<std::uint16_t>(scene_height_value);
+    const auto output_width = static_cast<std::uint16_t>(request.width);
+    const auto output_height = static_cast<std::uint16_t>(request.height);
+    const auto valid_target = [this](RenderSurface target) { return live(target); };
+    const bool reusable =
+        valid_target(m_screenshot_scene_target) && valid_target(m_screenshot_output_target) &&
+        bgfx::isValid(bgfx::TextureHandle{m_screenshot_readback_texture}) &&
+        m_screenshot_scene_width == scene_width && m_screenshot_scene_height == scene_height &&
+        m_screenshot_output_width == output_width && m_screenshot_output_height == output_height;
+    if (reusable)
+        return true;
+
+    destroy_screenshot_capture_surfaces();
+    if (!allocate_screenshot_surface(m_screenshot_scene_target, scene_width, scene_height) ||
+        !allocate_screenshot_surface(m_screenshot_output_target, output_width, output_height)) {
+        destroy_screenshot_capture_surfaces();
+        return false;
+    }
+    const auto readback =
+        bgfx::createTexture2D(output_width, output_height, false, 1, bgfx::TextureFormat::RGBA8,
+                              BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK);
+    if (!bgfx::isValid(readback)) {
+        destroy_screenshot_capture_surfaces();
+        return false;
+    }
+    m_screenshot_readback_texture = readback.idx;
+    m_screenshot_scene_width = scene_width;
+    m_screenshot_scene_height = scene_height;
+    m_screenshot_output_width = output_width;
+    m_screenshot_output_height = output_height;
+    return true;
+}
+
+void RenderHost::destroy_screenshot_capture_surfaces()
+{
+    (void)release_surface(m_screenshot_scene_target);
+    m_screenshot_scene_target = {};
+    (void)release_surface(m_screenshot_output_target);
+    m_screenshot_output_target = {};
+    if (bgfx::isValid(bgfx::TextureHandle{m_screenshot_readback_texture}))
+        bgfx::destroy(bgfx::TextureHandle{m_screenshot_readback_texture});
+    m_screenshot_readback_texture = UINT16_MAX;
+    m_screenshot_readback_pixels.clear();
+    m_screenshot_readback_ready_frame = 0;
+    m_screenshot_scene_width = 0;
+    m_screenshot_scene_height = 0;
+    m_screenshot_output_width = 0;
+    m_screenshot_output_height = 0;
+}
+
+void RenderHost::finalize_screenshot_capture(const PresentationMetrics& presentation,
+                                             std::uint32_t bar_color, const ScreenshotCopy& copy)
+{
+    if (!m_active_screenshot_capture)
+        return;
+    const auto request = *m_active_screenshot_capture;
+    const bool valid_scene =
+        bgfx::isValid(bgfx::TextureHandle{texture_index(m_screenshot_scene_target)}) &&
+        bgfx::isValid(bgfx::FrameBufferHandle{framebuffer_index(m_screenshot_scene_target)});
+    const bool valid_output =
+        bgfx::isValid(bgfx::TextureHandle{texture_index(m_screenshot_output_target)}) &&
+        bgfx::isValid(bgfx::FrameBufferHandle{framebuffer_index(m_screenshot_output_target)});
+    const bool valid_readback = bgfx::isValid(bgfx::TextureHandle{m_screenshot_readback_texture});
+    if (!valid_scene || !valid_output || !valid_readback) {
+        m_active_screenshot_capture.reset();
+        return;
+    }
+
+    const auto& host = presentation.host;
+    const auto& viewport = presentation.viewport.host_framebuffer_rect;
+    const auto present_view = static_cast<bgfx::ViewId>(ViewScreenshotPresent);
+    if (!pass(present_view).set_target(std::nullopt)) {
+        m_active_screenshot_capture.reset();
+        return;
+    }
+    bgfx::setViewMode(present_view, bgfx::ViewMode::Sequential);
+    bgfx::setViewRect(present_view, 0, 0, static_cast<std::uint16_t>(host.framebuffer_size.width),
+                      static_cast<std::uint16_t>(host.framebuffer_size.height));
+    bgfx::setViewClear(present_view, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, bar_color, 1.0f, 0);
+    float present_ortho[16];
+    make_pixel_ortho(present_ortho, static_cast<float>(host.framebuffer_size.width),
+                     static_cast<float>(host.framebuffer_size.height));
+    bgfx::setViewTransform(present_view, nullptr, present_ortho);
+    touch(present_view);
+
+    QuadCommand present;
+    present.rect = {static_cast<float>(viewport.x), static_cast<float>(viewport.y),
+                    static_cast<float>(viewport.width), static_cast<float>(viewport.height)};
+    present.texture = Texture{sample_screenshot_surface(m_screenshot_scene_target, present_view)};
+    if (!present.texture.valid()) {
+        m_active_screenshot_capture.reset();
+        return;
+    }
+    present.texture_sampler = MaterialTextureSampler::ClampLinear;
+    if (const auto* caps = bgfx::getCaps(); caps && caps->originBottomLeft)
+        present.uv = {0.0f, 1.0f, 1.0f, -1.0f};
+    present.color = {1.0f, 1.0f, 1.0f, 1.0f};
+    copy(present, present_view);
+
+    const auto capture_view = static_cast<bgfx::ViewId>(ViewScreenshotResize);
+    if (!pass(capture_view).set_target(m_screenshot_output_target)) {
+        m_active_screenshot_capture.reset();
+        return;
+    }
+    bgfx::setViewMode(capture_view, bgfx::ViewMode::Sequential);
+    bgfx::setViewRect(capture_view, 0, 0, m_screenshot_output_width, m_screenshot_output_height);
+    bgfx::setViewClear(capture_view, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x000000ff, 1.0f, 0);
+    float capture_ortho[16];
+    make_pixel_ortho(capture_ortho, static_cast<float>(m_screenshot_output_width),
+                     static_cast<float>(m_screenshot_output_height));
+    bgfx::setViewTransform(capture_view, nullptr, capture_ortho);
+    touch(capture_view);
+
+    QuadCommand capture;
+    capture.rect = {0.0f, 0.0f, static_cast<float>(m_screenshot_output_width),
+                    static_cast<float>(m_screenshot_output_height)};
+    capture.texture = Texture{sample_screenshot_surface(m_screenshot_scene_target, capture_view,
+                                                        m_screenshot_output_target)};
+    if (!capture.texture.valid()) {
+        m_active_screenshot_capture.reset();
+        return;
+    }
+    capture.texture_sampler = MaterialTextureSampler::ClampLinear;
+    capture.uv = request.source_uv;
+    if (const auto* caps = bgfx::getCaps(); caps && caps->originBottomLeft) {
+        capture.uv.y = 1.0f - request.source_uv.y;
+        capture.uv.height = -request.source_uv.height;
+    }
+    capture.color = {1.0f, 1.0f, 1.0f, 1.0f};
+    copy(capture, capture_view);
+
+    const auto readback_texture = bgfx::TextureHandle{m_screenshot_readback_texture};
+    const auto output_texture = bgfx::TextureHandle{
+        sample_screenshot_surface(m_screenshot_output_target, ViewScreenshotReadback)};
+    if (!bgfx::isValid(output_texture)) {
+        m_active_screenshot_capture.reset();
+        return;
+    }
+    bgfx::TextureRegion readback_region;
+    readback_region.init(readback_texture, 0, 0, m_screenshot_output_width,
+                         m_screenshot_output_height);
+    bgfx::TextureRegion output_region;
+    output_region.init(output_texture, 0, 0, m_screenshot_output_width, m_screenshot_output_height);
+    bgfx::blit(static_cast<bgfx::ViewId>(ViewScreenshotReadback), readback_region, output_region);
+    const auto readback_bytes =
+        screenshot_rgba8_byte_size(m_screenshot_output_width, m_screenshot_output_height);
+    if (!readback_bytes) {
+        m_active_screenshot_capture.reset();
+        return;
+    }
+    m_screenshot_readback_pixels.resize(*readback_bytes);
+    m_screenshot_readback_ready_frame =
+        bgfx::read(readback_region, m_screenshot_readback_pixels.data());
+    if (m_screenshot_readback_ready_frame == UINT32_MAX) {
+        m_screenshot_readback_pixels.clear();
+        m_active_screenshot_capture.reset();
+        return;
+    }
+    m_outstanding_screenshot_capture = request.request_id;
+    m_active_screenshot_capture.reset();
+}
+
 core::DiagnosticResult<RenderSurface> RenderHost::create_color_surface(RenderSurfaceExtent extent)
 {
     using Result = core::DiagnosticResult<RenderSurface>;
     if (!m_initialized)
         return Result::failure({"render_host.uninitialized", "Render host is not initialized"});
-    return m_surfaces.acquire(
+    auto result = m_surfaces.acquire(
         extent, [](RenderSurfaceExtent size) -> std::optional<RenderSurfaceResource> {
             const auto* caps = bgfx::getCaps();
             if (size.width > caps->limits.maxTextureSize ||
@@ -40,6 +505,9 @@ core::DiagnosticResult<RenderSurface> RenderHost::create_color_surface(RenderSur
             }
             return RenderSurfaceResource{texture.idx, framebuffer.idx};
         });
+    if (result)
+        ++m_spatial_counters.color_target_allocations;
+    return result;
 }
 
 bool RenderHost::release_surface(RenderSurface surface)
@@ -68,6 +536,16 @@ RenderHost::sampler_texture(RenderSurface surface, bgfx::ViewId view,
                             std::optional<RenderSurface> output) const
 {
     using Result = core::DiagnosticResult<bgfx::TextureHandle>;
+    if (view >= m_view_targets.size())
+        return Result::failure({"render_pass.view_unavailable", "Invalid render view"});
+    if (m_view_targets[view]) {
+        if (output && output != m_view_targets[view])
+            return Result::failure(
+                {"render_pass.output_mismatch", "Sampler output differs from bound target"});
+        output = m_view_targets[view];
+        if (!m_surfaces.live(*output))
+            return Result::failure({"render_surface.stale", "Expired bound render target"});
+    }
     const auto resource = m_frame_producers.sample(m_surfaces, surface, view, output);
     if (!resource)
         return Result::failure(resource.error());
@@ -83,7 +561,7 @@ void RenderHost::reset(bool vsync, IntegerSize size, void* native_window)
     bgfx::reset(vsync ? BGFX_RESET_VSYNC : 0, &swap_chain);
 }
 
-std::uint32_t RenderHost::frame() { return bgfx::frame(); }
+std::uint32_t RenderHost::frame() { return m_bgfx_frame = bgfx::frame(); }
 
 void RenderHost::shutdown()
 {
@@ -92,6 +570,18 @@ void RenderHost::shutdown()
     material_binder.reset();
     typed_asset_loader.reset();
     shader_program_cache.reset();
+    // Retain the CPU destination until bgfx has finished an outstanding read.
+    if (m_outstanding_screenshot_capture) {
+        while (m_bgfx_frame < m_screenshot_readback_ready_frame)
+            frame();
+    }
+    destroy_screenshot_capture_surfaces();
+    m_pending_screenshot_capture.reset();
+    m_active_screenshot_capture.reset();
+    m_outstanding_screenshot_capture.reset();
+    m_bgfx_frame = 0;
+    m_spatial_counters = {};
+    m_spatial_views.reset();
     m_surfaces.invalidate(destroy_surface_resource);
     bgfx::shutdown();
     m_initialized = false;

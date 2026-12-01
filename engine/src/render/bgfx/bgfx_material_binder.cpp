@@ -362,6 +362,23 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
     }
 
     for (const auto& sampler : resolution.samplers) {
+        const auto surface = std::ranges::find_if(
+            inputs.surface_samplers, [&](const auto& entry) { return entry.name == sampler.name; });
+        if (surface != inputs.surface_samplers.end()) {
+            const auto* slot = find_contract_sampler(inputs.role, sampler.name);
+            if (!bgfx::isValid(surface->texture) ||
+                (slot && slot->source_ownership == "renderer" &&
+                 slot->semantic != engine_postprocess_source_semantic)) {
+                add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::IncompatibleShaderRole,
+                               material_context(material_id, inputs.role),
+                               "invalid render surface binding for sampler '" + sampler.name + "'");
+                return {};
+            }
+            bgfx::setTexture(slot ? slot->stage : sampler.stage, sampler_handle(sampler.name),
+                             surface->texture,
+                             bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
+            continue;
+        }
         if (const auto* slot = find_contract_sampler(inputs.role, sampler.name);
             slot != nullptr && slot->semantic == engine_draw_texture_semantic) {
             const auto* assignment = find_texture_assignment(material, sampler.name);

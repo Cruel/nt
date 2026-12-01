@@ -249,6 +249,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/include/noveltea/render/quad_batch.hpp
     engine/include/noveltea/render/rasterization_policy.hpp
     engine/include/noveltea/render/render_surface.hpp
+    engine/include/noveltea/render/render_host_types.hpp
     engine/include/noveltea/render/renderer_backend.hpp
     engine/include/noveltea/render/resources.hpp
     engine/include/noveltea/render/texture.hpp

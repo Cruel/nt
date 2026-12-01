@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <optional>
 #include <span>
 #include <vector>
@@ -19,6 +20,9 @@ struct RenderSurfaceResource {
 class RenderSurfacePool {
 public:
     static constexpr std::size_t capacity = 24;
+    RenderSurfacePool() = default;
+    RenderSurfacePool(const RenderSurfacePool&) = delete;
+    RenderSurfacePool& operator=(const RenderSurfacePool&) = delete;
 
     // The allocator runs only after reserving a free slot. Failure must not
     // publish a lease. Released slots may be reused with a fresh generation.
@@ -39,7 +43,7 @@ public:
                     {"render_surface.allocation_failed", "Unable to allocate render surface"});
             slot.resource = *resource;
             slot.extent = extent;
-            slot.generation = ++m_generation;
+            slot.generation = s_generation.fetch_add(1, std::memory_order_relaxed);
             return Result::success({static_cast<std::uint16_t>(index), slot.generation});
         }
         return Result::failure({"render_surface.pool_exhausted", "Render surface pool is full"});
@@ -83,8 +87,20 @@ private:
         std::uint64_t generation = 0;
     };
     std::array<Slot, capacity> m_slots{};
-    std::uint64_t m_generation = 0;
+    // Leases cannot alias after destruction of a host or across pools.
+    static inline std::atomic<std::uint64_t> s_generation{1};
 };
+
+struct RenderPassDeclaration {
+    std::optional<RenderSurface> output;
+    std::vector<RenderSurface> inputs;
+    std::uint16_t first_view = 0;
+    std::uint16_t final_view = 0;
+};
+
+[[nodiscard]] inline core::DiagnosticResult<std::vector<std::size_t>>
+schedule_render_passes(const RenderSurfacePool& pool,
+                       std::span<const RenderPassDeclaration> passes);
 
 // The fixed bgfx view order is also a valid topological order. Each surface
 // has one logical producer, identified by the last view that writes it.
@@ -95,13 +111,62 @@ public:
     [[nodiscard]] core::DiagnosticResult<void>
     declare(const RenderSurfacePool& pool, RenderSurface surface, std::uint16_t final_view)
     {
+        return declare(pool, surface, final_view, final_view);
+    }
+
+    [[nodiscard]] core::DiagnosticResult<void> declare(const RenderSurfacePool& pool,
+                                                       RenderSurface surface,
+                                                       std::uint16_t first_view,
+                                                       std::uint16_t final_view)
+    {
         using Result = core::DiagnosticResult<void>;
+        if (first_view > final_view)
+            return Result::failure({"render_pass.order", "Invalid pass view interval"});
         if (!pool.live(surface))
             return Result::failure({"render_surface.stale", "Expired pass output"});
         auto& producer = m_producers[surface.slot];
-        if (producer)
+        if (producer && pool.live(producer->surface))
             return Result::failure({"render_pass.multiple_producers", "Surface already produced"});
-        producer = Producer{surface, final_view};
+        producer = Producer{surface, first_view, final_view};
+        return Result::success();
+    }
+
+    // Validate a complete group before publishing any of its producers.
+    // Existing producers remain available as roots for later groups.
+    [[nodiscard]] core::DiagnosticResult<void>
+    declare_passes(const RenderSurfacePool& pool, std::span<const RenderPassDeclaration> passes)
+    {
+        using Result = core::DiagnosticResult<void>;
+        std::vector<RenderPassDeclaration> graph;
+        for (const auto& producer : m_producers)
+            if (producer && pool.live(producer->surface))
+                graph.push_back(
+                    {producer->surface, {}, producer->first_view, producer->final_view});
+        const auto existing = graph.size();
+        graph.insert(graph.end(), passes.begin(), passes.end());
+        const auto ordered = schedule_render_passes(pool, graph);
+        if (!ordered)
+            return Result::failure(ordered.error());
+        auto candidate = *this;
+        for (const auto index : ordered.value()) {
+            if (index < existing)
+                continue;
+            const auto& pass = graph[index];
+            if (pass.first_view > pass.final_view)
+                return Result::failure({"render_pass.order", "Invalid pass view interval"});
+            for (const auto input : pass.inputs) {
+                const auto sampled = candidate.sample(pool, input, pass.first_view, pass.output);
+                if (!sampled)
+                    return Result::failure(sampled.error());
+            }
+            if (pass.output) {
+                const auto declared =
+                    candidate.declare(pool, *pass.output, pass.first_view, pass.final_view);
+                if (!declared)
+                    return declared;
+            }
+        }
+        *this = candidate;
         return Result::success();
     }
 
@@ -123,19 +188,29 @@ public:
         return resource;
     }
 
+    [[nodiscard]] core::DiagnosticResult<RenderSurfaceResource>
+    target(const RenderSurfacePool& pool, RenderSurface surface, std::uint16_t view) const
+    {
+        using Result = core::DiagnosticResult<RenderSurfaceResource>;
+        const auto resource = pool.resolve(surface);
+        if (!resource)
+            return Result::failure(resource.error());
+        const auto& producer = m_producers[surface.slot];
+        if (!producer || producer->surface != surface)
+            return Result::failure({"render_pass.missing_producer", "No surface producer"});
+        if (view < producer->first_view || view > producer->final_view)
+            return Result::failure(
+                {"render_pass.output_view", "View is outside the producer pass"});
+        return resource;
+    }
+
 private:
     struct Producer {
         RenderSurface surface;
+        std::uint16_t first_view;
         std::uint16_t final_view;
     };
     std::array<std::optional<Producer>, RenderSurfacePool::capacity> m_producers{};
-};
-
-// A logical pass can comprise several consecutive device views (for example,
-// background and content painting into a single world color target).
-struct RenderPassDeclaration {
-    std::optional<RenderSurface> output;
-    std::vector<RenderSurface> inputs;
 };
 
 // Stable topological order, preferring declaration order for independent

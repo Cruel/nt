@@ -32,6 +32,10 @@ TEST_CASE("Render surface leases expire and bounded allocation fails without rec
     CHECK(recycled.value().slot == leases.front().slot);
     CHECK(recycled.value().generation != leases.front().generation);
     CHECK(pool.resolve(recycled.value()).value().texture == 42);
+    RenderSurfacePool other;
+    const auto foreign = other.acquire({128, 128}, allocate_surface).value();
+    CHECK_FALSE(pool.live(foreign));
+    CHECK_FALSE(other.live(recycled.value()));
     std::size_t retired = 0;
     pool.invalidate([&](RenderSurfaceResource) { ++retired; });
     CHECK(retired == RenderSurfacePool::capacity);
@@ -92,4 +96,36 @@ TEST_CASE("Frame sampler binding enforces producer ownership and view order",
     CHECK(frame.sample(pool, b, 30).error().code == "render_pass.missing_producer");
     REQUIRE(frame.declare(pool, recycled, 10));
     CHECK(frame.sample(pool, recycled, 20));
+}
+
+TEST_CASE("Render host groups publish only complete valid dependency plans",
+          "[render][render-surface]")
+{
+    RenderSurfacePool pool;
+    FrameSurfaceProducers frame;
+    const auto a = pool.acquire({64, 64}, allocate_surface).value();
+    const auto b = pool.acquire({64, 64}, allocate_surface).value();
+    const auto c = pool.acquire({64, 64}, allocate_surface).value();
+    REQUIRE(frame.declare(pool, a, 10));
+    const std::array invalid = {RenderPassDeclaration{b, {c}, 20, 20},
+                                RenderPassDeclaration{c, {b}, 30, 30}};
+    const auto cycle = frame.declare_passes(pool, invalid);
+    REQUIRE_FALSE(cycle);
+    CHECK(cycle.error().code == "render_pass.cycle");
+    CHECK(frame.sample(pool, b, 40).error().code == "render_pass.missing_producer");
+    const std::array inverted = {RenderPassDeclaration{b, {a}, 9, 20}};
+    REQUIRE_FALSE(frame.declare_passes(pool, inverted));
+    CHECK(frame.sample(pool, b, 40).error().code == "render_pass.missing_producer");
+    const std::array valid = {RenderPassDeclaration{c, {b}, 30, 30},
+                              RenderPassDeclaration{b, {a}, 20, 20},
+                              RenderPassDeclaration{std::nullopt, {c}, 40, 40}};
+    REQUIRE(frame.declare_passes(pool, valid));
+    CHECK(frame.sample(pool, c, 40));
+    CHECK(frame.target(pool, b, 20));
+    CHECK(frame.target(pool, b, 21).error().code == "render_pass.output_view");
+    REQUIRE(pool.release(b));
+    const auto replacement = pool.acquire({128, 128}, allocate_surface).value();
+    REQUIRE(frame.declare(pool, replacement, 50));
+    CHECK(frame.sample(pool, replacement, 60));
+    CHECK(frame.sample(pool, b, 60).error().code == "render_surface.stale");
 }

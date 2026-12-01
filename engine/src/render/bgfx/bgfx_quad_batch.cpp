@@ -25,17 +25,6 @@ using namespace bgfx_backend;
 
 namespace {
 
-void make_pixel_ortho(float* out, float width, float height)
-{
-    std::memset(out, 0, sizeof(float) * 16);
-    out[0] = 2.0f / width;
-    out[5] = -2.0f / height;
-    out[10] = 1.0f;
-    out[12] = -1.0f;
-    out[13] = 1.0f;
-    out[15] = 1.0f;
-}
-
 struct QuadVertex {
     float x, y;
     float u, v;
@@ -127,8 +116,8 @@ struct QuadRunKey {
 
 // A single indexed submission preserves the order of translucent quads within a compatible run.
 // Different views, textures, samplers, or specialized shaders are strict ordering barriers.
-bool submit_default_quad_run(const RenderHost& host, std::span<const QuadCommand> run,
-                             QuadRunKey key, float opacity, std::optional<RasterScissor> scissor,
+bool submit_default_quad_run(RenderHost& host, std::span<const QuadCommand> run, QuadRunKey key,
+                             float opacity, std::optional<RasterScissor> scissor,
                              uint16_t sampler_uniform, uint16_t quad_program)
 {
     const auto layout = quad_vertex_layout();
@@ -167,8 +156,8 @@ bool submit_default_quad_run(const RenderHost& host, std::span<const QuadCommand
 // 2048 quads stay well below the 16-bit indexed-vertex limit. Transient allocation failures
 // are recovered by progressively smaller chunks, falling back to the original one-quad path.
 template<class GetView, class SubmitSingle, class RecordRun>
-void submit_ordered_quads(const RenderHost& host, const QuadBatch& batch, float opacity,
-                          GetView get_view, SubmitSingle submit_single, RecordRun record_run,
+void submit_ordered_quads(RenderHost& host, const QuadBatch& batch, float opacity, GetView get_view,
+                          SubmitSingle submit_single, RecordRun record_run,
                           std::optional<RasterScissor> scissor, uint16_t fallback_texture,
                           uint16_t sampler_uniform, uint16_t quad_program)
 {
@@ -276,7 +265,7 @@ void Renderer::draw_2d(const QuadBatch& batch)
         [this](const QuadCommand& command, bgfx::ViewId view) { submit_quad(command, view, 1.0f); },
         [this](bgfx::ViewId view, std::uint32_t merged) {
             record_spatial_view(view);
-            m_spatial_counters.merged_quads += merged;
+            m_render_host->record_merge(merged);
         },
         scissor, m_white_texture, m_sampler, m_quad_program);
 }
@@ -314,7 +303,7 @@ void Renderer::draw_world_2d(const QuadBatch& batch, WorldCompositionPass pass, 
         },
         [this](bgfx::ViewId view, std::uint32_t merged) {
             record_spatial_view(view);
-            m_spatial_counters.merged_quads += merged;
+            m_render_host->record_merge(merged);
         },
         scissor, m_white_texture, m_sampler, m_quad_program);
 }
@@ -340,7 +329,7 @@ void Renderer::draw_world_overlay_2d(const QuadBatch& batch, std::uint16_t view,
         },
         [this](bgfx::ViewId target_view, std::uint32_t merged) {
             record_spatial_view(target_view);
-            m_spatial_counters.merged_quads += merged;
+            m_render_host->record_merge(merged);
         },
         scissor, m_white_texture, m_sampler, m_quad_program);
 }
@@ -364,7 +353,6 @@ bool Renderer::prepare_ordinary_world_surface()
         SDL_Log("[renderer] allocated world color target %ux%u policy=%s", width, height,
                 m_world_color_policy == WorldRasterPolicy::Capped ? "capped" : "native");
     }
-    configure_ordinary_world_surface();
     return true;
 }
 
@@ -377,7 +365,6 @@ bool Renderer::allocate_surface(RenderSurface& surface, std::uint16_t width, std
         return false;
     }
     surface = result.value();
-    ++m_spatial_counters.color_target_allocations;
     return true;
 }
 
@@ -400,9 +387,19 @@ std::uint16_t Renderer::surface_framebuffer(RenderSurface surface) const
     return m_render_host->framebuffer_index(surface);
 }
 
-bool Renderer::declare_surface_producer(RenderSurface surface, std::uint16_t final_view)
+bool Renderer::declare_surface_producer(RenderSurface surface, std::uint16_t first_view,
+                                        std::uint16_t final_view)
 {
-    const auto result = m_render_host->declare_producer(surface, final_view);
+    const auto result = m_render_host->declare_producer(surface, first_view, final_view);
+    if (!result)
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[renderer] %s: %s", result.error().code.c_str(),
+                     result.error().message.c_str());
+    return static_cast<bool>(result);
+}
+
+bool Renderer::bind_surface_target(std::uint16_t view, std::optional<RenderSurface> target)
+{
+    const auto result = m_render_host->pass(view).set_target(target);
     if (!result)
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[renderer] %s: %s", result.error().code.c_str(),
                      result.error().message.c_str());
@@ -421,19 +418,20 @@ std::uint16_t Renderer::sample_surface(RenderSurface surface, std::uint16_t view
     return result.value().idx;
 }
 
-void Renderer::configure_ordinary_world_surface()
+bool Renderer::configure_ordinary_world_surface()
 {
     if (!valid_surface(m_world_color_target))
-        return;
-    const auto framebuffer = bgfx::FrameBufferHandle{surface_framebuffer(m_world_color_target)};
+        return false;
     for (const auto view : {ViewWorldTargetBackground, ViewWorldTargetContent}) {
-        bgfx::setViewFrameBuffer(view, framebuffer);
+        if (!bind_surface_target(view, m_world_color_target))
+            return false;
         bgfx::setViewRect(view, 0, 0, m_world_color_width, m_world_color_height);
     }
     bgfx::setViewClear(ViewWorldTargetBackground, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x20242cff,
                        1.0f, 0);
     touch_spatial_view(ViewWorldTargetBackground);
     touch_spatial_view(ViewWorldTargetContent);
+    return true;
 }
 
 void Renderer::composite_ordinary_world_surface()
@@ -583,52 +581,73 @@ bool Renderer::prepare_postprocess_surface(bool full_world_transition)
         ++m_postprocess_surface_diagnostics.reuses;
     }
 
-    bool producers_valid = true;
+    std::vector<RenderPassDeclaration> plan;
     if (world_count)
-        producers_valid &=
-            declare_surface_producer(m_postprocess_scene_targets[0], ViewGameTransition);
-    if (full_count)
-        producers_valid &=
-            declare_surface_producer(m_postprocess_scene_targets[1], ViewTransitionUiEnd);
-    for (std::size_t index = 0; index < m_postprocess_intermediate_targets.size(); ++index) {
-        if (needs_intermediate(index)) {
-            const auto view = index < 3 ? ViewWorldPostprocessBegin + index
-                                        : ViewFullGamePostprocessBegin + index - 3;
-            producers_valid &= declare_surface_producer(m_postprocess_intermediate_targets[index],
-                                                        static_cast<std::uint16_t>(view));
+        plan.push_back(
+            {m_postprocess_scene_targets[0], {}, ViewPostprocessSceneClear, ViewGameTransition});
+    for (std::size_t scope = 0; scope < 2; ++scope) {
+        const auto count = scope == 0 ? world_count : full_count;
+        if (!count)
+            continue;
+        if (scope == 1 && !world_count)
+            plan.push_back({m_postprocess_scene_targets[1],
+                            {},
+                            ViewPostprocessSceneClear,
+                            ViewTransitionUiEnd});
+        auto input = m_postprocess_scene_targets[scope];
+        const auto first_view =
+            scope == 0 ? ViewWorldPostprocessBegin : ViewFullGamePostprocessBegin;
+        for (std::size_t index = 0; index < count; ++index) {
+            const auto view = static_cast<bgfx::ViewId>(first_view + index);
+            if (index + 1 < count) {
+                const auto output = m_postprocess_intermediate_targets[scope * 3 + index];
+                plan.push_back({output, {input}, view, view});
+                input = output;
+            } else if (scope == 0 && full_count) {
+                plan.push_back(
+                    {m_postprocess_scene_targets[1], {input}, view, ViewTransitionUiEnd});
+            } else {
+                plan.push_back({std::nullopt, {input}, view, view});
+            }
         }
     }
-    if (!producers_valid) {
+    const auto planned = m_render_host->declare_passes(plan);
+    if (!planned) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[renderer] %s: %s",
+                     planned.error().code.c_str(), planned.error().message.c_str());
         destroy_postprocess_surface();
         return false;
     }
     const auto capture_target =
         world_count ? m_postprocess_scene_targets[0] : m_postprocess_scene_targets[1];
-    const auto framebuffer = bgfx::FrameBufferHandle{surface_framebuffer(capture_target)};
-    bgfx::setViewFrameBuffer(ViewPostprocessSceneClear, framebuffer);
+    if (!bind_surface_target(ViewPostprocessSceneClear, capture_target))
+        return false;
     bgfx::setViewRect(ViewPostprocessSceneClear, 0, 0, width, height);
     bgfx::setViewClear(ViewPostprocessSceneClear, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x20242cff,
                        1.0f, 0);
     touch_spatial_view(ViewPostprocessSceneClear);
 
     const auto route_to_capture = [&](bgfx::ViewId view) {
-        bgfx::setViewFrameBuffer(view, framebuffer);
+        if (!bind_surface_target(view, capture_target))
+            return false;
         bgfx::setViewRect(view, 0, 0, width, height);
+        return true;
     };
     if (full_world_transition) {
-        route_to_capture(ViewWorldTransitionSourceComposite);
-        route_to_capture(ViewWorldTransitionTargetComposite);
-        route_to_capture(ViewGameTransition);
+        if (!route_to_capture(ViewWorldTransitionSourceComposite) ||
+            !route_to_capture(ViewWorldTransitionTargetComposite) ||
+            !route_to_capture(ViewGameTransition))
+            return false;
     } else {
-        route_to_capture(ViewWorldOrdinaryComposite);
-        route_to_capture(ViewWorldNativeOverlay);
+        if (!route_to_capture(ViewWorldOrdinaryComposite) ||
+            !route_to_capture(ViewWorldNativeOverlay))
+            return false;
     }
 
     if (full_count) {
-        const auto full_framebuffer =
-            bgfx::FrameBufferHandle{surface_framebuffer(m_postprocess_scene_targets[1])};
         for (const auto view : {ViewGameUiUnderlay, ViewActiveText}) {
-            bgfx::setViewFrameBuffer(view, full_framebuffer);
+            if (!bind_surface_target(view, m_postprocess_scene_targets[1]))
+                return false;
             bgfx::setViewRect(view, 0, 0, width, height);
         }
     }
@@ -670,10 +689,6 @@ void Renderer::composite_postprocess_surface(PostprocessScope scope)
             return pass.scope == PostprocessScope::FullGameViewport;
         });
     RenderSurface input_surface = m_postprocess_scene_targets[scope_index];
-    const auto final_framebuffer =
-        m_active_screenshot_capture
-            ? bgfx::FrameBufferHandle{surface_framebuffer(m_screenshot_scene_target)}
-            : bgfx::FrameBufferHandle{UINT16_MAX};
     const bgfx::ViewId first_view =
         scope == PostprocessScope::World ? ViewWorldPostprocessBegin : ViewFullGamePostprocessBegin;
     for (std::size_t index = 0; index < passes.size(); ++index) {
@@ -727,31 +742,28 @@ void Renderer::composite_postprocess_surface(PostprocessScope scope)
         }
 
         const bool last = index + 1 == passes.size();
-        bgfx::FrameBufferHandle output = BGFX_INVALID_HANDLE;
         std::optional<RenderSurface> output_surface;
         bool local_output = false;
         if (!last) {
             const auto& target = m_postprocess_intermediate_targets[scope_index * 3 + index];
-            output = bgfx::FrameBufferHandle{surface_framebuffer(target)};
             output_surface = target;
             local_output = true;
         } else if (scope == PostprocessScope::World && full_scope_present) {
             const auto& target = m_postprocess_scene_targets[1];
-            output = bgfx::FrameBufferHandle{surface_framebuffer(target)};
             output_surface = target;
             local_output = true;
         } else {
-            output = final_framebuffer;
-            if (m_active_screenshot_capture)
-                output_surface = m_screenshot_scene_target;
+            if (screenshot_capture_frame_active())
+                output_surface = m_render_host->screenshot_scene_surface();
         }
+        if (!bind_surface_target(view, output_surface))
+            return;
         command.texture = Texture{sample_surface(input_surface, view, output_surface)};
         if (!command.texture.valid())
             return;
-        bgfx::setViewFrameBuffer(view, output);
         if (local_output)
             bgfx::setViewRect(view, 0, 0, m_postprocess_scene_width, m_postprocess_scene_height);
-        if (!submit_postprocess_quad(command, view))
+        if (!submit_postprocess_quad(command, view, input_surface, output_surface))
             submit_copy_quad(command, view);
         if (output_surface)
             input_surface = *output_surface;
@@ -785,173 +797,11 @@ void Renderer::destroy_postprocess_surface()
 
 void Renderer::retire_postprocess_surface() { destroy_postprocess_surface(); }
 
-bool Renderer::prepare_screenshot_capture_surfaces(const RendererScreenshotRequest& request)
-{
-    if (!m_initialized || !screenshot_rgba8_byte_size(request.width, request.height))
-        return false;
-    const auto* caps = bgfx::getCaps();
-    if (caps == nullptr ||
-        !bgfx::isTextureValid(0, false, 1, bgfx::TextureFormat::RGBA8,
-                              BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK) ||
-        request.width > caps->limits.maxTextureSize || request.height > caps->limits.maxTextureSize)
-        return false;
-
-    const auto scene_width_value = static_cast<std::uint32_t>(std::max(ui_raster_width(), 1));
-    const auto scene_height_value = static_cast<std::uint32_t>(std::max(ui_raster_height(), 1));
-    if (!screenshot_rgba8_byte_size(scene_width_value, scene_height_value) ||
-        scene_width_value > caps->limits.maxTextureSize ||
-        scene_height_value > caps->limits.maxTextureSize)
-        return false;
-
-    const auto scene_width = static_cast<std::uint16_t>(scene_width_value);
-    const auto scene_height = static_cast<std::uint16_t>(scene_height_value);
-    const auto output_width = static_cast<std::uint16_t>(request.width);
-    const auto output_height = static_cast<std::uint16_t>(request.height);
-    const auto valid_target = [this](RenderSurface target) { return valid_surface(target); };
-    const bool reusable =
-        valid_target(m_screenshot_scene_target) && valid_target(m_screenshot_output_target) &&
-        bgfx::isValid(bgfx::TextureHandle{m_screenshot_readback_texture}) &&
-        m_screenshot_scene_width == scene_width && m_screenshot_scene_height == scene_height &&
-        m_screenshot_output_width == output_width && m_screenshot_output_height == output_height;
-    if (reusable)
-        return true;
-
-    destroy_screenshot_capture_surfaces();
-    if (!allocate_surface(m_screenshot_scene_target, scene_width, scene_height) ||
-        !allocate_surface(m_screenshot_output_target, output_width, output_height)) {
-        destroy_screenshot_capture_surfaces();
-        return false;
-    }
-    const auto readback =
-        bgfx::createTexture2D(output_width, output_height, false, 1, bgfx::TextureFormat::RGBA8,
-                              BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK);
-    if (!bgfx::isValid(readback)) {
-        destroy_screenshot_capture_surfaces();
-        return false;
-    }
-    m_screenshot_readback_texture = readback.idx;
-    m_screenshot_scene_width = scene_width;
-    m_screenshot_scene_height = scene_height;
-    m_screenshot_output_width = output_width;
-    m_screenshot_output_height = output_height;
-    return true;
-}
-
-void Renderer::destroy_screenshot_capture_surfaces()
-{
-    release_surface(m_screenshot_scene_target);
-    release_surface(m_screenshot_output_target);
-    if (bgfx::isValid(bgfx::TextureHandle{m_screenshot_readback_texture}))
-        bgfx::destroy(bgfx::TextureHandle{m_screenshot_readback_texture});
-    m_screenshot_readback_texture = UINT16_MAX;
-    m_screenshot_readback_pixels.clear();
-    m_screenshot_readback_ready_frame = 0;
-    m_screenshot_scene_width = 0;
-    m_screenshot_scene_height = 0;
-    m_screenshot_output_width = 0;
-    m_screenshot_output_height = 0;
-}
-
 void Renderer::finalize_screenshot_capture()
 {
-    if (!m_active_screenshot_capture)
-        return;
-    const auto request = *m_active_screenshot_capture;
-    const bool valid_scene =
-        bgfx::isValid(bgfx::TextureHandle{surface_texture(m_screenshot_scene_target)}) &&
-        bgfx::isValid(bgfx::FrameBufferHandle{surface_framebuffer(m_screenshot_scene_target)});
-    const bool valid_output =
-        bgfx::isValid(bgfx::TextureHandle{surface_texture(m_screenshot_output_target)}) &&
-        bgfx::isValid(bgfx::FrameBufferHandle{surface_framebuffer(m_screenshot_output_target)});
-    const bool valid_readback = bgfx::isValid(bgfx::TextureHandle{m_screenshot_readback_texture});
-    if (!valid_scene || !valid_output || !valid_readback) {
-        m_active_screenshot_capture.reset();
-        return;
-    }
-
-    const auto& host = m_presentation.host;
-    const auto& viewport = m_presentation.viewport.host_framebuffer_rect;
-    const auto present_view = static_cast<bgfx::ViewId>(ViewScreenshotPresent);
-    bgfx::setViewFrameBuffer(present_view, BGFX_INVALID_HANDLE);
-    bgfx::setViewMode(present_view, bgfx::ViewMode::Sequential);
-    bgfx::setViewRect(present_view, 0, 0, static_cast<std::uint16_t>(host.framebuffer_size.width),
-                      static_cast<std::uint16_t>(host.framebuffer_size.height));
-    bgfx::setViewClear(present_view, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, m_bar_color_rgba, 1.0f,
-                       0);
-    float present_ortho[16];
-    make_pixel_ortho(present_ortho, static_cast<float>(host.framebuffer_size.width),
-                     static_cast<float>(host.framebuffer_size.height));
-    bgfx::setViewTransform(present_view, nullptr, present_ortho);
-    touch_spatial_view(present_view);
-
-    QuadCommand present;
-    present.rect = {static_cast<float>(viewport.x), static_cast<float>(viewport.y),
-                    static_cast<float>(viewport.width), static_cast<float>(viewport.height)};
-    present.texture = Texture{sample_surface(m_screenshot_scene_target, present_view)};
-    if (!present.texture.valid()) {
-        m_active_screenshot_capture.reset();
-        return;
-    }
-    present.texture_sampler = MaterialTextureSampler::ClampLinear;
-    if (const auto* caps = bgfx::getCaps(); caps && caps->originBottomLeft)
-        present.uv = {0.0f, 1.0f, 1.0f, -1.0f};
-    present.color = {1.0f, 1.0f, 1.0f, 1.0f};
-    submit_copy_quad(present, present_view);
-
-    const auto capture_view = static_cast<bgfx::ViewId>(ViewScreenshotResize);
-    bgfx::setViewFrameBuffer(
-        capture_view, bgfx::FrameBufferHandle{surface_framebuffer(m_screenshot_output_target)});
-    bgfx::setViewMode(capture_view, bgfx::ViewMode::Sequential);
-    bgfx::setViewRect(capture_view, 0, 0, m_screenshot_output_width, m_screenshot_output_height);
-    bgfx::setViewClear(capture_view, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x000000ff, 1.0f, 0);
-    float capture_ortho[16];
-    make_pixel_ortho(capture_ortho, static_cast<float>(m_screenshot_output_width),
-                     static_cast<float>(m_screenshot_output_height));
-    bgfx::setViewTransform(capture_view, nullptr, capture_ortho);
-    touch_spatial_view(capture_view);
-
-    QuadCommand capture;
-    capture.rect = {0.0f, 0.0f, static_cast<float>(m_screenshot_output_width),
-                    static_cast<float>(m_screenshot_output_height)};
-    capture.texture = Texture{
-        sample_surface(m_screenshot_scene_target, capture_view, m_screenshot_output_target)};
-    if (!capture.texture.valid()) {
-        m_active_screenshot_capture.reset();
-        return;
-    }
-    capture.texture_sampler = MaterialTextureSampler::ClampLinear;
-    capture.uv = request.source_uv;
-    if (const auto* caps = bgfx::getCaps(); caps && caps->originBottomLeft) {
-        capture.uv.y = 1.0f - request.source_uv.y;
-        capture.uv.height = -request.source_uv.height;
-    }
-    capture.color = {1.0f, 1.0f, 1.0f, 1.0f};
-    submit_copy_quad(capture, capture_view);
-
-    const auto readback_texture = bgfx::TextureHandle{m_screenshot_readback_texture};
-    const auto output_texture =
-        bgfx::TextureHandle{sample_surface(m_screenshot_output_target, ViewScreenshotReadback)};
-    if (!bgfx::isValid(output_texture)) {
-        m_active_screenshot_capture.reset();
-        return;
-    }
-    bgfx::TextureRegion readback_region;
-    readback_region.init(readback_texture, 0, 0, m_screenshot_output_width,
-                         m_screenshot_output_height);
-    bgfx::TextureRegion output_region;
-    output_region.init(output_texture, 0, 0, m_screenshot_output_width, m_screenshot_output_height);
-    bgfx::blit(static_cast<bgfx::ViewId>(ViewScreenshotReadback), readback_region, output_region);
-    const auto readback_bytes =
-        screenshot_rgba8_byte_size(m_screenshot_output_width, m_screenshot_output_height);
-    if (!readback_bytes) {
-        m_active_screenshot_capture.reset();
-        return;
-    }
-    m_screenshot_readback_pixels.resize(*readback_bytes);
-    m_screenshot_readback_ready_frame =
-        bgfx::read(readback_region, m_screenshot_readback_pixels.data());
-    m_outstanding_screenshot_capture = request.request_id;
-    m_active_screenshot_capture.reset();
+    m_render_host->finalize_screenshot_capture(
+        m_presentation, m_bar_color_rgba,
+        [this](const QuadCommand& command, bgfx::ViewId view) { submit_copy_quad(command, view); });
 }
 
 std::optional<PostprocessScope> Renderer::active_postprocess_scope() const noexcept
@@ -1060,21 +910,20 @@ bool Renderer::prepare_world_transition_surfaces(WorldTransitionSceneMode mode)
 
     const auto configure_world = [&](bgfx::ViewId background, bgfx::ViewId content,
                                      RenderSurface target) {
-        const auto framebuffer = bgfx::FrameBufferHandle{surface_framebuffer(target)};
-        bgfx::setViewFrameBuffer(background, framebuffer);
-        bgfx::setViewFrameBuffer(content, framebuffer);
+        if (!declare_surface_producer(target, background, content) ||
+            !bind_surface_target(background, target) || !bind_surface_target(content, target))
+            return false;
         bgfx::setViewRect(background, 0, 0, world_width, world_height);
         bgfx::setViewRect(content, 0, 0, world_width, world_height);
         bgfx::setViewClear(background, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x20242cff, 1.0f, 0);
         touch_spatial_view(background);
         touch_spatial_view(content);
+        return true;
     };
-    configure_world(ViewWorldSourceBackground, ViewWorldSourceContent,
-                    m_world_transition_world_targets[0]);
-    configure_world(ViewWorldTargetBackground, ViewWorldTargetContent,
-                    m_world_transition_world_targets[1]);
-    if (!declare_surface_producer(m_world_transition_world_targets[0], ViewWorldSourceContent) ||
-        !declare_surface_producer(m_world_transition_world_targets[1], ViewWorldTargetContent)) {
+    if (!configure_world(ViewWorldSourceBackground, ViewWorldSourceContent,
+                         m_world_transition_world_targets[0]) ||
+        !configure_world(ViewWorldTargetBackground, ViewWorldTargetContent,
+                         m_world_transition_world_targets[1])) {
         destroy_world_transition_surfaces();
         return false;
     }
@@ -1084,13 +933,12 @@ bool Renderer::prepare_world_transition_surfaces(WorldTransitionSceneMode mode)
             return true;
         const auto target_index = transition_scene_target_index(mode, pass);
         const auto view = transition_scene_composite_view(pass);
-        if (!declare_surface_producer(m_world_transition_scene_targets[target_index],
+        if (!declare_surface_producer(m_world_transition_scene_targets[target_index], view,
                                       pass == WorldCompositionPass::Source
                                           ? ViewWorldSourceOverlayEnd
-                                          : ViewWorldTargetOverlayEnd))
+                                          : ViewWorldTargetOverlayEnd) ||
+            !bind_surface_target(view, m_world_transition_scene_targets[target_index]))
             return false;
-        bgfx::setViewFrameBuffer(view, bgfx::FrameBufferHandle{surface_framebuffer(
-                                           m_world_transition_scene_targets[target_index])});
         bgfx::setViewRect(view, 0, 0, scene_width, scene_height);
         bgfx::setViewClear(view, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x20242cff, 1.0f, 0);
         touch_spatial_view(view);
@@ -1483,7 +1331,8 @@ bool Renderer::submit_material_quad(const QuadCommand& command, std::uint16_t vi
     return true;
 }
 
-bool Renderer::submit_postprocess_quad(const QuadCommand& command, std::uint16_t view)
+bool Renderer::submit_postprocess_quad(const QuadCommand& command, std::uint16_t view,
+                                       RenderSurface input, std::optional<RenderSurface> output)
 {
     if (!m_shader_materials || !m_render_host->material_binder)
         return false;
@@ -1491,15 +1340,21 @@ bool Renderer::submit_postprocess_quad(const QuadCommand& command, std::uint16_t
     std::vector<ShaderProgramDiagnostic> diagnostics;
     auto inputs = m_shader_standard_inputs;
     inputs.paint_dimensions = {command.rect.width, command.rect.height};
-    const auto bound = m_render_host->material_binder->bind_material(
-        *m_shader_materials, command.material,
-        BgfxMaterialBindInputs{
-            .role = ShaderRole::Postprocess,
-            .quad_command = &command,
-            .standard_inputs = inputs,
-            .postprocess_source = bgfx::TextureHandle{command.texture.handle},
-        },
-        &diagnostics);
+    const std::array surface_bindings = {RenderSurfaceSamplerBinding{"s_texColor", input}};
+    const auto binding =
+        m_render_host->pass(view).bind_material(*m_shader_materials, command.material,
+                                                BgfxMaterialBindInputs{
+                                                    .role = ShaderRole::Postprocess,
+                                                    .quad_command = &command,
+                                                    .standard_inputs = inputs,
+                                                },
+                                                surface_bindings, output, &diagnostics);
+    if (!binding) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[renderer] %s: %s",
+                     binding.error().code.c_str(), binding.error().message.c_str());
+        return false;
+    }
+    const auto bound = binding.value();
     for (const auto& diagnostic : diagnostics) {
         SDL_Log("[renderer] postprocess material diagnostic: %s: %s", diagnostic.context.c_str(),
                 diagnostic.message.c_str());

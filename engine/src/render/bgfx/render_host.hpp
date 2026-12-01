@@ -1,26 +1,33 @@
 #pragma once
 
-#include "noveltea/renderer.hpp"
+#include "noveltea/render/render_host_types.hpp"
 #include "render/bgfx/bgfx_material_binder.hpp"
 #include "render/bgfx/bgfx_typed_asset_loader.hpp"
 #include "render/bgfx/render_surface_pool.hpp"
 
 #include <bgfx/bgfx.h>
+#include <bitset>
+#include <functional>
 
 namespace noveltea::bgfx_backend {
+
+class RenderHost;
+
+struct RenderSurfaceSamplerBinding {
+    std::string_view name;
+    RenderSurface surface;
+};
 
 // The device submission context does not depend on world or UI semantics.
 // Vertex/index buffer binding and submission are independent of the caller's
 // material and state preparation.
 class RenderPassContext {
 public:
-    explicit RenderPassContext(bgfx::ViewId view) : m_view(view) {}
+    RenderPassContext(RenderHost& host, bgfx::ViewId view) : m_host(host), m_view(view) {}
     void touch() const { bgfx::touch(m_view); }
     void submit(bgfx::ProgramHandle program) const { bgfx::submit(m_view, program); }
-    void set_target(bgfx::FrameBufferHandle target) const
-    {
-        bgfx::setViewFrameBuffer(m_view, target);
-    }
+    [[nodiscard]] core::DiagnosticResult<void>
+    set_target(std::optional<RenderSurface> target) const;
     void submit_static(bgfx::ProgramHandle program, bgfx::VertexBufferHandle vertices,
                        bgfx::IndexBufferHandle indices) const
     {
@@ -48,8 +55,15 @@ public:
         bind_transient(vertices, indices);
         submit(program);
     }
+    [[nodiscard]] core::DiagnosticResult<BgfxMaterialBindResult>
+    bind_material(const ShaderMaterialProject& project, const MaterialId& material,
+                  BgfxMaterialBindInputs inputs,
+                  std::span<const RenderSurfaceSamplerBinding> surfaces,
+                  std::optional<RenderSurface> output = std::nullopt,
+                  std::vector<ShaderProgramDiagnostic>* diagnostics = nullptr) const;
 
 private:
+    RenderHost& m_host;
     bgfx::ViewId m_view;
 };
 
@@ -73,15 +87,49 @@ public:
     bool rebind_android_surface(void* window, bool vsync, IntegerSize size);
 #endif
     std::uint32_t frame();
-    void begin_frame() noexcept { m_frame_producers.begin_frame(); }
-    [[nodiscard]] core::DiagnosticResult<void> declare_producer(RenderSurface surface,
-                                                                bgfx::ViewId final_view)
+    [[nodiscard]] std::uint32_t last_submitted_bgfx_frame() const noexcept { return m_bgfx_frame; }
+    using ScreenshotCopy = std::function<void(const QuadCommand&, bgfx::ViewId)>;
+    bool request_screenshot_capture(RendererScreenshotRequest request);
+    [[nodiscard]] bool game_viewport_capture_pending() const noexcept;
+    [[nodiscard]] bool screenshot_capture_frame_active() const noexcept
     {
-        return m_frame_producers.declare(m_surfaces, surface, final_view);
+        return m_active_screenshot_capture.has_value();
     }
-    [[nodiscard]] RenderPassContext pass(bgfx::ViewId view) const
+    [[nodiscard]] std::uint16_t screenshot_output_framebuffer() const noexcept;
+    [[nodiscard]] RenderSurface screenshot_scene_surface() const noexcept
     {
-        return RenderPassContext(view);
+        return m_screenshot_scene_target;
+    }
+    [[nodiscard]] RenderSurfaceExtent screenshot_scene_extent() const noexcept
+    {
+        return {m_screenshot_scene_width, m_screenshot_scene_height};
+    }
+    std::optional<RendererScreenshotCapture> take_screenshot_capture();
+    void begin_screenshot(IntegerSize raster);
+    void finalize_screenshot_capture(const PresentationMetrics&, std::uint32_t bar_color,
+                                     const ScreenshotCopy&);
+    void begin_frame() noexcept
+    {
+        m_frame_producers.begin_frame();
+        m_view_targets = {};
+        m_spatial_views.reset();
+        m_spatial_counters.passes = 0;
+        m_spatial_counters.merged_quads = 0;
+    }
+    [[nodiscard]] SpatialRenderCounters spatial_render_counters() const noexcept
+    {
+        return m_spatial_counters;
+    }
+    void record_view(bgfx::ViewId view) noexcept;
+    void record_merge(std::uint32_t merged) noexcept { m_spatial_counters.merged_quads += merged; }
+    [[nodiscard]] core::DiagnosticResult<void>
+    declare_producer(RenderSurface surface, bgfx::ViewId first_view, bgfx::ViewId final_view)
+    {
+        return m_frame_producers.declare(m_surfaces, surface, first_view, final_view);
+    }
+    [[nodiscard]] RenderPassContext pass(bgfx::ViewId view)
+    {
+        return RenderPassContext(*this, view);
     }
     [[nodiscard]] core::DiagnosticResult<RenderSurface>
     create_color_surface(RenderSurfaceExtent extent);
@@ -92,10 +140,10 @@ public:
     }
     [[nodiscard]] std::uint16_t texture_index(RenderSurface surface) const;
     [[nodiscard]] std::uint16_t framebuffer_index(RenderSurface surface) const;
-    [[nodiscard]] core::DiagnosticResult<std::vector<std::size_t>>
-    schedule(std::span<const RenderPassDeclaration> passes) const
+    [[nodiscard]] core::DiagnosticResult<void>
+    declare_passes(std::span<const RenderPassDeclaration> passes)
     {
-        return schedule_render_passes(m_surfaces, passes);
+        return m_frame_producers.declare_passes(m_surfaces, passes);
     }
     [[nodiscard]] core::DiagnosticResult<bgfx::TextureHandle>
     sampler_texture(RenderSurface surface, bgfx::ViewId view,
@@ -106,7 +154,36 @@ public:
     std::unique_ptr<BgfxMaterialBinder> material_binder;
 
 private:
+    friend class RenderPassContext;
+    [[nodiscard]] core::DiagnosticResult<void> set_view_target(bgfx::ViewId view,
+                                                               std::optional<RenderSurface> target);
+    std::array<std::optional<RenderSurface>, 512> m_view_targets{};
     bool m_initialized = false;
+    bool prepare_screenshot_capture_surfaces(const RendererScreenshotRequest&, IntegerSize raster);
+    void destroy_screenshot_capture_surfaces();
+    bool allocate_screenshot_surface(RenderSurface&, std::uint16_t, std::uint16_t);
+    std::uint16_t sample_screenshot_surface(RenderSurface, bgfx::ViewId,
+                                            std::optional<RenderSurface> = std::nullopt) const;
+    void touch(bgfx::ViewId view)
+    {
+        record_view(view);
+        pass(view).touch();
+    }
+    SpatialRenderCounters m_spatial_counters{};
+    std::bitset<512> m_spatial_views;
+    RenderSurface m_screenshot_scene_target{};
+    RenderSurface m_screenshot_output_target{};
+    uint16_t m_screenshot_readback_texture = UINT16_MAX;
+    uint16_t m_screenshot_scene_width = 0;
+    uint16_t m_screenshot_scene_height = 0;
+    uint16_t m_screenshot_output_width = 0;
+    uint16_t m_screenshot_output_height = 0;
+    std::optional<RendererScreenshotRequest> m_pending_screenshot_capture;
+    std::optional<RendererScreenshotRequest> m_active_screenshot_capture;
+    std::optional<std::uint64_t> m_outstanding_screenshot_capture;
+    std::vector<std::uint8_t> m_screenshot_readback_pixels;
+    std::uint32_t m_screenshot_readback_ready_frame = 0;
+    std::uint32_t m_bgfx_frame = 0;
 #if defined(NOVELTEA_PLATFORM_ANDROID)
     void* m_android_native_window = nullptr;
 #endif

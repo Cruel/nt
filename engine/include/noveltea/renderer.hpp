@@ -6,6 +6,7 @@
 #include "noveltea/render/material.hpp"
 #include "noveltea/render/rasterization_policy.hpp"
 #include "noveltea/render/render_surface.hpp"
+#include "noveltea/render/render_host_types.hpp"
 #include "noveltea/render/shader.hpp"
 #include "noveltea/active_text_layout.hpp"
 #include "noveltea/assets/asset_manager.hpp"
@@ -62,14 +63,6 @@ struct PostprocessSurfaceDiagnostics {
     bool active = false;
 };
 
-// Counts only the spatial renderer's submitted/touched views, not RmlUi, text, or media views.
-struct SpatialRenderCounters {
-    std::uint32_t passes = 0;
-    std::uint32_t color_target_allocations = 0;
-    std::uint32_t depth_target_allocations = 0;
-    std::uint32_t merged_quads = 0;
-};
-
 enum class RuntimeMaterialFacet : std::uint8_t {
     OccurrenceTime,
     PaintWidth,
@@ -105,55 +98,6 @@ namespace bgfx_backend {
 class RenderHost;
 } // namespace bgfx_backend
 
-struct RendererConfig {
-    void* native_display = nullptr;
-    void* native_window = nullptr;
-    NativeWindowHandleType native_window_type = NativeWindowHandleType::Default;
-    PresentationMetrics presentation{};
-    std::uint32_t bar_color_rgba = 0x000000ff;
-    bool vsync = true;
-    const char* title = "NovelTea";
-    const assets::AssetManager* assets = nullptr;
-};
-
-enum class RendererScreenshotPixelFormat : std::uint8_t {
-    Rgba8,
-    Bgra8,
-};
-
-inline constexpr std::uint32_t kScreenshotCaptureMaxDimension = 8192;
-inline constexpr std::uint64_t kScreenshotCaptureMaxPixels = 16u * 1024u * 1024u;
-
-[[nodiscard]] inline std::optional<std::size_t>
-screenshot_rgba8_byte_size(std::uint32_t width, std::uint32_t height) noexcept
-{
-    if (width == 0 || height == 0 || width > kScreenshotCaptureMaxDimension ||
-        height > kScreenshotCaptureMaxDimension)
-        return std::nullopt;
-    const auto pixels = static_cast<std::uint64_t>(width) * height;
-    if (pixels > kScreenshotCaptureMaxPixels ||
-        pixels > std::numeric_limits<std::size_t>::max() / 4u)
-        return std::nullopt;
-    return static_cast<std::size_t>(pixels * 4u);
-}
-
-struct RendererScreenshotRequest {
-    std::uint64_t request_id = 0;
-    std::uint32_t width = 0;
-    std::uint32_t height = 0;
-    Rect source_uv{0.0f, 0.0f, 1.0f, 1.0f};
-};
-
-struct RendererScreenshotCapture {
-    std::uint64_t request_id = 0;
-    std::uint32_t width = 0;
-    std::uint32_t height = 0;
-    std::uint32_t pitch = 0;
-    RendererScreenshotPixelFormat format = RendererScreenshotPixelFormat::Bgra8;
-    bool yflip = false;
-    std::vector<std::uint8_t> pixels;
-};
-
 class Renderer {
 public:
     Renderer();
@@ -165,12 +109,9 @@ public:
     bool initialize(const RendererConfig& config);
     void begin_frame();
     void end_frame();
-    [[nodiscard]] SpatialRenderCounters spatial_render_counters() const noexcept
-    {
-        return m_spatial_counters;
-    }
+    [[nodiscard]] SpatialRenderCounters spatial_render_counters() const noexcept;
     // bgfx submission identity for diagnostic frame attribution, not a GPU completion fence.
-    [[nodiscard]] std::uint32_t last_submitted_bgfx_frame() const noexcept { return m_bgfx_frame; }
+    [[nodiscard]] std::uint32_t last_submitted_bgfx_frame() const noexcept;
     void resize(const PresentationMetrics& presentation);
 #if defined(NOVELTEA_PLATFORM_ANDROID)
     // Rebind a newly created Android ANativeWindow without dropping game state or GPU resources.
@@ -181,10 +122,7 @@ public:
     [[nodiscard]] bool request_screenshot_capture(RendererScreenshotRequest request);
     [[nodiscard]] std::optional<RendererScreenshotCapture> take_screenshot_capture();
     [[nodiscard]] bool game_viewport_capture_pending() const noexcept;
-    [[nodiscard]] bool screenshot_capture_frame_active() const noexcept
-    {
-        return m_active_screenshot_capture.has_value();
-    }
+    [[nodiscard]] bool screenshot_capture_frame_active() const noexcept;
     [[nodiscard]] std::uint16_t screenshot_output_framebuffer() const noexcept;
     void finalize_screenshot_capture();
 
@@ -283,7 +221,9 @@ private:
     [[nodiscard]] std::uint16_t surface_texture(RenderSurface surface) const;
     [[nodiscard]] std::uint16_t surface_framebuffer(RenderSurface surface) const;
     [[nodiscard]] bool valid_surface(RenderSurface surface) const;
-    [[nodiscard]] bool declare_surface_producer(RenderSurface surface, std::uint16_t final_view);
+    [[nodiscard]] bool declare_surface_producer(RenderSurface surface, std::uint16_t first_view,
+                                                std::uint16_t final_view);
+    [[nodiscard]] bool bind_surface_target(std::uint16_t view, std::optional<RenderSurface> target);
     [[nodiscard]] std::uint16_t
     sample_surface(RenderSurface surface, std::uint16_t view,
                    std::optional<RenderSurface> output = std::nullopt) const;
@@ -292,13 +232,10 @@ private:
     void create_2d();
     void destroy_2d();
     [[nodiscard]] bool prepare_ordinary_world_surface();
-    void configure_ordinary_world_surface();
+    [[nodiscard]] bool configure_ordinary_world_surface();
     void destroy_ordinary_world_surface();
     void destroy_postprocess_surface();
     void destroy_world_transition_surfaces();
-    [[nodiscard]] bool
-    prepare_screenshot_capture_surfaces(const RendererScreenshotRequest& request);
-    void destroy_screenshot_capture_surfaces();
     void create_text();
     void destroy_text();
     void resize_text();
@@ -310,7 +247,9 @@ private:
     void submit_copy_quad(const QuadCommand& command, std::uint16_t view);
     [[nodiscard]] bool submit_material_quad(const QuadCommand& command);
     [[nodiscard]] bool submit_material_quad(const QuadCommand& command, std::uint16_t view);
-    [[nodiscard]] bool submit_postprocess_quad(const QuadCommand& command, std::uint16_t view);
+    [[nodiscard]] bool submit_postprocess_quad(const QuadCommand& command, std::uint16_t view,
+                                               RenderSurface input,
+                                               std::optional<RenderSurface> output);
 
     struct ScissorRect {
         int16_t x = 0, y = 0;
@@ -372,26 +311,11 @@ private:
     float m_runtime_camera_zoom = 1.0f;
     std::unordered_map<std::string, float> m_postprocess_epochs;
     PostprocessSurfaceDiagnostics m_postprocess_surface_diagnostics{};
-    RenderSurface m_screenshot_scene_target{};
-    RenderSurface m_screenshot_output_target{};
-    uint16_t m_screenshot_readback_texture = UINT16_MAX;
-    uint16_t m_screenshot_scene_width = 0;
-    uint16_t m_screenshot_scene_height = 0;
-    uint16_t m_screenshot_output_width = 0;
-    uint16_t m_screenshot_output_height = 0;
     uint32_t m_default_text_font = 0;
     void* m_text_renderer = nullptr;
     std::unique_ptr<bgfx_backend::RenderHost> m_render_host;
     ShaderMaterialProject m_builtin_hotspot_materials = make_builtin_hotspot_material_project();
     std::string m_texture_status = "procedural checker";
-    std::optional<RendererScreenshotRequest> m_pending_screenshot_capture;
-    std::optional<RendererScreenshotRequest> m_active_screenshot_capture;
-    std::optional<std::uint64_t> m_outstanding_screenshot_capture;
-    std::vector<std::uint8_t> m_screenshot_readback_pixels;
-    std::uint32_t m_screenshot_readback_ready_frame = 0;
-    std::uint32_t m_bgfx_frame = 0;
-    SpatialRenderCounters m_spatial_counters{};
-    std::bitset<512> m_spatial_views;
 };
 
 } // namespace noveltea

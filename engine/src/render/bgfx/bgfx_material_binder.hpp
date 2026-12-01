@@ -3,6 +3,7 @@
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/render/material.hpp"
 #include "noveltea/render/quad_batch.hpp"
+#include "noveltea/render/render_surface.hpp"
 #include "noveltea/render/shader_manifest.hpp"
 #include "render/bgfx/bgfx_shader_program_cache.hpp"
 
@@ -52,6 +53,11 @@ struct BgfxMaterialBindInputs {
     MaterialTextureSampler hotspot_image_sampler = MaterialTextureSampler::ClampLinear;
     bgfx::TextureHandle hotspot_mask = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle postprocess_source = BGFX_INVALID_HANDLE;
+    struct SurfaceSampler {
+        std::string_view name;
+        bgfx::TextureHandle texture;
+    };
+    std::span<const SurfaceSampler> surface_samplers{};
     uint8_t first_texture_stage = 0;
 };
 
