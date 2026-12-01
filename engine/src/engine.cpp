@@ -1303,6 +1303,8 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                         const auto append_surfaces = [&](const RealizedStageFrame& frame) {
                             for (const auto& [_, panel] : frame.layout_surfaces)
                                 passes.push_back(panel);
+                            for (const auto& [_, material] : frame.layout_surface_materials)
+                                passes.push_back(material);
                             for (const auto& output : frame.outputs) {
                                 if (output.world) {
                                     passes.push_back(output.world->pass);
@@ -2787,6 +2789,24 @@ void Engine::Impl::handle_events()
 #endif
         const auto layout_input = m_game_host.runtime_layouts().evaluate_input_policy();
         const auto normalized = host::normalize_host_event(event, m_platform.surface());
+        switch (normalized.kind) {
+        case host::NormalizedHostEventKind::MouseMotion:
+        case host::NormalizedHostEventKind::MouseButtonDown:
+        case host::NormalizedHostEventKind::MouseButtonUp:
+            if (!normalized.touch_generated_mouse && normalized.has_host_position)
+                m_panel_host_pointer = normalized.host_position;
+            break;
+        case host::NormalizedHostEventKind::PointerLeft:
+        case host::NormalizedHostEventKind::FocusLost:
+        case host::NormalizedHostEventKind::WindowMinimized:
+        case host::NormalizedHostEventKind::EnteredBackground:
+        case host::NormalizedHostEventKind::QuitRequested:
+        case host::NormalizedHostEventKind::TouchDown:
+            m_panel_host_pointer.reset();
+            break;
+        default:
+            break;
+        }
         auto routed = m_input_router.route(
             normalized,
             {
@@ -3719,6 +3739,63 @@ void Engine::Impl::append_runtime_diagnostics(core::Diagnostics diagnostics)
                                            std::move(diagnostics));
 }
 
+void Engine::Impl::settle_layout_surface_pointer()
+{
+    const auto* frame = using_live_stage() ? m_stage_presentation.frame() : nullptr;
+    if (!frame || frame->layout_surfaces.empty() || !m_preview_running) {
+        m_runtime_ui.cancel_layout_surface_pointer();
+        return;
+    }
+    if (!m_panel_host_pointer)
+        return;
+    const PresentationTransform transform(m_presentation);
+    const auto normalized =
+        transform.host_logical_to_normalized_game_viewport(*m_panel_host_pointer);
+    // Refresh the Screen UI first, using exactly the same event gateway as
+    // physical pointer input. A resize may have invalidated its old projection.
+    SDL_Event motion{};
+    motion.type = SDL_EVENT_MOUSE_MOTION;
+    motion.motion.x = m_panel_host_pointer->x;
+    motion.motion.y = m_panel_host_pointer->y;
+    const auto submit = [this](RuntimeUiEventResult result) {
+        for (auto& input : result.runtime_inputs)
+            (void)m_game_host.submit_runtime_input(std::move(input));
+        for (auto& command : result.shell_commands)
+            (void)m_game_host.submit_runtime_ui_shell_command(command);
+    };
+    const bool debug_consumed = m_debug_ui_enabled && m_debug_ui.wants_pointer_input();
+    auto screen = debug_consumed ? RuntimeUiEventResult{} : m_runtime_ui.process_event(motion);
+    const auto admission = m_game_host.runtime_layouts().evaluate_input_policy();
+    const bool admitted = normalized && !debug_consumed && !screen.consumed &&
+                          admission.gameplay == presentation::GameplayInputDisposition::Eligible &&
+                          !current_effective_gameplay_pause().paused &&
+                          !m_game_host.mandatory_assets_pending();
+    submit(std::move(screen));
+    const Vec2 reference =
+        normalized ? transform.normalized_game_viewport_to_reference(*normalized) : Vec2{};
+    std::optional<std::string> document;
+    std::optional<Vec2> uv;
+    if (admitted) {
+        const auto hit = m_stage_presentation.pick(reference);
+        const auto revision = m_stage_presentation.revision();
+        if (hit && hit->uv && revision) {
+            document = m_presentation_layouts.surface_document(*revision, hit->node);
+            uv = hit->uv;
+        }
+    }
+    auto panel =
+        m_runtime_ui.process_layout_surface_pointer({.kind = WorldPointerEventKind::MouseMove,
+                                                     .host_position = *m_panel_host_pointer,
+                                                     .reference_position = reference,
+                                                     .admitted = admitted},
+                                                    std::move(document), uv);
+    if (panel.consumed) {
+        m_stage_hotspots.cancel();
+        sync_world_hotspot_cursor();
+    }
+    submit(std::move(panel));
+}
+
 void Engine::Impl::sync_world_hotspot_cursor()
 {
     std::optional<core::compiled::HotspotRef> ref;
@@ -3778,7 +3855,9 @@ void Engine::Impl::render()
     const auto& clocks = m_game_host_values.frame_clock;
     const float unscaled_time_seconds =
         std::chrono::duration<float>(clocks.unscaled_presentation_time).count();
-    m_runtime_ui.begin_frame(clocks);
+    const auto* pointer_stage = using_live_stage() ? m_stage_presentation.frame() : nullptr;
+    m_runtime_ui.begin_frame(clocks, !pointer_stage || pointer_stage->layout_surfaces.empty() ||
+                                         !m_panel_host_pointer);
     // UI updates can enqueue presentation work before this frame chooses its render passes.
     (void)m_game_host.flush_runtime_presentation();
 
@@ -3952,6 +4031,8 @@ void Engine::Impl::render()
                 std::vector<StageSurfacePass> panels;
                 for (const auto& [_, panel] : frame->layout_surfaces)
                     panels.push_back(panel);
+                for (const auto& [_, material] : frame->layout_surface_materials)
+                    panels.push_back(material);
                 panels.insert(panels.end(), std::make_move_iterator(plan.surfaces.begin()),
                               std::make_move_iterator(plan.surfaces.end()));
                 plan.surfaces = std::move(panels);
@@ -4018,6 +4099,7 @@ void Engine::Impl::render()
             }
         }
     }
+    settle_layout_surface_pointer();
 
     if (rendering_full_world_transition && stage_passes_ready) {
         if (transition_scene_plan->render_source) {
@@ -4167,6 +4249,7 @@ bool Engine::Impl::shutdown()
         m_input_router.reset();
         m_pointer_position = {};
         m_pointer_valid = false;
+        m_panel_host_pointer.reset();
         m_pending_debug_ui_commands.clear();
         m_preview_host.stop_all_preview_audio();
         m_runtime_ui.clear_message_localization();
@@ -4194,6 +4277,7 @@ bool Engine::Impl::shutdown()
     m_input_router.reset();
     m_pointer_position = {};
     m_pointer_valid = false;
+    m_panel_host_pointer.reset();
     m_pending_debug_ui_commands.clear();
     m_game_host_values.frame_clock = {};
     m_preview_host.stop_all_preview_audio();
@@ -4245,6 +4329,7 @@ void Engine::Impl::set_preview_running(bool running)
         m_stage_hotspots.cancel();
         sync_world_hotspot_cursor();
         m_pointer_valid = false;
+        m_panel_host_pointer.reset();
     }
 }
 

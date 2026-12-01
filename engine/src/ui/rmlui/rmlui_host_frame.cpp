@@ -1,5 +1,6 @@
 #include "ui/rmlui/rmlui_host.hpp"
 
+#include "render/bgfx/bgfx_renderer_internal.hpp"
 #include "ui/rmlui/rmlui_input_sdl3.hpp"
 #include "ui/rmlui/rmlui_render_interface_bgfx.hpp"
 #include "ui/rmlui/rmlui_system_interface_sdl3.hpp"
@@ -313,9 +314,10 @@ bool RmlUiHost::render_layout_surface(Rml::Context* context, RenderSurfaceExtent
     if (record == m_contexts.end() || !is_layout_surface_context(record->key) || !extent.width ||
         !extent.height || framebuffer == UINT16_MAX)
         return false;
-    const auto renderer = std::ranges::find_if(
-        m_plane_renderers, [](const auto& value) { return value.layout_surface; });
-    if (renderer == m_plane_renderers.end() || !renderer->bgfx)
+    const auto renderer = std::ranges::find_if(m_plane_renderers, [&](const auto& value) {
+        return value.layout_surface && value.layout_surface_slot == record->key.compatibility_group;
+    });
+    if (renderer == m_plane_renderers.end() || !renderer->bgfx || renderer->view_range_started)
         return false;
     auto presentation = m_presentation;
     presentation.ui_raster.size = {extent.width, extent.height};
@@ -326,16 +328,20 @@ bool RmlUiHost::render_layout_surface(Rml::Context* context, RenderSurfaceExtent
     backend.configure_context(presentation, metrics);
     backend.set_output_framebuffer(bgfx::FrameBufferHandle{framebuffer}, presentation, true);
     backend.configure_context(presentation, metrics);
-    const auto view = backend.reserve_external_pass(renderer->view_range_started);
-    if (!view)
-        return false;
-    bgfx::setViewClear(*view, BGFX_CLEAR_COLOR, 0x00000000);
-    bgfx::touch(*view);
+    // The clear view is owned by this admitted panel slot. RmlUi's private
+    // scheduler starts at the following view, with no late clear reservation.
+    const auto view = bgfx_backend::layout_surface_first_view(
+        static_cast<std::uint16_t>(renderer->layout_surface_slot));
+    bgfx::setViewFrameBuffer(view, bgfx::FrameBufferHandle{framebuffer});
+    bgfx::setViewRect(view, 0, 0, extent.width, extent.height);
+    bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
+    bgfx::setViewClear(view, BGFX_CLEAR_COLOR, 0x00000000);
+    bgfx::touch(view);
     set_context_clock(record->key);
     backend.set_material_parameters(record->name, record->material_occurrence,
                                     record->material_parameters, record->material_textures,
                                     m_clocks, record->material_camera_zoom);
-    backend.begin_frame(true);
+    backend.begin_frame(false);
     renderer->view_range_started = true;
     context->Render();
     backend.end_frame();

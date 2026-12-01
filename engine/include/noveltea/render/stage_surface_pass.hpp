@@ -5,6 +5,11 @@
 
 namespace noveltea {
 
+// One producer reservation per possible pooled surface. Layout contexts are
+// assigned stable slots during Layout candidate admission, not at draw time.
+inline constexpr std::uint16_t layout_surface_producer_capacity = 24;
+inline constexpr std::uint16_t layout_surface_views_per_producer = 20;
+
 struct WorldMeshCommand {
     core::WorldPrimitive shape;
     core::Mat4 world = core::identity_matrix;
@@ -30,10 +35,16 @@ struct LayoutSurfaceBatch {
     core::LayoutId layout;
 };
 
+// Authored engine-2d Materials operate in panel UV space. The resolved
+// premultiplied result is then projected by the ordinary indexed World path.
+struct LayoutSurfaceMaterialBatch {
+    QuadBatch batch;
+};
+
 struct StageSurfacePass {
     RenderSurfaceLease target;
     Rect viewport;
-    std::variant<QuadBatch, WorldMeshBatch, LayoutSurfaceBatch> content;
+    std::variant<QuadBatch, WorldMeshBatch, LayoutSurfaceBatch, LayoutSurfaceMaterialBatch> content;
 };
 
 } // namespace noveltea

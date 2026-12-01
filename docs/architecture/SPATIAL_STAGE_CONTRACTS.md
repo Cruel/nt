@@ -203,9 +203,10 @@ Room. The frame binds render passes after flushing presentation facts so its ren
 framebuffer bindings use the same operation. A transition can reuse its previous target extent
 if allocation at the resized extent fails.
 The RenderHost reserves 24 Stage producer views ahead of the normal presentation views, including
-on Web. LayoutSurface documents share the 96 preceding producer views; native video conversion
-uses the first 136 views. Both targets use a 512-view bgfx configuration. Canvas-only frames do
-not allocate or submit LayoutSurface passes.
+on Web. Each admitted LayoutSurface document owns a stable, independent 20-view reservation
+from the 24 pooled producer slots. Native video conversion retains its original 232-view budget.
+The 1024-view bgfx configuration accommodates these nonoverlapping ranges; Canvas-only frames
+do not allocate or submit LayoutSurface passes.
 
 Finite Sprite material transitions resolve the legacy instruction selector to concrete mounted
 node/attachment keys and interpolate uniform values between the retained endpoint revisions.
@@ -220,9 +221,10 @@ part of the panel still maps into the full Layout. Omitting the Input Region mak
 display only. Live realization admits a revision-local document with the Stage candidate and
 allocates one pooled color surface per panel occurrence, shared across observing cameras. The
 document is rendered into that surface before the World consumer, using the reference Layout
-extent and the existing RmlUi raster scaling. The built-in World surface Material consumes its
-generation-checked premultiplied texture; arbitrary authored World Material programs remain
-outside this primitive path. Independent predecessor and candidate documents and surface leases
+extent and the existing RmlUi raster scaling. An authored LayoutSurface engine-2d Material may
+process the generation-checked premultiplied texture in panel UV space before the World mesh
+projects it. The Material pass retains its own pooled target and asset leases. Arbitrary authored
+World vertex programs remain outside this primitive path. Independent predecessor and candidate documents and surface leases
 survive transitions and retire together. Panel contexts do not participate in screen-space input
 or compositing. Admitted rays map UVs into the document's logical extent; capture is released on
 ray exit, pointer_leave is delivered, and centralized cursor authority hides the host cursor until

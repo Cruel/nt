@@ -678,6 +678,40 @@ TEST_CASE("PresentationLayoutReconciler remounts authored Layouts across runtime
     CHECK(layouts.mounted_layouts().front().mounted.instance != old_instance);
 }
 
+TEST_CASE("LayoutRealizer reserves distinct diegetic producer slots before staging", "[spatial]")
+{
+    assets::AssetManager assets;
+    FakeLayoutBackend backend;
+    LayoutRealizer realizer(assets, backend, LayoutRealizer::BorrowedBackendForTesting{});
+    const auto project = load_project("minimal.json");
+    REQUIRE(realizer.bind_session(project, *HostGeneration::from_number(7)));
+    std::vector<RuntimeMountedLayout> panels;
+    for (std::uint32_t i = 0; i < layout_surface_producer_capacity; ++i) {
+        auto item =
+            memory_layout(i + 1, "panel-" + std::to_string(i), 0, "<rml><body>panel</body></rml>");
+        item.composition_group = core::PresentationCompositionGroup::LayoutSurface;
+        item.mounted.policy.plane = core::PresentationPlane::WorldContent;
+        panels.push_back(std::move(item));
+    }
+    REQUIRE(realizer.reconcile_layouts(panels));
+    CHECK(realizer.realized_count() == layout_surface_producer_capacity);
+    std::unordered_set<LayoutContextCompatibilityGroup> slots;
+    for (const auto& context : backend.context_policies)
+        slots.insert(context.compatibility_group);
+    CHECK(slots.size() == layout_surface_producer_capacity);
+    const auto old_order = backend.order;
+    auto extra = memory_layout(layout_surface_producer_capacity + 1, "excess", 0,
+                               "<rml><body>excess</body></rml>");
+    extra.composition_group = core::PresentationCompositionGroup::LayoutSurface;
+    extra.mounted.policy.plane = core::PresentationPlane::WorldContent;
+    panels.push_back(std::move(extra));
+    const auto failed = realizer.reconcile_layouts(panels);
+    REQUIRE_FALSE(failed);
+    CHECK(failed.error().front().code == "stage.layout_surface_pass_capacity");
+    CHECK(backend.order == old_order);
+    CHECK(realizer.realized_count() == layout_surface_producer_capacity);
+}
+
 TEST_CASE("LayoutRealizer deterministically reconciles logical mounted Layout state")
 {
     assets::AssetManager assets;

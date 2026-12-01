@@ -1,21 +1,33 @@
 #pragma once
 
 #include <bgfx/bgfx.h>
+#include "noveltea/render/stage_surface_pass.hpp"
 
 namespace noveltea::bgfx_backend {
 
 // Native media conversions run before consumers. This is a per-frame GPU work budget,
 // not an occurrence count: held videos use no conversion view.
-inline constexpr bgfx::ViewId presentation_view_base = 256;
+inline constexpr bgfx::ViewId native_video_view_capacity = 232;
+inline constexpr bgfx::ViewId layout_surface_view_begin = native_video_view_capacity;
+inline constexpr bgfx::ViewId layout_surface_view_end =
+    layout_surface_view_begin +
+    layout_surface_producer_capacity * layout_surface_views_per_producer - 1;
+inline constexpr bgfx::ViewId presentation_view_base = layout_surface_view_end + 25;
+inline constexpr bgfx::ViewId render_view_capacity = 1024;
 // At most one producer per pooled surface. Keep these views before all screen
 // composition consumers and after native media conversion.
 inline constexpr bgfx::ViewId stage_producer_capacity = 24;
 inline constexpr bgfx::ViewId stage_producer_begin =
     presentation_view_base - stage_producer_capacity;
-// RmlUi panels may need several ordered filter/composite passes per document.
-// Their producer range precedes all Stage mesh consumers.
-inline constexpr bgfx::ViewId layout_surface_view_begin = stage_producer_begin - 96;
-inline constexpr bgfx::ViewId layout_surface_view_end = stage_producer_begin - 1;
+static_assert(presentation_view_base + 255 < render_view_capacity);
+[[nodiscard]] constexpr bgfx::ViewId layout_surface_first_view(std::uint16_t slot) noexcept
+{
+    return layout_surface_view_begin + slot * layout_surface_views_per_producer;
+}
+[[nodiscard]] constexpr bgfx::ViewId layout_surface_last_view(std::uint16_t slot) noexcept
+{
+    return layout_surface_first_view(slot) + layout_surface_views_per_producer - 1;
+}
 
 // World postprocess resolves before GameUi; full-game postprocess precedes debug chrome.
 enum ViewId : bgfx::ViewId {

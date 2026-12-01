@@ -111,6 +111,7 @@ struct RealizedStageFrame {
     Size viewport;
     std::vector<RealizedStageOutput> outputs;
     std::map<core::StageOccurrenceId, StageSurfacePass> layout_surfaces;
+    std::map<core::StageOccurrenceId, StageSurfacePass> layout_surface_materials;
     std::map<StageSpriteKey, StageSpriteResource> sprites;
     std::map<core::AssetId, PreparedSpriteVisual> alpha_masks;
     struct HotspotHighlight {

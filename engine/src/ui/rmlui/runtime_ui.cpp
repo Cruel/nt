@@ -2624,7 +2624,8 @@ RuntimeUiEventResult RuntimeUI::process_layout_surface_pointer(const WorldPointe
                 state.layout_surface_capture = event.pointer_id;
                 state.layout_surface_secondary = event.secondary;
                 context->ProcessMouseButtonDown(event.secondary ? 1 : 0, 0);
-            } else if (up && state.layout_surface_capture == event.pointer_id) {
+            } else if (up && state.layout_surface_capture == event.pointer_id &&
+                       (state.layout_surface_secondary ? event.secondary : event.primary)) {
                 context->ProcessMouseButtonUp(state.layout_surface_secondary ? 1 : 0, 0);
                 state.layout_surface_capture.reset();
             }
@@ -2699,7 +2700,7 @@ void RuntimeUI::resize(const PresentationMetrics& presentation)
     m_state->refresh_room_layout_geometries();
 }
 
-void RuntimeUI::begin_frame(const core::RuntimeClockUpdate& clocks)
+void RuntimeUI::begin_frame(const core::RuntimeClockUpdate& clocks, bool refresh_screen_pointer)
 {
     if (m_state && m_state->cursor_authority) {
         if (m_state->pending_gameplay_cursor && m_state->pending_gameplay_cursor->request.state() !=
@@ -2765,24 +2766,25 @@ void RuntimeUI::begin_frame(const core::RuntimeClockUpdate& clocks)
             m_state->message_refresh_pending = false;
             m_state->host->update_contexts();
         }
-        m_state->host->refresh_pointer_cursor(
-            [this](Rml::Context* context) {
-                return m_state->document_registry &&
-                       m_state->document_registry->has_visible_document(context);
-            },
-            [this](const State::ContextKey& key, core::MountedLayoutOwner owner,
-                   const std::function<bool()>& dispatch) {
-                const auto previous = m_state->active_layout_mount_document;
-                const bool previous_invocation = m_state->layout_invocation_active;
-                m_state->active_layout_mount_document = m_state->mount_document(key);
-                m_state->layout_invocation_active = true;
-                const bool handled =
-                    m_state->action_gateway &&
-                    m_state->action_gateway->dispatch_layout_event(owner, dispatch);
-                m_state->active_layout_mount_document = previous;
-                m_state->layout_invocation_active = previous_invocation;
-                return handled;
-            });
+        if (refresh_screen_pointer)
+            m_state->host->refresh_pointer_cursor(
+                [this](Rml::Context* context) {
+                    return m_state->document_registry &&
+                           m_state->document_registry->has_visible_document(context);
+                },
+                [this](const State::ContextKey& key, core::MountedLayoutOwner owner,
+                       const std::function<bool()>& dispatch) {
+                    const auto previous = m_state->active_layout_mount_document;
+                    const bool previous_invocation = m_state->layout_invocation_active;
+                    m_state->active_layout_mount_document = m_state->mount_document(key);
+                    m_state->layout_invocation_active = true;
+                    const bool handled =
+                        m_state->action_gateway &&
+                        m_state->action_gateway->dispatch_layout_event(owner, dispatch);
+                    m_state->active_layout_mount_document = previous;
+                    m_state->layout_invocation_active = previous_invocation;
+                    return handled;
+                });
         m_state->refresh_active_text_layout();
     }
 }

@@ -177,7 +177,7 @@ core::Result<Texture, core::Diagnostics> upload(Session& session, const Request&
              .video_source = session.factory,
              .video_session = session.shared_from_this()});
     }
-    if (next_upload_view >= layout_surface_view_begin)
+    if (next_upload_view >= native_video_view_capacity)
         return core::Result<Texture, core::Diagnostics>::failure(
             error("upload_capacity", "Per-frame media conversion view resources are exhausted."));
     if (!session.surfaces) {

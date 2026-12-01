@@ -201,6 +201,11 @@ DebugUiEventResult DebugUI::process_event(const SDL_Event& event, const HostSurf
     }
 }
 
+bool DebugUI::wants_pointer_input() const noexcept
+{
+    return m_initialized && m_visible && ImGui::GetIO().WantCaptureMouse;
+}
+
 void DebugUI::begin_frame(const HostSurfaceMetrics& surface)
 {
     if (!m_initialized)

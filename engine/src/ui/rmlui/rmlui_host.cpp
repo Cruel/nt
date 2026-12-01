@@ -410,6 +410,8 @@ std::optional<UiEffectActivity> RmlUiHost::game_ui_effect_activity() const
 Rml::RenderInterface* RmlUiHost::renderer_for(ContextKey key, const ResolvedContextMetrics& metrics)
 {
     const bool layout_surface = is_layout_surface_context(key);
+    if (layout_surface && key.compatibility_group >= layout_surface_producer_capacity)
+        return nullptr;
     const bool world_transition_source =
         is_world_transition_source_context(key, host::kWorldTransitionSourceCompositionGroup);
 #if NOVELTEA_ENABLE_DEVTOOLS
@@ -421,7 +423,8 @@ Rml::RenderInterface* RmlUiHost::renderer_for(ContextKey key, const ResolvedCont
         std::find_if(m_plane_renderers.begin(), m_plane_renderers.end(), [&](const auto& value) {
             return value.plane == key.plane &&
                    value.world_transition_source == world_transition_source &&
-                   value.host_surface == host_surface && value.layout_surface == layout_surface;
+                   value.host_surface == host_surface && value.layout_surface == layout_surface &&
+                   (!layout_surface || value.layout_surface_slot == key.compatibility_group);
         });
     if (found != m_plane_renderers.end())
         return found->owned.get();
@@ -431,12 +434,19 @@ Rml::RenderInterface* RmlUiHost::renderer_for(ContextKey key, const ResolvedCont
     renderer.world_transition_source = world_transition_source;
     renderer.host_surface = host_surface;
     renderer.layout_surface = layout_surface;
+    renderer.layout_surface_slot = key.compatibility_group;
     if (m_headless_render) {
         renderer.owned = std::make_unique<HeadlessRenderInterface>();
     } else {
         const auto views =
-            layout_surface ? rmlui_bgfx::ViewRange{bgfx_backend::layout_surface_view_begin,
-                                                   bgfx_backend::layout_surface_view_end}
+            layout_surface
+                ? rmlui_bgfx::ViewRange{static_cast<bgfx::ViewId>(
+                                            bgfx_backend::layout_surface_first_view(
+                                                static_cast<std::uint16_t>(
+                                                    key.compatibility_group)) +
+                                            1),
+                                        bgfx_backend::layout_surface_last_view(
+                                            static_cast<std::uint16_t>(key.compatibility_group))}
             : world_transition_source ? rmlui_bgfx_world_source_overlay_view_range()
                                       : (host_surface ? rmlui_bgfx_debugger_host_view_range()
                                                       : rmlui_bgfx_plane_view_range(key.plane));

@@ -1,9 +1,11 @@
 #include "host/layout_realizer.hpp"
 
 #include "noveltea/core/layout_policies.hpp"
+#include "noveltea/render/stage_surface_pass.hpp"
 #include "ui/rmlui/runtime_ui.hpp"
 
 #include <algorithm>
+#include <bitset>
 #include <cctype>
 #include <cmath>
 #include <limits>
@@ -1364,9 +1366,36 @@ LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recrea
     std::optional<ContextCompatibility> previous_compatibility;
     bool previous_isolated_mount = false;
     LayoutContextCompatibilityGroup compatibility_group = 0;
+    // Existing and staged panel documents can coexist throughout admission.
+    // Keep their producer slots disjoint until the transaction commits.
+    std::bitset<layout_surface_producer_capacity> panel_slots;
+    for (const auto& [_, realized] : m_realized) {
+        if (realized.desired.composition_group == core::PresentationCompositionGroup::LayoutSurface)
+            panel_slots.set(realized.compatibility_group);
+    }
     for (auto& candidate : candidates) {
         const auto& desired_layout = candidate.realized.desired;
         const auto& mounted = desired_layout.mounted;
+        if (desired_layout.composition_group == core::PresentationCompositionGroup::LayoutSurface) {
+            const auto existing = m_realized.find(mounted.instance.number());
+            if (existing != m_realized.end() &&
+                existing->second.desired.composition_group ==
+                    core::PresentationCompositionGroup::LayoutSurface) {
+                candidate.realized.compatibility_group = existing->second.compatibility_group;
+            } else {
+                std::size_t slot = 0;
+                while (slot < panel_slots.size() && panel_slots.test(slot))
+                    ++slot;
+                if (slot == panel_slots.size())
+                    return core::Result<void, core::Diagnostics>::failure(
+                        {{.code = "stage.layout_surface_pass_capacity",
+                          .message = "LayoutSurface producer reservations are exhausted"}});
+                panel_slots.set(slot);
+                candidate.realized.compatibility_group =
+                    static_cast<LayoutContextCompatibilityGroup>(slot);
+            }
+            continue;
+        }
         const ContextCompatibility compatibility{
             .plane = mounted.policy.plane,
             .composition_group = desired_layout.composition_group,
@@ -1375,9 +1404,7 @@ LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recrea
             .owner = mounted.owner,
             .scale_policy = candidate.realized.scale_policy,
         };
-        const bool isolated_mount =
-            desired_layout.semantic_owner.has_value() ||
-            desired_layout.composition_group == core::PresentationCompositionGroup::LayoutSurface;
+        const bool isolated_mount = desired_layout.semantic_owner.has_value();
         if (previous_compatibility &&
             (*previous_compatibility != compatibility || previous_isolated_mount || isolated_mount))
             ++compatibility_group;

@@ -95,6 +95,7 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     [[nodiscard]] bool dispatch_runtime_input(const core::RuntimeInputMessage& input);
     void append_runtime_diagnostics(core::Diagnostics diagnostics);
     void sync_world_hotspot_cursor();
+    void settle_layout_surface_pointer();
     void configure_assets(const EngineConfig& engine_config);
     bool load_project_shader_materials();
     bool load_compiled_project(const std::string& logical_path, bool load_title_screen = true,
@@ -226,6 +227,9 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     uint64_t m_next_frame_counter = 0;
     Vec2 m_pointer_position{};
     bool m_pointer_valid = false;
+    // Retain host-logical mouse coordinates across reference/viewport changes.
+    // Touch positions never synthesize stationary mouse hover.
+    std::optional<Vec2> m_panel_host_pointer;
     bool m_debug_ui_enabled = true;
     bool m_render_perf_logging = false;
     bool m_benchmark_frame_timing_enabled = false;

@@ -41,7 +41,7 @@ public:
     RuntimeUiLifecycleFixture(RuntimeUiLifecycleFixture&&) = delete;
     RuntimeUiLifecycleFixture& operator=(RuntimeUiLifecycleFixture&&) = delete;
 
-    [[nodiscard]] bool initialize()
+    [[nodiscard]] bool configure_async_assets()
     {
         if (!m_async_assets_configured) {
             m_residency = std::make_shared<assets::AssetResidencyManager>(
@@ -54,6 +54,13 @@ public:
                 return false;
             m_async_assets_configured = true;
         }
+        return true;
+    }
+
+    [[nodiscard]] bool initialize()
+    {
+        if (!configure_async_assets())
+            return false;
         if (!m_scripts.is_initialized()) {
             if (!m_scripts.initialize({&m_assets, m_wall_clock}))
                 return false;

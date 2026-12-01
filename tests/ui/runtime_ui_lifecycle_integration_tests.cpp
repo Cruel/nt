@@ -1,4 +1,7 @@
 #include "noveltea/assets/asset_request_orchestrator.hpp"
+#include "noveltea/assets/asset_cache_keys.hpp"
+#include "noveltea/assets/mandatory_asset_gate.hpp"
+#include "noveltea/render/shader_manifest.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/editor_preview_contracts.hpp"
 #include "noveltea/core/layout_policies.hpp"
@@ -2180,6 +2183,8 @@ TEST_CASE("LayoutSurface renders premultiplied RmlUi into a projected World mesh
     const auto presentation =
         make_presentation_metrics(platform.surface(), {.reference = {.size = {size, size}}});
     REQUIRE(presentation);
+    REQUIRE(fixture.configure_async_assets());
+    ShaderMaterialProject materials;
     Renderer renderer;
     REQUIRE(renderer.initialize({.native_display = handles.display,
                                  .native_window = handles.window,
@@ -2187,6 +2192,66 @@ TEST_CASE("LayoutSurface renders premultiplied RmlUi into a projected World mesh
                                  .presentation = presentation.value(),
                                  .vsync = false,
                                  .assets = &fixture.assets()}));
+    REQUIRE(bgfx::getCaps()->limits.maxViews >= bgfx_backend::render_view_capacity);
+    CHECK(bgfx_backend::native_video_view_capacity == 232);
+    CHECK(bgfx_backend::layout_surface_first_view(0) == 232);
+    CHECK(bgfx_backend::layout_surface_last_view(0) < bgfx_backend::layout_surface_first_view(1));
+    bool authored_material = false;
+    SECTION("builtin mesh sampling") {}
+    SECTION("authored panel material sampling") { authored_material = true; }
+    assets::MandatoryPublicationScope publication(fixture.assets(),
+                                                  assets::AssetLeaseLookupScope::Runtime);
+    if (authored_material) {
+        const std::string variant = renderer.active_shader_variant();
+        const auto binary = [&](std::string_view suffix) {
+            return ShaderCompiledBinaryRef::trusted_system(
+                variant,
+                "system:/shaders/bgfx/" + variant + "/quad." + std::string(suffix) + ".bin");
+        };
+        ShaderDefinition shader;
+        shader.id = ShaderId("panel-quad");
+        shader.display_name = "Panel quad";
+        shader.roles = {ShaderRole::Engine2D};
+        ShaderStageDefinition vertex;
+        vertex.stage = ShaderStage::Vertex;
+        vertex.compiled = {binary("vs")};
+        ShaderStageDefinition fragment;
+        fragment.stage = ShaderStage::Fragment;
+        fragment.compiled = {binary("fs")};
+        shader.stages = {std::move(vertex), std::move(fragment)};
+        shader.samplers.push_back({.name = "s_texColor"});
+        MaterialDefinition material;
+        material.id = noveltea::MaterialId("panel-material");
+        material.shader = shader.id;
+        materials.shaders.push_back(std::move(shader));
+        materials.materials.push_back(std::move(material));
+        renderer.set_shader_material_project(&materials);
+        const auto resolved = resolve_material_shader_program(
+            materials, noveltea::MaterialId("panel-material"), variant);
+        REQUIRE(resolved.program);
+        assets::MaterialAssetRequest material_request;
+        material_request.id = "panel-material";
+        assets::ShaderProgramAssetRequest shader_request;
+        shader_request.resolution = *resolved.program;
+        const auto generation = fixture.assets().source_generation_on_owner();
+        assets::MandatoryAssetRequestGroup group(
+            fixture.assets(),
+            {{.request = material_request,
+              .cache_key = assets::make_material_cache_key(material_request, generation)},
+             {.request = shader_request,
+              .cache_key = assets::make_shader_program_cache_key(shader_request, generation)}});
+        for (int i = 0;
+             i < 64 && group.state_on_owner() == assets::MandatoryAssetGroupState::Pending; ++i) {
+            (void)fixture.run_asset_jobs_until_idle(64);
+            fixture.assets().service_asset_progress_on_owner();
+            group.poll_on_owner();
+        }
+        REQUIRE(group.state_on_owner() == assets::MandatoryAssetGroupState::Ready);
+        auto leases = group.take_ready_leases_on_owner();
+        REQUIRE(leases);
+        auto transaction = publication.begin_transaction_on_owner(std::move(*leases), generation);
+        REQUIRE(transaction.commit_on_owner());
+    }
     ui::rmlui::RmlUiHost host;
     REQUIRE(host.initialize({.assets = &fixture.assets(),
                              .window = sdl_platform::native_window(platform),
@@ -2214,17 +2279,29 @@ TEST_CASE("LayoutSurface renders premultiplied RmlUi into a projected World mesh
         matrix[14] = z;
         return matrix;
     };
-    std::array<StageSurfacePass, 2> passes{
-        {{panel.value(), viewport,
-          LayoutSurfaceBatch{PresentationSnapshotRevision::from_number(1),
-                             StageOccurrenceId::from_number(1), LayoutId::create("panel").value()}},
-         {world.value(), viewport,
-          WorldMeshBatch{*camera,
-                         {{.shape = Rect{-4, -4, 8, 8}, .world = at(-5), .color = {0, 1, 0, 1}},
-                          {.shape = Rect{-1, -1, 2, 2},
-                           .world = at(-3),
-                           .transparent = true,
-                           .surface_source = panel.value()->surface}}}}}};
+    std::vector<StageSurfacePass> passes{
+        {panel.value(), viewport,
+         LayoutSurfaceBatch{PresentationSnapshotRevision::from_number(1),
+                            StageOccurrenceId::from_number(1), LayoutId::create("panel").value()}},
+        {world.value(), viewport,
+         WorldMeshBatch{*camera,
+                        {{.shape = Rect{-4, -4, 8, 8}, .world = at(-5), .color = {0, 1, 0, 1}},
+                         {.shape = Rect{-1, -1, 2, 2},
+                          .world = at(-3),
+                          .transparent = true,
+                          .surface_source = panel.value()->surface}}}}};
+    if (authored_material) {
+        auto target = renderer.allocate_stage_surface(viewport);
+        REQUIRE(target);
+        QuadBatch material_batch;
+        material_batch.draw({.rect = viewport,
+                             .material = noveltea::MaterialId("panel-material"),
+                             .surface_source = panel.value()->surface});
+        std::get<WorldMeshBatch>(passes.back().content).commands.back().surface_source =
+            target.value()->surface;
+        passes.insert(passes.begin() + 1, {target.value(), viewport,
+                                           LayoutSurfaceMaterialBatch{std::move(material_batch)}});
+    }
     CHECK_FALSE(renderer.validate_stage_surface_passes(std::span(passes).subspan(1)));
     REQUIRE(renderer.validate_stage_surface_passes(passes));
     struct Readback {
@@ -2336,6 +2413,15 @@ TEST_CASE("LayoutSurface routes UV pointer input and restores the cursor on exit
     event.kind = noveltea::WorldPointerEventKind::MouseDown;
     CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
     event.kind = noveltea::WorldPointerEventKind::MouseUp;
+    // A release of a different button on the same SDL mouse pointer must
+    // never complete the captured left-button activation.
+    event.primary = false;
+    event.secondary = true;
+    CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
+    CHECK(activations == 0);
+    CHECK(action->IsPseudoClassSet("active"));
+    event.primary = true;
+    event.secondary = false;
     CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
     CHECK(activations == 1);
     event.kind = noveltea::WorldPointerEventKind::MouseDown;

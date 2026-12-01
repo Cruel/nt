@@ -215,6 +215,7 @@ private:
         bool world_transition_source = false;
         bool host_surface = false;
         bool layout_surface = false;
+        std::uint32_t layout_surface_slot = 0;
         std::unique_ptr<Rml::RenderInterface> owned;
         BgfxRenderInterface* bgfx = nullptr;
         bool view_range_started = false;

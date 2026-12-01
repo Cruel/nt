@@ -88,7 +88,7 @@ public:
     void cancel_layout_surface_pointer();
     void cancel_mouse_input();
     void resize(const PresentationMetrics& presentation);
-    void begin_frame(const core::RuntimeClockUpdate& clocks);
+    void begin_frame(const core::RuntimeClockUpdate& clocks, bool refresh_screen_pointer = true);
     void set_final_output_framebuffer(std::uint16_t framebuffer);
     void set_postprocess_framebuffers(std::uint16_t world, std::uint16_t full_game);
     void set_world_overlay_framebuffers(std::uint16_t source, std::uint16_t target,

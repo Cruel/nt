@@ -364,6 +364,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
         core::CanvasStageOutputFrame geometry{stage->key, output.camera, full_viewport, false, {},
                                               {}};
         std::vector<std::pair<StageSpriteKey, core::Visual>> visuals;
+        std::set<StageSpriteKey> panel_material_keys;
         std::vector<const core::InputRegion*> regions;
         if (stage->space == core::StageSpace::World3D) {
             auto evaluated = core::evaluate_world_output(*stage, output, full_viewport,
@@ -380,10 +381,6 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         return failure<std::shared_ptr<RealizedStageFrame>>(
                             "stage.surface_allocator_unavailable",
                             "LayoutSurface requires a color surface allocator");
-                    if (draw.layout_surface->material)
-                        return failure<std::shared_ptr<RealizedStageFrame>>(
-                            "stage.world_material_unavailable",
-                            "LayoutSurface currently uses the built-in surface Material");
                     auto surface = m_surfaces(full_viewport);
                     if (!surface)
                         return Result::failure(std::move(surface).error());
@@ -396,11 +393,32 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         StageSurfacePass{
                             std::move(surface).value(), full_viewport,
                             LayoutSurfaceBatch{revision, draw.node, draw.layout_surface->layout}});
+                    if (draw.layout_surface->material) {
+                        auto material_target = m_surfaces(full_viewport);
+                        if (!material_target)
+                            return Result::failure(std::move(material_target).error());
+                        if (!material_target.value())
+                            return failure<std::shared_ptr<RealizedStageFrame>>(
+                                "stage.surface_allocator_invalid",
+                                "LayoutSurface Material allocator returned an empty lease");
+                        candidate->layout_surface_materials.emplace(
+                            draw.node,
+                            StageSurfacePass{std::move(material_target).value(), full_viewport,
+                                             LayoutSurfaceMaterialBatch{}});
+                    }
                 }
                 if (const auto* visual = std::get_if<core::Visual>(&draw.attachment)) {
                     visuals.emplace_back(key, *visual);
                 } else {
                     const auto& mesh = std::get<core::Mesh>(draw.attachment);
+                    if (draw.layout_surface && draw.layout_surface->material) {
+                        if (mesh.material)
+                            return failure<std::shared_ptr<RealizedStageFrame>>(
+                                "stage.layout_surface_material_conflict",
+                                "A LayoutSurface Material and Mesh Material cannot both own the "
+                                "panel binding");
+                        panel_material_keys.insert(key);
+                    }
                     visuals.emplace_back(
                         key,
                         core::Visual{
@@ -409,7 +427,9 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                                 core::compiled::Visual>{core::compiled::ImageVisual{
                                                 *mesh.texture}}
                                           : std::nullopt,
-                            .material = mesh.material,
+                            .material = draw.layout_surface && draw.layout_surface->material
+                                            ? draw.layout_surface->material
+                                            : mesh.material,
                             .transparent = mesh.transparent,
                             .color = std::nullopt});
                 }
@@ -428,7 +448,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 regions.push_back(&target.region);
         }
         for (const auto& [key, visual] : visuals) {
-            if (world && visual.material)
+            if (world && visual.material && !panel_material_keys.contains(key))
                 return failure<std::shared_ptr<RealizedStageFrame>>(
                     "stage.world_material_unavailable",
                     "World mesh submission requires the built-in Material");
@@ -488,6 +508,10 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 set_displayed(sprite, initial.texture, initial.texture_lease);
             }
             if (visual.material) {
+                if (panel_material_keys.contains(key) && !sprite.resource.material)
+                    return failure<std::shared_ptr<RealizedStageFrame>>(
+                        "stage.layout_surface_material_missing",
+                        "LayoutSurface Material was not prepared");
                 for (const auto& parameter : visual.material->parameters) {
                     if (const auto* literal =
                             std::get_if<core::compiled::MaterialApplicationLiteralSource>(
@@ -903,8 +927,64 @@ void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool s
                 }
                 if (draw.layout_surface) {
                     const auto panel = frame.layout_surfaces.find(draw.node);
-                    if (panel != frame.layout_surfaces.end())
+                    if (panel != frame.layout_surfaces.end()) {
                         command.surface_source = panel->second.target->surface;
+                        const auto material = frame.layout_surface_materials.find(draw.node);
+                        if (material != frame.layout_surface_materials.end() &&
+                            sprite.visual.material && sprite.resource.material) {
+                            QuadCommand paint;
+                            paint.rect = material->second.viewport;
+                            paint.surface_source = panel->second.target->surface;
+                            paint.material = *sprite.resource.material;
+                            paint.color = sprite.resource.tint;
+                            paint.material_texture_overrides = sprite.texture_bindings;
+                            for (const auto& parameter : sprite.visual.material->parameters) {
+                                std::optional<ShaderUniformValue> value;
+                                if (const auto* literal = std::get_if<
+                                        core::compiled::MaterialApplicationLiteralSource>(
+                                        &parameter.source)) {
+                                    value = render_material_parameter_value(literal->value);
+                                } else if (const auto* facet = std::get_if<
+                                               core::compiled::
+                                                   MaterialApplicationStandardFacetSource>(
+                                               &parameter.source)) {
+                                    using Facet = core::compiled::MaterialApplicationStandardFacet;
+                                    float scalar = 0;
+                                    switch (facet->facet) {
+                                    case Facet::OccurrenceTime:
+                                        if (m_clock)
+                                            scalar = std::chrono::duration<float>(
+                                                         elapsed_since(m_clock->gameplay_time,
+                                                                       sprite.material_started_at))
+                                                         .count();
+                                        break;
+                                    case Facet::PaintWidth:
+                                    case Facet::ViewportWidth:
+                                        scalar = paint.rect.width;
+                                        break;
+                                    case Facet::PaintHeight:
+                                    case Facet::ViewportHeight:
+                                        scalar = paint.rect.height;
+                                        break;
+                                    case Facet::CameraZoom:
+                                        scalar = 1;
+                                        break;
+                                    }
+                                    value = ShaderUniformValue{scalar};
+                                }
+                                if (value)
+                                    paint.material_uniform_overrides.push_back(
+                                        {parameter.name, *value});
+                            }
+                            auto& batch =
+                                std::get<LayoutSurfaceMaterialBatch>(material->second.content)
+                                    .batch;
+                            batch.clear();
+                            batch.draw(std::move(paint));
+                            command.surface_source = material->second.target->surface;
+                            command.color = Color{};
+                        }
+                    }
                 }
                 commands.push_back(std::move(command));
             }

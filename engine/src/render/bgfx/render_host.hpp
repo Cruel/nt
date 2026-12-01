@@ -185,7 +185,7 @@ private:
                                                                        bool with_depth);
     [[nodiscard]] core::DiagnosticResult<void> set_view_target(bgfx::ViewId view,
                                                                std::optional<RenderSurface> target);
-    std::array<std::optional<RenderSurface>, 512> m_view_targets{};
+    std::array<std::optional<RenderSurface>, 1024> m_view_targets{};
     bool m_initialized = false;
     bool prepare_screenshot_capture_surfaces(const RendererScreenshotRequest&, IntegerSize raster);
     void destroy_screenshot_capture_surfaces();
@@ -198,7 +198,7 @@ private:
         pass(view).touch();
     }
     SpatialRenderCounters m_spatial_counters{};
-    std::bitset<512> m_spatial_views;
+    std::bitset<1024> m_spatial_views;
     RenderSurface m_screenshot_scene_target{};
     RenderSurface m_screenshot_output_target{};
     uint16_t m_screenshot_readback_texture = UINT16_MAX;

@@ -430,7 +430,7 @@ elseif(NOVELTEA_FETCH_BGFX)
             message(FATAL_ERROR "Cannot apply pinned bgfx Android surface lifecycle fix")
         endif()
     endif()
-    target_compile_definitions(bgfx PRIVATE BGFX_CONFIG_MAX_VIEWS=512)
+    target_compile_definitions(bgfx PRIVATE BGFX_CONFIG_MAX_VIEWS=1024)
     FetchContent_GetProperties(bgfx.cmake SOURCE_DIR NOVELTEA_BGFX_SOURCE_DIR)
     if(NOVELTEA_BUILD_HOST_TOOLS AND NOT EMSCRIPTEN AND NOT CMAKE_SYSTEM_NAME STREQUAL "Android" AND
        NOT TARGET texturec)

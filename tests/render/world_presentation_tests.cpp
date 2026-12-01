@@ -597,6 +597,14 @@ TEST_CASE("LayoutSurface leases are shared by cameras and admitted atomically",
     panel.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Plane, .size = {2, 2, 1}});
     panel.attachments.emplace_back(
         LayoutSurface{id<LayoutId>("monitor"), id<RenderSurfaceId>("screen"), std::nullopt});
+    bool authored_material = false;
+    SECTION("built-in panel binding") {}
+    SECTION("authored panel Material is evaluated before projection")
+    {
+        authored_material = true;
+        std::get<LayoutSurface>(panel.attachments.back()).material =
+            compiled::MaterialApplication{id<core::MaterialId>("rain"), {}, {}};
+    }
     panel.attachments.emplace_back(
         InputRegion{.id = id<InputRegionId>("hit"), .shape = Rect{-1, -1, 2, 2}});
     const auto stage_id = id<StageId>("world");
@@ -617,12 +625,25 @@ TEST_CASE("LayoutSurface leases are shared by cameras and admitted atomically",
     const auto& pass = backend.frame()->layout_surfaces.begin()->second;
     const auto surface = pass.target->surface;
     CHECK(std::get<LayoutSurfaceBatch>(pass.content).revision == first);
+    auto projected = surface;
+    if (authored_material) {
+        REQUIRE(backend.frame()->layout_surface_materials.size() == 1);
+        const auto& material = backend.frame()->layout_surface_materials.begin()->second;
+        const auto& batch = std::get<LayoutSurfaceMaterialBatch>(material.content).batch;
+        REQUIRE(batch.commands().size() == 1);
+        CHECK(batch.commands().front().surface_source == surface);
+        CHECK(batch.commands().front().material == noveltea::MaterialId("rain"));
+        projected = material.target->surface;
+        CHECK(projected != surface);
+    } else {
+        CHECK(backend.frame()->layout_surface_materials.empty());
+    }
     REQUIRE(backend.frame()->outputs.size() == 2);
     for (const auto& output : backend.frame()->outputs) {
         REQUIRE(output.world);
         const auto& commands = std::get<WorldMeshBatch>(output.world->pass.content).commands;
         REQUIRE(commands.size() == 1);
-        CHECK(commands.front().surface_source == surface);
+        CHECK(commands.front().surface_source == projected);
     }
     const auto hit = backend.pick({50, 50});
     REQUIRE(hit);

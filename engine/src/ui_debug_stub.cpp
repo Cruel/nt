@@ -33,6 +33,7 @@ DebugUiEventResult DebugUI::process_event(const SDL_Event& event, const HostSurf
 }
 
 void DebugUI::begin_frame(const HostSurfaceMetrics& surface) { (void)surface; }
+bool DebugUI::wants_pointer_input() const noexcept { return false; }
 
 host::DebugUiFrameOutput DebugUI::end_frame(const devtools::DevtoolsSnapshot& snapshot,
                                             std::span<const devtools::ConsoleRecord> console,

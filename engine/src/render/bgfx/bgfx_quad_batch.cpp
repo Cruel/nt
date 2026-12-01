@@ -541,6 +541,10 @@ stage_surface_declarations(const RenderHost& host, std::span<const StageSurfaceP
     const auto geometry_count = std::ranges::count_if(passes, [](const auto& pass) {
         return !std::holds_alternative<LayoutSurfaceBatch>(pass.content);
     });
+    const auto panel_count = passes.size() - static_cast<std::size_t>(geometry_count);
+    if (panel_count > layout_surface_producer_capacity)
+        return Result::failure({{.code = "stage.layout_surface_pass_capacity",
+                                 .message = "LayoutSurface producer reservations are exhausted"}});
     if (geometry_count > stage_producer_capacity - offset)
         return Result::failure({{.code = "stage.surface_pass_capacity",
                                  .message = "Stage surface producer view budget exhausted"}});
@@ -557,7 +561,7 @@ stage_surface_declarations(const RenderHost& host, std::span<const StageSurfaceP
         const bool layout = std::holds_alternative<LayoutSurfaceBatch>(pass.content);
         const auto view = layout ? layout_surface_view_begin : next++;
         const auto* caps = bgfx::getCaps();
-        if (!caps || view >= caps->limits.maxViews)
+        if (!caps || (layout ? layout_surface_view_end : view) >= caps->limits.maxViews)
             return Result::failure(
                 {{.code = "stage.surface_view_unavailable",
                   .message = "Stage producer view is not available on this device"}});
@@ -572,6 +576,8 @@ stage_surface_declarations(const RenderHost& host, std::span<const StageSurfaceP
         };
         if (const auto* batch = std::get_if<QuadBatch>(&pass.content))
             collect(batch->commands());
+        else if (const auto* material = std::get_if<LayoutSurfaceMaterialBatch>(&pass.content))
+            collect(material->batch.commands());
         else if (!layout) {
             if (!host.has_depth(pass.target->surface))
                 return Result::failure({{.code = "stage.world_depth_required",
@@ -591,6 +597,30 @@ Renderer::validate_stage_surface_passes(std::span<const StageSurfacePass> passes
     using Result = core::Result<void, core::Diagnostics>;
     if (passes.empty())
         return Result::success();
+    for (const auto& pass : passes) {
+        const auto* material = std::get_if<LayoutSurfaceMaterialBatch>(&pass.content);
+        if (!material)
+            continue;
+        const auto& commands = material->batch.commands();
+        if (commands.size() != 1 || !commands.front().surface_source || !m_shader_materials)
+            return Result::failure(
+                {{.code = "stage.layout_surface_material_invalid",
+                  .message = "LayoutSurface Material must bind one panel surface"}});
+        const auto* definition = find_material(*m_shader_materials, commands.front().material);
+        if (!definition || definition->role != ShaderRole::Engine2D)
+            return Result::failure(
+                {{.code = "stage.layout_surface_material_invalid",
+                  .message = "LayoutSurface Material must use engine-2d shader role"}});
+        const auto resolved =
+            resolve_material_shader_program(*m_shader_materials, commands.front().material,
+                                            m_render_host->shader_program_cache->active_variant());
+        if (!resolved.program ||
+            std::ranges::none_of(resolved.program->samplers,
+                                 [](const auto& sampler) { return sampler.name == "s_texColor"; }))
+            return Result::failure(
+                {{.code = "stage.layout_surface_material_invalid",
+                  .message = "LayoutSurface Material requires a resolved s_texColor sampler"}});
+    }
     if (std::ranges::any_of(passes,
                             [](const auto& pass) {
                                 return std::holds_alternative<WorldMeshBatch>(pass.content);
@@ -675,6 +705,24 @@ core::Result<void, core::Diagnostics> Renderer::draw_stage_surface_passes(
         bgfx::setViewTransform(view, nullptr, ortho);
         touch_spatial_view(view);
         const RasterScissor clip{0, 0, extent.width, extent.height};
+        if (const auto* material = std::get_if<LayoutSurfaceMaterialBatch>(&pass.content)) {
+            for (auto command : material->batch.commands()) {
+                const auto sampled =
+                    command.surface_source
+                        ? m_render_host->sampler_texture(*command.surface_source, view)
+                        : core::DiagnosticResult<bgfx::TextureHandle>::failure(
+                              {"stage.layout_surface_material_invalid", "Missing panel surface"});
+                if (!sampled)
+                    return Result::failure({sampled.error()});
+                command.texture = Texture{sampled.value().idx};
+                command.uv = RenderHost::surface_uv(command.uv);
+                if (!submit_material_quad(command, view, clip))
+                    return Result::failure(
+                        {{.code = "stage.layout_surface_material_failed",
+                          .message = "LayoutSurface Material submission failed"}});
+            }
+            continue;
+        }
         submit_ordered_quads(
             *m_render_host, std::get<QuadBatch>(pass.content), 1,
             [view](const QuadCommand&) { return view; },
