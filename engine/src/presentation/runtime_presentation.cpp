@@ -2323,11 +2323,63 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
         if (stage_drafts.empty())
             stage_drafts.push_back(
                 {state.session_presentation_owner(), std::nullopt, nullptr, {}, {}});
+        const auto foreground = stage_drafts.size() - 1;
+        // Detached invocations own their resolved nodes, but may not replace or admit input
+        // through the foreground world. Keep their outputs dormant until the branch ends.
+        for (const auto& detached : state.detached_flow_executions()) {
+            for (const auto& value : detached.context.flow_stack) {
+                const auto* frame = std::get_if<SceneFrame>(&value);
+                if (!frame || !frame->position.stage_initialized)
+                    continue;
+                const auto* scene = project.find_scene(frame->scene);
+                if (!scene)
+                    return Result<RuntimePresentationSnapshot, Diagnostics>::failure(
+                        {unresolved("Scene", frame->scene.text())});
+                const ScenePresentationOwner owner{frame->frame_id, frame->scene};
+                if (const auto* blank = std::get_if<compiled::BlankSceneStage>(&scene->stage)) {
+                    RuntimePresentationSnapshot baseline;
+                    if (blank->background.asset || blank->background.color ||
+                        blank->background.material)
+                        baseline.background = PresentationBackground{
+                            PresentationOwner{owner},
+                            std::nullopt,
+                            blank->background.asset,
+                            blank->background.color,
+                            blank->background.fit,
+                            blank->background.material,
+                            blank->background.material_parameters,
+                            material_application_textures(
+                                project, background_material_application(blank->background))};
+                    stage_drafts.push_back({owner, std::nullopt, nullptr, std::move(baseline), {}});
+                } else if (const auto* staged =
+                               std::get_if<compiled::StagedRoomSceneStage>(&scene->stage)) {
+                    if (!scene_stages)
+                        return Result<RuntimePresentationSnapshot, Diagnostics>::failure(
+                            {invalid("presentation.scene_stage_unavailable",
+                                     "Detached staged Room resolution is missing")});
+                    const auto resolved = std::ranges::find_if(
+                        *scene_stages, [&](const auto& entry) { return entry.owner == owner; });
+                    if (resolved == scene_stages->end())
+                        return Result<RuntimePresentationSnapshot, Diagnostics>::failure(
+                            {invalid("presentation.scene_stage_unavailable",
+                                     "Detached staged Room resolution is missing")});
+                    auto baseline = RoomPresentationSnapshotProjector::project(
+                        project, resolved->resolution,
+                        build_room_presentation_visual_catalog(project, world,
+                                                               resolved->resolution));
+                    if (!baseline)
+                        return baseline;
+                    stage_drafts.push_back(
+                        {owner, staged->room, world.resolved_configuration(staged->room),
+                         std::move(baseline).value(), resolved->resolution.presentation.overlays});
+                }
+            }
+        }
         std::vector<RoomStageSource> sources;
         sources.reserve(stage_drafts.size());
         for (std::size_t index = 0; index < stage_drafts.size(); ++index) {
             const auto& draft = stage_drafts[index];
-            const bool visible = index + 1 == stage_drafts.size();
+            const bool visible = index == foreground;
             sources.push_back({draft.owner,
                                draft.room,
                                draft.definition,
@@ -2340,9 +2392,9 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
         auto candidate = RoomStageProjection::prepare(stages->previous, project, world, sources);
         if (!candidate)
             return Result<RuntimePresentationSnapshot, Diagnostics>::failure(candidate.error());
-        auto legacy =
-            RoomStageProjection::legacy_snapshot(candidate.value_if()->snapshot().stages.back(),
-                                                 std::move(result), &stage_drafts.back().origins);
+        auto legacy = RoomStageProjection::legacy_snapshot(
+            candidate.value_if()->snapshot().stages[foreground], std::move(result),
+            &stage_drafts[foreground].origins);
         if (!legacy)
             return legacy;
         result = std::move(*legacy.value_if());

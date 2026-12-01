@@ -50,12 +50,24 @@ bool valid_rectangle(Rect rect)
            std::isfinite(rect.height) && rect.width > 0 && rect.height > 0;
 }
 
+bool valid_source_uv(Rect uv)
+{
+    return valid_rectangle(uv) && uv.x >= 0 && uv.y >= 0 && uv.x + uv.width <= 1.000001f &&
+           uv.y + uv.height <= 1.000001f;
+}
+
+Vec2 remap_uv(Rect uv, Vec2 point)
+{
+    return {uv.x + uv.width * point.x, uv.y + uv.height * point.y};
+}
+
 bool valid_region(const InputRegion& region)
 {
     const auto finite = [](Vec3 v) {
         return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
     };
-    if (!(region.alpha_threshold >= 0 && region.alpha_threshold <= 1))
+    if (!(region.alpha_threshold >= 0 && region.alpha_threshold <= 1) ||
+        !valid_source_uv(region.source_uv))
         return false;
     if (const auto* rect = std::get_if<Rect>(&region.shape))
         return valid_rectangle(*rect);
@@ -214,7 +226,7 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                                   "Duplicate or invalid Input Region");
         } else if (const auto* visual = std::get_if<Visual>(&attachment)) {
             if ((!visual->source && !visual->material && !visual->color) ||
-                !valid_rectangle(visual->bounds))
+                !valid_rectangle(visual->bounds) || !valid_source_uv(visual->source_uv))
                 return fail<void>("spatial.invalid_visual",
                                   "Visual needs a source, color, or Material and valid bounds");
         } else if (canvas && std::holds_alternative<Mesh>(attachment)) {
@@ -230,6 +242,58 @@ Result<void, Diagnostics> validate_stage_definition(const SpatialDefinitions& de
     auto expanded = StageExpansion(definitions, stage.space).expand(stage);
     return expanded ? Result<void, Diagnostics>::success()
                     : Result<void, Diagnostics>::failure(std::move(expanded.error()));
+}
+
+CanvasRasterFit fit_canvas_raster(Size viewport, Size texture, compiled::BackgroundFit fit) noexcept
+{
+    CanvasRasterFit result{{0, 0, viewport.width, viewport.height}, {0, 0, 1, 1}};
+    if (texture.width <= 0 || texture.height <= 0 || viewport.width <= 0 || viewport.height <= 0 ||
+        fit == compiled::BackgroundFit::Stretch)
+        return result;
+    const float texture_aspect = texture.width / texture.height;
+    const float viewport_aspect = viewport.width / viewport.height;
+    if (fit == compiled::BackgroundFit::Cover) {
+        if (texture_aspect > viewport_aspect) {
+            result.source_uv.width = viewport_aspect / texture_aspect;
+            result.source_uv.x = (1 - result.source_uv.width) * 0.5f;
+        } else if (texture_aspect < viewport_aspect) {
+            result.source_uv.height = texture_aspect / viewport_aspect;
+            result.source_uv.y = (1 - result.source_uv.height) * 0.5f;
+        }
+        return result;
+    }
+    const float scale =
+        fit == compiled::BackgroundFit::Contain
+            ? std::min(viewport.width / texture.width, viewport.height / texture.height)
+            : 1;
+    result.bounds.width = texture.width * scale;
+    result.bounds.height = texture.height * scale;
+    result.bounds.x = (viewport.width - result.bounds.width) * 0.5f;
+    result.bounds.y = (viewport.height - result.bounds.height) * 0.5f;
+    return result;
+}
+
+compiled::CameraView resolve_canvas_camera_view(const compiled::WorldPresentationSpace& space,
+                                                compiled::CameraView view) noexcept
+{
+    if (space.edge_policy != compiled::WorldPresentationEdgePolicy::Contain)
+        return view;
+    const auto bounds =
+        space.bounds.value_or(compiled::WorldPresentationRect{0, 0, space.size.x, space.size.y});
+    constexpr double degrees_to_radians = 0.017453292519943295769;
+    const auto radians = view.rotation_degrees * degrees_to_radians;
+    const auto cosine = std::abs(std::cos(radians));
+    const auto sine = std::abs(std::sin(radians));
+    const auto half_width = (cosine * space.size.x + sine * space.size.y) / (2 * view.zoom);
+    const auto half_height = (sine * space.size.x + cosine * space.size.y) / (2 * view.zoom);
+    const auto clamp_axis = [](double center, double start, double extent, double half_extent) {
+        return half_extent * 2 >= extent
+                   ? start + extent * 0.5
+                   : std::clamp(center, start + half_extent, start + extent - half_extent);
+    };
+    view.center.x = clamp_axis(view.center.x, bounds.x, bounds.width, half_width);
+    view.center.y = clamp_axis(view.center.y, bounds.y, bounds.height, half_height);
+    return view;
 }
 
 Result<std::vector<std::size_t>, Diagnostics> stage_draw_order(StageSpace space,
@@ -293,8 +357,17 @@ std::optional<SpatialHitResult> pick_input_region(StageOccurrenceId node, const 
         region.shape);
     if (!hit)
         return std::nullopt;
-    return SpatialHitResult{node,          region.id, hit->local_position, hit->world_position,
-                            hit->distance, hit->uv,   hit->normal};
+    if (hit->uv &&
+        ((!region.include_max_x && hit->uv->x >= 1) || (!region.include_max_y && hit->uv->y >= 1)))
+        return std::nullopt;
+    return SpatialHitResult{node,
+                            region.id,
+                            hit->local_position,
+                            hit->world_position,
+                            hit->distance,
+                            hit->uv ? std::optional{remap_uv(region.source_uv, *hit->uv)}
+                                    : std::nullopt,
+                            hit->normal};
 }
 
 std::optional<SpatialHitResult> pick_canvas_region(StageOccurrenceId node,
@@ -315,13 +388,18 @@ std::optional<SpatialHitResult> pick_canvas_region(StageOccurrenceId node,
     const float x = stage_point.x - world[12], y = stage_point.y - world[13];
     const Vec3 local{(x * world[5] - y * world[4]) / determinant,
                      (world[0] * y - world[1] * x) / determinant, 0};
-    if (!rect->contains({local.x, local.y}))
+    if (!rect->contains({local.x, local.y}) ||
+        (!region.include_max_x && local.x >= rect->x + rect->width) ||
+        (!region.include_max_y && local.y >= rect->y + rect->height))
         return std::nullopt;
-    return SpatialHitResult{
-        node,         region.id,
-        local,        transform_point(world, local),
-        std::nullopt, Vec2{(local.x - rect->x) / rect->width, (local.y - rect->y) / rect->height},
-        std::nullopt};
+    return SpatialHitResult{node,
+                            region.id,
+                            local,
+                            transform_point(world, local),
+                            std::nullopt,
+                            remap_uv(region.source_uv, {(local.x - rect->x) / rect->width,
+                                                        (local.y - rect->y) / rect->height}),
+                            std::nullopt};
 }
 
 std::optional<SpatialHitResult> pick_world_hit(const std::vector<SpatialPickCandidate>& candidates)

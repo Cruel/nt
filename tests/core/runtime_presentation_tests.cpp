@@ -1378,6 +1378,42 @@ TEST_CASE("runtime and focused Room hotspot projection preserve semantic eligibi
                       [](const auto& hotspot) {
                           return std::holds_alternative<AlphaHotspotShape>(hotspot.shape);
                       }));
+
+    // The focused preview does not load a full CompiledProject or RuntimeWorld.
+    // Its bounded resource catalog must still lower and round-trip the same families.
+    const auto* definition = project.find_room(id<RoomId>("start"));
+    REQUIRE(definition);
+    const RoomStageGeometry geometry{&definition->presentation_space, definition->anchors,
+                                     definition->placements, definition->hotspots,
+                                     definition->overlays};
+    const RoomStageCatalog catalog{
+        {1920, 1080},
+        {},
+        {},
+        [&](const InteractableInstanceId& instance) -> const compiled::InteractablePresentation* {
+            const auto* config = world.resolved_configuration(instance);
+            return config ? &config->presentation : nullptr;
+        }};
+    const StageOccurrences previous;
+    const RoomStageSource room{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                               id<RoomId>("start"),
+                               nullptr,
+                               focused.value(),
+                               resolution.value().presentation.overlays,
+                               {},
+                               true,
+                               nullptr,
+                               &geometry};
+    auto stages = RoomStageProjection::prepare(previous, catalog, {room});
+    REQUIRE(stages);
+    REQUIRE(stages.value().snapshot().stages.size() == 1);
+    const auto& stage = stages.value().snapshot().stages.front();
+    auto adapted = RoomStageProjection::legacy_snapshot(stage, focused.value());
+    REQUIRE(adapted);
+    CHECK(adapted.value().hotspots == focused.value().hotspots);
+    CHECK(adapted.value().interactables == focused.value().interactables);
+    CHECK_FALSE(
+        std::get<ViewportOutput>(stages.value().snapshot().outputs.front().target).admits_input);
 }
 
 TEST_CASE("inert Hotspots remain authored geometry but never enter runtime interaction projection")

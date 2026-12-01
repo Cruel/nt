@@ -5,6 +5,7 @@
 #include "noveltea/core/data_asset.hpp"
 #include "noveltea/core/editor_runtime_protocol.hpp"
 #include "noveltea/presentation/room_presentation.hpp"
+#include "noveltea/presentation/room_stage_projection.hpp"
 #include "noveltea/runtime/runtime_capabilities.hpp"
 #include "noveltea/runtime/runtime_query_provider.hpp"
 #include "noveltea/render/shader_manifest.hpp"
@@ -1903,7 +1904,128 @@ FocusedPreviewPresenter::prepare_room_state(
                 core::MaterialOccurrence{core::EnvironmentMaterialOccurrence{environment.instance}},
                 environment.material, "room", document.room_id);
     }
-    state.snapshot = std::move(*snapshot.value_if());
+    // Adapt the bounded preview document to the same Room lowering as runtime publication.
+    const auto bounds = [](const auto& rect) {
+        return core::compiled::NormalizedRect{rect.x, rect.y, rect.width, rect.height};
+    };
+    std::vector<core::compiled::RoomAnchor> anchors;
+    for (const auto& anchor : document.world.anchors)
+        anchors.push_back({decoded_id<core::RoomAnchorId>(anchor.id), bounds(anchor.bounds)});
+    std::vector<core::compiled::RoomPlacement> placements;
+    for (const auto& placement : document.world.placements)
+        placements.push_back(
+            {decoded_id<core::RoomPlacementId>(placement.id), bounds(placement.bounds), {}});
+    std::vector<core::compiled::RoomOverlay> overlays;
+    for (const auto& overlay : document.world.overlays)
+        overlays.push_back({decoded_id<core::RoomOverlayId>(overlay.overlay_id),
+                            decoded_id<core::LayoutId>(overlay.layout_id),
+                            {},
+                            overlay.visible,
+                            overlay.order});
+    std::map<core::InteractableInstanceId, core::compiled::InteractablePresentation> interactables;
+    for (const auto& entry : document.world.interactables) {
+        auto& presentation =
+            interactables[decoded_id<core::InteractableInstanceId>(entry.interactable_id)];
+        presentation.material_parameters = entry.material_parameters;
+        presentation.hotspots = core::compiled::NoInteractableHotspots{};
+    }
+    std::vector<core::compiled::RoomHotspot> hotspots;
+    std::set<std::pair<std::string, std::string>> seen;
+    for (const auto& hotspot : document.world.hotspots) {
+        auto id = decoded_id<core::HotspotId>(hotspot.hotspot_id);
+        if (hotspot.owner_kind == "room") {
+            if (hotspot.bounds)
+                hotspots.push_back({id,
+                                    hotspot.label,
+                                    {},
+                                    hotspot.input_order,
+                                    core::compiled::NoHotspotHighlight{},
+                                    {bounds(*hotspot.bounds)},
+                                    core::compiled::NoHotspotTarget{},
+                                    std::nullopt});
+            continue;
+        }
+        if (!seen.emplace(hotspot.owner_id, hotspot.hotspot_id).second)
+            continue;
+        auto& presentation =
+            interactables[decoded_id<core::InteractableInstanceId>(hotspot.owner_id)];
+        core::compiled::InteractableHotspotBehavior behavior{id,
+                                                             hotspot.label,
+                                                             {},
+                                                             hotspot.input_order,
+                                                             core::compiled::NoHotspotHighlight{},
+                                                             core::compiled::NoHotspotTarget{},
+                                                             std::nullopt};
+        if (hotspot.alpha_shape) {
+            presentation.hotspots = core::compiled::VisualAlphaHotspots{std::move(behavior)};
+        } else if (hotspot.bounds) {
+            if (!std::holds_alternative<core::compiled::CustomInteractableHotspots>(
+                    presentation.hotspots))
+                presentation.hotspots = core::compiled::CustomInteractableHotspots{};
+            std::get<core::compiled::CustomInteractableHotspots>(presentation.hotspots)
+                .hotspots.push_back({std::move(behavior), {bounds(*hotspot.bounds)}});
+        }
+    }
+    const core::compiled::WorldPresentationSpace space{
+        document.world.presentation_space.size,
+        document.world.presentation_space.bounds,
+        document.world.presentation_space.edge_policy,
+        document.world.presentation_space.view,
+        {}};
+    const core::RoomStageGeometry geometry{&space, anchors, placements, hotspots, overlays};
+    const auto& reference_size = document.environment.reference_resolution;
+    const core::RoomStageCatalog catalog{
+        {static_cast<float>(reference_size.width), static_cast<float>(reference_size.height)},
+        [&](const core::compiled::Visual& visual) -> std::optional<Size> {
+            if (const auto* still = std::get_if<core::compiled::ImageVisual>(&visual)) {
+                for (const auto& resource : request.resources)
+                    if (resource.asset_id && *resource.asset_id == still->image.text() &&
+                        resource.width && resource.height)
+                        return Size{static_cast<float>(*resource.width),
+                                    static_cast<float>(*resource.height)};
+            } else {
+                const auto& id = std::get<core::compiled::AnimationVisual>(visual).animation;
+                for (const auto& animation : document.world.animations)
+                    if (animation.id == id.text())
+                        return Size{static_cast<float>(animation.canvas.width),
+                                    static_cast<float>(animation.canvas.height)};
+            }
+            return std::nullopt;
+        },
+        [&](std::string_view path) -> std::optional<core::AssetId> {
+            for (const auto& resource : request.resources)
+                if (resource.logical_path == path && resource.asset_id)
+                    return decoded_id<core::AssetId>(*resource.asset_id);
+            return std::nullopt;
+        },
+        [&](const core::InteractableInstanceId& id)
+            -> const core::compiled::InteractablePresentation* {
+            auto found = interactables.find(id);
+            return found == interactables.end() ? nullptr : &found->second;
+        }};
+    const core::StageOccurrences previous;
+    const core::RoomStageSource room{
+        core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+        decoded_id<core::RoomId>(document.room_id),
+        nullptr,
+        *snapshot.value_if(),
+        state.room_resolution->presentation.overlays,
+        {},
+        true,
+        nullptr,
+        &geometry};
+    auto stages = core::RoomStageProjection::prepare(previous, catalog, {room});
+    if (!stages) {
+        release_state(state);
+        return core::Result<FocusedState, core::Diagnostics>::failure(std::move(stages).error());
+    }
+    auto adapted = core::RoomStageProjection::legacy_snapshot(
+        stages.value_if()->snapshot().stages.front(), std::move(*snapshot.value_if()));
+    if (!adapted) {
+        release_state(state);
+        return core::Result<FocusedState, core::Diagnostics>::failure(std::move(adapted).error());
+    }
+    state.snapshot = std::move(*adapted.value_if());
     state.static_gameplay_values.mode = "room";
     state.static_gameplay_values.room = state.room_resolution->view;
     state.static_gameplay_values.inventory = {};

@@ -316,6 +316,38 @@ TEST_CASE("Stage output order and Screen UI input policy precede region picking"
     CHECK(canvas_hit->uv->x == Approx(.5));
 }
 
+TEST_CASE("Canvas raster crops retain source UV and exclude authored interior edges", "[spatial]")
+{
+    const auto fit = fit_canvas_raster({100, 100}, {200, 100}, compiled::BackgroundFit::Cover);
+    CHECK(fit.bounds == Rect{0, 0, 100, 100});
+    CHECK(fit.source_uv == Rect{.25f, 0, .5f, 1});
+    const auto contain =
+        fit_canvas_raster({100, 100}, {200, 100}, compiled::BackgroundFit::Contain);
+    CHECK(contain.bounds == Rect{0, 25, 100, 50});
+    CHECK(contain.source_uv == Rect{0, 0, 1, 1});
+    const auto occurrence = StageOccurrenceId::from_number(1);
+    const InputRegion region{.id = id<InputRegionId>("hit"),
+                             .shape = Rect{0, 0, 50, 100},
+                             .alpha_mask = std::nullopt,
+                             .source_uv = Rect{.25f, 0, .25f, 1},
+                             .include_max_x = false};
+    const auto hit = pick_canvas_region(occurrence, region, {25, 50}, identity_matrix);
+    REQUIRE(hit);
+    REQUIRE(hit->uv);
+    CHECK(hit->uv->x == Approx(.375));
+    CHECK(hit->uv->y == Approx(.5));
+    CHECK_FALSE(pick_canvas_region(occurrence, region, {50, 50}, identity_matrix));
+
+    compiled::WorldPresentationSpace space;
+    const auto clamped = resolve_canvas_camera_view(space, {{0, 0}, 1, 0});
+    CHECK(clamped.center == space.default_view.center);
+    const Canvas2D camera{{1920, 1080}, 1};
+    const auto center =
+        canvas_point(camera, identity_matrix, {0, 0, 1920, 1080}, {960, 540}, 0, true);
+    REQUIRE(center);
+    CHECK(*center == Vec2{960, 540});
+}
+
 TEST_CASE("Canvas painter and World depth order are explicit and deterministic", "[spatial]")
 {
     const std::vector<StageDrawItem> draws{

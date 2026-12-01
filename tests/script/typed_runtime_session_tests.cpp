@@ -5,6 +5,7 @@
 #include "noveltea/core/save_state_text_codec.hpp"
 #include "noveltea/script/script_runtime.hpp"
 #include "noveltea/runtime/runtime_session.hpp"
+#include "noveltea/presentation/room_stage_projection.hpp"
 #include "fake_script_source.hpp"
 #include "runtime_test_services.hpp"
 
@@ -2608,6 +2609,85 @@ TEST_CASE("Primary Activate executes the unique primary Verb Offer")
     CHECK_FALSE(activated.publication->gameplay_ui.verb_menu_open);
 }
 
+TEST_CASE("Semantic replay of a Stage Hotspot ignores disposable visual offsets", "[spatial]")
+{
+    std::vector<core::RuntimeInputMessage> recording;
+    std::optional<core::SpatialHitResult> captured_hit;
+    std::optional<core::RoomId> destination;
+    {
+        Fixture fixture("interaction-program.json");
+        auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+        REQUIRE(started.diagnostics.empty());
+        REQUIRE(started.publication);
+        REQUIRE(started.publication->stages);
+        const auto& stages = *started.publication->stages;
+        REQUIRE(stages.stages.size() == 1);
+        const auto& stage = stages.stages.front();
+        const auto node = std::ranges::find_if(stage.nodes, [](const auto& candidate) {
+            return candidate.key.address.terminal.size() == 1 &&
+                   candidate.key.address.terminal.front().text() == "background";
+        });
+        REQUIRE(node != stage.nodes.end());
+        const auto region = std::ranges::find_if(node->attachments, [](const auto& attachment) {
+            const auto* input = std::get_if<core::InputRegion>(&attachment);
+            return input && input->id.text() == "north-door";
+        });
+        REQUIRE(region != node->attachments.end());
+        const auto& input = std::get<core::InputRegion>(*region);
+        REQUIRE(input.admits_input);
+        const auto bounds = std::get<Rect>(input.shape);
+        const Vec3 local{bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, 0};
+        const core::StageTransformSamples offset{
+            {node->occurrence, {.position = Vec3{10000, 0, 0}}}};
+        auto moved = core::evaluate_stage(stage, {}, {}, offset);
+        auto neutral = core::evaluate_stage(stage, {}, {}, {});
+        REQUIRE(moved);
+        REQUIRE(neutral);
+        const auto world_for = [&](const auto& evaluated) {
+            const auto found = std::ranges::find_if(evaluated.value(), [&](const auto& item) {
+                return item.occurrence == node->occurrence;
+            });
+            REQUIRE(found != evaluated.value().end());
+            return found->transform.world;
+        };
+        const auto displaced = core::transform_point(world_for(moved), local);
+        CHECK_FALSE(core::pick_canvas_region(node->occurrence, input, {displaced.x, displaced.y},
+                                             world_for(neutral)));
+        captured_hit = core::pick_canvas_region(node->occurrence, input, {displaced.x, displaced.y},
+                                                world_for(moved));
+        REQUIRE(captured_hit);
+        const auto target = core::RoomStageProjection::semantic_hotspot_target(
+            stages, started.publication->presentation, *captured_hit);
+        REQUIRE(target);
+        REQUIRE(std::holds_alternative<core::compiled::RoomExitRef>(*target));
+        recording.emplace_back(
+            core::NavigateRoomInput{std::get<core::compiled::RoomExitRef>(*target).exit_id});
+        auto navigated = dispatch_settled(*fixture.session, recording.front());
+        REQUIRE(navigated.diagnostics.empty());
+        REQUIRE(navigated.publication);
+        REQUIRE(navigated.publication->gameplay_ui.room);
+        destination = navigated.publication->gameplay_ui.room->room;
+        CHECK(destination->text() == "hall");
+    }
+    {
+        Fixture fixture("interaction-program.json");
+        auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+        REQUIRE(started.diagnostics.empty());
+        REQUIRE(started.publication);
+        REQUIRE(started.publication->stages);
+        // A saved pointer or stale occurrence is not a semantic replay input.
+        CHECK_FALSE(core::RoomStageProjection::semantic_hotspot_target(
+            *started.publication->stages, started.publication->presentation, *captured_hit));
+        REQUIRE(fixture.session->dispatch(core::BeginPlaybackInput{}).diagnostics.empty());
+        auto replayed = dispatch_settled(*fixture.session, recording.front());
+        REQUIRE(replayed.diagnostics.empty());
+        REQUIRE(replayed.publication);
+        REQUIRE(replayed.publication->gameplay_ui.room);
+        CHECK(replayed.publication->gameplay_ui.room->room == destination);
+        REQUIRE(fixture.session->dispatch(core::EndPlaybackInput{}).diagnostics.empty());
+    }
+}
+
 TEST_CASE("ambiguous primary Verb Offers diagnose and open the ordinary menu")
 {
     Fixture fixture("interaction-program.json", {}, [](nlohmann::json& document) {
@@ -3140,6 +3220,8 @@ TEST_CASE("detached Scene duration work is non-awaited and advances beside foreg
 {
     Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
         configure_detached_duration_flow(document, "flow");
+        document["definitions"]["scenes"][0]["stage"] = {
+            {"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}};
     });
     const auto count = make_id<core::PropertyIdTag>("count");
 
@@ -3147,6 +3229,25 @@ TEST_CASE("detached Scene duration work is non-awaited and advances beside foreg
     REQUIRE(started.diagnostics.empty());
     REQUIRE(started.publication);
     REQUIRE(started.publication->prediction_context.detached_scenes.size() == 1);
+    REQUIRE(started.publication->stages);
+    const auto detached_stage =
+        std::ranges::find_if(started.publication->stages->stages, [](const auto& stage) {
+            const auto* owner = std::get_if<core::ScenePresentationOwner>(&stage.key.owner);
+            return owner && owner->scene.text() == "closing";
+        });
+    REQUIRE(detached_stage != started.publication->stages->stages.end());
+    REQUIRE(detached_stage->outputs.size() == 1);
+    CHECK_FALSE(std::get<core::ViewportOutput>(detached_stage->outputs.front().target).visible);
+    CHECK_FALSE(
+        std::get<core::ViewportOutput>(detached_stage->outputs.front().target).admits_input);
+    CHECK(detached_stage->stage.text() == "room-5-start");
+    const auto foreground =
+        std::ranges::find_if(started.publication->stages->stages, [](const auto& stage) {
+            const auto* owner = std::get_if<core::ScenePresentationOwner>(&stage.key.owner);
+            return owner && owner->scene.text() == "opening";
+        });
+    REQUIRE(foreground != started.publication->stages->stages.end());
+    CHECK(std::get<core::ViewportOutput>(foreground->outputs.front().target).visible);
     CHECK(started.publication->prediction_context.detached_scenes.front().scene ==
           make_id<core::SceneIdTag>("closing"));
     REQUIRE(fixture.session->gateway().global_property(count));
@@ -3191,6 +3292,11 @@ TEST_CASE("detached Scene duration work is non-awaited and advances beside foreg
     REQUIRE(advanced.diagnostics.empty());
     REQUIRE(advanced.publication);
     CHECK(advanced.publication->prediction_context.detached_scenes.empty());
+    REQUIRE(advanced.publication->stages);
+    CHECK_FALSE(std::ranges::any_of(advanced.publication->stages->stages, [](const auto& stage) {
+        const auto* owner = std::get_if<core::ScenePresentationOwner>(&stage.key.owner);
+        return owner && owner->scene.text() == "closing";
+    }));
     REQUIRE(fixture.session->gateway().global_property(count));
     CHECK(fixture.session->gateway().global_property(count).value() ==
           core::RuntimeValue{std::int64_t{9}});

@@ -1359,12 +1359,14 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         return;
     }
 
+    const bool stage_changed =
+        stages.candidate && stages.candidate->snapshot() != m_stage_occurrences.snapshot();
     const bool changed =
         pending.has_value() || !m_current_publication || m_force_publication ||
         m_transaction_impacts.contains(runtime::MutationImpact::GameplayUiInvalidated) ||
         m_transaction_impacts.contains(runtime::MutationImpact::PresentationInvalidated) ||
         m_transaction_impacts.contains(runtime::MutationImpact::ObservationInvalidated) ||
-        presentation_changed;
+        presentation_changed || stage_changed;
     if (!changed)
         return;
 
@@ -1690,7 +1692,7 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
                                  active_dialogue_prediction, resident_room_prediction);
 
     auto published_stages = m_current_publication ? m_current_publication->stages : nullptr;
-    if (stages.candidate) {
+    if (stage_changed) {
         m_stage_occurrences = std::move(*stages.candidate);
         published_stages =
             std::make_shared<const core::StageSnapshot>(m_stage_occurrences.snapshot());

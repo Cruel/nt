@@ -60,6 +60,7 @@ struct CanvasPlacement {
     std::int32_t painter_order = 0;
     float zpos = 0;
     bool zzoom = true;
+    bool operator==(const CanvasPlacement&) const = default;
 };
 
 struct Visual {
@@ -68,7 +69,21 @@ struct Visual {
     bool transparent = true;
     std::optional<Color> color;
     Rect bounds{0, 0, 1, 1};
+    Rect source_uv{0, 0, 1, 1};
+    bool operator==(const Visual&) const = default;
 };
+
+struct CanvasRasterFit {
+    Rect bounds;
+    Rect source_uv;
+};
+
+// Shared by legacy Canvas lowering and the transitional 2D renderer.
+[[nodiscard]] CanvasRasterFit fit_canvas_raster(Size viewport, Size texture,
+                                                compiled::BackgroundFit fit) noexcept;
+[[nodiscard]] compiled::CameraView
+resolve_canvas_camera_view(const compiled::WorldPresentationSpace& space,
+                           compiled::CameraView view) noexcept;
 
 enum class MeshPrimitive {
     Box,
@@ -79,15 +94,18 @@ struct Mesh {
     std::optional<AssetId> texture;
     std::optional<compiled::MaterialApplication> material;
     bool transparent = false;
+    bool operator==(const Mesh&) const = default;
 };
 
 struct Camera {
     CameraProjection projection;
+    bool operator==(const Camera&) const = default;
 };
 
 struct InputBox {
     Vec3 minimum;
     Vec3 maximum;
+    bool operator==(const InputBox&) const = default;
 };
 struct InputRegion {
     InputRegionId id;
@@ -98,12 +116,18 @@ struct InputRegion {
     bool sample_visual_alpha = false;
     bool admits_input = true;
     std::int32_t input_order = 0;
+    // Optional source-image UV remapping (legacy cropped raster hotspots).
+    Rect source_uv{0, 0, 1, 1};
+    bool include_max_x = true;
+    bool include_max_y = true;
+    bool operator==(const InputRegion&) const = default;
 };
 
 struct LayoutSurface {
     LayoutId layout;
     RenderSurfaceId surface;
     std::optional<compiled::MaterialApplication> material;
+    bool operator==(const LayoutSurface&) const = default;
 };
 
 using StageAttachment = std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface>;
@@ -124,11 +148,13 @@ struct ViewportOutput {
     Rect bounds{0, 0, 1, 1};
     bool admits_input = true;
     bool visible = true;
+    bool operator==(const ViewportOutput&) const = default;
 };
 
 struct StageOutput {
     StageNodeAddress camera;
     std::variant<ViewportOutput, RenderSurfaceId> target;
+    bool operator==(const StageOutput&) const = default;
 };
 
 struct Stage {
@@ -162,6 +188,7 @@ struct MountedStageNode {
     std::vector<StageAttachment> attachments;
     bool visible = true;
     std::optional<Rect> canvas_bounds;
+    bool operator==(const MountedStageNode&) const = default;
 };
 
 struct MountedStage {
@@ -170,6 +197,7 @@ struct MountedStage {
     StageSpace space;
     std::vector<MountedStageNode> nodes;
     std::vector<StageOutput> outputs;
+    bool operator==(const MountedStage&) const = default;
 };
 
 struct EvaluatedStageNode {
@@ -191,12 +219,14 @@ struct StageOutputSnapshot {
     StageMountKey stage;
     StageOccurrenceId camera;
     std::variant<ViewportOutput, RenderSurfaceId> target;
+    bool operator==(const StageOutputSnapshot&) const = default;
 };
 
 struct StageSnapshot {
     // Both vectors are in stacking order, bottom to top.
     std::vector<MountedStage> stages;
     std::vector<StageOutputSnapshot> outputs;
+    bool operator==(const StageSnapshot&) const = default;
 };
 
 struct StageDrawItem {

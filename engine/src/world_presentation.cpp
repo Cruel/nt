@@ -3,6 +3,7 @@
 #include "media/video_alpha_session.hpp"
 
 #include "noveltea/presentation/presentation_operation_requests.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -268,25 +269,7 @@ bool valid_viewport(Size viewport) noexcept
 
 core::PresentationCamera resolved_camera(core::PresentationCamera camera) noexcept
 {
-    if (camera.space.edge_policy != core::compiled::WorldPresentationEdgePolicy::Contain)
-        return camera;
-    const auto bounds = camera.space.bounds.value_or(
-        core::compiled::WorldPresentationRect{0.0, 0.0, camera.space.size.x, camera.space.size.y});
-    constexpr double degrees_to_radians = 0.017453292519943295769;
-    const double radians = camera.view.rotation_degrees * degrees_to_radians;
-    const double cosine = std::abs(std::cos(radians));
-    const double sine = std::abs(std::sin(radians));
-    const double half_width =
-        (cosine * camera.space.size.x + sine * camera.space.size.y) / (2.0 * camera.view.zoom);
-    const double half_height =
-        (sine * camera.space.size.x + cosine * camera.space.size.y) / (2.0 * camera.view.zoom);
-    const auto clamp_axis = [](double center, double start, double extent, double half_extent) {
-        if (half_extent * 2.0 >= extent)
-            return start + extent * 0.5;
-        return std::clamp(center, start + half_extent, start + extent - half_extent);
-    };
-    camera.view.center.x = clamp_axis(camera.view.center.x, bounds.x, bounds.width, half_width);
-    camera.view.center.y = clamp_axis(camera.view.center.y, bounds.y, bounds.height, half_height);
+    camera.view = core::resolve_canvas_camera_view(camera.space, camera.view);
     return camera;
 }
 
@@ -1171,36 +1154,8 @@ WorldFittedRect
 WorldPresentationLayoutPolicy::fit_background(Size viewport, Size texture,
                                               core::compiled::BackgroundFit fit) noexcept
 {
-    WorldFittedRect result{{0.0f, 0.0f, viewport.width, viewport.height}, {0.0f, 0.0f, 1.0f, 1.0f}};
-    if (texture.width <= 0.0f || texture.height <= 0.0f || viewport.width <= 0.0f ||
-        viewport.height <= 0.0f || fit == core::compiled::BackgroundFit::Stretch)
-        return result;
-
-    const float texture_aspect = texture.width / texture.height;
-    const float viewport_aspect = viewport.width / viewport.height;
-    if (fit == core::compiled::BackgroundFit::Cover) {
-        if (texture_aspect > viewport_aspect) {
-            result.uv.width = viewport_aspect / texture_aspect;
-            result.uv.x = (1.0f - result.uv.width) * 0.5f;
-        } else if (texture_aspect < viewport_aspect) {
-            result.uv.height = texture_aspect / viewport_aspect;
-            result.uv.y = (1.0f - result.uv.height) * 0.5f;
-        }
-        return result;
-    }
-
-    if (fit == core::compiled::BackgroundFit::Contain) {
-        const float scale =
-            std::min(viewport.width / texture.width, viewport.height / texture.height);
-        result.rect.width = texture.width * scale;
-        result.rect.height = texture.height * scale;
-    } else {
-        result.rect.width = texture.width;
-        result.rect.height = texture.height;
-    }
-    result.rect.x = (viewport.width - result.rect.width) * 0.5f;
-    result.rect.y = (viewport.height - result.rect.height) * 0.5f;
-    return result;
+    const auto fitted = core::fit_canvas_raster(viewport, texture, fit);
+    return {fitted.bounds, fitted.source_uv};
 }
 
 Rect WorldPresentationLayoutPolicy::actor_rect(const core::PresentationActor& actor,

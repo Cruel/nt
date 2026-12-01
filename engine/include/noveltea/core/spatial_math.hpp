@@ -13,6 +13,7 @@ inline constexpr Mat4 identity_matrix{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 
 
 struct Quaternion {
     float x = 0, y = 0, z = 0, w = 1;
+    bool operator==(const Quaternion&) const = default;
 };
 
 enum class Billboard {
@@ -27,6 +28,7 @@ struct Transform {
     Vec3 scale{1, 1, 1};
     Vec3 pivot{};
     Billboard billboard = Billboard::None;
+    bool operator==(const Transform&) const = default;
 };
 
 // Sparse layers replace only explicitly supplied fields.
@@ -59,16 +61,19 @@ struct Canvas2D {
     Size reference_size{1920, 1080};
     float zoom = 1;
     float parallax_reference_distance = 1000;
+    bool operator==(const Canvas2D&) const = default;
 };
 struct Orthographic3D {
     float vertical_size = 10;
     float near_clip = 0.1f;
     float far_clip = 1000;
+    bool operator==(const Orthographic3D&) const = default;
 };
 struct Perspective3D {
     float vertical_fov_degrees = 60;
     float near_clip = 0.1f;
     float far_clip = 1000;
+    bool operator==(const Perspective3D&) const = default;
 };
 using CameraProjection = std::variant<Canvas2D, Orthographic3D, Perspective3D>;
 

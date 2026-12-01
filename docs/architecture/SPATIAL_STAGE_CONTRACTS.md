@@ -110,8 +110,22 @@ occurrence registry and commits it only after legacy presentation acceptance.
 The temporary adapter retains exact legacy metadata (including double-precision geometry,
 material-wide and Interactable-Definition-wide overrides, Layout and Postprocess scopes,
 sequencing and completion). It checks the mounted family/layer membership and reads
-visibility and painter ordering from the mounted nodes. The V1 disk codec is unchanged.
+visibility, painter ordering and raster/material identities from mounted nodes. Raster
+fit, crop UVs and camera clamping use common helpers in the Stage lowering and legacy
+renderer; authored hotspot edges are mapped into the visible source UV interval. Focused
+Room preview supplies its bounded geometry and resource catalog to the same lowering
+and consumes the temporary adapter. The V1 disk codec is unchanged.
 The live Canvas and save cutover belongs to #656, focused preview migration to #659, and
 the remaining legacy API removal to #662. At this intermediate point the adapter is not a
-general renderer for authored Stage definitions; full geometry/UV parity, detached Scene
-mount lifecycle and semantic replay certification require further work in #655.
+general renderer for authored Stage definitions. Detached Scene invocations retain
+dormant Stage mounts while the foreground output stays visible; the mounts disappear
+when the invocation completes or is cancelled. Changes to the Stage registry participate
+in runtime publication independently of changes to the legacy snapshot.
+
+Disposable transform samples do not enter saved state or semantic interaction messages.
+A live admitted Region resolves to its stable gameplay target before dispatch; a typed
+recorded navigation or interaction can replay without the original hit coordinates or
+visual offset. Stale occurrence hits cannot resolve to a new mount. Existing finite
+operations retain their checkpoint classification and causal barriers; any future stateful
+visual driver affecting gameplay must explicitly provide reconstructible state or a
+checkpoint boundary before it can affect gameplay.

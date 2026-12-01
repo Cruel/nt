@@ -8,17 +8,20 @@ namespace noveltea {
 struct Vec2 {
     float x = 0.0f;
     float y = 0.0f;
+    bool operator==(const Vec2&) const = default;
 };
 
 struct Vec3 {
     float x = 0.0f;
     float y = 0.0f;
     float z = 0.0f;
+    bool operator==(const Vec3&) const = default;
 };
 
 struct Size {
     float width = 0.0f;
     float height = 0.0f;
+    bool operator==(const Size&) const = default;
 };
 
 struct Rect {
@@ -26,6 +29,7 @@ struct Rect {
     float y = 0.0f;
     float width = 0.0f;
     float height = 0.0f;
+    bool operator==(const Rect&) const = default;
 
     [[nodiscard]] bool contains(Vec2 point) const
     {
@@ -38,6 +42,7 @@ struct Color {
     float g = 1.0f;
     float b = 1.0f;
     float a = 1.0f;
+    bool operator==(const Color&) const = default;
 
     static constexpr Color from_rgba8(unsigned r8, unsigned g8, unsigned b8, unsigned a8 = 255)
     {
