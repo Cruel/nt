@@ -767,4 +767,158 @@ std::optional<SpatialHitResult> pick_canvas_output(const CanvasStageOutputFrame&
     return std::nullopt;
 }
 
+Result<WorldStageOutputFrame, Diagnostics>
+evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,
+                      Rect target_viewport, const StageDesiredState& desired,
+                      const StageTransformSamples& finite, const StageTransformSamples& disposable)
+{
+    using Result = core::Result<WorldStageOutputFrame, Diagnostics>;
+    if (stage.space != StageSpace::World3D || stage.key != output.stage ||
+        !valid_rectangle(target_viewport))
+        return fail<WorldStageOutputFrame>("spatial.invalid_world_output",
+                                           "World output requires a matching Stage and viewport");
+    bool visible = true;
+    bool admits_input = false;
+    if (const auto* viewport = std::get_if<ViewportOutput>(&output.target)) {
+        if (!valid_output(*viewport))
+            return fail<WorldStageOutputFrame>("spatial.invalid_viewport",
+                                               "Invalid normalized Stage viewport");
+        const auto& b = viewport->bounds;
+        target_viewport = {target_viewport.x + b.x * target_viewport.width,
+                           target_viewport.y + b.y * target_viewport.height,
+                           b.width * target_viewport.width, b.height * target_viewport.height};
+        visible = viewport->visible;
+        admits_input = visible && viewport->admits_input;
+    }
+    auto evaluated = evaluate_stage(stage, desired, finite, disposable);
+    if (!evaluated)
+        return Result::failure(std::move(evaluated).error());
+    const auto camera = std::ranges::find_if(
+        stage.nodes, [&](const auto& node) { return node.occurrence == output.camera; });
+    if (camera == stage.nodes.end())
+        return fail<WorldStageOutputFrame>("spatial.missing_camera", "Missing mounted Camera");
+    const Camera* lens = nullptr;
+    for (const auto& attachment : camera->attachments)
+        if (const auto* value = std::get_if<Camera>(&attachment))
+            lens = value;
+    if (!lens || std::holds_alternative<Canvas2D>(lens->projection))
+        return fail<WorldStageOutputFrame>("spatial.invalid_camera", "Missing World Camera");
+    const auto& camera_world =
+        evaluated.value()[static_cast<std::size_t>(camera - stage.nodes.begin())].transform.world;
+    const auto matrices = camera_matrices(lens->projection, camera_world, target_viewport);
+    if (!matrices)
+        return fail<WorldStageOutputFrame>("spatial.invalid_camera", "Invalid World Camera pose");
+    WorldStageOutputFrame frame{stage.key,
+                                output.camera,
+                                target_viewport,
+                                admits_input,
+                                lens->projection,
+                                camera_world,
+                                *matrices,
+                                {},
+                                {}};
+    if (!visible)
+        return Result::success(std::move(frame));
+    std::map<StageOccurrenceId, bool> visibility;
+    std::vector<StageDrawItem> ordering;
+    for (std::size_t index = 0; index < stage.nodes.size(); ++index) {
+        const auto& node = stage.nodes[index];
+        const auto parent = node.parent ? visibility.find(*node.parent) : visibility.end();
+        if (node.parent && parent == visibility.end())
+            return fail<WorldStageOutputFrame>("spatial.invalid_parent",
+                                               "World parent must precede its child");
+        const bool shown = node.visible && (!node.parent || parent->second);
+        visibility.emplace(node.occurrence, shown);
+        if (!shown)
+            continue;
+        const auto& transform = evaluated.value()[index].transform;
+        const auto world = billboard_matrix(transform.world, transform.local.billboard,
+                                            camera_world, lens->projection, transform.local.pivot);
+        if (!world)
+            return fail<WorldStageOutputFrame>("spatial.invalid_billboard",
+                                               "Invalid evaluated World billboard");
+        const auto append_draw = [&](std::size_t attachment_index, auto attachment,
+                                     WorldPrimitive shape, bool transparent, Vec3 center) {
+            const auto depth = -transform_point(matrices->view, transform_point(*world, center)).z;
+            const bool blended = transparent || transform.local.billboard != Billboard::None;
+            ordering.push_back({node.canvas, depth, blended, transform.local.billboard});
+            frame.draws.push_back(
+                {node.occurrence, attachment_index, std::move(attachment), *world, shape, blended});
+        };
+        std::vector<WorldInputTarget> regions;
+        for (std::size_t i = 0; i < node.attachments.size(); ++i) {
+            const auto& attachment = node.attachments[i];
+            if (const auto* visual = std::get_if<Visual>(&attachment)) {
+                if (visual->base_visible) {
+                    const auto& b = visual->bounds;
+                    append_draw(i, *visual, b, visual->transparent,
+                                {b.x + b.width / 2, b.y + b.height / 2, 0});
+                }
+            } else if (const auto* mesh = std::get_if<Mesh>(&attachment)) {
+                const auto& s = mesh->size;
+                const WorldPrimitive shape =
+                    mesh->primitive == MeshPrimitive::Plane
+                        ? WorldPrimitive{Rect{-s.x / 2, -s.y / 2, s.x, s.y}}
+                        : WorldPrimitive{InputBox{{-s.x / 2, -s.y / 2, -s.z / 2},
+                                                  {s.x / 2, s.y / 2, s.z / 2}}};
+                append_draw(i, *mesh, shape, mesh->transparent, {});
+            } else if (const auto* region = std::get_if<InputRegion>(&attachment);
+                       region && admits_input && region->admits_input) {
+                regions.push_back({node.occurrence, *region, *world});
+            }
+        }
+        std::sort(regions.begin(), regions.end(), [](const auto& a, const auto& b) {
+            if (a.region.input_order != b.region.input_order)
+                return a.region.input_order > b.region.input_order;
+            return a.region.id < b.region.id;
+        });
+        frame.regions.insert(frame.regions.end(), std::make_move_iterator(regions.begin()),
+                             std::make_move_iterator(regions.end()));
+    }
+    auto sorted = stage_draw_order(stage.space, ordering);
+    if (!sorted)
+        return Result::failure(std::move(sorted).error());
+    auto unsorted = std::move(frame.draws);
+    frame.draws.reserve(unsorted.size());
+    for (const auto index : sorted.value())
+        frame.draws.push_back(std::move(unsorted[index]));
+    return Result::success(std::move(frame));
+}
+
+std::optional<SpatialHitResult> pick_world_output(const WorldStageOutputFrame& output, Vec2 pointer,
+                                                  const CanvasAlphaSampler& alpha)
+{
+    if (!output.admits_input || !output.viewport.contains(pointer))
+        return std::nullopt;
+    const auto ray = camera_ray(output.projection, output.camera_world, output.viewport, pointer);
+    if (!ray)
+        return std::nullopt;
+    std::vector<SpatialPickCandidate> candidates;
+    for (const auto& target : output.regions) {
+        auto hit = pick_input_region(target.node, target.region, *ray, target.world, 1);
+        if (!hit)
+            continue;
+        if ((target.region.alpha_mask || target.region.sample_visual_alpha) &&
+            (!alpha || !hit->uv ||
+             !alpha_admits(target.region, alpha(target.node, target.region, *hit->uv))))
+            continue;
+        candidates.push_back({hit, *hit->ray_distance});
+    }
+    for (const auto& draw : output.draws) {
+        if (draw.transparent)
+            continue;
+        const auto hit = std::visit(
+            [&](const auto& shape) {
+                if constexpr (std::is_same_v<std::decay_t<decltype(shape)>, Rect>)
+                    return intersect_rectangle(*ray, draw.world, shape);
+                else
+                    return intersect_box(*ray, draw.world, shape.minimum, shape.maximum);
+            },
+            draw.shape);
+        if (hit)
+            candidates.push_back({std::nullopt, hit->distance, true});
+    }
+    return pick_world_hit(candidates);
+}
+
 } // namespace noveltea::core

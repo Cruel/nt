@@ -314,6 +314,46 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
 pick_canvas_output(const CanvasStageOutputFrame& output, Vec2 pointer,
                    const CanvasAlphaSampler& alpha = {});
 
+using WorldPrimitive = std::variant<Rect, InputBox>;
+
+// The renderer and ray picker consume the same evaluated geometry and camera.
+struct WorldDraw {
+    StageOccurrenceId node;
+    std::size_t attachment_index;
+    std::variant<Visual, Mesh> attachment;
+    Mat4 world;
+    WorldPrimitive shape;
+    bool transparent;
+};
+
+struct WorldInputTarget {
+    StageOccurrenceId node;
+    InputRegion region;
+    Mat4 world;
+};
+
+struct WorldStageOutputFrame {
+    StageMountKey stage;
+    StageOccurrenceId camera;
+    Rect viewport;
+    bool admits_input;
+    CameraProjection projection;
+    Mat4 camera_world;
+    CameraMatrices matrices;
+    std::vector<WorldDraw> draws;
+    std::vector<WorldInputTarget> regions;
+};
+
+[[nodiscard]] Result<WorldStageOutputFrame, Diagnostics>
+evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,
+                      Rect target_viewport, const StageDesiredState& desired,
+                      const std::map<StageOccurrenceId, TransformOverride>& finite = {},
+                      const std::map<StageOccurrenceId, TransformOverride>& disposable = {});
+
+[[nodiscard]] std::optional<SpatialHitResult>
+pick_world_output(const WorldStageOutputFrame& output, Vec2 pointer,
+                  const CanvasAlphaSampler& alpha = {});
+
 struct StageDrawItem {
     CanvasPlacement canvas;
     float camera_depth = 0; // Positive depth in front of the 3D Camera.

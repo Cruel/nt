@@ -207,6 +207,68 @@ TEST_CASE("Canvas output uses the same affine projection for sprites and alpha p
         pick_canvas_output(frame.value(), {25, 35}, [](auto, const auto&, auto) { return 1.f; }));
 }
 
+TEST_CASE("World output evaluates camera, billboards, draw order and occluded ray hits",
+          "[spatial]")
+{
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("world");
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    auto target = node("target");
+    target.transform.position = {0, 0, -6};
+    target.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("click"),
+                                                .shape = Rect{-1, -1, 2, 2},
+                                                .sample_visual_alpha = true});
+    auto wall = node("wall");
+    wall.transform.position = {0, 0, -4};
+    wall.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Box, .size = {2, 2, 2}});
+    auto billboard = node("billboard");
+    billboard.transform.position = {0, 0, -8};
+    billboard.transform.billboard = Billboard::Full;
+    billboard.attachments.emplace_back(
+        Visual{.color = Color{1, 1, 1, 1}, .bounds = {-1, -1, 2, 2}});
+    source.stages.emplace(stage_id, Stage{stage_id,
+                                          StageSpace::World3D,
+                                          {camera, target, billboard, wall},
+                                          {{address({"camera"}), ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const auto mounted = mount(shell(), "main", "world");
+    REQUIRE(occurrences.recompose(source, {mounted}));
+    const auto evaluate = [&](const StageDesiredState& desired = {}) {
+        const auto& snapshot = occurrences.snapshot();
+        return evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                     {0, 0, 100, 100}, desired);
+    };
+    auto frame = evaluate();
+    REQUIRE(frame);
+    REQUIRE(frame.value().draws.size() == 2);
+    CHECK(frame.value().draws[0].node ==
+          occurrences.resolve({mounted.key, address({"wall"})})->occurrence);
+    CHECK(frame.value().draws[1].transparent);
+    CHECK_FALSE(
+        pick_world_output(frame.value(), {50, 50}, [](auto, const auto&, auto) { return 1.f; }));
+    frame = evaluate({{{mounted.key, address({"wall"})}, {.position = Vec3{4, 0, -4}}}});
+    REQUIRE(frame);
+    CHECK_FALSE(pick_world_output(frame.value(), {50, 50}));
+    CHECK_FALSE(
+        pick_world_output(frame.value(), {50, 50}, [](auto, const auto&, auto) { return 0.49f; }));
+    const auto hit =
+        pick_world_output(frame.value(), {50, 50}, [](auto, const auto&, auto) { return 0.5f; });
+    REQUIRE(hit);
+    CHECK(hit->node == occurrences.resolve({mounted.key, address({"target"})})->occurrence);
+    CHECK(hit->world_position == Vec3{0, 0, -6});
+    REQUIRE(hit->ray_distance);
+    CHECK(*hit->ray_distance == Approx(6));
+    REQUIRE(hit->uv);
+    CHECK(hit->uv->x == Approx(0.5f));
+    CHECK(hit->uv->y == Approx(0.5f));
+    frame = evaluate({{{mounted.key, address({"target"})}, {.position = Vec3{0, 0, -21}}},
+                      {{mounted.key, address({"wall"})}, {.position = Vec3{4, 0, -4}}}});
+    REQUIRE(frame);
+    CHECK_FALSE(
+        pick_world_output(frame.value(), {50, 50}, [](auto, const auto&, auto) { return 1.f; }));
+}
+
 TEST_CASE("Saved Stage keys remap owners and distinguish direct and nested siblings", "[spatial]")
 {
     const auto project = scene_project();

@@ -74,6 +74,16 @@ input. Hit results carry the live node and region IDs, local/world point, distan
 3D, and optional UV and normal. Alpha-masked regions require an available sample meeting
 the threshold; opaque geometry can occlude a 3D hit without providing an input region.
 
+World output evaluation derives the camera matrices, ordered draw geometry and Input
+Region transforms from one evaluated mount. A primitive box is centered on the local
+origin, with full extents from its size. A primitive plane lies in local XY at Z=0,
+centered on the origin (size X/Y); rotate its node to place it on the ground. Visual
+rectangles use their local bounds. The same camera-facing billboard matrix applies to
+the node's draw geometry and regions. World rectangle UVs are top-left, with V increasing
+downward. Only opaque draws contribute occlusion; transparent and billboard draws
+are sorted back-to-front. Equal-distance Region hits retain authored node order and
+descending region input priority within a node. Missing alpha samples fail closed.
+
 ## Shared Feature Contract graph
 
 `FeatureContractGraph::compile` builds one typed dependency graph of Stage, Composition,
