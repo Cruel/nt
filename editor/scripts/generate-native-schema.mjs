@@ -160,6 +160,8 @@ const files = new Map([
       ...contracts,
       sourceDefaults: {
         rooms: sparseRecordYamlSourceDefaults('rooms'),
+        stages: sparseRecordYamlSourceDefaults('stages'),
+        compositions: sparseRecordYamlSourceDefaults('compositions'),
         maps: sparseRecordYamlSourceDefaults('maps'),
         characters: sparseRecordYamlSourceDefaults('characters'),
         archetypes: sparseRecordYamlSourceDefaults('archetypes'),

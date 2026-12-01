@@ -138,6 +138,18 @@ and retry nonoverlapping semantic changes using the established external-conflic
 external YAML is not overwritten. Ordinary non-YAML source ownership and transactional target CAS
 remain unchanged.
 
+Stage and Composition sources use `records/stages/<id>.yaml` and
+`records/compositions/<id>.yaml`. Like other records, they have an ID, label,
+and `data`, with the family-specific `data.kind` inferred. Stage `data.space`
+selects `canvas-2d` or `world-3d`; `data.nodes` holds the ordered node tree.
+Composition `data.nodes` holds a reusable node tree. Node `composition` and
+asset/layout references use bare IDs. Rooms may declare `data.stages` as an
+ordered sequence of `{slotId, stage}` mounts. No numeric stacking field is
+admitted. Absent mounts retain the existing Room source representation; an
+explicit empty mount list is distinct from absence. Until the compiled spatial
+wire cutover, compilation rejects these spatial records and explicit mounts
+rather than publishing a package that drops them.
+
 Room and Map records use `records/rooms/<id>.yaml` and `records/maps/<id>.yaml`. Their
 restricted YAML omits the redundant `data.kind`; statically typed references use bare IDs,
 while registry and owner-qualified references remain explicit. A scalar `always` expands to

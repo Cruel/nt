@@ -16,6 +16,21 @@ int main(int argc, char** argv)
             "Condition", R"({"kind":"not","condition":{"kind":"lua-predicate","source":5}})");
         const auto malformed = noveltea::authoring::validate_record("Condition", "{");
         const auto unsupported = noveltea::authoring::validate_record("Project", "{}");
+        const auto stage = noveltea::authoring::validate_spatial_source(
+            "stages",
+            R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"camera","camera":{"projection":"perspective-3d","fovDeg":50}},{"id":"instance","composition":"lantern","children":[{"id":"light","visual":{"kind":"image","image":"sprite"}}]}]}})");
+        const auto composition = noveltea::authoring::validate_spatial_source(
+            "compositions",
+            R"({"id":"lantern","label":"Lantern","data":{"nodes":[{"id":"body","mesh":{"primitive":"box","size":[1,1,1]}}]}})");
+        const auto invalid_stage = noveltea::authoring::validate_spatial_source(
+            "stages",
+            R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"bad","mesh":{"primitive":"sphere"}}]}})");
+        if (!stage.accepted || !composition.accepted || invalid_stage.accepted) {
+            std::cerr << noveltea::authoring::validation_result_json(stage) << '\n'
+                      << noveltea::authoring::validation_result_json(composition) << '\n'
+                      << noveltea::authoring::validation_result_json(invalid_stage) << '\n';
+            return 1;
+        }
         if (!valid.accepted || invalid.accepted || malformed.accepted || unsupported.accepted ||
             invalid.diagnostics.empty() || invalid.diagnostics[0].path != "/condition/source") {
             std::cerr << noveltea::authoring::validation_result_json(valid) << '\n'

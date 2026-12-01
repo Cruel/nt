@@ -18,6 +18,8 @@ export interface AssetNode {
   label: string;
   type:
     | 'room'
+    | 'stage'
+    | 'composition'
     | 'interactable'
     | 'verb'
     | 'interaction'

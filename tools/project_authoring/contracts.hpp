@@ -34,6 +34,7 @@ std::string structural_reference_rules_json();
 // Room-only sparse YAML source adapter for the parallel #477 session. Performs
 // source-to-effective projection before the generated structural/semantic validator.
 ValidationResult validate_room_source(std::string_view source_json);
+ValidationResult validate_spatial_source(std::string_view family, std::string_view source_json);
 ValidationResult validate_map_source(std::string_view source_json);
 ValidationResult validate_character_source(std::string_view source_json);
 ValidationResult validate_archetype_source(std::string_view source_json);

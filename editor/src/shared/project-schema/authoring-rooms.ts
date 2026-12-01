@@ -28,6 +28,7 @@ import { parseCharacterData } from './authoring-characters';
 import { interactableInstanceRefSchema, parseInteractableData } from './authoring-interactables';
 import { resolveGameplayInstanceRecord } from './authoring-archetypes';
 import { visualSchema } from './authoring-animations';
+import { roomStageMountSchema } from './authoring-spatial';
 
 const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
 
@@ -255,6 +256,7 @@ export const roomLifecycleDataSchema = withSchemaDocumentation(
 );
 export const roomDataSchema = strict({
   kind: z.literal('room'),
+  stages: z.array(roomStageMountSchema).optional(),
   displayName: z.string(),
   background: roomBackgroundDataSchema,
   description: textContentSchema,

@@ -1482,6 +1482,16 @@ ValidationResult validate_character_source(std::string_view source_json)
                                          "character");
 }
 
+ValidationResult validate_spatial_source(std::string_view family, std::string_view source_json)
+{
+    if (family == "stages")
+        return validate_sparse_record_source(source_json, family, "StagesRecord", "stage");
+    if (family == "compositions")
+        return validate_sparse_record_source(source_json, family, "CompositionsRecord",
+                                             "composition");
+    return {};
+}
+
 ValidationResult validate_archetype_source(std::string_view source_json)
 {
     return validate_sparse_record_source(source_json, "archetypes", "ArchetypesRecord",
@@ -1846,6 +1856,8 @@ ValidationResult normalize_compaction_source(std::string_view family, std::strin
     }
     if (family == "rooms")
         return validate_room_source(source_json);
+    if (family == "stages" || family == "compositions")
+        return validate_spatial_source(family, source_json);
     if (family == "maps")
         return validate_map_source(source_json);
     if (family == "characters")

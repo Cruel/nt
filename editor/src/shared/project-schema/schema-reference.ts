@@ -147,6 +147,8 @@ export const schemaSources = {
   'records/archetypes.schema.json': authoringRecordSchemas.archetypes,
   'records/characters.schema.json': authoringRecordSchemas.characters,
   'records/rooms.schema.json': authoringRecordSchemas.rooms,
+  'records/stages.schema.json': authoringRecordSchemas.stages,
+  'records/compositions.schema.json': authoringRecordSchemas.compositions,
   'records/interactables.schema.json': authoringRecordSchemas.interactables,
   'records/verbs.schema.json': authoringRecordSchemas.verbs,
   'records/interactions.schema.json': authoringRecordSchemas.interactions,
@@ -560,7 +562,7 @@ export function createNovelTeaCompactReferenceFiles(): Readonly<Record<string, s
     ) {
       const family = document.id.slice('records/'.length) as Exclude<
         SparseRecordFamily,
-        'assets' | 'animations' | 'materials' | 'archetypes' | 'scripts'
+        'assets' | 'animations' | 'materials' | 'archetypes' | 'scripts' | 'stages' | 'compositions'
       >;
       const label = {
         rooms: 'Example Room',

@@ -1,0 +1,170 @@
+import { z } from 'zod';
+import { entityIdSchema } from './authoring-common';
+import {
+  assetRefSchema,
+  compositionRefSchema,
+  layoutRefSchema,
+  roomRefSchema,
+  stageRefSchema,
+} from './authoring-flow';
+import { visualSchema } from './authoring-animations';
+import { materialApplicationSchema } from './authoring-material-applications';
+
+const finite = z.number().finite();
+const positive = finite.positive();
+const vec3 = z.tuple([finite, finite, finite]);
+const size3 = z.tuple([positive, positive, positive]);
+const rect = z.object({ x: finite, y: finite, width: positive, height: positive }).strict();
+const transform = z
+  .object({
+    position: vec3.optional(),
+    rotationDeg: vec3.optional(),
+    scale: vec3.optional(),
+    pivot: vec3.optional(),
+    billboard: z.enum(['none', 'y-axis', 'full']).optional(),
+  })
+  .strict();
+
+const camera = z.discriminatedUnion('projection', [
+  z
+    .object({
+      projection: z.literal('canvas-2d'),
+      referenceSize: z.tuple([positive, positive]).optional(),
+      zoom: positive.optional(),
+      parallaxReferenceDistance: positive.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      projection: z.literal('orthographic-3d'),
+      verticalSize: positive.optional(),
+      near: finite.optional(),
+      far: finite.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      projection: z.literal('perspective-3d'),
+      fovDeg: positive.lt(180).optional(),
+      near: positive.optional(),
+      far: positive.optional(),
+    })
+    .strict(),
+]);
+
+const mesh = z
+  .object({
+    primitive: z.enum(['box', 'plane']),
+    size: size3.optional(),
+    texture: assetRefSchema.optional(),
+    materialApplication: materialApplicationSchema.optional(),
+    transparent: z.boolean().optional(),
+  })
+  .strict();
+const inputTarget = z.discriminatedUnion('kind', [
+  z
+    .object({
+      kind: z.literal('feature'),
+      room: roomRefSchema,
+      feature: entityIdSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('exit'),
+      room: roomRefSchema,
+      exit: entityIdSchema,
+    })
+    .strict(),
+]);
+const inputRegion = z
+  .object({
+    shape: z.enum(['bounds', 'rect', 'box']),
+    rect: rect.optional(),
+    minimum: vec3.optional(),
+    maximum: vec3.optional(),
+    alphaMask: assetRefSchema.optional(),
+    alphaThreshold: finite.min(0).max(1).optional(),
+    sampleVisualAlpha: z.boolean().optional(),
+    target: inputTarget.optional(),
+  })
+  .strict();
+const layoutSurface = z
+  .object({
+    layout: layoutRefSchema,
+    surface: entityIdSchema,
+    materialApplication: materialApplicationSchema.optional(),
+  })
+  .strict();
+
+const nodeFields = z
+  .object({
+    id: entityIdSchema,
+    transform: transform.optional(),
+    visible: z.boolean().optional(),
+    bounds: rect.optional(),
+    zpos: finite.optional(),
+    zzoom: z.boolean().optional(),
+    flatten: z.boolean().optional(),
+    visual: visualSchema.optional(),
+    materialApplication: materialApplicationSchema.optional(),
+    mesh: mesh.optional(),
+    camera: camera.optional(),
+    inputRegion: inputRegion.optional(),
+    layoutSurface: layoutSurface.optional(),
+    composition: compositionRefSchema.optional(),
+  })
+  .strict();
+export type StageNodeData = z.infer<typeof nodeFields> & { children?: StageNodeData[] };
+export const stageNodeSchema: z.ZodType<StageNodeData> = z.lazy(() =>
+  nodeFields.extend({ children: z.array(stageNodeSchema).optional() }),
+);
+
+const cameraAddress = z
+  .object({
+    compositionInstances: z.array(z.array(entityIdSchema).min(1)),
+    terminal: z.array(entityIdSchema).min(1),
+  })
+  .strict();
+const output = z
+  .object({
+    camera: cameraAddress,
+    target: z.discriminatedUnion('kind', [
+      z
+        .object({
+          kind: z.literal('viewport'),
+          bounds: rect.optional(),
+          admitsInput: z.boolean().optional(),
+          visible: z.boolean().optional(),
+        })
+        .strict(),
+      z.object({ kind: z.literal('surface'), surface: entityIdSchema }).strict(),
+    ]),
+  })
+  .strict();
+
+export const stageDataSchema = z
+  .object({
+    kind: z.literal('stage'),
+    space: z.enum(['canvas-2d', 'world-3d']),
+    nodes: z.array(stageNodeSchema),
+    outputs: z.array(output).optional(),
+  })
+  .strict();
+
+export const compositionDataSchema = z
+  .object({
+    kind: z.literal('composition'),
+    nodes: z.array(stageNodeSchema),
+  })
+  .strict();
+
+export const roomStageMountSchema = z
+  .object({
+    slotId: entityIdSchema,
+    stage: stageRefSchema,
+  })
+  .strict();
+
+export type StageData = z.infer<typeof stageDataSchema>;
+export type CompositionData = z.infer<typeof compositionDataSchema>;

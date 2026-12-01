@@ -148,7 +148,7 @@ std::string fingerprint(const Json& project, const Json& profile, const Json& re
     for (const auto* collection :
          {"assets", "animations", "variables", "materials", "layouts", "archetypes", "characters",
           "rooms", "interactables", "verbs", "interactions", "dialogues", "scenes", "maps",
-          "scripts", "tests"})
+          "scripts", "tests", "stages", "compositions"})
         if (!content.contains(collection))
             content[collection] = Json::object();
     return js_fingerprint(

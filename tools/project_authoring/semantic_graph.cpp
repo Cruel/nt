@@ -22,10 +22,10 @@ namespace noveltea::authoring {
 namespace {
 using Json = jsoncons::ojson;
 
-constexpr std::array<std::string_view, 16> collections = {
+constexpr std::array<std::string_view, 18> collections = {
     "assets",     "animations", "variables",     "materials", "layouts",      "archetypes",
     "characters", "rooms",      "interactables", "verbs",     "interactions", "dialogues",
-    "scenes",     "maps",       "scripts",       "tests"};
+    "scenes",     "maps",       "scripts",       "tests",     "stages",       "compositions"};
 
 bool collection_known(std::string_view family)
 {

@@ -144,6 +144,8 @@ std::optional<std::string_view> inferred_record_kind(std::string_view family)
 {
     static const std::map<std::string_view, std::string_view> kinds{
         {"rooms", "room"},
+        {"stages", "stage"},
+        {"compositions", "composition"},
         {"maps", "map"},
         {"characters", "character"},
         {"archetypes", "archetype"},
@@ -904,6 +906,8 @@ const std::map<std::string, std::string>& record_contracts()
         {"maps", "MapsRecord"},
         {"materials", "MaterialsRecord"},
         {"rooms", "RoomsRecord"},
+        {"stages", "StagesRecord"},
+        {"compositions", "CompositionsRecord"},
         {"scenes", "ScenesRecord"},
         {"scripts", "ScriptsRecord"},
         {"tests", "TestsRecord"},
@@ -978,7 +982,7 @@ std::optional<std::vector<ProjectFile>> inventory_project(const std::filesystem:
     static const std::set<std::string> collections{
         "animations",   "archetypes", "assets",    "characters", "dialogues", "interactables",
         "interactions", "layouts",    "maps",      "materials",  "rooms",     "scenes",
-        "scripts",      "tests",      "variables", "verbs"};
+        "scripts",      "tests",      "variables", "verbs",      "stages",    "compositions"};
     static const std::set<std::string> retired{
         "project.json",       "traits.json",           "editor.json",        "i18n/project.json",
         "i18n/messages.json", "i18n/usage-notes.json", "i18n/tracking.json", "i18n/orphans.json"};
@@ -7066,6 +7070,8 @@ RoomSession::validate_source(std::string_view source_json,
         return validate_asset_source(source_json);
     if (record_family_ == "materials")
         return validate_material_source(source_json);
+    if (record_family_ == "stages" || record_family_ == "compositions")
+        return validate_spatial_source(record_family_, source_json);
     if (record_family_ == "scripts") {
         // Workspace script YAML deliberately omits the runtime schema's
         // discriminant. Project it only into the effective, read-only record.
