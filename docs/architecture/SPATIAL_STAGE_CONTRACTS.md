@@ -143,10 +143,17 @@ snapshot exposes the resolved desired state and changes to it advance the presen
 Legacy family save records are still present pending the authoritative operation/save cutover.
 
 Canvas output evaluation uses the same camera/parallax and hierarchical transform matrices
-for Sprite corners and Input Region picking, including source UVs for alpha sampling. It is
-backend-neutral; the live renderer still consumes the temporary legacy adapter. While that
-adapter is in use, world resource preparation must succeed before Layout admission, and Layout
-edits are admitted as a single candidate rather than a sequence of visible mount updates.
+for Sprite corners and Input Region picking, including source UVs for alpha sampling.
+`StagePresentationBackend` realizes these outputs directly, sharing Sprite resource leases
+and animation clocks across Camera outputs, retaining predecessor revisions, and admitting
+all candidate viewport outputs together. The Stage snapshot travels with the presentation
+revision through the runtime port and mandatory asset collection. The Renderer submits the
+resulting affine quads in output order with per-output raster clipping and normal quad merging.
+The live Room renderer still consumes the temporary legacy adapter pending the operation and
+transition cutover; flattened groups, Render Surface outputs, and LayoutSurface attachments are
+not yet supported by the direct backend. While the adapter is in use, world resource preparation
+must succeed before Layout admission, and Layout edits are admitted as a single candidate
+rather than a sequence of visible mount updates.
 
 Disposable transform samples do not enter saved state or semantic interaction messages.
 A live admitted Region resolves to its stable gameplay target before dispatch; a typed

@@ -7,6 +7,7 @@
 #include "noveltea/presentation/room_presentation.hpp"
 #include "noveltea/presentation/runtime_presentation.hpp"
 #include "noveltea/runtime/runtime_world.hpp"
+#include "noveltea/stage_presentation.hpp"
 #include "noveltea/world_presentation.hpp"
 
 #include <algorithm>
@@ -378,6 +379,174 @@ void finish_initial_room_transition(FlowExecutor& executor)
 }
 
 } // namespace
+
+TEST_CASE("Stage Canvas publication retains pixels, input and leases on late output failure",
+          "[spatial][stage-backend]")
+{
+    FakeWorldResources resources;
+    resources.add_texture("lower", 7, 100, 100);
+    resources.add_texture("upper", 8, 100, 100);
+    StagePresentationBackend backend(resources);
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    const auto make_stage = [&](const char* name, const char* asset, Rect viewport) {
+        StageNode camera{.id = id<StageNodeId>("camera")};
+        camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+        StageNode sprite{.id = id<StageNodeId>("sprite")};
+        sprite.attachments.emplace_back(
+            core::Visual{.source = compiled::ImageVisual{id<AssetId>(asset)},
+                         .material = std::nullopt,
+                         .color = std::nullopt,
+                         .bounds = {0, 0, 40, 40}});
+        sprite.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("hit"),
+                                                    .shape = Rect{0, 0, 40, 40},
+                                                    .alpha_mask = std::nullopt});
+        return Stage{id<StageId>(name),
+                     StageSpace::Canvas2D,
+                     {camera, sprite},
+                     {{{{}, {camera.id}}, ViewportOutput{.bounds = viewport}}}};
+    };
+    SpatialDefinitions definitions;
+    const auto lower = make_stage("lower-stage", "lower", {0, 0, 1, 1});
+    const auto upper = make_stage("upper-stage", "upper", {0, 0, 0.5f, 0.5f});
+    definitions.stages.emplace(lower.id, lower);
+    definitions.stages.emplace(upper.id, upper);
+    const StageMount lower_mount{{owner, id<StageMountSlotId>("lower")}, lower.id};
+    const StageMount upper_mount{{owner, id<StageMountSlotId>("upper")}, upper.id};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {lower_mount}));
+    const auto source = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(backend.reconcile(source, first, {100, 100}));
+    const auto generation = backend.generation();
+    REQUIRE(backend.frame()->outputs.size() == 1);
+    REQUIRE(backend.frame()->outputs[0].batch.commands().size() == 1);
+    CHECK(backend.frame()->outputs[0].batch.commands()[0].texture.handle == 7);
+    const auto hit = backend.pick({30, 30});
+    REQUIRE(hit);
+    const auto old_lease = backend.frame()->sprites.begin()->second.displayed_lease;
+    REQUIRE(old_lease);
+    CHECK_FALSE(backend.reconcile(source, first, {100, 100}).value());
+    CHECK(resources.resolve_calls == 1);
+
+    REQUIRE(occurrences.recompose(definitions, {lower_mount, upper_mount}));
+    const auto target = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    resources.replace_texture_handle("lower", 17);
+    resources.fail_asset("upper");
+    backend.invalidate_resources();
+    const auto failed = backend.reconcile(target, second, {100, 100});
+    REQUIRE_FALSE(failed);
+    CHECK(resources.resolve_calls == 3); // first output prepared before second failed
+    CHECK(backend.revision() == first);
+    CHECK(backend.generation() == generation);
+    CHECK(backend.frame()->outputs[0].batch.commands()[0].texture.handle == 7);
+    CHECK((*old_lease)->handle == 7);
+    REQUIRE(backend.pick({30, 30}));
+    CHECK(backend.pick({30, 30})->node == hit->node);
+    CHECK_FALSE(backend.frame(second));
+
+    resources.fail_asset("");
+    const auto rejected = backend.reconcile(target, second, {100, 100}, [&]() {
+        CHECK(backend.frame()->outputs.size() == 1);
+        CHECK(backend.generation() == generation);
+        return Result<void, Diagnostics>::failure(
+            {{.code = "test.stage_admission_failed", .message = "Late admission failure"}});
+    });
+    REQUIRE_FALSE(rejected);
+    CHECK(backend.revision() == first);
+    REQUIRE(backend.reconcile(target, second, {100, 100}));
+    REQUIRE(backend.frame()->outputs.size() == 2);
+    CHECK(backend.frame()->outputs[0].batch.commands()[0].texture.handle == 17);
+    CHECK(backend.frame(first)->outputs[0].batch.commands()[0].texture.handle == 7);
+    REQUIRE(backend.pick({10, 10}));
+    CHECK(backend.pick({10, 10})->node != hit->node);
+    // A topmost viewport miss must not fall through to the previous output.
+    CHECK_FALSE(backend.pick({30, 30}));
+    CHECK_FALSE(backend.pick({10, 10}, LayoutInputMode::Normal, true));
+    CHECK_FALSE(backend.pick({10, 10}, LayoutInputMode::Modal));
+
+    REQUIRE(backend.resize({200, 100}));
+    CHECK(backend.frame()->outputs[1].geometry.viewport == Rect{0, 0, 100, 50});
+    CHECK(backend.frame(first)->outputs[0].geometry.viewport == Rect{0, 0, 200, 100});
+    CHECK((*old_lease)->handle == 7);
+    REQUIRE(backend.restore_revision(first));
+    REQUIRE(backend.pick({60, 30}));
+    CHECK(backend.pick({60, 30})->node == hit->node);
+    REQUIRE(backend.restore_revision(second));
+    backend.retain_only({});
+    CHECK_FALSE(backend.frame(first));
+    CHECK((*old_lease)->handle == 7);
+}
+
+TEST_CASE("Stage Sprite Animation shares a clock and alpha sample across Camera outputs",
+          "[spatial][stage-backend]")
+{
+    FakeWorldResources resources;
+    resources.add_texture("rain-a", 1, 2, 1);
+    resources.add_texture("rain-b", 2, 2, 1);
+    resources.set_alpha_coverage("rain-a", {2, 1, 1, {1}});
+    resources.set_alpha_coverage("rain-b", {2, 1, 1, {2}});
+    StagePresentationBackend backend(resources);
+    SpatialDefinitions definitions;
+    const auto stage_id = id<StageId>("animated");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    StageNode sprite{.id = id<StageNodeId>("sprite")};
+    sprite.attachments.emplace_back(core::Visual{
+        .source =
+            compiled::AnimationVisual{
+                .animation = id<AnimationId>("rain-animation"),
+                .motion = std::nullopt,
+                .playback = MotionPlaybackPolicy{.repeat = MotionRepeat::Loop,
+                                                 .clock = LayoutClockDomain::Gameplay}},
+        .material = std::nullopt,
+        .color = std::nullopt,
+        .bounds = {0, 0, 100, 100}});
+    sprite.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("hit"),
+                                                .shape = Rect{0, 0, 100, 100},
+                                                .alpha_mask = std::nullopt,
+                                                .alpha_threshold = 1.0f / 255.0f,
+                                                .sample_visual_alpha = true});
+    definitions.stages.emplace(
+        stage_id, Stage{stage_id,
+                        StageSpace::Canvas2D,
+                        {camera, sprite},
+                        {{{{}, {camera.id}}, ViewportOutput{.bounds = {0, 0, 0.5f, 1}}},
+                         {{{}, {camera.id}}, ViewportOutput{.bounds = {0.5f, 0, 0.5f, 1}}}}});
+    StageOccurrences occurrences;
+    const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("stage")},
+                           stage_id};
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(backend.reconcile(snapshot, PresentationSnapshotRevision::from_number(1), {100, 100}));
+    REQUIRE(backend.frame()->sprites.size() == 1);
+    CHECK(resources.resolve_calls == 3);
+    RuntimeClockUpdate clock;
+    backend.realize(clock);
+    CHECK(backend.frame()->outputs[0].batch.commands()[0].texture.handle == 1);
+    CHECK(backend.frame()->outputs[1].batch.commands()[0].texture.handle == 1);
+    REQUIRE(backend.pick({10, 50}));
+    REQUIRE(backend.pick({60, 50}));
+    CHECK(backend.pick({10, 50})->node == backend.pick({60, 50})->node);
+    CHECK_FALSE(backend.pick({40, 50}));
+    clock.unscaled_presentation_time = std::chrono::milliseconds(100);
+    clock.gameplay_paused = true;
+    backend.realize(clock);
+    CHECK(backend.frame()->outputs[0].batch.commands()[0].texture.handle == 1);
+    clock.gameplay_time = std::chrono::milliseconds(60);
+    clock.gameplay_paused = false;
+    backend.realize(clock);
+    CHECK(backend.frame()->outputs[0].batch.commands()[0].texture.handle == 2);
+    CHECK(backend.frame()->outputs[1].batch.commands()[0].texture.handle == 2);
+    CHECK_FALSE(backend.pick({10, 50}));
+    REQUIRE(backend.pick({40, 50}));
+    REQUIRE(backend.pick({90, 50}));
+    REQUIRE(backend.reconcile(snapshot, PresentationSnapshotRevision::from_number(2), {100, 100}));
+    CHECK(resources.resolve_calls == 3);
+    CHECK(backend.frame()->outputs[0].batch.commands()[0].texture.handle == 2);
+}
 
 TEST_CASE("world background fit policy implements cover contain stretch and center")
 {

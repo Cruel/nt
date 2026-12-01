@@ -674,6 +674,7 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
             projection = std::get_if<Canvas2D>(&lens->projection);
     if (!projection)
         return fail<CanvasStageOutputFrame>("spatial.invalid_camera", "Canvas Camera is missing");
+    frame.camera_zoom = projection->zoom;
     const auto camera_index = static_cast<std::size_t>(camera - stage.nodes.begin());
     const auto& camera_world = evaluated.value()[camera_index].transform.world;
     if (!canvas_view_matrix(*projection, camera_world, target_viewport, 0, true))
@@ -687,8 +688,7 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
         if (node.parent && parent == visibility.end())
             return fail<CanvasStageOutputFrame>("spatial.invalid_parent",
                                                 "Canvas parent must precede its child");
-        visibility.emplace(node.occurrence,
-                           node.visible && (!node.parent || parent->second));
+        visibility.emplace(node.occurrence, node.visible && (!node.parent || parent->second));
         ordering.push_back({node.canvas});
     }
     auto sorted = stage_draw_order(stage.space, ordering);

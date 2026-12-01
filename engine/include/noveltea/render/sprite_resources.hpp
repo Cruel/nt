@@ -1,0 +1,77 @@
+#pragma once
+
+#include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/core/compiled_project.hpp"
+#include "noveltea/render/quad_batch.hpp"
+
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace noveltea {
+
+class SpriteVideoStream {
+public:
+    virtual ~SpriteVideoStream() = default;
+    [[nodiscard]] virtual core::Result<std::optional<assets::AssetLease<assets::TextureAsset>>,
+                                       core::Diagnostics>
+    sample(std::uint64_t presentation_time_ms) = 0;
+    virtual void suspend() noexcept = 0;
+    [[nodiscard]] virtual assets::AssetRequestState state() const noexcept = 0;
+    [[nodiscard]] virtual const char* backend() const noexcept { return "unknown"; }
+    [[nodiscard]] virtual std::string fallback_reason() const { return {}; }
+    [[nodiscard]] virtual bool frame_addressable() const noexcept { return false; }
+    [[nodiscard]] virtual bool sample_ready(std::uint64_t) const noexcept { return false; }
+    [[nodiscard]] virtual bool has_alpha_mask() const noexcept { return false; }
+    [[nodiscard]] virtual std::uint64_t alpha_upload_count() const noexcept { return 0; }
+    [[nodiscard]] virtual std::optional<Texture> alpha_mask() const noexcept
+    {
+        return std::nullopt;
+    }
+    [[nodiscard]] virtual bool alpha_hit(float, float) const noexcept { return false; }
+};
+
+struct PreparedSpriteVisual {
+    struct AnimationFrame {
+        std::uint64_t duration_ms = 0;
+        assets::TextureAsset texture;
+        std::optional<assets::AssetLease<assets::TextureAsset>> texture_lease;
+    };
+    std::optional<assets::TextureAsset> texture;
+    std::optional<MaterialId> material;
+    Color tint{};
+    std::optional<assets::AssetLease<assets::TextureAsset>> texture_lease;
+    std::optional<assets::AssetLease<assets::MaterialAsset>> material_lease;
+    std::optional<Size> logical_size;
+    std::string animation_key;
+    std::optional<core::AnimationMotionId> animation_motion;
+    std::vector<AnimationFrame> animation_frames;
+    std::shared_ptr<SpriteVideoStream> video_stream = nullptr;
+    std::optional<core::MotionPlaybackPolicy> motion_policy;
+    std::uint64_t motion_initial_ms = 0;
+    std::optional<std::pair<std::uint64_t, std::uint64_t>> motion_loop_ms;
+};
+
+class SpriteResourceResolver {
+public:
+    virtual ~SpriteResourceResolver() = default;
+
+    [[nodiscard]] virtual core::Result<PreparedSpriteVisual, core::Diagnostics>
+    resolve(std::optional<core::AssetId> asset, std::optional<core::MaterialId> material,
+            std::string_view context) = 0;
+    [[nodiscard]] virtual core::Result<PreparedSpriteVisual, core::Diagnostics>
+    resolve_visual(const core::compiled::Visual& visual, std::optional<core::MaterialId> material,
+                   std::string_view context)
+    {
+        if (const auto* image = std::get_if<core::compiled::ImageVisual>(&visual))
+            return resolve(image->image, material, context);
+        return core::Result<PreparedSpriteVisual, core::Diagnostics>::failure(
+            {{.code = "presentation.world_animation_unsupported",
+              .message = "Sprite resource resolver does not support Animation Visuals.",
+              .source_path = std::string(context)}});
+    }
+};
+
+} // namespace noveltea

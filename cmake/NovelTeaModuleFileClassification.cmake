@@ -257,6 +257,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/include/noveltea/platform/window_event.hpp
     engine/include/noveltea/preview_bridge.hpp
     engine/include/noveltea/render/quad_batch.hpp
+    engine/include/noveltea/render/material_parameter_value.hpp
+    engine/include/noveltea/render/sprite_resources.hpp
     engine/include/noveltea/render/rasterization_policy.hpp
     engine/include/noveltea/render/render_surface.hpp
     engine/include/noveltea/render/render_host_types.hpp
@@ -280,6 +282,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/include/noveltea/text/text_renderer.hpp
     engine/include/noveltea/text/text_style.hpp
     engine/include/noveltea/world_presentation.hpp
+    engine/include/noveltea/stage_presentation.hpp
     engine/include/noveltea/world_transition.hpp
     engine/include/noveltea/devtools_snapshot.hpp
     engine/include/noveltea/devtools_debug_report.hpp
@@ -441,5 +444,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/render/bgfx/web_video_texture.cpp
     engine/src/render/bgfx/web_video_texture.hpp
     engine/src/world_presentation.cpp
+    engine/src/stage_presentation.cpp
+    engine/src/render/material_parameter_value.cpp
     engine/src/world_transition.cpp
 )

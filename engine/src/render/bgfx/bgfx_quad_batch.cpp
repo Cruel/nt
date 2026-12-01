@@ -63,7 +63,12 @@ void write_quad_vertices(const QuadCommand& command, float opacity, QuadVertex* 
     vertices[1] = {x + w, y, u1, v0, color.r, color.g, color.b, alpha};
     vertices[2] = {x + w, y + h, u1, v1, color.r, color.g, color.b, alpha};
     vertices[3] = {x, y + h, u0, v1, color.r, color.g, color.b, alpha};
-    if (command.rotation_degrees != 0.0f) {
+    if (command.affine_corners) {
+        for (std::size_t i = 0; i < 4; ++i) {
+            vertices[i].x = (*command.affine_corners)[i].x;
+            vertices[i].y = (*command.affine_corners)[i].y;
+        }
+    } else if (command.rotation_degrees != 0.0f) {
         constexpr float degrees_to_radians = 0.017453292519943295769f;
         const float radians = command.rotation_degrees * degrees_to_radians;
         const float sine = std::sin(radians);
@@ -326,6 +331,40 @@ void Renderer::draw_world_overlay_2d(const QuadBatch& batch, std::uint16_t view,
         *m_render_host, batch, opacity, [view](const QuadCommand&) { return view; },
         [this, opacity](const QuadCommand& command, bgfx::ViewId target_view) {
             submit_quad(command, target_view, opacity);
+        },
+        [this](bgfx::ViewId target_view, std::uint32_t merged) {
+            record_spatial_view(target_view);
+            m_render_host->record_merge(merged);
+        },
+        scissor, m_white_texture, m_sampler, m_quad_program);
+}
+
+void Renderer::draw_stage_canvas(const QuadBatch& batch, Rect viewport, WorldCompositionPass pass,
+                                 float opacity)
+{
+    if (!m_initialized || !bgfx::isValid(bgfx::ProgramHandle{m_quad_program}))
+        return;
+    const auto view = pass == WorldCompositionPass::Source           ? ViewWorldSourceContent
+                      : pass == WorldCompositionPass::GameUiUnderlay ? ViewGameUiUnderlay
+                                                                     : ViewWorldTargetContent;
+    const auto raster = pass == WorldCompositionPass::GameUiUnderlay
+                            ? IntegerSize{ui_raster_width(), ui_raster_height()}
+                            : world_raster().size;
+    const auto sx = static_cast<float>(raster.width) / reference_width();
+    const auto sy = static_cast<float>(raster.height) / reference_height();
+    const auto scissor = RasterizationPolicy::clip_scissor(
+        RasterizationPolicy::contain_transformed_scissor(
+            {viewport.x * sx, viewport.y * sy, viewport.width * sx, viewport.height * sy}),
+        raster.width, raster.height);
+    if (scissor.empty())
+        return;
+    opacity = std::clamp(opacity, 0.0f, 1.0f);
+    // Deliberately use one sequential view for all planes and viewport outputs.
+    // Separate background/content views would reorder overlapping Stage outputs.
+    submit_ordered_quads(
+        *m_render_host, batch, opacity, [view](const QuadCommand&) { return view; },
+        [this, opacity, scissor](const QuadCommand& command, bgfx::ViewId target_view) {
+            submit_quad(command, target_view, opacity, scissor);
         },
         [this](bgfx::ViewId target_view, std::uint32_t merged) {
             record_spatial_view(target_view);
@@ -1194,21 +1233,22 @@ void Renderer::submit_quad(const QuadCommand& command)
     submit_quad(command, game_layer_view_id(command.layer), 1.0f);
 }
 
-void Renderer::submit_quad(const QuadCommand& command, std::uint16_t view, float opacity)
+void Renderer::submit_quad(const QuadCommand& command, std::uint16_t view, float opacity,
+                           std::optional<RasterScissor> raster_clip)
 {
     QuadCommand adjusted = command;
     adjusted.color.a *= opacity;
     if (adjusted.video_alpha_required && !adjusted.video_alpha_mask)
         return;
     if (adjusted.material.valid()) {
-        if (submit_material_quad(adjusted, view))
+        if (submit_material_quad(adjusted, view, raster_clip))
             return;
         // Do not discard authored Material behavior by silently substituting
         // the default transparent-video shader on an invalid Material.
         if (adjusted.video_alpha_required)
             return;
     }
-    submit_default_quad(adjusted, view);
+    submit_default_quad(adjusted, view, raster_clip);
 }
 
 bool Renderer::submit_material_quad(const QuadCommand& command)
@@ -1216,7 +1256,8 @@ bool Renderer::submit_material_quad(const QuadCommand& command)
     return submit_material_quad(command, game_layer_view_id(command.layer));
 }
 
-bool Renderer::submit_material_quad(const QuadCommand& command, std::uint16_t view)
+bool Renderer::submit_material_quad(const QuadCommand& command, std::uint16_t view,
+                                    std::optional<RasterScissor> raster_clip)
 {
     if (!m_render_host->material_binder)
         return false;
@@ -1312,8 +1353,9 @@ bool Renderer::submit_material_quad(const QuadCommand& command, std::uint16_t vi
                    BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
 
     const auto scissor = current_scissor();
-    if (scissor.active) {
-        const RasterScissor raster_scissor = current_ui_raster_scissor();
+    if (raster_clip || scissor.active) {
+        const RasterScissor raster_scissor =
+            raster_clip ? *raster_clip : current_ui_raster_scissor();
         bgfx::setScissor(static_cast<std::uint16_t>(raster_scissor.x),
                          static_cast<std::uint16_t>(raster_scissor.y),
                          static_cast<std::uint16_t>(raster_scissor.width),
@@ -1371,7 +1413,8 @@ void Renderer::submit_default_quad(const QuadCommand& command)
     submit_default_quad(command, game_layer_view_id(command.layer));
 }
 
-void Renderer::submit_default_quad(const QuadCommand& command, std::uint16_t view)
+void Renderer::submit_default_quad(const QuadCommand& command, std::uint16_t view,
+                                   std::optional<RasterScissor> raster_clip)
 {
     (void)command.depth;
     const bool masked = command.video_alpha_mask.has_value();
@@ -1401,8 +1444,9 @@ void Renderer::submit_default_quad(const QuadCommand& command, std::uint16_t vie
 
     // Per-draw-call scissor from the current stack top.
     const auto scissor = current_scissor();
-    if (scissor.active) {
-        const RasterScissor raster_scissor = current_ui_raster_scissor();
+    if (raster_clip || scissor.active) {
+        const RasterScissor raster_scissor =
+            raster_clip ? *raster_clip : current_ui_raster_scissor();
         bgfx::setScissor(static_cast<std::uint16_t>(raster_scissor.x),
                          static_cast<std::uint16_t>(raster_scissor.y),
                          static_cast<std::uint16_t>(raster_scissor.width),

@@ -3,6 +3,7 @@
 
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -985,6 +986,76 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
 
     DescriptorAccumulator current(&seen);
     if (const auto* snapshot = context.current_presentation) {
+        if (snapshot->stages) {
+            const auto append_application =
+                [&](const core::compiled::MaterialApplication& material) {
+                    m_index.m_impl->append_material(current, material.material, current_diagnostics,
+                                                    "mounted Stage Material");
+                    for (const auto& texture : material.textures)
+                        m_index.m_impl->append_asset(
+                            current, texture.source, core::compiled::AssetKind::Image,
+                            current_diagnostics, "mounted Stage Material texture");
+                };
+            for (const auto& stage : snapshot->stages->stages) {
+                // A mounted but hidden Room/Scene need not realize a second set
+                // of resources. A Render Surface output is a producer, not a
+                // hidden viewport.
+                const bool realizes = std::ranges::any_of(stage.outputs, [](const auto& output) {
+                    const auto* viewport = std::get_if<core::ViewportOutput>(&output.target);
+                    return !viewport || viewport->visible;
+                });
+                if (!realizes)
+                    continue;
+                std::map<core::StageOccurrenceId, bool> visible;
+                for (const auto& node : stage.nodes) {
+                    const auto parent = node.parent ? visible.find(*node.parent) : visible.end();
+                    const bool shown =
+                        node.visible &&
+                        (!node.parent || (parent != visible.end() && parent->second));
+                    visible.emplace(node.occurrence, shown);
+                    if (!shown)
+                        continue;
+                    if (node.flatten_material)
+                        append_application(*node.flatten_material);
+                    const bool sample_alpha =
+                        std::ranges::any_of(node.attachments, [](const auto& attachment) {
+                            const auto* region = std::get_if<core::InputRegion>(&attachment);
+                            return region && region->admits_input && region->sample_visual_alpha;
+                        });
+                    for (const auto& attachment : node.attachments) {
+                        if (const auto* visual = std::get_if<core::Visual>(&attachment)) {
+                            if (visual->source)
+                                m_index.m_impl->append_visual(current, *visual->source,
+                                                              current_diagnostics,
+                                                              "mounted Stage Visual", sample_alpha);
+                            if (visual->material)
+                                append_application(*visual->material);
+                        } else if (const auto* region =
+                                       std::get_if<core::InputRegion>(&attachment)) {
+                            if (region->admits_input && region->alpha_mask &&
+                                !region->sample_visual_alpha)
+                                m_index.m_impl->append_asset(
+                                    current, *region->alpha_mask, core::compiled::AssetKind::Image,
+                                    current_diagnostics, "mounted Stage Input Region mask", true);
+                        } else if (const auto* layout =
+                                       std::get_if<core::LayoutSurface>(&attachment)) {
+                            m_index.m_impl->append_layout(current, layout->layout,
+                                                          current_diagnostics,
+                                                          "mounted Stage LayoutSurface");
+                            if (layout->material)
+                                append_application(*layout->material);
+                        } else if (const auto* mesh = std::get_if<core::Mesh>(&attachment)) {
+                            if (mesh->texture)
+                                m_index.m_impl->append_asset(
+                                    current, *mesh->texture, core::compiled::AssetKind::Image,
+                                    current_diagnostics, "mounted Stage Mesh texture");
+                            if (mesh->material)
+                                append_application(*mesh->material);
+                        }
+                    }
+                }
+            }
+        }
         if (snapshot->background) {
             core::compiled::BackgroundPresentation background{
                 .asset = snapshot->background->asset,

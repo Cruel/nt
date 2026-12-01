@@ -11,6 +11,7 @@
 #include "noveltea/core/compiled_package_codec.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/player_bootstrap.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/jobs/inline_job_executor.hpp"
 #include "noveltea/runtime/flow_prediction.hpp"
 #include "../support/json_test_utils.hpp"
@@ -1680,6 +1681,51 @@ TEST_CASE("mandatory collector resolves localized physical Assets before residen
         find_request<assets::TextureAssetRequest>(collected.requests, [](const auto& request) {
             return request.path == "project:/assets/images/current.png";
         }));
+}
+
+TEST_CASE("mandatory readiness includes Stage-only Visual and Input Region dependencies",
+          "[assets][structured-prefetch][spatial]")
+{
+    auto package = collector_package();
+    const auto index = assets::StructuredAssetDependencyIndex::build(
+        package, "glsl-330", assets::AssetSourceGeneration{42});
+    core::SpatialDefinitions definitions;
+    const auto stage_id = id<core::StageId>("stage");
+    core::StageNode camera{.id = id<core::StageNodeId>("camera")};
+    camera.attachments.emplace_back(core::Camera{core::Canvas2D{}});
+    core::StageNode sprite{.id = id<core::StageNodeId>("sprite")};
+    sprite.attachments.emplace_back(
+        core::Visual{.source = core::compiled::ImageVisual{id<core::AssetId>("image-main")},
+                     .material = std::nullopt,
+                     .color = std::nullopt});
+    sprite.attachments.emplace_back(
+        core::InputRegion{.id = id<core::InputRegionId>("hit"),
+                          .shape = Rect{0, 0, 1, 1},
+                          .alpha_mask = id<core::AssetId>("image-current")});
+    definitions.stages.emplace(stage_id,
+                               core::Stage{stage_id,
+                                           core::StageSpace::Canvas2D,
+                                           {camera, sprite},
+                                           {{{{}, {camera.id}}, core::ViewportOutput{}}}});
+    const core::StageMount mount{
+        {core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+         id<core::StageMountSlotId>("stage")},
+        stage_id};
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
+    assets::MandatoryAssetDependencyContext context;
+    context.current_presentation = &snapshot;
+    const auto collected = assets::MandatoryAssetDependencyCollector(index).collect(context);
+    REQUIRE(collected.diagnostics.empty());
+    REQUIRE(find_request<assets::TextureAssetRequest>(collected.requests, [](const auto& request) {
+        return request.path == "project:/assets/images/main.png";
+    }));
+    REQUIRE(find_request<assets::TextureAssetRequest>(collected.requests, [](const auto& request) {
+        return request.path == "project:/assets/images/current.png" &&
+               request.retain_alpha_coverage;
+    }));
 }
 
 TEST_CASE("structured texture dependencies carry alpha coverage into mandatory and prefetch work",

@@ -5,12 +5,15 @@
 
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <variant>
 #include <vector>
 
 namespace noveltea::core {
+
+struct StageSnapshot;
 
 enum class PresentationRuntimeMode : std::uint8_t {
     Room,
@@ -264,6 +267,10 @@ struct RuntimePresentationSnapshot {
     std::vector<PresentationOwner> active_audio_owners;
     std::vector<PresentationDesiredAudio> desired_audio;
     std::vector<PresentationHotspot> hotspots;
+    // Candidate Stage structure travels with the same presentation revision
+    // through mandatory asset readiness, predecessor retention and host admission.
+    // RuntimeSession interns unchanged snapshots, so equality is inexpensive.
+    std::shared_ptr<const StageSnapshot> stages = nullptr;
     bool operator==(const RuntimePresentationSnapshot&) const = default;
 };
 

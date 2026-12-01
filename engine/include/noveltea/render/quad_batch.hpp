@@ -59,6 +59,9 @@ struct QuadCommand {
     float rotation_degrees = 0.0f;
     Vec2 rotation_origin{};
     GameLayer layer = GameLayer::Main;
+    // Stage sprites may have a full planar affine transform, including shear.
+    // Corners are in logical target coordinates (TL, TR, BR, BL).
+    std::optional<std::array<Vec2, 4>> affine_corners = std::nullopt;
 };
 
 class QuadBatch {

@@ -247,6 +247,7 @@ struct CanvasStageOutputFrame {
     std::vector<CanvasSpriteDraw> sprites;
     // Front to back, with region input priority within a single node.
     std::vector<CanvasInputTarget> regions;
+    float camera_zoom = 1;
 };
 
 using CanvasAlphaSampler =

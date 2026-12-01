@@ -1,4 +1,5 @@
 #include "noveltea/world_presentation.hpp"
+#include "noveltea/render/material_parameter_value.hpp"
 #include "noveltea/assets/prepared_video_texture.hpp"
 #include "media/video_alpha_session.hpp"
 
@@ -224,43 +225,6 @@ Size visual_size(const WorldPreparedVisual& visual) noexcept
                           : Size{};
 }
 
-std::optional<ShaderUniformValue>
-render_material_parameter_value(const core::compiled::MaterialParameterValue& value) noexcept
-{
-    return std::visit(
-        [](const auto& item) -> std::optional<ShaderUniformValue> {
-            using T = std::decay_t<decltype(item)>;
-            if constexpr (std::is_same_v<T, double>) {
-                if (!std::isfinite(item) || item < -std::numeric_limits<float>::max() ||
-                    item > std::numeric_limits<float>::max())
-                    return std::nullopt;
-                return ShaderUniformValue{static_cast<float>(item)};
-            } else if constexpr (std::is_same_v<T, std::array<double, 2>>) {
-                return ShaderUniformValue{
-                    std::array<float, 2>{static_cast<float>(item[0]), static_cast<float>(item[1])}};
-            } else if constexpr (std::is_same_v<T, std::array<double, 3>>) {
-                return ShaderUniformValue{std::array<float, 3>{static_cast<float>(item[0]),
-                                                               static_cast<float>(item[1]),
-                                                               static_cast<float>(item[2])}};
-            } else if constexpr (std::is_same_v<T, std::array<double, 4>>) {
-                return ShaderUniformValue{
-                    std::array<float, 4>{static_cast<float>(item[0]), static_cast<float>(item[1]),
-                                         static_cast<float>(item[2]), static_cast<float>(item[3])}};
-            } else if constexpr (std::is_same_v<T, core::compiled::MaterialColorValue>) {
-                return ShaderUniformValue{
-                    ShaderColor{static_cast<float>(item.r), static_cast<float>(item.g),
-                                static_cast<float>(item.b), static_cast<float>(item.a)}};
-            } else if constexpr (std::is_same_v<T, std::int64_t>) {
-                if (!core::compiled::material_int_is_exact(item))
-                    return std::nullopt;
-                return ShaderUniformValue{static_cast<int>(item)};
-            } else {
-                return ShaderUniformValue{item};
-            }
-        },
-        value);
-}
-
 bool valid_viewport(Size viewport) noexcept
 {
     return std::isfinite(viewport.width) && std::isfinite(viewport.height) &&
@@ -376,33 +340,8 @@ std::uint64_t raster_duration(const WorldPresentationDraw& draw)
 long double raster_phase(const WorldPresentationDraw& draw, long double anchor,
                          std::chrono::microseconds elapsed)
 {
-    const auto policy = draw.motion_policy.value_or(core::MotionPlaybackPolicy{});
-    const auto duration = raster_duration(draw);
-    const long double milliseconds =
-        static_cast<long double>(std::max<std::int64_t>(0, elapsed.count())) / 1000.0L;
-    const long double rate = policy.rate;
-    if (policy.repeat == core::MotionRepeat::Once) {
-        const auto remaining = std::max(0.0L, static_cast<long double>(duration) - anchor);
-        return milliseconds > 0 && rate >= remaining / milliseconds
-                   ? duration
-                   : std::min(anchor + rate * milliseconds, static_cast<long double>(duration));
-    }
-    const auto [start_ms, end_ms] =
-        draw.motion_loop_ms.value_or(std::pair<std::uint64_t, std::uint64_t>{0, duration});
-    const long double start = start_ms, end = end_ms, length = end - start;
-    if (length <= 0)
-        return 0;
-    // Preserve the intro before the loop, and reduce before multiplying extreme rates on Web.
-    if (anchor < end && (milliseconds == 0 || rate < (end - anchor) / milliseconds))
-        return anchor + rate * milliseconds;
-    const auto whole_ms = std::floor(milliseconds);
-    const auto fraction_ms = milliseconds - whole_ms;
-    const auto advance = std::fmod(std::fmod(rate, length) * whole_ms, length) +
-                         std::fmod(rate * fraction_ms, length);
-    auto offset = std::fmod(anchor - start + advance, length);
-    if (offset < 0)
-        offset += length;
-    return start + offset;
+    return core::raster_motion_phase(draw.motion_policy.value_or(core::MotionPlaybackPolicy{}),
+                                     raster_duration(draw), draw.motion_loop_ms, anchor, elapsed);
 }
 
 std::size_t raster_frame_index(const WorldPresentationDraw& draw, long double time_ms)

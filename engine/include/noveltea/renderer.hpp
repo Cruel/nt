@@ -128,6 +128,10 @@ public:
 
     void draw_2d(const QuadBatch& batch);
     void draw_world_2d(const QuadBatch& batch, WorldCompositionPass pass, float opacity = 1.0f);
+    // All commands for an ordered Stage output share the same view. Scissor
+    // is evaluated in the world raster rather than the native UI raster.
+    void draw_stage_canvas(const QuadBatch& batch, Rect logical_viewport, WorldCompositionPass pass,
+                           float opacity = 1.0f);
     void draw_world_overlay_2d(const QuadBatch& batch, std::uint16_t view, float opacity = 1.0f);
     void composite_ordinary_world_surface();
     void set_postprocess_material(std::optional<MaterialId> material,
@@ -240,13 +244,17 @@ private:
     void destroy_text();
     void resize_text();
     void submit_quad(const QuadCommand& command);
-    void submit_quad(const QuadCommand& command, std::uint16_t view, float opacity);
+    void submit_quad(const QuadCommand& command, std::uint16_t view, float opacity,
+                     std::optional<RasterScissor> raster_clip = std::nullopt);
     void submit_default_quad(const QuadCommand& command);
-    void submit_default_quad(const QuadCommand& command, std::uint16_t view);
+    void submit_default_quad(const QuadCommand& command, std::uint16_t view,
+                             std::optional<RasterScissor> raster_clip = std::nullopt);
     void submit_premultiplied_quad(const QuadCommand& command, std::uint16_t view, bool blend);
     void submit_copy_quad(const QuadCommand& command, std::uint16_t view);
     [[nodiscard]] bool submit_material_quad(const QuadCommand& command);
-    [[nodiscard]] bool submit_material_quad(const QuadCommand& command, std::uint16_t view);
+    [[nodiscard]] bool
+    submit_material_quad(const QuadCommand& command, std::uint16_t view,
+                         std::optional<RasterScissor> raster_clip = std::nullopt);
     [[nodiscard]] bool submit_postprocess_quad(const QuadCommand& command, std::uint16_t view,
                                                RenderSurface input,
                                                std::optional<RenderSurface> output);

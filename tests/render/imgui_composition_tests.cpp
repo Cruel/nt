@@ -2,6 +2,7 @@
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/platform.hpp"
 #include "noveltea/renderer.hpp"
+#include "noveltea/stage_presentation.hpp"
 #include "platform/sdl/sdl_platform.hpp"
 #include "render/bgfx/bgfx_renderer_internal.hpp"
 
@@ -37,6 +38,103 @@ struct DebugCompositionFixture {
     }
 };
 } // namespace
+
+TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[gpu][spatial]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    using namespace noveltea::bgfx_backend;
+    struct ColorResources final : SpriteResourceResolver {
+        Result<PreparedSpriteVisual, Diagnostics>
+        resolve(std::optional<AssetId>, std::optional<core::MaterialId>, std::string_view) override
+        {
+            return Result<PreparedSpriteVisual, Diagnostics>::success(PreparedSpriteVisual{});
+        }
+    } resources;
+    constexpr std::uint16_t size = 128;
+    DebugCompositionFixture fixture;
+    REQUIRE(fixture.platform.initialize(
+        {.title = "Stage Canvas", .width = size, .height = size, .vsync = false}));
+    fixture.assets.mount_directory("system",
+                                   std::string(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) + "/system");
+    const auto handles = fixture.platform.native_window_handles();
+    const auto presentation = make_presentation_metrics(fixture.platform.surface(),
+                                                        {.reference = {.size = {size, size}}});
+    REQUIRE(presentation);
+    REQUIRE(fixture.renderer.initialize({.native_display = handles.display,
+                                         .native_window = handles.window,
+                                         .native_window_type = handles.type,
+                                         .presentation = presentation.value(),
+                                         .vsync = false,
+                                         .assets = &fixture.assets}));
+    fixture.color =
+        bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_RT);
+    fixture.readback = bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8,
+                                             BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK);
+    REQUIRE(bgfx::isValid(fixture.color));
+    REQUIRE(bgfx::isValid(fixture.readback));
+    fixture.framebuffer = bgfx::createFrameBuffer(1, &fixture.color, false);
+    REQUIRE(bgfx::isValid(fixture.framebuffer));
+
+    SpatialDefinitions definitions;
+    const auto make_stage = [&](const char* name, Color color, Rect viewport, Rect bounds,
+                                bool duplicate) {
+        StageNode camera{.id = StageNodeId::create("camera").value()};
+        camera.attachments.emplace_back(Camera{Canvas2D{{size, size}, 1, 100}});
+        StageNode sprite{.id = StageNodeId::create("sprite").value()};
+        sprite.attachments.emplace_back(core::Visual{
+            .source = std::nullopt, .material = std::nullopt, .color = color, .bounds = bounds});
+        if (duplicate)
+            sprite.attachments.push_back(sprite.attachments.front());
+        return Stage{StageId::create(name).value(),
+                     StageSpace::Canvas2D,
+                     {camera, sprite},
+                     {{{{}, {camera.id}}, ViewportOutput{.bounds = viewport}}}};
+    };
+    const auto lower = make_stage("lower", {1, 0, 0, 1}, {0, 0, 1, 1}, {0, 0, size, size}, true);
+    const auto upper = make_stage("upper", {0, 0, 1, 1}, {0.25f, 0.25f, 0.5f, 0.5f},
+                                  {-size, -size, size * 3, size * 3}, false);
+    definitions.stages.emplace(lower.id, lower);
+    definitions.stages.emplace(upper.id, upper);
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(
+        definitions, {{{owner, StageMountSlotId::create("lower").value()}, lower.id},
+                      {{owner, StageMountSlotId::create("upper").value()}, upper.id}}));
+    StagePresentationBackend backend(resources);
+    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                              PresentationSnapshotRevision::from_number(1), {size, size}));
+    fixture.renderer.begin_frame();
+    bgfx::setViewFrameBuffer(ViewWorldTargetContent, fixture.framebuffer);
+    bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
+    for (const auto& output : backend.frame()->outputs)
+        fixture.renderer.draw_stage_canvas(output.batch, output.geometry.viewport,
+                                           WorldCompositionPass::Ordinary);
+    CHECK(fixture.renderer.spatial_render_counters().merged_quads >= 1);
+    CHECK(fixture.renderer.spatial_render_counters().depth_target_allocations == 0);
+    fixture.renderer.end_frame();
+
+    bgfx::TextureRegion readback_region;
+    readback_region.init(fixture.readback, 0, 0, size, size);
+    bgfx::TextureRegion color_region;
+    color_region.init(fixture.color, 0, 0, size, size);
+    bgfx::blit(0, readback_region, color_region);
+    fixture.pixels.resize(size * size);
+    const auto ready_frame = bgfx::read(readback_region, fixture.pixels.data());
+    bool ready = false;
+    for (unsigned frame = 0; frame < 16; ++frame) {
+        if (bgfx::frame() >= ready_frame) {
+            ready = true;
+            break;
+        }
+    }
+    REQUIRE(ready);
+    const auto pixel = [&](unsigned x, unsigned y) { return fixture.pixels[y * size + x]; };
+    CHECK(pixel(size / 2, size / 2) == std::array<std::uint8_t, 4>{0, 0, 255, 255});
+    CHECK(pixel(8, 8) == std::array<std::uint8_t, 4>{255, 0, 0, 255});
+    CHECK(pixel(size - 8, size - 8) == std::array<std::uint8_t, 4>{255, 0, 0, 255});
+}
 
 TEST_CASE("Native ImGui remains visible after presentation clear", "[gpu][imgui]")
 {

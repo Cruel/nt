@@ -1304,9 +1304,11 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
                 return;
             }
             const auto* source_room = m_kernel->pending_presentation_source_room();
+            core::StageProjectionTransaction source_stages{m_stage_occurrences};
             auto projected_source = m_presentation_model.project(
                 m_project, m_kernel->world(), *source_state,
-                source_room == nullptr ? nullptr : &source_room->presentation);
+                source_room == nullptr ? nullptr : &source_room->presentation, nullptr,
+                &source_stages);
             if (!projected_source) {
                 core::append_diagnostics(result.diagnostics, std::move(projected_source).error());
                 result.disposition = runtime::RuntimeInputDisposition::Failed;
@@ -1314,6 +1316,27 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
                 return;
             }
             source_snapshot = std::move(*projected_source.value_if());
+            if (source_stages.candidate) {
+                source_snapshot->stages = std::make_shared<const core::StageSnapshot>(
+                    source_stages.candidate->snapshot());
+                // A first-operation predecessor is not yet in the committed registry.
+                // Prepare its destination from that registry to preserve live node lineage.
+                core::StageProjectionTransaction destination_stages{*source_stages.candidate};
+                auto projected_destination = m_presentation_model.project(
+                    m_project, m_kernel->world(), m_kernel->state(),
+                    room_resolution == nullptr ? nullptr : &room_resolution->presentation,
+                    &m_kernel->scene_stage_presentations(), &destination_stages);
+                if (!projected_destination) {
+                    core::append_diagnostics(result.diagnostics,
+                                             std::move(projected_destination).error());
+                    result.disposition = runtime::RuntimeInputDisposition::Failed;
+                    m_kernel->rollback_pending_presentation();
+                    return;
+                }
+                presentation_value = std::move(projected_destination).value();
+                stages.candidate = std::move(destination_stages.candidate);
+                stages.missing_desired = std::move(destination_stages.missing_desired);
+            }
             source_snapshot->revision = core::PresentationSnapshotRevision::from_number(1);
             auto reconciled_source = m_presentation.reconcile_snapshot(*source_snapshot);
             if (!reconciled_source) {
@@ -1325,6 +1348,17 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         }
     }
 
+    const bool stage_changed =
+        stages.candidate && stages.candidate->snapshot() != m_stage_occurrences.snapshot();
+    auto published_stages = m_current_publication ? m_current_publication->stages : nullptr;
+    if (source_snapshot && source_snapshot->stages && stages.candidate &&
+        *source_snapshot->stages == stages.candidate->snapshot())
+        published_stages = source_snapshot->stages;
+    else if (stage_changed)
+        published_stages =
+            std::make_shared<const core::StageSnapshot>(stages.candidate->snapshot());
+    presentation_value.stages = published_stages;
+
     bool presentation_changed = true;
     if (m_current_publication) {
         presentation_value.revision = m_current_publication->presentation.revision;
@@ -1334,10 +1368,8 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         presentation_changed = !same_snapshot_value(presentation_value, *source_snapshot);
     }
 
-    const bool stage_changed =
-        stages.candidate && stages.candidate->snapshot() != m_stage_occurrences.snapshot();
     if (pending && !std::holds_alternative<PendingMotionOperation>(*pending) && source_snapshot &&
-        !stage_changed && same_snapshot_value(presentation_value, *source_snapshot)) {
+        same_snapshot_value(presentation_value, *source_snapshot)) {
         const auto completion = pending_completion(*pending);
         if (completion) {
             auto completed = m_kernel->complete(completion->owner,
@@ -1691,7 +1723,6 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         build_prediction_context(navigation_context, active_scene_prediction,
                                  active_dialogue_prediction, resident_room_prediction);
 
-    auto published_stages = m_current_publication ? m_current_publication->stages : nullptr;
     for (const auto& key : stages.missing_desired) {
         auto removed = m_kernel->state().set_stage_node_transform(m_project, key, {});
         if (!removed) {
@@ -1707,8 +1738,6 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
     }
     if (stage_changed) {
         m_stage_occurrences = std::move(*stages.candidate);
-        published_stages =
-            std::make_shared<const core::StageSnapshot>(m_stage_occurrences.snapshot());
     }
     runtime::RuntimePublication publication{.revision = m_next_publication_revision,
                                             .gameplay_ui = std::move(gameplay_ui),

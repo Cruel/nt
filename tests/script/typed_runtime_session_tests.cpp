@@ -2620,6 +2620,10 @@ TEST_CASE("Semantic replay of a Stage Hotspot ignores disposable visual offsets"
         REQUIRE(started.diagnostics.empty());
         REQUIRE(started.publication);
         REQUIRE(started.publication->stages);
+        REQUIRE_FALSE(fixture.presentation.reconciled_snapshots.empty());
+        CHECK(fixture.presentation.reconciled_snapshots.back().stages ==
+              started.publication->stages);
+        CHECK(started.publication->presentation.stages == started.publication->stages);
         const auto& stages = *started.publication->stages;
         REQUIRE(stages.stages.size() == 1);
         const auto& stage = stages.stages.front();
@@ -2665,6 +2669,9 @@ TEST_CASE("Semantic replay of a Stage Hotspot ignores disposable visual offsets"
         auto navigated = dispatch_settled(*fixture.session, recording.front());
         REQUIRE(navigated.diagnostics.empty());
         REQUIRE(navigated.publication);
+        CHECK(navigated.publication->presentation.stages == navigated.publication->stages);
+        CHECK(fixture.presentation.reconciled_snapshots.back().stages ==
+              navigated.publication->stages);
         REQUIRE(navigated.publication->gameplay_ui.room);
         destination = navigated.publication->gameplay_ui.room->room;
         CHECK(destination->text() == "hall");
