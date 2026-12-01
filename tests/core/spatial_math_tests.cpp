@@ -63,6 +63,7 @@ TEST_CASE("Canvas parallax shares forward projection and picking with Y-down coo
     const Canvas2D projection{{200, 100}, 1, 100};
     const Rect viewport{0, 0, 200, 100};
     const Vec2 center{100, 50};
+    CHECK(canvas_point(projection, identity_matrix, viewport, center, 0, true) == center);
     const auto camera = *local_matrix(Transform{.position = {40, 20, 0}});
     CHECK(canvas_point(projection, camera, viewport, center, 0, true)->x == Approx(140));
     CHECK(canvas_point(projection, camera, viewport, center, 100, true)->x == Approx(120));
@@ -100,6 +101,34 @@ TEST_CASE("3D projection and picking agree at viewport edges and clip planes", "
     REQUIRE(hit);
     CHECK(hit->distance == Approx(2 * std::sqrt(5.f)));
     CHECK(hit->normal->z == Approx(1));
+}
+
+TEST_CASE("Canonical 3D camera clip depth adapts to both graphics conventions", "[spatial]")
+{
+    const std::array<CameraProjection, 2> projections{Perspective3D{90, 1, 10},
+                                                      Orthographic3D{4, 1, 10}};
+    const auto clip = [](const Mat4& m, Vec3 p) {
+        const auto w = m[3] * p.x + m[7] * p.y + m[11] * p.z + m[15];
+        return Vec3{(m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12]) / w,
+                    (m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13]) / w,
+                    (m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14]) / w};
+    };
+    for (const auto& projection : projections) {
+        const auto camera = camera_matrices(projection, identity_matrix, {0, 0, 800, 400});
+        REQUIRE(camera);
+        const auto& canonical = camera->projection;
+        CHECK(projection_for_clip_depth(canonical, ClipDepthRange::NegativeOneToOne) == canonical);
+        const auto adapted = projection_for_clip_depth(canonical, ClipDepthRange::ZeroToOne);
+        CHECK(clip(canonical, {0, 0, -1}).z == Approx(-1));
+        CHECK(clip(canonical, {0, 0, -10}).z == Approx(1));
+        CHECK(clip(adapted, {0, 0, -1}).z == Approx(0).margin(0.000001));
+        CHECK(clip(adapted, {0, 0, -10}).z == Approx(1));
+        CHECK(clip(adapted, {0, 0, -.5f}).z < 0);
+        CHECK(clip(adapted, {0, 0, -11}).z > 1);
+        const auto point = Vec3{.2f, .3f, -3};
+        CHECK(clip(adapted, point).x == clip(canonical, point).x);
+        CHECK(clip(adapted, point).y == clip(canonical, point).y);
+    }
 }
 
 TEST_CASE("Billboards retain the pivot and orient toward perspective or orthographic Cameras",

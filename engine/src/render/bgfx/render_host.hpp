@@ -1,5 +1,6 @@
 #pragma once
 
+#include "noveltea/core/spatial_math.hpp"
 #include "noveltea/render/render_host_types.hpp"
 #include "render/bgfx/bgfx_material_binder.hpp"
 #include "render/bgfx/bgfx_typed_asset_loader.hpp"
@@ -10,6 +11,16 @@
 #include <functional>
 
 namespace noveltea::bgfx_backend {
+
+// Render-surface samples use premultiplied alpha and logical top-left UVs.
+[[nodiscard]] inline Rect orient_surface_uv(Rect uv, bool origin_bottom_left) noexcept
+{
+    if (origin_bottom_left) {
+        uv.y = 1.0f - uv.y;
+        uv.height = -uv.height;
+    }
+    return uv;
+}
 
 class RenderHost;
 
@@ -26,6 +37,7 @@ public:
     RenderPassContext(RenderHost& host, bgfx::ViewId view) : m_host(host), m_view(view) {}
     void touch() const { bgfx::touch(m_view); }
     void submit(bgfx::ProgramHandle program) const { bgfx::submit(m_view, program); }
+    void set_camera(const core::CameraMatrices& camera) const;
     [[nodiscard]] core::DiagnosticResult<void>
     set_target(std::optional<RenderSurface> target) const;
     void submit_static(bgfx::ProgramHandle program, bgfx::VertexBufferHandle vertices,
@@ -133,6 +145,9 @@ public:
     }
     [[nodiscard]] core::DiagnosticResult<RenderSurface>
     create_color_surface(RenderSurfaceExtent extent);
+    [[nodiscard]] core::DiagnosticResult<RenderSurface>
+    create_color_depth_surface(RenderSurfaceExtent extent);
+    [[nodiscard]] static Rect surface_uv(Rect logical_uv = {0, 0, 1, 1}) noexcept;
     [[nodiscard]] bool release_surface(RenderSurface surface);
     [[nodiscard]] bool live(RenderSurface surface) const noexcept
     {
@@ -155,6 +170,8 @@ public:
 
 private:
     friend class RenderPassContext;
+    [[nodiscard]] core::DiagnosticResult<RenderSurface> create_surface(RenderSurfaceExtent extent,
+                                                                       bool with_depth);
     [[nodiscard]] core::DiagnosticResult<void> set_view_target(bgfx::ViewId view,
                                                                std::optional<RenderSurface> target);
     std::array<std::optional<RenderSurface>, 512> m_view_targets{};

@@ -251,6 +251,16 @@ bool valid_projection(const CameraProjection& projection)
         projection);
 }
 
+Mat4 projection_for_clip_depth(const Mat4& canonical, ClipDepthRange range)
+{
+    if (range == ClipDepthRange::NegativeOneToOne)
+        return canonical;
+    auto result = canonical;
+    for (std::size_t column = 0; column < 4; ++column)
+        result[column * 4 + 2] = (canonical[column * 4 + 2] + canonical[column * 4 + 3]) * .5f;
+    return result;
+}
+
 std::optional<CameraMatrices> camera_matrices(const CameraProjection& projection,
                                               const Mat4& camera_world, Rect viewport)
 {

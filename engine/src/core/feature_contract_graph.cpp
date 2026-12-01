@@ -74,14 +74,15 @@ FeatureContractGraph::compile(const SpatialDefinitions& definitions,
                 entry.edges.insert(*node.composition);
                 ++entry.composition_counts[*node.composition];
             }
+            const auto material_edges = [&](const auto& material) {
+                if (!material)
+                    return;
+                entry.edges.insert(material->material);
+                for (const auto& texture : material->textures)
+                    entry.edges.insert(texture.source);
+            };
+            material_edges(node.flatten_material);
             for (const auto& attachment : node.attachments) {
-                const auto material_edges = [&](const auto& material) {
-                    if (!material)
-                        return;
-                    entry.edges.insert(material->material);
-                    for (const auto& texture : material->textures)
-                        entry.edges.insert(texture.source);
-                };
                 std::visit(
                     [&](const auto& feature) {
                         using T = std::decay_t<decltype(feature)>;

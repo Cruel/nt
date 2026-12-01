@@ -132,6 +132,12 @@ struct LayoutSurface {
 
 using StageAttachment = std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface>;
 
+struct CanvasGridMesh {
+    std::uint16_t columns = 1;
+    std::uint16_t rows = 1;
+    bool operator==(const CanvasGridMesh&) const = default;
+};
+
 struct StageNode {
     StageNodeId id;
     Transform transform{};
@@ -141,6 +147,9 @@ struct StageNode {
     std::vector<StageNode> children;
     bool visible = true;
     std::optional<Rect> canvas_bounds;
+    bool flatten = false;
+    std::optional<CanvasGridMesh> grid_mesh;
+    std::optional<compiled::MaterialApplication> flatten_material;
 };
 
 struct ViewportOutput {
@@ -188,6 +197,9 @@ struct MountedStageNode {
     std::vector<StageAttachment> attachments;
     bool visible = true;
     std::optional<Rect> canvas_bounds;
+    bool flatten = false;
+    std::optional<CanvasGridMesh> grid_mesh;
+    std::optional<compiled::MaterialApplication> flatten_material;
     bool operator==(const MountedStageNode&) const = default;
 };
 

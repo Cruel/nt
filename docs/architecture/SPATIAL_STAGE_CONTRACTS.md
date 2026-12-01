@@ -14,6 +14,14 @@ outputs referencing Camera attachments. A Composition is a reusable node hierarc
 an independent output. Instancing a Composition nests its roots below the instance node.
 Sibling node IDs are unique within their parent; IDs need not be globally unique.
 
+A Canvas group may opt into `flatten`, compositing its subtree through a color Render
+Surface. Its optional grid mesh specifies nonzero column/row subdivisions (at most
+65,536 addressable vertices), and its optional flatten Material applies to the composited
+group, not its individual child Visuals. Both options require flatten; World3D groups
+cannot flatten in Phase 1. The mounted snapshot retains the group contract and the shared
+Feature Contract graph includes the group's Material and texture overrides, including
+within nested Compositions.
+
 - Authored identity is the Stage or Composition record ID and full node path in that record.
 - Durable identity is the presentation owner, mount-slot ID, ordered full paths of
   Composition instance nodes, and terminal node path. Saved identity uses the existing
@@ -53,6 +61,12 @@ camera projection parameters; the basis is orthonormalized. 3D Cameras look alon
 Perspective and orthographic rays honor near/far planes; billboard evaluation supports
 Y-axis and full camera-facing orientation and retains the node's pivot. Canvas uses the
 separate planar view matrix with reference size, zoom and parallax.
+For a Canvas2D Camera, authored node `transform.position: [0, 0, 0]` centers the
+reference canvas; XY position is a pan offset from that center, not an absolute point
+measured from the canvas top-left. For example, on a 1920×1080 reference canvas, the
+zero position frames (960, 540); setting XY to (960, 540) pans the view by that amount.
+The bgfx submission boundary converts canonical clip depth to [0, 1] when the device
+does not support homogeneous depth; the domain projection and picking remain unchanged.
 
 Stage output order is bottom-to-top; Screen UI consumption and blocking input modes
 take precedence. The topmost input-admitting viewport containing the pointer is selected,

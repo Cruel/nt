@@ -1,4 +1,5 @@
 #include "render/bgfx/render_surface_pool.hpp"
+#include "render/bgfx/render_host.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -8,6 +9,71 @@ using namespace noveltea::bgfx_backend;
 namespace {
 auto allocate_surface(RenderSurfaceExtent) { return std::optional{RenderSurfaceResource{42, 13}}; }
 } // namespace
+
+TEST_CASE("Render surface logical UVs preserve cropped coordinates on either texture origin",
+          "[render][render-surface]")
+{
+    const Rect uv{.125f, .25f, .5f, .125f};
+    CHECK(orient_surface_uv(uv, false) == uv);
+    CHECK(orient_surface_uv(uv, true) == Rect{.125f, .75f, .5f, -.125f});
+    CHECK(orient_surface_uv({0, 0, 1, 1}, true) == Rect{0, 1, 1, -1});
+}
+
+TEST_CASE("Depth attachment ownership follows the same generational surface lease",
+          "[render][render-surface]")
+{
+    RenderSurfacePool pool;
+    const auto color = pool.acquire({64, 64}, allocate_surface).value();
+    CHECK(pool.resolve(color).value().depth_texture == UINT16_MAX);
+    const auto depth = pool.acquire({64, 64},
+                                    [](RenderSurfaceExtent) {
+                                        return std::optional{RenderSurfaceResource{43, 14, 44}};
+                                    })
+                           .value();
+    CHECK(pool.resolve(depth).value().depth_texture == 44);
+    REQUIRE(pool.release(depth));
+    CHECK_FALSE(pool.live(depth));
+    const auto recycled = pool.acquire({64, 64}, allocate_surface).value();
+    CHECK(recycled.slot == depth.slot);
+    CHECK(pool.resolve(recycled).value().depth_texture == UINT16_MAX);
+}
+
+TEST_CASE("RenderHost allocates depth only for explicit color-depth targets",
+          "[gpu][render][render-surface]")
+{
+    Platform platform;
+    REQUIRE(platform.initialize(
+        {.title = "Render surface regression", .width = 64, .height = 64, .vsync = false}));
+    RenderHost host;
+    const auto handles = platform.native_window_handles();
+    REQUIRE(host.initialize({.native_display = handles.display,
+                             .native_window = handles.window,
+                             .native_window_type = handles.type,
+                             .vsync = false},
+                            {64, 64}));
+    const auto color = host.create_color_surface({64, 64});
+    REQUIRE(color);
+    CHECK(host.spatial_render_counters().color_target_allocations == 1);
+    CHECK(host.spatial_render_counters().depth_target_allocations == 0);
+    const auto depth = host.create_color_depth_surface({64, 64});
+    REQUIRE(depth);
+    CHECK(host.spatial_render_counters().color_target_allocations == 2);
+    CHECK(host.spatial_render_counters().depth_target_allocations == 1);
+    host.begin_frame();
+    REQUIRE(host.declare_producer(depth.value(), 0, 0));
+    auto pass = host.pass(0);
+    REQUIRE(pass.set_target(depth.value()));
+    bgfx::setViewRect(0, 0, 0, 64, 64);
+    bgfx::setViewClear(0, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0, 1.f, 0);
+    pass.touch();
+    REQUIRE(host.sampler_texture(depth.value(), 1));
+    host.frame();
+    CHECK(host.release_surface(depth.value()));
+    CHECK_FALSE(host.live(depth.value()));
+    CHECK(host.live(color.value()));
+    CHECK(host.release_surface(color.value()));
+    host.frame();
+}
 
 TEST_CASE("Render surface leases expire and bounded allocation fails without recycling live slots",
           "[render][render-surface]")

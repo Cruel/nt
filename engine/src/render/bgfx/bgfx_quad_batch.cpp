@@ -445,8 +445,7 @@ void Renderer::composite_ordinary_world_surface()
     if (!command.texture.valid())
         return;
     command.texture_sampler = MaterialTextureSampler::ClampLinear;
-    if (const auto* caps = bgfx::getCaps(); caps && caps->originBottomLeft)
-        command.uv = {0.0f, 1.0f, 1.0f, -1.0f};
+    command.uv = RenderHost::surface_uv();
     command.color = {1.0f, 1.0f, 1.0f, 1.0f};
     submit_premultiplied_quad(command, ViewWorldOrdinaryComposite, true);
 }
@@ -699,8 +698,7 @@ void Renderer::composite_postprocess_surface(PostprocessScope scope)
         const auto view = static_cast<bgfx::ViewId>(first_view + index);
         command.texture_sampler = MaterialTextureSampler::ClampLinear;
         command.material = pass.material;
-        if (const auto* caps = bgfx::getCaps(); caps && caps->originBottomLeft)
-            command.uv = {0.0f, 1.0f, 1.0f, -1.0f};
+        command.uv = RenderHost::surface_uv();
         command.color = {1.0f, 1.0f, 1.0f, 1.0f};
         command.material_texture_overrides = pass.textures;
         for (const auto& parameter : pass.uniforms) {
@@ -985,8 +983,7 @@ void Renderer::composite_world_surface_to_transition_scene(WorldCompositionPass 
                     static_cast<float>(reference_height())};
     command.texture = Texture{texture};
     command.texture_sampler = MaterialTextureSampler::ClampLinear;
-    if (const auto* caps = bgfx::getCaps(); caps && caps->originBottomLeft)
-        command.uv = {0.0f, 1.0f, 1.0f, -1.0f};
+    command.uv = RenderHost::surface_uv();
     command.color = {1.0f, 1.0f, 1.0f, 1.0f};
     submit_premultiplied_quad(command, transition_scene_composite_view(pass), true);
 }
@@ -1007,8 +1004,7 @@ void Renderer::composite_world_transition_scene(WorldCompositionPass pass, float
                     static_cast<float>(reference_height())};
     command.texture = Texture{texture};
     command.texture_sampler = MaterialTextureSampler::ClampLinear;
-    if (const auto* caps = bgfx::getCaps(); caps && caps->originBottomLeft)
-        command.uv = {0.0f, 1.0f, 1.0f, -1.0f};
+    command.uv = RenderHost::surface_uv();
     command.color = {1.0f, 1.0f, 1.0f, std::clamp(opacity, 0.0f, 1.0f)};
     submit_premultiplied_quad(command,
                               pass == WorldCompositionPass::Source

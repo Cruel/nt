@@ -4,7 +4,7 @@
 
 namespace noveltea {
 
-// An opaque, generation-checked lease on a RenderHost color target. No bgfx
+// An opaque, generation-checked lease on a RenderHost target. No bgfx
 // handle is exposed and an expired lease cannot refer to a recycled target.
 struct RenderSurface {
     std::uint16_t slot = UINT16_MAX;
@@ -13,7 +13,7 @@ struct RenderSurface {
 };
 
 // Spatial color targets store premultiplied RGBA8 in the renderer's existing
-// compositing color space. No implicit sRGB conversion or depth attachment.
+// compositing color space. No implicit sRGB conversion; depth is opt-in.
 struct RenderSurfaceExtent {
     std::uint16_t width = 0;
     std::uint16_t height = 0;

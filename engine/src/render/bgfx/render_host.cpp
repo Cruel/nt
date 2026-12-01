@@ -62,10 +62,26 @@ void destroy_surface_resource(RenderSurfaceResource resource)
 {
     bgfx::destroy(bgfx::FrameBufferHandle{resource.framebuffer});
     bgfx::destroy(bgfx::TextureHandle{resource.texture});
+    if (resource.depth_texture != UINT16_MAX)
+        bgfx::destroy(bgfx::TextureHandle{resource.depth_texture});
 }
 } // namespace
 
 RenderHost::~RenderHost() { shutdown(); }
+
+void RenderPassContext::set_camera(const core::CameraMatrices& camera) const
+{
+    const auto range = bgfx::getCaps()->homogeneousDepth ? core::ClipDepthRange::NegativeOneToOne
+                                                         : core::ClipDepthRange::ZeroToOne;
+    const auto projection = core::projection_for_clip_depth(camera.projection, range);
+    bgfx::setViewTransform(m_view, camera.view.data(), projection.data());
+}
+
+Rect RenderHost::surface_uv(Rect logical_uv) noexcept
+{
+    const auto* caps = bgfx::getCaps();
+    return orient_surface_uv(logical_uv, caps && caps->originBottomLeft);
+}
 
 core::DiagnosticResult<void>
 RenderPassContext::set_target(std::optional<RenderSurface> target) const
@@ -414,8 +430,7 @@ void RenderHost::finalize_screenshot_capture(const PresentationMetrics& presenta
         return;
     }
     present.texture_sampler = MaterialTextureSampler::ClampLinear;
-    if (const auto* caps = bgfx::getCaps(); caps && caps->originBottomLeft)
-        present.uv = {0.0f, 1.0f, 1.0f, -1.0f};
+    present.uv = surface_uv();
     present.color = {1.0f, 1.0f, 1.0f, 1.0f};
     copy(present, present_view);
 
@@ -443,11 +458,7 @@ void RenderHost::finalize_screenshot_capture(const PresentationMetrics& presenta
         return;
     }
     capture.texture_sampler = MaterialTextureSampler::ClampLinear;
-    capture.uv = request.source_uv;
-    if (const auto* caps = bgfx::getCaps(); caps && caps->originBottomLeft) {
-        capture.uv.y = 1.0f - request.source_uv.y;
-        capture.uv.height = -request.source_uv.height;
-    }
+    capture.uv = surface_uv(request.source_uv);
     capture.color = {1.0f, 1.0f, 1.0f, 1.0f};
     copy(capture, capture_view);
 
@@ -484,11 +495,23 @@ void RenderHost::finalize_screenshot_capture(const PresentationMetrics& presenta
 
 core::DiagnosticResult<RenderSurface> RenderHost::create_color_surface(RenderSurfaceExtent extent)
 {
+    return create_surface(extent, false);
+}
+
+core::DiagnosticResult<RenderSurface>
+RenderHost::create_color_depth_surface(RenderSurfaceExtent extent)
+{
+    return create_surface(extent, true);
+}
+
+core::DiagnosticResult<RenderSurface> RenderHost::create_surface(RenderSurfaceExtent extent,
+                                                                 bool with_depth)
+{
     using Result = core::DiagnosticResult<RenderSurface>;
     if (!m_initialized)
         return Result::failure({"render_host.uninitialized", "Render host is not initialized"});
     auto result = m_surfaces.acquire(
-        extent, [](RenderSurfaceExtent size) -> std::optional<RenderSurfaceResource> {
+        extent, [with_depth](RenderSurfaceExtent size) -> std::optional<RenderSurfaceResource> {
             const auto* caps = bgfx::getCaps();
             if (size.width > caps->limits.maxTextureSize ||
                 size.height > caps->limits.maxTextureSize)
@@ -498,15 +521,39 @@ core::DiagnosticResult<RenderSurface> RenderHost::create_color_surface(RenderSur
                                                        bgfx::TextureFormat::RGBA8, flags);
             if (!bgfx::isValid(texture))
                 return std::nullopt;
-            const auto framebuffer = bgfx::createFrameBuffer(1, &texture, false);
+            bgfx::TextureHandle attachments[]{texture, BGFX_INVALID_HANDLE};
+            if (with_depth) {
+                constexpr auto depth_flags = BGFX_TEXTURE_RT_WRITE_ONLY;
+                for (const auto format : {bgfx::TextureFormat::D24S8, bgfx::TextureFormat::D32F,
+                                          bgfx::TextureFormat::D24, bgfx::TextureFormat::D16}) {
+                    if (!(caps->formats[format] & BGFX_CAPS_FORMAT_TEXTURE_FRAMEBUFFER) ||
+                        !bgfx::isTextureValid(0, false, 1, format, depth_flags))
+                        continue;
+                    attachments[1] = bgfx::createTexture2D(size.width, size.height, false, 1,
+                                                           format, depth_flags);
+                    if (bgfx::isValid(attachments[1]))
+                        break;
+                }
+                if (!bgfx::isValid(attachments[1])) {
+                    bgfx::destroy(texture);
+                    return std::nullopt;
+                }
+            }
+            const auto framebuffer =
+                bgfx::createFrameBuffer(with_depth ? 2 : 1, attachments, false);
             if (!bgfx::isValid(framebuffer)) {
                 bgfx::destroy(texture);
+                if (bgfx::isValid(attachments[1]))
+                    bgfx::destroy(attachments[1]);
                 return std::nullopt;
             }
-            return RenderSurfaceResource{texture.idx, framebuffer.idx};
+            return RenderSurfaceResource{texture.idx, framebuffer.idx, attachments[1].idx};
         });
-    if (result)
+    if (result) {
         ++m_spatial_counters.color_target_allocations;
+        if (with_depth)
+            ++m_spatial_counters.depth_target_allocations;
+    }
     return result;
 }
 

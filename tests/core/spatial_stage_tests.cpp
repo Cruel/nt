@@ -383,3 +383,42 @@ TEST_CASE("Animation and Material application dependencies share the spatial gra
     CHECK(graph.value().package_inclusion().resources.contains(frame));
     CHECK(graph.value().package_inclusion().resources.contains(texture));
 }
+
+TEST_CASE("Canvas group flatten survives Composition mounting and shares resource closure",
+          "[spatial]")
+{
+    auto source = definitions();
+    const auto material = id<MaterialId>("flatten-material");
+    const auto inherited = id<AssetId>("material-texture");
+    const auto overridden = id<AssetId>("override-texture");
+    auto& group = source.compositions.at(id<CompositionId>("outer")).nodes.front();
+    group.flatten = true;
+    group.grid_mesh = CanvasGridMesh{4, 8};
+    group.flatten_material = compiled::MaterialApplication{material, {}, {{"sampler", overridden}}};
+    const std::vector mounts{mount(shell(), "main", "canvas")};
+    const FeatureResources resources{{material, {inherited}}, {inherited, {}}, {overridden, {}}};
+    const auto graph = FeatureContractGraph::compile(source, resources);
+    REQUIRE(graph);
+    CHECK(graph.value().required_features().empty());
+    const auto closure = graph.value().mandatory_readiness(mounts);
+    REQUIRE(closure);
+    CHECK(closure.value().resources == std::set<FeatureResource>{material, inherited, overridden});
+    CHECK(graph.value().package_inclusion().resources == closure.value().resources);
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, mounts));
+    const auto* mounted = occurrences.resolve(
+        StageNodeKey{mounts.front().key, address({"nested"}, {{"instance-a"}})});
+    REQUIRE(mounted);
+    CHECK(mounted->flatten);
+    CHECK(mounted->grid_mesh == group.grid_mesh);
+    CHECK(mounted->flatten_material == group.flatten_material);
+    CHECK_FALSE(FeatureContractGraph::compile(source, {}));
+    CHECK_FALSE(validate_stage_node(group, StageSpace::World3D));
+    group.grid_mesh = CanvasGridMesh{256, 256};
+    CHECK_FALSE(validate_stage_node(group, StageSpace::Canvas2D));
+    group.grid_mesh = CanvasGridMesh{0, 1};
+    CHECK_FALSE(validate_stage_node(group));
+    group.grid_mesh.reset();
+    group.flatten = false;
+    CHECK_FALSE(validate_stage_node(group));
+}

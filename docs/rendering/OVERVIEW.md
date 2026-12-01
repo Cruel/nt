@@ -52,12 +52,16 @@ not an `AssetManager` production path.
 
 The bgfx `RenderHost` owns device initialization, reset, frame submission and shutdown,
 screenshot requests, capture targets and asynchronous readback, material resource lifetime,
-and a bounded registry of color render surfaces. The existing
+and a bounded registry of render surfaces. The existing
 `Renderer` facade retains composition policy during the spatial presentation migration.
 `RenderSurface` is a generation-checked lease, not a bgfx texture or framebuffer index.
 Persistent targets are reused at unchanged extents; release invalidates the lease and
-destroys its backing resources. Targets use RGBA8 with clamp sampling and no depth attachment.
-Compositing preserves the existing premultiplied-alpha convention.
+destroys its backing resources. Targets use RGBA8 with clamp sampling; Canvas surfaces
+are color-only, while World3D producers can explicitly request a color/depth surface with
+a supported depth attachment owned by the same lease. Compositing preserves the existing
+premultiplied-alpha convention. `RenderHost::surface_uv` maps logical top-left UVs to
+the device's render-target origin, including cropped rectangles, without altering alpha.
+`RenderPassContext::set_camera` adapts canonical 3D clip depth to the device convention.
 
 `RenderPassContext` binds a declared surface lease to its producer's view interval, submits
 indexed static or transient geometry, and resolves named material surface samplers. The

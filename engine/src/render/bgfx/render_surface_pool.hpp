@@ -15,6 +15,7 @@ namespace noveltea::bgfx_backend {
 struct RenderSurfaceResource {
     std::uint16_t texture = UINT16_MAX;
     std::uint16_t framebuffer = UINT16_MAX;
+    std::uint16_t depth_texture = UINT16_MAX;
 };
 
 class RenderSurfacePool {

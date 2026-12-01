@@ -58,6 +58,7 @@ evaluate_transform(const Transform& authored, const TransformOverride& desired,
                    const Mat4& parent = identity_matrix);
 
 struct Canvas2D {
+    // The owning node's XY position pans relative to the reference canvas center.
     Size reference_size{1920, 1080};
     float zoom = 1;
     float parallax_reference_distance = 1000;
@@ -89,6 +90,12 @@ struct CameraMatrices {
     Mat4 view;
     Mat4 projection; // Right-handed canonical clip depth [-1, 1].
 };
+enum class ClipDepthRange {
+    NegativeOneToOne,
+    ZeroToOne
+};
+// Remap only clip Z; preserve X, Y and W so picking stays backend-neutral.
+[[nodiscard]] Mat4 projection_for_clip_depth(const Mat4& canonical, ClipDepthRange range);
 [[nodiscard]] std::optional<CameraMatrices>
 camera_matrices(const CameraProjection& projection, const Mat4& camera_world, Rect viewport);
 // Viewport coordinates are top-left, Y-down. A 3D camera looks along local -Z.

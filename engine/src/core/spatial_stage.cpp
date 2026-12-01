@@ -206,6 +206,15 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
     if (node.canvas_bounds && !valid_rectangle(*node.canvas_bounds))
         return fail<void>("spatial.invalid_canvas_bounds", "Invalid Stage Node canvas bounds");
     const bool canvas = space == StageSpace::Canvas2D;
+    if ((node.flatten && space == StageSpace::World3D) ||
+        (!node.flatten && (node.grid_mesh || node.flatten_material)))
+        return fail<void>("spatial.invalid_flatten", "Flatten is a Canvas-only group operation");
+    // Keep every grid vertex addressable with the 16-bit Engine2D index path.
+    if (node.grid_mesh &&
+        (!node.grid_mesh->columns || !node.grid_mesh->rows ||
+         (std::uint64_t{node.grid_mesh->columns} + 1) * (std::uint64_t{node.grid_mesh->rows} + 1) >
+             65536))
+        return fail<void>("spatial.invalid_grid_mesh", "Invalid flatten grid subdivisions");
     if (!std::isfinite(node.canvas.zpos) || node.canvas.plane > PresentationPlane::WorldOverlay ||
         (canvas && node.transform.billboard != Billboard::None))
         return fail<void>("spatial.invalid_canvas_node", "Invalid Canvas placement or billboard");
@@ -476,7 +485,8 @@ StageOccurrences::prepare(const SpatialDefinitions& definitions,
             indices.emplace(*occurrence, std::pair{stage_index, mounted.nodes.size()});
             mounted.nodes.push_back({key, entry.authored, *occurrence, parent, node.transform,
                                      node.canvas, node.attachments, node.visible,
-                                     node.canvas_bounds});
+                                     node.canvas_bounds, node.flatten, node.grid_mesh,
+                                     node.flatten_material});
         }
         for (const auto& output : stage.outputs) {
             const auto camera = keys.find(StageNodeKey{mount.key, output.camera});
