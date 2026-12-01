@@ -191,7 +191,14 @@ public:
     [[nodiscard]] bool
     operation_publication_pending(core::PresentationOperationId operation) const noexcept override
     {
-        return m_delegate && m_delegate->operation_publication_pending(operation);
+        return m_delegate ? m_delegate->operation_publication_pending(operation)
+                          : (m_staged_snapshot_operation == operation);
+    }
+
+    [[nodiscard]] std::optional<core::PresentationOperationId>
+    staged_snapshot_operation() const noexcept
+    {
+        return m_staged_snapshot_operation;
     }
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
@@ -667,6 +674,8 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
     m_lifecycle_state = request.stop_runtime_after_load ? LoadedGameLifecycleState::Stopped
                                                         : LoadedGameLifecycleState::Running;
     m_compiled_project_path = request.logical_path;
+    m_pending_runtime_publication.reset();
+    m_pending_runtime_publication_events.clear();
     m_runtime_publication = **candidate_publication;
     m_runtime_events = std::move(candidate_events);
     m_runtime_observations = (*candidate_publication)->observations;
@@ -691,6 +700,7 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
     m_runtime_presentation.bind_audio_id_allocator(
         [this]() { return m_running_game->session().allocate_audio_operation_id(); });
 
+    const auto staged_operation = m_running_game_presentation_port->staged_snapshot_operation();
     auto activated = m_running_game_presentation_port->activate(m_runtime_presentation);
     if (!activated)
         return rollback_to_previous(std::move(activated).error());
@@ -698,6 +708,11 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
     auto attached = attach_runtime_bindings(request.load_title_screen);
     if (!attached)
         return rollback_to_previous(std::move(attached).error());
+
+    if (staged_operation &&
+        !m_runtime_presentation.operation_publication_pending(*staged_operation)) {
+        (void)m_running_game->session().settle_presentation_publication(*staged_operation, true);
+    }
 
     advance_session_generation();
     advance_backend_generation();
@@ -799,6 +814,7 @@ GameHost::replace_runtime_session(const core::RuntimeInputMessage& input,
     m_runtime_presentation.bind_audio_id_allocator(
         [this]() { return m_running_game->session().allocate_audio_operation_id(); });
 
+    const auto staged_operation = m_running_game_presentation_port->staged_snapshot_operation();
     auto activated = m_running_game_presentation_port->activate(m_runtime_presentation);
     core::Result<void, core::Diagnostics> remounted =
         activated ? m_system_layouts.initialize(reset && reset->show_title)
@@ -835,6 +851,12 @@ GameHost::replace_runtime_session(const core::RuntimeInputMessage& input,
         return failed_runtime_replacement(std::move(diagnostics));
     }
 
+    m_pending_runtime_publication.reset();
+    m_pending_runtime_publication_events.clear();
+    if (staged_operation &&
+        !m_runtime_presentation.operation_publication_pending(*staged_operation)) {
+        (void)m_running_game->session().settle_presentation_publication(*staged_operation, true);
+    }
     previous_session.reset();
     previous_scripts.reset();
     previous_presentation.reset();
@@ -1291,11 +1313,18 @@ bool GameHost::flush_runtime_presentation(core::Diagnostics* diagnostics)
 
     auto flushed = m_runtime_presentation.flush();
     if (flushed.operation_publication) {
-        const auto& publication = *flushed.operation_publication;
-        m_running_game->session().settle_presentation_publication(publication.operation,
-                                                                  publication.admitted);
-        if (!publication.admitted && m_running_game_presentation_port && m_runtime_publication)
-            m_running_game_presentation_port->restore_snapshot(m_runtime_publication->presentation);
+        auto& publication = *flushed.operation_publication;
+        const bool settled = m_running_game->session().settle_presentation_publication(
+            publication.operation, publication.admitted);
+        if (!publication.admitted) {
+            if (!settled) {
+                for (auto& fallback : publication.fallback_cancel_inputs)
+                    enqueue_runtime_input(std::move(fallback));
+            }
+            if (m_running_game_presentation_port && m_runtime_publication)
+                m_running_game_presentation_port->restore_snapshot(
+                    m_runtime_publication->presentation);
+        }
     }
     if (!flushed.diagnostics.empty()) {
         retain_runtime_diagnostics(HostFrameStage::UpdatePresentation, flushed.diagnostics);
@@ -1372,6 +1401,13 @@ bool GameHost::begin_backend_reset() noexcept
     m_backend_reset_active = true;
     advance_backend_generation();
     m_pending_runtime_inputs.clear();
+    if (m_running_game) {
+        (void)m_running_game->session().cancel_pending_presentation_publication();
+        if (m_running_game_presentation_port && m_runtime_publication)
+            m_running_game_presentation_port->restore_snapshot(m_runtime_publication->presentation);
+    }
+    m_pending_runtime_publication.reset();
+    m_pending_runtime_publication_events.clear();
     m_runtime_presentation.terminate(core::PresentationCancellationReason::ExplicitRequest);
     return true;
 }

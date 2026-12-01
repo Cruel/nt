@@ -2519,7 +2519,7 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
     presentation.set_function(
         "_play_motion",
         [binding](std::string interactable_name, std::string motion_name, sol::table policy,
-                  sol::optional<sol::table> options, bool await_completion,
+                  bool await_completion, sol::optional<sol::table> options,
                   sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto interactable =
@@ -2965,12 +2965,12 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
     noveltea["presentation"] = presentation;
     const auto presentation_wrappers = lua.safe_script(
         "noveltea.presentation.play_motion = function(interactable, motion, policy, options) "
-        "return noveltea.presentation._play_motion(interactable, motion, policy, options, false) "
+        "return noveltea.presentation._play_motion(interactable, motion, policy, false, options) "
         "end\n"
         "noveltea.presentation.play_motion_and_wait = function(interactable, motion, policy, "
         "options) "
-        "local ok, err = noveltea.presentation._play_motion(interactable, motion, policy, options, "
-        "true); "
+        "local ok, err = noveltea.presentation._play_motion(interactable, motion, policy, true, "
+        "options); "
         "if not ok then return false, err end; coroutine.yield(); return true, nil end",
         sol::script_pass_on_error);
     (void)presentation_wrappers;

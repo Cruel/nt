@@ -1308,14 +1308,15 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                                     passes.push_back(std::move(pass));
                             }
                         };
-                        if (operation) {
-                            const auto& finite =
-                                std::get<core::FinitePresentationOperation>(operation->operation);
+                        if (const auto* finite =
+                                operation ? std::get_if<core::FinitePresentationOperation>(
+                                                &operation->operation)
+                                          : nullptr) {
                             if (std::holds_alternative<core::WholeStageFiniteEffect>(
-                                    finite.effect) &&
-                                finite.common.revisions.source != snapshot.revision) {
+                                    finite->effect) &&
+                                finite->common.revisions.source != snapshot.revision) {
                                 if (const auto* source =
-                                        m_stage_presentation.frame(finite.common.revisions.source))
+                                        m_stage_presentation.frame(finite->common.revisions.source))
                                     append_surfaces(*source);
                             }
                         }

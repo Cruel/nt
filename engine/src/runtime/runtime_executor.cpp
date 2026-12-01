@@ -891,10 +891,14 @@ void RuntimeExecutor::commit_pending_presentation(bool retain_source) noexcept
     m_pending_presentation_source_dirty = true;
 }
 
-void RuntimeExecutor::rollback_pending_presentation() noexcept
+void RuntimeExecutor::rollback_pending_presentation(bool preserve_flow_stack) noexcept
 {
     if (m_pending_presentation_source_state) {
+        auto preserved_flow =
+            preserve_flow_stack ? std::optional{std::move(m_state.m_flow_stack)} : std::nullopt;
         m_state = std::move(*m_pending_presentation_source_state);
+        if (preserved_flow)
+            m_state.m_flow_stack = std::move(*preserved_flow);
         // The source was captured inside the Flow run that requested publication.
         m_flow.end_run();
         m_flow.abort_unpublished_navigation();

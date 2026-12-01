@@ -42,7 +42,8 @@ public:
     ~RuntimeSession() override;
 
     [[nodiscard]] RuntimeDispatchResult dispatch(const core::RuntimeInputMessage& input);
-    void settle_presentation_publication(core::PresentationOperationId operation, bool admitted);
+    bool settle_presentation_publication(core::PresentationOperationId operation, bool admitted);
+    bool cancel_pending_presentation_publication();
     [[nodiscard]] RuntimeDispatchResult publish_initial_state();
     [[nodiscard]] RuntimeDispatchResult commit_locale(std::string locale);
     [[nodiscard]] RuntimeDispatchResult reconcile_committed_locale_cues();

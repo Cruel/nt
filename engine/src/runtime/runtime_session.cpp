@@ -1767,29 +1767,54 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
     m_force_publication = false;
 }
 
-void RuntimeSession::settle_presentation_publication(core::PresentationOperationId operation,
+bool RuntimeSession::settle_presentation_publication(core::PresentationOperationId operation,
                                                      bool admitted)
 {
     assert_owner_thread();
     if (!m_pending_operation_publication || m_pending_operation_publication->operation != operation)
-        return;
+        return false;
 
     auto publication = std::move(*m_pending_operation_publication);
     m_pending_operation_publication.reset();
     if (admitted) {
         m_kernel->commit_pending_presentation();
-        return;
+        return true;
     }
 
-    m_kernel->rollback_pending_presentation();
+    const auto rejected_completion = m_pending_presentation;
+    const bool preserve_script_flow = rejected_completion &&
+                                      rejected_completion->operation == operation &&
+                                      rejected_completion->script.has_value();
+    m_kernel->rollback_pending_presentation(preserve_script_flow);
     m_current_publication = std::move(publication.previous);
     if (publication.previous_stages)
         m_stage_occurrences = std::move(*publication.previous_stages);
     m_pending_presentation = std::move(publication.previous_completion);
+    if (rejected_completion && rejected_completion->operation == operation) {
+        if (m_dialogue_presentation_wait &&
+            m_dialogue_presentation_wait->frame == rejected_completion->owner &&
+            m_dialogue_presentation_wait->completion == rejected_completion->completion) {
+            m_dialogue_presentation_wait.reset();
+        }
+        // An awaited Lua motion captured source state after suspending behind ScriptFlowBlocker;
+        // release that blocker and coroutine while preserving the post-yield Flow position so
+        // rejected publication advances cleanly instead of deadlocking or re-running the script.
+        if (rejected_completion->script)
+            (void)m_kernel->cancel_script(rejected_completion->owner, *rejected_completion->script);
+    }
     m_last_checkpoint_observation = std::move(publication.previous_checkpoint_observation);
     m_script_view = m_current_publication ? m_current_publication->gameplay_ui
                                           : core::TypedRuntimeUIViewState{};
     prune_scene_event_presentation_operations();
+    return true;
+}
+
+bool RuntimeSession::cancel_pending_presentation_publication()
+{
+    assert_owner_thread();
+    if (!m_pending_operation_publication)
+        return false;
+    return settle_presentation_publication(m_pending_operation_publication->operation, false);
 }
 
 RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& input)

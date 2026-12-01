@@ -25,6 +25,7 @@ struct RuntimePresentationDispatchResult {
     struct OperationPublication {
         core::PresentationOperationId operation;
         bool admitted;
+        std::vector<core::RuntimeInputMessage> fallback_cancel_inputs;
     };
     std::optional<OperationPublication> operation_publication;
     std::vector<core::RuntimeInputMessage> inputs;
@@ -123,8 +124,7 @@ private:
     realize(const core::CoordinatedOperationDelivery& delivery) override;
     void reset(core::PresentationCancellationReason reason) override;
     [[nodiscard]] core::Diagnostics poll_audio_preparations();
-    [[nodiscard]] RuntimePresentationDispatchResult
-    drain_backend_facts(std::optional<core::PresentationOperationId> rejected_publication = {});
+    [[nodiscard]] RuntimePresentationDispatchResult drain_backend_facts();
     [[nodiscard]] std::optional<core::RuntimeInputMessage>
     terminal_input(const core::PresentationOperationLifecycle& lifecycle, bool completed) const;
 

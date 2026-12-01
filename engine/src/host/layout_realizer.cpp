@@ -1447,6 +1447,21 @@ LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recrea
                 {diagnostic("layout_realizer.opacity_failed", "opacity", &realized.desired, &source,
                             "RuntimeUI rejected Layout opacity")});
         }
+        next_order.push_back(realized.document_id);
+    }
+
+    // Admit before showing candidates or unloading obsolete predecessors so rejected publications
+    // never fire candidate show handlers or discard live predecessor DOM/widget state.
+    if (admit) {
+        auto admitted = admit();
+        if (!admitted) {
+            rollback();
+            return admitted;
+        }
+    }
+
+    for (const auto& candidate : candidates) {
+        const auto& realized = candidate.realized;
         const bool visible =
             realized.desired.mounted.policy.visibility == core::LayoutVisibility::Visible;
         if (!m_backend.set_visible(realized.document_id, visible)) {
@@ -1456,7 +1471,6 @@ LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recrea
                 {diagnostic("layout_realizer.visibility_failed", "visibility", &realized.desired,
                             &source, "RuntimeUI rejected Layout visibility")});
         }
-        next_order.push_back(realized.document_id);
     }
     if (!m_backend.apply_order(next_order)) {
         rollback();
@@ -1478,14 +1492,6 @@ LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recrea
             return core::Result<void, core::Diagnostics>::failure(
                 {diagnostic("layout_realizer.remove_failed", "remove", &previous->desired, &source,
                             "RuntimeUI failed to remove obsolete Layout document")});
-        }
-    }
-
-    if (admit) {
-        auto admitted = admit();
-        if (!admitted) {
-            rollback();
-            return admitted;
         }
     }
 

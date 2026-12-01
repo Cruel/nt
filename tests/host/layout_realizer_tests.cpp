@@ -733,8 +733,9 @@ TEST_CASE("LayoutRealizer keeps the predecessor when final publication admission
     REQUIRE(predecessor);
 
     first.mounted.policy.visibility = core::LayoutVisibility::Hidden;
+    backend.calls.clear();
     bool attempted = false;
-    const auto failed = realizer.reconcile_layouts({first, second}, [&] {
+    const auto failed = realizer.reconcile_layouts({second}, [&] {
         attempted = true;
         return core::Result<void, core::Diagnostics>::failure(
             {{.code = "test.stale_candidate", .message = "Candidate leases no longer match"}});
@@ -748,6 +749,11 @@ TEST_CASE("LayoutRealizer keeps the predecessor when final publication admission
     CHECK(backend.visible_documents == std::unordered_set<std::string>{*predecessor});
     CHECK(backend.order == std::vector<std::string>{*predecessor});
     CHECK_FALSE(realizer.document_id(second.mounted.instance));
+    CHECK(std::find(backend.calls.begin(), backend.calls.end(), "unload:" + *predecessor) ==
+          backend.calls.end());
+    CHECK(std::none_of(backend.calls.begin(), backend.calls.end(), [&](const std::string& call) {
+        return call.starts_with("show:") && call != "show:" + *predecessor;
+    }));
     REQUIRE(backend.system_layout_documents.size() == 1);
     CHECK(backend.system_layout_documents.front().role ==
           core::compiled::SystemLayoutRole::GameHud);

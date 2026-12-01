@@ -330,7 +330,7 @@ public:
         return m_pending_presentation_source_room ? &*m_pending_presentation_source_room : nullptr;
     }
     void commit_pending_presentation(bool retain_source = false) noexcept;
-    void rollback_pending_presentation() noexcept;
+    void rollback_pending_presentation(bool preserve_flow_stack = false) noexcept;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     fail_pending_presentation(std::string code, std::string message);
 

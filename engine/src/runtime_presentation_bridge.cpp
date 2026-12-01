@@ -160,7 +160,7 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::flush()
                                : core::Result<void, core::Diagnostics>::failure(state.diagnostics);
         if (operation)
             result.operation_publication = RuntimePresentationDispatchResult::OperationPublication{
-                *operation, bool(committed)};
+                *operation, bool(committed), {}};
         if (!committed) {
             m_mandatory_asset_gate->rollback_candidate_on_owner();
             m_pending_mandatory_snapshot.reset();
@@ -172,19 +172,23 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::flush()
                                        .message = "Mandatory publication backend commit failed"}
                     : diagnostics.front();
             for (const auto& lifecycle : m_coordinator.lifecycles()) {
-                if ((operation &&
-                     lifecycle.metadata.operation != core::PresentationOperationRef{*operation}) ||
-                    !std::holds_alternative<core::PresentationOperationAccepted>(lifecycle.state))
+                if (!std::holds_alternative<core::PresentationOperationAccepted>(lifecycle.state))
                     continue;
-                m_backend_facts.push_back(
-                    {lifecycle.metadata.operation, lifecycle.metadata.sequence,
-                     lifecycle.metadata.owner,
-                     core::BackendOperationFailed{
-                         core::PresentationFailureDomain::WorldPresentation, failure}});
+                const auto domain =
+                    std::holds_alternative<core::AudioOperationId>(lifecycle.metadata.operation)
+                        ? core::PresentationFailureDomain::AudioPresentation
+                        : core::PresentationFailureDomain::WorldPresentation;
+                m_backend_facts.push_back({lifecycle.metadata.operation,
+                                           lifecycle.metadata.sequence, lifecycle.metadata.owner,
+                                           core::BackendOperationFailed{domain, failure}});
             }
-            auto terminal = drain_backend_facts(operation);
+            auto terminal = drain_backend_facts();
             if (terminal.diagnostics.empty())
                 terminal.diagnostics = diagnostics.empty() ? one(failure) : std::move(diagnostics);
+            if (result.operation_publication) {
+                result.operation_publication->fallback_cancel_inputs = std::move(terminal.inputs);
+                terminal.inputs.clear();
+            }
             append_dispatch_result(result, std::move(terminal));
             if (m_published_snapshot) {
                 auto restored = m_coordinator.reconcile_snapshot(*m_published_snapshot);
@@ -339,8 +343,7 @@ core::Diagnostics RuntimePresentationBridge::poll_audio_preparations()
     return diagnostics;
 }
 
-RuntimePresentationDispatchResult RuntimePresentationBridge::drain_backend_facts(
-    std::optional<core::PresentationOperationId> rejected_publication)
+RuntimePresentationDispatchResult RuntimePresentationBridge::drain_backend_facts()
 {
     RuntimePresentationDispatchResult result;
     auto facts = std::move(m_backend_facts);
@@ -359,9 +362,7 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::drain_backend_facts
             core::append_diagnostics(result.diagnostics, std::move(acknowledged).error());
             continue;
         }
-        if ((completed || failed) &&
-            (!rejected_publication ||
-             fact.operation != core::PresentationOperationRef{*rejected_publication})) {
+        if (completed || failed) {
             if (auto input = terminal_input(lifecycle, completed))
                 result.inputs.push_back(std::move(*input));
         }

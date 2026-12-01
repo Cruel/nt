@@ -4806,6 +4806,74 @@ TEST_CASE("runtime finite video motion uses prepared media endpoint instead of s
               .policy.loop_range->end == "end");
 }
 
+TEST_CASE("rejected host publication of an awaited Lua motion cancels the suspended script")
+{
+    const auto prepare_project = [](nlohmann::json& document) {
+        document["resources"]["assets"].push_back({{"id", "video-source"},
+                                                   {"kind", "video"},
+                                                   {"path", "assets/video/source.mp4"},
+                                                   {"aliases", nlohmann::json::array()}});
+        document["resources"]["animations"] = nlohmann::json::parse(
+            R"([{"id":"key-motion","canvas":{"width":64,"height":32},"defaultMotionId":"idle","motions":[{"id":"idle","kind":"video","video":{"kind":"asset","id":"video-source"},"markers":[{"id":"middle","timeMs":50}]}]}])");
+        auto key = std::ranges::find_if(document["definitions"]["interactables"],
+                                        [](const auto& value) { return value["id"] == "key"; });
+        REQUIRE(key != document["definitions"]["interactables"].end());
+        (*key)["presentation"]["visual"] = nlohmann::json::parse(
+            R"({"kind":"animation","animation":{"kind":"animation","id":"key-motion"},"motionId":null,"playback":null})");
+        auto& opening = document["definitions"]["scenes"][1];
+        opening["stage"] = {{"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}};
+        opening["program"]["events"] = scene_events(nlohmann::json::array(
+            {{{"id", "publish-stage"},
+              {"kind", "wait-duration"},
+              {"durationMs", 10},
+              {"skippable", true}},
+             {{"id", "motion-lua"},
+              {"kind", "run-lua"},
+              {"autosaveSafePoint", false},
+              {"mayYield", true},
+              {"source",
+               "local ok, err = noveltea.presentation.play_motion_and_wait('key', 'idle', "
+               "{['repeat']='once', rate=1, clock='gameplay'}); assert(ok, tostring(err)); "
+               "Game.set_prop('count', 99)"}},
+             set_global_property_instruction("after-motion", "count", 42)}));
+    };
+    const auto media_duration =
+        [](const core::AnimationId& animation,
+           const core::AnimationMotionId& motion) -> std::optional<std::uint64_t> {
+        if (animation.text() == "key-motion" && motion.text() == "idle")
+            return 167;
+        return std::nullopt;
+    };
+    Fixture fixture("scene-program.json", {}, prepare_project, media_duration);
+    fixture.presentation.defer_operation_publication = true;
+
+    auto started = fixture.session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
+    REQUIRE(started.diagnostics.empty());
+
+    auto triggered = fixture.session->dispatch(
+        core::RuntimeInputMessage{core::AdvanceTimeInput{std::chrono::milliseconds{10}}});
+    for (const auto& diagnostic : triggered.diagnostics)
+        UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+    REQUIRE(triggered.diagnostics.empty());
+    REQUIRE(fixture.presentation.presentation_operations.size() == 1);
+    const auto* operation = std::get_if<core::PlayMotionOperation>(
+        &fixture.presentation.presentation_operations.front());
+    REQUIRE(operation);
+    REQUIRE(fixture.session->presentation_state().blocker());
+    CHECK(std::holds_alternative<core::ScriptFlowBlocker>(
+        *fixture.session->presentation_state().blocker()));
+
+    CHECK(fixture.session->settle_presentation_publication(operation->common.id, false));
+    CHECK_FALSE(fixture.session->presentation_state().blocker());
+
+    auto resumed = fixture.session->dispatch(
+        core::RuntimeInputMessage{core::AdvanceTimeInput{std::chrono::milliseconds{0}}});
+    REQUIRE(resumed.diagnostics.empty());
+    CHECK(
+        fixture.session->gateway().global_property(make_id<core::PropertyIdTag>("count")).value() ==
+        core::RuntimeValue{std::int64_t{42}});
+}
+
 TEST_CASE("runtime Lua Material Parameters support Material Definition and Interactable scopes")
 {
     Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
