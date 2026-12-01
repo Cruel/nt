@@ -7,11 +7,6 @@
 
 namespace noveltea::core {
 
-struct RoomStageMount {
-    StageMountSlotId slot;
-    StageId stage;
-};
-
 // Legacy Scene-staged records carry invocation-qualified keys. Stage keys use their
 // authored identities instead; the mount already qualifies the invocation.
 struct RoomStageOrigins {

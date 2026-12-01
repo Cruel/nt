@@ -1,6 +1,6 @@
 import { lowerDialogueAndInteractionPrograms } from './authoring-compiler-dialogue-interaction-lowering';
 import { lowerSceneAndRoomPrograms } from './authoring-compiler-scene-room-lowering';
-import { lowerSharedAuthoringProject } from './authoring-compiler-shared-lowering';
+import { lowerSharedAuthoringProject, lowerSpatialAuthoringProject } from './authoring-compiler-shared-lowering';
 import { lowerManagedLuaLocalization } from './authoring-lua-localization-lowering';
 import { withPackageMessageIds } from './authoring-message-lowering';
 import { compileFlowPredictionIndex } from './flow-prediction-index-compiler';
@@ -344,30 +344,6 @@ export function compileAuthoringProjectValue(
   }
 
   addStage(context, 'semantic-validation', 'skipped');
-  // Do not publish a legacy compiled value that has silently lost authored
-  // spatial records or an explicit Room mount before the wire cutover.
-  for (const family of ['stages', 'compositions'] as const) {
-    if (Object.keys(project[family] ?? {}).length > 0)
-      context.diagnostics.push(
-        makeDiagnostic(
-          'COMPILER_SPATIAL_UNAVAILABLE',
-          'error',
-          `/${family}`,
-          'Spatial compilation is not yet available.',
-        ),
-      );
-  }
-  for (const [id, room] of Object.entries(project.rooms)) {
-    if (room.data.stages !== undefined)
-      context.diagnostics.push(
-        makeDiagnostic(
-          'COMPILER_SPATIAL_UNAVAILABLE',
-          'error',
-          `/rooms/${id}/data/stages`,
-          'Spatial compilation is not yet available.',
-        ),
-      );
-  }
   if (hasErrors(context.diagnostics)) {
     addSkippedStages(context, [
       'link',
@@ -390,6 +366,7 @@ export function compileAuthoringProjectValue(
     return finish(context);
   }
 
+  Object.assign(lowered.project, lowerSpatialAuthoringProject(project));
   const resourceDiagnostics = validateResourceClosure(lowered.project);
   context.diagnostics.push(...resourceDiagnostics);
   addStage(context, 'collect-resources', hasErrors(resourceDiagnostics) ? 'failed' : 'completed');

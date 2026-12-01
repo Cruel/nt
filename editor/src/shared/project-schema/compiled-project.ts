@@ -3,6 +3,7 @@ import { entityIdSchema, layoutContractIdSchema } from './authoring-common';
 import { imageSamplingValues } from './authoring-assets';
 import { motionPlaybackPolicySchema, animationMarkerSchema } from './authoring-animations';
 import { MAX_REFERENCE_RESOLUTION_DIMENSION } from './project-display-contract';
+import { spatialCameraSchema, spatialOutputSchema, spatialTransformSchema } from './authoring-spatial';
 
 /**
  * The sole gameplay JSON contract for the native decoder. This is
@@ -2632,7 +2633,64 @@ export const compiledDiagnosticSchema = strict({
   sortKey: strict({ code: z.string(), jsonPointer: z.string(), sourcePath: z.string() }),
 });
 
+const spatialMaterialApplicationSchema = strict({
+  material: materialReferenceSchema,
+  parameters: z.array(compiledMaterialApplicationParameterOverrideSchema),
+  textures: z.array(compiledMaterialApplicationTextureOverrideSchema),
+});
+const spatialRectSchema = strict({
+  x: finiteNumber, y: finiteNumber, width: positiveFiniteNumber, height: positiveFiniteNumber,
+});
+const spatialVec3Schema = z.tuple([finiteNumber, finiteNumber, finiteNumber]);
+const stageNodeWireFields = strict({
+  id,
+  transform: spatialTransformSchema.optional(),
+  visible: z.boolean().optional(),
+  bounds: spatialRectSchema.optional(),
+  zpos: finiteNumber.optional(),
+  zzoom: z.boolean().optional(),
+  flatten: z.boolean().optional(),
+  visual: compiledVisualSchema.optional(),
+  materialApplication: spatialMaterialApplicationSchema.optional(),
+  mesh: strict({
+    primitive: z.enum(['box', 'plane']),
+    size: z.tuple([positiveFiniteNumber, positiveFiniteNumber, positiveFiniteNumber]).optional(),
+    texture: assetReferenceSchema.optional(),
+    materialApplication: spatialMaterialApplicationSchema.optional(),
+    transparent: z.boolean().optional(),
+  }).optional(),
+  camera: spatialCameraSchema.optional(),
+  inputRegion: strict({
+    shape: z.enum(['bounds', 'rect', 'box']),
+    rect: spatialRectSchema.optional(),
+    minimum: spatialVec3Schema.optional(),
+    maximum: spatialVec3Schema.optional(),
+    alphaMask: assetReferenceSchema.optional(),
+    alphaThreshold: finiteNumber.min(0).max(1).optional(),
+    sampleVisualAlpha: z.boolean().optional(),
+    target: z.discriminatedUnion('kind', [
+      strict({ kind: z.literal('feature'), room: roomReferenceSchema, feature: id }),
+      strict({ kind: z.literal('exit'), room: roomReferenceSchema, exit: id }),
+    ]).optional(),
+  }).optional(),
+  layoutSurface: strict({
+    layout: layoutReferenceSchema,
+    surface: id,
+    materialApplication: spatialMaterialApplicationSchema.optional(),
+  }).optional(),
+  composition: typedReference('composition').optional(),
+});
+export type StageNodeWire = z.infer<typeof stageNodeWireFields> & { children?: StageNodeWire[] };
+const stageNodeWireSchema: z.ZodType<StageNodeWire> = z.lazy(() =>
+  stageNodeWireFields.extend({ children: z.array(stageNodeWireSchema).optional() }),
+);
 export const compiledProjectWireSchema = strict({
+  stages: z.array(strict({
+    id, space: z.enum(['canvas-2d', 'world-3d']), nodes: z.array(stageNodeWireSchema),
+    outputs: z.array(spatialOutputSchema).optional(),
+  })).optional(),
+  compositions: z.array(strict({ id, nodes: z.array(stageNodeWireSchema) })).optional(),
+  roomStageMounts: z.record(id, z.array(strict({ slotId: id, stage: typedReference('stage') }))).optional(),
   archetypes: z.array(archetypeDefinitionSchema),
   definitions: strict({
     characters: z.array(characterDefinitionSchema),
@@ -2901,6 +2959,9 @@ export function computeCompiledProjectSaveContract(project: CompiledProjectWire)
       scripts: project.resources.scripts as CanonicalJson,
     },
     traits: project.traits as CanonicalJson,
+    ...(project.stages !== undefined ? { stages: project.stages as CanonicalJson } : {}),
+    ...(project.compositions !== undefined ? { compositions: project.compositions as CanonicalJson } : {}),
+    ...(project.roomStageMounts !== undefined ? { roomStageMounts: project.roomStageMounts as CanonicalJson } : {}),
   };
   const canonical = JSON.stringify(canonicalizeJson(projection));
   const digest = [2166136261, 2246822507, 3266489909, 668265263]

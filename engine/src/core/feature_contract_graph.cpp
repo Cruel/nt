@@ -45,6 +45,45 @@ void append_mounts(std::vector<FeatureDependency>& roots, std::span<const StageM
 
 } // namespace
 
+FeatureResources
+compiled_feature_resources(std::span<const compiled::AssetResource> assets,
+                           std::span<const compiled::AnimationResource> animations,
+                           std::span<const compiled::LayoutResource> layouts,
+                           std::span<const compiled::MaterialInterfaceResource> materials)
+{
+    FeatureResources result;
+    for (const auto& asset : assets)
+        result.try_emplace(asset.id);
+    for (const auto& material : materials)
+        result.try_emplace(material.id);
+    for (const auto& animation : animations) {
+        auto& edges = result[animation.id];
+        for (const auto& motion : animation.motions) {
+            for (const auto& frame : motion.frames)
+                edges.emplace_back(frame.image);
+            if (motion.video)
+                edges.emplace_back(*motion.video);
+        }
+    }
+    for (const auto& layout : layouts) {
+        auto& edges = result[layout.id];
+        for (const auto* source : {&layout.rml, &layout.rcss, &layout.lua})
+            if (const auto* asset = std::get_if<compiled::AssetLayoutSource>(source))
+                edges.emplace_back(asset->asset);
+        for (const auto* dependencies :
+             {&layout.dependencies.fonts, &layout.dependencies.images,
+              &layout.dependencies.stylesheets, &layout.dependencies.data})
+            for (const auto& asset : *dependencies)
+                edges.emplace_back(asset);
+        for (const auto& application : layout.dependencies.materials) {
+            edges.emplace_back(application.material);
+            for (const auto& texture : application.textures)
+                edges.emplace_back(texture.source);
+        }
+    }
+    return result;
+}
+
 Result<FeatureContractGraph, Diagnostics>
 FeatureContractGraph::compile(const SpatialDefinitions& definitions,
                               const FeatureResources& resources)
@@ -139,6 +178,18 @@ FeatureContractGraph::compile(const SpatialDefinitions& definitions,
         if (id != composition.id || !collect(collect, entry, composition.nodes, 0))
             return graph_error<FeatureContractGraph>("spatial.invalid_composition",
                                                      "Invalid Composition: " + id.text());
+    }
+    for (const auto& [room, mounts] : definitions.room_mounts) {
+        std::set<StageMountSlotId> slots;
+        for (const auto& mount : mounts) {
+            if (!slots.insert(mount.slot).second)
+                return graph_error<FeatureContractGraph>("spatial.duplicate_mount",
+                                                         "Duplicate Stage mount slot in Room: " +
+                                                             room.text());
+            if (!definitions.stages.contains(mount.stage))
+                return graph_error<FeatureContractGraph>(
+                    "spatial.missing_stage", "Unknown mounted Stage: " + mount.stage.text());
+        }
     }
 
     // Validate every declared Composition, not just those currently mounted. Memoized expansion

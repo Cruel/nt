@@ -1,4 +1,5 @@
 #include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/feature_contract_graph.hpp"
 
 #include "compiled_project_validation.hpp"
 
@@ -794,10 +795,27 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
     if (!diagnostics.empty())
         return Result<CompiledProject, Diagnostics>::failure(std::move(diagnostics));
 
-    return Result<CompiledProject, Diagnostics>::success(CompiledProject(std::move(input)));
+    std::shared_ptr<const FeatureContractGraph> features;
+    if (input.spatial) {
+        for (const auto& [room, mounts] : input.spatial->room_mounts) {
+            (void)mounts;
+            if (!rooms_index.contains(room))
+                return Result<CompiledProject, Diagnostics>::failure(
+                    invalid_model("Unknown spatial mount Room: " + room.text()));
+        }
+        auto graph = FeatureContractGraph::compile(
+            *input.spatial, compiled_feature_resources(input.assets, input.animations,
+                                                       input.layouts, input.material_interfaces));
+        if (!graph)
+            return Result<CompiledProject, Diagnostics>::failure(std::move(graph.error()));
+        features = std::make_shared<const FeatureContractGraph>(std::move(graph.value()));
+    }
+    return Result<CompiledProject, Diagnostics>::success(
+        CompiledProject(std::move(input), std::move(features)));
 }
 
-CompiledProject::CompiledProject(compiled::CompiledProjectInput input)
+CompiledProject::CompiledProject(compiled::CompiledProjectInput input,
+                                 std::shared_ptr<const FeatureContractGraph> features)
     : m_identity(std::move(input.identity)), m_settings(std::move(input.settings)),
       m_entrypoint(std::move(input.entrypoint)),
       m_flow_prediction(std::move(input.flow_prediction)),
@@ -814,7 +832,8 @@ CompiledProject::CompiledProject(compiled::CompiledProjectInput input)
       m_verbs(std::move(input.verbs)), m_interactions(std::move(input.interactions)),
       m_undefined_interaction_program(std::move(input.undefined_interaction_program)),
       m_scenes(std::move(input.scenes)), m_dialogues(std::move(input.dialogues)),
-      m_maps(std::move(input.maps))
+      m_maps(std::move(input.maps)), m_spatial(std::move(input.spatial)),
+      m_feature_contract(std::move(features))
 {
     Diagnostics unused;
 #define INDEX(id_type, singular, plural, expression, label)                                        \

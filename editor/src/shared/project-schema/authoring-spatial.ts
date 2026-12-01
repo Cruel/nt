@@ -15,7 +15,7 @@ const positive = finite.positive();
 const vec3 = z.tuple([finite, finite, finite]);
 const size3 = z.tuple([positive, positive, positive]);
 const rect = z.object({ x: finite, y: finite, width: positive, height: positive }).strict();
-const transform = z
+export const spatialTransformSchema = z
   .object({
     position: vec3.optional(),
     rotationDeg: vec3.optional(),
@@ -25,7 +25,7 @@ const transform = z
   })
   .strict();
 
-const camera = z.discriminatedUnion('projection', [
+export const spatialCameraSchema = z.discriminatedUnion('projection', [
   z
     .object({
       projection: z.literal('canvas-2d'),
@@ -100,7 +100,7 @@ const layoutSurface = z
 const nodeFields = z
   .object({
     id: entityIdSchema,
-    transform: transform.optional(),
+    transform: spatialTransformSchema.optional(),
     visible: z.boolean().optional(),
     bounds: rect.optional(),
     zpos: finite.optional(),
@@ -109,7 +109,7 @@ const nodeFields = z
     visual: visualSchema.optional(),
     materialApplication: materialApplicationSchema.optional(),
     mesh: mesh.optional(),
-    camera: camera.optional(),
+    camera: spatialCameraSchema.optional(),
     inputRegion: inputRegion.optional(),
     layoutSurface: layoutSurface.optional(),
     composition: compositionRefSchema.optional(),
@@ -126,7 +126,7 @@ const cameraAddress = z
     terminal: z.array(entityIdSchema).min(1),
   })
   .strict();
-const output = z
+export const spatialOutputSchema = z
   .object({
     camera: cameraAddress,
     target: z.discriminatedUnion('kind', [
@@ -148,7 +148,7 @@ export const stageDataSchema = z
     kind: z.literal('stage'),
     space: z.enum(['canvas-2d', 'world-3d']),
     nodes: z.array(stageNodeSchema),
-    outputs: z.array(output).optional(),
+    outputs: z.array(spatialOutputSchema).optional(),
   })
   .strict();
 

@@ -3,6 +3,7 @@
 
 #include <noveltea/core/compiled_project_codec.hpp>
 #include <noveltea/core/json_access.hpp>
+#include <noveltea/core/feature_contract_graph.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -90,6 +91,43 @@ TEST_CASE("compiled project shared decoder consumes every golden boundary")
         CHECK(document == original);
         CHECK(result.value().identity.id.text().starts_with("golden-"));
     }
+}
+
+TEST_CASE("compiled spatial wire preserves mounts and derives optional features", "[spatial]")
+{
+    auto document = fixture("minimal");
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"world","space":"world-3d","nodes":[
+        {"id":"cam","camera":{"projection":"perspective-3d","fovDeg":50}},
+        {"id":"box","mesh":{"primitive":"box","size":[1,2,3]},
+         "inputRegion":{"shape":"bounds"}}
+      ]}
+    ])");
+    document["roomStageMounts"] = nlohmann::json::parse(
+        R"({"start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]})");
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    REQUIRE(project.value().spatial());
+    REQUIRE(project.value().feature_contract());
+    CHECK(project.value().feature_contract()->required_features() ==
+          std::set<std::string>{"spatial-3d"});
+    const auto& stage = project.value().spatial()->stages.begin()->second;
+    CHECK(stage.outputs.size() == 1);
+    const auto& mesh = std::get<Mesh>(stage.nodes[1].attachments.front());
+    CHECK(mesh.size == Vec3{1, 2, 3});
+    CHECK(std::holds_alternative<InputBox>(
+        std::get<InputRegion>(stage.nodes[1].attachments.back()).shape));
+    document["compositions"] = nlohmann::json::parse(R"([
+      {"id":"cycle","nodes":[{"id":"self","composition":{"kind":"composition","id":"cycle"}}]}
+    ])");
+    project = decode_compiled_project(document);
+    REQUIRE_FALSE(project);
+    CHECK(has_code(project.error(), "spatial.composition_cycle"));
+    document.erase("compositions");
+    document["roomStageMounts"]["start"].push_back(document["roomStageMounts"]["start"][0]);
+    project = decode_compiled_project(document);
+    REQUIRE_FALSE(project);
+    CHECK(has_code(project.error(), "spatial.duplicate_mount"));
 }
 
 TEST_CASE("compiled Material integers preserve the exact float-backed ABI boundary")

@@ -12,6 +12,14 @@ using FeatureDependency =
 using FeatureResource = std::variant<AssetId, AnimationId, MaterialId, LayoutId>;
 using FeatureResources = std::map<FeatureResource, std::vector<FeatureResource>>;
 
+// The immutable compiled catalog is the resource edge authority. A package
+// adapter can supply additional Material texture edges from its shader metadata.
+[[nodiscard]] FeatureResources
+compiled_feature_resources(std::span<const compiled::AssetResource> assets,
+                           std::span<const compiled::AnimationResource> animations,
+                           std::span<const compiled::LayoutResource> layouts,
+                           std::span<const compiled::MaterialInterfaceResource> materials);
+
 inline constexpr std::string_view spatial_3d_feature = "spatial-3d";
 
 struct FeatureClosure {

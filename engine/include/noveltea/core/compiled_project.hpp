@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <array>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -21,6 +22,8 @@
 #include <vector>
 
 namespace noveltea::core {
+struct SpatialDefinitions;
+class FeatureContractGraph;
 enum class PresentationPlane : std::uint8_t;
 enum class LayoutClockDomain : std::uint8_t;
 } // namespace noveltea::core
@@ -2401,6 +2404,7 @@ struct CompiledProjectInput {
     std::vector<SceneDefinition> scenes;
     std::vector<DialogueDefinition> dialogues;
     std::vector<MapDefinition> maps;
+    std::shared_ptr<const SpatialDefinitions> spatial = {};
 };
 
 } // namespace noveltea::core::compiled
@@ -2514,6 +2518,11 @@ public:
     {
         return m_maps;
     }
+    [[nodiscard]] const SpatialDefinitions* spatial() const noexcept { return m_spatial.get(); }
+    [[nodiscard]] const FeatureContractGraph* feature_contract() const noexcept
+    {
+        return m_feature_contract.get();
+    }
 
     [[nodiscard]] const PropertyDefinition* find_property(const PropertyId& id) const noexcept;
     [[nodiscard]] const PropertyDefinition* find_property(const PropertyOwnerRef& owner,
@@ -2554,7 +2563,8 @@ public:
     [[nodiscard]] const compiled::MapDefinition* find_map(const MapId& id) const noexcept;
 
 private:
-    explicit CompiledProject(compiled::CompiledProjectInput input);
+    explicit CompiledProject(compiled::CompiledProjectInput input,
+                             std::shared_ptr<const FeatureContractGraph> features);
 
     compiled::ProjectIdentity m_identity;
     compiled::RuntimeSettings m_settings;
@@ -2582,6 +2592,8 @@ private:
     std::vector<compiled::SceneDefinition> m_scenes;
     std::vector<compiled::DialogueDefinition> m_dialogues;
     std::vector<compiled::MapDefinition> m_maps;
+    std::shared_ptr<const SpatialDefinitions> m_spatial;
+    std::shared_ptr<const FeatureContractGraph> m_feature_contract;
 
 #define NOVELTEA_COMPILED_INDEX(type, name) std::unordered_map<type, std::size_t> m_##name##_index
     NOVELTEA_COMPILED_INDEX(PropertyId, property);

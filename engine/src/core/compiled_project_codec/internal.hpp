@@ -59,6 +59,9 @@ public:
     }
 };
 
+std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder&,
+                                                                     const nlohmann::json&);
+
 template<class T> bool assign(std::optional<T>& source, T& destination)
 {
     if (!source)

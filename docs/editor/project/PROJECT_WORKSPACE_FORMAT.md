@@ -146,9 +146,12 @@ Composition `data.nodes` holds a reusable node tree. Node `composition` and
 asset/layout references use bare IDs. Rooms may declare `data.stages` as an
 ordered sequence of `{slotId, stage}` mounts. No numeric stacking field is
 admitted. Absent mounts retain the existing Room source representation; an
-explicit empty mount list is distinct from absence. Until the compiled spatial
-wire cutover, compilation rejects these spatial records and explicit mounts
-rather than publishing a package that drops them.
+explicit empty mount list is distinct from absence. Compilation retains these
+records and their ordered mounts in the compiled Project. Spatial dependencies
+are validated using the Feature Contract Graph; package inclusion follows its
+declared resource closure. A player without spatial-3d support rejects a
+Project that requires that feature, even when its package was produced by a
+headless compiler.
 
 Room and Map records use `records/rooms/<id>.yaml` and `records/maps/<id>.yaml`. Their
 restricted YAML omits the redundant `data.kind`; statically typed references use bare IDs,

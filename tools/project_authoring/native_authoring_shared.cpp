@@ -1589,4 +1589,71 @@ Json effective_room_authoring_data(const Json& project, const std::string& id, b
 }
 
 Json lower_subject_selector(const Json& source) { return selector(source); }
+Json lower_spatial_authoring_project(const Json& project)
+{
+    const auto lower_node = [&](const auto& self, Json node) -> Json {
+        if (node.contains("visual"))
+            node["visual"] = visual(node.at("visual"));
+        const auto lower_application = [](Json& owner) {
+            if (!owner.contains("materialApplication"))
+                return;
+            const auto lowered = material_application(owner.at("materialApplication"));
+            owner["materialApplication"] = {
+                {"material", lowered.at("material")},
+                {"parameters", lowered.value("materialParameters", Json::array())},
+                {"textures", lowered.value("materialTextures", Json::array())}};
+        };
+        lower_application(node);
+        if (node.contains("composition"))
+            node["composition"] = reference(node.at("composition"), "composition");
+        if (node.contains("mesh")) {
+            auto& mesh = node["mesh"];
+            if (mesh.contains("texture"))
+                mesh["texture"] = reference(mesh.at("texture"), "asset");
+            lower_application(mesh);
+        }
+        if (node.contains("layoutSurface")) {
+            auto& surface = node["layoutSurface"];
+            surface["layout"] = reference(surface.at("layout"), "layout");
+            lower_application(surface);
+        }
+        if (node.contains("inputRegion")) {
+            auto& region = node["inputRegion"];
+            if (region.contains("alphaMask"))
+                region["alphaMask"] = reference(region.at("alphaMask"), "asset");
+            if (region.contains("target"))
+                region["target"]["room"] = reference(region.at("target").at("room"), "room");
+        }
+        if (node.contains("children"))
+            for (auto& child : node["children"])
+                child = self(self, std::move(child));
+        return node;
+    };
+    Json result = Json::object();
+    for (const auto* family : {"stages", "compositions"}) {
+        const auto& records = object(project, family);
+        if (records.empty())
+            continue;
+        auto& output = result[family] = Json::array();
+        for (const auto& [id, record] : records.items()) {
+            Json lowered = record.at("data");
+            lowered.erase("kind");
+            lowered["id"] = id;
+            for (auto& node : lowered["nodes"])
+                node = lower_node(lower_node, std::move(node));
+            output.push_back(std::move(lowered));
+        }
+    }
+    for (const auto& [id, record] : object(project, "rooms").items()) {
+        (void)record;
+        const auto data = effective_room_authoring_data(project, id, false);
+        if (!data.contains("stages"))
+            continue;
+        auto mounts = data.at("stages");
+        for (auto& mount : mounts)
+            mount["stage"] = reference(mount.at("stage"), "stage");
+        result["roomStageMounts"][id] = std::move(mounts);
+    }
+    return result;
+}
 } // namespace noveltea::cli

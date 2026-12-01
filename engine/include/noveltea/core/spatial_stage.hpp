@@ -91,9 +91,10 @@ enum class MeshPrimitive {
 };
 struct Mesh {
     MeshPrimitive primitive;
-    std::optional<AssetId> texture;
-    std::optional<compiled::MaterialApplication> material;
+    std::optional<AssetId> texture = std::nullopt;
+    std::optional<compiled::MaterialApplication> material = std::nullopt;
     bool transparent = false;
+    Vec3 size{1, 1, 1};
     bool operator==(const Mesh&) const = default;
 };
 
@@ -110,7 +111,7 @@ struct InputBox {
 struct InputRegion {
     InputRegionId id;
     std::variant<Rect, InputBox> shape;
-    std::optional<AssetId> alpha_mask;
+    std::optional<AssetId> alpha_mask = std::nullopt;
     float alpha_threshold = 0.5f;
     // Animated and video-backed Regions sample their owning Visual, not a fixed image.
     bool sample_visual_alpha = false;
@@ -120,6 +121,7 @@ struct InputRegion {
     Rect source_uv{0, 0, 1, 1};
     bool include_max_x = true;
     bool include_max_y = true;
+    std::optional<compiled::ResolvedHotspotTarget> target = std::nullopt;
     bool operator==(const InputRegion&) const = default;
 };
 
@@ -180,6 +182,11 @@ struct Composition {
 
 struct StageMount {
     StageMountKey key;
+    StageId stage;
+};
+
+struct RoomStageMount {
+    StageMountSlotId slot;
     StageId stage;
 };
 
@@ -279,6 +286,9 @@ pick_world_hit(const std::vector<SpatialPickCandidate>& candidates);
 struct SpatialDefinitions {
     std::map<StageId, Stage> stages;
     std::map<CompositionId, Composition> compositions;
+    // Missing Room entry means legacy lowering. A present empty list is
+    // explicitly empty and must not synthesize a legacy Canvas.
+    std::map<RoomId, std::vector<RoomStageMount>> room_mounts = {};
 };
 
 inline constexpr std::size_t max_composition_depth = 16;

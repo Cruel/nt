@@ -315,16 +315,6 @@ void validate_closure(const Json& wire)
 
 Json compile_native_compiled_project(const Json& project)
 {
-    // Until the spatial wire and Save Contract cutover land together, never
-    // silently discard an authored Stage, Composition, or explicit mount.
-    for (const auto* family : {"stages", "compositions"})
-        if (!object(project, family).empty())
-            throw std::runtime_error(std::string("at /") + family +
-                                     ": Spatial compilation is not yet available.");
-    for (const auto& [id, room] : object(project, "rooms").items())
-        if (object(room, "data").contains("stages"))
-            throw std::runtime_error("at /rooms/" + id +
-                                     "/data/stages: Spatial compilation is not yet available.");
     if (!project.contains("entrypoint") || project.at("entrypoint").is_null())
         throw std::runtime_error("at /entrypoint: A Room, Scene, or Dialogue entrypoint is "
                                  "required for compiled gameplay.");
@@ -342,6 +332,7 @@ Json compile_native_compiled_project(const Json& project)
     wire["localization"] = localization(project, messages);
     wire["schema"] = "noveltea.compiled.project";
     wire["schemaVersion"] = 1;
+    wire.update(lower_spatial_authoring_project(project));
     validate_closure(wire);
     if (const auto flow = compile_native_flow_prediction(wire, object(project, "prefetchHints")))
         wire["flowPrediction"] = *flow;

@@ -3,6 +3,7 @@
 #include "noveltea/assets/asset_source.hpp"
 #include "noveltea/core/compiled_package_codec.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/player_bootstrap.hpp"
 #include "noveltea/core/package_export.hpp"
 #include "noveltea/core/json_access.hpp"
@@ -57,6 +58,19 @@ core::Diagnostics load_failure(std::string code, std::string message, std::strin
     return {{.code = std::move(code),
              .message = std::move(message),
              .source_path = std::move(source_path)}};
+}
+
+core::Diagnostics unsupported_features(const core::CompiledProject& project)
+{
+    core::Diagnostics diagnostics;
+    // Until a player renderer advertises spatial support, the compiled feature
+    // set is empty. Headless decoding and package preparation remain available.
+    if (const auto* graph = project.feature_contract()) {
+        for (const auto& feature : graph->missing_compiled_features({}))
+            diagnostics.push_back({.code = "content.compiled_feature_unsupported",
+                                   .message = "Player does not support compiled feature: " + feature});
+    }
+    return diagnostics;
 }
 
 std::string package_entry_source(std::string_view package_path, std::string_view entry_path)
@@ -389,6 +403,11 @@ resolve_indexed_runtime_package(std::shared_ptr<assets::ZipAssetSource> package_
         return core::Result<ResolvedRunningGameSource, core::Diagnostics>::failure(
             std::move(decoded_package).error());
 
+    if (auto diagnostics = unsupported_features(decoded_package.value_if()->project());
+        !diagnostics.empty())
+        return core::Result<ResolvedRunningGameSource, core::Diagnostics>::failure(
+            std::move(diagnostics));
+
     runtime_locale = startup_runtime_locale(decoded_package.value_if()->project().localization(),
                                             runtime_locale);
     assets::AssetManager::NamespaceMounts project_mounts;
@@ -531,6 +550,9 @@ resolve_running_game_source(assets::AssetManager& assets, std::string_view logic
         return core::Result<ResolvedRunningGameSource, core::Diagnostics>::failure(
             std::move(project).error());
     }
+    if (auto diagnostics = unsupported_features(*project.value_if()); !diagnostics.empty())
+        return core::Result<ResolvedRunningGameSource, core::Diagnostics>::failure(
+            std::move(diagnostics));
 
     std::optional<ShaderMaterialProject> shader_materials;
     auto shader_text = assets.read_text("project:/shader-materials.json");
@@ -584,6 +606,9 @@ load_running_game(RunningGameLoadInput input, ScriptCertificationPort& script_ce
                   ScriptInvocationPort& scripts, PresentationRuntimePort& presentation,
                   core::TypedSaveSlotStore& saves)
 {
+    if (auto diagnostics = unsupported_features(input.package.project()); !diagnostics.empty())
+        return core::Result<std::unique_ptr<RunningGame>, core::Diagnostics>::failure(
+            std::move(diagnostics));
     static presentation::RuntimePresentationModel presentation_model;
     return RunningGame::create(std::move(input.package), script_certifier, scripts,
                                presentation_model, presentation, saves,

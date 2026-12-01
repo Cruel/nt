@@ -108,6 +108,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_content
     engine/src/core/compiled_project_codec/project_fields.cpp
     engine/src/core/compiled_project_codec/scene_decoder.cpp
     engine/src/core/compiled_project_codec/shared_values.cpp
+    engine/src/core/compiled_project_codec/spatial_decoder.cpp
     engine/src/core/compiled_project_wire.hpp
     engine/src/core/json_decoder.hpp
     engine/src/core/motion_policy_codec.hpp

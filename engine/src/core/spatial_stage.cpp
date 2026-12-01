@@ -238,10 +238,18 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 !valid_rectangle(visual->bounds) || !valid_source_uv(visual->source_uv))
                 return fail<void>("spatial.invalid_visual",
                                   "Visual needs a source, color, or Material and valid bounds");
-        } else if (canvas && std::holds_alternative<Mesh>(attachment)) {
-            return fail<void>("spatial.cross_space_mesh", "Mesh requires a 3D World Stage");
+        } else if (const auto* mesh = std::get_if<Mesh>(&attachment)) {
+            if (canvas)
+                return fail<void>("spatial.cross_space_mesh", "Mesh requires a 3D World Stage");
+            if (!std::isfinite(mesh->size.x) || !std::isfinite(mesh->size.y) ||
+                !std::isfinite(mesh->size.z) || mesh->size.x <= 0 || mesh->size.y <= 0 ||
+                mesh->size.z <= 0)
+                return fail<void>("spatial.invalid_mesh_size",
+                                  "Mesh size must be finite and positive");
         }
     }
+    if (space == StageSpace::World3D && node.flatten)
+        return fail<void>("spatial.cross_space_flatten", "Group flatten requires a Canvas Stage");
     return Result<void, Diagnostics>::success();
 }
 

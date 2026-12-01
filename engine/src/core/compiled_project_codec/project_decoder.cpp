@@ -937,10 +937,26 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
 {
     Decoder decoder(source_path);
     if (!decoder.object(document, "",
-                        {"archetypes", "bootstrapModule", "definitions", "entrypoint",
-                         "flowPrediction", "interactableInstances", "inventories", "localization",
-                         "project", "properties", "resources", "saveContract", "schema",
-                         "schemaVersion", "settings", "traits", "undefinedInteractionProgram"}))
+                        {"archetypes",
+                         "bootstrapModule",
+                         "definitions",
+                         "entrypoint",
+                         "flowPrediction",
+                         "interactableInstances",
+                         "inventories",
+                         "localization",
+                         "project",
+                         "properties",
+                         "resources",
+                         "saveContract",
+                         "schema",
+                         "schemaVersion",
+                         "settings",
+                         "traits",
+                         "undefinedInteractionProgram",
+                         "stages",
+                         "compositions",
+                         "roomStageMounts"}))
         return Result<SharedProject, Diagnostics>::failure(decoder.take_diagnostics());
 
     const auto* schema_value = decoder.member(document, "schema", "");
@@ -965,6 +981,7 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
     const auto undefined_interaction_iter = document.find("undefinedInteractionProgram");
     const auto* undefined_interaction_value =
         undefined_interaction_iter == document.end() ? nullptr : &*undefined_interaction_iter;
+    auto spatial = decode_spatial_definitions(decoder, document);
 
     auto schema = schema_value ? decoder.string(*schema_value, "/schema") : std::nullopt;
     if (schema && *schema != "noveltea.compiled.project") {
@@ -1645,7 +1662,8 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                       std::move(undefined_interaction_program),
                       std::move(*scenes),
                       std::move(*dialogues),
-                      std::move(*maps)});
+                      std::move(*maps),
+                      std::move(spatial)});
 }
 
 } // namespace noveltea::core::compiled::wire
