@@ -1205,6 +1205,7 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const nlohmann::json&
                   std::move(*saved_log),
                   std::move(*saved_timers),
                   std::move(*saved_completions),
+                  std::move(saved_presentation->stage_desired),
                   std::move(saved_presentation->background_overrides),
                   std::move(saved_presentation->camera_views),
                   std::move(saved_presentation->actors),
@@ -1230,6 +1231,32 @@ Result<SaveState, Diagnostics> decode_save_state_impl(const CompiledProject& pro
                                                       const nlohmann::json& document,
                                                       std::string source_path)
 {
+    // Compatibility is independent of the presentation wire shape. A retired
+    // save can have a valid envelope even though its payload is no longer admitted.
+    Decoder envelope(source_path);
+    const auto* schema = envelope.member(document, "schema", "");
+    const auto* metadata = envelope.member(document, "metadata", "");
+    const auto schema_name = schema ? envelope.string(*schema, "/schema") : std::nullopt;
+    if (schema_name && *schema_name == k_schema && metadata &&
+        envelope.object(*metadata, "/metadata", {"project", "projectVersion", "saveContract"})) {
+        const auto* project_value = envelope.member(*metadata, "project", "/metadata");
+        const auto* version = envelope.member(*metadata, "projectVersion", "/metadata");
+        const auto* contract = envelope.member(*metadata, "saveContract", "/metadata");
+        const auto project_id = project_value
+                                    ? envelope.id<ProjectId>(*project_value, "/metadata/project")
+                                    : std::nullopt;
+        const auto project_version =
+            version ? envelope.string(*version, "/metadata/projectVersion") : std::nullopt;
+        const auto save_contract =
+            contract ? envelope.string(*contract, "/metadata/saveContract") : std::nullopt;
+        if (!envelope.failed() && project_id && project_version && save_contract &&
+            *project_id == project.identity().id && *save_contract != project.save_contract()) {
+            return Result<SaveState, Diagnostics>::failure(Diagnostics{
+                Diagnostic{.code = "save_codec.contract_mismatch",
+                           .message = "Save Contract does not match the loaded compiled project.",
+                           .source_path = source_path}});
+        }
+    }
     auto decoded = decode_save_state_wire_impl(document, source_path);
     if (!decoded)
         return decoded;

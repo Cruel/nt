@@ -11,7 +11,7 @@ import { spatialCameraSchema, spatialOutputSchema, spatialTransformSchema } from
  */
 export const COMPILED_PROJECT_SCHEMA = 'noveltea.compiled.project' as const;
 export const COMPILED_PROJECT_FORMAT_VERSION = 1 as const;
-export const COMPILED_PROJECT_SAVE_CONTRACT_PATTERN = /^sc1:[0-9a-f]{32}$/u;
+export const COMPILED_PROJECT_SAVE_CONTRACT_PATTERN = /^sc2:[0-9a-f]{32}$/u;
 
 const strict = <Shape extends z.ZodRawShape>(shape: Shape) => z.object(shape).strict();
 const id = entityIdSchema;
@@ -2925,7 +2925,7 @@ function fnv1a32(value: string, seed: number): string {
  * deliberately excluded; persistent declarations, executable checkpoint-addressable definitions,
  * Bootstrap/module code, and referenced resource identities are included.
  */
-export function computeCompiledProjectSaveContract(project: CompiledProjectWire): `sc1:${string}` {
+export function computeCompiledProjectSaveContract(project: CompiledProjectWire): `sc2:${string}` {
   const projection: CanonicalJson = {
     bootstrapModule: project.bootstrapModule as CanonicalJson,
     archetypes: project.archetypes as CanonicalJson,
@@ -2967,7 +2967,7 @@ export function computeCompiledProjectSaveContract(project: CompiledProjectWire)
   const digest = [2166136261, 2246822507, 3266489909, 668265263]
     .map((seed) => fnv1a32(canonical, seed))
     .join('');
-  return `sc1:${digest}`;
+  return `sc2:${digest}`;
 }
 
 /**

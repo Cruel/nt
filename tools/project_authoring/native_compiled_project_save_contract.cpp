@@ -122,7 +122,7 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
     std::array<std::uint32_t, 4> hash{2166136261u, 2246822507u, 3266489909u, 668265263u};
     fold_utf16(serialized, hash);
     std::ostringstream output;
-    output << "sc1:" << std::hex << std::setfill('0');
+    output << "sc2:" << std::hex << std::setfill('0');
     for (const auto value : hash)
         output << std::setw(8) << value;
     return output.str();

@@ -8,6 +8,7 @@
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/room_presentation_contracts.hpp"
 #include "noveltea/core/runtime_instance.hpp"
+#include "noveltea/core/stage_node_key.hpp"
 
 #include <cstddef>
 #include <chrono>
@@ -165,6 +166,7 @@ protected:
 
     PresentationSessionId m_presentation_session;
     ShellPresentationScopeId m_shell_presentation_scope;
+    StageDesiredState m_stage_desired;
     std::vector<DesiredBackgroundOverride> m_background_overrides;
     std::vector<DesiredCameraView> m_camera_views;
     std::vector<DesiredActorPresentation> m_actors;
@@ -381,6 +383,13 @@ public:
     {
         return m_material_parameters;
     }
+    [[nodiscard]] const StageDesiredState& stage_desired_state() const noexcept
+    {
+        return m_stage_desired;
+    }
+    [[nodiscard]] Result<void, Diagnostics> set_stage_node_transform(const CompiledProject& project,
+                                                                     StageNodeKey key,
+                                                                     TransformOverride value);
     [[nodiscard]] const DesiredMaterialParameter*
     material_parameter(const MaterialOccurrence& occurrence, const PresentationOwner& owner,
                        const MaterialId& material, std::string_view parameter) const noexcept;

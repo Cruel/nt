@@ -192,6 +192,15 @@ using SavedPresentationOwner =
                  SavedCurrentRoomPresentationOwner, SavedRoomPresentationOwner,
                  SavedSessionPresentationOwner>;
 
+struct SavedStageNodeKey {
+    SavedPresentationOwner owner;
+    StageMountSlotId slot;
+    StageNodeAddress address;
+    auto operator<=>(const SavedStageNodeKey&) const = default;
+};
+
+using SavedStageDesiredState = std::map<SavedStageNodeKey, TransformOverride>;
+
 using SavedFrameMap = std::unordered_map<std::uint64_t, SavedFlowFrameId>;
 using RestoredFrameMap = std::unordered_map<std::uint64_t, FlowFrameId>;
 [[nodiscard]] Result<std::optional<SavedPresentationOwner>, Diagnostics>
@@ -409,6 +418,7 @@ struct SaveState {
     std::vector<TextLogEntry> text_log;
     std::vector<SavedLogicalTimer> logical_timers;
     std::vector<SavedLogicalTimerCompletion> pending_timer_completions;
+    SavedStageDesiredState stage_desired;
     std::vector<SavedBackgroundOverride> background_overrides;
     std::vector<SavedCameraView> camera_views;
     std::vector<SavedActorPresentation> actors;

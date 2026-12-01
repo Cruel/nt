@@ -602,7 +602,7 @@ int main(int argc, char** argv)
                               {"scripts", Json::array()}}},
                             {"traits", Json::array()}};
         require(noveltea::cli::compiled_project_save_contract(empty_compiled) ==
-                    "sc1:6d78b64fe43492cdb2bbc17fe4782241",
+                    "sc2:6d78b64fe43492cdb2bbc17fe4782241",
                 "Native Save Contract must match independently computed canonical hash.");
         const auto retained =
             noveltea::cli::compiled_project_save_contract(artifact.at("compiledProject"));

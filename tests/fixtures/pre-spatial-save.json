@@ -1,0 +1,262 @@
+{
+  "activeRoomVisit": null,
+  "blocker": null,
+  "characters": [
+    {
+      "enabled": true,
+      "id": "hero",
+      "location": {
+        "kind": "room",
+        "room": "start"
+      },
+      "visible": true
+    }
+  ],
+  "detachedFlows": [],
+  "dialogueChoiceHistory": [],
+  "dialogueLineHistory": [],
+  "executionProvenance": [
+    {
+      "activeFrame": 1,
+      "id": 1,
+      "parent": null,
+      "relationship": "root",
+      "root": 1,
+      "source": null,
+      "state": "running"
+    }
+  ],
+  "flowStack": [
+    {
+      "destination": {
+        "kind": "none"
+      },
+      "dialogueHandoff": null,
+      "id": 1,
+      "inputs": [],
+      "kind": "scene",
+      "lastChildOutcome": null,
+      "position": {
+        "nextStep": "background",
+        "stageInitialized": false,
+        "substate": {
+          "kind": "ready"
+        }
+      },
+      "preservedDialogueCaller": null,
+      "scene": "opening"
+    }
+  ],
+  "interactables": [
+    {
+      "dynamicRoomOccurrence": null,
+      "enabled": true,
+      "id": "coin",
+      "location": {
+        "kind": "unplaced"
+      },
+      "quantity": 1,
+      "visible": true
+    },
+    {
+      "dynamicRoomOccurrence": null,
+      "enabled": true,
+      "id": "dust",
+      "location": {
+        "kind": "unplaced"
+      },
+      "quantity": 1,
+      "visible": true
+    },
+    {
+      "dynamicRoomOccurrence": null,
+      "enabled": true,
+      "id": "key",
+      "location": {
+        "kind": "room",
+        "room": "start"
+      },
+      "quantity": 1,
+      "visible": true
+    },
+    {
+      "dynamicRoomOccurrence": null,
+      "enabled": true,
+      "id": "wallet",
+      "location": {
+        "inventory": {
+          "inventory": "player",
+          "owner": {
+            "kind": "project"
+          }
+        },
+        "kind": "inventory"
+      },
+      "quantity": 1,
+      "visible": true
+    }
+  ],
+  "logicalTimers": [],
+  "metadata": {
+    "project": "golden-scene-program",
+    "projectVersion": "1.0.0",
+    "saveContract": "sc1:2c7b326ded6ae4e74aeaacdd32359e4b"
+  },
+  "mode": {
+    "kind": "flow"
+  },
+  "pendingTimerCompletions": [],
+  "playTimeMs": 0,
+  "presentation": {
+    "activeChoice": null,
+    "actors": [],
+    "backgroundOverrides": [],
+    "cameraViews": [],
+    "desiredAudio": [],
+    "environments": [],
+    "layoutStateSlots": [],
+    "materialParameters": [],
+    "materialSelections": [],
+    "motionSelections": [],
+    "mountedLayouts": [],
+    "postprocessEffects": [],
+    "presentedText": null,
+    "props": []
+  },
+  "propertyOverrides": [],
+  "randomState": 5651866235354506593,
+  "roomVisits": [],
+  "runtimeWorld": {
+    "characters": [
+      {
+        "birthSource": {
+          "id": "hero",
+          "kind": "character-definition"
+        },
+        "declared": true,
+        "id": "hero",
+        "provenance": {
+          "archetype": null,
+          "kind": "declared",
+          "source": null
+        },
+        "structuralOverrideSource": null
+      }
+    ],
+    "interactables": [
+      {
+        "birthSource": {
+          "id": "coin",
+          "kind": "interactable-definition"
+        },
+        "declared": true,
+        "id": "coin",
+        "provenance": {
+          "archetype": null,
+          "kind": "declared",
+          "source": null
+        },
+        "structuralOverrideSource": null
+      },
+      {
+        "birthSource": {
+          "id": "dust",
+          "kind": "interactable-definition"
+        },
+        "declared": true,
+        "id": "dust",
+        "provenance": {
+          "archetype": null,
+          "kind": "declared",
+          "source": null
+        },
+        "structuralOverrideSource": null
+      },
+      {
+        "birthSource": {
+          "id": "key",
+          "kind": "interactable-definition"
+        },
+        "declared": true,
+        "id": "key",
+        "provenance": {
+          "archetype": null,
+          "kind": "declared",
+          "source": null
+        },
+        "structuralOverrideSource": null
+      },
+      {
+        "birthSource": {
+          "id": "credits",
+          "kind": "interactable-definition"
+        },
+        "declared": true,
+        "id": "wallet",
+        "provenance": {
+          "archetype": null,
+          "kind": "declared",
+          "source": null
+        },
+        "structuralOverrideSource": null
+      }
+    ],
+    "nextInstanceId": 1,
+    "roomEntrySequence": 0,
+    "rooms": [
+      {
+        "birthExitTargetOverrides": [],
+        "birthSource": {
+          "id": "hall",
+          "kind": "room-definition"
+        },
+        "declared": true,
+        "exitTargetOverrides": [],
+        "id": "hall",
+        "provenance": {
+          "archetype": null,
+          "kind": "declared",
+          "source": null
+        },
+        "structuralOverrideExitTargetOverrides": [],
+        "structuralOverrideSource": null
+      },
+      {
+        "birthExitTargetOverrides": [],
+        "birthSource": {
+          "id": "start",
+          "kind": "room-definition"
+        },
+        "declared": true,
+        "exitTargetOverrides": [],
+        "id": "start",
+        "provenance": {
+          "archetype": null,
+          "kind": "declared",
+          "source": null
+        },
+        "structuralOverrideExitTargetOverrides": [],
+        "structuralOverrideSource": null
+      },
+      {
+        "birthExitTargetOverrides": [],
+        "birthSource": {
+          "id": "tower",
+          "kind": "room-definition"
+        },
+        "declared": true,
+        "exitTargetOverrides": [],
+        "id": "tower",
+        "provenance": {
+          "archetype": null,
+          "kind": "declared",
+          "source": null
+        },
+        "structuralOverrideExitTargetOverrides": [],
+        "structuralOverrideSource": null
+      }
+    ]
+  },
+  "schema": "noveltea.save.state",
+  "textLog": []
+}

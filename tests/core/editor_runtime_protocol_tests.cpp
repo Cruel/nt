@@ -1499,7 +1499,7 @@ TEST_CASE("typed debug snapshot exposes checkpoint readiness without a safety ov
         .retained_metadata =
             SaveCheckpointMetadata{.project = ProjectId::create("preview-project").value(),
                                    .project_version = "9C",
-                                   .save_contract = "sc1:0123456789abcdef0123456789abcdef",
+                                   .save_contract = "sc2:0123456789abcdef0123456789abcdef",
                                    .play_time = std::chrono::milliseconds{1200},
                                    .generations = {}},
         .replay_distance = {2, 1, std::chrono::milliseconds{350}},
@@ -1514,7 +1514,7 @@ TEST_CASE("typed debug snapshot exposes checkpoint readiness without a safety ov
     CHECK(encoded["readinessRevision"] == 8);
     CHECK(encoded["retained"]["revision"] == 3);
     CHECK(encoded["retained"]["saveFileFormatVersion"] == save_file_format_version);
-    CHECK(encoded["retained"]["saveContract"] == "sc1:0123456789abcdef0123456789abcdef");
+    CHECK(encoded["retained"]["saveContract"] == "sc2:0123456789abcdef0123456789abcdef");
     CHECK(encoded["replayDistance"]["structuralGenerations"] == 2);
     CHECK(encoded["reconstructibleActivity"]["snapshotRevision"] == 5);
     CHECK(encoded["reconstructibleActivity"]["environmentLoopCount"] == 1);

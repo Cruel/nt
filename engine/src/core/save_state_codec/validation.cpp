@@ -2268,6 +2268,14 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
         for (const auto& frame : detached.flow_stack)
             require_active_provenance(frame);
 
+    for (const auto& [key, value] : save.stage_desired) {
+        if (!valid_saved_owner(project, save, key.owner) ||
+            !valid_stage_node_address(key.address) || !valid_stage_transform_override(value) ||
+            value == TransformOverride{})
+            error("save_codec.invalid_presentation_record",
+                  "Stage Node override has a stale owner, invalid address, or invalid transform.");
+    }
+
     std::unordered_set<std::string> background_owners;
     for (const auto& background : save.background_overrides) {
         if (!background_owners.insert(saved_owner_key(background.owner)).second)

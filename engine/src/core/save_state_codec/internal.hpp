@@ -107,6 +107,7 @@ std::optional<std::optional<SavedFlowBlocker>>
 decode_blocker(Decoder& d, const nlohmann::json& value, std::string_view pointer);
 
 struct SavedPresentationRecords {
+    SavedStageDesiredState stage_desired;
     std::vector<SavedBackgroundOverride> background_overrides;
     std::vector<SavedCameraView> camera_views;
     std::vector<SavedActorPresentation> actors;

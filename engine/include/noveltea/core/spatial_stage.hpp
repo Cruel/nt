@@ -2,6 +2,7 @@
 
 #include "noveltea/core/save_state.hpp"
 #include "noveltea/core/spatial_math.hpp"
+#include "noveltea/core/stage_node_key.hpp"
 
 #include <map>
 #include <set>
@@ -10,13 +11,10 @@
 namespace noveltea::core {
 
 using StageId = StrongId<struct StageIdTag>;
-using StageMountSlotId = StrongId<struct StageMountSlotIdTag>;
-using StageNodeId = StrongId<struct StageNodeIdTag>;
 using CompositionId = StrongId<struct CompositionIdTag>;
 using InputRegionId = StrongId<struct InputRegionIdTag>;
 using RenderSurfaceId = StrongId<struct RenderSurfaceIdTag>;
 using StageOccurrenceId = SessionSequence<struct StageOccurrenceIdTag>;
-using StageNodePath = std::vector<StageNodeId>;
 
 enum class StageSpace {
     Canvas2D,
@@ -27,32 +25,6 @@ struct AuthoredStageNodeId {
     std::variant<StageId, CompositionId> record;
     StageNodePath path;
     auto operator<=>(const AuthoredStageNodeId&) const = default;
-};
-
-// Each segment is the complete node path to the Composition instance within its record.
-struct StageNodeAddress {
-    std::vector<StageNodePath> composition_instances;
-    StageNodePath terminal;
-    auto operator<=>(const StageNodeAddress&) const = default;
-};
-
-struct StageMountKey {
-    PresentationOwner owner;
-    StageMountSlotId slot;
-    auto operator<=>(const StageMountKey&) const = default;
-};
-
-struct StageNodeKey {
-    StageMountKey mount;
-    StageNodeAddress address;
-    auto operator<=>(const StageNodeKey&) const = default;
-};
-
-struct SavedStageNodeKey {
-    SavedPresentationOwner owner;
-    StageMountSlotId slot;
-    StageNodeAddress address;
-    auto operator<=>(const SavedStageNodeKey&) const = default;
 };
 
 struct CanvasPlacement {
@@ -190,10 +162,6 @@ struct RoomStageMount {
     StageId stage;
 };
 
-// Desired state is separate from immutable definitions and evaluated matrices.
-using StageDesiredState = std::map<StageNodeKey, TransformOverride>;
-using SavedStageDesiredState = std::map<SavedStageNodeKey, TransformOverride>;
-
 struct MountedStageNode {
     StageNodeKey key;
     AuthoredStageNodeId authored;
@@ -291,8 +259,6 @@ struct SpatialDefinitions {
     std::map<RoomId, std::vector<RoomStageMount>> room_mounts = {};
 };
 
-inline constexpr std::size_t max_composition_depth = 16;
-inline constexpr std::size_t max_stage_node_depth = 128;
 inline constexpr std::size_t max_expanded_stage_nodes = 65536;
 
 [[nodiscard]] Result<void, Diagnostics>

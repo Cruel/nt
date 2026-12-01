@@ -38,6 +38,7 @@ struct TransformOverride {
     std::optional<Vec3> scale;
     std::optional<Vec3> pivot;
     std::optional<Billboard> billboard;
+    bool operator==(const TransformOverride&) const = default;
 };
 
 struct EvaluatedTransform {

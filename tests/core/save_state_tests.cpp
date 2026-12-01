@@ -1331,7 +1331,7 @@ TEST_CASE("typed save codec strictly decodes and links a save against its Compil
     SECTION("Save Contract mismatch and missing contract data reject the entire candidate")
     {
         auto mismatched = encoded.value();
-        mismatched["metadata"]["saveContract"] = "sc1:00000000000000000000000000000000";
+        mismatched["metadata"]["saveContract"] = "sc2:00000000000000000000000000000000";
         auto rejected = decode_save_state(project, mismatched, "save-fixture.json");
         REQUIRE_FALSE(rejected);
         CHECK(std::any_of(

@@ -1,4 +1,5 @@
 #include "noveltea/core/save_state.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include <algorithm>
 #include <type_traits>
@@ -369,6 +370,7 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
         .text_log = session.m_text_log,
         .logical_timers = {},
         .pending_timer_completions = {},
+        .stage_desired = {},
         .background_overrides = {},
         .camera_views = {},
         .actors = {},
@@ -434,6 +436,11 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
     for (const auto& frame : session.m_flow_stack)
         save.flow_stack.push_back(
             save_frame(frame_ids, frame, *saved_owner(frame_ids, flow_frame_id(frame))));
+
+    auto stage_desired = save_stage_desired_state(session.m_stage_desired, session, frame_ids);
+    if (!stage_desired)
+        return Result<SaveState, Diagnostics>::failure(std::move(stage_desired).error());
+    save.stage_desired = std::move(stage_desired).value();
 
     for (const auto& background : session.m_background_overrides) {
         auto owner = save_presentation_owner(session, frame_ids, background.owner);

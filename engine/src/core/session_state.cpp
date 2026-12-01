@@ -1146,6 +1146,8 @@ SessionState::validate_presentation_owner(const CompiledProject& project,
 
 void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) noexcept
 {
+    std::erase_if(m_stage_desired,
+                  [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_motion_selections,
                   [&owner](const auto& value) { return value.owner == owner; });
     std::erase_if(m_background_overrides,
@@ -1184,6 +1186,23 @@ void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) 
             slot.scope_owner);
     });
     std::erase_if(m_desired_audio, [&owner](const auto& value) { return value.owner == owner; });
+}
+
+Result<void, Diagnostics> SessionState::set_stage_node_transform(const CompiledProject& project,
+                                                                 StageNodeKey key,
+                                                                 TransformOverride value)
+{
+    auto owner = validate_presentation_owner(project, key.mount.owner);
+    if (!owner)
+        return owner;
+    if (!valid_stage_node_address(key.address) || !valid_stage_transform_override(value))
+        return Result<void, Diagnostics>::failure(feature_error(
+            "spatial.invalid_desired_transform", "Invalid Stage Node address or transform"));
+    if (value == TransformOverride{})
+        m_stage_desired.erase(key);
+    else
+        m_stage_desired.insert_or_assign(std::move(key), std::move(value));
+    return Result<void, Diagnostics>::success();
 }
 
 void SessionState::remove_scene_presentation(const FlowFrame& frame) noexcept

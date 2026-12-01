@@ -32,7 +32,7 @@ function representativeWireFixture() {
   return {
     schema: 'noveltea.compiled.project',
     schemaVersion: 1,
-    saveContract: 'sc1:0123456789abcdef0123456789abcdef',
+    saveContract: 'sc2:0123456789abcdef0123456789abcdef',
     project: {
       id: 'wire-demo',
       name: 'Wire Demo',
@@ -488,6 +488,16 @@ it('limits compiled Room presentation orders to the native signed 32-bit range',
 });
 
 describe('compiled project wire', () => {
+  it('rejects the retired Save Contract prefix', () => {
+    const fixture = representativeWireFixture();
+    expect(
+      compiledProjectWireSchema.safeParse({
+        ...fixture,
+        saveContract: 'sc1:0123456789abcdef0123456789abcdef',
+      }).success,
+    ).toBe(false);
+    expect(compiledProjectWireSchema.safeParse(fixture).success).toBe(true);
+  });
   it('round-trips a representative wire document for every runtime-content family', () => {
     const parsed = parseCompiledProjectWire(representativeWireFixture());
     const serialized = serializeCompiledProjectWire(parsed);

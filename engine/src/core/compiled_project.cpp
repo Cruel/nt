@@ -56,7 +56,7 @@ Diagnostics invalid_model(std::string message)
 
 bool valid_save_contract(std::string_view value) noexcept
 {
-    if (!value.starts_with("sc1:") || value.size() != 36)
+    if (!value.starts_with("sc2:") || value.size() != 36)
         return false;
     for (const char character : value.substr(4))
         if (!((character >= '0' && character <= '9') || (character >= 'a' && character <= 'f')))

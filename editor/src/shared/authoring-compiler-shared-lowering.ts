@@ -1903,7 +1903,7 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
   const draft: CompiledProjectSharedDraft = {
     schema: COMPILED_PROJECT_SCHEMA,
     schemaVersion: COMPILED_PROJECT_FORMAT_VERSION,
-    saveContract: 'sc1:00000000000000000000000000000000',
+    saveContract: 'sc2:00000000000000000000000000000000',
     project: { ...project.project },
     settings: {
       display: {

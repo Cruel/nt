@@ -584,6 +584,17 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
     }
     state->m_next_frame_id = next_frame_id;
 
+    state->m_stage_desired.clear();
+    for (const auto& [key, value] : save.stage_desired) {
+        auto owner = restore_presentation_owner(key.owner, frame_ids, *state);
+        if (!owner)
+            return Result<SessionState, Diagnostics>::failure(owner.error());
+        auto restored = state->set_stage_node_transform(
+            project, StageNodeKey{{std::move(owner).value(), key.slot}, key.address}, value);
+        if (!restored)
+            return Result<SessionState, Diagnostics>::failure(restored.error());
+    }
+
     state->m_background_overrides.clear();
     state->m_camera_views.clear();
     state->m_actors.clear();

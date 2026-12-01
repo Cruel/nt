@@ -1,6 +1,8 @@
 #include "internal.hpp"
 #include "../motion_policy_codec.hpp"
 
+#include <limits>
+
 namespace noveltea::core::save_state_codec {
 namespace {
 
@@ -214,6 +216,199 @@ decode_presentation_owner(Decoder& d, const nlohmann::json& value, std::string_v
     }
     d.error(k_variant, "Unknown presentation owner kind '" + *kind + "'.", child(pointer, "kind"));
     return std::nullopt;
+}
+
+nlohmann::json encode_stage_path(const StageNodePath& path)
+{
+    auto result = nlohmann::json::array();
+    for (const auto& id : path)
+        result.push_back(id.text());
+    return result;
+}
+
+std::optional<StageNodePath> decode_stage_path(Decoder& d, const nlohmann::json& value,
+                                               std::string_view pointer)
+{
+    if (!value.is_array() || value.empty() || value.size() > max_stage_node_depth) {
+        d.error(k_value, "Expected a nonempty bounded Stage Node path.", std::string(pointer));
+        return std::nullopt;
+    }
+    StageNodePath path;
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        auto id = d.id<StageNodeId>(value[i], child(pointer, std::to_string(i)));
+        if (!id)
+            return std::nullopt;
+        path.push_back(std::move(*id));
+    }
+    return path;
+}
+
+nlohmann::json encode_stage_address(const StageNodeAddress& address)
+{
+    auto instances = nlohmann::json::array();
+    for (const auto& path : address.composition_instances)
+        instances.push_back(encode_stage_path(path));
+    return {{"compositionInstances", std::move(instances)},
+            {"terminal", encode_stage_path(address.terminal)}};
+}
+
+std::optional<StageNodeAddress> decode_stage_address(Decoder& d, const nlohmann::json& value,
+                                                     std::string_view pointer)
+{
+    if (!d.object(value, pointer, {"compositionInstances", "terminal"}))
+        return std::nullopt;
+    const auto* instances = d.member(value, "compositionInstances", pointer);
+    const auto* terminal = d.member(value, "terminal", pointer);
+    if (!instances || !terminal)
+        return std::nullopt;
+    const auto instances_pointer = child(pointer, "compositionInstances");
+    if (!instances->is_array() || instances->size() > max_composition_depth) {
+        d.error(k_value, "Expected a bounded Composition instance path list.", instances_pointer);
+        return std::nullopt;
+    }
+    StageNodeAddress result;
+    for (std::size_t i = 0; i < instances->size(); ++i) {
+        auto path =
+            decode_stage_path(d, (*instances)[i], child(instances_pointer, std::to_string(i)));
+        if (!path)
+            return std::nullopt;
+        result.composition_instances.push_back(std::move(*path));
+    }
+    auto path = decode_stage_path(d, *terminal, child(pointer, "terminal"));
+    if (!path)
+        return std::nullopt;
+    result.terminal = std::move(*path);
+    return result;
+}
+
+template<std::size_t N>
+std::optional<std::array<float, N>> decode_stage_vector(Decoder& d, const nlohmann::json& value,
+                                                        std::string_view pointer)
+{
+    if (!value.is_array() || value.size() != N) {
+        d.error(k_value, "Invalid Stage transform vector length.", std::string(pointer));
+        return std::nullopt;
+    }
+    std::array<float, N> result{};
+    for (std::size_t i = 0; i < N; ++i) {
+        const auto entry_pointer = child(pointer, std::to_string(i));
+        auto number = decode_number(d, value[i], entry_pointer);
+        if (!number)
+            return std::nullopt;
+        if (std::abs(*number) > std::numeric_limits<float>::max()) {
+            d.error(k_value, "Stage transform exceeds the finite float range.", entry_pointer);
+            return std::nullopt;
+        }
+        result[i] = static_cast<float>(*number);
+    }
+    return result;
+}
+
+nlohmann::json encode_stage_transform(const TransformOverride& value)
+{
+    const auto vector = [](const std::optional<Vec3>& v) -> nlohmann::json {
+        return v ? nlohmann::json::array({v->x, v->y, v->z}) : nlohmann::json(nullptr);
+    };
+    return {
+        {"position", vector(value.position)},
+        {"rotation", value.rotation ? nlohmann::json::array({value.rotation->x, value.rotation->y,
+                                                             value.rotation->z, value.rotation->w})
+                                    : nlohmann::json(nullptr)},
+        {"scale", vector(value.scale)},
+        {"pivot", vector(value.pivot)},
+        {"billboard", value.billboard ? encode_enum(*value.billboard) : nlohmann::json(nullptr)}};
+}
+
+std::optional<TransformOverride> decode_stage_transform(Decoder& d, const nlohmann::json& value,
+                                                        std::string_view pointer)
+{
+    if (!d.object(value, pointer, {"position", "rotation", "scale", "pivot", "billboard"}))
+        return std::nullopt;
+    TransformOverride result;
+    const auto vector = [&](std::string_view field, std::optional<Vec3>& out) {
+        const auto* entry = d.member(value, field, pointer);
+        if (!entry)
+            return false;
+        if (entry->is_null())
+            return true;
+        auto decoded = decode_stage_vector<3>(d, *entry, child(pointer, field));
+        if (!decoded)
+            return false;
+        out = Vec3{(*decoded)[0], (*decoded)[1], (*decoded)[2]};
+        return true;
+    };
+    if (!vector("position", result.position) || !vector("scale", result.scale) ||
+        !vector("pivot", result.pivot))
+        return std::nullopt;
+    const auto* rotation = d.member(value, "rotation", pointer);
+    const auto* billboard = d.member(value, "billboard", pointer);
+    if (!rotation || !billboard)
+        return std::nullopt;
+    if (!rotation->is_null()) {
+        auto q = decode_stage_vector<4>(d, *rotation, child(pointer, "rotation"));
+        if (!q)
+            return std::nullopt;
+        result.rotation = Quaternion{(*q)[0], (*q)[1], (*q)[2], (*q)[3]};
+    }
+    if (!billboard->is_null()) {
+        result.billboard = decode_enum(d, *billboard, child(pointer, "billboard"), Billboard::Full);
+        if (!result.billboard)
+            return std::nullopt;
+    }
+    if (!valid_stage_transform_override(result) || result == TransformOverride{}) {
+        d.error(k_value, "Invalid or empty desired Stage transform.", std::string(pointer));
+        return std::nullopt;
+    }
+    return result;
+}
+
+nlohmann::json encode_stage_desired(const SavedStageDesiredState& desired)
+{
+    auto records = nlohmann::json::array();
+    for (const auto& [key, value] : desired)
+        records.push_back({{"owner", encode_presentation_owner(key.owner)},
+                           {"slot", key.slot.text()},
+                           {"address", encode_stage_address(key.address)},
+                           {"transform", encode_stage_transform(value)}});
+    return records;
+}
+
+std::optional<SavedStageDesiredState> decode_stage_desired(Decoder& d, const nlohmann::json& value,
+                                                           std::string_view pointer)
+{
+    if (!value.is_array()) {
+        d.error(k_type, "Expected a Stage Node override array.", std::string(pointer));
+        return std::nullopt;
+    }
+    SavedStageDesiredState result;
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        const auto& entry = value[i];
+        const auto entry_pointer = child(pointer, std::to_string(i));
+        if (!d.object(entry, entry_pointer, {"owner", "slot", "address", "transform"}))
+            return std::nullopt;
+        const auto* owner_value = d.member(entry, "owner", entry_pointer);
+        const auto* slot_value = d.member(entry, "slot", entry_pointer);
+        const auto* address_value = d.member(entry, "address", entry_pointer);
+        const auto* transform_value = d.member(entry, "transform", entry_pointer);
+        if (!owner_value || !slot_value || !address_value || !transform_value)
+            return std::nullopt;
+        auto owner = decode_presentation_owner(d, *owner_value, child(entry_pointer, "owner"));
+        auto slot = d.id<StageMountSlotId>(*slot_value, child(entry_pointer, "slot"));
+        auto address = decode_stage_address(d, *address_value, child(entry_pointer, "address"));
+        auto transform =
+            decode_stage_transform(d, *transform_value, child(entry_pointer, "transform"));
+        if (!owner || !slot || !address || !transform)
+            return std::nullopt;
+        if (!result
+                 .emplace(
+                     SavedStageNodeKey{std::move(*owner), std::move(*slot), std::move(*address)},
+                     std::move(*transform))
+                 .second) {
+            d.error(k_value, "Duplicate saved Stage Node key.", entry_pointer);
+            return std::nullopt;
+        }
+    }
+    return result;
 }
 
 nlohmann::json encode_actor_key(const SavedActorPresentationKey& key)
@@ -1705,7 +1900,8 @@ nlohmann::json encode_presentation_records(const CompiledProject& project, const
                                  {"fadeOutMs", value.fade_out.count()},
                                  {"replacementKey", encode_optional_id(value.replacement_key)}});
 
-    return {{"backgroundOverrides", std::move(backgrounds)},
+    return {{"stageNodes", encode_stage_desired(save.stage_desired)},
+            {"backgroundOverrides", std::move(backgrounds)},
             {"cameraViews", std::move(camera_views)},
             {"actors", std::move(actors)},
             {"props", std::move(props)},
@@ -1725,11 +1921,15 @@ std::optional<SavedPresentationRecords>
 decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string_view pointer)
 {
     if (!d.object(value, pointer,
-                  {"backgroundOverrides", "cameraViews", "actors", "props", "environments",
-                   "motionSelections", "materialSelections", "materialParameters",
+                  {"stageNodes", "backgroundOverrides", "cameraViews", "actors", "props",
+                   "environments", "motionSelections", "materialSelections", "materialParameters",
                    "postprocessEffects", "mountedLayouts", "layoutStateSlots", "desiredAudio",
                    "presentedText", "activeChoice"}))
         return std::nullopt;
+    const auto* stage_nodes_value = d.member(value, "stageNodes", pointer);
+    auto stage_desired = stage_nodes_value ? decode_stage_desired(d, *stage_nodes_value,
+                                                                  child(pointer, "stageNodes"))
+                                           : std::nullopt;
     const auto* backgrounds_value = d.member(value, "backgroundOverrides", pointer);
     const auto* camera_views_value = d.member(value, "cameraViews", pointer);
     const auto* actors_value = d.member(value, "actors", pointer);
@@ -2525,11 +2725,13 @@ decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string
                              ? decode_choice(d, *choice_value, child(pointer, "activeChoice"))
                              : std::nullopt;
 
-    if (!backgrounds || !camera_views || !actors || !props || !environments || !motion_selections ||
-        !material_selections || !material_parameters || !postprocess_effects || !layouts ||
-        !layout_state_slots || !desired_audio || !presented_text || !active_choice)
+    if (!stage_desired || !backgrounds || !camera_views || !actors || !props || !environments ||
+        !motion_selections || !material_selections || !material_parameters ||
+        !postprocess_effects || !layouts || !layout_state_slots || !desired_audio ||
+        !presented_text || !active_choice)
         return std::nullopt;
-    return SavedPresentationRecords{std::move(*backgrounds),
+    return SavedPresentationRecords{std::move(*stage_desired),
+                                    std::move(*backgrounds),
                                     std::move(*camera_views),
                                     std::move(*actors),
                                     std::move(*props),
