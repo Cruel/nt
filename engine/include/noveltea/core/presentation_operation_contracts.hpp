@@ -291,9 +291,15 @@ struct RasterMotionPlayback {
     MotionPlaybackPolicy playback;
     bool operator==(const RasterMotionPlayback&) const = default;
 };
+// Both endpoints come from the owning Camera Stage Node in the named revisions.
+struct WorldCameraPoseBlend {
+    bool operator==(const WorldCameraPoseBlend&) const = default;
+};
 struct StageNodeFiniteEffect {
     StageNodeOperationTarget target;
-    std::variant<StageNodeBlendKind, SpriteTrackPlayback, RasterMotionPlayback> effect;
+    std::variant<StageNodeBlendKind, SpriteTrackPlayback, RasterMotionPlayback,
+                 WorldCameraPoseBlend>
+        effect;
     bool operator==(const StageNodeFiniteEffect&) const = default;
 };
 

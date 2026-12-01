@@ -134,8 +134,8 @@ bool descendant(const core::MountedStage& stage, core::StageOccurrenceId id,
     return false;
 }
 
-const RealizedCanvasOutput* matching_output(const RealizedStageFrame& frame,
-                                            const RealizedCanvasOutput& output)
+const RealizedStageOutput* matching_output(const RealizedStageFrame& frame,
+                                           const RealizedStageOutput& output)
 {
     const auto found = std::ranges::find_if(frame.outputs, [&](const auto& candidate) {
         return candidate.geometry.stage == output.geometry.stage &&
@@ -151,7 +151,7 @@ struct Draw {
     std::size_t order;
 };
 
-std::vector<Draw> draws(const RealizedCanvasOutput& output)
+std::vector<Draw> draws(const RealizedStageOutput& output)
 {
     std::vector<Draw> result;
     const auto& commands = output.batch.commands();
@@ -206,11 +206,87 @@ core::compiled::CameraView interpolate_camera(const core::compiled::CameraView& 
             std::lerp(a.rotation_degrees, b.rotation_degrees, t)};
 }
 
+struct WorldCameraEndpoint {
+    core::StageNodeKey key;
+    core::Transform local;
+    core::Mat4 parent_world;
+};
+
+std::optional<WorldCameraEndpoint>
+world_camera_endpoint(const RealizedStageFrame& frame, const core::StageNodeOperationTarget& target)
+{
+    for (const auto& output : frame.outputs) {
+        if (!output.world)
+            continue;
+        const auto* stage = mounted(frame, output.geometry.stage);
+        const auto* camera = stage ? operation_node(frame, *stage, target) : nullptr;
+        if (!camera || camera->occurrence != output.geometry.camera)
+            continue;
+        const auto evaluated = core::evaluate_stage(*stage, frame.snapshot->desired, {}, {});
+        if (!evaluated)
+            return std::nullopt;
+        const auto index = static_cast<std::size_t>(camera - stage->nodes.data());
+        auto parent_world = core::identity_matrix;
+        if (camera->parent)
+            if (const auto* parent = node(*stage, *camera->parent))
+                parent_world = evaluated.value()[parent - stage->nodes.data()].transform.world;
+        return WorldCameraEndpoint{camera->key, evaluated.value()[index].transform.local,
+                                   parent_world};
+    }
+    return std::nullopt;
+}
+
+core::TransformOverride interpolate_world_camera(const core::Transform& from,
+                                                 const core::Transform& to, float t)
+{
+    const auto lerp = [t](Vec3 a, Vec3 b) {
+        return Vec3{std::lerp(a.x, b.x, t), std::lerp(a.y, b.y, t), std::lerp(a.z, b.z, t)};
+    };
+    return {.position = lerp(from.position, to.position),
+            .rotation = core::slerp(from.rotation, to.rotation, t),
+            .scale = lerp(from.scale, to.scale),
+            .pivot = lerp(from.pivot, to.pivot),
+            .billboard = std::nullopt};
+}
+
+core::Result<void, core::Diagnostics> sample_world_camera(const RealizedStageFrame& frame,
+                                                          const core::MountedStage& stage,
+                                                          RealizedStageOutput::World& output,
+                                                          core::TransformOverride pose)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    auto geometry = core::evaluate_world_output(
+        stage, output.definition, {0, 0, frame.viewport.width, frame.viewport.height},
+        frame.snapshot->desired, {{output.definition.camera, std::move(pose)}});
+    if (!geometry)
+        return Result::failure(std::move(geometry).error());
+
+    auto& batch = std::get<WorldMeshBatch>(output.pass.content);
+    std::map<StageSpriteKey, std::size_t> previous_order;
+    for (std::size_t index = 0; index < output.geometry.draws.size(); ++index) {
+        const auto& draw = output.geometry.draws[index];
+        previous_order.emplace(StageSpriteKey{draw.node, draw.attachment_index}, index);
+    }
+    WorldMeshBatch sampled{geometry.value().matrices, {}};
+    for (const auto& draw : geometry.value().draws) {
+        const auto previous = previous_order.find({draw.node, draw.attachment_index});
+        if (previous == previous_order.end() || previous->second >= batch.commands.size())
+            return Result::failure({diagnostic("stage.transition_world_draw_missing",
+                                               "Camera sample has no retained mesh command")});
+        auto command = batch.commands[previous->second];
+        command.world = draw.world;
+        sampled.commands.push_back(std::move(command));
+    }
+    output.geometry = std::move(geometry).value();
+    batch = std::move(sampled);
+    return Result::success();
+}
+
 // Re-evaluate the camera feature against the same retained Stage graph; the
 // renderer receives exact affine geometry (including zpos/zzoom), not an
 // interpolation of unrelated axis-aligned legacy rectangles.
 core::Result<core::CanvasStageOutputFrame, core::Diagnostics>
-camera_geometry(const RealizedStageFrame& frame, const RealizedCanvasOutput& output,
+camera_geometry(const RealizedStageFrame& frame, const RealizedStageOutput& output,
                 const core::compiled::CameraView& view)
 {
     using Result = core::Result<core::CanvasStageOutputFrame, core::Diagnostics>;
@@ -256,7 +332,7 @@ camera_geometry(const RealizedStageFrame& frame, const RealizedCanvasOutput& out
                                         frame.snapshot->desired, finite);
 }
 
-void rebuild(RealizedCanvasOutput& output, std::vector<Draw> items)
+void rebuild(RealizedStageOutput& output, std::vector<Draw> items)
 {
     std::stable_sort(items.begin(), items.end(), [](const auto& a, const auto& b) {
         return std::tie(a.sprite.canvas.plane, a.sprite.canvas.painter_order, a.order) <
@@ -360,6 +436,23 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
             if (!selected)
                 return std::nullopt;
             return NodeBlend{*selected, value == core::StageNodeBlendKind::Slide};
+        } else if constexpr (std::is_same_v<T, core::WorldCameraPoseBlend>) {
+            const auto* selected = std::get_if<core::StageNodeOperationTarget>(&domain);
+            if (!selected || !selected->mount)
+                return std::nullopt;
+            const auto from = world_camera_endpoint(*source, *selected);
+            const auto to = world_camera_endpoint(*target, *selected);
+            if (!from || !to || from->key != to->key || from->parent_world != to->parent_world ||
+                std::signbit(from->local.scale.x) != std::signbit(to->local.scale.x) ||
+                std::signbit(from->local.scale.y) != std::signbit(to->local.scale.y) ||
+                std::signbit(from->local.scale.z) != std::signbit(to->local.scale.z)) {
+                preparation_failure = core::Diagnostics{
+                    diagnostic("stage.transition_world_camera_invalid",
+                               "World Camera transition requires matching camera owners, parent "
+                               "poses and scale signs in both revisions")};
+                return std::nullopt;
+            }
+            return WorldCameraBlend{to->key, from->local, to->local};
         } else if constexpr (std::is_same_v<T, core::CameraViewBlend>) {
             return CameraBlend{value.source_view, value.target_view};
         } else if constexpr (std::is_same_v<T, core::CameraFocusEffect>) {
@@ -698,10 +791,10 @@ StageTransitionBackend::active_targeted_operations() const
     return result;
 }
 
-core::Result<std::vector<RealizedCanvasOutput>, core::Diagnostics>
+core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>
 StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) const
 {
-    using Result = core::Result<std::vector<RealizedCanvasOutput>, core::Diagnostics>;
+    using Result = core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>;
     const auto* current = m_stages.frame(revision);
     if (!current)
         return Result::failure(
@@ -711,6 +804,22 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
         const auto* current_stage = mounted(*current, output.geometry.stage);
         if (!current_stage)
             continue;
+        if (output.world) {
+            const auto* camera = node(*current_stage, output.geometry.camera);
+            if (!camera)
+                continue;
+            for (const auto& active : m_active) {
+                const auto* blend = std::get_if<WorldCameraBlend>(&active.effect);
+                if (!blend || blend->camera != camera->key)
+                    continue;
+                auto sampled = sample_world_camera(
+                    *current, *current_stage, *output.world,
+                    interpolate_world_camera(blend->source, blend->target, progress(active)));
+                if (!sampled)
+                    return Result::failure(std::move(sampled).error());
+            }
+            continue;
+        }
         auto items = draws(output);
         // Camera features are sampled before node blend effects so every draw
         // shares the same output geometry.
@@ -810,7 +919,7 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                         const auto& sprite = motion->sprite;
                         output.motion_samples.insert_or_assign(
                             motion->key,
-                            RealizedCanvasOutput::MotionSample{
+                            RealizedStageOutput::MotionSample{
                                 sprite.resource.animation_motion, sprite.motion_phase_ms,
                                 sprite.displayed_lease, sprite.resource.video_stream});
                         const auto sample = clock(active.common.clock).sample(active.tween);

@@ -43,7 +43,7 @@ public:
     [[nodiscard]] std::vector<core::PresentationSnapshotRevision> active_revisions() const override;
     [[nodiscard]] bool has_targeted_operations() const noexcept;
     [[nodiscard]] std::vector<core::PresentationOperationRef> active_targeted_operations() const;
-    [[nodiscard]] core::Result<std::vector<RealizedCanvasOutput>, core::Diagnostics>
+    [[nodiscard]] core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>
     compose(core::PresentationSnapshotRevision revision) const;
 
 private:
@@ -54,6 +54,11 @@ private:
     struct CameraBlend {
         core::compiled::CameraView source;
         core::compiled::CameraView target;
+    };
+    struct WorldCameraBlend {
+        core::StageNodeKey camera;
+        core::Transform source;
+        core::Transform target;
     };
     struct CameraFocus {
         core::compiled::WorldPresentationRect bounds;
@@ -87,8 +92,8 @@ private:
         ShaderUniformValue source;
         ShaderUniformValue target;
     };
-    using Effect = std::variant<WholeStage, NodeBlend, CameraBlend, CameraFocus, CameraShake,
-                                CameraPunch, CameraFlash, core::LayoutOperationTarget,
+    using Effect = std::variant<WholeStage, NodeBlend, CameraBlend, WorldCameraBlend, CameraFocus,
+                                CameraShake, CameraPunch, CameraFlash, core::LayoutOperationTarget,
                                 PreparedStageMotion, SpriteTrackEffect, MaterialBlend>;
     struct Active {
         core::PresentationOperationMetadata metadata;

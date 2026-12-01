@@ -343,12 +343,44 @@ TEST_CASE("Stage transitions retain both revisions and obey their clock domain",
           "[spatial][stage-backend]")
 {
     EmptyWorldResources resources;
-    StagePresentationBackend stages(resources);
+    std::uint16_t surface = 0;
+    StagePresentationBackend stages(resources, {}, [&](Rect) {
+        ++surface;
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(
+                RetainedRenderSurface{{surface, surface}, {1280, 720}}));
+    });
     const auto first = PresentationSnapshotRevision::from_number(1);
     const auto second = PresentationSnapshotRevision::from_number(2);
-    const auto empty = std::make_shared<const StageSnapshot>();
-    REQUIRE(stages.reconcile(empty, first, {1280, 720}));
-    REQUIRE(stages.reconcile(empty, second, {1280, 720}));
+    const auto stage_id = id<StageId>("scene");
+    const StageMountKey key{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("scene")};
+    StageOccurrences occurrences;
+    const auto mount = [&](StageSpace space, PresentationSnapshotRevision revision) {
+        StageNode camera{.id = id<StageNodeId>("camera")};
+        const CameraProjection projection = space == StageSpace::World3D
+                                                ? CameraProjection{Perspective3D{}}
+                                                : CameraProjection{Canvas2D{}};
+        camera.attachments.emplace_back(Camera{projection});
+        SpatialDefinitions definitions;
+        definitions.stages.emplace(
+            stage_id, Stage{stage_id, space, {camera}, {{{{}, {camera.id}}, ViewportOutput{}}}});
+        REQUIRE(occurrences.recompose(definitions, {{key, stage_id}}));
+        REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                                 revision, {1280, 720}));
+    };
+    StageSpace source = StageSpace::World3D, target = StageSpace::World3D;
+    SECTION("World to World") {}
+    SECTION("Canvas to World") { source = StageSpace::Canvas2D; }
+    SECTION("World to Canvas") { target = StageSpace::Canvas2D; }
+    mount(source, first);
+    mount(target, second);
+    const auto& source_output = stages.frame(first)->outputs.front();
+    const auto& target_output = stages.frame(second)->outputs.front();
+    CHECK(source_output.world.has_value() == (source == StageSpace::World3D));
+    CHECK(target_output.world.has_value() == (target == StageSpace::World3D));
+    if (source_output.world && target_output.world)
+        CHECK(source_output.world->pass.target != target_output.world->pass.target);
     StageTransitionBackend transitions(stages);
 
     REQUIRE(transitions.realize(stage_delivery(delivery(1, LayoutClockDomain::Gameplay))));
@@ -367,6 +399,7 @@ TEST_CASE("Stage transitions retain both revisions and obey their clock domain",
     transitions.advance(clocks);
     REQUIRE(transitions.render_state());
     CHECK(transitions.render_state()->progress == Catch::Approx(0.5f));
+    CHECK(make_world_transition_scene_plan(*transitions.render_state()).render_target);
     transitions.advance(clocks);
     CHECK_FALSE(transitions.render_state());
     CHECK(transitions.active_revisions().empty());
@@ -382,8 +415,76 @@ TEST_CASE("Stage transitions retain both revisions and obey their clock domain",
     transitions.advance(clocks);
     REQUIRE(transitions.render_state());
     CHECK(transitions.render_state()->progress == Catch::Approx(0.5f));
+    const auto dissolve = make_world_transition_scene_plan(*transitions.render_state());
+    CHECK(dissolve.render_source);
+    CHECK(dissolve.render_target);
+    CHECK(dissolve.blend_completed_scenes);
     transitions.snap_to_target(PresentationOperationId::from_number(2));
     CHECK_FALSE(transitions.render_state());
+}
+
+TEST_CASE("World Camera transition samples the owning node with quaternion SLERP",
+          "[spatial][stage-backend]")
+{
+    EmptyWorldResources resources;
+    StagePresentationBackend stages(resources, {}, [](Rect) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{{1, 1}, {100, 100}}));
+    });
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    const StageMountKey key{owner, id<StageMountSlotId>("world")};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode billboard{.id = id<StageNodeId>("billboard")};
+    billboard.transform.position = {0, 0, -6};
+    billboard.transform.billboard = Billboard::Full;
+    billboard.attachments.emplace_back(
+        core::Visual{.source = std::nullopt, .material = std::nullopt, .color = Color{}});
+    SpatialDefinitions definitions;
+    const auto stage_id = id<StageId>("world");
+    const StageNodeAddress address{{}, {camera.id}};
+    definitions.stages.emplace(
+        stage_id,
+        Stage{stage_id, StageSpace::World3D, {camera, billboard}, {{address, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {{key, stage_id}}));
+
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    auto endpoint = occurrences.snapshot();
+    REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(endpoint), first, {100, 100}));
+    endpoint.desired.emplace(StageNodeKey{key, address},
+                             TransformOverride{.position = Vec3{4, 0, 0},
+                                               .rotation = euler_yxz_degrees({0, 120, 0}),
+                                               .scale = std::nullopt,
+                                               .pivot = std::nullopt,
+                                               .billboard = std::nullopt});
+    REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(endpoint), second, {100, 100}));
+    StageTransitionBackend transitions(stages);
+    const auto legacy = delivery(1, LayoutClockDomain::Gameplay);
+    REQUIRE(transitions.realize(
+        {legacy.metadata,
+         FinitePresentationOperation{
+             common(1), StageNodeFiniteEffect{{address, key}, WorldCameraPoseBlend{}}}}));
+    RuntimeClockUpdate clocks;
+    clocks.gameplay_delta = std::chrono::milliseconds{25};
+    transitions.advance(clocks);
+    auto sample = transitions.compose(second);
+    REQUIRE(sample);
+    REQUIRE(sample.value().front().world);
+    const auto& world = *sample.value().front().world;
+    const auto expected =
+        local_matrix({.position = {1, 0, 0}, .rotation = euler_yxz_degrees({0, 30, 0})});
+    REQUIRE(expected);
+    for (std::size_t index = 0; index < expected->size(); ++index)
+        CHECK(world.geometry.camera_world[index] == Catch::Approx((*expected)[index]).margin(1e-6));
+    const auto& batch = std::get<WorldMeshBatch>(world.pass.content);
+    CHECK(batch.camera.view == world.geometry.matrices.view);
+    REQUIRE(batch.commands.size() == 1);
+    CHECK(batch.commands.front().world == world.geometry.draws.front().world);
+    CHECK(world.geometry.draws.front().world !=
+          stages.frame(second)->outputs.front().world->geometry.draws.front().world);
 }
 
 TEST_CASE("Stage transition reservation failure preserves the admitted operation",

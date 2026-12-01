@@ -10,7 +10,7 @@ const core::PresentationHotspot* StageInputController::semantic(const Selection&
     const auto* frame = m_stages.frame();
     const auto revision = m_stages.revision();
     const auto* snapshot = revision ? m_stages.snapshot(*revision) : nullptr;
-    if (!frame || !snapshot)
+    if (!frame || !snapshot || !selection.ref)
         return nullptr;
     const core::SpatialHitResult hit{selection.node, selection.region, {},          {},
                                      std::nullopt,   std::nullopt,     std::nullopt};
@@ -23,11 +23,27 @@ std::optional<StageInputController::Selection> StageInputController::pick(Vec2 p
     const auto* frame = m_stages.frame();
     const auto revision = m_stages.revision();
     const auto* snapshot = revision ? m_stages.snapshot(*revision) : nullptr;
-    if (!hit || !frame || !snapshot)
+    if (!hit || !frame)
         return std::nullopt;
-    const auto* hotspot =
-        core::RoomStageProjection::semantic_hotspot(*frame->snapshot, *snapshot, *hit);
-    return hotspot ? std::optional{Selection{hit->node, hit->region, hotspot->ref}} : std::nullopt;
+    if (snapshot)
+        if (const auto* hotspot =
+                core::RoomStageProjection::semantic_hotspot(*frame->snapshot, *snapshot, *hit))
+            return Selection{hit->node, hit->region, hotspot->ref};
+
+    for (const auto& stage : frame->snapshot->stages) {
+        if (stage.space != core::StageSpace::World3D)
+            continue;
+        const auto node =
+            std::ranges::find(stage.nodes, hit->node, &core::MountedStageNode::occurrence);
+        if (node == stage.nodes.end())
+            continue;
+        for (const auto& attachment : node->attachments)
+            if (const auto* region = std::get_if<core::InputRegion>(&attachment);
+                region && region->id == hit->region && region->target)
+                return Selection{hit->node, hit->region, std::nullopt, region->target};
+        break;
+    }
+    return std::nullopt;
 }
 
 std::optional<Rect> StageInputController::owner_bounds(const Selection& selection) const
@@ -94,18 +110,18 @@ std::optional<StageHotspotSelection> StageInputController::highlighted() const
 {
     const auto* selected =
         highlight_pressed() ? &m_capture->target : (m_hovered ? &*m_hovered : nullptr);
-    return selected ? std::optional{StageHotspotSelection{selected->node, selected->region}}
-                    : std::nullopt;
+    return selected && selected->ref
+               ? std::optional{StageHotspotSelection{selected->node, selected->region}}
+               : std::nullopt;
 }
 WorldHotspotDebugObservation StageInputController::debug_observation() const
 {
-    WorldHotspotDebugObservation result{
-        .hovered = m_hovered ? std::optional{m_hovered->ref} : std::nullopt,
-        .pressed = m_capture ? std::optional{m_capture->target.ref} : std::nullopt,
-        .under_pointer = std::nullopt,
-        .last_mouse_reference = m_pointer,
-        .last_mouse_valid = m_pointer_valid,
-        .capture_active = m_capture.has_value()};
+    WorldHotspotDebugObservation result{.hovered = m_hovered ? m_hovered->ref : std::nullopt,
+                                        .pressed = m_capture ? m_capture->target.ref : std::nullopt,
+                                        .under_pointer = std::nullopt,
+                                        .last_mouse_reference = m_pointer,
+                                        .last_mouse_valid = m_pointer_valid,
+                                        .capture_active = m_capture.has_value()};
     if (m_pointer_valid)
         if (const auto selected = pick(m_pointer))
             result.under_pointer = selected->ref;
@@ -117,8 +133,8 @@ WorldPointerEventResult StageInputController::handle(const WorldPointerEvent& ev
     synchronize_generation();
     WorldPointerEventResult result;
     const auto finish = [&]() {
-        result.hovered = m_hovered ? std::optional{m_hovered->ref} : std::nullopt;
-        result.pressed = m_capture ? std::optional{m_capture->target.ref} : std::nullopt;
+        result.hovered = m_hovered ? m_hovered->ref : std::nullopt;
+        result.pressed = m_capture ? m_capture->target.ref : std::nullopt;
         return result;
     };
     if (event.kind == WorldPointerEventKind::Cancel) {
@@ -153,7 +169,7 @@ WorldPointerEventResult StageInputController::handle(const WorldPointerEvent& ev
         if (!touch) {
             result.hit_test_performed = true;
             refresh_hover();
-            result.hit = m_hovered ? std::optional{m_hovered->ref} : std::nullopt;
+            result.hit = m_hovered ? m_hovered->ref : std::nullopt;
         }
         return finish();
     }
@@ -162,7 +178,9 @@ WorldPointerEventResult StageInputController::handle(const WorldPointerEvent& ev
             return finish();
         result.hit_test_performed = true;
         const auto selected = pick(event.reference_position);
-        if (selected) {
+        if (selected &&
+            (event.primary || selected->ref ||
+             std::holds_alternative<core::compiled::InteractionSubject>(*selected->world_target))) {
             result.hit = selected->ref;
             m_capture = Capture{*selected, event.host_position, event.pointer_id,
                                 touch,     event.primary,       false};
@@ -180,9 +198,10 @@ WorldPointerEventResult StageInputController::handle(const WorldPointerEvent& ev
         result.hit_test_performed = true;
         const auto selected = pick(event.reference_position);
         if (selected && *selected == capture.target) {
-            if (const auto* hotspot = semantic(*selected)) {
+            const auto* hotspot = semantic(*selected);
+            if (hotspot || selected->world_target) {
                 result.hit = selected->ref;
-                result.target = hotspot->target;
+                result.target = hotspot ? std::optional{hotspot->target} : selected->world_target;
                 result.primary_activation = capture.primary;
                 if (const auto* frame = m_stages.frame()) {
                     const auto viewport = frame->viewport;

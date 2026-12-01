@@ -50,7 +50,7 @@ struct StageSpriteResource {
     long double motion_phase_ms = 0;
 };
 
-struct RealizedCanvasOutput {
+struct RealizedStageOutput {
     core::CanvasStageOutputFrame geometry;
     QuadBatch batch;
     struct Group {
@@ -78,6 +78,12 @@ struct RealizedCanvasOutput {
         std::shared_ptr<SpriteVideoStream> stream;
     };
     std::map<StageSpriteKey, MotionSample> motion_samples = {};
+    struct World {
+        core::StageOutputSnapshot definition;
+        core::WorldStageOutputFrame geometry;
+        StageSurfacePass pass;
+    };
+    std::optional<World> world = std::nullopt;
 };
 
 struct CanvasOutputComposition {
@@ -97,13 +103,13 @@ struct CanvasHighlight {
 };
 
 [[nodiscard]] CanvasOutputComposition
-compose_canvas_groups(const RealizedCanvasOutput& output,
+compose_canvas_groups(const RealizedStageOutput& output,
                       const CanvasHighlight* highlight = nullptr);
 
 struct RealizedStageFrame {
     std::shared_ptr<const core::StageSnapshot> snapshot;
     Size viewport;
-    std::vector<RealizedCanvasOutput> outputs;
+    std::vector<RealizedStageOutput> outputs;
     std::map<StageSpriteKey, StageSpriteResource> sprites;
     std::map<core::AssetId, PreparedSpriteVisual> alpha_masks;
     struct HotspotHighlight {
@@ -130,8 +136,10 @@ public:
     using SurfaceAllocator =
         std::function<core::Result<RenderSurfaceLease, core::Diagnostics>(Rect)>;
     explicit StagePresentationBackend(SpriteResourceResolver& resources,
-                                      SurfaceAllocator surfaces = {})
-        : m_resources(resources), m_surfaces(std::move(surfaces))
+                                      SurfaceAllocator surfaces = {},
+                                      SurfaceAllocator depth_surfaces = {})
+        : m_resources(resources), m_surfaces(std::move(surfaces)),
+          m_depth_surfaces(std::move(depth_surfaces))
     {
     }
 
@@ -186,11 +194,11 @@ public:
     [[nodiscard]] std::optional<core::SpatialHitResult>
     pick(Vec2 logical_position, core::LayoutInputMode screen_ui = core::LayoutInputMode::Normal,
          bool screen_consumed = false) const;
-    void set_input_sample(std::vector<RealizedCanvasOutput> outputs);
-    [[nodiscard]] std::span<const RealizedCanvasOutput> input_outputs() const noexcept;
+    void set_input_sample(std::vector<RealizedStageOutput> outputs);
+    [[nodiscard]] std::span<const RealizedStageOutput> input_outputs() const noexcept;
 
     [[nodiscard]] std::optional<CanvasHighlight>
-    highlight(core::PresentationSnapshotRevision revision, const RealizedCanvasOutput& output,
+    highlight(core::PresentationSnapshotRevision revision, const RealizedStageOutput& output,
               const StageHotspotSelection& selection, bool pressed) const;
 
 private:
@@ -211,11 +219,12 @@ private:
 
     SpriteResourceResolver& m_resources;
     SurfaceAllocator m_surfaces;
+    SurfaceAllocator m_depth_surfaces;
     std::map<core::PresentationSnapshotRevision, std::shared_ptr<RealizedStageFrame>> m_frames;
     std::map<core::PresentationSnapshotRevision, core::RuntimePresentationSnapshot> m_snapshots;
     std::optional<core::PresentationSnapshotRevision> m_revision;
     std::optional<core::RuntimeClockUpdate> m_clock;
-    std::vector<RealizedCanvasOutput> m_input_sample;
+    std::vector<RealizedStageOutput> m_input_sample;
     std::uint64_t m_input_sample_generation = 0;
     core::Diagnostics m_diagnostics;
     std::uint64_t m_generation = 0;

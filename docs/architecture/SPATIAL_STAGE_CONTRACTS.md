@@ -181,6 +181,17 @@ allocations cover the output viewport, but submission uses the clipped subtree b
 changes in those bounds do not require another allocation. Flatten materials sample the
 premultiplied group image. Camera-to-surface outputs also own a generation and are producers,
 not visible viewport outputs. Direct Canvas outputs need no additional surface.
+World viewport outputs prepare an indexed mesh batch and a color/depth surface in the same
+publication as Canvas outputs. The viewport compositor samples the completed World surface at
+the output's declared stacking position. Render Surface outputs produce the same projected
+image without adding a viewport composite. Input selection walks that same ordered output list
+and ray-picks the topmost admitting World output. Stage frames pin the mesh texture leases
+through admission, composition and predecessor retirement. The built-in mesh pipeline currently
+supports raster textures and tint. Authored World Materials and separate video alpha masks
+report an admission error. A World camera pose transition samples the owning node in both
+retained revisions. It interpolates translation, pivot and scale linearly and orientation by
+quaternion SLERP, then reevaluates the projected geometry, billboard poses, transparent order
+and ray-picking camera together. Both endpoints require the same parent pose and scale signs.
 Candidate allocation or resize failure releases the candidate's generations without replacing
 the previously retained frame. When a finite operation produces a snapshot, the host holds the
 snapshot until the operation has been admitted. The backend prepares the Stage, validates the

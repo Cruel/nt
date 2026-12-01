@@ -360,9 +360,6 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
         if (stage == candidate->snapshot->stages.end())
             return failure<std::shared_ptr<RealizedStageFrame>>("stage.missing_mount",
                                                                 "Output has no mounted Stage");
-        if (stage->space != core::StageSpace::Canvas2D)
-            return failure<std::shared_ptr<RealizedStageFrame>>(
-                "stage.unsupported_output", "This backend requires a Canvas2D Stage");
         if (std::ranges::any_of(stage->nodes, [](const auto& node) {
                 return std::ranges::any_of(node.attachments, [](const auto& attachment) {
                     return std::holds_alternative<core::LayoutSurface>(attachment);
@@ -372,12 +369,56 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 "stage.surface_realization_unavailable",
                 "LayoutSurface requires a Layout Render Surface producer");
 
-        auto geometry = core::evaluate_canvas_output(*stage, output, full_viewport,
-                                                     candidate->snapshot->desired);
-        if (!geometry)
-            return Result::failure(std::move(geometry).error());
-        for (const auto& draw : geometry.value().sprites) {
-            const StageSpriteKey key{draw.node, draw.attachment_index};
+        std::optional<core::WorldStageOutputFrame> world;
+        core::CanvasStageOutputFrame geometry{stage->key, output.camera, full_viewport, false, {},
+                                              {}};
+        std::vector<std::pair<StageSpriteKey, core::Visual>> visuals;
+        std::vector<const core::InputRegion*> regions;
+        if (stage->space == core::StageSpace::World3D) {
+            auto evaluated = core::evaluate_world_output(*stage, output, full_viewport,
+                                                         candidate->snapshot->desired);
+            if (!evaluated)
+                return Result::failure(std::move(evaluated).error());
+            world = std::move(evaluated).value();
+            geometry.viewport = world->viewport;
+            geometry.admits_input = world->admits_input;
+            for (const auto& draw : world->draws) {
+                const StageSpriteKey key{draw.node, draw.attachment_index};
+                if (const auto* visual = std::get_if<core::Visual>(&draw.attachment)) {
+                    visuals.emplace_back(key, *visual);
+                } else {
+                    const auto& mesh = std::get<core::Mesh>(draw.attachment);
+                    visuals.emplace_back(
+                        key,
+                        core::Visual{
+                            .source = mesh.texture
+                                          ? std::optional<
+                                                core::compiled::Visual>{core::compiled::ImageVisual{
+                                                *mesh.texture}}
+                                          : std::nullopt,
+                            .material = mesh.material,
+                            .transparent = mesh.transparent,
+                            .color = std::nullopt});
+                }
+            }
+            for (const auto& target : world->regions)
+                regions.push_back(&target.region);
+        } else {
+            auto evaluated = core::evaluate_canvas_output(*stage, output, full_viewport,
+                                                          candidate->snapshot->desired);
+            if (!evaluated)
+                return Result::failure(std::move(evaluated).error());
+            geometry = std::move(evaluated).value();
+            for (const auto& draw : geometry.sprites)
+                visuals.emplace_back(StageSpriteKey{draw.node, draw.attachment_index}, draw.visual);
+            for (const auto& target : geometry.regions)
+                regions.push_back(&target.region);
+        }
+        for (const auto& [key, visual] : visuals) {
+            if (world && visual.material)
+                return failure<std::shared_ptr<RealizedStageFrame>>(
+                    "stage.world_material_unavailable",
+                    "World mesh submission requires the built-in Material");
             if (candidate->sprites.contains(key))
                 continue;
             const StageSpriteResource* old = nullptr;
@@ -386,28 +427,28 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 if (found != previous->sprites.end())
                     old = &found->second;
             }
-            if (old && old->visual.source == draw.visual.source &&
-                old->visual.material == draw.visual.material &&
-                old->visual.tracks == draw.visual.tracks && !refresh_resources) {
+            if (old && old->visual.source == visual.source &&
+                old->visual.material == visual.material && old->visual.tracks == visual.tracks &&
+                !refresh_resources) {
                 auto reused = *old;
-                if (reused.visual.automatic_track != draw.visual.automatic_track)
+                if (reused.visual.automatic_track != visual.automatic_track)
                     reused.automatic_started_at.reset();
-                if (reused.visual.oscillation != draw.visual.oscillation)
+                if (reused.visual.oscillation != visual.oscillation)
                     reused.oscillation_started_at.reset();
-                reused.visual = draw.visual;
+                reused.visual = visual;
                 candidate->sprites.emplace(key, std::move(reused));
                 continue;
             }
-            const auto context = "stage/sprite/" + std::to_string(draw.node.number()) + "/" +
-                                 std::to_string(draw.attachment_index);
+            const auto context = "stage/sprite/" + std::to_string(key.node.number()) + "/" +
+                                 std::to_string(key.attachment);
             const auto material =
-                draw.visual.material ? std::optional{draw.visual.material->material} : std::nullopt;
-            auto prepared = draw.visual.source
-                                ? m_resources.resolve_visual(*draw.visual.source, material, context)
+                visual.material ? std::optional{visual.material->material} : std::nullopt;
+            auto prepared = visual.source
+                                ? m_resources.resolve_visual(*visual.source, material, context)
                                 : m_resources.resolve(std::nullopt, material, context);
             if (!prepared)
                 return Result::failure(std::move(prepared).error());
-            StageSpriteResource sprite{.visual = draw.visual,
+            StageSpriteResource sprite{.visual = visual,
                                        .resource = std::move(prepared).value(),
                                        .texture_overrides = {},
                                        .texture_bindings = {},
@@ -415,9 +456,14 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                        .displayed_texture = std::nullopt,
                                        .started_at = std::nullopt,
                                        .material_started_at = std::nullopt};
-            if (draw.visual.source && !sprite.resource.texture)
+            if (visual.source && !sprite.resource.texture)
                 return failure<std::shared_ptr<RealizedStageFrame>>(
                     "stage.texture_missing", "Sprite source did not prepare a texture: " + context);
+            if (world && sprite.resource.video_stream &&
+                sprite.resource.video_stream->has_alpha_mask())
+                return failure<std::shared_ptr<RealizedStageFrame>>(
+                    "stage.world_video_mask_unavailable",
+                    "World mesh submission cannot sample a separate video alpha mask");
             if (!sprite.resource.animation_frames.empty() && !motion_duration(sprite.resource))
                 return failure<std::shared_ptr<RealizedStageFrame>>(
                     "stage.invalid_motion", "Sprite Animation duration is invalid: " + context);
@@ -428,8 +474,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     motion_frame(sprite.resource, sprite.resource.motion_initial_ms);
                 set_displayed(sprite, initial.texture, initial.texture_lease);
             }
-            if (draw.visual.material) {
-                for (const auto& parameter : draw.visual.material->parameters) {
+            if (visual.material) {
+                for (const auto& parameter : visual.material->parameters) {
                     if (const auto* literal =
                             std::get_if<core::compiled::MaterialApplicationLiteralSource>(
                                 &parameter.source)) {
@@ -446,7 +492,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                 parameter.name);
                     }
                 }
-                for (const auto& texture : draw.visual.material->textures) {
+                for (const auto& texture : visual.material->textures) {
                     auto resolved = m_resources.resolve(texture.source, std::nullopt, context);
                     if (!resolved)
                         return Result::failure(std::move(resolved).error());
@@ -487,12 +533,12 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 sprite.material_unscaled_started_at = old->material_unscaled_started_at;
             if (old && old->visual.clock == sprite.visual.clock)
                 sprite.scroll_started_at = old->scroll_started_at;
-            for (const auto& track : draw.visual.tracks) {
+            for (const auto& track : visual.tracks) {
                 PreparedSpriteTrack prepared_track{track.id, track.clock, {}};
                 for (const auto& pose : track.frames) {
                     PreparedSpriteTrackFrame prepared_pose{pose, std::nullopt, {}, {}};
                     if (pose.visible && (pose.replace_source || pose.replace_material ||
-                                         (!draw.visual.source && !draw.visual.material))) {
+                                         (!visual.source && !visual.material))) {
                         const auto material_id =
                             pose.material ? std::optional{pose.material->material} : std::nullopt;
                         auto replacement =
@@ -534,8 +580,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 sprite.oscillation_started_at = old->oscillation_started_at;
             candidate->sprites.emplace(key, std::move(sprite));
         }
-        for (const auto& target : geometry.value().regions) {
-            const auto& region = target.region;
+        for (const auto* input : regions) {
+            const auto& region = *input;
             // When a region follows a visual's alpha, its current animation/video
             // sample is authoritative even if lowering also named a source image.
             if (!region.alpha_mask || region.sample_visual_alpha ||
@@ -558,7 +604,29 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     "stage.alpha_mask_missing", "Input Region alpha mask has no resident coverage");
             candidate->alpha_masks.emplace(*region.alpha_mask, std::move(resolved).value());
         }
-        RealizedCanvasOutput realized{std::move(geometry).value(), {}};
+        RealizedStageOutput realized{std::move(geometry), {}};
+        if (world) {
+            if (!m_depth_surfaces)
+                return failure<std::shared_ptr<RealizedStageFrame>>(
+                    "stage.surface_allocator_unavailable",
+                    "World Camera output requires a depth surface allocator");
+            auto surface = m_depth_surfaces(world->viewport);
+            if (!surface)
+                return Result::failure(std::move(surface).error());
+            if (!surface.value())
+                return failure<std::shared_ptr<RealizedStageFrame>>(
+                    "stage.surface_allocator_invalid",
+                    "World Camera output allocator returned an empty lease");
+            if (const auto* id = std::get_if<core::RenderSurfaceId>(&output.target)) {
+                realized.surface_id = *id;
+                realized.surface = surface.value();
+            }
+            StageSurfacePass pass{std::move(surface).value(), world->viewport,
+                                  WorldMeshBatch{world->matrices, {}}};
+            realized.world.emplace(output, std::move(*world), std::move(pass));
+            candidate->outputs.push_back(std::move(realized));
+            continue;
+        }
         // A flattened group is a painter-order atom. All descendants are
         // captured by their nearest flattened ancestor, even when their own
         // plane or painter order would otherwise interleave with other nodes.
@@ -594,7 +662,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 composite.surface_source = surface.value()->surface;
                 if (node.grid_mesh)
                     composite.grid = std::array{node.grid_mesh->columns, node.grid_mesh->rows};
-                RealizedCanvasOutput::Group entry{
+                RealizedStageOutput::Group entry{
                     node.occurrence,      group, node.canvas, std::move(surface).value(),
                     std::move(composite), {},    {}};
                 if (node.flatten_material) {
@@ -799,6 +867,37 @@ void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool s
     for (auto& output : frame.outputs) {
         output.batch.clear();
         output.input_transforms_sampled = false;
+        if (output.world) {
+            auto& world = *output.world;
+            auto& commands = std::get<WorldMeshBatch>(world.pass.content).commands;
+            commands.clear();
+            for (const auto& draw : world.geometry.draws) {
+                const auto found = frame.sprites.find({draw.node, draw.attachment_index});
+                if (found == frame.sprites.end())
+                    continue;
+                const auto& sprite = found->second;
+                WorldMeshCommand command{
+                    .shape = draw.shape,
+                    .world = draw.world,
+                    .uv = sprite.visual.source_uv,
+                    .color =
+                        multiply_color(sprite.visual.color.value_or(Color{}), sprite.resource.tint),
+                    .transparent = draw.transparent,
+                    .surface_source = std::nullopt};
+                if (const auto* texture = displayed_texture(sprite)) {
+                    command.texture = Texture{texture->handle};
+                    command.texture_sampler = texture->sampler;
+                }
+                commands.push_back(std::move(command));
+            }
+            if (!output.surface) {
+                QuadCommand composite;
+                composite.rect = world.geometry.viewport;
+                composite.surface_source = world.pass.target->surface;
+                output.batch.draw(std::move(composite));
+            }
+            continue;
+        }
         for (const auto& draw : output.geometry.sprites) {
             const auto found = frame.sprites.find({draw.node, draw.attachment_index});
             if (found == frame.sprites.end())
@@ -970,7 +1069,7 @@ StagePresentationBackend::reconcile(std::shared_ptr<const core::StageSnapshot> s
             : previous && (!previous->highlights.empty() || !previous->animated_regions.empty());
     const bool has_surfaces =
         previous && std::ranges::any_of(previous->outputs, [](const auto& output) {
-            return output.surface || !output.groups.empty();
+            return output.world || output.surface || !output.groups.empty();
         });
     // A predecessor and a destination may be sampled differently in the same
     // transition frame. They cannot alias writable surface generations.
@@ -1158,7 +1257,7 @@ core::Result<bool, core::Diagnostics> StagePresentationBackend::resize(Size view
     const bool needs_surfaces =
         raster_changed && std::ranges::any_of(m_frames, [](const auto& entry) {
             return std::ranges::any_of(entry.second->outputs, [](const auto& output) {
-                return output.surface || !output.groups.empty();
+                return output.world || output.surface || !output.groups.empty();
             });
         });
     if (!frame() || (frame()->viewport == viewport && !needs_surfaces))
@@ -1184,7 +1283,7 @@ core::Result<bool, core::Diagnostics> StagePresentationBackend::resize(Size view
     return Result::success(true);
 }
 
-CanvasOutputComposition compose_canvas_groups(const RealizedCanvasOutput& output,
+CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
                                               const CanvasHighlight* highlight)
 {
     struct Item {
@@ -1448,7 +1547,7 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& clock)
 
 std::optional<CanvasHighlight>
 StagePresentationBackend::highlight(core::PresentationSnapshotRevision revision,
-                                    const RealizedCanvasOutput& output,
+                                    const RealizedStageOutput& output,
                                     const StageHotspotSelection& selection, bool pressed) const
 {
     const auto* source = frame(revision);
@@ -1542,13 +1641,13 @@ StagePresentationBackend::highlight(core::PresentationSnapshotRevision revision,
     return std::nullopt;
 }
 
-void StagePresentationBackend::set_input_sample(std::vector<RealizedCanvasOutput> outputs)
+void StagePresentationBackend::set_input_sample(std::vector<RealizedStageOutput> outputs)
 {
     m_input_sample = std::move(outputs);
     m_input_sample_generation = m_generation;
 }
 
-std::span<const RealizedCanvasOutput> StagePresentationBackend::input_outputs() const noexcept
+std::span<const RealizedStageOutput> StagePresentationBackend::input_outputs() const noexcept
 {
     if (!m_input_sample.empty() && m_input_sample_generation == m_generation)
         return m_input_sample;
@@ -1570,6 +1669,37 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
     for (auto it = outputs.rbegin(); it != outputs.rend(); ++it) {
         if (!it->geometry.admits_input || !it->geometry.viewport.contains(point))
             continue;
+        const auto mask_alpha = [&](const core::InputRegion& region,
+                                    Vec2 uv) -> std::optional<float> {
+            if (region.alpha_mask) {
+                const auto mask = current->alpha_masks.find(*region.alpha_mask);
+                if (mask != current->alpha_masks.end() && mask->second.texture_lease)
+                    return coverage_alpha(&mask->second.texture_lease->asset(), uv);
+            }
+            return std::nullopt;
+        };
+        if (it->world) {
+            const auto& world = it->world->geometry;
+            return core::pick_world_output(
+                world, point, [&](auto node, const auto& region, Vec2 uv) -> std::optional<float> {
+                    if (!region.sample_visual_alpha)
+                        return mask_alpha(region, uv);
+                    for (auto draw = world.draws.rbegin(); draw != world.draws.rend(); ++draw) {
+                        if (draw->node != node)
+                            continue;
+                        const auto found = current->sprites.find({node, draw->attachment_index});
+                        if (found == current->sprites.end())
+                            continue;
+                        const auto& sprite = found->second;
+                        if (const auto& video = sprite.resource.video_stream;
+                            video && video->has_alpha_mask())
+                            return video->alpha_at(uv.x, uv.y);
+                        if (sprite.visual.source)
+                            return coverage_alpha(displayed_texture(sprite), uv);
+                    }
+                    return std::nullopt;
+                });
+        }
         const auto& geometry = it->geometry;
         std::optional<core::CanvasStageOutputFrame> animated_geometry;
         if (!current->animated_regions.empty() || it->input_transforms_sampled) {
@@ -1640,12 +1770,7 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
                     }
                     return std::nullopt;
                 }
-                if (region.alpha_mask) {
-                    const auto mask = current->alpha_masks.find(*region.alpha_mask);
-                    if (mask != current->alpha_masks.end() && mask->second.texture_lease)
-                        return coverage_alpha(&mask->second.texture_lease->asset(), uv);
-                }
-                return std::nullopt;
+                return mask_alpha(region, uv);
             });
     }
     return std::nullopt;

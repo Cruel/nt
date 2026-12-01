@@ -342,7 +342,8 @@ Engine::Impl::Impl()
       m_world_presentation(m_world_presentation_resources), m_world_hotspots(m_world_presentation),
       m_stage_presentation(
           m_world_presentation_resources,
-          [this](Rect viewport) { return m_renderer.allocate_stage_surface(viewport); }),
+          [this](Rect viewport) { return m_renderer.allocate_stage_surface(viewport); },
+          [this](Rect viewport) { return m_renderer.allocate_stage_surface(viewport, true); }),
       m_stage_hotspots(m_stage_presentation),
       m_stage_transitions(
           m_stage_presentation,
@@ -1301,6 +1302,10 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                         std::vector<StageSurfacePass> passes;
                         const auto append_surfaces = [&](const RealizedStageFrame& frame) {
                             for (const auto& output : frame.outputs) {
+                                if (output.world) {
+                                    passes.push_back(output.world->pass);
+                                    continue;
+                                }
                                 if (!output.surface && output.groups.empty())
                                     continue;
                                 auto composed = compose_canvas_groups(output);
@@ -3839,7 +3844,7 @@ void Engine::Impl::render()
         std::vector<StageDrawOutput> outputs;
         std::vector<OrderedWorldOverlayBatch> overlays;
     };
-    const auto prepare_stage_outputs = [&](const std::vector<RealizedCanvasOutput>& outputs,
+    const auto prepare_stage_outputs = [&](const std::vector<RealizedStageOutput>& outputs,
                                            core::PresentationSnapshotRevision revision) {
         StageDrawPlan plan;
         const auto selected = m_stage_presentation.revision() == revision && !transition
@@ -3855,6 +3860,12 @@ void Engine::Impl::render()
                 viewport == Rect{0, 0, static_cast<float>(m_renderer.reference_width()),
                                  static_cast<float>(m_renderer.reference_height())};
             StageDrawOutput draw{viewport, {}, {}};
+            if (output.world) {
+                plan.surfaces.push_back(output.world->pass);
+                if (!output.surface)
+                    plan.outputs.push_back({viewport, output.batch, {}});
+                continue;
+            }
             std::optional<CanvasOutputComposition> composed;
             const auto highlight =
                 selected ? m_stage_presentation.highlight(revision, output, *selected,
@@ -3901,7 +3912,7 @@ void Engine::Impl::render()
         }
         return plan;
     };
-    std::vector<RealizedCanvasOutput> input_sample;
+    std::vector<RealizedStageOutput> input_sample;
     const auto prepare_stage_revision = [&](core::PresentationSnapshotRevision revision,
                                             bool sample_operations) {
         if (sample_operations && m_stage_transitions.has_targeted_operations()) {

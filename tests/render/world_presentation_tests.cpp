@@ -485,6 +485,93 @@ TEST_CASE("Stage Canvas publication retains pixels, input and leases on late out
     CHECK((*old_lease)->handle == 7);
 }
 
+TEST_CASE("World Stage admission retains the projected output, picking and texture leases",
+          "[spatial][stage-backend]")
+{
+    FakeWorldResources resources;
+    resources.add_texture("plane", 7, 16, 16);
+    std::uint64_t generation = 0;
+    bool fail_allocation = false;
+    StagePresentationBackend backend(resources, {}, [&](Rect viewport) {
+        using Allocation = Result<RenderSurfaceLease, Diagnostics>;
+        if (fail_allocation)
+            return Allocation::failure({{.code = "test.surface_exhausted",
+                                         .message = "Injected World target allocation failure"}});
+        ++generation;
+        return Allocation::success(std::make_shared<RetainedRenderSurface>(
+            RetainedRenderSurface{{static_cast<std::uint16_t>(generation), generation},
+                                  {static_cast<std::uint16_t>(viewport.width),
+                                   static_cast<std::uint16_t>(viewport.height)}}));
+    });
+    StageInputController input(backend);
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode plane{.id = id<StageNodeId>("plane")};
+    plane.transform.position = {0, 0, -4};
+    plane.attachments.emplace_back(Mesh{
+        .primitive = MeshPrimitive::Plane, .texture = id<AssetId>("plane"), .size = {2, 2, 1}});
+    plane.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("hit"),
+                                               .shape = Rect{-1, -1, 2, 2},
+                                               .alpha_mask = std::nullopt,
+                                               .target = semantic_target("plane")});
+    const auto stage_id = id<StageId>("world");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::World3D,
+                                               {camera, plane},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(
+        occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("world")}, stage_id}}));
+    const auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(backend.reconcile(snapshot, first, {100, 100}));
+    const auto& output = backend.frame()->outputs.front();
+    REQUIRE(output.world);
+    const auto& meshes = std::get<WorldMeshBatch>(output.world->pass.content).commands;
+    REQUIRE(meshes.size() == 1);
+    CHECK(meshes.front().texture.handle == 7);
+    REQUIRE(output.batch.commands().size() == 1);
+    CHECK(output.batch.commands().front().surface_source == output.world->pass.target->surface);
+    const auto hit = backend.pick({50, 50});
+    REQUIRE(hit);
+    CHECK(hit->world_position.z == Catch::Approx(-4));
+    CHECK_FALSE(backend.pick({50, 50}, LayoutInputMode::Normal, true));
+    CHECK_FALSE(backend.pick({50, 50}, LayoutInputMode::BlockGameplay));
+    WorldPointerEvent pointer{.kind = WorldPointerEventKind::MouseDown,
+                              .host_position = {50, 50},
+                              .reference_position = {50, 50},
+                              .pointer_id = 0,
+                              .primary = true,
+                              .admitted = true};
+    CHECK(input.handle(pointer).consumed);
+    pointer.kind = WorldPointerEventKind::MouseUp;
+    CHECK(input.handle(pointer).target == semantic_target("plane"));
+
+    resources.replace_texture_handle("plane", 17);
+    backend.invalidate_resources();
+    fail_allocation = true;
+    CHECK_FALSE(backend.reconcile(snapshot, second, {100, 100}));
+    CHECK(backend.revision() == first);
+    CHECK(meshes.front().texture.handle == 7);
+    REQUIRE(backend.pick({50, 50}));
+    CHECK(backend.pick({50, 50})->node == hit->node);
+    CHECK_FALSE(backend.resize({200, 100}));
+    CHECK(output.world->pass.target->extent.width == 100);
+
+    fail_allocation = false;
+    REQUIRE(backend.reconcile(snapshot, second, {100, 100}));
+    REQUIRE(backend.resize({200, 100}));
+    const auto& resized = *backend.frame()->outputs.front().world;
+    CHECK(resized.pass.target->extent.width == 200);
+    CHECK(std::get<WorldMeshBatch>(resized.pass.content).commands.front().texture.handle == 17);
+    const auto& predecessor = *backend.frame(first)->outputs.front().world;
+    CHECK(std::get<WorldMeshBatch>(predecessor.pass.content).commands.front().texture.handle == 7);
+}
+
 TEST_CASE("Flatten surface generations commit together and retire after rollback and resize",
           "[spatial][stage-backend]")
 {
