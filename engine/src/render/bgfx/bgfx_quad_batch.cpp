@@ -538,11 +538,15 @@ stage_surface_declarations(const RenderHost& host, std::span<const StageSurfaceP
                            std::uint16_t offset)
 {
     using Result = core::Result<std::vector<RenderPassDeclaration>, core::Diagnostics>;
-    if (passes.size() > static_cast<std::size_t>(stage_producer_capacity - offset))
+    const auto geometry_count = std::ranges::count_if(passes, [](const auto& pass) {
+        return !std::holds_alternative<LayoutSurfaceBatch>(pass.content);
+    });
+    if (geometry_count > stage_producer_capacity - offset)
         return Result::failure({{.code = "stage.surface_pass_capacity",
                                  .message = "Stage surface producer view budget exhausted"}});
     std::vector<RenderPassDeclaration> declarations;
     declarations.reserve(passes.size());
+    std::uint16_t next = stage_producer_begin + offset;
     for (const auto& pass : passes) {
         if (!pass.target || !host.live(pass.target->surface) || !std::isfinite(pass.viewport.x) ||
             !std::isfinite(pass.viewport.y) || !std::isfinite(pass.viewport.width) ||
@@ -550,14 +554,15 @@ stage_surface_declarations(const RenderHost& host, std::span<const StageSurfaceP
             pass.viewport.height <= 0)
             return Result::failure({{.code = "stage.surface_stale",
                                      .message = "Stage surface generation is unavailable"}});
-        const auto view =
-            static_cast<std::uint16_t>(stage_producer_begin + offset + declarations.size());
+        const bool layout = std::holds_alternative<LayoutSurfaceBatch>(pass.content);
+        const auto view = layout ? layout_surface_view_begin : next++;
         const auto* caps = bgfx::getCaps();
         if (!caps || view >= caps->limits.maxViews)
             return Result::failure(
                 {{.code = "stage.surface_view_unavailable",
                   .message = "Stage producer view is not available on this device"}});
-        RenderPassDeclaration declaration{pass.target->surface, {}, view, view};
+        RenderPassDeclaration declaration{
+            pass.target->surface, {}, view, layout ? layout_surface_view_end : view};
         const auto collect = [&](const auto& commands) {
             for (const auto& command : commands)
                 if (command.surface_source &&
@@ -567,7 +572,7 @@ stage_surface_declarations(const RenderHost& host, std::span<const StageSurfaceP
         };
         if (const auto* batch = std::get_if<QuadBatch>(&pass.content))
             collect(batch->commands());
-        else {
+        else if (!layout) {
             if (!host.has_depth(pass.target->surface))
                 return Result::failure({{.code = "stage.world_depth_required",
                                          .message = "World Stage pass requires a depth target"}});
@@ -601,12 +606,19 @@ Renderer::validate_stage_surface_passes(std::span<const StageSurfacePass> passes
     return valid ? Result::success() : Result::failure({std::move(valid).error()});
 }
 
-core::Result<void, core::Diagnostics>
-Renderer::draw_stage_surface_passes(std::span<const StageSurfacePass> passes)
+core::Result<void, core::Diagnostics> Renderer::draw_stage_surface_passes(
+    std::span<const StageSurfacePass> passes,
+    const std::function<core::Result<void, core::Diagnostics>(
+        const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t)>& render_layout)
 {
     using Result = core::Result<void, core::Diagnostics>;
     if (passes.empty())
         return Result::success();
+    if (!render_layout && std::ranges::any_of(passes, [](const auto& pass) {
+            return std::holds_alternative<LayoutSurfaceBatch>(pass.content);
+        }))
+        return Result::failure({{.code = "stage.layout_producer_unavailable",
+                                 .message = "LayoutSurface requires a document renderer"}});
     if (std::ranges::any_of(passes,
                             [](const auto& pass) {
                                 return std::holds_alternative<WorldMeshBatch>(pass.content);
@@ -624,13 +636,21 @@ Renderer::draw_stage_surface_passes(std::span<const StageSurfacePass> passes)
     if (!admitted)
         return Result::failure({admitted.error()});
     for (std::size_t index = 0; index < passes.size(); ++index)
-        if (!bind_surface_target(declarations[index].first_view, passes[index].target->surface))
+        if (!std::holds_alternative<LayoutSurfaceBatch>(passes[index].content) &&
+            !bind_surface_target(declarations[index].first_view, passes[index].target->surface))
             return Result::failure({{.code = "stage.surface_bind_failed",
                                      .message = "Stage surface pass could not bind its target"}});
     for (std::size_t index = 0; index < passes.size(); ++index) {
         const auto& pass = passes[index];
         const auto view = declarations[index].first_view;
         const auto& extent = pass.target->extent;
+        if (const auto* layout = std::get_if<LayoutSurfaceBatch>(&pass.content)) {
+            auto rendered = render_layout(*layout, extent,
+                                          m_render_host->framebuffer_index(pass.target->surface));
+            if (!rendered)
+                return rendered;
+            continue;
+        }
         bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
         bgfx::setViewRect(view, 0, 0, extent.width, extent.height);
         if (const auto* world = std::get_if<WorldMeshBatch>(&pass.content)) {
@@ -667,7 +687,10 @@ Renderer::draw_stage_surface_passes(std::span<const StageSurfacePass> passes)
             },
             clip, m_white_texture, m_sampler, m_quad_program);
     }
-    m_stage_producer_count += static_cast<std::uint16_t>(passes.size());
+    m_stage_producer_count +=
+        static_cast<std::uint16_t>(std::ranges::count_if(passes, [](const auto& pass) {
+            return !std::holds_alternative<LayoutSurfaceBatch>(pass.content);
+        }));
     return Result::success();
 }
 

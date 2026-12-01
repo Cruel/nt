@@ -12,6 +12,10 @@ inline constexpr bgfx::ViewId presentation_view_base = 256;
 inline constexpr bgfx::ViewId stage_producer_capacity = 24;
 inline constexpr bgfx::ViewId stage_producer_begin =
     presentation_view_base - stage_producer_capacity;
+// RmlUi panels may need several ordered filter/composite passes per document.
+// Their producer range precedes all Stage mesh consumers.
+inline constexpr bgfx::ViewId layout_surface_view_begin = stage_producer_begin - 96;
+inline constexpr bgfx::ViewId layout_surface_view_end = stage_producer_begin - 1;
 
 // World postprocess resolves before GameUi; full-game postprocess precedes debug chrome.
 enum ViewId : bgfx::ViewId {

@@ -202,9 +202,10 @@ restores it if preparation fails. A rejected Exploration navigation returns cont
 Room. The frame binds render passes after flushing presentation facts so its render plan and
 framebuffer bindings use the same operation. A transition can reuse its previous target extent
 if allocation at the resized extent fails.
-The RenderHost reserves 24 producer views ahead of the normal presentation views, including
-on Web. Native video conversion uses the preceding 232 views. Both targets use a 512-view
-bgfx configuration.
+The RenderHost reserves 24 Stage producer views ahead of the normal presentation views, including
+on Web. LayoutSurface documents share the 96 preceding producer views; native video conversion
+uses the first 136 views. Both targets use a 512-view bgfx configuration. Canvas-only frames do
+not allocate or submit LayoutSurface passes.
 
 Finite Sprite material transitions resolve the legacy instruction selector to concrete mounted
 node/attachment keys and interpolate uniform values between the retained endpoint revisions.
@@ -216,13 +217,22 @@ one plane Mesh. The Mesh defines the panel geometry. An optional rectangular Inp
 limits the interactive area. A ray must intersect both the region and the plane to hit an
 interactive panel. The hit reports the plane's normalized UV so that a region covering only
 part of the panel still maps into the full Layout. Omitting the Input Region makes the panel
-display only. Live LayoutSurface realization and pointer delivery are still pending.
+display only. Live realization admits a revision-local document with the Stage candidate and
+allocates one pooled color surface per panel occurrence, shared across observing cameras. The
+document is rendered into that surface before the World consumer, using the reference Layout
+extent and the existing RmlUi raster scaling. The built-in World surface Material consumes its
+generation-checked premultiplied texture; arbitrary authored World Material programs remain
+outside this primitive path. Independent predecessor and candidate documents and surface leases
+survive transitions and retire together. Panel contexts do not participate in screen-space input
+or compositing. Admitted rays map UVs into the document's logical extent; capture is released on
+ray exit, pointer_leave is delivered, and centralized cursor authority hides the host cursor until
+the ray leaves or input is cancelled.
 
 Room hotspot highlights retain their material and mask leases with the Stage. Hotspot
 bounds follow the owning Sprite's raster motion, and targeted transition picking uses the
 last submitted Canvas sample. The same Stage occurrence and Input Region own hover, cursor
-selection and pointer capture. Named Render Surface consumers and LayoutSurface attachments
-remain outside the live Room lowering.
+selection and pointer capture. Authored World LayoutSurface attachments use the same Stage
+publication seam independently of the legacy Room overlay lowering.
 
 Disposable transform samples do not enter saved state or semantic interaction messages.
 A live admitted Region resolves to its stable gameplay target before dispatch; a typed

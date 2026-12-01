@@ -87,7 +87,8 @@ void PresentationLayoutReconciler::clear_session() noexcept
 
 core::Result<void, core::Diagnostics>
 PresentationLayoutReconciler::reconcile(const core::RuntimePresentationSnapshot& snapshot,
-                                        const presentation::LayoutPublicationAdmission& admit)
+                                        const presentation::LayoutPublicationAdmission& admit,
+                                        const RealizedStageFrame* stage)
 {
     if (!m_project) {
         return core::Result<void, core::Diagnostics>::failure(
@@ -115,6 +116,7 @@ PresentationLayoutReconciler::reconcile(const core::RuntimePresentationSnapshot&
         core::PresentationCompositionGroup composition_group =
             core::PresentationCompositionGroup::Interface;
         std::optional<core::PresentationLayoutRoomGeometry> room_geometry;
+        std::optional<core::StageOccurrenceId> surface_node = std::nullopt;
     };
 
     std::vector<Desired> desired;
@@ -140,6 +142,52 @@ PresentationLayoutReconciler::reconcile(const core::RuntimePresentationSnapshot&
              std::move(material_parameters), mount.material_textures,
              snapshot.camera ? snapshot.camera->view.zoom : 1.0, mount.trigger_context,
              mount.composition_group, mount.room_geometry});
+    }
+    if (stage) {
+        for (const auto& [node, pass] : stage->layout_surfaces) {
+            const auto& panel = std::get<LayoutSurfaceBatch>(pass.content);
+            const auto mounted =
+                std::ranges::find_if(stage->snapshot->stages, [&](const auto& value) {
+                    return std::ranges::any_of(value.nodes, [&](const auto& candidate) {
+                        return candidate.occurrence == node;
+                    });
+                });
+            if (mounted == stage->snapshot->stages.end())
+                return core::Result<void, core::Diagnostics>::failure(
+                    {{.code = "presentation.layout_surface_owner_missing",
+                      .message = "LayoutSurface has no mounted Stage owner"}});
+            const bool gameplay = core::presentation_authority(mounted->key.owner) ==
+                                  core::PresentationAuthority::Gameplay;
+            Desired item{
+                .identity = "layout-surface/" + std::to_string(snapshot.revision.number()) + "/" +
+                            std::to_string(node.number()),
+                .key = std::nullopt,
+                .layout = panel.layout,
+                .semantic_owner = std::nullopt,
+                .owner =
+                    gameplay ? core::MountedLayoutOwner::Gameplay : core::MountedLayoutOwner::Shell,
+                .policy = {.plane = core::PresentationPlane::WorldContent,
+                           .clock = gameplay ? core::LayoutClockDomain::Gameplay
+                                             : core::LayoutClockDomain::UnscaledPresentation,
+                           .input = core::LayoutInputMode::Normal,
+                           .gameplay_pause = core::GameplayPausePolicy::Continue,
+                           .visibility = core::LayoutVisibility::Visible,
+                           .escape_dismissal = core::EscapeDismissalPolicy::Ignore,
+                           .entrance_operation = {},
+                           .exit_operation = {}},
+                .occurrence = {},
+                .inputs = {},
+                .connected_signals = {},
+                .state_shape = {},
+                .state_values = {},
+                .material_parameters = {},
+                .material_textures = {},
+                .trigger_context = {},
+                .composition_group = core::PresentationCompositionGroup::LayoutSurface,
+                .room_geometry = {},
+                .surface_node = node};
+            desired.push_back(std::move(item));
+        }
     }
     std::sort(desired.begin(), desired.end(),
               [](const auto& lhs, const auto& rhs) { return lhs.identity < rhs.identity; });
@@ -176,11 +224,13 @@ PresentationLayoutReconciler::reconcile(const core::RuntimePresentationSnapshot&
             std::optional<std::size_t> retained_match;
             auto retained_revision = retained.find(snapshot.revision.number());
             if (existing == m_current.end() && retained_revision != retained.end()) {
-                const auto found = std::find_if(
-                    retained_revision->second.begin(), retained_revision->second.end(),
-                    [&](const auto& value) {
-                        return value.semantic_owner == item.semantic_owner && value.key == item.key;
-                    });
+                const auto found =
+                    std::find_if(retained_revision->second.begin(), retained_revision->second.end(),
+                                 [&](const auto& value) {
+                                     return value.semantic_owner == item.semantic_owner &&
+                                            value.key == item.key &&
+                                            value.surface_node == item.surface_node;
+                                 });
                 if (found != retained_revision->second.end())
                     retained_match = static_cast<std::size_t>(
                         std::distance(retained_revision->second.begin(), found));
@@ -240,15 +290,27 @@ PresentationLayoutReconciler::reconcile(const core::RuntimePresentationSnapshot&
                     return core::Result<void, core::Diagnostics>::failure(
                         std::move(updated).error());
                 }
-                next.insert_or_assign(
-                    item.identity,
-                    MountedPresentationLayout{
-                        item.key, existing->second.instance, item.layout, item.semantic_owner,
-                        item.owner, item.policy, item.scale_overrides, item.occurrence, item.inputs,
-                        item.connected_signals, item.state_shape, item.state_values,
-                        item.material_parameters, item.material_textures, item.material_camera_zoom,
-                        item.trigger_context, item.composition_group, snapshot.revision,
-                        item.room_geometry});
+                next.insert_or_assign(item.identity,
+                                      MountedPresentationLayout{item.key,
+                                                                existing->second.instance,
+                                                                item.layout,
+                                                                item.semantic_owner,
+                                                                item.owner,
+                                                                item.policy,
+                                                                item.scale_overrides,
+                                                                item.occurrence,
+                                                                item.inputs,
+                                                                item.connected_signals,
+                                                                item.state_shape,
+                                                                item.state_values,
+                                                                item.material_parameters,
+                                                                item.material_textures,
+                                                                item.material_camera_zoom,
+                                                                item.trigger_context,
+                                                                item.composition_group,
+                                                                snapshot.revision,
+                                                                item.room_geometry,
+                                                                item.surface_node});
                 continue;
             }
             if (retained_match && retained_revision != retained.end() &&
@@ -263,15 +325,27 @@ PresentationLayoutReconciler::reconcile(const core::RuntimePresentationSnapshot&
                                                 static_cast<std::ptrdiff_t>(*retained_match));
                 if (retained_revision->second.empty())
                     retained.erase(retained_revision);
-                next.insert_or_assign(
-                    item.identity,
-                    MountedPresentationLayout{
-                        item.key, retained_instance, item.layout, item.semantic_owner, item.owner,
-                        item.policy, item.scale_overrides, item.occurrence, item.inputs,
-                        item.connected_signals, item.state_shape, item.state_values,
-                        item.material_parameters, item.material_textures, item.material_camera_zoom,
-                        item.trigger_context, item.composition_group, snapshot.revision,
-                        item.room_geometry});
+                next.insert_or_assign(item.identity,
+                                      MountedPresentationLayout{item.key,
+                                                                retained_instance,
+                                                                item.layout,
+                                                                item.semantic_owner,
+                                                                item.owner,
+                                                                item.policy,
+                                                                item.scale_overrides,
+                                                                item.occurrence,
+                                                                item.inputs,
+                                                                item.connected_signals,
+                                                                item.state_shape,
+                                                                item.state_values,
+                                                                item.material_parameters,
+                                                                item.material_textures,
+                                                                item.material_camera_zoom,
+                                                                item.trigger_context,
+                                                                item.composition_group,
+                                                                snapshot.revision,
+                                                                item.room_geometry,
+                                                                item.surface_node});
                 continue;
             }
 
@@ -279,15 +353,27 @@ PresentationLayoutReconciler::reconcile(const core::RuntimePresentationSnapshot&
             if (!mounted) {
                 return core::Result<void, core::Diagnostics>::failure(std::move(mounted).error());
             }
-            next.insert_or_assign(
-                item.identity,
-                MountedPresentationLayout{
-                    item.key, *mounted.value_if(), item.layout, item.semantic_owner, item.owner,
-                    item.policy, item.scale_overrides, item.occurrence, item.inputs,
-                    item.connected_signals, item.state_shape, item.state_values,
-                    item.material_parameters, item.material_textures, item.material_camera_zoom,
-                    item.trigger_context, item.composition_group, snapshot.revision,
-                    item.room_geometry});
+            next.insert_or_assign(item.identity,
+                                  MountedPresentationLayout{item.key,
+                                                            *mounted.value_if(),
+                                                            item.layout,
+                                                            item.semantic_owner,
+                                                            item.owner,
+                                                            item.policy,
+                                                            item.scale_overrides,
+                                                            item.occurrence,
+                                                            item.inputs,
+                                                            item.connected_signals,
+                                                            item.state_shape,
+                                                            item.state_values,
+                                                            item.material_parameters,
+                                                            item.material_textures,
+                                                            item.material_camera_zoom,
+                                                            item.trigger_context,
+                                                            item.composition_group,
+                                                            snapshot.revision,
+                                                            item.room_geometry,
+                                                            item.surface_node});
         }
 
         for (const auto& [identity, previous] : m_current) {
@@ -308,6 +394,20 @@ PresentationLayoutReconciler::reconcile(const core::RuntimePresentationSnapshot&
     m_current = std::move(next);
     m_current_revision = snapshot.revision;
     return core::Result<void, core::Diagnostics>::success();
+}
+
+std::optional<std::string>
+PresentationLayoutReconciler::surface_document(core::PresentationSnapshotRevision revision,
+                                               core::StageOccurrenceId node) const
+{
+    for (const auto& [_, layout] : m_current)
+        if (layout.revision == revision && layout.surface_node == node)
+            return m_realizer.document_id(layout.instance);
+    if (const auto found = m_retained.find(revision.number()); found != m_retained.end())
+        for (const auto& layout : found->second)
+            if (layout.surface_node == node)
+                return m_realizer.document_id(layout.instance);
+    return std::nullopt;
 }
 
 void PresentationLayoutReconciler::release_retained(
@@ -403,6 +503,10 @@ void PresentationLayoutReconciler::apply_transition_state(
         if (const auto source = m_retained.find(transition->source.number());
             source != m_retained.end()) {
             for (const auto& layout : source->second) {
+                if (layout.surface_node) {
+                    apply(layout, true, 1.0f);
+                    continue;
+                }
                 if (layout.policy.plane != core::PresentationPlane::WorldOverlay)
                     continue;
                 set_source_policy(layout);

@@ -136,7 +136,7 @@ void RmlUiHost::commit_environment(PreparedEnvironment prepared) noexcept
     if (m_system_interface)
         m_system_interface->set_context_projection(m_presentation, *projection_metrics);
     for (auto& renderer : m_plane_renderers) {
-        if (!renderer.bgfx)
+        if (!renderer.bgfx || renderer.layout_surface)
             continue;
         const auto context =
             std::find_if(m_contexts.begin(), m_contexts.end(), [&](const auto& record) {
@@ -232,7 +232,7 @@ void RmlUiHost::set_world_overlay_framebuffers(std::uint16_t source, std::uint16
 void RmlUiHost::configure_plane_output_framebuffers()
 {
     for (auto& renderer : m_plane_renderers) {
-        if (!renderer.bgfx)
+        if (!renderer.bgfx || renderer.layout_surface)
             continue;
 
         std::uint16_t handle = UINT16_MAX;
@@ -283,7 +283,7 @@ void RmlUiHost::render_context(ContextRecord& record)
     const auto renderer = std::find_if(
         m_plane_renderers.begin(), m_plane_renderers.end(), [&](const PlaneRenderer& value) {
             return value.plane == record.key.plane && value.world_transition_source == is_source &&
-                   value.host_surface == host_surface;
+                   value.host_surface == host_surface && !value.layout_surface;
         });
     if (renderer != m_plane_renderers.end() && renderer->bgfx) {
         renderer->bgfx->configure_context(m_presentation, record.metrics);
@@ -306,10 +306,49 @@ void RmlUiHost::render_context(ContextRecord& record)
     m_rendered_contexts.insert(record.context);
 }
 
+bool RmlUiHost::render_layout_surface(Rml::Context* context, RenderSurfaceExtent extent,
+                                      std::uint16_t framebuffer)
+{
+    const auto record = std::ranges::find(m_contexts, context, &ContextRecord::context);
+    if (record == m_contexts.end() || !is_layout_surface_context(record->key) || !extent.width ||
+        !extent.height || framebuffer == UINT16_MAX)
+        return false;
+    const auto renderer = std::ranges::find_if(
+        m_plane_renderers, [](const auto& value) { return value.layout_surface; });
+    if (renderer == m_plane_renderers.end() || !renderer->bgfx)
+        return false;
+    auto presentation = m_presentation;
+    presentation.ui_raster.size = {extent.width, extent.height};
+    auto metrics = record->metrics;
+    metrics.ui_raster_scale = {static_cast<float>(extent.width) / metrics.layout_size.width,
+                               static_cast<float>(extent.height) / metrics.layout_size.height};
+    auto& backend = *renderer->bgfx;
+    backend.configure_context(presentation, metrics);
+    backend.set_output_framebuffer(bgfx::FrameBufferHandle{framebuffer}, presentation, true);
+    backend.configure_context(presentation, metrics);
+    const auto view = backend.reserve_external_pass(renderer->view_range_started);
+    if (!view)
+        return false;
+    bgfx::setViewClear(*view, BGFX_CLEAR_COLOR, 0x00000000);
+    bgfx::touch(*view);
+    set_context_clock(record->key);
+    backend.set_material_parameters(record->name, record->material_occurrence,
+                                    record->material_parameters, record->material_textures,
+                                    m_clocks, record->material_camera_zoom);
+    backend.begin_frame(true);
+    renderer->view_range_started = true;
+    context->Render();
+    backend.end_frame();
+    m_rendered_contexts.insert(context);
+    return true;
+}
+
 void RmlUiHost::render_contexts(bool world_source_only, bool world_target_only,
                                 bool include_debug_plane)
 {
     for (auto& record : m_contexts) {
+        if (is_layout_surface_context(record.key))
+            continue;
         const bool is_world = record.key.plane == core::PresentationPlane::WorldOverlay;
         const bool is_source = is_world_transition_source_context(
             record.key, host::kWorldTransitionSourceCompositionGroup);

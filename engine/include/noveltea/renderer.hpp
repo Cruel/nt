@@ -24,6 +24,7 @@
 #include <array>
 #include <bitset>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -138,8 +139,10 @@ public:
                            float opacity = 1.0f);
     [[nodiscard]] core::Result<RenderSurfaceLease, core::Diagnostics>
     allocate_stage_surface(Rect logical_viewport, bool with_depth = false);
-    [[nodiscard]] core::Result<void, core::Diagnostics>
-    draw_stage_surface_passes(std::span<const StageSurfacePass> passes);
+    [[nodiscard]] core::Result<void, core::Diagnostics> draw_stage_surface_passes(
+        std::span<const StageSurfacePass> passes,
+        const std::function<core::Result<void, core::Diagnostics>(
+            const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t)>& render_layout = {});
     [[nodiscard]] core::Result<void, core::Diagnostics>
     validate_stage_surface_passes(std::span<const StageSurfacePass> passes) const;
 

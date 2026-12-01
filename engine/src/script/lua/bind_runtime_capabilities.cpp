@@ -1040,6 +1040,8 @@ const char* layout_composition_name(core::PresentationCompositionGroup value) no
         return "shell";
     case core::PresentationCompositionGroup::Debug:
         return "debug";
+    case core::PresentationCompositionGroup::LayoutSurface:
+        return "layout-surface";
     }
     return "invalid";
 }

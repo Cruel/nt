@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/core/presentation_contracts.hpp"
+#include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/runtime_clock.hpp"
 
 #include <chrono>
@@ -66,6 +67,12 @@ struct LifecycleContextKey {
     std::uint32_t compatibility_group = 0;
     bool operator==(const LifecycleContextKey&) const = default;
 };
+
+[[nodiscard]] constexpr bool is_layout_surface_context(const LifecycleContextKey& key) noexcept
+{
+    return key.composition_group ==
+           static_cast<std::uint32_t>(core::PresentationCompositionGroup::LayoutSurface);
+}
 
 [[nodiscard]] constexpr LifecycleContextKey
 make_lifecycle_context_key(const core::MountedLayoutPolicy& policy, std::uint32_t composition_group,

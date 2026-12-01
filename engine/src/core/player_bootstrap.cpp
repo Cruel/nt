@@ -150,8 +150,8 @@ bool verify_manifest(std::span<const std::byte> bytes, PlayerBootstrapResult& re
 
 std::span<const std::string> player_compiled_features() noexcept
 {
-    // Advertise spatial-3d when the player renderer realizes authored World Stages.
-    return {};
+    static const std::array<std::string, 1> features{"spatial-3d"};
+    return features;
 }
 
 bool is_safe_player_relative_path(std::string_view path)

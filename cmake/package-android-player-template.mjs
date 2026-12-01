@@ -83,7 +83,7 @@ const descriptor = {
   format: 'noveltea.player-template', formatVersion: 1, templateId, buildId, engineVersion: releaseTag,
   platform: 'android', architecture, abi, minimumPlatformVersion: 'Android API 24', graphicsBackends: ['opengles'], shaderVariants: ['essl-300'],
   compiledProjectFormatVersion: 1, playerRuntimeApiVersion: 1,
-  compiledFeatures: ['lua', 'rmlui', 'audio', 'save', 'android-private-copy'], capabilities: ['network.client', 'external-url', 'gamepad', 'vibration', 'microphone', 'notifications', 'billing'],
+  compiledFeatures: ['lua', 'rmlui', 'audio', 'save', 'spatial-3d', 'android-private-copy'], capabilities: ['network.client', 'external-url', 'gamepad', 'vibration', 'microphone', 'notifications', 'billing'],
   buildFlavor: flavor, playerVariant: variant === 'devtools' ? 'devtools' : 'standard', packageAccessModes: ['android-private-copy'], files: inventory, runtimeDependencies: inventory.filter((entry) => entry.role === 'notice').map((entry) => ({ path: entry.path, kind: 'notice' })),
   artifacts: { archive: `noveltea-player-template-${releaseTag}-${templateId}.${archiveExtension}`, symbols: `noveltea-player-symbols-${releaseTag}-${templateId}.zip`, sbom: 'SBOM.cdx.json', notices: 'licenses/index.json' },
   provenance: { provider: 'github-attestation', source: releaseTag }, host: { assembly: 'any', requiresToolchain: true, tools: ['java', 'android-sdk', 'bundletool'] },

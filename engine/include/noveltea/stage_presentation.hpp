@@ -110,6 +110,7 @@ struct RealizedStageFrame {
     std::shared_ptr<const core::StageSnapshot> snapshot;
     Size viewport;
     std::vector<RealizedStageOutput> outputs;
+    std::map<core::StageOccurrenceId, StageSurfacePass> layout_surfaces;
     std::map<StageSpriteKey, StageSpriteResource> sprites;
     std::map<core::AssetId, PreparedSpriteVisual> alpha_masks;
     struct HotspotHighlight {
@@ -208,8 +209,8 @@ private:
               const core::RuntimePresentationSnapshot* metadata);
     [[nodiscard]] core::Result<std::shared_ptr<RealizedStageFrame>, core::Diagnostics>
     prepare(std::shared_ptr<const core::StageSnapshot> snapshot, Size viewport,
-            const RealizedStageFrame* previous, bool refresh_resources,
-            const core::RuntimePresentationSnapshot* metadata);
+            core::PresentationSnapshotRevision revision, const RealizedStageFrame* previous,
+            bool refresh_resources, const core::RuntimePresentationSnapshot* metadata);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     prepare_highlights(RealizedStageFrame& frame, const RealizedStageFrame* previous,
                        const core::RuntimePresentationSnapshot& metadata);

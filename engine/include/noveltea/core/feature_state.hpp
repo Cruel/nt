@@ -397,6 +397,8 @@ enum class PresentationCompositionGroup : std::uint8_t {
     Interface,
     Shell,
     Debug,
+    // Derived host-only mount, never persisted in DesiredPresentationState.
+    LayoutSurface,
 };
 
 struct ActorLogicalPlacement {

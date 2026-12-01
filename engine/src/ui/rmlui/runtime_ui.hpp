@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "noveltea/active_text_layout.hpp"
+#include "noveltea/world_presentation.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
 #include "noveltea/presentation/presentation_coordinator.hpp"
 #include "noveltea/core/runtime_clock.hpp"
@@ -81,6 +82,10 @@ public:
                               std::optional<std::uint32_t> hotspot_y) override;
     void clear_gameplay_cursor() noexcept override;
     [[nodiscard]] RuntimeUiEventResult process_event(const SDL_Event& event);
+    [[nodiscard]] RuntimeUiEventResult
+    process_layout_surface_pointer(const WorldPointerEvent& event,
+                                   std::optional<std::string> document, std::optional<Vec2> uv);
+    void cancel_layout_surface_pointer();
     void cancel_mouse_input();
     void resize(const PresentationMetrics& presentation);
     void begin_frame(const core::RuntimeClockUpdate& clocks);
@@ -89,6 +94,9 @@ public:
     void set_world_overlay_framebuffers(std::uint16_t source, std::uint16_t target,
                                         bool transition_active);
     void render_world_overlay_source();
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    render_layout_surface(const std::string& document, RenderSurfaceExtent extent,
+                          std::uint16_t framebuffer);
     void render_world_overlay_target();
     using WorldOverlayExternalDraw = ui::rmlui::RmlUiHost::WorldOverlayExternalDraw;
     [[nodiscard]] bool render_world_overlay_source(std::span<const std::int32_t> external_orders,

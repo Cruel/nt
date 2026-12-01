@@ -757,6 +757,7 @@ target_include_directories(noveltea_ui_backend_tests PRIVATE
 )
 target_compile_definitions(noveltea_ui_backend_tests PRIVATE
     NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    NOVELTEA_TEST_RUNTIME_ASSET_ROOT="${NOVELTEA_RUNTIME_ASSET_ROOT}"
 )
 target_link_libraries(noveltea_ui_backend_tests PRIVATE
     noveltea_engine
@@ -769,6 +770,7 @@ if(NOVELTEA_ENABLE_DEVTOOLS)
     target_link_libraries(noveltea_ui_backend_tests PRIVATE RmlUi::Debugger)
 endif()
 catch_discover_tests(noveltea_ui_backend_tests)
+noveltea_attach_generated_shaders(noveltea_ui_backend_tests)
 
 # --- Narrow SDL platform smoke (cursor realization only; arbitration stays in RuntimeUI tests) ---
 

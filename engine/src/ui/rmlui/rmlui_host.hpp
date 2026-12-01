@@ -6,6 +6,7 @@
 #include "noveltea/core/runtime_presentation_contracts.hpp"
 #include "noveltea/core/runtime_user_settings.hpp"
 #include "noveltea/surface.hpp"
+#include "noveltea/render/render_surface.hpp"
 #include "noveltea/ui_render_configuration.hpp"
 #include "noveltea/devtools_snapshot.hpp"
 #if NOVELTEA_ENABLE_DEVTOOLS
@@ -165,6 +166,8 @@ public:
     void set_world_overlay_framebuffers(std::uint16_t source, std::uint16_t target,
                                         bool transition_active);
     void render_world_overlay_source();
+    [[nodiscard]] bool render_layout_surface(Rml::Context* context, RenderSurfaceExtent extent,
+                                             std::uint16_t framebuffer);
     void render_world_overlay_target();
     [[nodiscard]] bool render_world_overlay_source(std::span<const std::int32_t> external_orders,
                                                    const WorldOverlayExternalDraw& draw_external);
@@ -211,6 +214,7 @@ private:
         core::PresentationPlane plane = core::PresentationPlane::GameUi;
         bool world_transition_source = false;
         bool host_surface = false;
+        bool layout_surface = false;
         std::unique_ptr<Rml::RenderInterface> owned;
         BgfxRenderInterface* bgfx = nullptr;
         bool view_range_started = false;

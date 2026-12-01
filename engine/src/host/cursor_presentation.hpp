@@ -29,6 +29,7 @@ enum class CursorShape : std::uint8_t {
 [[nodiscard]] std::string_view cursor_shape_name(CursorShape shape) noexcept;
 
 enum class CursorRequestSource : std::uint8_t {
+    LayoutSurface,
     LayoutLua,
     GameplayLua,
     RmlUi,

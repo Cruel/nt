@@ -1375,7 +1375,9 @@ LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recrea
             .owner = mounted.owner,
             .scale_policy = candidate.realized.scale_policy,
         };
-        const bool isolated_mount = desired_layout.semantic_owner.has_value();
+        const bool isolated_mount =
+            desired_layout.semantic_owner.has_value() ||
+            desired_layout.composition_group == core::PresentationCompositionGroup::LayoutSurface;
         if (previous_compatibility &&
             (*previous_compatibility != compatibility || previous_isolated_mount || isolated_mount))
             ++compatibility_group;

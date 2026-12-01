@@ -572,6 +572,74 @@ TEST_CASE("World Stage admission retains the projected output, picking and textu
     CHECK(std::get<WorldMeshBatch>(predecessor.pass.content).commands.front().texture.handle == 7);
 }
 
+TEST_CASE("LayoutSurface leases are shared by cameras and admitted atomically",
+          "[spatial][stage-backend]")
+{
+    FakeWorldResources resources;
+    std::uint64_t generation = 0;
+    auto allocate = [&](Rect viewport) {
+        using Allocation = Result<RenderSurfaceLease, Diagnostics>;
+        ++generation;
+        return Allocation::success(std::make_shared<RetainedRenderSurface>(
+            RetainedRenderSurface{{static_cast<std::uint16_t>(generation), generation},
+                                  {static_cast<std::uint16_t>(viewport.width),
+                                   static_cast<std::uint16_t>(viewport.height)}}));
+    };
+    StagePresentationBackend backend(resources, allocate, allocate);
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Orthographic3D{4, 1, 20}});
+    StageNode second_camera = camera;
+    second_camera.id = id<StageNodeId>("second-camera");
+    StageNode panel{.id = id<StageNodeId>("panel")};
+    panel.transform.position = {0, 0, -4};
+    panel.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Plane, .size = {2, 2, 1}});
+    panel.attachments.emplace_back(
+        LayoutSurface{id<LayoutId>("monitor"), id<RenderSurfaceId>("screen"), std::nullopt});
+    panel.attachments.emplace_back(
+        InputRegion{.id = id<InputRegionId>("hit"), .shape = Rect{-1, -1, 2, 2}});
+    const auto stage_id = id<StageId>("world");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::World3D,
+                                               {camera, second_camera, panel},
+                                               {{{{}, {camera.id}}, ViewportOutput{}},
+                                                {{{}, {second_camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(
+        occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("world")}, stage_id}}));
+    const auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(backend.reconcile(snapshot, first, {100, 100}));
+    REQUIRE(backend.frame()->layout_surfaces.size() == 1);
+    const auto& pass = backend.frame()->layout_surfaces.begin()->second;
+    const auto surface = pass.target->surface;
+    CHECK(std::get<LayoutSurfaceBatch>(pass.content).revision == first);
+    REQUIRE(backend.frame()->outputs.size() == 2);
+    for (const auto& output : backend.frame()->outputs) {
+        REQUIRE(output.world);
+        const auto& commands = std::get<WorldMeshBatch>(output.world->pass.content).commands;
+        REQUIRE(commands.size() == 1);
+        CHECK(commands.front().surface_source == surface);
+    }
+    const auto hit = backend.pick({50, 50});
+    REQUIRE(hit);
+    REQUIRE(hit->uv);
+    CHECK(hit->uv->x == Catch::Approx(0.5f));
+    CHECK(hit->uv->y == Catch::Approx(0.5f));
+    CHECK_FALSE(backend.reconcile(snapshot, second, {100, 100}, [](const auto&) {
+        return Result<void, Diagnostics>::failure(
+            {{.code = "test.panel_admission", .message = "Rejected document"}});
+    }));
+    CHECK(backend.revision() == first);
+    CHECK(backend.frame()->layout_surfaces.begin()->second.target->surface == surface);
+    REQUIRE(backend.resize({200, 100}));
+    CHECK(backend.frame()->layout_surfaces.begin()->second.target->extent.width == 200);
+    CHECK(backend.frame()->layout_surfaces.begin()->second.target->surface != surface);
+}
+
 TEST_CASE("Flatten surface generations commit together and retire after rollback and resize",
           "[spatial][stage-backend]")
 {

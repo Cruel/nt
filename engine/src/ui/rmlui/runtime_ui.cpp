@@ -869,6 +869,9 @@ struct RuntimeUI::State {
         layout_cursor_retirements;
     std::vector<std::string> layout_order;
     std::optional<std::string> active_layout_mount_document;
+    std::optional<std::string> hovered_layout_surface;
+    std::optional<std::uint64_t> layout_surface_capture;
+    bool layout_surface_secondary = false;
     bool layout_invocation_active = false;
     std::function<bool()> layout_gameplay_admission;
     bool system_layout_documents_authoritative = false;
@@ -2553,8 +2556,101 @@ void RuntimeUI::clear_focused_preview_cursors() noexcept
 
 void RuntimeUI::cancel_mouse_input()
 {
+    cancel_layout_surface_pointer();
     if (m_state && m_state->host)
         m_state->host->cancel_mouse_input();
+}
+
+RuntimeUiEventResult RuntimeUI::process_layout_surface_pointer(const WorldPointerEvent& event,
+                                                               std::optional<std::string> document,
+                                                               std::optional<Vec2> uv)
+{
+    RuntimeUiEventResult result;
+    if (!m_state || !m_state->host || !m_state->document_registry)
+        return result;
+    auto& state = *m_state;
+    if (!event.admitted || event.kind == WorldPointerEventKind::Cancel || !uv)
+        document.reset();
+    if (!document && !state.hovered_layout_surface && !state.layout_surface_capture)
+        return result;
+    if (document) {
+        auto* context = state.document_registry->document_context(*document);
+        if (!context ||
+            !ui::rmlui::is_layout_surface_context(
+                state.document_registry->context_key_or_default(*document)) ||
+            !state.document_registry->has_visible_document(context))
+            document.reset();
+    }
+    const bool had_capture = state.layout_surface_capture.has_value();
+    if (state.action_gateway)
+        state.action_gateway->begin_event_capture();
+    const auto dispatch = [&](const std::string& id, const std::function<bool()>& callback) {
+        const auto key = state.document_registry->context_key_or_default(id);
+        state.host->set_context_clock(key);
+        return state.with_active_layout_mount_document(id, [&] {
+            return state.action_gateway &&
+                   state.action_gateway->dispatch_layout_event(key.owner, callback);
+        });
+    };
+    if (state.hovered_layout_surface != document) {
+        if (state.hovered_layout_surface) {
+            const auto& previous = *state.hovered_layout_surface;
+            if (auto* context = state.document_registry->document_context(previous)) {
+                (void)dispatch(previous, [&] {
+                    context->ProcessMouseLeave();
+                    if (auto* element = state.document_registry->document(previous))
+                        element->DispatchEvent("pointer_leave", Rml::Dictionary{});
+                    if (state.layout_surface_capture)
+                        context->ProcessMouseButtonUp(state.layout_surface_secondary ? 1 : 0, 0);
+                    return true;
+                });
+            }
+        }
+        state.layout_surface_capture.reset();
+        state.hovered_layout_surface = document;
+    }
+    if (document && uv) {
+        auto* context = state.document_registry->document_context(*document);
+        const auto size = context->GetDimensions();
+        const int x = std::clamp(static_cast<int>(uv->x * size.x), 0, std::max(0, size.x - 1));
+        const int y = std::clamp(static_cast<int>(uv->y * size.y), 0, std::max(0, size.y - 1));
+        const bool down = event.kind == WorldPointerEventKind::MouseDown ||
+                          event.kind == WorldPointerEventKind::TouchDown;
+        const bool up = event.kind == WorldPointerEventKind::MouseUp ||
+                        event.kind == WorldPointerEventKind::TouchUp;
+        (void)dispatch(*document, [&] {
+            context->ProcessMouseMove(x, y, 0);
+            if (down && !state.layout_surface_capture && (event.primary || event.secondary)) {
+                state.layout_surface_capture = event.pointer_id;
+                state.layout_surface_secondary = event.secondary;
+                context->ProcessMouseButtonDown(event.secondary ? 1 : 0, 0);
+            } else if (up && state.layout_surface_capture == event.pointer_id) {
+                context->ProcessMouseButtonUp(state.layout_surface_secondary ? 1 : 0, 0);
+                state.layout_surface_capture.reset();
+            }
+            return true;
+        });
+    }
+    if (state.action_gateway)
+        result = state.action_gateway->finish_event_capture();
+    result.consumed = document.has_value() || had_capture;
+    if (state.cursor_authority) {
+        constexpr auto source = host::CursorRequestSource::LayoutSurface;
+        if (document) {
+            state.cursor_authority->publish(source, 1, host::CursorShape::Hidden, *document);
+            state.cursor_authority->set_eligible_order(source, {1});
+        } else {
+            state.cursor_authority->clear_source(source);
+        }
+        state.cursor_authority->resolve();
+    }
+    return result;
+}
+
+void RuntimeUI::cancel_layout_surface_pointer()
+{
+    (void)process_layout_surface_pointer({.kind = WorldPointerEventKind::Cancel}, std::nullopt,
+                                         std::nullopt);
 }
 
 RuntimeUiEventResult RuntimeUI::process_event(const SDL_Event& event)
@@ -2714,6 +2810,21 @@ void RuntimeUI::render_world_overlay_source()
 {
     if (m_state && m_state->host)
         m_state->host->render_world_overlay_source();
+}
+
+core::Result<void, core::Diagnostics> RuntimeUI::render_layout_surface(const std::string& document,
+                                                                       RenderSurfaceExtent extent,
+                                                                       std::uint16_t framebuffer)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (!m_state || !m_state->host || !m_state->document_registry)
+        return Result::failure({{.code = "stage.layout_producer_unavailable",
+                                 .message = "Layout surface document host unavailable"}});
+    auto* context = m_state->document_registry->document_context(document);
+    if (!context || !m_state->host->render_layout_surface(context, extent, framebuffer))
+        return Result::failure({{.code = "stage.layout_producer_failed",
+                                 .message = "Layout surface could not render: " + document}});
+    return Result::success();
 }
 
 void RuntimeUI::render_world_overlay_target()
@@ -2976,6 +3087,8 @@ bool RuntimeUI::unload_document(const std::string& id)
 {
     if (!m_state || !m_state->document_registry)
         return false;
+    if (m_state->hovered_layout_surface == id)
+        cancel_layout_surface_pointer();
     auto* document_context = m_state->document_registry->document_context(id);
     const bool unloaded = m_state->with_active_layout_mount_document(
         id, [&]() { return m_state->document_registry->unload(id); });

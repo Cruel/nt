@@ -22,10 +22,18 @@ struct WorldMeshBatch {
     std::vector<WorldMeshCommand> commands;
 };
 
+// Typed producer identity. The document host realizes this occurrence in an
+// isolated Layout context; meshes only see the generation-checked surface.
+struct LayoutSurfaceBatch {
+    core::PresentationSnapshotRevision revision;
+    core::StageOccurrenceId node;
+    core::LayoutId layout;
+};
+
 struct StageSurfacePass {
     RenderSurfaceLease target;
     Rect viewport;
-    std::variant<QuadBatch, WorldMeshBatch> content;
+    std::variant<QuadBatch, WorldMeshBatch, LayoutSurfaceBatch> content;
 };
 
 } // namespace noveltea

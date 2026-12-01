@@ -558,7 +558,8 @@ RuntimeLayoutInputPolicyEvaluation RuntimeLayoutManager::evaluate_input_policy()
     const RuntimeMountedLayout* governing = nullptr;
     for (const auto& layout : m_mounted_layouts) {
         const auto& policy = layout.mounted.policy;
-        if (policy.visibility != core::LayoutVisibility::Visible ||
+        if (layout.composition_group == core::PresentationCompositionGroup::LayoutSurface ||
+            policy.visibility != core::LayoutVisibility::Visible ||
             policy.input == core::LayoutInputMode::None)
             continue;
         if (!governing ||

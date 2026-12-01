@@ -94,7 +94,8 @@ TEST_CASE("Player bootstrap admits Stage requirements only on a compatible build
     REQUIRE_FALSE(unsupported.success());
     CHECK(unsupported.diagnostics.front().path == "/package/required_features");
 
-    const std::vector<std::string> supported{"spatial-3d"};
+    const auto supported = player_compiled_features();
+    CHECK(std::ranges::find(supported, "spatial-3d") != supported.end());
     CHECK(verify_player_config_and_package_view(config, package, {}, supported).success());
 }
 

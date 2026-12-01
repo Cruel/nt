@@ -336,8 +336,8 @@ sample_track_pose(StageSpriteResource& sprite, PreparedSpriteTrack& track, std::
 
 core::Result<std::shared_ptr<RealizedStageFrame>, core::Diagnostics>
 StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> snapshot,
-                                  Size viewport, const RealizedStageFrame* previous,
-                                  bool refresh_resources,
+                                  Size viewport, core::PresentationSnapshotRevision revision,
+                                  const RealizedStageFrame* previous, bool refresh_resources,
                                   const core::RuntimePresentationSnapshot* metadata)
 {
     using Result = core::Result<std::shared_ptr<RealizedStageFrame>, core::Diagnostics>;
@@ -360,15 +360,6 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
         if (stage == candidate->snapshot->stages.end())
             return failure<std::shared_ptr<RealizedStageFrame>>("stage.missing_mount",
                                                                 "Output has no mounted Stage");
-        if (std::ranges::any_of(stage->nodes, [](const auto& node) {
-                return std::ranges::any_of(node.attachments, [](const auto& attachment) {
-                    return std::holds_alternative<core::LayoutSurface>(attachment);
-                });
-            }))
-            return failure<std::shared_ptr<RealizedStageFrame>>(
-                "stage.surface_realization_unavailable",
-                "LayoutSurface requires a Layout Render Surface producer");
-
         std::optional<core::WorldStageOutputFrame> world;
         core::CanvasStageOutputFrame geometry{stage->key, output.camera, full_viewport, false, {},
                                               {}};
@@ -384,6 +375,28 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             geometry.admits_input = world->admits_input;
             for (const auto& draw : world->draws) {
                 const StageSpriteKey key{draw.node, draw.attachment_index};
+                if (draw.layout_surface && !candidate->layout_surfaces.contains(draw.node)) {
+                    if (!m_surfaces)
+                        return failure<std::shared_ptr<RealizedStageFrame>>(
+                            "stage.surface_allocator_unavailable",
+                            "LayoutSurface requires a color surface allocator");
+                    if (draw.layout_surface->material)
+                        return failure<std::shared_ptr<RealizedStageFrame>>(
+                            "stage.world_material_unavailable",
+                            "LayoutSurface currently uses the built-in surface Material");
+                    auto surface = m_surfaces(full_viewport);
+                    if (!surface)
+                        return Result::failure(std::move(surface).error());
+                    if (!surface.value())
+                        return failure<std::shared_ptr<RealizedStageFrame>>(
+                            "stage.surface_allocator_invalid",
+                            "LayoutSurface allocator returned an empty lease");
+                    candidate->layout_surfaces.emplace(
+                        draw.node,
+                        StageSurfacePass{
+                            std::move(surface).value(), full_viewport,
+                            LayoutSurfaceBatch{revision, draw.node, draw.layout_surface->layout}});
+                }
                 if (const auto* visual = std::get_if<core::Visual>(&draw.attachment)) {
                     visuals.emplace_back(key, *visual);
                 } else {
@@ -888,6 +901,11 @@ void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool s
                     command.texture = Texture{texture->handle};
                     command.texture_sampler = texture->sampler;
                 }
+                if (draw.layout_surface) {
+                    const auto panel = frame.layout_surfaces.find(draw.node);
+                    if (panel != frame.layout_surfaces.end())
+                        command.surface_source = panel->second.target->surface;
+                }
                 commands.push_back(std::move(command));
             }
             if (!output.surface) {
@@ -1083,7 +1101,7 @@ StagePresentationBackend::reconcile(std::shared_ptr<const core::StageSnapshot> s
         candidate = current->second;
     } else {
         auto prepared =
-            prepare(std::move(snapshot), viewport, previous, m_resources_dirty, metadata);
+            prepare(std::move(snapshot), viewport, revision, previous, m_resources_dirty, metadata);
         if (!prepared)
             return Result::failure(std::move(prepared).error());
         candidate = std::move(prepared).value();
@@ -1270,8 +1288,8 @@ core::Result<bool, core::Diagnostics> StagePresentationBackend::resize(Size view
             candidates.emplace(revision, found->second);
             continue;
         }
-        auto candidate =
-            prepare(previous->snapshot, viewport, previous.get(), false, snapshot(revision));
+        auto candidate = prepare(previous->snapshot, viewport, revision, previous.get(), false,
+                                 snapshot(revision));
         if (!candidate)
             return Result::failure(std::move(candidate).error());
         prepared.emplace(previous.get(), candidate.value());

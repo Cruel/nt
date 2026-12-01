@@ -7,6 +7,10 @@
 #include "noveltea/presentation/runtime_layout_manager.hpp"
 #include "noveltea/surface.hpp"
 #include "noveltea/world_presentation.hpp"
+#include "noveltea/platform.hpp"
+#include "noveltea/renderer.hpp"
+#include "platform/sdl/sdl_platform.hpp"
+#include "render/bgfx/bgfx_renderer_internal.hpp"
 #include "ui/rmlui/runtime_ui_facade_access.hpp"
 #include "ui/rmlui/rmlui_host.hpp"
 #include "ui/rmlui/runtime_ui_playback_driver.hpp"
@@ -25,6 +29,7 @@
 #include <SDL3/SDL_mouse.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <bgfx/bgfx.h>
 #include <lua.hpp>
 #include <nlohmann/json.hpp>
 
@@ -2156,6 +2161,193 @@ TEST_CASE("RuntimeUI routes pointer clicks to gameplay WorldOverlay Layouts")
 
     CHECK(activations == 1);
     CHECK(input_sink.last_layout_owner == noveltea::core::MountedLayoutOwner::Gameplay);
+}
+
+TEST_CASE("LayoutSurface renders premultiplied RmlUi into a projected World mesh", "[gpu][spatial]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    constexpr std::uint16_t size = 128;
+    const Rect viewport{0, 0, size, size};
+    Platform platform;
+    REQUIRE(platform.initialize(
+        {.title = "LayoutSurface witness", .width = size, .height = size, .vsync = false}));
+    test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize_scripts_only());
+    fixture.assets().mount_directory("system",
+                                     std::string(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) + "/system");
+    const auto handles = platform.native_window_handles();
+    const auto presentation =
+        make_presentation_metrics(platform.surface(), {.reference = {.size = {size, size}}});
+    REQUIRE(presentation);
+    Renderer renderer;
+    REQUIRE(renderer.initialize({.native_display = handles.display,
+                                 .native_window = handles.window,
+                                 .native_window_type = handles.type,
+                                 .presentation = presentation.value(),
+                                 .vsync = false,
+                                 .assets = &fixture.assets()}));
+    ui::rmlui::RmlUiHost host;
+    REQUIRE(host.initialize({.assets = &fixture.assets(),
+                             .window = sdl_platform::native_window(platform),
+                             .lua_state = fixture.lua_state(),
+                             .presentation = presentation.value()}));
+    auto* context = host.context_for({.plane = PresentationPlane::WorldContent,
+                                      .composition_group = static_cast<std::uint32_t>(
+                                          PresentationCompositionGroup::LayoutSurface)});
+    REQUIRE(context);
+    auto* document = context->LoadDocumentFromMemory(
+        "<rml><head><style>body { margin: 0; width: 128px; height: 128px; background-color: "
+        "rgba(255,0,0,128); }</style></head><body></body></rml>");
+    REQUIRE(document);
+    document->Show();
+    host.begin_frame({});
+    host.update_contexts();
+    auto panel = renderer.allocate_stage_surface(viewport);
+    auto world = renderer.allocate_stage_surface(viewport, true);
+    REQUIRE(panel);
+    REQUIRE(world);
+    const auto camera = camera_matrices(Orthographic3D{4, 0.1f, 100}, identity_matrix, viewport);
+    REQUIRE(camera);
+    auto at = [](float z) {
+        auto matrix = identity_matrix;
+        matrix[14] = z;
+        return matrix;
+    };
+    std::array<StageSurfacePass, 2> passes{
+        {{panel.value(), viewport,
+          LayoutSurfaceBatch{PresentationSnapshotRevision::from_number(1),
+                             StageOccurrenceId::from_number(1), LayoutId::create("panel").value()}},
+         {world.value(), viewport,
+          WorldMeshBatch{*camera,
+                         {{.shape = Rect{-4, -4, 8, 8}, .world = at(-5), .color = {0, 1, 0, 1}},
+                          {.shape = Rect{-1, -1, 2, 2},
+                           .world = at(-3),
+                           .transparent = true,
+                           .surface_source = panel.value()->surface}}}}}};
+    CHECK_FALSE(renderer.validate_stage_surface_passes(std::span(passes).subspan(1)));
+    REQUIRE(renderer.validate_stage_surface_passes(passes));
+    struct Readback {
+        bgfx::TextureHandle color = BGFX_INVALID_HANDLE, readback = BGFX_INVALID_HANDLE;
+        bgfx::FrameBufferHandle framebuffer = BGFX_INVALID_HANDLE;
+        ~Readback()
+        {
+            if (bgfx::isValid(framebuffer))
+                bgfx::destroy(framebuffer);
+            if (bgfx::isValid(color))
+                bgfx::destroy(color);
+            if (bgfx::isValid(readback))
+                bgfx::destroy(readback);
+        }
+    } capture;
+    capture.color =
+        bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_RT);
+    capture.readback = bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8,
+                                             BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK);
+    REQUIRE(bgfx::isValid(capture.color));
+    REQUIRE(bgfx::isValid(capture.readback));
+    capture.framebuffer = bgfx::createFrameBuffer(1, &capture.color, false);
+    REQUIRE(bgfx::isValid(capture.framebuffer));
+    renderer.begin_frame();
+    bgfx::setViewFrameBuffer(bgfx_backend::ViewWorldTargetContent, capture.framebuffer);
+    bgfx::setViewClear(bgfx_backend::ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
+    REQUIRE(renderer.draw_stage_surface_passes(
+        passes,
+        [&](const LayoutSurfaceBatch&, RenderSurfaceExtent extent, std::uint16_t framebuffer) {
+            return host.render_layout_surface(context, extent, framebuffer)
+                       ? Result<void, Diagnostics>::success()
+                       : Result<void, Diagnostics>::failure(
+                             {{.code = "test.panel_render", .message = "Panel render failed"}});
+        }));
+    QuadBatch composite;
+    composite.draw({.rect = viewport, .surface_source = world.value()->surface});
+    renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
+    renderer.end_frame();
+    bgfx::TextureRegion readback_region, color_region;
+    readback_region.init(capture.readback, 0, 0, size, size);
+    color_region.init(capture.color, 0, 0, size, size);
+    bgfx::blit(0, readback_region, color_region);
+    std::vector<std::array<std::uint8_t, 4>> pixels(size * size);
+    const auto ready_frame = bgfx::read(readback_region, pixels.data());
+    bool ready = false;
+    for (unsigned frame = 0; frame < 16; ++frame) {
+        if (bgfx::frame() >= ready_frame) {
+            ready = true;
+            break;
+        }
+    }
+    REQUIRE(ready);
+    const auto center = pixels[(size / 2) * size + size / 2];
+    CHECK(center[0] >= 125);
+    CHECK(center[0] <= 131);
+    CHECK(center[1] >= 124);
+    CHECK(center[1] <= 131);
+    CHECK(center[2] == 0);
+    CHECK(center[3] == 255);
+    CHECK(pixels[4 * size + 4] == std::array<std::uint8_t, 4>{0, 255, 0, 255});
+}
+
+TEST_CASE("LayoutSurface routes UV pointer input and restores the cursor on exit", "[spatial]")
+{
+    noveltea::test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    const auto presentation =
+        noveltea::make_presentation_metrics(noveltea::make_host_surface_metrics(640, 360, 640, 360),
+                                            {.reference = {.size = {640, 360}}});
+    REQUIRE(presentation);
+    ui.resize(presentation.value());
+    auto policy = noveltea::core::room_overlay_policy(0, true);
+    policy.plane = noveltea::core::PresentationPlane::WorldContent;
+    REQUIRE(ui.load_document_from_memory_for_layout(
+        "panel", kDocument, "preview://panel.rml", true, policy,
+        static_cast<std::uint32_t>(noveltea::core::PresentationCompositionGroup::LayoutSurface),
+        noveltea::core::MountedLayoutOwner::Gameplay, {}, 0));
+    int activations = 0;
+    int leaves = 0;
+    REQUIRE(RuntimeUiFacadeAccess::add_event_listener(ui, "panel", "action", "click",
+                                                      [&] { ++activations; }) != 0);
+    REQUIRE(RuntimeUiFacadeAccess::add_event_listener(ui, "panel", "", "pointer_leave",
+                                                      [&] { ++leaves; }) != 0);
+    RecordingRuntimeUiInputSink input_sink;
+    ui.bind_input_sink(&input_sink);
+    ui.begin_frame({});
+    auto* driver = noveltea::ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    auto* action = driver->element("panel", "action");
+    REQUIRE(action);
+    const auto offset = action->GetAbsoluteOffset(Rml::BoxArea::Content);
+    const auto size = action->GetBox().GetSize(Rml::BoxArea::Content);
+    const noveltea::Vec2 uv{(offset.x + size.x * 0.5f) / 640.f, (offset.y + size.y * 0.5f) / 360.f};
+    SDL_Event motion{};
+    motion.type = SDL_EVENT_MOUSE_MOTION;
+    motion.motion.x = uv.x * 640;
+    motion.motion.y = uv.y * 360;
+    (void)ui.process_event(motion);
+    CHECK_FALSE(action->IsPseudoClassSet("hover"));
+    noveltea::WorldPointerEvent event{.kind = noveltea::WorldPointerEventKind::MouseMove,
+                                      .pointer_id = 0,
+                                      .primary = true,
+                                      .admitted = true};
+    CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
+    CHECK(action->IsPseudoClassSet("hover"));
+    CHECK(RuntimeUiFacadeAccess::cursor_inspection(ui).effective ==
+          noveltea::host::CursorShape::Hidden);
+    event.kind = noveltea::WorldPointerEventKind::MouseDown;
+    CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
+    event.kind = noveltea::WorldPointerEventKind::MouseUp;
+    CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
+    CHECK(activations == 1);
+    event.kind = noveltea::WorldPointerEventKind::MouseDown;
+    (void)ui.process_layout_surface_pointer(event, "panel", uv);
+    event.kind = noveltea::WorldPointerEventKind::MouseMove;
+    CHECK(ui.process_layout_surface_pointer(event, std::nullopt, std::nullopt).consumed);
+    CHECK(leaves == 1);
+    CHECK(activations == 1);
+    CHECK_FALSE(action->IsPseudoClassSet("hover"));
+    CHECK(RuntimeUiFacadeAccess::cursor_inspection(ui).effective !=
+          noveltea::host::CursorShape::Hidden);
+    ui.bind_input_sink(nullptr);
 }
 
 TEST_CASE("RuntimeUI input sink rebinding preserves gameplay revision and shell bindings")

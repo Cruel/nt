@@ -6,6 +6,7 @@
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/editor_runtime_protocol.hpp"
 #include "noveltea/jobs/inline_job_executor.hpp"
+#include "noveltea/stage_presentation.hpp"
 #include "fake_script_source.hpp"
 #include "fake_video_texture_source.hpp"
 
@@ -568,6 +569,73 @@ TEST_CASE("PresentationLayoutReconciler does not expose an earlier update when a
     REQUIRE(layouts.mounted_layouts().size() == 2);
     CHECK_FALSE(backend.visible_documents.contains(*document));
     CHECK(realizer.document_id(original.mounted.instance) == document);
+}
+
+TEST_CASE("PresentationLayoutReconciler admits diegetic documents with their Stage revision",
+          "[spatial]")
+{
+    assets::AssetManager assets;
+    FakeLayoutBackend backend;
+    LayoutRealizer realizer(assets, backend, LayoutRealizer::BorrowedBackendForTesting{});
+    const auto project = load_project("canonical-exploration.json");
+    REQUIRE(realizer.bind_session(project, *HostGeneration::from_number(7)));
+    presentation::RuntimeLayoutManager layouts;
+    layouts.bind_document_host(&realizer);
+    PresentationLayoutReconciler reconciler(layouts, realizer);
+    reconciler.bind_project(project);
+    const core::PresentationOwner owner =
+        core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)};
+    const auto stage_id = core::StageId::create("world").value();
+    const auto layout = core::LayoutId::create("stateful-overlay").value();
+    core::StageNode camera{.id = core::StageNodeId::create("camera").value()};
+    camera.attachments.emplace_back(core::Camera{core::Orthographic3D{4, 1, 20}});
+    core::StageNode panel{.id = core::StageNodeId::create("panel").value()};
+    panel.attachments.emplace_back(
+        core::Mesh{.primitive = core::MeshPrimitive::Plane, .size = {2, 2, 1}});
+    panel.attachments.emplace_back(
+        core::LayoutSurface{layout, core::RenderSurfaceId::create("screen").value(), std::nullopt});
+    core::SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id,
+                               core::Stage{stage_id,
+                                           core::StageSpace::World3D,
+                                           {camera, panel},
+                                           {{{{}, {camera.id}}, core::ViewportOutput{}}}});
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(
+        definitions, {{{owner, core::StageMountSlotId::create("world").value()}, stage_id}}));
+    const auto snapshot = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
+    const auto node = snapshot->stages.front().nodes.back().occurrence;
+    core::RuntimePresentationSnapshot source;
+    source.revision = core::PresentationSnapshotRevision::from_number(1);
+    RealizedStageFrame frame{};
+    frame.snapshot = snapshot;
+    frame.viewport = {100, 100};
+    frame.layout_surfaces.emplace(
+        node, StageSurfacePass{std::make_shared<RetainedRenderSurface>(
+                                   RetainedRenderSurface{{1, 1}, {100, 100}}),
+                               {0, 0, 100, 100},
+                               LayoutSurfaceBatch{source.revision, node, layout}});
+    REQUIRE(reconciler.reconcile(source, {}, &frame));
+    const auto document = reconciler.surface_document(source.revision, node);
+    REQUIRE(document);
+    CHECK(backend.visible_documents.contains(*document));
+    REQUIRE(layouts.mounted_layouts().size() == 1);
+    CHECK(layouts.mounted_layouts().front().composition_group ==
+          core::PresentationCompositionGroup::LayoutSurface);
+    auto candidate = source;
+    candidate.revision = core::PresentationSnapshotRevision::from_number(2);
+    std::get<LayoutSurfaceBatch>(frame.layout_surfaces.at(node).content).revision =
+        candidate.revision;
+    backend.fail_next_load = true;
+    REQUIRE_FALSE(reconciler.reconcile(candidate, {}, &frame));
+    CHECK(reconciler.current_revision() == source.revision);
+    CHECK(reconciler.surface_document(source.revision, node) == document);
+    CHECK_FALSE(reconciler.surface_document(candidate.revision, node));
+    CHECK(backend.visible_documents.contains(*document));
+    REQUIRE(reconciler.reconcile(candidate, {}, &frame));
+    CHECK(reconciler.surface_document(source.revision, node) == document);
+    REQUIRE(reconciler.surface_document(candidate.revision, node));
+    CHECK(reconciler.surface_document(candidate.revision, node) != document);
 }
 
 TEST_CASE("PresentationLayoutReconciler remounts authored Layouts across runtime sessions")
