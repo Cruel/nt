@@ -122,11 +122,15 @@ public:
                                      const ScreenshotCopy&);
     void begin_frame() noexcept
     {
-        m_frame_producers.begin_frame();
-        m_view_targets = {};
+        reset_frame_producers();
         m_spatial_views.reset();
         m_spatial_counters.passes = 0;
         m_spatial_counters.merged_quads = 0;
+    }
+    void reset_frame_producers() noexcept
+    {
+        m_frame_producers.begin_frame();
+        m_view_targets = {};
     }
     [[nodiscard]] SpatialRenderCounters spatial_render_counters() const noexcept
     {
@@ -151,8 +155,13 @@ public:
     // public generation-checked surface pool and its admission capacity.
     [[nodiscard]] core::DiagnosticResult<RenderSurfaceResource>
     layout_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent);
+    [[nodiscard]] core::DiagnosticResult<RenderSurfaceResource>
+    stage_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent, bool depth);
     void retire_idle_layout_surface_scratch();
     [[nodiscard]] static Rect surface_uv(Rect logical_uv = {0, 0, 1, 1}) noexcept;
+    // Opaque white surface composites can always use resident quad geometry,
+    // even when a rejected candidate has exhausted the transient arena.
+    [[nodiscard]] bool bind_surface_quad(const QuadCommand& command) const;
     [[nodiscard]] bool release_surface(RenderSurface surface);
     [[nodiscard]] bool live(RenderSurface surface) const noexcept
     {
@@ -175,6 +184,10 @@ public:
     {
         FrameSurfaceProducers producers;
         return producers.declare_passes(m_surfaces, passes);
+    }
+    [[nodiscard]] bool pass_declared(const RenderPassDeclaration& pass) const
+    {
+        return pass.output && m_frame_producers.declared(m_surfaces, *pass.output);
     }
     [[nodiscard]] core::DiagnosticResult<bgfx::TextureHandle>
     sampler_texture(RenderSurface surface, bgfx::ViewId view,
@@ -221,12 +234,17 @@ private:
     void* m_android_native_window = nullptr;
 #endif
     RenderSurfacePool m_surfaces;
+    std::array<bgfx::VertexBufferHandle, 2> m_surface_quad_vertices{
+        bgfx::VertexBufferHandle{UINT16_MAX}, bgfx::VertexBufferHandle{UINT16_MAX}};
+    bgfx::IndexBufferHandle m_surface_quad_indices = BGFX_INVALID_HANDLE;
     struct LayoutSurfaceScratch {
         std::optional<RenderSurfaceResource> resource;
         RenderSurfaceExtent extent{};
         bool used = false;
     };
     std::array<LayoutSurfaceScratch, RenderSurfacePool::capacity> m_layout_surface_scratch{};
+    std::array<LayoutSurfaceScratch, RenderSurfacePool::capacity> m_stage_surface_scratch{};
+    std::array<bool, RenderSurfacePool::capacity> m_stage_surface_scratch_depth{};
     FrameSurfaceProducers m_frame_producers;
 };
 

@@ -2569,6 +2569,14 @@ RuntimeUiEventResult RuntimeUI::process_layout_surface_pointer(const WorldPointe
     if (!m_state || !m_state->host || !m_state->document_registry)
         return result;
     auto& state = *m_state;
+    // A captured panel is a single-pointer interaction. Another finger must
+    // not move its hover, synthesize a release, or replace its owner.
+    if (state.layout_surface_capture &&
+        (event.kind != WorldPointerEventKind::Cancel || event.pointer_id != 0) &&
+        *state.layout_surface_capture != event.pointer_id) {
+        result.consumed = true;
+        return result;
+    }
     if (!event.admitted || event.kind == WorldPointerEventKind::Cancel || !uv)
         document.reset();
     if (!document && !state.hovered_layout_surface && !state.layout_surface_capture)

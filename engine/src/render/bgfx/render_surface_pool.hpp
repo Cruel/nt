@@ -108,6 +108,11 @@ schedule_render_passes(const RenderSurfacePool& pool,
 class FrameSurfaceProducers {
 public:
     void begin_frame() noexcept { m_producers = {}; }
+    [[nodiscard]] bool declared(const RenderSurfacePool& pool, RenderSurface surface) const
+    {
+        return pool.live(surface) && m_producers[surface.slot] &&
+               m_producers[surface.slot]->surface == surface;
+    }
 
     [[nodiscard]] core::DiagnosticResult<void>
     declare(const RenderSurfacePool& pool, RenderSurface surface, std::uint16_t final_view)

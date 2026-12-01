@@ -142,7 +142,9 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics> draw_stage_surface_passes(
         std::span<const StageSurfacePass> passes,
         const std::function<core::Result<void, core::Diagnostics>(
-            const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t)>& render_layout = {});
+            const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t)>& render_layout = {},
+        bool preflight = false);
+    [[nodiscard]] bool retained_stage_sample() const noexcept { return m_retained_stage_sample; }
     [[nodiscard]] core::Result<void, core::Diagnostics>
     validate_stage_surface_passes(std::span<const StageSurfacePass> passes) const;
     // Reserve one producer slot until the actual bgfx frame is submitted.
@@ -355,6 +357,14 @@ private:
     void* m_text_renderer = nullptr;
     std::unique_ptr<bgfx_backend::RenderHost> m_render_host;
     std::uint16_t m_stage_producer_count = 0;
+    struct StageSurfaceSubmission {
+        RenderSurfaceLease target;
+        std::uint16_t view;
+        bool success = false;
+    };
+    std::vector<StageSurfaceSubmission> m_stage_surface_submissions;
+    std::vector<RenderSurface> m_initialized_stage_surfaces;
+    bool m_retained_stage_sample = false;
     struct LayoutSurfaceSubmission {
         std::uint16_t slot;
         RenderSurfaceLease target;

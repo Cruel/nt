@@ -45,6 +45,13 @@ public:
     [[nodiscard]] std::vector<core::PresentationOperationRef> active_targeted_operations() const;
     [[nodiscard]] core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>
     compose(core::PresentationSnapshotRevision revision) const;
+    // The first submitted image of a World Camera blend uses the source pose
+    // on the candidate graph, even before the operation has been installed.
+    [[nodiscard]] core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>
+    initial_candidate_outputs(const RealizedStageFrame& candidate,
+                              const core::CoordinatedOperationDelivery& delivery) const;
+    [[nodiscard]] core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>
+    sample_active_world_outputs(const RealizedStageFrame& candidate) const;
 
 private:
     struct NodeBlend {

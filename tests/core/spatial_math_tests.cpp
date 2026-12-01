@@ -149,4 +149,16 @@ TEST_CASE("Billboards retain the pivot and orient toward perspective or orthogra
     REQUIRE(full);
     CHECK(transform_vector(*full, {0, 0, 1}).z == Approx(1));
     CHECK_FALSE(billboard_matrix(world, Billboard::Full, camera, Canvas2D{}));
+    const auto overhead = *local_matrix(
+        Transform{.position = {1, 12, 3}, .rotation = euler_yxz_degrees({-90, 0, 0})});
+    for (const CameraProjection projection :
+         {CameraProjection{Perspective3D{}}, CameraProjection{Orthographic3D{}}}) {
+        const auto locked =
+            billboard_matrix(world, Billboard::YAxis, overhead, projection, transform.pivot);
+        REQUIRE(locked);
+        CHECK(transform_point(*locked, transform.pivot).x == Approx(1));
+        CHECK(transform_point(*locked, transform.pivot).y == Approx(2));
+        CHECK(transform_vector(*locked, {0, 1, 0}).y == Approx(3));
+        CHECK(transform_vector(*locked, {0, 0, 1}).z == Approx(1));
+    }
 }

@@ -408,8 +408,22 @@ std::optional<Mat4> billboard_matrix(const Mat4& world, Billboard mode, const Ma
     auto facing = std::holds_alternative<Orthographic3D>(projection)
                       ? column(*pose, 2)
                       : subtract(column(*pose, 3), position);
-    if (mode == Billboard::YAxis)
+    if (mode == Billboard::YAxis) {
         facing.y = 0;
+        // Looking straight down the locked axis leaves yaw unconstrained.
+        // Preserve the authored heading when possible instead of rejecting
+        // the entire output. The camera-right fallback also handles a tilted
+        // authored basis whose forward axis is vertical.
+        if (!unit(facing)) {
+            facing = column(world, 2);
+            facing.y = 0;
+            if (!unit(facing)) {
+                facing = cross(column(*pose, 0), Vec3{0, 1, 0});
+                if (!unit(facing))
+                    facing = {0, 0, 1};
+            }
+        }
+    }
     const auto z = unit(facing);
     if (!z)
         return std::nullopt;

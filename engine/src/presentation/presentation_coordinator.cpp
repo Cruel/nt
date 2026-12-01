@@ -148,6 +148,15 @@ Result<PresentationOperationMetadata, Diagnostics> normalize(const CameraPanOper
         "Pan requires valid Camera Views and may only change center");
 }
 
+Result<PresentationOperationMetadata, Diagnostics>
+normalize(const WorldCameraPoseOperation& operation)
+{
+    return normalize_camera_common(operation.common, operation.completion,
+                                   operation.target.mount.has_value() &&
+                                       valid_stage_node_address(operation.target.address),
+                                   "World Camera pose requires an exact mounted Stage Node");
+}
+
 Result<PresentationOperationMetadata, Diagnostics> normalize(const CameraZoomOperation& operation)
 {
     return normalize_camera_common(

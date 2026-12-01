@@ -261,6 +261,15 @@ struct MaterialParameterTransitionOperation {
     bool operator==(const MaterialParameterTransitionOperation&) const = default;
 };
 
+// Unlike legacy Canvas CameraView operations, the endpoints are the
+// owning World Stage Node transforms in the bound snapshot revisions.
+struct WorldCameraPoseOperation {
+    FinitePresentationOperationCommon common;
+    StageNodeOperationTarget target;
+    std::optional<PresentationFlowCompletion> completion;
+    bool operator==(const WorldCameraPoseOperation&) const = default;
+};
+
 // Semantic requests produced by the instruction executor. These are lowered
 // at admission; the coordinator and live backend do not retain this variant.
 using AuthoredPresentationOperation =
@@ -269,7 +278,8 @@ using AuthoredPresentationOperation =
                  CameraRotationOperation, CameraFocusOperation, CameraShakeOperation,
                  CameraPunchOperation, CameraFlashOperation, ActorPresentationOperation,
                  CharacterGestureOperation, PlayMotionOperation, TransitionMotionOperation,
-                 LayoutFinitePresentationOperation, MaterialParameterTransitionOperation>;
+                 LayoutFinitePresentationOperation, MaterialParameterTransitionOperation,
+                 WorldCameraPoseOperation>;
 
 struct WholeStageFiniteEffect {
     compiled::TransitionKind kind;

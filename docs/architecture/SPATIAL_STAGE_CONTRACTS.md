@@ -192,6 +192,10 @@ report an admission error. A World camera pose transition samples the owning nod
 retained revisions. It interpolates translation, pivot and scale linearly and orientation by
 quaternion SLERP, then reevaluates the projected geometry, billboard poses, transparent order
 and ray-picking camera together. Both endpoints require the same parent pose and scale signs.
+The typed playback input `BlendWorldCameraInput` names the mounted Camera Node and desired
+transform. Runtime publication lowers it to `WorldCameraPoseOperation`, with the source
+and destination revisions bound by the coordinator; rejected admission restores the desired state.
+The first submitted sample uses the source pose on the candidate graph.
 Candidate allocation or resize failure releases the candidate's generations without replacing
 the previously retained frame. When a finite operation produces a snapshot, the host holds the
 snapshot until the operation has been admitted. The backend prepares the Stage, validates the
@@ -202,7 +206,7 @@ restores it if preparation fails. A rejected Exploration navigation returns cont
 Room. The frame binds render passes after flushing presentation facts so its render plan and
 framebuffer bindings use the same operation. A transition can reuse its previous target extent
 if allocation at the resized extent fails.
-The RenderHost reserves 24 Stage producer views ahead of the normal presentation views, including
+The RenderHost reserves 24 pairs of Stage producer views ahead of the normal presentation views, including
 on Web. Each admitted LayoutSurface document owns a stable, independent 20-view reservation
 from the 24 pooled producer slots. Native video conversion retains its original 232-view budget.
 The reservation contains one scratch clear, eighteen private RmlUi views, and one final
@@ -210,7 +214,8 @@ replace-copy view. Private scratch storage is reused by the RenderHost independe
 the public leased surface pool. A slot cannot be reconfigured until its queued GPU frame
 is submitted, even when the candidate is rejected or its document is unloaded.
 The 1024-view bgfx configuration accommodates these nonoverlapping ranges; Canvas-only frames
-do not allocate or submit LayoutSurface passes.
+do not allocate or submit LayoutSurface passes. Installed bgfx libraries must expose the
+same 1,024-view capacity; initialization checks it before configuring presentation views.
 
 Finite Sprite material transitions resolve the legacy instruction selector to concrete mounted
 node/attachment keys and interpolate uniform values between the retained endpoint revisions.
@@ -233,13 +238,23 @@ frame's World consumer. Subsequent incomplete panel submissions retain the last 
 image, including retained transition sources. Raster resize likewise admits new panel targets
 before replacing their predecessors. An authored LayoutSurface engine-2d Material may
 process the generation-checked premultiplied texture in panel UV space before the World mesh
-projects it. The Material pass retains its own pooled target and asset leases. Arbitrary authored
+projects it. The Material pass retains its own pooled target and asset leases.
+Stage geometry and panel Material producers also submit into private scratch targets during
+admission and live sampling. The complete dependency graph must fit the transient geometry
+budget before submission. Public outputs are promoted in ordered view pairs only after all
+critical submissions succeed; a failed live sample retains the last complete World output
+and its associated ray-picking sample. Resident opaque surface-composite quads do not need
+transient buffers, so the retained image can still be composed under arena pressure.
+Arbitrary authored
 World vertex programs remain outside this primitive path. Independent predecessor and candidate documents and surface leases
 survive transitions and retire together. Panel contexts do not participate in screen-space input
 or compositing. Admitted rays map UVs into the document's logical extent; capture is released on
 ray exit, pointer_leave is delivered, and centralized cursor authority hides the host cursor until
 the ray leaves or input is cancelled. Frame settlement reprojects the last stationary
 host-logical pointer after Stage submission, including after a publication or resize.
+Synthetic motion uses the same HostInputRouter admission as physical motion; effective
+pause and blocking Screen Layouts suppress gameplay input. Other touch IDs cannot move
+or release a captured panel's owning pointer.
 
 Room hotspot highlights retain their material and mask leases with the Stage. Hotspot
 bounds follow the owning Sprite's raster motion, and targeted transition picking uses the

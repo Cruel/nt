@@ -52,6 +52,7 @@ bool is_gameplay_advancement(const core::RuntimeInputMessage& input) noexcept
                    std::is_same_v<T, core::SelectSceneChoiceInput> ||
                    std::is_same_v<T, core::SelectDialogueChoiceInput> ||
                    std::is_same_v<T, core::NavigateRoomInput> ||
+                   std::is_same_v<T, core::BlendWorldCameraInput> ||
                    std::is_same_v<T, core::PrimaryActivateInput> ||
                    std::is_same_v<T, core::OpenVerbMenuInput> ||
                    std::is_same_v<T, core::PresentInventoryInput> ||
@@ -283,6 +284,11 @@ core::PresentationOperation materialize_operation(const PendingPresentationOpera
                                                            value.playback, value.completion};
                 return core::PlayMotionOperation{motion_common, value.target, value.motion,
                                                  value.playback, value.completion};
+            } else if constexpr (std::is_same_v<T, PendingWorldCameraPoseOperation>) {
+                auto camera_common = common;
+                camera_common.easing = value.easing;
+                return core::WorldCameraPoseOperation{camera_common, value.target,
+                                                      value.completion};
             } else {
                 auto material_common = common;
                 material_common.clock = value.clock == core::MaterialClockPolicy::Gameplay
@@ -2413,6 +2419,63 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                         m_command_builder.reset();
                         m_transaction_impacts.record(
                             runtime::MutationImpact::GameplayUiInvalidated);
+                    }
+                } else if constexpr (std::is_same_v<T, core::BlendWorldCameraInput>) {
+                    const auto* snapshot = m_current_publication && m_current_publication->stages
+                                               ? m_current_publication->stages.get()
+                                               : nullptr;
+                    bool camera = false;
+                    if (snapshot) {
+                        for (const auto& stage : snapshot->stages) {
+                            if (stage.space != core::StageSpace::World3D ||
+                                stage.key != value.camera.mount)
+                                continue;
+                            for (const auto& node : stage.nodes)
+                                if (node.key == value.camera &&
+                                    std::ranges::any_of(
+                                        node.attachments,
+                                        [](const auto& attachment) {
+                                            const auto* camera =
+                                                std::get_if<core::Camera>(&attachment);
+                                            return camera &&
+                                                   !std::holds_alternative<core::Canvas2D>(
+                                                       camera->projection);
+                                        }) &&
+                                    std::ranges::any_of(snapshot->outputs, [&](const auto& output) {
+                                        return output.stage == stage.key &&
+                                               output.camera == node.occurrence;
+                                    }))
+                                    camera = true;
+                        }
+                    }
+                    if (!camera || value.duration.count() <= 0 ||
+                        value.easing > core::PresentationEasing::EaseInOut ||
+                        m_pending_operation_publication ||
+                        m_kernel->pending_presentation_operation()) {
+                        result.diagnostics = {diagnostic(
+                            "runtime.world_camera_pose_invalid",
+                            "World Camera blend requires a mounted 3D camera, positive duration "
+                            "and no unsettled publication")};
+                    } else {
+                        auto source_state = m_kernel->state();
+                        auto changed = m_kernel->state().set_stage_node_transform(
+                            m_project, value.camera, value.transform);
+                        if (!changed) {
+                            result.diagnostics = std::move(changed).error();
+                        } else {
+                            std::optional<core::RoomPresentationResolution> source_room;
+                            if (m_kernel->room_presentation())
+                                source_room = *m_kernel->room_presentation();
+                            m_kernel->stage_pending_presentation(
+                                PendingWorldCameraPoseOperation{
+                                    {value.camera.address, value.camera.mount},
+                                    value.duration,
+                                    value.skippable,
+                                    value.easing,
+                                    std::nullopt},
+                                std::move(source_state), std::move(source_room));
+                            record_structural_mutation();
+                        }
                     }
                 } else if constexpr (std::is_same_v<T, core::SetVariableDebugInput>) {
                     auto changed =

@@ -792,6 +792,66 @@ StageTransitionBackend::active_targeted_operations() const
 }
 
 core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>
+StageTransitionBackend::sample_active_world_outputs(const RealizedStageFrame& candidate) const
+{
+    using Result = core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>;
+    auto outputs = candidate.outputs;
+    for (auto& output : outputs) {
+        if (!output.world)
+            continue;
+        const auto* stage = mounted(candidate, output.geometry.stage);
+        const auto* camera = stage ? node(*stage, output.geometry.camera) : nullptr;
+        if (!camera)
+            continue;
+        for (const auto& active : m_active) {
+            const auto* blend = std::get_if<WorldCameraBlend>(&active.effect);
+            if (!blend || blend->camera != camera->key)
+                continue;
+            auto sampled = sample_world_camera(
+                candidate, *stage, *output.world,
+                interpolate_world_camera(blend->source, blend->target, progress(active)));
+            if (!sampled)
+                return Result::failure(std::move(sampled).error());
+        }
+    }
+    return Result::success(std::move(outputs));
+}
+
+core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>
+StageTransitionBackend::initial_candidate_outputs(
+    const RealizedStageFrame& candidate, const core::CoordinatedOperationDelivery& delivery) const
+{
+    using Result = core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>;
+    auto active = sample_active_world_outputs(candidate);
+    if (!active)
+        return active;
+    auto outputs = std::move(active).value();
+    const auto* finite = std::get_if<core::FinitePresentationOperation>(&delivery.operation);
+    const auto* effect =
+        finite ? std::get_if<core::StageNodeFiniteEffect>(&finite->effect) : nullptr;
+    if (!effect || !std::holds_alternative<core::WorldCameraPoseBlend>(effect->effect))
+        return Result::success(std::move(outputs));
+    const auto* source = m_stages.frame(finite->common.revisions.source);
+    const auto from = source ? world_camera_endpoint(*source, effect->target) : std::nullopt;
+    const auto to = world_camera_endpoint(candidate, effect->target);
+    if (!from || !to || from->key != to->key)
+        return Result::failure(
+            {diagnostic("stage.transition_world_camera_invalid",
+                        "World Camera source or candidate pose is unavailable")});
+    for (auto& output : outputs) {
+        const auto* stage = mounted(candidate, output.geometry.stage);
+        const auto* camera = stage ? node(*stage, output.geometry.camera) : nullptr;
+        if (output.world && camera && camera->key == to->key) {
+            auto sampled = sample_world_camera(candidate, *stage, *output.world,
+                                               interpolate_world_camera(from->local, to->local, 0));
+            if (!sampled)
+                return Result::failure(std::move(sampled).error());
+        }
+    }
+    return Result::success(std::move(outputs));
+}
+
+core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>
 StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) const
 {
     using Result = core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>;

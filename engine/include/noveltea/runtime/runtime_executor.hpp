@@ -102,6 +102,14 @@ struct PendingMaterialParameterOperation {
     std::optional<core::PresentationFlowCompletion> completion;
 };
 
+struct PendingWorldCameraPoseOperation {
+    core::StageNodeOperationTarget target;
+    std::chrono::milliseconds duration{0};
+    bool skippable = true;
+    core::PresentationEasing easing = core::PresentationEasing::Linear;
+    std::optional<core::PresentationFlowCompletion> completion;
+};
+
 struct PendingAudioOperation {
     struct SceneSource {
         core::FlowFrameId invocation;
@@ -128,7 +136,8 @@ struct PendingAudioOperation {
 using PendingPresentationOperation =
     std::variant<PendingSceneTransitionGroupOperation, PendingRoomNavigationOperation,
                  PendingBackgroundOperation, PendingActorOperation, PendingLayoutOperation,
-                 PendingMaterialParameterOperation, PendingMotionOperation>;
+                 PendingMaterialParameterOperation, PendingMotionOperation,
+                 PendingWorldCameraPoseOperation>;
 
 // Backend-neutral program executor for Scene, Dialogue, Interaction, and Room-transition frames.
 // External adapters remain outside this type and communicate through typed runtime ports.

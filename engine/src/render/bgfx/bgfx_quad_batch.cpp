@@ -550,7 +550,7 @@ stage_surface_declarations(const RenderHost& host, std::span<const StageSurfaceP
                                  .message = "Stage surface producer view budget exhausted"}});
     std::vector<RenderPassDeclaration> declarations;
     declarations.reserve(passes.size());
-    std::uint16_t next = stage_producer_begin + offset;
+    std::uint16_t next = stage_producer_begin + 2 * offset;
     for (const auto& pass : passes) {
         if (!pass.target || !host.live(pass.target->surface) || !std::isfinite(pass.viewport.x) ||
             !std::isfinite(pass.viewport.y) || !std::isfinite(pass.viewport.width) ||
@@ -559,14 +559,19 @@ stage_surface_declarations(const RenderHost& host, std::span<const StageSurfaceP
             return Result::failure({{.code = "stage.surface_stale",
                                      .message = "Stage surface generation is unavailable"}});
         const bool layout = std::holds_alternative<LayoutSurfaceBatch>(pass.content);
-        const auto view = layout ? layout_surface_view_begin : next++;
+        const auto view = layout ? layout_surface_view_begin : next;
+        if (!layout)
+            next += 2;
         const auto* caps = bgfx::getCaps();
         if (!caps || (layout ? layout_surface_view_end : view) >= caps->limits.maxViews)
             return Result::failure(
                 {{.code = "stage.surface_view_unavailable",
                   .message = "Stage producer view is not available on this device"}});
-        RenderPassDeclaration declaration{
-            pass.target->surface, {}, view, layout ? layout_surface_view_end : view};
+        RenderPassDeclaration declaration{pass.target->surface,
+                                          {},
+                                          view,
+                                          layout ? layout_surface_view_end
+                                                 : static_cast<std::uint16_t>(view + 1)};
         const auto collect = [&](const auto& commands) {
             for (const auto& command : commands)
                 if (command.surface_source &&
@@ -704,7 +709,7 @@ core::Result<void, core::Diagnostics> Renderer::render_layout_surface_transactio
     copy.texture = Texture{texture.idx};
     copy.color = {1, 1, 1, 1};
     if (!bgfx::isValid(texture) || !bgfx::isValid(framebuffer) || !bgfx::isValid(program) ||
-        !set_quad_buffers(copy)) {
+        !m_render_host->bind_surface_quad(copy)) {
         m_layout_surface_submissions[index].errors = {
             {.code = "stage.layout_surface_promotion_failed",
              .message = "LayoutSurface copy submission unavailable"}};
@@ -731,9 +736,11 @@ core::Result<void, core::Diagnostics> Renderer::render_layout_surface_transactio
 core::Result<void, core::Diagnostics> Renderer::draw_stage_surface_passes(
     std::span<const StageSurfacePass> passes,
     const std::function<core::Result<void, core::Diagnostics>(
-        const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t)>& render_layout)
+        const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t)>& render_layout,
+    bool preflight)
 {
     using Result = core::Result<void, core::Diagnostics>;
+    m_retained_stage_sample = false;
     if (passes.empty())
         return Result::success();
     if (!render_layout && std::ranges::any_of(passes, [](const auto& pass) {
@@ -749,19 +756,143 @@ core::Result<void, core::Diagnostics> Renderer::draw_stage_surface_passes(
          !bgfx::isValid(bgfx::ProgramHandle{m_world_surface_program})))
         return Result::failure({{.code = "stage.world_shader_unavailable",
                                  .message = "Built-in World Stage shaders are unavailable"}});
-    auto planned = stage_surface_declarations(*m_render_host, passes, m_stage_producer_count);
+    auto planned = stage_surface_declarations(*m_render_host, passes, 0);
     if (!planned)
         return Result::failure(std::move(planned).error());
-    const auto& declarations = planned.value();
-    // Admit the entire dependency graph before touching any candidate target.
-    const auto admitted = m_render_host->declare_passes(declarations);
+    auto& declarations = planned.value();
+    const auto initialized = [&](RenderSurface surface) {
+        return std::ranges::find(m_initialized_stage_surfaces, surface) !=
+               m_initialized_stage_surfaces.end();
+    };
+    const auto recover = [&](core::Diagnostics errors) {
+        bgfx::discard();
+        if (!preflight && std::ranges::all_of(passes, [&](const auto& pass) {
+                return std::holds_alternative<LayoutSurfaceBatch>(pass.content) ||
+                       initialized(pass.target->surface);
+            })) {
+            m_retained_stage_sample = true;
+            for (const auto& error : errors)
+                SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "[stage] %s: %s", error.code.c_str(),
+                            error.message.c_str());
+            return Result::success();
+        }
+        return Result::failure(std::move(errors));
+    };
+    // Reject oversized candidates before consuming the transient arena. In
+    // particular, keep enough headroom for the already published presentation's
+    // fullscreen/output composites if this candidate is rejected. Use the
+    // larger vertex stride and a conservative per-command alignment allowance.
+    std::uint64_t vertices = 64 + 5 * RenderSurfacePool::capacity,
+                  indices = 96 + 6 * RenderSurfacePool::capacity;
+    std::uint16_t needed_slots = 0;
+    for (const auto& pass : passes) {
+        if (std::holds_alternative<LayoutSurfaceBatch>(pass.content))
+            continue;
+        if (std::ranges::any_of(m_stage_surface_submissions,
+                                [&](const auto& submitted) {
+                                    return submitted.target->surface == pass.target->surface;
+                                }) ||
+            (preflight && initialized(pass.target->surface)))
+            continue;
+        ++needed_slots;
+        vertices += 5;
+        indices += 6;
+        if (const auto* mesh = std::get_if<WorldMeshBatch>(&pass.content)) {
+            for (const auto& command : mesh->commands) {
+                const bool box = std::holds_alternative<core::InputBox>(command.shape);
+                vertices += box ? 25 : 5;
+                indices += box ? 36 : 6;
+            }
+        } else {
+            const auto* material = std::get_if<LayoutSurfaceMaterialBatch>(&pass.content);
+            const auto& batch = material ? material->batch : std::get<QuadBatch>(pass.content);
+            for (const auto& command : batch.commands()) {
+                if (command.grid) {
+                    const auto [columns, rows] = *command.grid;
+                    vertices += (std::uint64_t(columns) + 1) * (std::uint64_t(rows) + 1) + 1;
+                    indices += std::uint64_t(columns) * rows * 6;
+                } else {
+                    vertices += 5;
+                    indices += 6;
+                }
+            }
+        }
+    }
+    const bool view_exhausted = needed_slots > stage_producer_capacity - m_stage_producer_count;
+    const bool budget_exhausted =
+        vertices > UINT32_MAX || indices > UINT32_MAX ||
+        bgfx::getAvailTransientVertexBuffer(static_cast<std::uint32_t>(vertices),
+                                            mesh_vertex_layout()) < vertices ||
+        bgfx::getAvailTransientIndexBuffer(static_cast<std::uint32_t>(indices)) < indices;
+    if (budget_exhausted || view_exhausted) {
+        const core::Diagnostic error{
+            .code = view_exhausted ? "stage.surface_pass_capacity" : "stage.transient_capacity",
+            .message = view_exhausted ? "Stage producer views are queued"
+                                      : "Stage transient geometry budget exhausted"};
+        if (preflight)
+            return Result::failure({error});
+        // Publish retained surface roots for ordinary consumers. Nothing has
+        // been cleared, so the previous sample is still complete.
+        std::vector<RenderPassDeclaration> retained;
+        for (auto declaration : declarations) {
+            if (!m_render_host->pass_declared(declaration)) {
+                declaration.inputs.clear();
+                declaration.first_view = declaration.final_view = layout_surface_view_end;
+                retained.push_back(std::move(declaration));
+            }
+        }
+        const auto declared = m_render_host->declare_passes(retained);
+        if (!declared)
+            return Result::failure({declared.error()});
+        return recover({error});
+    }
+    struct Promotion {
+        std::size_t submission;
+        std::uint16_t view;
+        std::uint16_t texture;
+        std::uint16_t framebuffer;
+        RenderSurfaceExtent extent;
+        bgfx::TransientVertexBuffer vertices;
+        bgfx::TransientIndexBuffer indices;
+    };
+    std::vector<Promotion> promotions;
+    std::vector<std::optional<std::size_t>> submissions(passes.size());
+    std::vector<RenderPassDeclaration> new_declarations;
+    for (std::size_t index = 0; index < passes.size(); ++index) {
+        const auto& pass = passes[index];
+        auto& declaration = declarations[index];
+        if (!std::holds_alternative<LayoutSurfaceBatch>(pass.content)) {
+            const auto found =
+                std::ranges::find_if(m_stage_surface_submissions, [&](const auto& s) {
+                    return s.target->surface == pass.target->surface;
+                });
+            if (found != m_stage_surface_submissions.end()) {
+                declaration.first_view = found->view;
+                declaration.final_view = found->view + 1;
+                if (!found->success && !initialized(pass.target->surface))
+                    return Result::failure(
+                        {{.code = "stage.surface_submission_failed",
+                          .message = "Stage candidate already failed this frame"}});
+                m_retained_stage_sample = true;
+            } else if (preflight && initialized(pass.target->surface)) {
+                // Retained transition endpoints are immutable during admission.
+                declaration.first_view = declaration.final_view = layout_surface_view_end;
+                declaration.inputs.clear();
+            } else {
+                declaration.first_view = stage_producer_begin + 2 * m_stage_producer_count++;
+                declaration.final_view = declaration.first_view + 1;
+                submissions[index] = m_stage_surface_submissions.size();
+                m_stage_surface_submissions.push_back({pass.target, declaration.first_view});
+            }
+        }
+        if (!m_render_host->pass_declared(declaration))
+            new_declarations.push_back(declaration);
+    }
+    // Register the complete graph before submission. Scratch writes do not
+    // change the leased output; only the final promotion view may write it.
+    const auto admitted = m_render_host->declare_passes(new_declarations);
     if (!admitted)
         return Result::failure({admitted.error()});
-    for (std::size_t index = 0; index < passes.size(); ++index)
-        if (!std::holds_alternative<LayoutSurfaceBatch>(passes[index].content) &&
-            !bind_surface_target(declarations[index].first_view, passes[index].target->surface))
-            return Result::failure({{.code = "stage.surface_bind_failed",
-                                     .message = "Stage surface pass could not bind its target"}});
     for (std::size_t index = 0; index < passes.size(); ++index) {
         const auto& pass = passes[index];
         const auto view = declarations[index].first_view;
@@ -770,9 +901,36 @@ core::Result<void, core::Diagnostics> Renderer::draw_stage_surface_passes(
             auto rendered = render_layout(*layout, extent,
                                           m_render_host->framebuffer_index(pass.target->surface));
             if (!rendered)
-                return rendered;
+                return recover(std::move(rendered).error());
             continue;
         }
+        if (!submissions[index])
+            continue;
+        const auto slot = static_cast<std::uint16_t>((view - stage_producer_begin) / 2);
+        auto scratch = m_render_host->stage_surface_scratch(
+            slot, extent, std::holds_alternative<WorldMeshBatch>(pass.content));
+        if (!scratch)
+            return recover({scratch.error()});
+        Promotion promotion{*submissions[index],
+                            static_cast<std::uint16_t>(view + 1),
+                            scratch.value().texture,
+                            m_render_host->framebuffer_index(pass.target->surface),
+                            extent,
+                            {},
+                            {}};
+        if (!bgfx::isValid(bgfx::ProgramHandle{m_premultiplied_quad_program}) ||
+            !RenderPassContext::allocate_transient(quad_vertex_layout(), 4, 6, promotion.vertices,
+                                                   promotion.indices))
+            return recover({{.code = "stage.surface_promotion_failed",
+                             .message = "Stage promotion buffers unavailable"}});
+        QuadCommand copy;
+        copy.rect = {0, 0, 1, 1};
+        copy.uv = RenderHost::surface_uv();
+        write_quad_vertices(copy, 1.0f, reinterpret_cast<QuadVertex*>(promotion.vertices.data));
+        constexpr std::uint16_t indices[]{0, 1, 2, 0, 2, 3};
+        std::memcpy(promotion.indices.data, indices, sizeof(indices));
+        promotions.push_back(promotion);
+        bgfx::setViewFrameBuffer(view, bgfx::FrameBufferHandle{scratch.value().framebuffer});
         bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
         bgfx::setViewRect(view, 0, 0, extent.width, extent.height);
         if (const auto* world = std::get_if<WorldMeshBatch>(&pass.content)) {
@@ -782,8 +940,8 @@ core::Result<void, core::Diagnostics> Renderer::draw_stage_surface_passes(
             for (const auto& command : world->commands)
                 if (!submit_world_mesh(*m_render_host, view, command, m_world_mesh_program,
                                        m_world_surface_program, m_white_texture, m_sampler))
-                    return Result::failure({{.code = "stage.world_submission_failed",
-                                             .message = "World mesh submission failed"}});
+                    return recover({{.code = "stage.world_submission_failed",
+                                     .message = "World mesh submission failed"}});
             continue;
         }
         bgfx::setViewClear(view, BGFX_CLEAR_COLOR, 0x00000000);
@@ -805,13 +963,12 @@ core::Result<void, core::Diagnostics> Renderer::draw_stage_surface_passes(
                         : core::DiagnosticResult<bgfx::TextureHandle>::failure(
                               {"stage.layout_surface_material_invalid", "Missing panel surface"});
                 if (!sampled)
-                    return Result::failure({sampled.error()});
+                    return recover({sampled.error()});
                 command.texture = Texture{sampled.value().idx};
                 command.uv = RenderHost::surface_uv(command.uv);
                 if (!submit_material_quad(command, view, clip))
-                    return Result::failure(
-                        {{.code = "stage.layout_surface_material_failed",
-                          .message = "LayoutSurface Material submission failed"}});
+                    return recover({{.code = "stage.layout_surface_material_failed",
+                                     .message = "LayoutSurface Material submission failed"}});
             }
             continue;
         }
@@ -827,10 +984,28 @@ core::Result<void, core::Diagnostics> Renderer::draw_stage_surface_passes(
             },
             clip, m_white_texture, m_sampler, m_quad_program);
     }
-    m_stage_producer_count +=
-        static_cast<std::uint16_t>(std::ranges::count_if(passes, [](const auto& pass) {
-            return !std::holds_alternative<LayoutSurfaceBatch>(pass.content);
-        }));
+    // No public surface is touched until every fallible critical submission
+    // has completed. Interleaved view pairs make dependency sampling ordered
+    // even though the promotions are queued after all scratch draws.
+    const float ortho[16]{2, 0, 0, 0, 0, -2, 0, 0, 0, 0, 1, 0, -1, 1, 0, 1};
+    for (const auto& promotion : promotions) {
+        const auto view = promotion.view;
+        bgfx::setViewFrameBuffer(view, bgfx::FrameBufferHandle{promotion.framebuffer});
+        bgfx::setViewRect(view, 0, 0, promotion.extent.width, promotion.extent.height);
+        bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
+        bgfx::setViewClear(view, BGFX_CLEAR_NONE);
+        bgfx::setViewTransform(view, nullptr, ortho);
+        bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, bgfx::TextureHandle{promotion.texture});
+        bgfx::setScissor(UINT16_MAX);
+        bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+        m_render_host->pass(view).submit_transient(
+            bgfx::ProgramHandle{m_premultiplied_quad_program}, promotion.vertices,
+            promotion.indices);
+        auto& submission = m_stage_surface_submissions[promotion.submission];
+        submission.success = true;
+        if (!initialized(submission.target->surface))
+            m_initialized_stage_surfaces.push_back(submission.target->surface);
+    }
     return Result::success();
 }
 
@@ -2011,7 +2186,7 @@ void Renderer::submit_default_quad(const QuadCommand& command, std::uint16_t vie
 void Renderer::submit_premultiplied_quad(const QuadCommand& command, std::uint16_t view, bool blend,
                                          std::optional<RasterScissor> raster_clip)
 {
-    if (!set_quad_buffers(command))
+    if (!m_render_host->bind_surface_quad(command) && !set_quad_buffers(command))
         return;
 
     const uint16_t texture = command.texture.handle;

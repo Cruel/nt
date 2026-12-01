@@ -179,6 +179,14 @@ bool Renderer::initialize(const RendererConfig& config)
     const IntegerSize backbuffer_size = resolve_backbuffer_size({}, host.framebuffer_size);
     if (!m_render_host->initialize(config, backbuffer_size))
         return false;
+    const auto* caps = bgfx::getCaps();
+    if (!caps || caps->limits.maxViews < render_view_capacity) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "[renderer] bgfx requires at least %u views (available: %u)",
+                     unsigned(render_view_capacity), caps ? unsigned(caps->limits.maxViews) : 0u);
+        m_render_host->shutdown();
+        return false;
+    }
     SDL_Log("[renderer] bgfx core initialized: %s", renderer_name());
 
     m_presentation = presentation;
@@ -213,7 +221,6 @@ bool Renderer::initialize(const RendererConfig& config)
 
 void Renderer::begin_frame()
 {
-    m_stage_producer_count = 0;
     m_render_host->begin_frame();
     m_render_host->begin_screenshot(m_presentation.ui_raster.size);
     const auto& host = m_presentation.host;
@@ -335,6 +342,11 @@ Renderer::ScissorRect Renderer::current_scissor() const
 void Renderer::end_frame()
 {
     m_render_host->frame();
+    m_render_host->reset_frame_producers();
+    m_stage_producer_count = 0;
+    m_stage_surface_submissions.clear();
+    std::erase_if(m_initialized_stage_surfaces,
+                  [this](RenderSurface surface) { return !m_render_host->live(surface); });
     m_layout_surface_submissions.clear();
     m_render_host->retire_idle_layout_surface_scratch();
     std::erase_if(m_initialized_layout_surfaces,
@@ -421,6 +433,9 @@ bool Renderer::rebind_android_surface(void* native_window)
 
 void Renderer::shutdown()
 {
+    m_stage_producer_count = 0;
+    m_stage_surface_submissions.clear();
+    m_initialized_stage_surfaces.clear();
     m_layout_surface_submissions.clear();
     m_initialized_layout_surfaces.clear();
     m_surface_lifetime.reset();

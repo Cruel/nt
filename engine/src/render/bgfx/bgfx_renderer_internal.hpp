@@ -12,13 +12,14 @@ inline constexpr bgfx::ViewId layout_surface_view_begin = native_video_view_capa
 inline constexpr bgfx::ViewId layout_surface_view_end =
     layout_surface_view_begin +
     layout_surface_producer_capacity * layout_surface_views_per_producer - 1;
-inline constexpr bgfx::ViewId presentation_view_base = layout_surface_view_end + 25;
+// Each Stage geometry producer owns a scratch render and a promotion view.
+inline constexpr bgfx::ViewId presentation_view_base = layout_surface_view_end + 49;
 inline constexpr bgfx::ViewId render_view_capacity = 1024;
 // At most one producer per pooled surface. Keep these views before all screen
 // composition consumers and after native media conversion.
 inline constexpr bgfx::ViewId stage_producer_capacity = 24;
 inline constexpr bgfx::ViewId stage_producer_begin =
-    presentation_view_base - stage_producer_capacity;
+    presentation_view_base - 2 * stage_producer_capacity;
 static_assert(presentation_view_base + 255 < render_view_capacity);
 [[nodiscard]] constexpr bgfx::ViewId layout_surface_first_view(std::uint16_t slot) noexcept
 {

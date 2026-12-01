@@ -6,6 +6,7 @@
 #include "noveltea/script/script_runtime.hpp"
 #include "noveltea/runtime/runtime_session.hpp"
 #include "noveltea/presentation/room_stage_projection.hpp"
+#include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "fake_script_source.hpp"
 #include "runtime_test_services.hpp"
 
@@ -1270,6 +1271,74 @@ TEST_CASE("locale commit uses captured Lua Message identity for translated Dialo
     REQUIRE(presentation.audio_operations.size() == 1);
     CHECK(presentation.audio_operations.back().purpose ==
           core::compiled::AudioPurpose::SoundEffect);
+}
+
+TEST_CASE("Runtime publishes and rolls back a finite World Camera pose blend", "[spatial]")
+{
+    Fixture fixture("minimal.json", {}, [](auto& project) {
+        project["resources"]["scripts"][0]["source"] = {{"kind", "inline-lua"},
+                                                        {"source", "return {}"}};
+        project["stages"] = nlohmann::json::parse(R"JSON([
+          {"id":"world","space":"world-3d","nodes":[
+            {"id":"camera","camera":{"projection":"perspective-3d","fovDeg":60,"near":1,"far":20}},
+            {"id":"box","transform":{"position":[0,0,-4]},
+             "mesh":{"primitive":"box","size":[2,2,2]}}
+          ]}
+        ])JSON");
+        project["roomStageMounts"] = nlohmann::json::parse(
+            R"({"start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]})");
+    });
+    auto started = fixture.session->dispatch(core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto stages = started.publication->stages;
+    const auto stage = std::ranges::find_if(
+        stages->stages, [](const auto& stage) { return stage.space == core::StageSpace::World3D; });
+    REQUIRE(stage != stages->stages.end());
+    const auto node = std::ranges::find_if(stage->nodes, [](const auto& node) {
+        return std::ranges::any_of(node.attachments, [](const auto& attachment) {
+            return std::holds_alternative<core::Camera>(attachment);
+        });
+    });
+    REQUIRE(node != stage->nodes.end());
+    const auto key = node->key;
+    const core::TransformOverride target{.position = Vec3{4, 0, 0},
+                                         .rotation = core::euler_yxz_degrees({0, 120, 0}),
+                                         .scale = std::nullopt,
+                                         .pivot = std::nullopt,
+                                         .billboard = std::nullopt};
+    fixture.presentation.defer_operation_publication = true;
+    const core::BlendWorldCameraInput request{key, target, std::chrono::milliseconds{100}};
+    const auto pending = fixture.session->dispatch(request);
+    REQUIRE(pending.diagnostics.empty());
+    REQUIRE(pending.publication);
+    REQUIRE(pending.presentation_predecessor);
+    REQUIRE_FALSE(fixture.presentation.presentation_operations.empty());
+    const auto* operation = std::get_if<core::WorldCameraPoseOperation>(
+        &fixture.presentation.presentation_operations.back());
+    REQUIRE(operation);
+    CHECK(operation->target.mount == key.mount);
+    CHECK(operation->target.address == key.address);
+    CHECK(operation->common.revisions.source == started.publication->presentation.revision);
+    CHECK(operation->common.revisions.target == pending.publication->presentation.revision);
+    const auto lowered = core::lower_finite_operation(*operation);
+    const auto* effect = std::get_if<core::StageNodeFiniteEffect>(&lowered.effect);
+    REQUIRE(effect);
+    CHECK(std::holds_alternative<core::WorldCameraPoseBlend>(effect->effect));
+    REQUIRE(pending.publication->stages);
+    const auto desired = pending.publication->stages->desired.find(key);
+    REQUIRE(desired != pending.publication->stages->desired.end());
+    CHECK(desired->second == target);
+    REQUIRE(fixture.session->settle_presentation_publication(operation->common.id, false));
+    CHECK_FALSE(fixture.session->presentation_state().stage_desired_state().contains(key));
+    fixture.presentation.defer_operation_publication = false;
+    const auto accepted = fixture.session->dispatch(request);
+    REQUIRE(accepted.diagnostics.empty());
+    REQUIRE(accepted.publication);
+    const auto& desired_state = fixture.session->presentation_state().stage_desired_state();
+    REQUIRE(desired_state.contains(key));
+    CHECK(desired_state.find(key)->second == target);
 }
 
 TEST_CASE("Continue does not consume an active Scene choice blocker")

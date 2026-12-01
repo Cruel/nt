@@ -65,6 +65,46 @@ void destroy_surface_resource(RenderSurfaceResource resource)
     if (resource.depth_texture != UINT16_MAX)
         bgfx::destroy(bgfx::TextureHandle{resource.depth_texture});
 }
+std::optional<RenderSurfaceResource> allocate_surface_resource(RenderSurfaceExtent size,
+                                                               bool with_depth)
+{
+    if (!size.width || !size.height)
+        return std::nullopt;
+    const auto* caps = bgfx::getCaps();
+    if (size.width > caps->limits.maxTextureSize || size.height > caps->limits.maxTextureSize)
+        return std::nullopt;
+    constexpr auto flags = BGFX_TEXTURE_RT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
+    const auto texture =
+        bgfx::createTexture2D(size.width, size.height, false, 1, bgfx::TextureFormat::RGBA8, flags);
+    if (!bgfx::isValid(texture))
+        return std::nullopt;
+    bgfx::TextureHandle attachments[]{texture, BGFX_INVALID_HANDLE};
+    if (with_depth) {
+        constexpr auto depth_flags = BGFX_TEXTURE_RT_WRITE_ONLY;
+        for (const auto format : {bgfx::TextureFormat::D24S8, bgfx::TextureFormat::D32F,
+                                  bgfx::TextureFormat::D24, bgfx::TextureFormat::D16}) {
+            if (!(caps->formats[format] & BGFX_CAPS_FORMAT_TEXTURE_FRAMEBUFFER) ||
+                !bgfx::isTextureValid(0, false, 1, format, depth_flags))
+                continue;
+            attachments[1] =
+                bgfx::createTexture2D(size.width, size.height, false, 1, format, depth_flags);
+            if (bgfx::isValid(attachments[1]))
+                break;
+        }
+        if (!bgfx::isValid(attachments[1])) {
+            bgfx::destroy(texture);
+            return std::nullopt;
+        }
+    }
+    const auto framebuffer = bgfx::createFrameBuffer(with_depth ? 2 : 1, attachments, false);
+    if (!bgfx::isValid(framebuffer)) {
+        bgfx::destroy(texture);
+        if (bgfx::isValid(attachments[1]))
+            bgfx::destroy(attachments[1]);
+        return std::nullopt;
+    }
+    return RenderSurfaceResource{texture.idx, framebuffer.idx, attachments[1].idx};
+}
 } // namespace
 
 RenderHost::~RenderHost() { shutdown(); }
@@ -161,6 +201,51 @@ bool RenderHost::initialize(const RendererConfig& config, IntegerSize backbuffer
         return false;
     }
     m_initialized = true;
+    // Two orientations of a unit quad, with white tint. These never compete
+    // with candidate mesh or RmlUi work for transient storage.
+    bgfx::VertexLayout layout;
+    layout.begin()
+        .add(bgfx::Attrib::Position, 2, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Float)
+        .end();
+    for (std::size_t orientation = 0; orientation < m_surface_quad_vertices.size(); ++orientation) {
+        const float top = orientation ? 1.0f : 0.0f;
+        const float bottom = 1.0f - top;
+        const float vertices[][8] = {{0, 0, 0, top, 1, 1, 1, 1},
+                                     {1, 0, 1, top, 1, 1, 1, 1},
+                                     {1, 1, 1, bottom, 1, 1, 1, 1},
+                                     {0, 1, 0, bottom, 1, 1, 1, 1}};
+        m_surface_quad_vertices[orientation] =
+            bgfx::createVertexBuffer(bgfx::copy(vertices, sizeof(vertices)), layout);
+    }
+    constexpr std::uint16_t indices[]{0, 1, 2, 0, 2, 3};
+    m_surface_quad_indices = bgfx::createIndexBuffer(bgfx::copy(indices, sizeof(indices)));
+    if (!bgfx::isValid(m_surface_quad_indices) ||
+        !std::ranges::all_of(m_surface_quad_vertices,
+                             [](auto handle) { return bgfx::isValid(handle); })) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[renderer] resident surface quad unavailable");
+        shutdown();
+        return false;
+    }
+    return true;
+}
+
+bool RenderHost::bind_surface_quad(const QuadCommand& command) const
+{
+    if (command.color != Color{} || command.grid || command.affine_corners ||
+        command.rotation_degrees != 0 ||
+        (command.uv != Rect{0, 0, 1, 1} && command.uv != Rect{0, 1, 1, -1}))
+        return false;
+    const auto vertex = m_surface_quad_vertices[command.uv.height < 0 ? 1 : 0];
+    if (!bgfx::isValid(vertex) || !bgfx::isValid(m_surface_quad_indices))
+        return false;
+    const auto& rect = command.rect;
+    const float model[16]{rect.width, 0, 0, 0, 0,      rect.height, 0, 0,
+                          0,          0, 1, 0, rect.x, rect.y,      0, 1};
+    bgfx::setTransform(model);
+    bgfx::setVertexBuffer(0, vertex);
+    bgfx::setIndexBuffer(m_surface_quad_indices);
     return true;
 }
 
@@ -545,13 +630,42 @@ RenderHost::layout_surface_scratch(std::uint16_t slot, RenderSurfaceExtent exten
 
 void RenderHost::retire_idle_layout_surface_scratch()
 {
-    for (auto& scratch : m_layout_surface_scratch) {
-        if (!scratch.used && scratch.resource) {
-            destroy_surface_resource(*scratch.resource);
-            scratch.resource.reset();
+    for (auto* cache : {&m_layout_surface_scratch, &m_stage_surface_scratch}) {
+        for (auto& scratch : *cache) {
+            if (!scratch.used && scratch.resource) {
+                destroy_surface_resource(*scratch.resource);
+                scratch.resource.reset();
+            }
+            scratch.used = false;
         }
-        scratch.used = false;
     }
+}
+
+core::DiagnosticResult<RenderSurfaceResource>
+RenderHost::stage_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent, bool depth)
+{
+    using Result = core::DiagnosticResult<RenderSurfaceResource>;
+    if (slot >= m_stage_surface_scratch.size())
+        return Result::failure({"stage.scratch_capacity", "Stage scratch slot unavailable"});
+    auto& scratch = m_stage_surface_scratch[slot];
+    if (!scratch.resource || scratch.extent != extent ||
+        m_stage_surface_scratch_depth[slot] != depth) {
+        // Scratch storage must not consume an admission slot in the public pool.
+        auto resource = allocate_surface_resource(extent, depth);
+        if (!resource)
+            return Result::failure(
+                {"stage.scratch_allocation_failed", "Stage scratch framebuffer unavailable"});
+        if (scratch.resource)
+            destroy_surface_resource(*scratch.resource);
+        scratch.resource = resource.value();
+        scratch.extent = extent;
+        m_stage_surface_scratch_depth[slot] = depth;
+        ++m_spatial_counters.color_target_allocations;
+        if (depth)
+            ++m_spatial_counters.depth_target_allocations;
+    }
+    scratch.used = true;
+    return Result::success(*scratch.resource);
 }
 
 core::DiagnosticResult<RenderSurface> RenderHost::create_surface(RenderSurfaceExtent extent,
@@ -560,45 +674,9 @@ core::DiagnosticResult<RenderSurface> RenderHost::create_surface(RenderSurfaceEx
     using Result = core::DiagnosticResult<RenderSurface>;
     if (!m_initialized)
         return Result::failure({"render_host.uninitialized", "Render host is not initialized"});
-    auto result = m_surfaces.acquire(
-        extent, [with_depth](RenderSurfaceExtent size) -> std::optional<RenderSurfaceResource> {
-            const auto* caps = bgfx::getCaps();
-            if (size.width > caps->limits.maxTextureSize ||
-                size.height > caps->limits.maxTextureSize)
-                return std::nullopt;
-            constexpr auto flags = BGFX_TEXTURE_RT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
-            const auto texture = bgfx::createTexture2D(size.width, size.height, false, 1,
-                                                       bgfx::TextureFormat::RGBA8, flags);
-            if (!bgfx::isValid(texture))
-                return std::nullopt;
-            bgfx::TextureHandle attachments[]{texture, BGFX_INVALID_HANDLE};
-            if (with_depth) {
-                constexpr auto depth_flags = BGFX_TEXTURE_RT_WRITE_ONLY;
-                for (const auto format : {bgfx::TextureFormat::D24S8, bgfx::TextureFormat::D32F,
-                                          bgfx::TextureFormat::D24, bgfx::TextureFormat::D16}) {
-                    if (!(caps->formats[format] & BGFX_CAPS_FORMAT_TEXTURE_FRAMEBUFFER) ||
-                        !bgfx::isTextureValid(0, false, 1, format, depth_flags))
-                        continue;
-                    attachments[1] = bgfx::createTexture2D(size.width, size.height, false, 1,
-                                                           format, depth_flags);
-                    if (bgfx::isValid(attachments[1]))
-                        break;
-                }
-                if (!bgfx::isValid(attachments[1])) {
-                    bgfx::destroy(texture);
-                    return std::nullopt;
-                }
-            }
-            const auto framebuffer =
-                bgfx::createFrameBuffer(with_depth ? 2 : 1, attachments, false);
-            if (!bgfx::isValid(framebuffer)) {
-                bgfx::destroy(texture);
-                if (bgfx::isValid(attachments[1]))
-                    bgfx::destroy(attachments[1]);
-                return std::nullopt;
-            }
-            return RenderSurfaceResource{texture.idx, framebuffer.idx, attachments[1].idx};
-        });
+    auto result = m_surfaces.acquire(extent, [with_depth](RenderSurfaceExtent size) {
+        return allocate_surface_resource(size, with_depth);
+    });
     if (result) {
         ++m_spatial_counters.color_target_allocations;
         if (with_depth)
@@ -685,6 +763,19 @@ void RenderHost::shutdown()
             destroy_surface_resource(*scratch.resource);
         scratch = {};
     }
+    for (auto& scratch : m_stage_surface_scratch) {
+        if (scratch.resource)
+            destroy_surface_resource(*scratch.resource);
+        scratch = {};
+    }
+    for (auto& vertex : m_surface_quad_vertices) {
+        if (bgfx::isValid(vertex))
+            bgfx::destroy(vertex);
+        vertex = BGFX_INVALID_HANDLE;
+    }
+    if (bgfx::isValid(m_surface_quad_indices))
+        bgfx::destroy(m_surface_quad_indices);
+    m_surface_quad_indices = BGFX_INVALID_HANDLE;
     bgfx::shutdown();
     m_initialized = false;
 #if defined(NOVELTEA_PLATFORM_ANDROID)

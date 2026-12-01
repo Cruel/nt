@@ -462,11 +462,10 @@ TEST_CASE("World Camera transition samples the owning node with quaternion SLERP
                                                .billboard = std::nullopt});
     REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(endpoint), second, {100, 100}));
     StageTransitionBackend transitions(stages);
-    const auto legacy = delivery(1, LayoutClockDomain::Gameplay);
-    REQUIRE(transitions.realize(
-        {legacy.metadata,
-         FinitePresentationOperation{
-             common(1), StageNodeFiniteEffect{{address, key}, WorldCameraPoseBlend{}}}}));
+    PresentationCoordinator coordinator(nullptr, &transitions);
+    REQUIRE(coordinator.accept(
+        PresentationOperation{WorldCameraPoseOperation{common(1), {address, key}, std::nullopt}}));
+    REQUIRE(coordinator.deliver_pending());
     RuntimeClockUpdate clocks;
     clocks.gameplay_delta = std::chrono::milliseconds{25};
     transitions.advance(clocks);

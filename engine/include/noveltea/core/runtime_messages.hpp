@@ -64,6 +64,14 @@ struct NavigateRoomInput {
     RoomExitId exit;
     auto operator<=>(const NavigateRoomInput&) const = default;
 };
+struct BlendWorldCameraInput {
+    StageNodeKey camera;
+    TransformOverride transform;
+    std::chrono::milliseconds duration{0};
+    bool skippable = true;
+    PresentationEasing easing = PresentationEasing::Linear;
+    bool operator==(const BlendWorldCameraInput&) const = default;
+};
 struct SelectInteractionSubjectsInput {
     std::vector<compiled::InteractionSubject> subjects;
     bool operator==(const SelectInteractionSubjectsInput&) const = default;
@@ -221,15 +229,16 @@ struct AcknowledgeAudioTerminationInput {
 using RuntimeInputMessage = std::variant<
     StartRuntimeInput, StopRuntimeInput, ResetRuntimeInput, AdvanceTimeInput, ContinueInput,
     FastForwardInput, AdvanceDialogueRevealInput, SelectSceneChoiceInput, SelectDialogueChoiceInput,
-    NavigateRoomInput, SelectInteractionSubjectsInput, ClearInteractionSubjectSelectionInput,
-    PrimaryActivateInput, OpenVerbMenuInput, PresentInventoryInput, PresentContextualLayoutInput,
-    InvokeInteractionInput, BeginCommandBuilderInput, CommandBuilderSubjectPressInput,
-    UpdateCommandBuilderWatchInput, SubmitCommandBuilderInput, CancelCommandBuilderInput,
-    SetVariableDebugInput, SetPropertyDebugInput, LayoutSignalInput, CommitLayoutStateInput,
-    ClearLayoutStateInput, DismissLayoutInput, SaveRuntimeInput, LoadRuntimeInput,
-    BeginPlaybackInput, EndPlaybackInput, ClearPlaybackInput, UndoPlaybackStepInput,
-    ReplayPlaybackInput, CompletePresentationInput, CancelPresentationInput, CompleteAudioInput,
-    CancelAudioInput, AcknowledgeAudioTerminationInput>;
+    NavigateRoomInput, BlendWorldCameraInput, SelectInteractionSubjectsInput,
+    ClearInteractionSubjectSelectionInput, PrimaryActivateInput, OpenVerbMenuInput,
+    PresentInventoryInput, PresentContextualLayoutInput, InvokeInteractionInput,
+    BeginCommandBuilderInput, CommandBuilderSubjectPressInput, UpdateCommandBuilderWatchInput,
+    SubmitCommandBuilderInput, CancelCommandBuilderInput, SetVariableDebugInput,
+    SetPropertyDebugInput, LayoutSignalInput, CommitLayoutStateInput, ClearLayoutStateInput,
+    DismissLayoutInput, SaveRuntimeInput, LoadRuntimeInput, BeginPlaybackInput, EndPlaybackInput,
+    ClearPlaybackInput, UndoPlaybackStepInput, ReplayPlaybackInput, CompletePresentationInput,
+    CancelPresentationInput, CompleteAudioInput, CancelAudioInput,
+    AcknowledgeAudioTerminationInput>;
 
 using PresentationOperation = AuthoredPresentationOperation;
 

@@ -1294,29 +1294,32 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
             [this, &project](const core::RuntimePresentationSnapshot& snapshot,
                              const RuntimePresentationBridge::SnapshotAdmission& admit,
                              const core::CoordinatedOperationDelivery* operation) {
+                std::optional<std::vector<RealizedStageOutput>> admission_sample;
                 auto stage = m_stage_presentation.reconcile(
                     snapshot,
                     {static_cast<float>(m_renderer.reference_width()),
                      static_cast<float>(m_renderer.reference_height())},
                     [&](const RealizedStageFrame& candidate) {
                         std::vector<StageSurfacePass> passes;
-                        const auto append_surfaces = [&](const RealizedStageFrame& frame) {
-                            for (const auto& [_, panel] : frame.layout_surfaces)
-                                passes.push_back(panel);
-                            for (const auto& [_, material] : frame.layout_surface_materials)
-                                passes.push_back(material);
-                            for (const auto& output : frame.outputs) {
-                                if (output.world) {
-                                    passes.push_back(output.world->pass);
-                                    continue;
+                        const auto append_surfaces =
+                            [&](const RealizedStageFrame& frame,
+                                std::span<const RealizedStageOutput> outputs) {
+                                for (const auto& [_, panel] : frame.layout_surfaces)
+                                    passes.push_back(panel);
+                                for (const auto& [_, material] : frame.layout_surface_materials)
+                                    passes.push_back(material);
+                                for (const auto& output : outputs) {
+                                    if (output.world) {
+                                        passes.push_back(output.world->pass);
+                                        continue;
+                                    }
+                                    if (!output.surface && output.groups.empty())
+                                        continue;
+                                    auto composed = compose_canvas_groups(output);
+                                    for (auto& pass : composed.passes)
+                                        passes.push_back(std::move(pass));
                                 }
-                                if (!output.surface && output.groups.empty())
-                                    continue;
-                                auto composed = compose_canvas_groups(output);
-                                for (auto& pass : composed.passes)
-                                    passes.push_back(std::move(pass));
-                            }
-                        };
+                            };
                         if (const auto* finite =
                                 operation ? std::get_if<core::FinitePresentationOperation>(
                                                 &operation->operation)
@@ -1326,10 +1329,18 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                                 finite->common.revisions.source != snapshot.revision) {
                                 if (const auto* source =
                                         m_stage_presentation.frame(finite->common.revisions.source))
-                                    append_surfaces(*source);
+                                    append_surfaces(*source, source->outputs);
                             }
                         }
-                        append_surfaces(candidate);
+                        auto sampled =
+                            operation ? m_stage_transitions.initial_candidate_outputs(candidate,
+                                                                                      *operation)
+                                      : m_stage_transitions.sample_active_world_outputs(candidate);
+                        if (!sampled)
+                            return core::Result<void, core::Diagnostics>::failure(
+                                std::move(sampled).error());
+                        admission_sample = std::move(sampled).value();
+                        append_surfaces(candidate, *admission_sample);
                         auto surfaces = m_renderer.validate_stage_surface_passes(passes);
                         if (!surfaces)
                             return surfaces;
@@ -1337,20 +1348,37 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                                                         const std::string& document) {
                             return render_stage_layout_surface(pass, document, true);
                         };
+                        const auto admit_geometry = [&]() {
+                            // Candidate Layout documents have already submitted their raw
+                            // images. Submit the dependent Material and World passes before
+                            // the runtime commits the candidate's resources and revision.
+                            auto submitted = m_renderer.draw_stage_surface_passes(
+                                passes,
+                                [](const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t) {
+                                    return core::Result<void, core::Diagnostics>::success();
+                                },
+                                true);
+                            if (!submitted)
+                                return submitted;
+                            return admit ? admit()
+                                         : core::Result<void, core::Diagnostics>::success();
+                        };
                         if (!operation)
-                            return m_presentation_layouts.reconcile(snapshot, admit, &candidate,
-                                                                    admit_panel);
+                            return m_presentation_layouts.reconcile(snapshot, admit_geometry,
+                                                                    &candidate, admit_panel);
                         return m_presentation_layouts.reconcile(
                             snapshot,
                             [&] {
-                                return m_stage_transitions.realize_candidate(*operation, candidate,
-                                                                             snapshot, admit);
+                                return m_stage_transitions.realize_candidate(
+                                    *operation, candidate, snapshot, admit_geometry);
                             },
                             &candidate, admit_panel);
                     });
                 if (!stage)
                     return core::Result<void, core::Diagnostics>::failure(std::move(stage).error());
                 if (*stage.value_if()) {
+                    if (admission_sample)
+                        m_stage_presentation.set_input_sample(std::move(*admission_sample));
                     m_runtime_ui.cancel_layout_surface_pointer();
                     m_stage_hotspots.presentation_changed();
                     sync_world_hotspot_cursor();
@@ -2979,9 +3007,11 @@ void Engine::Impl::handle_events()
                 *world_kind != WorldPointerEventKind::Cancel)
                 world_kind.reset();
             if (world_kind) {
-                const bool touch = normalized.kind == host::NormalizedHostEventKind::TouchDown ||
-                                   normalized.kind == host::NormalizedHostEventKind::TouchUp ||
-                                   normalized.kind == host::NormalizedHostEventKind::TouchMotion;
+                const bool touch =
+                    normalized.kind == host::NormalizedHostEventKind::TouchDown ||
+                    normalized.kind == host::NormalizedHostEventKind::TouchUp ||
+                    normalized.kind == host::NormalizedHostEventKind::TouchCanceled ||
+                    normalized.kind == host::NormalizedHostEventKind::TouchMotion;
                 const Vec2 reference = routed.pointer_update
                                            ? routed.pointer_update->reference_position
                                            : m_pointer_position;
@@ -3007,8 +3037,9 @@ void Engine::Impl::handle_events()
                 }
                 auto panel = m_runtime_ui.process_layout_surface_pointer(
                     pointer_event, std::move(panel_document), panel_uv);
-                for (auto& input : panel.runtime_inputs)
-                    routed.runtime_inputs.push_back(std::move(input));
+                if (pointer_event.admitted)
+                    for (auto& input : panel.runtime_inputs)
+                        routed.runtime_inputs.push_back(std::move(input));
                 for (auto& command : panel.shell_commands)
                     routed.tooling_actions.push_back(
                         host::RuntimeShellCommandToolingAction{std::move(command)});
@@ -3762,6 +3793,8 @@ void Engine::Impl::resize_stage_presentation()
 {
     const Size viewport{static_cast<float>(m_renderer.reference_width()),
                         static_cast<float>(m_renderer.reference_height())};
+    const auto* current = m_stage_presentation.frame();
+    std::optional<std::vector<RealizedStageOutput>> admission_sample;
     auto resized =
         m_stage_presentation.resize(viewport, true, [&](const RealizedStageFrame& candidate) {
             using Result = core::Result<void, core::Diagnostics>;
@@ -3775,11 +3808,41 @@ void Engine::Impl::resize_stage_presentation()
                 if (!rendered)
                     return rendered;
             }
-            return Result::success();
+            std::vector<StageSurfacePass> passes;
+            for (const auto& [_, pass] : candidate.layout_surfaces)
+                passes.push_back(pass);
+            for (const auto& [_, pass] : candidate.layout_surface_materials)
+                passes.push_back(pass);
+            auto sampled = m_stage_transitions.sample_active_world_outputs(candidate);
+            if (!sampled)
+                return Result::failure(std::move(sampled).error());
+            for (const auto& output : sampled.value()) {
+                if (output.world)
+                    passes.push_back(output.world->pass);
+                else if (output.surface || !output.groups.empty()) {
+                    auto composed = compose_canvas_groups(output);
+                    for (auto& pass : composed.passes)
+                        passes.push_back(std::move(pass));
+                }
+            }
+            auto valid = m_renderer.validate_stage_surface_passes(passes);
+            if (!valid)
+                return valid;
+            auto submitted = m_renderer.draw_stage_surface_passes(
+                passes,
+                [](const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t) {
+                    return Result::success();
+                },
+                true);
+            if (submitted && current && current->snapshot == candidate.snapshot)
+                admission_sample = std::move(sampled).value();
+            return submitted;
         });
     m_stage_resize_pending = !resized;
     if (!resized)
         append_runtime_diagnostics(std::move(resized).error());
+    else if (*resized.value_if() && admission_sample)
+        m_stage_presentation.set_input_sample(std::move(*admission_sample));
 }
 
 void Engine::Impl::settle_layout_surface_pointer()
@@ -3800,20 +3863,40 @@ void Engine::Impl::settle_layout_surface_pointer()
     motion.type = SDL_EVENT_MOUSE_MOTION;
     motion.motion.x = m_panel_host_pointer->x;
     motion.motion.y = m_panel_host_pointer->y;
-    const auto submit = [this](RuntimeUiEventResult result) {
-        for (auto& input : result.runtime_inputs)
-            (void)m_game_host.submit_runtime_input(std::move(input));
-        for (auto& command : result.shell_commands)
-            (void)m_game_host.submit_runtime_ui_shell_command(command);
+    const auto context = host::HostInputRoutingContext{
+        .presentation = &m_presentation,
+        .layout_admission = m_game_host.runtime_layouts().evaluate_input_policy(),
+        .effective_pause = current_effective_gameplay_pause(),
+        .escape_dismissal = std::nullopt,
+        .mode = m_preview_widget ? host::HostInputMode::Preview : host::HostInputMode::Runtime,
+        .preview_visible = m_preview_running,
+        .devtools_enabled = m_debug_ui_enabled,
+#if defined(SDL_PLATFORM_ANDROID)
+        .devtools_touch_gestures = m_debug_ui_enabled,
+#endif
     };
-    const bool debug_consumed = m_debug_ui_enabled && m_debug_ui.wants_pointer_input();
-    auto screen = debug_consumed ? RuntimeUiEventResult{} : m_runtime_ui.process_event(motion);
-    const auto admission = m_game_host.runtime_layouts().evaluate_input_policy();
-    const bool admitted = normalized && !debug_consumed && !screen.consumed &&
-                          admission.gameplay == presentation::GameplayInputDisposition::Eligible &&
-                          !current_effective_gameplay_pause().paused &&
+    auto routed = m_input_router.route(
+        host::normalize_host_event(motion, m_platform.surface()), context,
+        {.debug =
+             [this] {
+                 return host::DebugInputResult{.consumed = m_debug_ui.wants_pointer_input()};
+             },
+         .runtime_ui =
+             [this, &motion] {
+                 auto result = m_runtime_ui.process_event(motion);
+                 return host::RuntimeUiInputResult{
+                     .consumed = result.consumed,
+                     .wants_pointer = result.wants_pointer,
+                     .wants_keyboard = result.wants_keyboard,
+                     .runtime_inputs = std::move(result.runtime_inputs),
+                     .shell_commands = std::move(result.shell_commands)};
+             }});
+    const bool admitted = normalized && routed.route_diagnostics.gameplay_admitted &&
                           !m_game_host.mandatory_assets_pending();
-    submit(std::move(screen));
+    if (routed.pointer_update) {
+        m_pointer_position = routed.pointer_update->reference_position;
+        m_pointer_valid = routed.pointer_update->valid;
+    }
     const Vec2 reference =
         normalized ? transform.normalized_game_viewport_to_reference(*normalized) : Vec2{};
     std::optional<std::string> document;
@@ -3836,7 +3919,17 @@ void Engine::Impl::settle_layout_surface_pointer()
         m_stage_hotspots.cancel();
         sync_world_hotspot_cursor();
     }
-    submit(std::move(panel));
+    if (admitted)
+        for (auto& input : panel.runtime_inputs)
+            routed.runtime_inputs.push_back(std::move(input));
+    for (auto& input : routed.runtime_inputs)
+        (void)dispatch_runtime_input(std::move(input));
+    for (const auto& action : routed.tooling_actions)
+        if (const auto* shell = std::get_if<host::RuntimeShellCommandToolingAction>(&action))
+            (void)m_game_host.submit_runtime_ui_shell_command(shell->command);
+    for (auto& command : panel.shell_commands)
+        (void)m_game_host.submit_runtime_ui_shell_command(command);
+    append_runtime_diagnostics(std::move(routed.diagnostics));
 }
 
 void Engine::Impl::sync_world_hotspot_cursor()
@@ -4098,8 +4191,13 @@ void Engine::Impl::render()
                     m_stage_transitions.fail_operation(operation, diagnostic);
             append_runtime_diagnostics(std::move(sampled).error());
         }
-        if (const auto* frame = m_stage_presentation.frame(revision))
+        if (const auto* frame = m_stage_presentation.frame(revision)) {
+            if (!transition && m_stage_presentation.revision() == revision &&
+                std::ranges::any_of(frame->outputs,
+                                    [](const auto& output) { return output.world.has_value(); }))
+                input_sample = frame->outputs;
             return append_panels(prepare_stage_outputs(frame->outputs, revision));
+        }
         return StageDrawPlan{};
     };
     const auto render_stage_plan = [&](const StageDrawPlan& plan, WorldCompositionPass pass) {
@@ -4152,7 +4250,7 @@ void Engine::Impl::render()
                 if (rendering_full_world_transition && !admitted.error().empty())
                     m_stage_transitions.fail_active(admitted.error().front());
                 append_runtime_diagnostics(std::move(admitted).error());
-            } else {
+            } else if (!m_renderer.retained_stage_sample()) {
                 m_stage_presentation.set_input_sample(std::move(input_sample));
             }
         }

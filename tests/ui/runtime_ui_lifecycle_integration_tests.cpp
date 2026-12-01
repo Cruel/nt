@@ -2327,6 +2327,7 @@ TEST_CASE("LayoutSurface renders premultiplied RmlUi into a projected World mesh
     REQUIRE(bgfx::isValid(capture.framebuffer));
     unsigned submissions = 0;
     Diagnostics submission_errors;
+    bool exhaust_arena = false;
     const auto render_panel = [&](RenderSurfaceExtent extent, std::uint16_t framebuffer) {
         ++submissions;
         auto result = host.submit_layout_surface(context, extent, framebuffer);
@@ -2338,6 +2339,14 @@ TEST_CASE("LayoutSurface renders premultiplied RmlUi into a projected World mesh
         renderer.begin_frame();
         bgfx::setViewFrameBuffer(bgfx_backend::ViewWorldTargetContent, capture.framebuffer);
         bgfx::setViewClear(bgfx_backend::ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
+        if (exhaust_arena) {
+            bgfx::VertexLayout layout;
+            layout.begin().add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float).end();
+            bgfx::TransientVertexBuffer consumed;
+            const auto available = bgfx::getAvailTransientVertexBuffer(10000000, layout);
+            REQUIRE(available > 0);
+            bgfx::allocTransientVertexBuffer(&consumed, available, layout);
+        }
         REQUIRE(renderer.draw_stage_surface_passes(
             passes, [&](const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t) {
                 return renderer.render_layout_surface_transaction(passes.front(), 0, false,
@@ -2366,6 +2375,11 @@ TEST_CASE("LayoutSurface renders premultiplied RmlUi into a projected World mesh
     // Admission submits before begin_frame; the ordinary draw must reuse that
     // submission, not reconfigure the same private views or clear the result.
     REQUIRE(renderer.render_layout_surface_transaction(passes.front(), 0, true, render_panel));
+    const auto already_rendered = [](const LayoutSurfaceBatch&, RenderSurfaceExtent,
+                                     std::uint16_t) {
+        return Result<void, Diagnostics>::success();
+    };
+    REQUIRE(renderer.draw_stage_surface_passes(passes, already_rendered, true));
     host.begin_frame({});
     const auto pixels = draw_and_read();
     CHECK(submissions == 1);
@@ -2424,6 +2438,65 @@ TEST_CASE("LayoutSurface renders premultiplied RmlUi into a projected World mesh
     CHECK(recovered_center[2] >= 125);
     CHECK(recovered_center[2] <= 131);
     CHECK(recovered_center[3] == 255);
+    exhaust_arena = true;
+    host.begin_frame({});
+    host.update_contexts();
+    CHECK(draw_and_read() == recovered);
+    CHECK(renderer.retained_stage_sample());
+    exhaust_arena = false;
+
+    // Reject a valid but oversized candidate before it can consume the arena
+    // required by the admitted image. Then force the same failure for a live
+    // sample and prove that its World output is retained pixel-for-pixel.
+    auto oversized = passes;
+    auto candidate_world = renderer.allocate_stage_surface(viewport, true);
+    REQUIRE(candidate_world);
+    oversized.back().target = std::move(candidate_world).value();
+    auto& big = std::get<WorldMeshBatch>(oversized.back().content);
+    big.commands.resize(
+        100000, WorldMeshCommand{.shape = InputBox{{-1, -1, -1}, {1, 1, 1}}, .world = at(-3)});
+    REQUIRE(renderer.validate_stage_surface_passes(oversized));
+    const auto refused = renderer.draw_stage_surface_passes(oversized, already_rendered, true);
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error().front().code == "stage.transient_capacity");
+    host.begin_frame({});
+    host.update_contexts();
+    CHECK(draw_and_read() == recovered);
+    auto normal_mesh = std::get<WorldMeshBatch>(passes.back().content);
+    passes.back().content = std::move(big);
+    host.begin_frame({});
+    host.update_contexts();
+    CHECK(draw_and_read() == recovered);
+    CHECK(renderer.retained_stage_sample());
+    passes.back().content = std::move(normal_mesh);
+
+    if (authored_material) {
+        // Shader definition and pass graph are valid, but the actual binding
+        // cannot find the mandatory lease in this publication scope.
+        auto rejected_material = passes;
+        auto material_target = renderer.allocate_stage_surface(viewport);
+        auto world_target = renderer.allocate_stage_surface(viewport, true);
+        REQUIRE(material_target);
+        REQUIRE(world_target);
+        rejected_material[1].target = std::move(material_target).value();
+        rejected_material.back().target = std::move(world_target).value();
+        std::get<WorldMeshBatch>(rejected_material.back().content).commands.back().surface_source =
+            rejected_material[1].target->surface;
+        REQUIRE(renderer.validate_stage_surface_passes(rejected_material));
+        renderer.set_asset_lease_lookup_scope(assets::AssetLeaseLookupScope::FocusedPreview);
+        const auto failed =
+            renderer.draw_stage_surface_passes(rejected_material, already_rendered, true);
+        REQUIRE_FALSE(failed);
+        CHECK(failed.error().front().code == "stage.layout_surface_material_failed");
+        host.begin_frame({});
+        host.update_contexts();
+        CHECK(draw_and_read() == recovered);
+        CHECK(renderer.retained_stage_sample());
+        renderer.set_asset_lease_lookup_scope(assets::AssetLeaseLookupScope::Runtime);
+        host.begin_frame({});
+        host.update_contexts();
+        CHECK(draw_and_read() == recovered);
+    }
 }
 
 TEST_CASE("LayoutSurface routes UV pointer input and restores the cursor on exit", "[spatial]")
@@ -2495,6 +2568,25 @@ TEST_CASE("LayoutSurface routes UV pointer input and restores the cursor on exit
     CHECK_FALSE(action->IsPseudoClassSet("hover"));
     CHECK(RuntimeUiFacadeAccess::cursor_inspection(ui).effective !=
           noveltea::host::CursorShape::Hidden);
+    event.kind = noveltea::WorldPointerEventKind::TouchDown;
+    event.pointer_id = 17;
+    CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
+    REQUIRE(action->IsPseudoClassSet("active"));
+    event.kind = noveltea::WorldPointerEventKind::TouchMove;
+    event.pointer_id = 18;
+    CHECK(ui.process_layout_surface_pointer(event, std::nullopt, std::nullopt).consumed);
+    CHECK(action->IsPseudoClassSet("active"));
+    CHECK(leaves == 1);
+    event.kind = noveltea::WorldPointerEventKind::Cancel;
+    CHECK(ui.process_layout_surface_pointer(event, std::nullopt, std::nullopt).consumed);
+    CHECK(action->IsPseudoClassSet("active"));
+    CHECK(leaves == 1);
+    event.kind = noveltea::WorldPointerEventKind::TouchUp;
+    CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
+    CHECK(activations == 1);
+    event.pointer_id = 17;
+    CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
+    CHECK(activations == 2);
     ui.bind_input_sink(nullptr);
 }
 
