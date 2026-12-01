@@ -618,7 +618,7 @@ append_room_baseline(const CompiledProject& project, const runtime::RuntimeWorld
             material_application_textures(
                 project, interactable_material_application(definition->presentation)),
             PresentationPlane::WorldContent, interactable.order, interactable.enabled,
-            interactable.visible, interactable.occurrence});
+            interactable.visible, interactable.occurrence, definition->identity.id});
     }
 
     for (const auto& prop : room.props) {
@@ -744,7 +744,8 @@ build_room_visual_catalog_impl(const CompiledProject* project, const runtime::Ru
         if (definition != nullptr)
             catalog.interactables.push_back(
                 {interactable.interactable, definition->presentation.visual,
-                 interactable_material_application(definition->presentation)});
+                 interactable_material_application(definition->presentation),
+                 definition->identity.id});
     }
     return catalog;
 }
@@ -814,7 +815,8 @@ RoomPresentationSnapshotProjector::project(const RoomPresentationResolution& res
                                      interactable.order,
                                      interactable.enabled,
                                      interactable.visible,
-                                     interactable.occurrence});
+                                     interactable.occurrence,
+                                     visual->definition});
     }
     for (const auto& actor : passive.presentation.actors) {
         const auto visual = std::find_if(
@@ -1061,7 +1063,8 @@ RoomPresentationSnapshotProjector::project(const CompiledProject& project,
             interactable.order,
             interactable.enabled,
             interactable.visible,
-            interactable.occurrence});
+            interactable.occurrence,
+            visual->definition});
     }
     for (const auto& prop : resolution.presentation.props) {
         const auto* bounds = placement(prop.placement);
@@ -1770,7 +1773,6 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
         const auto* effective = world.resolved_configuration(interactable.interactable);
         if (effective == nullptr)
             continue;
-        interactable.material_definition = effective->identity.id;
         const auto* selected_motion = active_desired_selection(
             state, state.motion_selections(),
             MotionSelectionTarget{InteractableMotionTarget{interactable.interactable}});

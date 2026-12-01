@@ -32,6 +32,7 @@ struct RoomPresentationVisualCatalog {
         InteractableInstanceId interactable;
         std::optional<compiled::Visual> visual;
         std::optional<compiled::MaterialApplication> material_application;
+        std::optional<InteractableDefinitionId> definition = std::nullopt;
     };
     struct HotspotVisual {
         compiled::HotspotRef ref;
