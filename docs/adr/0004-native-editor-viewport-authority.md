@@ -27,23 +27,25 @@ of Project source or a second undo stack:
   (instance-level override editing on Composition mounts waits for Phase 2).
 - **During pointer drag:** Applies only a local transient visual override inside WASM keyed by
   local drag identity, source record/revision, expected native working revision, and correlation
-  ID, while streaming throttled numeric readouts to the React Inspector. World-space drags under
-  non-uniformly scaled parents project cleanly onto representable local transforms without
-  introducing shear.
+  ID, while streaming throttled numeric readouts to the React Inspector. Rotation and scale
+  gizmos operate in local space (or restrict world-space rotation/scale strictly to uniform-scale
+  ancestors where exact shear-free local representation exists; world translation requires an
+  invertible parent transform).
 - **On pointer release:** Emits one authoritative semantic command through the Editor's
   `CommandBus` and native authoring transaction boundary (one atomic Command History / Undo entry,
   participating in Save Units and three-way external-conflict reconciliation).
 - **On Escape, focus loss, preview remount, or cancellation:** Discards the local transient
   override with zero Command History entry.
 - **On concurrent source change or commit failure:** Rejects or reconciles against the exact
-  source revision / expected working revision and restores authoritative presentation cleanly
+  source revision / expected working revision using one deterministic rule: **reject the stale
+  drag, restore the current authoritative presentation, and add zero Command History entries**
   (protecting concurrent external AI-agent YAML edits).
 - **Undo/Redo & Edit-only shortcut gating:** Extend Electron's `before-input-event` child-frame
   forwarding with Edit-only gating before event consumption so focused Edit viewports route
   `Ctrl+Z`, `Ctrl+Shift+Z` / `Ctrl+Y`, and Edit tool shortcuts straight to the Editor's
-  `CommandBus` (canceling or rejecting safely if pressed mid-drag, never hijacking keyboard input
-  inside live `Play` or interactive `Preview` sessions), pushing the undone/redone Stage revision
-  right back to `FocusedPreviewPresenter`.
+  `CommandBus` (**canceling any active drag cleanly before executing Undo on prior committed
+  history**, never hijacking keyboard input inside live `Play` or interactive `Preview` sessions),
+  pushing the undone/redone Stage revision right back to `FocusedPreviewPresenter`.
 - **Frozen Room Edit compatibility:** While `AUTHORING_WEBGL_RENDERER`'s Room adapter remains
   frozen through Phase 1, `FocusedPreviewPresenter` acknowledgments preserve the resolved
   visibility metadata (`roomResolution`) consumed by legacy Room Edit until Phase 2 retires it.

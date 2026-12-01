@@ -18,19 +18,22 @@ Key foundational invariants locked in across Phases 1–5:
 
 - **Unified `Stage Node` with typed attachments (not an ECS):** Every node carries an
   explicit three-tier identity model: (1) immutable **authored record/node identity**, (2) a
-  **durable restorable occurrence key** (`PresentationOwner` + Stage mount-slot ID + ordered
-  `Composition` instance path segments, persisted in saves and rebound to a fresh live occurrence
-  on restore, with missing/removed saved paths diagnosed and dropped cleanly), and (3) a **live
-  monotonic handle generation** (`StageOccurrenceId`, preserved across recomposition and
-  invalidated immediately on unmount/remount so stale runtime or Lua handles never resolve to
-  subsequently remounted instances). Each node owns a 2D/3D `Transform` (`Vec3` position/scale,
-  internal quaternion rotation with SLERP and authored Euler YXZ degrees, pivot, and
-  `billboard: none | y_axis | full`) and sparse typed attachments (`Visual`, `Mesh`, `Camera`,
-  `Input Region`, `LayoutSurface` in Phase 1; future `Text`, `Light`, `AudioSource`, and
-  `Controller` remain design notes until their consuming phases land).
+  **durable restorable occurrence key** (`PresentationOwner` projected through existing
+  `SavedPresentationOwner` remap and `Shell` exclusion rules + Stage mount-slot ID + ordered
+  `Composition` instance path segments + **terminal node ID/path**, distinguishing sibling direct
+  nodes and sibling children under the same `Composition` instance, persisted in saves and
+  rebound to a fresh live occurrence on restore, with missing/removed saved paths diagnosed and
+  dropped cleanly), and (3) a **live monotonic handle generation** (`StageOccurrenceId`,
+  preserved across recomposition and invalidated immediately on unmount/remount so stale runtime
+  or Lua handles never resolve to subsequently remounted instances). Each node owns a 2D/3D
+  `Transform` (`Vec3` position/scale, internal quaternion rotation with SLERP and authored Euler
+  YXZ degrees, pivot, and `billboard: none | y_axis | full`) and sparse typed attachments
+  (`Visual`, `Mesh`, `Camera`, `Input Region`, `LayoutSurface` in Phase 1; future `Text`,
+  `Light`, `AudioSource`, and `Controller` remain design notes until their consuming phases land).
 - **Authored Stage entry points & Room mounting:** Opt-in authored Stages and Compositions live in
   `records/stages/<id>.yaml` and `records/compositions/<id>.yaml`. `Room` gains an optional ordered
-  `stages:` mount list with explicit mount-slot IDs. A legacy `Room` with no `stages:` continues
+  `stages:` mount list with explicit mount-slot IDs where **list order is the sole stacking
+  order** (no duplicate numeric stacking field). A legacy `Room` with no `stages:` continues
   lowering its existing fields into one default `2D Canvas` Stage unchanged; a `Room` with
   `stages:` mounts those ordered Stages while preserving the distinction between `Current Room`
   (admits Exploration) and `Scene`-staged Rooms (presentation-only). `Scene Stage` remains the

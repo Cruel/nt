@@ -285,7 +285,7 @@ Ordered finite or one-shot presentation or audio work with an explicit semantic 
 A spatially homogeneous presentation root owning one coordinate space (`2D Canvas` or `3D World`), a hierarchy of Stage Nodes, active camera-to-viewport outputs, and presentation ownership. Multiple Stage outputs may compose together into a final viewport across coordinate spaces (such as a `3D World` Stage layered beneath a `2D Canvas` foreground Stage and Screen UI).
 
 **Stage Node**:
-A hierarchical spatial node within a Stage carrying three distinct identity layers — authored record/node identity, durable restorable occurrence key (owner, Stage mount slot, and Composition instance path), and live handle generation (preserved across recomposition, invalidated on unmount/remount) — plus a 2D/3D transform and optional typed attachments such as visuals, meshes, cameras, input regions, or world-projected layouts.
+A hierarchical spatial node within a Stage carrying three distinct identity layers — authored record/node identity, durable restorable occurrence key (owner projected via `SavedPresentationOwner`, Stage mount slot, ordered Composition instance path, and terminal node ID/path), and live handle generation (preserved across recomposition, invalidated on unmount/remount) — plus a 2D/3D transform and optional typed attachments such as visuals, meshes, cameras, input regions, or world-projected layouts.
 _Avoid_: VisualNode
 
 **Composition**:
