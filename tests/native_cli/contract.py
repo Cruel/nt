@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 binary, source = map(Path, sys.argv[1:3])
 compiler_identity = os.environ.get('NOVELTEA_TEST_COMPILER_IDENTITY', '')
@@ -405,6 +406,8 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
             exported = envelope('--project', str(project_root), 'package', 'export',
                                 '--output', str(output), timeout=180)
             assert exported['success'] and output.is_file()
+        with zipfile.ZipFile(linked_package) as package:
+            assert 'required_features' not in json.loads(package.read('manifest.json'))
         assert linked_package.read_bytes() == unlinked_package.read_bytes(), (
             'Author-only narrativeRefs changed the native compiled runtime package.')
         print('Native compiled Runtime Package bytes unchanged by narrative-only references.')
@@ -418,6 +421,60 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
             assert blocked['diagnostics'][0]['code'] == 'CLI_NATIVE_RUNTIME_COMPILER_UNBOUND'
             assert not output.exists()
         print('Unbound native compiler correctly rejects both runtime package exports.')
+
+    # A World Stage is valid authoring even when this CLI has no player renderer.
+    spatial = root / 'authored-spatial'
+    envelope('project', 'create', str(spatial), '--name', 'Spatial Stage')
+    envelope('--project', str(spatial), 'entity', 'create', 'rooms', 'hall')
+    with (spatial / 'project.yaml').open('a', encoding='utf-8') as manifest:
+        manifest.write('\nentrypoint:\n  kind: room\n  id: hall\n')
+    room = spatial / 'records/rooms/hall.yaml'
+    with room.open('a', encoding='utf-8') as mounts:
+        mounts.write('  stages:\n    - slotId: world\n      stage: hall-world\n')
+    stages = spatial / 'records/stages'
+    compositions = spatial / 'records/compositions'
+    stages.mkdir(exist_ok=True)
+    compositions.mkdir(exist_ok=True)
+    (stages / 'hall-world.yaml').write_text(
+        'id: hall-world\nlabel: Hall World\ndata:\n  space: world-3d\n  nodes:\n'
+        '    - id: camera\n      transform: {position: [0, 0, 4]}\n'
+        '      camera: {projection: perspective-3d}\n'
+        '    - id: prop\n      composition: outer\n')
+    (stages / 'hud.yaml').write_text(
+        'id: hud\nlabel: Foreground\ndata:\n  space: canvas-2d\n  nodes:\n'
+        '    - id: camera\n      camera: {projection: canvas-2d}\n'
+        '    - id: group\n      flatten: true\n      gridMesh: {columns: 2, rows: 3}\n')
+    with room.open('a', encoding='utf-8') as mounts:
+        mounts.write('    - slotId: foreground\n      stage: hud\n')
+    (compositions / 'outer.yaml').write_text(
+        'id: outer\nlabel: Outer\ndata:\n  nodes:\n    - id: inner\n      composition: inner\n')
+    inner = compositions / 'inner.yaml'
+    lab = source / 'tests/projects/feature-lab'
+    relative_asset = Path('assets/images/stress-image-1.png')
+    (spatial / relative_asset).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(lab / relative_asset, spatial / relative_asset)
+    (spatial / 'records/assets').mkdir(exist_ok=True)
+    shutil.copy2(lab / 'records/assets/stress-image-1.yaml', spatial / 'records/assets')
+    box = ('id: inner\nlabel: Inner\ndata:\n  nodes:\n    - id: box\n'
+           '      mesh: {primitive: box, texture: stress-image-1}\n')
+    inner.write_text(box)
+    envelope('--project', str(spatial), 'fmt')
+    envelope('--project', str(spatial), 'validate')
+    if compiler_identity:
+        output = root / 'spatial.ntpkg'
+        envelope('--project', str(spatial), 'package', 'export',
+                 '--output', str(output), timeout=180)
+        with zipfile.ZipFile(output) as package:
+            assert json.loads(package.read('manifest.json'))['required_features'] == ['spatial-3d']
+            assert relative_asset.as_posix() in package.namelist()
+            game = json.loads(package.read('game'))
+            assert game['saveContract'].startswith('sc2:')
+            assert game['roomStageMounts']['hall'] == [
+                {'slotId': 'world', 'stage': {'kind': 'stage', 'id': 'hall-world'}},
+                {'slotId': 'foreground', 'stage': {'kind': 'stage', 'id': 'hud'}}]
+    inner.write_text(box + '      composition: outer\n')
+    rejected = envelope('--project', str(spatial), 'validate', code=4)
+    assert any('cycle' in d['message'].lower() for d in rejected['diagnostics']), rejected
 
     # Font coverage is a public validation contract, not only static YAML admission.
     coverage_root = root / 'font-coverage'

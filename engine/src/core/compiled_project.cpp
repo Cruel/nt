@@ -842,6 +842,12 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
         CompiledProject(std::move(input), std::move(features)));
 }
 
+const std::set<std::string>& CompiledProject::required_features() const noexcept
+{
+    static const std::set<std::string> empty;
+    return m_feature_contract ? m_feature_contract->required_features() : empty;
+}
+
 CompiledProject::CompiledProject(compiled::CompiledProjectInput input,
                                  std::shared_ptr<const FeatureContractGraph> features)
     : m_identity(std::move(input.identity)), m_settings(std::move(input.settings)),

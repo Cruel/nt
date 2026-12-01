@@ -4,6 +4,7 @@
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/feature_contract_graph.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -719,6 +720,38 @@ struct StructuredAssetDependencyIndex::Impl {
         }
     }
 
+    void append_spatial_resources(DescriptorAccumulator& output,
+                                  core::Result<core::FeatureClosure, core::Diagnostics> closure,
+                                  core::Diagnostics& diagnostics) const
+    {
+        if (!closure) {
+            const auto& errors = closure.error();
+            diagnostics.insert(diagnostics.end(), errors.begin(), errors.end());
+            return;
+        }
+        for (const auto& resource : closure.value_if()->resources) {
+            std::visit(
+                [&](const auto& id) {
+                    using T = std::decay_t<decltype(id)>;
+                    if constexpr (std::is_same_v<T, core::AssetId>) {
+                        if (const auto* asset = find_asset(id))
+                            append_asset(output, id, asset->kind, diagnostics, "Stage dependency");
+                    } else if constexpr (std::is_same_v<T, core::AnimationId>) {
+                        if (const auto* animation = package->project().find_animation(id))
+                            for (const auto& motion : animation->motions)
+                                append_visual(output,
+                                              core::compiled::AnimationVisual{id, motion.id},
+                                              diagnostics, "Stage dependency");
+                    } else if constexpr (std::is_same_v<T, core::LayoutId>) {
+                        append_layout(output, id, diagnostics, "Stage dependency");
+                    } else if constexpr (std::is_same_v<T, core::MaterialId>) {
+                        append_material(output, id, diagnostics, "Stage dependency");
+                    }
+                },
+                resource);
+        }
+    }
+
     void append_room(DescriptorAccumulator& output, const core::RoomId& id,
                      core::Diagnostics& collection_diagnostics) const
     {
@@ -729,6 +762,17 @@ struct StructuredAssetDependencyIndex::Impl {
             return;
         }
         const auto& room = *found->second;
+        const auto& project = package->project();
+        if (const auto* graph = project.feature_contract()) {
+            const auto& mounts = project.spatial()->room_mounts;
+            if (const auto slots = mounts.find(id); slots != mounts.end()) {
+                std::vector<core::StageId> predicted;
+                for (const auto& mount : slots->second)
+                    predicted.push_back(mount.stage);
+                append_spatial_resources(output, graph->speculative_prefetch(predicted),
+                                         collection_diagnostics);
+            }
+        }
         append_background(output, room.background, collection_diagnostics, "Room background");
         append_room_hotspots(output, room, collection_diagnostics);
         for (const auto& placement : room.placements) {
@@ -987,6 +1031,17 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
     DescriptorAccumulator current(&seen);
     if (const auto* snapshot = context.current_presentation) {
         if (snapshot->stages) {
+            const auto& project = m_index.m_impl->package->project();
+            if (const auto* graph = project.feature_contract()) {
+                std::vector<core::StageMount> mounted;
+                for (const auto& stage : snapshot->stages->stages)
+                    if (project.spatial()->stages.contains(stage.stage))
+                        mounted.push_back({stage.key, stage.stage});
+                m_index.m_impl->append_spatial_resources(
+                    current, graph->mandatory_readiness(mounted), current_diagnostics);
+            }
+            // The graph supplies resource closure. Occurrence attachments supply
+            // realization details such as alpha coverage and owner visibility.
             const auto append_application =
                 [&](const core::compiled::MaterialApplication& material) {
                     m_index.m_impl->append_material(current, material.material, current_diagnostics,

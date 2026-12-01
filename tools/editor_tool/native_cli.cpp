@@ -1961,6 +1961,15 @@ int project_read(const Arguments& args, std::string action,
                 valid = false;
             }
         }
+        if (valid && response.contains("spatialProject")) {
+            try {
+                (void)compile_native_compiled_project(response.at("spatialProject"));
+            } catch (const std::exception& error) {
+                diagnostics.push_back(
+                    diagnostic("compiler.spatial.invalid", "/stages", error.what()));
+                valid = false;
+            }
+        }
         if (response.at("valid").get<bool>()) {
             if (response.contains("noticeValidationFailure") &&
                 response.at("noticeValidationFailure").is_string()) {

@@ -247,8 +247,8 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                            "reference closure are required."));
             return blocked();
         }
-        auto decoded = noveltea::core::decode_compiled_project(compiled_project,
-                                                               "native-runtime-preparation");
+        auto decoded =
+            noveltea::core::decode_compiled_project(compiled_project, "native-runtime-preparation");
         if (!decoded) {
             diagnostics.push_back(diagnostic("runtime-artifact.compiled.invalid", "error",
                                              "/compiledProject",

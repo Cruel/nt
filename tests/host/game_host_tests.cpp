@@ -7,6 +7,7 @@
 #include "noveltea/assets/asset_residency.hpp"
 #include "noveltea/assets/asset_source.hpp"
 #include "noveltea/assets/mandatory_asset_gate.hpp"
+#include "noveltea/boundary/running_game_loader.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/package_export.hpp"
 #include "noveltea/jobs/inline_job_executor.hpp"
@@ -27,6 +28,7 @@
 #include <functional>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <type_traits>
@@ -523,6 +525,32 @@ constexpr const char* kRuntimeUiGenerationDocument = R"(
   </body>
 </rml>
 )";
+
+TEST_CASE("Package and loose gameplay load require host support for a 3D Stage")
+{
+    auto project = nlohmann::json::parse(minimal_compiled_project_fixture());
+    project["stages"] = nlohmann::json::parse(
+        R"([{"id":"world","space":"world-3d","nodes":[
+             {"id":"camera","camera":{"projection":"perspective-3d"}}
+        ]}])");
+    const auto gameplay = project.dump();
+    const auto source = runtime_package_source(gameplay);
+    const auto package = runtime::resolve_running_game_package_source(source, "game.ntpkg");
+    REQUIRE_FALSE(package);
+    CHECK(package.error().front().code == "content.compiled_feature_unsupported");
+
+    auto loose_source = std::make_shared<assets::MemoryAssetSource>();
+    loose_source->add("project:/game.json", assets::AssetBytes(gameplay.begin(), gameplay.end()));
+    assets::AssetManager assets;
+    assets.mount("project", std::move(loose_source));
+    const auto loose = runtime::resolve_running_game_source(assets, "project:/game.json");
+    REQUIRE_FALSE(loose);
+    CHECK(loose.error().front().code == "content.compiled_feature_unsupported");
+
+    const std::set<std::string> features{"spatial-3d"};
+    CHECK(runtime::resolve_running_game_package_source(source, "game.ntpkg", {}, features));
+    CHECK(runtime::resolve_running_game_source(assets, "project:/game.json", {}, features));
+}
 
 TEST_CASE("GameHost owns runtime integration state and borrows explicit host dependencies")
 {

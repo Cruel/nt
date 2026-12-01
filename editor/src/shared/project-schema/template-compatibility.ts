@@ -4,6 +4,35 @@ import type {
   TemplateDescriptor,
 } from './platform-export-contracts';
 
+interface SpatialNodeFeatures {
+  children?: SpatialNodeFeatures[];
+  transform?: { billboard?: string };
+  camera?: { projection: string };
+  inputRegion?: { shape: string };
+  mesh?: unknown;
+}
+
+export function spatialRequiredFeatures(
+  stages: readonly { space: string; nodes: readonly SpatialNodeFeatures[] }[],
+  compositions: readonly { nodes: readonly SpatialNodeFeatures[] }[],
+): string[] {
+  if (stages.some((stage) => stage.space === 'world-3d')) return ['spatial-3d'];
+  const pending = [...stages, ...compositions].flatMap(({ nodes }) => nodes);
+  while (pending.length > 0) {
+    const node = pending.pop()!;
+    const billboard = node.transform?.billboard;
+    if (
+      node.mesh ||
+      (billboard && billboard !== 'none') ||
+      (node.camera && node.camera.projection !== 'canvas-2d') ||
+      node.inputRegion?.shape === 'box'
+    )
+      return ['spatial-3d'];
+    for (const child of node.children ?? []) pending.push(child);
+  }
+  return [];
+}
+
 export function evaluateTemplateCompatibility(
   descriptor: TemplateDescriptor,
   requirements: TemplateCompatibilityRequirements,

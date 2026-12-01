@@ -2357,19 +2357,30 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
                                visible,
                                &draft.origins});
         }
-        auto candidate = RoomStageProjection::prepare(stages->previous, project, world, sources);
+        const SpatialDefinitions empty_spatial;
+        const auto* authored = project.spatial();
+        auto candidate = RoomStageProjection::prepare(stages->previous, project, world, sources,
+                                                      authored ? *authored : empty_spatial);
         if (!candidate)
             return Result<RuntimePresentationSnapshot, Diagnostics>::failure(candidate.error());
         auto desired = candidate.value_if()->bind_desired(state.stage_desired_state());
         if (!desired)
             return Result<RuntimePresentationSnapshot, Diagnostics>::failure(
                 std::move(desired).error());
-        auto legacy = RoomStageProjection::legacy_snapshot(
-            candidate.value_if()->snapshot().stages[foreground], std::move(result),
-            &stage_drafts[foreground].origins);
-        if (!legacy)
-            return legacy;
-        result = std::move(*legacy.value_if());
+        const auto& active = stage_drafts[foreground];
+        if (!authored || !active.room || !authored->room_mounts.contains(*active.room)) {
+            const auto& mounted = candidate.value_if()->snapshot().stages;
+            const auto legacy_stage = std::ranges::find(
+                mounted, active.owner, [](const auto& stage) { return stage.key.owner; });
+            if (legacy_stage == mounted.end())
+                return Result<RuntimePresentationSnapshot, Diagnostics>::failure({invalid(
+                    "spatial.legacy_bridge_missing_stage", "Legacy Canvas was not mounted")});
+            auto legacy = RoomStageProjection::legacy_snapshot(*legacy_stage, std::move(result),
+                                                               &active.origins);
+            if (!legacy)
+                return legacy;
+            result = std::move(*legacy.value_if());
+        }
         stages->missing_desired = std::move(desired).value();
         stages->candidate = std::move(*candidate.value_if());
     }

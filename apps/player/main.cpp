@@ -388,6 +388,7 @@ int main(int argc, char** argv)
 {
     std::filesystem::path path;
     noveltea::core::PlayerBootstrapResult bootstrap;
+    const auto compiled_features = noveltea::core::player_compiled_features();
 #if defined(SDL_PLATFORM_ANDROID)
     (void)argc;
     (void)argv;
@@ -406,7 +407,7 @@ int main(int argc, char** argv)
     }
     auto materialized = noveltea::core::materialize_packaged_player(
         app_roots / "bootstrap", "noveltea/bootstrap", read_packaged_asset,
-        supported_player_capabilities());
+        supported_player_capabilities(), compiled_features);
     bootstrap = std::move(materialized.bootstrap);
     path = std::move(materialized.config_path);
 #else
@@ -432,10 +433,11 @@ int main(int argc, char** argv)
             reinterpret_cast<const std::byte*>(g_web_package_bytes->data()),
             g_web_package_bytes->size());
         bootstrap = noveltea::core::verify_player_config_and_package_view(
-            config_text, package_span, supported_player_capabilities());
+            config_text, package_span, supported_player_capabilities(), compiled_features);
     }
 #else
-    bootstrap = noveltea::core::load_and_verify_player(path, supported_player_capabilities());
+    bootstrap = noveltea::core::load_and_verify_player(path, supported_player_capabilities(),
+                                                       compiled_features);
 #endif
 #endif
     if (!bootstrap.success())

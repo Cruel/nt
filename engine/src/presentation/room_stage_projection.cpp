@@ -699,7 +699,9 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                 {Diagnostic{.code = "spatial.invalid_room_owner",
                             .message = "Room Stage requires its Current Room or Scene invocation "
                                        "owner and Room definition"}});
-        if (room.mounts.empty()) {
+        const auto configured =
+            room.room ? authored.room_mounts.find(*room.room) : authored.room_mounts.end();
+        if (room.mounts.empty() && configured == authored.room_mounts.end()) {
             auto stage = lower_room(catalog, room, exploration);
             StageMountKey key{room.owner, identifier<StageMountSlotId>("default")};
             if (room.origins) {
@@ -732,7 +734,8 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
             mounts.push_back({key, stage.id});
             resolved.emplace(std::move(key), std::move(stage));
         } else {
-            for (const auto& mount : room.mounts) {
+            const auto& slots = room.mounts.empty() ? configured->second : room.mounts;
+            for (const auto& mount : slots) {
                 StageMountKey key{room.owner, mount.slot};
                 mounts.push_back({key, mount.stage});
                 if (!exploration || !room.output_visible) {
@@ -743,7 +746,7 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                     for (auto& output : stage.outputs)
                         if (auto* viewport = std::get_if<ViewportOutput>(&output.target)) {
                             viewport->admits_input = false;
-                            viewport->visible = room.output_visible;
+                            viewport->visible = viewport->visible && room.output_visible;
                         }
                     resolved.emplace(std::move(key), std::move(stage));
                 }

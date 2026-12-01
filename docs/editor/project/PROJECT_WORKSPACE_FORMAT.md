@@ -142,7 +142,9 @@ Stage and Composition sources use `records/stages/<id>.yaml` and
 `records/compositions/<id>.yaml`. Like other records, they have an ID, label,
 and `data`, with the family-specific `data.kind` inferred. Stage `data.space`
 selects `canvas-2d` or `world-3d`; `data.nodes` holds the ordered node tree.
-Composition `data.nodes` holds a reusable node tree. Node `composition` and
+A Canvas group can set `flatten: true` with an optional `gridMesh` containing
+`columns` and `rows`, and an optional `flattenMaterialApplication` for the
+group's composited output. Composition `data.nodes` holds a reusable node tree. Node `composition` and
 asset/layout references use bare IDs. Rooms may declare `data.stages` as an
 ordered sequence of `{slotId, stage}` mounts. No numeric stacking field is
 admitted. Absent mounts retain the existing Room source representation; an
@@ -151,7 +153,12 @@ records and their ordered mounts in the compiled Project. Spatial dependencies
 are validated using the Feature Contract Graph; package inclusion follows its
 declared resource closure. A player without spatial-3d support rejects a
 Project that requires that feature, even when its package was produced by a
-headless compiler.
+headless compiler. A mounted Stage Node is identified by its Stage record and node
+path. Phase 1 viewport editing targets direct Stage nodes. Composition children
+retain their Composition record and instance path for inspection and selection,
+and viewport editing of those children is read-only.
+Focused Room previews report that authored mounts are unavailable until Stage
+realization is wired into that preview mode.
 
 Room and Map records use `records/rooms/<id>.yaml` and `records/maps/<id>.yaml`. Their
 restricted YAML omits the redundant `data.kind`; statically typed references use bare IDs,

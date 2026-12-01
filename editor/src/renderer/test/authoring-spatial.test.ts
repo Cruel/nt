@@ -105,27 +105,44 @@ describe('spatial authoring source', () => {
 
   it('compiles spatial definitions and ordered mounts into the Save Contract', () => {
     const project = createAuthoringProject();
-    project.rooms.classroom = { id: 'classroom', label: 'Classroom', data: defaultRoomData('Classroom') };
+    project.rooms.classroom = {
+      id: 'classroom',
+      label: 'Classroom',
+      data: defaultRoomData('Classroom'),
+    };
     project.entrypoint = { kind: 'room', id: 'classroom' };
     const baseline = compileAuthoringProjectValue(project);
     expect(baseline.ok).toBe(true);
     project.stages['classroom-3d'] = {
-      id: 'classroom-3d', label: 'World', data: {
-        kind: 'stage', space: 'world-3d', nodes: [
+      id: 'classroom-3d',
+      label: 'World',
+      data: {
+        kind: 'stage',
+        space: 'world-3d',
+        nodes: [
           { id: 'camera', camera: { projection: 'perspective-3d', fovDeg: 50 } },
           { id: 'box', mesh: { primitive: 'box', size: [1, 2, 3] } },
         ],
       },
     };
-    project.rooms.classroom.data.stages = [{ slotId: 'world', stage: { $ref: { collection: 'stages', id: 'classroom-3d' } } }];
+    project.rooms.classroom.data.stages = [
+      { slotId: 'world', stage: { $ref: { collection: 'stages', id: 'classroom-3d' } } },
+    ];
     const result = compileAuthoringProjectValue(project);
     expect(result.ok).toBe(true);
-    if (!result.ok || !baseline.ok) throw new Error('Expected compiled spatial and baseline projects.');
+    if (!result.ok || !baseline.ok)
+      throw new Error('Expected compiled spatial and baseline projects.');
     expect(result.project).toMatchObject({
-      stages: [{ id: 'classroom-3d', space: 'world-3d', nodes: [
-        { id: 'camera' }, { id: 'box', mesh: { primitive: 'box', size: [1, 2, 3] } },
-      ] }],
-      roomStageMounts: { classroom: [{ slotId: 'world', stage: { kind: 'stage', id: 'classroom-3d' } }] },
+      stages: [
+        {
+          id: 'classroom-3d',
+          space: 'world-3d',
+          nodes: [{ id: 'camera' }, { id: 'box', mesh: { primitive: 'box', size: [1, 2, 3] } }],
+        },
+      ],
+      roomStageMounts: {
+        classroom: [{ slotId: 'world', stage: { kind: 'stage', id: 'classroom-3d' } }],
+      },
     });
     expect(result.project.saveContract).not.toEqual(baseline.project.saveContract);
   });

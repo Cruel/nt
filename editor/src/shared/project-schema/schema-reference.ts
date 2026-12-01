@@ -71,6 +71,7 @@ import {
   type SparseRecordFamily,
 } from '../project-workspace/sparse-record-yaml-source';
 import { defaultRoomData } from './authoring-rooms';
+import { stageNodeSchema } from './authoring-spatial';
 import { defaultMapData } from './authoring-maps';
 import { defaultCharacterData } from './authoring-characters';
 import { defaultInteractableData } from './authoring-interactables';
@@ -209,6 +210,7 @@ const sharedReferenceSchemaSources = {
   MaterialTextureOverride: materialApplicationTextureOverrideSchema,
   MaterialApplication: materialApplicationSchema,
   MaterialApplicationSpecialization: materialApplicationSpecializationSchema,
+  StageNode: stageNodeSchema,
 } as const satisfies Readonly<Record<string, z.ZodType>>;
 
 function canonicalizeJson(value: unknown): unknown {

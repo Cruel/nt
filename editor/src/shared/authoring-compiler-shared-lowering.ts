@@ -5,7 +5,11 @@ import {
 } from './project-schema/authoring-archetypes';
 import { parseCharacterData } from './project-schema/authoring-characters';
 import { lowerLayoutContractForWire } from './layout-contract-lowering';
-import type { CompiledProjectWire, CompiledText, StageNodeWire } from './project-schema/compiled-project';
+import type {
+  CompiledProjectWire,
+  CompiledText,
+  StageNodeWire,
+} from './project-schema/compiled-project';
 import type { StageNodeData } from './project-schema/authoring-spatial';
 import {
   COMPILED_PROJECT_SCHEMA,
@@ -340,7 +344,9 @@ function compileMaterialApplicationFields(application: MaterialApplication) {
   };
 }
 
-export function lowerSpatialAuthoringProject(project: AuthoringProject): Pick<CompiledProjectWire, 'stages' | 'compositions' | 'roomStageMounts'> {
+export function lowerSpatialAuthoringProject(
+  project: AuthoringProject,
+): Pick<CompiledProjectWire, 'stages' | 'compositions' | 'roomStageMounts'> {
   const lowerApplication = (application: MaterialApplication) => {
     const fields = compileMaterialApplicationFields(application);
     return {
@@ -350,24 +356,67 @@ export function lowerSpatialAuthoringProject(project: AuthoringProject): Pick<Co
     };
   };
   const lowerNode = (node: StageNodeData): StageNodeWire => {
-    const { visual, materialApplication, mesh, inputRegion, layoutSurface, composition, children, ...common } = node;
+    const {
+      visual,
+      materialApplication,
+      flattenMaterialApplication,
+      mesh,
+      inputRegion,
+      layoutSurface,
+      composition,
+      children,
+      ...common
+    } = node;
     return {
       ...common,
       ...(visual ? { visual: compileVisual(visual)! } : {}),
-      ...(materialApplication ? { materialApplication: lowerApplication(materialApplication) } : {}),
+      ...(materialApplication
+        ? { materialApplication: lowerApplication(materialApplication) }
+        : {}),
+      ...(flattenMaterialApplication
+        ? { flattenMaterialApplication: lowerApplication(flattenMaterialApplication) }
+        : {}),
       ...(composition ? { composition: { kind: 'composition', id: composition.$ref.id } } : {}),
-      ...(mesh ? { mesh: (() => {
-        const { texture, materialApplication, ...geometry } = mesh;
-        return { ...geometry, ...(texture ? { texture: assetRef(texture)! } : {}), ...(materialApplication ? { materialApplication: lowerApplication(materialApplication) } : {}) };
-      })() } : {}),
-      ...(inputRegion ? { inputRegion: (() => {
-        const { alphaMask, target, ...geometry } = inputRegion;
-        return { ...geometry, ...(alphaMask ? { alphaMask: assetRef(alphaMask)! } : {}), ...(target ? { target: { ...target, room: roomRef(target.room.$ref.id) } } : {}) };
-      })() } : {}),
-      ...(layoutSurface ? { layoutSurface: (() => {
-        const { layout, materialApplication, ...geometry } = layoutSurface;
-        return { ...geometry, layout: layoutRef(layout)!, ...(materialApplication ? { materialApplication: lowerApplication(materialApplication) } : {}) };
-      })() } : {}),
+      ...(mesh
+        ? {
+            mesh: (() => {
+              const { texture, materialApplication, ...geometry } = mesh;
+              return {
+                ...geometry,
+                ...(texture ? { texture: assetRef(texture)! } : {}),
+                ...(materialApplication
+                  ? { materialApplication: lowerApplication(materialApplication) }
+                  : {}),
+              };
+            })(),
+          }
+        : {}),
+      ...(inputRegion
+        ? {
+            inputRegion: (() => {
+              const { alphaMask, target, ...geometry } = inputRegion;
+              return {
+                ...geometry,
+                ...(alphaMask ? { alphaMask: assetRef(alphaMask)! } : {}),
+                ...(target ? { target: { ...target, room: roomRef(target.room.$ref.id) } } : {}),
+              };
+            })(),
+          }
+        : {}),
+      ...(layoutSurface
+        ? {
+            layoutSurface: (() => {
+              const { layout, materialApplication, ...geometry } = layoutSurface;
+              return {
+                ...geometry,
+                layout: layoutRef(layout)!,
+                ...(materialApplication
+                  ? { materialApplication: lowerApplication(materialApplication) }
+                  : {}),
+              };
+            })(),
+          }
+        : {}),
       ...(children ? { children: children.map(lowerNode) } : {}),
     };
   };
@@ -375,12 +424,18 @@ export function lowerSpatialAuthoringProject(project: AuthoringProject): Pick<Co
     const { kind: _kind, nodes, ...rest } = data;
     return { id, ...rest, nodes: nodes.map(lowerNode) };
   });
-  const compositions = sortedEntries(project.compositions ?? {}).map(([id, { data }]) => ({ id, nodes: data.nodes.map(lowerNode) }));
+  const compositions = sortedEntries(project.compositions ?? {}).map(([id, { data }]) => ({
+    id,
+    nodes: data.nodes.map(lowerNode),
+  }));
   const roomStageMounts: NonNullable<CompiledProjectWire['roomStageMounts']> = {};
   for (const [id, record] of sortedEntries(project.rooms)) {
     const data = parseRoomData(resolveGameplayInstanceRecord(project, 'room', record)?.data);
     if (data?.stages !== undefined)
-      roomStageMounts[id] = data.stages.map((mount) => ({ slotId: mount.slotId, stage: { kind: 'stage', id: mount.stage.$ref.id } }));
+      roomStageMounts[id] = data.stages.map((mount) => ({
+        slotId: mount.slotId,
+        stage: { kind: 'stage', id: mount.stage.$ref.id },
+      }));
   }
   return {
     ...(stages.length ? { stages } : {}),

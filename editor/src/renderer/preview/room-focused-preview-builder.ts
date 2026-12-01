@@ -1044,6 +1044,8 @@ export async function buildFocusedRoomPreview(
   const record = recordForOwner(project, 'room', roomId);
   const room = parseRoomData(record?.data);
   if (!sourceRecord || !record || !room) throw new Error(`Room '${roomId}' is missing or invalid.`);
+  if (room.stages !== undefined)
+    throw new Error(`Focused Room '${roomId}' cannot preview authored Stage mounts in this build.`);
   const hookRegistry = analyzeHookRegistry(project);
   diagnostics.push(
     ...hookRegistry.diagnostics.map((item) => ({

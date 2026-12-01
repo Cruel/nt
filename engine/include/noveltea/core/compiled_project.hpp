@@ -16,6 +16,7 @@
 #include <array>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <variant>
@@ -2521,6 +2522,7 @@ public:
     {
         return m_maps;
     }
+    [[nodiscard]] const std::set<std::string>& required_features() const noexcept;
     [[nodiscard]] const SpatialDefinitions* spatial() const noexcept { return m_spatial.get(); }
     [[nodiscard]] const FeatureContractGraph* feature_contract() const noexcept
     {

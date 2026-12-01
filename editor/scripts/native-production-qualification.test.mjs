@@ -84,6 +84,7 @@ void test('installed native CLI build proof binds the executable and UI Test run
     for (const badExecutable of [
       Buffer.from('#!/usr/bin/env node\n'),
       Buffer.concat([executable, Buffer.from('noveltea_tooling_scriptc_')]),
+      Buffer.concat([executable, Buffer.from('SDL_CreateWindow')]),
     ]) {
       await writeFile(cli, badExecutable);
       await writeFile(
@@ -97,7 +98,7 @@ void test('installed native CLI build proof binds the executable and UI Test run
       );
       await assert.rejects(
         assertInstalledNativeCliBuild(cli),
-        /not an ELF, PE, or Mach-O|Retired CLI runtime symbol/,
+        /not an ELF, PE, or Mach-O|Retired CLI runtime symbol|Player rendering dependency/,
         'A matching build manifest must not bypass native binary inspection.',
       );
     }

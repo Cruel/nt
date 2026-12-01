@@ -1,10 +1,12 @@
 #include "host/game_host.hpp"
 
 #include "noveltea/boundary/running_game_loader.hpp"
+#include "noveltea/core/player_bootstrap.hpp"
 #include "noveltea/script/script_runtime.hpp"
 #include "noveltea/world_transition.hpp"
 
 #include <iterator>
+#include <set>
 #include <utility>
 #include <variant>
 
@@ -455,13 +457,15 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
                  .message = "Project load cannot replace a running game during backend reset"}));
     }
 
+    const auto supported = core::player_compiled_features();
+    const std::set<std::string> compiled_features(supported.begin(), supported.end());
     auto resolved = runtime_package_source
                         ? runtime::resolve_running_game_package_source(
                               std::move(runtime_package_source), request.logical_path,
-                              std::move(request.runtime_locale))
-                        : runtime::resolve_running_game_source(m_dependencies.content_assets,
-                                                               request.logical_path,
-                                                               std::move(request.runtime_locale));
+                              std::move(request.runtime_locale), compiled_features)
+                        : runtime::resolve_running_game_source(
+                              m_dependencies.content_assets, request.logical_path,
+                              std::move(request.runtime_locale), compiled_features);
     if (!resolved)
         return core::Result<void, core::Diagnostics>::failure(std::move(resolved).error());
 

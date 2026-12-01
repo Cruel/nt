@@ -194,8 +194,9 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
 {
     if (!decoder.object(value, path,
                         {"id", "transform", "visible", "bounds", "zpos", "zzoom", "flatten",
-                         "visual", "materialApplication", "mesh", "camera", "inputRegion",
-                         "layoutSurface", "composition", "children"}))
+                         "gridMesh", "flattenMaterialApplication", "visual", "materialApplication",
+                         "mesh", "camera", "inputRegion", "layoutSurface", "composition",
+                         "children"}))
         return std::nullopt;
     const auto* id_value = decoder.member(value, "id", path);
     auto id =
@@ -209,6 +210,21 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
     result.canvas.zpos = number_field(decoder, value, path, "zpos", 0);
     result.canvas.zzoom = boolean_field(decoder, value, path, "zzoom", true);
     result.flatten = boolean_field(decoder, value, path, "flatten", false);
+    if (const auto* item = field(value, "gridMesh")) {
+        const auto p = pointer_child(path, "gridMesh");
+        if (decoder.object(*item, p, {"columns", "rows"})) {
+            const auto dimension = [&](std::string_view key) -> std::uint16_t {
+                const auto* entry = decoder.member(*item, key, p);
+                return entry ? decoder.integer<std::uint16_t>(*entry, pointer_child(p, key), true)
+                                   .value_or(0)
+                             : 0;
+            };
+            result.grid_mesh = CanvasGridMesh{dimension("columns"), dimension("rows")};
+        }
+    }
+    if (const auto* item = field(value, "flattenMaterialApplication"))
+        result.flatten_material = decode_material_application(
+            decoder, *item, pointer_child(path, "flattenMaterialApplication"));
     if (const auto* item = field(value, "bounds"))
         result.canvas_bounds = rectangle(decoder, *item, pointer_child(path, "bounds"));
     result.composition =

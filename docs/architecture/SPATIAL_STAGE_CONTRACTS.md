@@ -88,9 +88,12 @@ Composition roots), mandatory readiness (mounted roots), speculative prefetch (p
 Stage roots), runtime demand (explicit roots), and residency (current, candidate and
 predecessor mount union). `required_features()` derives `spatial-3d` from the declared
 closure, and `missing_compiled_features()` compares requirements with host support.
-Ordinary 2D definitions require no optional feature. This is a compiled feature, not an
-OS permission. The graph exposes consumer contracts; actual package and runtime consumer
-wiring is part of later #652 slices.
+Ordinary 2D definitions require no optional feature. OS permissions use a separate
+contract. Native validation and package export use the declared closure. Mandatory asset
+readiness starts from the Stage occurrences in the candidate presentation. Structured
+prefetch starts from the declared Stage IDs of predicted Rooms. Render realization stays
+at the host boundary. The player and GameHost share the build's compiled feature list.
+The renderer will advertise `spatial-3d` when it can realize authored World Stages.
 
 ## Legacy Room lowering (#655)
 

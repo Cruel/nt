@@ -23,6 +23,13 @@ this installed binary for headless operations. The old
 `noveltea-editor-tool`, ScriptC host and separately distributed bgfx
 `shaderc` executable are retired.
 
+`noveltea validate` checks declared Stage and Composition records and their
+dependencies, including Composition cycles. `noveltea fmt` uses the same
+tracked-source contract. `noveltea package export` can compile and package a
+`world-3d` Stage and its assets in the headless CLI. Playable platform export
+also needs an installed template whose `compiledFeatures` include the
+project's required features.
+
 ## Current direct-C++ release and verification (#551)
 
 Use `pnpm -C editor run noveltea:build` to build the native CLI for the

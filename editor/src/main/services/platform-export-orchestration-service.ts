@@ -30,7 +30,10 @@ import {
   collectProjectValidationDiagnostics,
   createPlatformExportValidationDiagnostic,
 } from '../../shared/project-schema/project-diagnostic-projection';
-import { evaluateTemplateCompatibility } from '../../shared/project-schema/template-compatibility';
+import {
+  evaluateTemplateCompatibility,
+  spatialRequiredFeatures,
+} from '../../shared/project-schema/template-compatibility';
 import type {
   PreparedRuntimeArtifact,
   RuntimeArtifactPathAdapter,
@@ -405,7 +408,10 @@ export async function exportProjectToPlatform(
       shaderVariants: targetRuntimeProfile.shaderVariants,
       graphicsBackends: [],
       capabilities: derivedPlatformCapabilities(profile.target),
-      requiredFeatures: [],
+      requiredFeatures: spatialRequiredFeatures(
+        artifact.compiledProject.stages ?? [],
+        artifact.compiledProject.compositions ?? [],
+      ),
       host,
     };
     let resolved: TemplateResolveResult;

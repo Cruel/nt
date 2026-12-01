@@ -326,6 +326,35 @@ target_include_directories(noveltea-native-cli PRIVATE "${CMAKE_SOURCE_DIR}/tool
 target_include_directories(noveltea-native-cli PRIVATE "${CMAKE_BINARY_DIR}/tools/project_authoring")
 target_link_libraries(noveltea-native-cli PRIVATE noveltea_tooling_native
     nlohmann_json::nlohmann_json miniz::miniz noveltea_cli_windows_pe noveltea_narrative)
+# Follow the linker graph, including PRIVATE dependencies of static archives.
+# Host shader and texture compilers are valid, while player realizers are not.
+function(noveltea_check_cli_link_closure)
+    set(pending noveltea-native-cli)
+    set(visited)
+    while(pending)
+        list(POP_FRONT pending target)
+        if(target IN_LIST visited OR NOT TARGET "${target}")
+            continue()
+        endif()
+        list(APPEND visited "${target}")
+        foreach(property LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
+            get_target_property(libraries "${target}" "${property}")
+            foreach(library IN LISTS libraries)
+                string(REGEX MATCHALL "[A-Za-z0-9_.+-]+(::[A-Za-z0-9_.+-]+)*" names "${library}")
+                foreach(name IN LISTS names)
+                    string(TOLOWER "${name}" normalized)
+                    if(normalized MATCHES "^(noveltea_engine|noveltea_ui|sdl3|rmlui|imgui)([:._-]|$)"
+                       OR normalized MATCHES "^bgfx(::bgfx)?([._-]|$)")
+                        message(FATAL_ERROR
+                            "Headless noveltea CLI links player graphics dependency '${library}' via '${target}'")
+                    endif()
+                    list(APPEND pending "${name}")
+                endforeach()
+            endforeach()
+        endforeach()
+    endwhile()
+endfunction()
+cmake_language(DEFER CALL noveltea_check_cli_link_closure)
 if(MINGW)
     # The standalone CLI is copied into editor installers without the runner's
     # MinGW PATH. Do not import GCC, libstdc++ or winpthreads DLLs from that

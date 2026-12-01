@@ -1,6 +1,9 @@
 import { lowerDialogueAndInteractionPrograms } from './authoring-compiler-dialogue-interaction-lowering';
 import { lowerSceneAndRoomPrograms } from './authoring-compiler-scene-room-lowering';
-import { lowerSharedAuthoringProject, lowerSpatialAuthoringProject } from './authoring-compiler-shared-lowering';
+import {
+  lowerSharedAuthoringProject,
+  lowerSpatialAuthoringProject,
+} from './authoring-compiler-shared-lowering';
 import { lowerManagedLuaLocalization } from './authoring-lua-localization-lowering';
 import { withPackageMessageIds } from './authoring-message-lowering';
 import { compileFlowPredictionIndex } from './flow-prediction-index-compiler';

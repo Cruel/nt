@@ -11,6 +11,8 @@ export const newEntityWizardExcludedCollections = [
   'animations',
   'variables',
   'tests',
+  'stages',
+  'compositions',
 ] as const satisfies readonly AuthoringCollectionKey[];
 
 const excludedWizardCollections = new Set<AuthoringCollectionKey>(

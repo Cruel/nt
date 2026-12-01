@@ -97,6 +97,23 @@ export async function assertInstalledNativeCliBuild(cli) {
       false,
       `Retired CLI runtime symbol: ${symbol}`,
     );
+  for (const symbol of [
+    'SDL_CreateWindow',
+    'libSDL3.so',
+    'libSDL3.dylib',
+    'SDL3.dll',
+    '_ZN4bgfx4init',
+    '?init@bgfx@@',
+    '_ZN3Rml10InitialiseEv',
+    '?Initialise@Rml@@',
+    '_ZN5ImGui13CreateContext',
+    '?CreateContext@ImGui@@',
+  ])
+    assert.equal(
+      bytes.includes(Buffer.from(symbol)),
+      false,
+      `Player rendering dependency in headless CLI: ${symbol}`,
+    );
   const runner = path.join(
     path.dirname(cli),
     path.extname(cli).toLowerCase() === '.exe'

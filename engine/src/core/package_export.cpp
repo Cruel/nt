@@ -1,4 +1,5 @@
 #include <noveltea/core/package_export.hpp>
+#include <noveltea/core/compiled_project_codec.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/shader_binary_integrity.hpp>
 
@@ -603,6 +604,18 @@ PackageExportResult write_zip(const nlohmann::json& project, const PackageExport
                               std::vector<std::byte>& bytes)
 {
     PackageExportResult result;
+    std::set<std::string> required_features;
+    if (project.contains("stages") || project.contains("compositions") ||
+        project.contains("roomStageMounts")) {
+        auto compiled = decode_compiled_project(project, "game");
+        if (!compiled) {
+            for (const auto& finding : compiled.error())
+                add_diagnostic(result, PackageExportSeverity::Error, finding.code,
+                               finding.json_pointer, finding.message);
+            return result;
+        }
+        required_features = compiled.value_if()->required_features();
+    }
     std::vector<PendingEntry> entries;
     add_entry(entries, result, "game", string_bytes(project.dump()), options.include_checksums);
 
@@ -659,6 +672,8 @@ PackageExportResult write_zip(const nlohmann::json& project, const PackageExport
     }
 
     result.manifest = build_manifest(options, entries, result);
+    if (!required_features.empty())
+        result.manifest["required_features"] = required_features;
     entries.push_back(PendingEntry{.path = std::string(manifest_entry),
                                    .bytes = string_bytes(result.manifest.dump(2)),
                                    .compression = static_cast<mz_uint>(MZ_DEFAULT_COMPRESSION)});

@@ -60,16 +60,15 @@ core::Diagnostics load_failure(std::string code, std::string message, std::strin
              .source_path = std::move(source_path)}};
 }
 
-core::Diagnostics unsupported_features(const core::CompiledProject& project)
+core::Diagnostics unsupported_features(const core::CompiledProject& project,
+                                       const std::set<std::string>& compiled_features)
 {
     core::Diagnostics diagnostics;
-    // Until a player renderer advertises spatial support, the compiled feature
-    // set is empty. Headless decoding and package preparation remain available.
-    if (const auto* graph = project.feature_contract()) {
-        for (const auto& feature : graph->missing_compiled_features({}))
-            diagnostics.push_back({.code = "content.compiled_feature_unsupported",
-                                   .message = "Player does not support compiled feature: " + feature});
-    }
+    for (const auto& feature : project.required_features())
+        if (!compiled_features.contains(feature))
+            diagnostics.push_back(
+                {.code = "content.compiled_feature_unsupported",
+                 .message = "Player does not support compiled feature: " + feature});
     return diagnostics;
 }
 
@@ -389,7 +388,8 @@ decode_indexed_runtime_package(const assets::ZipAssetSource& source, std::string
 
 core::Result<ResolvedRunningGameSource, core::Diagnostics>
 resolve_indexed_runtime_package(std::shared_ptr<assets::ZipAssetSource> package_source,
-                                std::string_view logical_path, std::string runtime_locale)
+                                std::string_view logical_path, std::string runtime_locale,
+                                const std::set<std::string>& compiled_features)
 {
     if (!package_source) {
         return core::Result<ResolvedRunningGameSource, core::Diagnostics>::failure(
@@ -403,7 +403,13 @@ resolve_indexed_runtime_package(std::shared_ptr<assets::ZipAssetSource> package_
         return core::Result<ResolvedRunningGameSource, core::Diagnostics>::failure(
             std::move(decoded_package).error());
 
-    if (auto diagnostics = unsupported_features(decoded_package.value_if()->project());
+    if (decoded_package.value_if()->manifest().required_features !=
+        decoded_package.value_if()->project().required_features())
+        return core::Result<ResolvedRunningGameSource, core::Diagnostics>::failure(load_failure(
+            "content.compiled_features_mismatch",
+            "Package and gameplay feature requirements differ", std::string(logical_path)));
+    if (auto diagnostics =
+            unsupported_features(decoded_package.value_if()->project(), compiled_features);
         !diagnostics.empty())
         return core::Result<ResolvedRunningGameSource, core::Diagnostics>::failure(
             std::move(diagnostics));
@@ -413,7 +419,8 @@ resolve_indexed_runtime_package(std::shared_ptr<assets::ZipAssetSource> package_
     assets::AssetManager::NamespaceMounts project_mounts;
     project_mounts.push_back(std::move(package_source));
     RunningGameLoadInput input{.package = std::move(*decoded_package.value_if()),
-                               .runtime_locale = std::move(runtime_locale)};
+                               .runtime_locale = std::move(runtime_locale),
+                               .compiled_features = compiled_features};
     return core::Result<ResolvedRunningGameSource, core::Diagnostics>::success(
         ResolvedRunningGameSource{.input = std::move(input),
                                   .project_mounts = std::move(project_mounts),
@@ -525,7 +532,8 @@ make_loose_project_load_input(core::CompiledProject project,
 
 core::Result<ResolvedRunningGameSource, core::Diagnostics>
 resolve_running_game_source(assets::AssetManager& assets, std::string_view logical_path,
-                            std::string runtime_locale)
+                            std::string runtime_locale,
+                            const std::set<std::string>& compiled_features)
 {
     if (is_runtime_package_path(logical_path)) {
         auto package_source = open_runtime_package_source(assets, logical_path);
@@ -534,7 +542,7 @@ resolve_running_game_source(assets::AssetManager& assets, std::string_view logic
                 std::move(package_source).error());
 
         return resolve_indexed_runtime_package(std::move(*package_source.value_if()), logical_path,
-                                               std::move(runtime_locale));
+                                               std::move(runtime_locale), compiled_features);
     }
 
     auto blob = assets.read_binary(logical_path);
@@ -550,7 +558,8 @@ resolve_running_game_source(assets::AssetManager& assets, std::string_view logic
         return core::Result<ResolvedRunningGameSource, core::Diagnostics>::failure(
             std::move(project).error());
     }
-    if (auto diagnostics = unsupported_features(*project.value_if()); !diagnostics.empty())
+    if (auto diagnostics = unsupported_features(*project.value_if(), compiled_features);
+        !diagnostics.empty())
         return core::Result<ResolvedRunningGameSource, core::Diagnostics>::failure(
             std::move(diagnostics));
 
@@ -582,6 +591,7 @@ resolve_running_game_source(assets::AssetManager& assets, std::string_view logic
     if (!input)
         return core::Result<ResolvedRunningGameSource, core::Diagnostics>::failure(
             std::move(input).error());
+    input.value_if()->compiled_features = compiled_features;
     return core::Result<ResolvedRunningGameSource, core::Diagnostics>::success(
         ResolvedRunningGameSource{.input = std::move(*input.value_if()),
                                   .project_mounts = {},
@@ -590,7 +600,8 @@ resolve_running_game_source(assets::AssetManager& assets, std::string_view logic
 
 core::Result<ResolvedRunningGameSource, core::Diagnostics>
 resolve_running_game_package_source(std::shared_ptr<assets::ZipAssetSource> package_source,
-                                    std::string_view logical_path, std::string runtime_locale)
+                                    std::string_view logical_path, std::string runtime_locale,
+                                    const std::set<std::string>& compiled_features)
 {
     if (!is_runtime_package_path(logical_path)) {
         return core::Result<ResolvedRunningGameSource, core::Diagnostics>::failure(load_failure(
@@ -598,7 +609,7 @@ resolve_running_game_package_source(std::shared_ptr<assets::ZipAssetSource> pack
             "Direct runtime package source requires a .ntpkg path", std::string(logical_path)));
     }
     return resolve_indexed_runtime_package(std::move(package_source), logical_path,
-                                           std::move(runtime_locale));
+                                           std::move(runtime_locale), compiled_features);
 }
 
 core::Result<std::unique_ptr<RunningGame>, core::Diagnostics>
@@ -606,7 +617,8 @@ load_running_game(RunningGameLoadInput input, ScriptCertificationPort& script_ce
                   ScriptInvocationPort& scripts, PresentationRuntimePort& presentation,
                   core::TypedSaveSlotStore& saves)
 {
-    if (auto diagnostics = unsupported_features(input.package.project()); !diagnostics.empty())
+    if (auto diagnostics = unsupported_features(input.package.project(), input.compiled_features);
+        !diagnostics.empty())
         return core::Result<std::unique_ptr<RunningGame>, core::Diagnostics>::failure(
             std::move(diagnostics));
     static presentation::RuntimePresentationModel presentation_model;

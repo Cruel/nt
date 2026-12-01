@@ -97,6 +97,10 @@ const layoutSurface = z
   })
   .strict();
 
+export const spatialGridMeshSchema = z
+  .object({ columns: z.number().int().min(1).max(65535), rows: z.number().int().min(1).max(65535) })
+  .strict();
+
 const nodeFields = z
   .object({
     id: entityIdSchema,
@@ -106,6 +110,8 @@ const nodeFields = z
     zpos: finite.optional(),
     zzoom: z.boolean().optional(),
     flatten: z.boolean().optional(),
+    gridMesh: spatialGridMeshSchema.optional(),
+    flattenMaterialApplication: materialApplicationSchema.optional(),
     visual: visualSchema.optional(),
     materialApplication: materialApplicationSchema.optional(),
     mesh: mesh.optional(),
@@ -116,9 +122,9 @@ const nodeFields = z
   })
   .strict();
 export type StageNodeData = z.infer<typeof nodeFields> & { children?: StageNodeData[] };
-export const stageNodeSchema: z.ZodType<StageNodeData> = z.lazy(() =>
-  nodeFields.extend({ children: z.array(stageNodeSchema).optional() }),
-);
+export const stageNodeSchema: z.ZodType<StageNodeData> = z
+  .lazy(() => nodeFields.extend({ children: z.array(stageNodeSchema).optional() }))
+  .meta({ title: 'StageNode' });
 
 const cameraAddress = z
   .object({

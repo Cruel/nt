@@ -1594,16 +1594,16 @@ Json lower_spatial_authoring_project(const Json& project)
     const auto lower_node = [&](const auto& self, Json node) -> Json {
         if (node.contains("visual"))
             node["visual"] = visual(node.at("visual"));
-        const auto lower_application = [](Json& owner) {
-            if (!owner.contains("materialApplication"))
+        const auto lower_application = [](Json& owner, const char* key = "materialApplication") {
+            if (!owner.contains(key))
                 return;
-            const auto lowered = material_application(owner.at("materialApplication"));
-            owner["materialApplication"] = {
-                {"material", lowered.at("material")},
-                {"parameters", lowered.value("materialParameters", Json::array())},
-                {"textures", lowered.value("materialTextures", Json::array())}};
+            const auto lowered = material_application(owner.at(key));
+            owner[key] = {{"material", lowered.at("material")},
+                          {"parameters", lowered.value("materialParameters", Json::array())},
+                          {"textures", lowered.value("materialTextures", Json::array())}};
         };
         lower_application(node);
+        lower_application(node, "flattenMaterialApplication");
         if (node.contains("composition"))
             node["composition"] = reference(node.at("composition"), "composition");
         if (node.contains("mesh")) {

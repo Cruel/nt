@@ -1726,6 +1726,68 @@ TEST_CASE("mandatory readiness includes Stage-only Visual and Input Region depen
     }));
 }
 
+TEST_CASE("Stage readiness and Room prefetch use mounted nested Composition dependencies",
+          "[assets][structured-prefetch][spatial]")
+{
+    auto document = read_comprehensive_project();
+    for (const auto* asset : {"nested", "unmounted"}) {
+        document["resources"]["assets"].push_back(
+            {{"aliases", nlohmann::json::array()},
+             {"id", asset},
+             {"kind", "image"},
+             {"path", "assets/images/" + std::string(asset) + ".png"},
+             {"sampling", "nearest"},
+             {"width", 16},
+             {"height", 16}});
+    }
+    document["roomStageMounts"] = nlohmann::json::parse(
+        R"({"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"canvas"}}]})");
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"canvas","space":"canvas-2d","nodes":[
+        {"id":"outer","composition":{"kind":"composition","id":"outer"}}]},
+      {"id":"unmounted","space":"canvas-2d","nodes":[
+        {"id":"sprite","visual":{"kind":"image","image":{"kind":"asset","id":"unmounted"}}}]}
+    ])");
+    document["compositions"] = nlohmann::json::parse(R"([
+      {"id":"outer","nodes":[{"id":"inner","composition":{"kind":"composition","id":"inner"}}]},
+      {"id":"inner","nodes":[
+        {"id":"sprite","visual":{"kind":"image","image":{"kind":"asset","id":"nested"}}}]}
+    ])");
+    auto package = package_from_document(std::move(document), "nested-stage-test");
+    const auto index = assets::StructuredAssetDependencyIndex::build(
+        package, "glsl-330", assets::AssetSourceGeneration{42});
+
+    core::StageOccurrences occurrences;
+    const core::StageMount mount{
+        {core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+         id<core::StageMountSlotId>("mounted")},
+        id<core::StageId>("canvas")};
+    REQUIRE(occurrences.recompose(*package.project().spatial(), {mount}));
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
+    const auto mandatory = assets::MandatoryAssetDependencyCollector(index).collect(
+        {.current_presentation = &snapshot, .required_system_layouts = {}});
+
+    runtime::FlowPredictionProjection projection;
+    projection.entries.push_back(
+        {.dependency =
+             core::compiled::FlowPredictionRoomDependency{.room = id<core::RoomId>("start")},
+         .provenance = {.root_kind = runtime::FlowPredictionRootKind::FlowExecution}});
+    const auto speculative = assets::resolve_flow_prediction(index, projection);
+    for (const auto* asset : {"nested", "unmounted"}) {
+        const auto path = "project:/assets/images/" + std::string(asset) + ".png";
+        const auto matches = [&](const auto& request) { return request.path == path; };
+        const bool expected = std::string_view(asset) == "nested";
+        CHECK(find_request<assets::TextureAssetRequest>(mandatory.requests, matches).has_value() ==
+              expected);
+        CHECK(std::ranges::any_of(speculative.candidates, [&](const auto& candidate) {
+                  const auto* texture =
+                      std::get_if<assets::TextureAssetRequest>(&candidate.descriptor.request);
+                  return texture && matches(*texture);
+              }) == expected);
+    }
+}
+
 TEST_CASE("structured texture dependencies carry alpha coverage into mandatory and prefetch work",
           "[assets][structured-prefetch][texture-alpha]")
 {

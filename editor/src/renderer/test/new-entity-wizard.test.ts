@@ -45,6 +45,8 @@ describe('new entity wizard registry', () => {
       'animations',
       'variables',
       'tests',
+      'stages',
+      'compositions',
     ]);
     expect(newEntityWizardDefinitions.map((definition) => definition.collection)).not.toContain(
       'assets',
