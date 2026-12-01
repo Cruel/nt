@@ -129,6 +129,8 @@ public:
     static void set_engine_benchmark_timing(Engine& engine, bool enabled);
     [[nodiscard]] static std::optional<EngineBenchmarkFrameTiming>
     engine_benchmark_frame_timing(const Engine& engine);
+    [[nodiscard]] static std::pair<std::uint32_t, std::uint32_t>
+    spatial_world_rebuild_counts(const Engine& engine) noexcept;
     [[nodiscard]] static std::optional<std::pair<double, double>>
     ui_benchmark_frame_timing(const Engine& engine);
     [[nodiscard]] static bool load_ui_fixture_context(Engine& engine, std::string id,

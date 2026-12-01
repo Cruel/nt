@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <array>
+#include <bitset>
 #include <filesystem>
 #include <limits>
 #include <memory>
@@ -58,6 +59,14 @@ struct PostprocessSurfaceDiagnostics {
     std::uint64_t reuses = 0;
     std::uint64_t retirements = 0;
     bool active = false;
+};
+
+// Counts only the spatial renderer's submitted/touched views, not RmlUi, text, or media views.
+struct SpatialRenderCounters {
+    std::uint32_t passes = 0;
+    std::uint32_t color_target_allocations = 0;
+    std::uint32_t depth_target_allocations = 0;
+    std::uint32_t merged_quads = 0;
 };
 
 enum class RuntimeMaterialFacet : std::uint8_t {
@@ -157,6 +166,10 @@ public:
     bool initialize(const RendererConfig& config);
     void begin_frame();
     void end_frame();
+    [[nodiscard]] SpatialRenderCounters spatial_render_counters() const noexcept
+    {
+        return m_spatial_counters;
+    }
     // bgfx submission identity for diagnostic frame attribution, not a GPU completion fence.
     [[nodiscard]] std::uint32_t last_submitted_bgfx_frame() const noexcept { return m_bgfx_frame; }
     void resize(const PresentationMetrics& presentation);
@@ -265,6 +278,8 @@ public:
     void debug_printf(uint16_t x, uint16_t y, uint8_t color, const char* fmt, ...);
 
 private:
+    void record_spatial_view(std::uint16_t view) noexcept;
+    void touch_spatial_view(std::uint16_t view);
     void create_2d();
     void destroy_2d();
     [[nodiscard]] bool prepare_ordinary_world_surface();
@@ -376,6 +391,8 @@ private:
     std::vector<std::uint8_t> m_screenshot_readback_pixels;
     std::uint32_t m_screenshot_readback_ready_frame = 0;
     std::uint32_t m_bgfx_frame = 0;
+    SpatialRenderCounters m_spatial_counters{};
+    std::bitset<512> m_spatial_views;
 };
 
 } // namespace noveltea

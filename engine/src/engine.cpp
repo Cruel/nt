@@ -4306,6 +4306,13 @@ EngineTooling::engine_benchmark_frame_timing(const Engine& engine)
     return engine.m_impl->m_benchmark_frame_timing;
 }
 
+std::pair<std::uint32_t, std::uint32_t>
+EngineTooling::spatial_world_rebuild_counts(const Engine& engine) noexcept
+{
+    const auto& world = engine.m_impl->m_world_presentation;
+    return {world.unchanged_structure_rebuilds(), world.unchanged_batch_rebuilds()};
+}
+
 void EngineTooling::set_ui_benchmark_timing(Engine& engine, bool enabled)
 {
     ui::rmlui::RuntimeUiFacadeAccess::set_benchmark_timing(engine.m_impl->m_runtime_ui, enabled);

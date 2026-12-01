@@ -293,6 +293,9 @@ bool Renderer::initialize(const RendererConfig& config)
 
 void Renderer::begin_frame()
 {
+    m_spatial_views.reset();
+    m_spatial_counters.passes = 0;
+    m_spatial_counters.merged_quads = 0;
     if (m_pending_screenshot_capture && !m_active_screenshot_capture &&
         !m_outstanding_screenshot_capture) {
         auto request = *m_pending_screenshot_capture;
@@ -322,7 +325,7 @@ void Renderer::begin_frame()
     bgfx::setViewClear(ViewPresentationClear, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, m_bar_color_rgba,
                        1.0f, 0);
     bgfx::setViewRect(ViewPresentationClear, 0, 0, clear_w, clear_h);
-    bgfx::touch(ViewPresentationClear);
+    touch_spatial_view(ViewPresentationClear);
 
     bgfx::setViewClear(ViewWorldSourceBackground, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x20242cff,
                        1.0f, 0);
@@ -375,20 +378,34 @@ void Renderer::begin_frame()
     bgfx::setDebug(BGFX_DEBUG_TEXT);
     bgfx::dbgTextClear();
 
-    bgfx::touch(ViewWorldSourceBackground);
-    bgfx::touch(ViewWorldSourceContent);
-    bgfx::touch(ViewWorldSourceSceneComposite);
-    bgfx::touch(ViewWorldTargetSceneComposite);
-    bgfx::touch(ViewWorldNativeOverlay);
-    bgfx::touch(ViewWorldTransitionSourceComposite);
-    bgfx::touch(ViewWorldTransitionTargetComposite);
-    bgfx::touch(ViewGameTransition);
-    bgfx::touch(ViewWorldPostprocessComposite);
-    bgfx::touch(ViewGameUiUnderlay);
-    bgfx::touch(ViewFullGamePostprocessComposite);
+    touch_spatial_view(ViewWorldSourceBackground);
+    touch_spatial_view(ViewWorldSourceContent);
+    touch_spatial_view(ViewWorldSourceSceneComposite);
+    touch_spatial_view(ViewWorldTargetSceneComposite);
+    touch_spatial_view(ViewWorldNativeOverlay);
+    touch_spatial_view(ViewWorldTransitionSourceComposite);
+    touch_spatial_view(ViewWorldTransitionTargetComposite);
+    touch_spatial_view(ViewGameTransition);
+    touch_spatial_view(ViewWorldPostprocessComposite);
+    touch_spatial_view(ViewGameUiUnderlay);
+    touch_spatial_view(ViewFullGamePostprocessComposite);
 
     // Reset scissor stack at the start of each frame.
     m_scissor_stack.clear();
+}
+
+void Renderer::record_spatial_view(std::uint16_t view) noexcept
+{
+    if (view < m_spatial_views.size() && !m_spatial_views[view]) {
+        m_spatial_views.set(view);
+        ++m_spatial_counters.passes;
+    }
+}
+
+void Renderer::touch_spatial_view(std::uint16_t view)
+{
+    record_spatial_view(view);
+    bgfx::touch(view);
 }
 
 void Renderer::push_scissor(int16_t x, int16_t y, uint16_t w, uint16_t h)
@@ -564,6 +581,8 @@ void Renderer::shutdown()
         m_backbuffer_size = {};
         m_initialized = false;
         m_device_diagnostics = {};
+        m_spatial_counters = {};
+        m_spatial_views.reset();
         std::printf("[renderer] bgfx shutdown\n");
     }
 #if defined(NOVELTEA_PLATFORM_ANDROID)

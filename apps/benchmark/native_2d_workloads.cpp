@@ -455,6 +455,11 @@ void Native2DScenario::diagnostic_frame(DiagnosticObservation& observation)
     observation.bgfx_frame_cpu_ms = bgfx_frame_cpu_ms_;
     observation.submitted_frame = renderer_.last_submitted_bgfx_frame();
     capture_bgfx_diagnostics(observation);
+    const auto counters = renderer_.spatial_render_counters();
+    observation.spatial_passes = counters.passes;
+    observation.spatial_color_allocations = counters.color_target_allocations;
+    observation.spatial_depth_allocations = counters.depth_target_allocations;
+    observation.spatial_merged_quads = counters.merged_quads;
 }
 
 void Native2DScenario::diagnostic_completion(std::vector<DiagnosticObservation>& late)

@@ -287,6 +287,14 @@ void EmptyEngine::diagnostic_frame(DiagnosticObservation& observation)
     capture_bgfx_diagnostics(observation);
     if (engine_) {
         capture_engine_stage_diagnostics(*engine_, observation);
+        const auto counters = EngineTooling::renderer(*engine_).spatial_render_counters();
+        observation.spatial_passes = counters.passes;
+        observation.spatial_color_allocations = counters.color_target_allocations;
+        observation.spatial_depth_allocations = counters.depth_target_allocations;
+        observation.spatial_merged_quads = counters.merged_quads;
+        const auto [structures, batches] = EngineTooling::spatial_world_rebuild_counts(*engine_);
+        observation.unchanged_structure_rebuilds = structures;
+        observation.unchanged_batch_rebuilds = batches;
         if (workload_ == EngineWorkload::StaticMenu || workload_ == EngineWorkload::FeatureLab) {
             if (const auto stages = EngineTooling::ui_benchmark_frame_timing(*engine_)) {
                 observation.cpu_update_ms = stages->first * 1000.0;

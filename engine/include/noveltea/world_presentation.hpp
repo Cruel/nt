@@ -473,6 +473,14 @@ public:
     void discard_revision(core::PresentationSnapshotRevision revision) noexcept;
     void retain_only(std::span<const core::PresentationSnapshotRevision> revisions);
     [[nodiscard]] std::uint64_t generation() const noexcept { return m_generation; }
+    [[nodiscard]] std::uint32_t unchanged_structure_rebuilds() const noexcept
+    {
+        return m_unchanged_structure_rebuilds;
+    }
+    [[nodiscard]] std::uint32_t unchanged_batch_rebuilds() const noexcept
+    {
+        return m_unchanged_batch_rebuilds;
+    }
 
 private:
     friend class WorldTransitionBackend;
@@ -509,6 +517,8 @@ private:
     std::vector<FiniteMotionSample> m_finite_motion_samples;
     std::optional<core::RuntimeClockUpdate> m_last_clock;
     std::uint64_t m_animation_epoch_generation = 0;
+    std::uint32_t m_unchanged_structure_rebuilds = 0;
+    std::uint32_t m_unchanged_batch_rebuilds = 0;
     std::uint64_t m_generation = 0;
     HotspotInteractionVisualState m_hotspot_visual_state;
     bool m_resources_dirty = false;

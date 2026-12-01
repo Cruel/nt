@@ -223,6 +223,12 @@ Json diagnostic_result(const DiagnosticSummary& value)
         {"resource_textures", counter_summary(value.textures)},
         {"resource_framebuffers", counter_summary(value.framebuffers)},
         {"resource_programs", counter_summary(value.programs)},
+        {"spatial_passes", counter_summary(value.spatial_passes)},
+        {"spatial_color_allocations", counter_summary(value.spatial_color_allocations)},
+        {"spatial_depth_allocations", counter_summary(value.spatial_depth_allocations)},
+        {"spatial_merged_quads", counter_summary(value.spatial_merged_quads)},
+        {"unchanged_structure_rebuilds", counter_summary(value.unchanged_structure_rebuilds)},
+        {"unchanged_batch_rebuilds", counter_summary(value.unchanged_batch_rebuilds)},
     };
 }
 

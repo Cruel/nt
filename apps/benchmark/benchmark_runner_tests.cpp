@@ -485,6 +485,34 @@ int main()
                "delayed GPU frames are deduplicated, bounded and not counted as CPU samples"))
         return 1;
 
+    const std::vector<DiagnosticObservation> spatial = {
+        {.spatial_passes = 5,
+         .spatial_color_allocations = 1,
+         .spatial_depth_allocations = 0,
+         .spatial_merged_quads = 3,
+         .unchanged_structure_rebuilds = 0,
+         .unchanged_batch_rebuilds = 7},
+        {.spatial_passes = 5,
+         .spatial_color_allocations = 1,
+         .spatial_depth_allocations = 0,
+         .spatial_merged_quads = 3,
+         .unchanged_structure_rebuilds = 0,
+         .unchanged_batch_rebuilds = 8},
+        {},
+    };
+    const auto spatial_summary = summarize_diagnostics(spatial);
+    if (!check(spatial_summary.spatial_passes.count == 2 &&
+                   spatial_summary.spatial_passes.min == 5 &&
+                   spatial_summary.spatial_color_allocations.max == 1 &&
+                   spatial_summary.spatial_depth_allocations.count == 2 &&
+                   spatial_summary.spatial_depth_allocations.max == 0 &&
+                   spatial_summary.spatial_merged_quads.mean == 3.0 &&
+                   spatial_summary.unchanged_structure_rebuilds.max == 0 &&
+                   spatial_summary.unchanged_batch_rebuilds.min == 7 &&
+                   spatial_summary.unchanged_batch_rebuilds.max == 8,
+               "spatial counters distinguish recorded zero from unavailable observations"))
+        return 1;
+
     FakeClock aba_clock;
     FakeScenario alternating(aba_clock);
     alternating.candidate_extra_seconds = 0.01;

@@ -1801,6 +1801,8 @@ WorldPresentationBackend::reconcile(const core::RuntimePresentationSnapshot& sna
         for (const auto& layer : actor.layers)
             remember(layer.visual, WorldDrawFamily::Actor, world_actor_identity(actor.key),
                      core::LayoutClockDomain::Gameplay, layer.id);
+    if (m_snapshots.contains(snapshot.revision.number()))
+        ++m_unchanged_structure_rebuilds;
     rebuild_batches(candidate);
 
     m_snapshot = snapshot;
@@ -2818,8 +2820,10 @@ bool WorldPresentationBackend::update_hotspot_visual_state(HotspotInteractionVis
 void WorldPresentationBackend::realize(const core::RuntimeClockUpdate& clock)
 {
     m_last_clock = clock;
-    for (auto& [_, frame] : m_frames)
+    for (auto& [_, frame] : m_frames) {
+        ++m_unchanged_batch_rebuilds;
         rebuild_batches(frame, &clock);
+    }
     if (m_snapshot) {
         const auto found = m_frames.find(m_snapshot->revision.number());
         if (found != m_frames.end())
