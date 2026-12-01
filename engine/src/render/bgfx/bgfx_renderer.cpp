@@ -213,6 +213,7 @@ bool Renderer::initialize(const RendererConfig& config)
 
 void Renderer::begin_frame()
 {
+    m_stage_producer_count = 0;
     m_render_host->begin_frame();
     m_render_host->begin_screenshot(m_presentation.ui_raster.size);
     const auto& host = m_presentation.host;
@@ -416,6 +417,7 @@ bool Renderer::rebind_android_surface(void* native_window)
 
 void Renderer::shutdown()
 {
+    m_surface_lifetime.reset();
     if (m_initialized) {
         destroy_text();
         destroy_world_transition_surfaces();

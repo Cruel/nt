@@ -1777,6 +1777,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
         const auto* effective = world.resolved_configuration(interactable.interactable);
         if (effective == nullptr)
             continue;
+        interactable.material_definition = effective->identity.id;
         const auto* selected_motion = active_desired_selection(
             state, state.motion_selections(),
             MotionSelectionTarget{InteractableMotionTarget{interactable.interactable}});

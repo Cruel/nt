@@ -479,6 +479,120 @@ TEST_CASE("Stage Canvas publication retains pixels, input and leases on late out
     CHECK((*old_lease)->handle == 7);
 }
 
+TEST_CASE("Flatten surface generations commit together and retire after rollback and resize",
+          "[spatial][stage-backend]")
+{
+    FakeWorldResources resources;
+    std::set<std::uint64_t> resident;
+    std::uint64_t generation = 0;
+    unsigned allocations = 0;
+    std::optional<unsigned> fail_at;
+    StagePresentationBackend backend(resources, [&](Rect viewport) {
+        using Allocation = Result<RenderSurfaceLease, Diagnostics>;
+        ++allocations;
+        if (fail_at == allocations)
+            return Allocation::failure({{.code = "test.surface_exhausted",
+                                         .message = "Injected late surface preparation failure"}});
+        const auto id = ++generation;
+        resident.insert(id);
+        return Allocation::success(RenderSurfaceLease(
+            new RetainedRenderSurface{{static_cast<std::uint16_t>(id), id},
+                                      {static_cast<std::uint16_t>(viewport.width),
+                                       static_cast<std::uint16_t>(viewport.height)}},
+            [&](const RetainedRenderSurface* surface) {
+                resident.erase(surface->surface.generation);
+                delete surface;
+            }));
+    });
+    const auto make = [&](const char* name, bool nested) {
+        StageNode camera{.id = id<StageNodeId>("camera")};
+        camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+        StageNode sprite{.id = id<StageNodeId>("sprite")};
+        sprite.attachments.emplace_back(core::Visual{.source = std::nullopt,
+                                                     .material = std::nullopt,
+                                                     .color = Color{1, 0, 0, 0.5f},
+                                                     .bounds = {0, 0, 100, 100}});
+        sprite.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("hit"),
+                                                    .shape = Rect{0, 0, 100, 100},
+                                                    .alpha_mask = std::nullopt});
+        StageNode group{.id = id<StageNodeId>("group")};
+        group.flatten = true;
+        group.grid_mesh = CanvasGridMesh{2, 2};
+        if (nested) {
+            StageNode inner{.id = id<StageNodeId>("inner")};
+            inner.flatten = true;
+            inner.children.push_back(std::move(sprite));
+            group.children.push_back(std::move(inner));
+        } else {
+            group.children.push_back(std::move(sprite));
+        }
+        return Stage{id<StageId>(name),
+                     StageSpace::Canvas2D,
+                     {camera, group},
+                     {{{{}, {camera.id}}, ViewportOutput{}}}};
+    };
+    SpatialDefinitions definitions;
+    const auto lower = make("lower", false);
+    const auto upper = make("upper", true);
+    definitions.stages.emplace(lower.id, lower);
+    definitions.stages.emplace(upper.id, upper);
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    const StageMount a{{owner, id<StageMountSlotId>("lower")}, lower.id};
+    const StageMount b{{owner, id<StageMountSlotId>("upper")}, upper.id};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {a}));
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    auto source = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(backend.reconcile(source, first, {100, 100}));
+    const auto initial = backend.frame()->outputs.front().groups.front().surface->surface;
+    const auto initial_generation = backend.generation();
+    const auto hit = backend.pick({50, 50});
+    REQUIRE(hit);
+    CHECK(resident == std::set{initial.generation});
+    REQUIRE(occurrences.recompose(definitions, {a, b}));
+    auto target = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    fail_at = allocations + 2;
+    REQUIRE_FALSE(backend.reconcile(target, second, {100, 100}));
+    CHECK(backend.revision() == first);
+    CHECK(backend.generation() == initial_generation);
+    CHECK(resident == std::set{initial.generation});
+    REQUIRE(backend.pick({50, 50}));
+    CHECK(backend.pick({50, 50})->node == hit->node);
+
+    fail_at.reset();
+    REQUIRE(backend.reconcile(target, second, {100, 100}));
+    CHECK(resident.size() == 4);
+    {
+        const auto composition = compose_canvas_groups(backend.frame()->outputs.back());
+        REQUIRE(composition.passes.size() == 2);
+        REQUIRE(composition.passes[1].batch.commands().size() == 1);
+        CHECK(composition.passes[1].batch.commands().front().surface_source ==
+              composition.passes[0].target->surface);
+        REQUIRE(composition.batch.commands().size() == 1);
+        CHECK(composition.batch.commands().front().surface_source ==
+              composition.passes[1].target->surface);
+        CHECK(composition.batch.commands().front().grid == std::array<std::uint16_t, 2>{2, 2});
+    }
+    REQUIRE(backend.restore_revision(first));
+    CHECK(backend.frame()->outputs.front().groups.front().surface->surface == initial);
+    REQUIRE(backend.restore_revision(second));
+    fail_at = allocations + 2;
+    const auto old_resident = resident;
+    REQUIRE_FALSE(backend.resize({200, 100}));
+    CHECK(resident == old_resident);
+    CHECK(backend.frame()->viewport == Size{100, 100});
+    fail_at.reset();
+    REQUIRE(backend.resize({200, 100}));
+    CHECK(resident.size() == 4);
+    CHECK_FALSE(resident.contains(initial.generation));
+    backend.retain_only({});
+    CHECK(resident.size() == 3);
+    backend.reset();
+    CHECK(resident.empty());
+}
+
 TEST_CASE("Stage Sprite Animation shares a clock and alpha sample across Camera outputs",
           "[spatial][stage-backend]")
 {

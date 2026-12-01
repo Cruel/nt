@@ -51,7 +51,32 @@ struct StageSpriteResource {
 struct RealizedCanvasOutput {
     core::CanvasStageOutputFrame geometry;
     QuadBatch batch;
+    struct Group {
+        core::StageOccurrenceId node;
+        std::optional<core::StageOccurrenceId> parent;
+        core::CanvasPlacement placement;
+        RenderSurfaceLease surface;
+        QuadCommand composite;
+        PreparedSpriteVisual material;
+        std::vector<assets::AssetLease<assets::TextureAsset>> texture_leases;
+        std::optional<core::compiled::MaterialApplication> application = std::nullopt;
+        std::optional<std::chrono::microseconds> started_at = std::nullopt;
+    };
+    // Children are evaluated before their enclosing flattened group.
+    std::vector<Group> groups = {};
+    std::map<core::StageOccurrenceId, core::StageOccurrenceId> sprite_groups = {};
+    std::map<core::StageOccurrenceId, std::size_t> node_order = {};
+    std::optional<core::RenderSurfaceId> surface_id = std::nullopt;
+    RenderSurfaceLease surface = nullptr;
 };
+
+struct CanvasOutputComposition {
+    std::vector<CanvasSurfacePass> passes;
+    QuadBatch batch;
+    std::vector<core::CanvasPlacement> placements;
+};
+
+[[nodiscard]] CanvasOutputComposition compose_canvas_groups(const RealizedCanvasOutput& output);
 
 struct RealizedStageFrame {
     std::shared_ptr<const core::StageSnapshot> snapshot;
@@ -72,7 +97,13 @@ struct PreparedStageMotion {
 // eligible until all outputs have prepared and the publication is admitted.
 class StagePresentationBackend {
 public:
-    explicit StagePresentationBackend(SpriteResourceResolver& resources) : m_resources(resources) {}
+    using SurfaceAllocator =
+        std::function<core::Result<RenderSurfaceLease, core::Diagnostics>(Rect)>;
+    explicit StagePresentationBackend(SpriteResourceResolver& resources,
+                                      SurfaceAllocator surfaces = {})
+        : m_resources(resources), m_surfaces(std::move(surfaces))
+    {
+    }
 
     using Admission = std::function<core::Result<void, core::Diagnostics>()>;
     [[nodiscard]] core::Result<bool, core::Diagnostics>
@@ -85,7 +116,8 @@ public:
     [[nodiscard]] const core::RuntimePresentationSnapshot*
     snapshot(core::PresentationSnapshotRevision revision) const noexcept;
     void invalidate_resources() noexcept { m_resources_dirty = true; }
-    [[nodiscard]] core::Result<bool, core::Diagnostics> resize(Size viewport);
+    [[nodiscard]] core::Result<bool, core::Diagnostics> resize(Size viewport,
+                                                               bool raster_changed = false);
     void realize(const core::RuntimeClockUpdate& clock);
     [[nodiscard]] core::Diagnostics take_diagnostics() { return std::exchange(m_diagnostics, {}); }
 
@@ -129,6 +161,7 @@ private:
     retire_unreferenced_streams(const std::vector<std::shared_ptr<RealizedStageFrame>>& retired);
 
     SpriteResourceResolver& m_resources;
+    SurfaceAllocator m_surfaces;
     std::map<core::PresentationSnapshotRevision, std::shared_ptr<RealizedStageFrame>> m_frames;
     std::map<core::PresentationSnapshotRevision, core::RuntimePresentationSnapshot> m_snapshots;
     std::optional<core::PresentationSnapshotRevision> m_revision;

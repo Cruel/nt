@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 
 namespace noveltea {
 
@@ -19,5 +20,13 @@ struct RenderSurfaceExtent {
     std::uint16_t height = 0;
     bool operator==(const RenderSurfaceExtent&) const = default;
 };
+
+struct RetainedRenderSurface {
+    RenderSurface surface;
+    RenderSurfaceExtent extent;
+};
+
+// The RenderHost supplies the deleter, which retires the exact generation.
+using RenderSurfaceLease = std::shared_ptr<const RetainedRenderSurface>;
 
 } // namespace noveltea

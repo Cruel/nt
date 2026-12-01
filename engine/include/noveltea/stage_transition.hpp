@@ -71,9 +71,15 @@ private:
         std::vector<core::compiled::CharacterGestureCue> cues;
         std::vector<core::CharacterGestureCueId> emitted;
     };
+    struct MaterialBlend {
+        std::vector<StageSpriteKey> sprites;
+        std::string parameter;
+        ShaderUniformValue source;
+        ShaderUniformValue target;
+    };
     using Effect = std::variant<WholeStage, NodeBlend, CameraBlend, CameraFocus, CameraShake,
                                 CameraPunch, CameraFlash, core::LayoutOperationTarget,
-                                PreparedStageMotion, SpriteTrackEffect>;
+                                PreparedStageMotion, SpriteTrackEffect, MaterialBlend>;
     struct Active {
         core::PresentationOperationMetadata metadata;
         core::FinitePresentationOperationCommon common;

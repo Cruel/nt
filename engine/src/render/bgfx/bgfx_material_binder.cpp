@@ -368,7 +368,8 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
             const auto* slot = find_contract_sampler(inputs.role, sampler.name);
             if (!bgfx::isValid(surface->texture) ||
                 (slot && slot->source_ownership == "renderer" &&
-                 slot->semantic != engine_postprocess_source_semantic)) {
+                 slot->semantic != engine_postprocess_source_semantic &&
+                 slot->semantic != engine_draw_texture_semantic)) {
                 add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::IncompatibleShaderRole,
                                material_context(material_id, inputs.role),
                                "invalid render surface binding for sampler '" + sampler.name + "'");

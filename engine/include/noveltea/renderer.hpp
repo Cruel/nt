@@ -7,6 +7,8 @@
 #include "noveltea/render/rasterization_policy.hpp"
 #include "noveltea/render/render_surface.hpp"
 #include "noveltea/render/render_host_types.hpp"
+#include "noveltea/core/result.hpp"
+#include "noveltea/core/diagnostic.hpp"
 #include "noveltea/render/shader.hpp"
 #include "noveltea/active_text_layout.hpp"
 #include "noveltea/assets/asset_manager.hpp"
@@ -24,6 +26,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -132,6 +135,10 @@ public:
     // is evaluated in the world raster rather than the native UI raster.
     void draw_stage_canvas(const QuadBatch& batch, Rect logical_viewport, WorldCompositionPass pass,
                            float opacity = 1.0f);
+    [[nodiscard]] core::Result<RenderSurfaceLease, core::Diagnostics>
+    allocate_stage_surface(Rect logical_viewport);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    draw_stage_surface_passes(std::span<const CanvasSurfacePass> passes);
     void draw_world_overlay_2d(const QuadBatch& batch, std::uint16_t view, float opacity = 1.0f);
     void composite_ordinary_world_surface();
     void set_postprocess_material(std::optional<MaterialId> material,
@@ -249,7 +256,8 @@ private:
     void submit_default_quad(const QuadCommand& command);
     void submit_default_quad(const QuadCommand& command, std::uint16_t view,
                              std::optional<RasterScissor> raster_clip = std::nullopt);
-    void submit_premultiplied_quad(const QuadCommand& command, std::uint16_t view, bool blend);
+    void submit_premultiplied_quad(const QuadCommand& command, std::uint16_t view, bool blend,
+                                   std::optional<RasterScissor> raster_clip = std::nullopt);
     void submit_copy_quad(const QuadCommand& command, std::uint16_t view);
     [[nodiscard]] bool submit_material_quad(const QuadCommand& command);
     [[nodiscard]] bool
@@ -322,6 +330,8 @@ private:
     uint32_t m_default_text_font = 0;
     void* m_text_renderer = nullptr;
     std::unique_ptr<bgfx_backend::RenderHost> m_render_host;
+    std::uint16_t m_stage_producer_count = 0;
+    std::shared_ptr<int> m_surface_lifetime;
     ShaderMaterialProject m_builtin_hotspot_materials = make_builtin_hotspot_material_project();
     std::string m_texture_status = "procedural checker";
 };

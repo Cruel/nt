@@ -5,6 +5,7 @@
 #include "media/native_video_decoder.hpp"
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "render/bgfx/bgfx_shader_loader.hpp"
+#include "render/bgfx/bgfx_renderer_internal.hpp"
 
 #include <bgfx/bgfx.h>
 #include <algorithm>
@@ -176,7 +177,7 @@ core::Result<Texture, core::Diagnostics> upload(Session& session, const Request&
              .video_source = session.factory,
              .video_session = session.shared_from_this()});
     }
-    if (next_upload_view >= 256)
+    if (next_upload_view >= stage_producer_begin)
         return core::Result<Texture, core::Diagnostics>::failure(
             error("upload_capacity", "Per-frame media conversion view resources are exhausted."));
     if (!session.surfaces) {

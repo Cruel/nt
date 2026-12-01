@@ -92,8 +92,26 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
                      {{{{}, {camera.id}}, ViewportOutput{.bounds = viewport}}}};
     };
     const auto lower = make_stage("lower", {1, 0, 0, 1}, {0, 0, 1, 1}, {0, 0, size, size}, true);
-    const auto upper = make_stage("upper", {0, 0, 1, 1}, {0.25f, 0.25f, 0.5f, 0.5f},
-                                  {-size, -size, size * 3, size * 3}, false);
+    auto upper = make_stage("upper", {0, 0, 1, 1}, {0.25f, 0.25f, 0.5f, 0.5f},
+                            {-size, -size, size * 3, size * 3}, false);
+    bool flattened = false;
+    SECTION("direct Canvas") {}
+    SECTION("nested flattened Canvas with subdivided mesh")
+    {
+        flattened = true;
+        auto sprite = std::move(upper.nodes.back());
+        auto* visual = std::get_if<core::Visual>(&sprite.attachments.front());
+        REQUIRE(visual);
+        visual->color = Color{0, 0, 1, 0.5f};
+        StageNode nested{.id = StageNodeId::create("nested").value()};
+        nested.flatten = true;
+        nested.children.push_back(std::move(sprite));
+        StageNode group{.id = StageNodeId::create("group").value()};
+        group.flatten = true;
+        group.grid_mesh = CanvasGridMesh{4, 3};
+        group.children.push_back(std::move(nested));
+        upper.nodes.back() = std::move(group);
+    }
     definitions.stages.emplace(lower.id, lower);
     definitions.stages.emplace(upper.id, upper);
     const PresentationOwner owner =
@@ -102,15 +120,24 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
     REQUIRE(occurrences.recompose(
         definitions, {{{owner, StageMountSlotId::create("lower").value()}, lower.id},
                       {{owner, StageMountSlotId::create("upper").value()}, upper.id}}));
-    StagePresentationBackend backend(resources);
+    StagePresentationBackend backend(resources, [&](Rect viewport) {
+        return fixture.renderer.allocate_stage_surface(viewport);
+    });
+    const auto prior_allocations =
+        fixture.renderer.spatial_render_counters().color_target_allocations;
     REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
                               PresentationSnapshotRevision::from_number(1), {size, size}));
     fixture.renderer.begin_frame();
     bgfx::setViewFrameBuffer(ViewWorldTargetContent, fixture.framebuffer);
     bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
-    for (const auto& output : backend.frame()->outputs)
-        fixture.renderer.draw_stage_canvas(output.batch, output.geometry.viewport,
+    CHECK(fixture.renderer.spatial_render_counters().color_target_allocations ==
+          prior_allocations + (flattened ? 2 : 0));
+    for (const auto& output : backend.frame()->outputs) {
+        auto composed = compose_canvas_groups(output);
+        REQUIRE(fixture.renderer.draw_stage_surface_passes(composed.passes));
+        fixture.renderer.draw_stage_canvas(composed.batch, output.geometry.viewport,
                                            WorldCompositionPass::Ordinary);
+    }
     CHECK(fixture.renderer.spatial_render_counters().merged_quads >= 1);
     CHECK(fixture.renderer.spatial_render_counters().depth_target_allocations == 0);
     fixture.renderer.end_frame();
@@ -131,7 +158,17 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
     }
     REQUIRE(ready);
     const auto pixel = [&](unsigned x, unsigned y) { return fixture.pixels[y * size + x]; };
-    CHECK(pixel(size / 2, size / 2) == std::array<std::uint8_t, 4>{0, 0, 255, 255});
+    if (flattened) {
+        const auto center = pixel(size / 2, size / 2);
+        CHECK(center[0] >= 126);
+        CHECK(center[0] <= 129);
+        CHECK(center[1] == 0);
+        CHECK(center[2] >= 126);
+        CHECK(center[2] <= 129);
+        CHECK(center[3] == 255);
+    } else {
+        CHECK(pixel(size / 2, size / 2) == std::array<std::uint8_t, 4>{0, 0, 255, 255});
+    }
     CHECK(pixel(8, 8) == std::array<std::uint8_t, 4>{255, 0, 0, 255});
     CHECK(pixel(size - 8, size - 8) == std::array<std::uint8_t, 4>{255, 0, 0, 255});
 }

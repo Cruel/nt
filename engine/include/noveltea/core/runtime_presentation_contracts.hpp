@@ -103,6 +103,7 @@ struct PresentationInteractable {
     bool enabled = true;
     bool visible = true;
     std::optional<ResolvedRoomInteractableOccurrenceId> occurrence = std::nullopt;
+    std::optional<InteractableDefinitionId> material_definition = std::nullopt;
     bool operator==(const PresentationInteractable&) const = default;
 };
 

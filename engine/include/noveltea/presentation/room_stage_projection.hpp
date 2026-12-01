@@ -7,6 +7,8 @@
 
 namespace noveltea::core {
 
+struct MaterialParameterOperationTarget;
+
 // Legacy Scene-staged records carry invocation-qualified keys. Stage keys use their
 // authored identities instead; the mount already qualifies the invocation.
 struct RoomStageOrigins {
@@ -72,6 +74,12 @@ public:
     [[nodiscard]] static const PresentationHotspot*
     semantic_hotspot(const StageSnapshot& stages, const RuntimePresentationSnapshot& metadata,
                      const SpatialHitResult& hit);
+    // Resolve semantic instruction selectors once at the lowering boundary.
+    // Finite material sampling thereafter uses only concrete Stage Node keys.
+    [[nodiscard]] static std::vector<StageNodeKey>
+    material_operation_nodes(const StageSnapshot& stages,
+                             const RuntimePresentationSnapshot& metadata,
+                             const MaterialParameterOperationTarget& target);
 
     [[nodiscard]] Result<void, Diagnostics> recompose(const CompiledProject& project,
                                                       const runtime::RuntimeWorld& world,

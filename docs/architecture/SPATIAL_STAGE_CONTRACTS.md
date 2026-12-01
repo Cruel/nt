@@ -157,9 +157,28 @@ automatic and finite Character animation samples. Resolved material applications
 facet clocks. Resource preparation must succeed before Layout admission, and Layout edits are
 admitted as a single candidate rather than a sequence of visible mount updates.
 
-The remaining cutover work includes flattened groups, Render Surface outputs, LayoutSurface
+Canvas flatten groups own color-only Render Surface generations through the retained Stage
+frame. Nested groups submit in dependency order and composite at their parent's painter position;
+optional grids subdivide the compositing quad while retaining the same draw sampler. Group
+allocations cover the output viewport, but submission uses the clipped subtree bounds, so finite
+changes in those bounds do not require another allocation. Flatten materials sample the
+premultiplied group image. Camera-to-surface outputs also own a generation and are producers,
+not visible viewport outputs. Direct Canvas outputs need no additional surface.
+Candidate allocation or resize failure releases the candidate's generations without replacing
+the previously retained frame. Transition color-target replacement likewise prepares its new
+targets before retiring the previous ones. The RenderHost reserves 24 producer views ahead of
+the normal presentation views, including on Web; native video conversion uses the preceding
+232 views. Both targets use a 512-view bgfx configuration.
+
+Finite Sprite material transitions resolve the legacy instruction selector to concrete mounted
+node/attachment keys and interpolate uniform values between the retained endpoint revisions.
+The source and target endpoint values must both match, so a more specific inherited override
+is not inadvertently animated. Layout and Postprocess material sampling still need migration.
+
+The remaining cutover work includes named Render Surface consumers and LayoutSurface
 attachments, Input Region highlights and fully sampled transition picking, the authoritative
-operation payload and save-record migration, and atomic transition surface admission.
+operation payload and save-record migration, and end-to-end atomic host admission of transition
+surfaces and presentation frames.
 
 Disposable transform samples do not enter saved state or semantic interaction messages.
 A live admitted Region resolves to its stable gameplay target before dispatch; a typed

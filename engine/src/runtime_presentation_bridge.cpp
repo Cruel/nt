@@ -290,7 +290,8 @@ RuntimePresentationBridge::realize(const core::CoordinatedOperationDelivery& del
         std::holds_alternative<core::CharacterGestureOperation>(delivery.operation) ||
         std::holds_alternative<core::PlayMotionOperation>(delivery.operation) ||
         std::holds_alternative<core::TransitionMotionOperation>(delivery.operation) ||
-        std::holds_alternative<core::LayoutFinitePresentationOperation>(delivery.operation)) {
+        std::holds_alternative<core::LayoutFinitePresentationOperation>(delivery.operation) ||
+        std::holds_alternative<core::MaterialParameterTransitionOperation>(delivery.operation)) {
         if (m_world_transition_backend)
             return m_world_transition_backend->realize(delivery);
         m_backend_facts.push_back(

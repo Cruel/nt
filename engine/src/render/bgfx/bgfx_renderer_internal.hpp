@@ -4,13 +4,14 @@
 
 namespace noveltea::bgfx_backend {
 
-#ifdef __EMSCRIPTEN__
-inline constexpr bgfx::ViewId presentation_view_base = 0;
-#else
 // Native media conversions run before consumers. This is a per-frame GPU work budget,
 // not an occurrence count: held videos use no conversion view.
 inline constexpr bgfx::ViewId presentation_view_base = 256;
-#endif
+// At most one producer per pooled surface. Keep these views before all screen
+// composition consumers and after native media conversion.
+inline constexpr bgfx::ViewId stage_producer_capacity = 24;
+inline constexpr bgfx::ViewId stage_producer_begin =
+    presentation_view_base - stage_producer_capacity;
 
 // World postprocess resolves before GameUi; full-game postprocess precedes debug chrome.
 enum ViewId : bgfx::ViewId {

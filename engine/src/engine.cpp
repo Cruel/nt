@@ -340,8 +340,11 @@ runtime_postprocess_stack(const core::CompiledProject& project,
 Engine::Impl::Impl()
     : m_world_presentation_resources(m_assets),
       m_world_presentation(m_world_presentation_resources), m_world_hotspots(m_world_presentation),
-      m_stage_presentation(m_world_presentation_resources), m_stage_hotspots(m_stage_presentation),
-      m_stage_transitions(m_stage_presentation), m_audio(make_miniaudio_backend()),
+      m_stage_presentation(
+          m_world_presentation_resources,
+          [this](Rect viewport) { return m_renderer.allocate_stage_surface(viewport); }),
+      m_stage_hotspots(m_stage_presentation), m_stage_transitions(m_stage_presentation),
+      m_audio(make_miniaudio_backend()),
       m_screenshot_service(m_renderer, *m_job_execution.executor),
       m_checkpoint_thumbnail_captures(m_screenshot_service),
       m_layout_realizer(m_assets, m_runtime_ui), m_game_host(host::GameHost::Dependencies {
@@ -2696,7 +2699,7 @@ void Engine::Impl::resize_host(const HostSurfaceMetrics& surface)
     m_runtime_ui.resize(m_presentation);
     const Size viewport{static_cast<float>(m_renderer.reference_width()),
                         static_cast<float>(m_renderer.reference_height())};
-    auto resized = m_stage_presentation.resize(viewport);
+    auto resized = m_stage_presentation.resize(viewport, true);
     if (!resized) {
         auto diagnostics = std::move(resized).error();
         if (!diagnostics.empty())
@@ -3783,51 +3786,76 @@ void Engine::Impl::render()
                              "[runtime-presentation] WorldOverlay ordered pass range exhausted");
         };
 
-    const auto render_stage_outputs = [&](const std::vector<RealizedCanvasOutput>& outputs,
-                                          WorldCompositionPass pass) {
+    struct StageDrawOutput {
+        Rect viewport;
+        QuadBatch world;
+        QuadBatch underlay;
+    };
+    struct StageDrawPlan {
+        std::vector<CanvasSurfacePass> surfaces;
+        std::vector<StageDrawOutput> outputs;
         std::vector<OrderedWorldOverlayBatch> overlays;
-        const bool native_overlay =
-            outputs.size() == 1 && outputs.front().geometry.viewport ==
-                                       Rect{0, 0, static_cast<float>(m_renderer.reference_width()),
-                                            static_cast<float>(m_renderer.reference_height())};
+    };
+    const auto prepare_stage_outputs = [&](const std::vector<RealizedCanvasOutput>& outputs) {
+        StageDrawPlan plan;
+        const auto screen_outputs =
+            std::ranges::count_if(outputs, [](const auto& output) { return !output.surface; });
+        const bool native_overlay = screen_outputs == 1;
         for (const auto& output : outputs) {
-            QuadBatch world;
-            const auto& commands = output.batch.commands();
+            const auto viewport = output.geometry.viewport;
+            const bool use_native_overlay =
+                native_overlay &&
+                viewport == Rect{0, 0, static_cast<float>(m_renderer.reference_width()),
+                                 static_cast<float>(m_renderer.reference_height())};
+            StageDrawOutput draw{viewport, {}, {}};
+            std::optional<CanvasOutputComposition> composed;
+            if (!output.groups.empty() || output.surface) {
+                composed = compose_canvas_groups(output);
+                for (auto& surface : composed->passes)
+                    plan.surfaces.push_back(std::move(surface));
+            }
+            if (output.surface)
+                continue;
+            const auto& commands = composed ? composed->batch.commands() : output.batch.commands();
             for (std::size_t index = 0; index < commands.size(); ++index) {
                 const auto placement =
-                    index < output.geometry.sprites.size()
+                    composed ? composed->placements[index]
+                    : index < output.geometry.sprites.size()
                         ? output.geometry.sprites[index].canvas
                         : core::CanvasPlacement{.plane = core::PresentationPlane::WorldOverlay,
                                                 .painter_order =
                                                     std::numeric_limits<std::int32_t>::max()};
-                if (placement.plane == core::PresentationPlane::GameUi)
+                if (placement.plane == core::PresentationPlane::GameUi) {
+                    draw.underlay.draw(commands[index]);
                     continue;
-                if (native_overlay && placement.plane == core::PresentationPlane::WorldOverlay) {
+                }
+                if (use_native_overlay &&
+                    placement.plane == core::PresentationPlane::WorldOverlay) {
                     const auto found = std::lower_bound(
-                        overlays.begin(), overlays.end(), placement.painter_order,
+                        plan.overlays.begin(), plan.overlays.end(), placement.painter_order,
                         [](const auto& entry, auto order) { return entry.order < order; });
-                    if (found != overlays.end() && found->order == placement.painter_order)
+                    if (found != plan.overlays.end() && found->order == placement.painter_order)
                         found->batch.draw(commands[index]);
                     else {
                         OrderedWorldOverlayBatch overlay;
                         overlay.order = placement.painter_order;
                         overlay.batch.draw(commands[index]);
-                        overlays.insert(found, std::move(overlay));
+                        plan.overlays.insert(found, std::move(overlay));
                     }
                 } else {
-                    world.draw(commands[index]);
+                    draw.world.draw(commands[index]);
                 }
             }
-            m_renderer.draw_stage_canvas(world, output.geometry.viewport, pass);
+            plan.outputs.push_back(std::move(draw));
         }
-        return overlays;
+        return plan;
     };
-    const auto render_stage_revision = [&](core::PresentationSnapshotRevision revision,
-                                           WorldCompositionPass pass, bool sample_operations) {
+    const auto prepare_stage_revision = [&](core::PresentationSnapshotRevision revision,
+                                            bool sample_operations) {
         if (sample_operations && m_stage_transitions.has_targeted_operations()) {
             auto sampled = m_stage_transitions.compose(revision);
             if (sampled)
-                return render_stage_outputs(sampled.value(), pass);
+                return prepare_stage_outputs(sampled.value());
             const auto operations = m_stage_transitions.active_targeted_operations();
             for (const auto& diagnostic : sampled.error())
                 for (const auto& operation : operations)
@@ -3835,22 +3863,51 @@ void Engine::Impl::render()
             append_runtime_diagnostics(std::move(sampled).error());
         }
         if (const auto* frame = m_stage_presentation.frame(revision))
-            return render_stage_outputs(frame->outputs, pass);
-        return std::vector<OrderedWorldOverlayBatch>{};
+            return prepare_stage_outputs(frame->outputs);
+        return StageDrawPlan{};
     };
+    const auto render_stage_plan = [&](const StageDrawPlan& plan, WorldCompositionPass pass) {
+        for (const auto& output : plan.outputs)
+            m_renderer.draw_stage_canvas(output.world, output.viewport, pass);
+    };
+    StageDrawPlan current_stage_plan;
+    std::optional<StageDrawPlan> source_stage_plan;
+    bool stage_passes_ready = true;
+    if (live_stage) {
+        if (const auto revision = m_stage_presentation.revision()) {
+            const auto target_revision =
+                rendering_full_world_transition ? transition->target : *revision;
+            current_stage_plan = prepare_stage_revision(target_revision, true);
+            if (rendering_full_world_transition && transition_scene_plan->render_source &&
+                transition->source != target_revision)
+                source_stage_plan = prepare_stage_revision(transition->source, false);
+            std::vector<CanvasSurfacePass> passes;
+            if (source_stage_plan)
+                for (auto& pass : source_stage_plan->surfaces)
+                    passes.push_back(std::move(pass));
+            for (auto& pass : current_stage_plan.surfaces)
+                passes.push_back(std::move(pass));
+            auto admitted = m_renderer.draw_stage_surface_passes(passes);
+            if (!admitted) {
+                stage_passes_ready = false;
+                if (rendering_full_world_transition && !admitted.error().empty())
+                    m_stage_transitions.fail_active(admitted.error().front());
+                append_runtime_diagnostics(std::move(admitted).error());
+            }
+        }
+    }
 
-    if (rendering_full_world_transition) {
+    if (rendering_full_world_transition && stage_passes_ready) {
         if (transition_scene_plan->render_source) {
-            auto overlays =
-                render_stage_revision(transition->source, WorldCompositionPass::Source, false);
+            const auto& source = source_stage_plan ? *source_stage_plan : current_stage_plan;
+            render_stage_plan(source, WorldCompositionPass::Source);
             m_renderer.composite_world_surface_to_transition_scene(WorldCompositionPass::Source);
-            render_ordered_world_overlay(true, overlays);
+            render_ordered_world_overlay(true, source.overlays);
         }
         if (transition_scene_plan->render_target) {
-            auto overlays =
-                render_stage_revision(transition->target, WorldCompositionPass::Target, true);
+            render_stage_plan(current_stage_plan, WorldCompositionPass::Target);
             m_renderer.composite_world_surface_to_transition_scene(WorldCompositionPass::Target);
-            render_ordered_world_overlay(false, overlays);
+            render_ordered_world_overlay(false, current_stage_plan.overlays);
         }
 
         if (transition_scene_plan->blend_completed_scenes) {
@@ -3862,12 +3919,12 @@ void Engine::Impl::render()
         } else if (transition_scene_plan->render_target) {
             m_renderer.composite_world_transition_scene(WorldCompositionPass::Target);
         }
-    } else if (live_stage) {
-        auto overlays = render_stage_revision(*m_stage_presentation.revision(),
-                                              WorldCompositionPass::Ordinary, true);
+    } else if (live_stage && stage_passes_ready) {
+        render_stage_plan(current_stage_plan, WorldCompositionPass::Ordinary);
         m_renderer.composite_ordinary_world_surface();
-        render_ordered_world_overlay(false, overlays);
-    } else if (const auto* frame = m_world_presentation.frame()) {
+        render_ordered_world_overlay(false, current_stage_plan.overlays);
+    } else if (!live_stage && m_world_presentation.frame()) {
+        const auto* frame = m_world_presentation.frame();
         m_renderer.draw_world_2d(frame->world_composition_batch, WorldCompositionPass::Ordinary);
         m_renderer.composite_ordinary_world_surface();
         render_ordered_world_overlay(false, frame->world_overlay_batches);
@@ -3887,20 +3944,12 @@ void Engine::Impl::render()
         m_renderer.draw_fullscreen_color(transition_color);
     }
     m_renderer.composite_postprocess_surface(PostprocessScope::World);
-    if (live_stage) {
-        if (const auto* frame = m_stage_presentation.frame())
-            for (const auto& output : frame->outputs) {
-                QuadBatch underlay;
-                const auto& commands = output.batch.commands();
-                for (std::size_t index = 0;
-                     index < output.geometry.sprites.size() && index < commands.size(); ++index)
-                    if (output.geometry.sprites[index].canvas.plane ==
-                        core::PresentationPlane::GameUi)
-                        underlay.draw(commands[index]);
-                m_renderer.draw_stage_canvas(underlay, output.geometry.viewport,
-                                             WorldCompositionPass::GameUiUnderlay);
-            }
-    } else if (const auto* frame = m_world_presentation.frame()) {
+    if (live_stage && stage_passes_ready) {
+        for (const auto& output : current_stage_plan.outputs)
+            m_renderer.draw_stage_canvas(output.underlay, output.viewport,
+                                         WorldCompositionPass::GameUiUnderlay);
+    } else if (!live_stage && m_world_presentation.frame()) {
+        const auto* frame = m_world_presentation.frame();
         m_renderer.draw_world_2d(frame->game_ui_underlay_batch,
                                  WorldCompositionPass::GameUiUnderlay);
     }

@@ -164,11 +164,12 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     AssetWorldPresentationResourceResolver m_world_presentation_resources;
     WorldPresentationBackend m_world_presentation;
     WorldHotspotController m_world_hotspots;
+    Platform m_platform;
+    Renderer m_renderer;
     StagePresentationBackend m_stage_presentation;
     StageInputController m_stage_hotspots;
     StageTransitionBackend m_stage_transitions;
     AudioSystem m_audio;
-    Platform m_platform;
     PresentationSettings m_presentation_settings{};
     PresentationMetrics m_presentation{};
     struct AuthoredPreviewBaseline {
@@ -178,7 +179,6 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     std::optional<AuthoredPreviewBaseline> m_authored_preview_baseline;
     std::optional<core::editor::TypedEditorAuthoredPreviewEnvironment>
         m_authored_preview_environment;
-    Renderer m_renderer;
     host::ScreenshotService m_screenshot_service;
     host::CheckpointThumbnailCaptureCoordinator m_checkpoint_thumbnail_captures;
     script::ScriptRuntime m_scripts;

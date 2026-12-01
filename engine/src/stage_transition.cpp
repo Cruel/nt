@@ -1,6 +1,8 @@
 #include "noveltea/stage_transition.hpp"
 
 #include "noveltea/presentation/presentation_operation_requests.hpp"
+#include "noveltea/presentation/room_stage_projection.hpp"
+#include "noveltea/render/material_parameter_value.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -43,6 +45,52 @@ animation::TweenEasing easing(core::PresentationEasing value)
         return animation::TweenEasing::Linear;
     }
     return animation::TweenEasing::Linear;
+}
+
+ShaderUniformValue interpolate_uniform(const ShaderUniformValue& source,
+                                       const ShaderUniformValue& target, float t)
+{
+    return std::visit(
+        [&](const auto& from) -> ShaderUniformValue {
+            using T = std::decay_t<decltype(from)>;
+            const auto* to = std::get_if<T>(&target);
+            if (!to)
+                return target;
+            if constexpr (std::is_same_v<T, float>)
+                return std::lerp(from, *to, t);
+            else if constexpr (std::is_same_v<T, int>)
+                return static_cast<int>(
+                    std::lround(std::lerp(static_cast<double>(from), static_cast<double>(*to), t)));
+            else if constexpr (std::is_same_v<T, ShaderColor>)
+                return ShaderColor{std::lerp(from.r, to->r, t), std::lerp(from.g, to->g, t),
+                                   std::lerp(from.b, to->b, t), std::lerp(from.a, to->a, t)};
+            else if constexpr (std::is_same_v<T, std::array<float, 2>> ||
+                               std::is_same_v<T, std::array<float, 3>> ||
+                               std::is_same_v<T, std::array<float, 4>>) {
+                auto value = from;
+                for (std::size_t i = 0; i < value.size(); ++i)
+                    value[i] = std::lerp(from[i], (*to)[i], t);
+                return value;
+            } else
+                return t < 1 ? source : target;
+        },
+        source);
+}
+
+std::optional<core::compiled::MaterialParameterValue>
+literal_parameter(const StageSpriteResource& sprite, std::string_view name)
+{
+    if (!sprite.visual.material)
+        return std::nullopt;
+    const auto& parameters = sprite.visual.material->parameters;
+    const auto parameter =
+        std::ranges::find_if(parameters, [&](const auto& value) { return value.name == name; });
+    if (parameter == parameters.end())
+        return std::nullopt;
+    if (const auto* literal =
+            std::get_if<core::compiled::MaterialApplicationLiteralSource>(&parameter->source))
+        return literal->value;
+    return std::nullopt;
 }
 
 const core::MountedStage* mounted(const RealizedStageFrame& frame, const core::StageMountKey& key)
@@ -317,6 +365,39 @@ StageTransitionBackend::realize(const core::CoordinatedOperationDelivery& delive
                 return std::nullopt;
             } else if constexpr (std::is_same_v<T, core::LayoutFinitePresentationOperation>) {
                 return value.target;
+            } else if constexpr (std::is_same_v<T, core::MaterialParameterTransitionOperation>) {
+                const auto from = render_material_parameter_value(value.source_value);
+                const auto to = render_material_parameter_value(value.target_value);
+                if (!from || !to || from->index() != to->index())
+                    return std::nullopt;
+                MaterialBlend blend{{}, value.target.parameter, *from, *to};
+                if (const auto* metadata = m_stages.snapshot(common.revisions.target)) {
+                    const auto keys = core::RoomStageProjection::material_operation_nodes(
+                        *target->snapshot, *metadata, value.target);
+                    for (const auto& key : keys) {
+                        const auto* stage = mounted(*target, key.mount);
+                        if (!stage)
+                            continue;
+                        const auto selected = std::ranges::find_if(
+                            stage->nodes, [&](const auto& node) { return node.key == key; });
+                        if (selected == stage->nodes.end())
+                            continue;
+                        for (const auto& [sprite_key, sprite] : target->sprites) {
+                            if (sprite_key.node != selected->occurrence ||
+                                literal_parameter(sprite, value.target.parameter) !=
+                                    std::optional{value.target_value})
+                                continue;
+                            const auto before = source->sprites.find(sprite_key);
+                            // A more specific override can suppress an inherited
+                            // material-wide/definition update. Do not tween it.
+                            if (before != source->sprites.end() &&
+                                literal_parameter(before->second, value.target.parameter) ==
+                                    std::optional{value.source_value})
+                                blend.sprites.push_back(sprite_key);
+                        }
+                    }
+                }
+                return blend;
             } else if constexpr (std::is_same_v<T, core::CharacterGestureOperation>) {
                 const auto* selected = std::get_if<core::StageNodeOperationTarget>(&domain);
                 if (!selected)
@@ -660,6 +741,24 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
             output.geometry.camera_zoom = geometry.value().camera_zoom;
         }
         for (const auto& active : m_active) {
+            if (const auto* material = std::get_if<MaterialBlend>(&active.effect)) {
+                const auto value =
+                    interpolate_uniform(material->source, material->target, progress(active));
+                for (auto& item : items) {
+                    const StageSpriteKey key{item.sprite.node, item.sprite.attachment_index};
+                    if (std::ranges::find(material->sprites, key) == material->sprites.end())
+                        continue;
+                    auto& uniforms = item.command.material_uniform_overrides;
+                    const auto found = std::ranges::find_if(uniforms, [&](const auto& uniform) {
+                        return uniform.name == material->parameter;
+                    });
+                    if (found != uniforms.end())
+                        found->value = value;
+                    else
+                        uniforms.push_back({material->parameter, value});
+                }
+                continue;
+            }
             if (const auto* gesture = std::get_if<SpriteTrackEffect>(&active.effect)) {
                 const auto* root = operation_node(*current, *current_stage, gesture->target);
                 const auto elapsed = static_cast<std::uint64_t>(

@@ -380,6 +380,84 @@ TEST_CASE("Stage transitions retain both revisions and obey their clock domain",
     CHECK_FALSE(transitions.render_state());
 }
 
+TEST_CASE("Stage material transition samples only its addressed Sprite", "[spatial][stage-backend]")
+{
+    EmptyWorldResources resources;
+    StagePresentationBackend stages(resources);
+    StageOccurrences occurrences;
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    const auto material = id<core::MaterialId>("paint");
+    const auto make = [&](std::uint64_t revision, double strength) {
+        StageNode camera{.id = id<StageNodeId>("camera")};
+        camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+        const auto sprite = [&](const char* name, double value) {
+            StageNode node{.id = id<StageNodeId>(name)};
+            node.attachments.emplace_back(
+                core::Visual{.source = std::nullopt,
+                             .material =
+                                 compiled::MaterialApplication{
+                                     material,
+                                     {{"strength", compiled::MaterialParameterType::Float,
+                                       compiled::MaterialApplicationLiteralSource{value}}},
+                                     {}},
+                             .color = Color{1, 1, 1, 1},
+                             .bounds = {0, 0, 100, 100}});
+            return node;
+        };
+        Stage stage{id<StageId>("canvas"),
+                    StageSpace::Canvas2D,
+                    {camera, sprite("background", strength), sprite("unrelated", 1.0)},
+                    {{{{}, {camera.id}}, ViewportOutput{}}}};
+        SpatialDefinitions definitions;
+        definitions.stages.emplace(stage.id, stage);
+        REQUIRE(occurrences.recompose(definitions,
+                                      {{{owner, id<StageMountSlotId>("default")}, stage.id}}));
+        auto result = snapshot(revision);
+        result.background = PresentationBackground{owner,
+                                                   std::nullopt,
+                                                   std::nullopt,
+                                                   std::nullopt,
+                                                   compiled::BackgroundFit::Cover,
+                                                   material,
+                                                   {},
+                                                   {}};
+        result.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+        return result;
+    };
+    const auto first = make(1, 0.0);
+    REQUIRE(stages.reconcile(first, {100, 100}));
+    const auto second = make(2, 1.0);
+    REQUIRE(stages.reconcile(second, {100, 100}));
+    StageTransitionBackend transitions(stages);
+    REQUIRE(transitions.realize(
+        targeted_delivery(30, MaterialParameterTransitionOperation{
+                                  common(30),
+                                  {owner, BackgroundMaterialOccurrence{}, material, "strength"},
+                                  0.0,
+                                  1.0,
+                                  std::nullopt})));
+    RuntimeClockUpdate clocks;
+    clocks.gameplay_delta = std::chrono::milliseconds{50};
+    transitions.advance(clocks);
+    const auto check = [&](float expected) {
+        const auto composed = transitions.compose(second.revision);
+        REQUIRE(composed);
+        REQUIRE(composed.value().size() == 1);
+        const auto& output = composed.value().front();
+        REQUIRE(output.batch.commands().size() == 2);
+        CHECK(
+            std::get<float>(output.batch.commands()[0].material_uniform_overrides.front().value) ==
+            Catch::Approx(expected));
+        CHECK(
+            std::get<float>(output.batch.commands()[1].material_uniform_overrides.front().value) ==
+            Catch::Approx(1.0f));
+    };
+    check(0.5f);
+    transitions.snap_to_target(PresentationOperationId::from_number(30));
+    check(1.0f);
+}
+
 TEST_CASE("world transition backend keeps causal barrier until exact completion acknowledgement")
 {
     EmptyWorldResources resources;

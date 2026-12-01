@@ -100,6 +100,42 @@ bool set_quad_buffers(const QuadCommand& command)
     const auto layout = quad_vertex_layout();
     bgfx::TransientVertexBuffer tvb;
     bgfx::TransientIndexBuffer tib;
+    if (command.grid) {
+        const std::uint32_t columns = (*command.grid)[0], rows = (*command.grid)[1];
+        const std::uint64_t count = (std::uint64_t{columns} + 1) * (std::uint64_t{rows} + 1);
+        if (!columns || !rows || count > 65536 ||
+            !RenderPassContext::allocate_transient(layout, static_cast<std::uint32_t>(count),
+                                                   columns * rows * 6, tvb, tib))
+            return false;
+        QuadVertex corners[4];
+        write_quad_vertices(command, 1.0f, corners);
+        auto* vertices = reinterpret_cast<QuadVertex*>(tvb.data);
+        auto* grid_indices = reinterpret_cast<std::uint16_t*>(tib.data);
+        for (std::uint32_t y = 0; y <= rows; ++y)
+            for (std::uint32_t x = 0; x <= columns; ++x) {
+                const float u = static_cast<float>(x) / columns, v = static_cast<float>(y) / rows;
+                const auto blend = [&](float QuadVertex::*field) {
+                    return std::lerp(std::lerp(corners[0].*field, corners[1].*field, u),
+                                     std::lerp(corners[3].*field, corners[2].*field, u), v);
+                };
+                vertices[y * (columns + 1) + x] = {blend(&QuadVertex::x), blend(&QuadVertex::y),
+                                                   blend(&QuadVertex::u), blend(&QuadVertex::v),
+                                                   corners[0].r,          corners[0].g,
+                                                   corners[0].b,          corners[0].a};
+            }
+        std::size_t index = 0;
+        for (std::uint32_t y = 0; y < rows; ++y)
+            for (std::uint32_t x = 0; x < columns; ++x) {
+                const auto a = static_cast<std::uint16_t>(y * (columns + 1) + x);
+                const auto b = static_cast<std::uint16_t>(a + 1);
+                const auto d = static_cast<std::uint16_t>(a + columns + 1);
+                const auto c = static_cast<std::uint16_t>(d + 1);
+                for (auto vertex : {a, b, c, a, c, d})
+                    grid_indices[index++] = vertex;
+            }
+        RenderPassContext::bind_transient(tvb, tib);
+        return true;
+    }
     if (!RenderPassContext::allocate_transient(layout, 4, 6, tvb, tib)) {
         return false;
     }
@@ -171,7 +207,8 @@ void submit_ordered_quads(RenderHost& host, const QuadBatch& batch, float opacit
     std::size_t i = 0;
     while (i < commands.size()) {
         const auto& command = commands[i];
-        if (command.material.valid() || command.video_alpha_mask || command.video_alpha_required) {
+        if (command.material.valid() || command.video_alpha_mask || command.video_alpha_required ||
+            command.surface_source || command.grid) {
             submit_single(command, get_view(command));
             ++i;
             continue;
@@ -185,7 +222,8 @@ void submit_ordered_quads(RenderHost& host, const QuadBatch& batch, float opacit
         std::size_t end = i + 1;
         while (end < commands.size() && end - i < max_quads) {
             const auto& next = commands[end];
-            if (next.material.valid() || next.video_alpha_mask || next.video_alpha_required)
+            if (next.material.valid() || next.video_alpha_mask || next.video_alpha_required ||
+                next.surface_source || next.grid)
                 break;
             const auto next_handle = bgfx::TextureHandle{next.texture.handle};
             const bool next_textured = next.texture.valid() && bgfx::isValid(next_handle);
@@ -371,6 +409,109 @@ void Renderer::draw_stage_canvas(const QuadBatch& batch, Rect viewport, WorldCom
             m_render_host->record_merge(merged);
         },
         scissor, m_white_texture, m_sampler, m_quad_program);
+}
+
+core::Result<RenderSurfaceLease, core::Diagnostics> Renderer::allocate_stage_surface(Rect viewport)
+{
+    using Result = core::Result<RenderSurfaceLease, core::Diagnostics>;
+    if (!m_initialized || reference_width() <= 0 || reference_height() <= 0)
+        return Result::failure({{.code = "stage.surface_renderer_unavailable",
+                                 .message = "Stage RenderHost is not initialized"}});
+    const auto width = std::ceil(viewport.width * world_raster().size.width / reference_width());
+    const auto height =
+        std::ceil(viewport.height * world_raster().size.height / reference_height());
+    if (!std::isfinite(width) || !std::isfinite(height) || width <= 0 || height <= 0 ||
+        width > UINT16_MAX || height > UINT16_MAX)
+        return Result::failure({{.code = "stage.surface_extent_invalid",
+                                 .message = "Invalid Stage surface raster extent"}});
+    const RenderSurfaceExtent extent{static_cast<std::uint16_t>(width),
+                                     static_cast<std::uint16_t>(height)};
+    auto allocated = m_render_host->create_color_surface(extent);
+    if (!allocated)
+        return Result::failure({allocated.error()});
+    if (!m_surface_lifetime)
+        m_surface_lifetime = std::make_shared<int>(0);
+    const std::weak_ptr<int> lifetime = m_surface_lifetime;
+    return Result::success(
+        RenderSurfaceLease(new RetainedRenderSurface{allocated.value(), extent},
+                           [this, lifetime](const RetainedRenderSurface* resource) {
+                               if (!lifetime.expired())
+                                   (void)m_render_host->release_surface(resource->surface);
+                               delete resource;
+                           }));
+}
+
+core::Result<void, core::Diagnostics>
+Renderer::draw_stage_surface_passes(std::span<const CanvasSurfacePass> passes)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (passes.empty())
+        return Result::success();
+    if (passes.size() > static_cast<std::size_t>(stage_producer_capacity - m_stage_producer_count))
+        return Result::failure({{.code = "stage.surface_pass_capacity",
+                                 .message = "Stage surface producer view budget exhausted"}});
+    std::vector<RenderPassDeclaration> declarations;
+    declarations.reserve(passes.size());
+    for (const auto& pass : passes) {
+        if (!pass.target || !m_render_host->live(pass.target->surface) ||
+            !std::isfinite(pass.viewport.x) || !std::isfinite(pass.viewport.y) ||
+            !std::isfinite(pass.viewport.width) || !std::isfinite(pass.viewport.height) ||
+            pass.viewport.width <= 0 || pass.viewport.height <= 0)
+            return Result::failure({{.code = "stage.surface_stale",
+                                     .message = "Stage surface generation is unavailable"}});
+        const auto view = static_cast<std::uint16_t>(stage_producer_begin + m_stage_producer_count +
+                                                     declarations.size());
+        const auto* caps = bgfx::getCaps();
+        if (!caps || view >= caps->limits.maxViews)
+            return Result::failure(
+                {{.code = "stage.surface_view_unavailable",
+                  .message = "Stage producer view is not available on this device"}});
+        RenderPassDeclaration declaration{pass.target->surface, {}, view, view};
+        for (const auto& command : pass.batch.commands())
+            if (command.surface_source &&
+                std::ranges::find(declaration.inputs, *command.surface_source) ==
+                    declaration.inputs.end())
+                declaration.inputs.push_back(*command.surface_source);
+        declarations.push_back(std::move(declaration));
+    }
+    // Admit the entire dependency graph before touching any candidate target.
+    const auto admitted = m_render_host->declare_passes(declarations);
+    if (!admitted)
+        return Result::failure({admitted.error()});
+    for (std::size_t index = 0; index < passes.size(); ++index)
+        if (!bind_surface_target(declarations[index].first_view, passes[index].target->surface))
+            return Result::failure({{.code = "stage.surface_bind_failed",
+                                     .message = "Stage surface pass could not bind its target"}});
+    for (std::size_t index = 0; index < passes.size(); ++index) {
+        const auto& pass = passes[index];
+        const auto view = declarations[index].first_view;
+        const auto& extent = pass.target->extent;
+        bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
+        bgfx::setViewRect(view, 0, 0, extent.width, extent.height);
+        bgfx::setViewClear(view, BGFX_CLEAR_COLOR, 0x00000000);
+        float ortho[16]{};
+        ortho[0] = 2 / pass.viewport.width;
+        ortho[5] = -2 / pass.viewport.height;
+        ortho[10] = 1;
+        ortho[12] = -1 - 2 * pass.viewport.x / pass.viewport.width;
+        ortho[13] = 1 + 2 * pass.viewport.y / pass.viewport.height;
+        ortho[15] = 1;
+        bgfx::setViewTransform(view, nullptr, ortho);
+        touch_spatial_view(view);
+        const RasterScissor clip{0, 0, extent.width, extent.height};
+        submit_ordered_quads(
+            *m_render_host, pass.batch, 1, [view](const QuadCommand&) { return view; },
+            [this, clip](const QuadCommand& command, bgfx::ViewId target) {
+                submit_quad(command, target, 1, clip);
+            },
+            [this](bgfx::ViewId target, std::uint32_t merged) {
+                record_spatial_view(target);
+                m_render_host->record_merge(merged);
+            },
+            clip, m_white_texture, m_sampler, m_quad_program);
+    }
+    m_stage_producer_count += static_cast<std::uint16_t>(passes.size());
+    return Result::success();
 }
 
 bool Renderer::prepare_ordinary_world_surface()
@@ -885,56 +1026,88 @@ bool Renderer::prepare_world_transition_surfaces(WorldTransitionSceneMode mode)
     const bool world_dimensions_changed = m_world_transition_world_width != world_width ||
                                           m_world_transition_world_height != world_height ||
                                           m_world_transition_world_policy != world_raster().policy;
-    if (world_dimensions_changed) {
-        for (auto& target : m_world_transition_world_targets)
-            destroy_target(target, m_world_transition_surface_diagnostics.world_target_retirements);
-        m_world_transition_world_width = 0;
-        m_world_transition_world_height = 0;
-    }
-
     const bool scene_dimensions_changed = m_world_transition_scene_width != scene_width ||
                                           m_world_transition_scene_height != scene_height;
-    if (scene_dimensions_changed) {
-        for (auto& target : m_world_transition_scene_targets)
-            destroy_target(target,
-                           m_world_transition_surface_diagnostics.native_scene_target_retirements);
-        m_world_transition_scene_count = 0;
-        m_world_transition_scene_width = 0;
-        m_world_transition_scene_height = 0;
-    }
-
-    for (auto& target : m_world_transition_world_targets) {
+    auto world_targets = world_dimensions_changed ? std::array<RenderSurface, 2>{}
+                                                  : m_world_transition_world_targets;
+    auto scene_targets = scene_dimensions_changed ? std::array<RenderSurface, 2>{}
+                                                  : m_world_transition_scene_targets;
+    std::vector<RenderSurface> allocated;
+    auto counters = m_world_transition_surface_diagnostics;
+    const auto rollback = [&]() {
+        for (auto target : allocated)
+            (void)release_surface(target);
+        return false;
+    };
+    for (auto& target : world_targets) {
         if (valid_target(target)) {
-            ++m_world_transition_surface_diagnostics.world_target_reuses;
+            ++counters.world_target_reuses;
             continue;
         }
-        if (!allocate_surface(target, world_width, world_height)) {
-            destroy_world_transition_surfaces();
-            return false;
-        }
-        ++m_world_transition_surface_diagnostics.world_target_allocations;
+        if (!allocate_surface(target, world_width, world_height))
+            return rollback();
+        allocated.push_back(target);
+        ++counters.world_target_allocations;
     }
+
+    for (std::size_t index = 0; index < required_scene_count; ++index) {
+        auto& target = scene_targets[index];
+        if (valid_target(target)) {
+            ++counters.native_scene_target_reuses;
+            continue;
+        }
+        if (!allocate_surface(target, scene_width, scene_height))
+            return rollback();
+        allocated.push_back(target);
+        ++counters.native_scene_target_allocations;
+    }
+    for (std::size_t index = required_scene_count; index < scene_targets.size(); ++index)
+        scene_targets[index] = {};
+
+    std::vector<RenderPassDeclaration> declarations{
+        {world_targets[0], {}, ViewWorldSourceBackground, ViewWorldSourceContent},
+        {world_targets[1], {}, ViewWorldTargetBackground, ViewWorldTargetContent}};
+    for (const auto pass : {WorldCompositionPass::Source, WorldCompositionPass::Target}) {
+        if (!transition_mode_uses_pass(mode, pass))
+            continue;
+        const auto index = transition_scene_target_index(mode, pass);
+        const auto view = transition_scene_composite_view(pass);
+        declarations.push_back({scene_targets[index],
+                                {world_targets[transition_world_target_index(pass)]},
+                                view,
+                                static_cast<std::uint16_t>(pass == WorldCompositionPass::Source
+                                                               ? ViewWorldSourceOverlayEnd
+                                                               : ViewWorldTargetOverlayEnd)});
+    }
+    if (!m_render_host->declare_passes(declarations))
+        return rollback();
+    const auto bind_world = [&](bgfx::ViewId background, bgfx::ViewId content,
+                                RenderSurface target) {
+        return bind_surface_target(background, target) && bind_surface_target(content, target);
+    };
+    if (!bind_world(ViewWorldSourceBackground, ViewWorldSourceContent, world_targets[0]) ||
+        !bind_world(ViewWorldTargetBackground, ViewWorldTargetContent, world_targets[1]))
+        return rollback();
+    for (const auto pass : {WorldCompositionPass::Source, WorldCompositionPass::Target})
+        if (transition_mode_uses_pass(mode, pass) &&
+            !bind_surface_target(transition_scene_composite_view(pass),
+                                 scene_targets[transition_scene_target_index(mode, pass)]))
+            return rollback();
+
+    // Only retire the previous generations after all replacement allocations
+    // and pass declarations have been admitted.
+    for (auto target : m_world_transition_world_targets)
+        if (std::ranges::find(world_targets, target) == world_targets.end())
+            destroy_target(target, counters.world_target_retirements);
+    for (auto target : m_world_transition_scene_targets)
+        if (std::ranges::find(scene_targets, target) == scene_targets.end())
+            destroy_target(target, counters.native_scene_target_retirements);
+    m_world_transition_world_targets = world_targets;
+    m_world_transition_scene_targets = scene_targets;
+    m_world_transition_surface_diagnostics = counters;
     m_world_transition_world_width = world_width;
     m_world_transition_world_height = world_height;
     m_world_transition_world_policy = world_raster().policy;
-
-    for (std::size_t index = 0; index < required_scene_count; ++index) {
-        auto& target = m_world_transition_scene_targets[index];
-        if (valid_target(target)) {
-            ++m_world_transition_surface_diagnostics.native_scene_target_reuses;
-            continue;
-        }
-        if (!allocate_surface(target, scene_width, scene_height)) {
-            destroy_world_transition_surfaces();
-            return false;
-        }
-        ++m_world_transition_surface_diagnostics.native_scene_target_allocations;
-    }
-    for (std::size_t index = required_scene_count; index < m_world_transition_scene_targets.size();
-         ++index) {
-        destroy_target(m_world_transition_scene_targets[index],
-                       m_world_transition_surface_diagnostics.native_scene_target_retirements);
-    }
     m_world_transition_scene_width = scene_width;
     m_world_transition_scene_height = scene_height;
     m_world_transition_scene_count = required_scene_count;
@@ -947,45 +1120,28 @@ bool Renderer::prepare_world_transition_surfaces(WorldTransitionSceneMode mode)
 
     const auto configure_world = [&](bgfx::ViewId background, bgfx::ViewId content,
                                      RenderSurface target) {
-        if (!declare_surface_producer(target, background, content) ||
-            !bind_surface_target(background, target) || !bind_surface_target(content, target))
-            return false;
+        (void)target;
         bgfx::setViewRect(background, 0, 0, world_width, world_height);
         bgfx::setViewRect(content, 0, 0, world_width, world_height);
         bgfx::setViewClear(background, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x20242cff, 1.0f, 0);
         touch_spatial_view(background);
         touch_spatial_view(content);
-        return true;
     };
-    if (!configure_world(ViewWorldSourceBackground, ViewWorldSourceContent,
-                         m_world_transition_world_targets[0]) ||
-        !configure_world(ViewWorldTargetBackground, ViewWorldTargetContent,
-                         m_world_transition_world_targets[1])) {
-        destroy_world_transition_surfaces();
-        return false;
-    }
+    configure_world(ViewWorldSourceBackground, ViewWorldSourceContent,
+                    m_world_transition_world_targets[0]);
+    configure_world(ViewWorldTargetBackground, ViewWorldTargetContent,
+                    m_world_transition_world_targets[1]);
 
     const auto configure_scene = [&](WorldCompositionPass pass) {
         if (!transition_mode_uses_pass(mode, pass))
-            return true;
-        const auto target_index = transition_scene_target_index(mode, pass);
+            return;
         const auto view = transition_scene_composite_view(pass);
-        if (!declare_surface_producer(m_world_transition_scene_targets[target_index], view,
-                                      pass == WorldCompositionPass::Source
-                                          ? ViewWorldSourceOverlayEnd
-                                          : ViewWorldTargetOverlayEnd) ||
-            !bind_surface_target(view, m_world_transition_scene_targets[target_index]))
-            return false;
         bgfx::setViewRect(view, 0, 0, scene_width, scene_height);
         bgfx::setViewClear(view, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x20242cff, 1.0f, 0);
         touch_spatial_view(view);
-        return true;
     };
-    if (!configure_scene(WorldCompositionPass::Source) ||
-        !configure_scene(WorldCompositionPass::Target)) {
-        destroy_world_transition_surfaces();
-        return false;
-    }
+    configure_scene(WorldCompositionPass::Source);
+    configure_scene(WorldCompositionPass::Target);
 
     SDL_LogDebug(
         SDL_LOG_CATEGORY_APPLICATION,
@@ -1238,6 +1394,19 @@ void Renderer::submit_quad(const QuadCommand& command, std::uint16_t view, float
 {
     QuadCommand adjusted = command;
     adjusted.color.a *= opacity;
+    if (adjusted.surface_source) {
+        const auto sampled = m_render_host->sampler_texture(*adjusted.surface_source, view);
+        if (!sampled)
+            return;
+        adjusted.texture = Texture{sampled.value().idx};
+        adjusted.uv = RenderHost::surface_uv(adjusted.uv);
+        if (adjusted.material.valid()) {
+            (void)submit_material_quad(adjusted, view, raster_clip);
+        } else {
+            submit_premultiplied_quad(adjusted, view, true, raster_clip);
+        }
+        return;
+    }
     if (adjusted.video_alpha_required && !adjusted.video_alpha_mask)
         return;
     if (adjusted.material.valid()) {
@@ -1303,8 +1472,19 @@ bool Renderer::submit_material_quad(const QuadCommand& command, std::uint16_t vi
     } else {
         if (!m_shader_materials)
             return false;
-        bound = m_render_host->material_binder->bind_material(*m_shader_materials, command.material,
-                                                              bind_inputs, &diagnostics);
+        if (command.surface_source) {
+            const std::array surfaces{
+                RenderSurfaceSamplerBinding{"s_texColor", *command.surface_source}};
+            const auto result = m_render_host->pass(view).bind_material(
+                *m_shader_materials, command.material, bind_inputs, surfaces, std::nullopt,
+                &diagnostics);
+            if (!result)
+                return false;
+            bound = result.value();
+        } else {
+            bound = m_render_host->material_binder->bind_material(
+                *m_shader_materials, command.material, bind_inputs, &diagnostics);
+        }
     }
     for (const auto& diagnostic : diagnostics) {
         SDL_Log("[renderer] material diagnostic: %s: %s", diagnostic.context.c_str(),
@@ -1333,7 +1513,11 @@ bool Renderer::submit_material_quad(const QuadCommand& command, std::uint16_t vi
                     resolved.program->fragment.path.starts_with("system:/shaders/bgfx/") &&
                     resolved.program->fragment.path.ends_with("/quad.fs.bin");
         }
-        if (system_quad && command.video_alpha_mask) {
+        if (system_quad && command.surface_source) {
+            if (!bgfx::isValid(bgfx::ProgramHandle{m_premultiplied_quad_program}))
+                return false;
+            bound.program = bgfx::ProgramHandle{m_premultiplied_quad_program};
+        } else if (system_quad && command.video_alpha_mask) {
             if (!bgfx::isValid(bgfx::ProgramHandle{m_video_alpha_program}))
                 return false;
             bound.program = bgfx::ProgramHandle{m_video_alpha_program};
@@ -1460,7 +1644,8 @@ void Renderer::submit_default_quad(const QuadCommand& command, std::uint16_t vie
         bgfx::ProgramHandle{masked ? m_video_alpha_program : m_quad_program});
 }
 
-void Renderer::submit_premultiplied_quad(const QuadCommand& command, std::uint16_t view, bool blend)
+void Renderer::submit_premultiplied_quad(const QuadCommand& command, std::uint16_t view, bool blend,
+                                         std::optional<RasterScissor> raster_clip)
 {
     if (!set_quad_buffers(command))
         return;
@@ -1476,7 +1661,13 @@ void Renderer::submit_premultiplied_quad(const QuadCommand& command, std::uint16
     if (blend)
         state |= BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA);
     bgfx::setState(state);
-    bgfx::setScissor(UINT16_MAX);
+    if (raster_clip)
+        bgfx::setScissor(static_cast<std::uint16_t>(raster_clip->x),
+                         static_cast<std::uint16_t>(raster_clip->y),
+                         static_cast<std::uint16_t>(raster_clip->width),
+                         static_cast<std::uint16_t>(raster_clip->height));
+    else
+        bgfx::setScissor(UINT16_MAX);
     record_spatial_view(view);
     m_render_host->pass(view).submit(bgfx::ProgramHandle{m_premultiplied_quad_program});
 }
