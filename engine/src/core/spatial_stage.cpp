@@ -683,8 +683,12 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
     std::vector<StageDrawItem> ordering;
     ordering.reserve(stage.nodes.size());
     for (const auto& node : stage.nodes) {
+        const auto parent = node.parent ? visibility.find(*node.parent) : visibility.end();
+        if (node.parent && parent == visibility.end())
+            return fail<CanvasStageOutputFrame>("spatial.invalid_parent",
+                                                "Canvas parent must precede its child");
         visibility.emplace(node.occurrence,
-                           node.visible && (!node.parent || visibility.at(*node.parent)));
+                           node.visible && (!node.parent || parent->second));
         ordering.push_back({node.canvas});
     }
     auto sorted = stage_draw_order(stage.space, ordering);
@@ -693,7 +697,8 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
     std::vector<std::vector<CanvasInputTarget>> input_by_node;
     for (const auto index : sorted.value()) {
         const auto& node = stage.nodes[index];
-        if (!visibility.at(node.occurrence))
+        const auto shown = visibility.find(node.occurrence);
+        if (shown == visibility.end() || !shown->second)
             continue;
         const auto view = canvas_view_matrix(*projection, camera_world, target_viewport,
                                              node.canvas.zpos, node.canvas.zzoom);
