@@ -1008,7 +1008,7 @@ TEST_CASE("Interactable Material Application overrides reach the draw command")
                                       true,
                                       true});
     snapshot.material_parameters.push_back(
-        {owner, InteractableMaterialOccurrence{interactable}, material, "u_amount",
+        {owner, stage_interactable_material(snapshot.interactables.back()), material, "u_amount",
          compiled::MaterialParameterValue{0.5}, std::nullopt, MaterialClockPolicy::Gameplay});
 
     REQUIRE(backend.reconcile(snapshot, {1000.0f, 500.0f}));
@@ -1060,7 +1060,6 @@ TEST_CASE("Engine2D Material Applications reach background prop environment and 
         .material_texture_overrides = {{"s_noise", "project:/assets/background-noise.png"}},
     };
 
-    const auto prop_instance = id<PresentationPropInstanceId>("room-6-atrium-prop-banner");
     snapshot.props.push_back(PresentationProp{
         .key = RoomPropPresentationKey{room, id<RoomPropId>("banner")},
         .owner = owner,
@@ -1101,20 +1100,18 @@ TEST_CASE("Engine2D Material Applications reach background prop environment and 
         {"s_noise", "project:/assets/actor-noise.png"}};
     snapshot.actors.push_back(hero);
 
+    snapshot.material_parameters.push_back({owner, stage_background_material(), background_material,
+                                            "u_amount", compiled::MaterialParameterValue{0.1},
+                                            std::nullopt, MaterialClockPolicy::Gameplay});
     snapshot.material_parameters.push_back(
-        {owner, BackgroundMaterialOccurrence{}, background_material, "u_amount",
-         compiled::MaterialParameterValue{0.1}, std::nullopt, MaterialClockPolicy::Gameplay});
-    snapshot.material_parameters.push_back(
-        {owner, PropMaterialOccurrence{prop_instance}, prop_material, "u_amount",
+        {owner, stage_room_prop_material(room, id<RoomPropId>("banner")), prop_material, "u_amount",
          compiled::MaterialParameterValue{0.2}, std::nullopt, MaterialClockPolicy::Gameplay});
     snapshot.material_parameters.push_back(
-        {owner, EnvironmentMaterialOccurrence{environment_instance}, environment_material,
-         "u_amount", compiled::MaterialParameterValue{0.3}, std::nullopt,
-         MaterialClockPolicy::Gameplay});
+        {owner, stage_environment_material(environment_instance), environment_material, "u_amount",
+         compiled::MaterialParameterValue{0.3}, std::nullopt, MaterialClockPolicy::Gameplay});
     snapshot.material_parameters.push_back(
-        {owner, ActorMaterialOccurrence{hero.key, hero.layers.front().id}, actor_material,
-         "u_amount", compiled::MaterialParameterValue{0.4}, std::nullopt,
-         MaterialClockPolicy::Gameplay});
+        {owner, stage_actor_material(hero.key, hero.layers.front().id), actor_material, "u_amount",
+         compiled::MaterialParameterValue{0.4}, std::nullopt, MaterialClockPolicy::Gameplay});
 
     REQUIRE(backend.reconcile(snapshot, {1000.0f, 500.0f}));
     REQUIRE(backend.frame());

@@ -138,20 +138,7 @@ std::string actor_id(const ActorPresentationKey& key)
 
 std::string interactable_id(const PresentationInteractable& entry)
 {
-    if (!entry.occurrence)
-        return qualified("interactable-placement", entry.interactable,
-                         entry.placement.placement_id);
-    return std::visit(
-        [&](const auto& occurrence) {
-            using T = std::decay_t<decltype(occurrence)>;
-            if constexpr (std::is_same_v<T, RoomInteractableEntryId>)
-                return qualified("interactable-entry", occurrence);
-            else if constexpr (std::is_same_v<T, DynamicRoomInteractableOccurrenceId>)
-                return qualified("interactable-dynamic", occurrence.interactable);
-            else
-                return qualified("interactable-fallback", occurrence.interactable);
-        },
-        *entry.occurrence);
+    return stage_interactable_material(entry).address.terminal.front().text();
 }
 
 std::string prop_id(const PresentationPropKey& key)
@@ -271,7 +258,7 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
                         value.material_texture_overrides),
                background_bounds, std::nullopt, background_uv);
         bind_material_parameters(background, source, value.material_owner,
-                                 BackgroundMaterialOccurrence{});
+                                 stage_background_material());
     }
     for (const auto& hotspot : geometry.hotspots) {
         const auto resolved = std::ranges::find_if(source.hotspots, [&](const auto& entry) {
@@ -300,7 +287,7 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
                         environment.material_texture_overrides),
                bounds, Color{1, 1, 1, static_cast<float>(environment.opacity)});
         bind_material_parameters(node, source, environment.owner,
-                                 EnvironmentMaterialOccurrence{environment.instance});
+                                 stage_environment_material(environment.instance));
         for (auto& attachment : node.attachments)
             if (auto* sprite = std::get_if<Visual>(&attachment)) {
                 sprite->clock = environment.clock;
@@ -318,17 +305,7 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
                material(catalog, prop.material, prop.material_parameters,
                         prop.material_texture_overrides),
                *node.canvas_bounds);
-        if (const auto* scoped = std::get_if<ScopedPropPresentationKey>(&prop.key)) {
-            bind_material_parameters(node, source, prop.owner,
-                                     PropMaterialOccurrence{scoped->instance});
-        } else if (const auto* room_prop = std::get_if<RoomPropPresentationKey>(&prop.key)) {
-            auto instance = PresentationPropInstanceId::create(
-                "room-" + std::to_string(room_prop->room.text().size()) + "-" +
-                room_prop->room.text() + "-prop-" + room_prop->prop.text());
-            if (instance)
-                bind_material_parameters(node, source, prop.owner,
-                                         PropMaterialOccurrence{instance.value()});
-        }
+        bind_material_parameters(node, source, prop.owner, stage_prop_material(prop.key));
         stage.nodes.push_back(std::move(node));
     }
     for (const auto& entry : source.interactables) {
@@ -345,7 +322,7 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
                material(catalog, entry.material, parameters, entry.material_texture_overrides),
                bounds);
         bind_material_parameters(node, source, entry.material_owner,
-                                 InteractableMaterialOccurrence{entry.interactable});
+                                 stage_interactable_material(entry));
         if (definition) {
             const auto append = [&](const compiled::InteractableHotspotBehavior& hotspot,
                                     const compiled::RectHotspotShape* shape) {
@@ -412,7 +389,7 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
                     -static_cast<float>(layer.anchor.y) * dimensions.height, dimensions.width,
                     dimensions.height});
             bind_material_parameters(child, source, actor.material_owner,
-                                     ActorMaterialOccurrence{actor.key, layer.id});
+                                     stage_actor_material(actor.key, layer.id));
             if (child.attachments.empty() && !actor.animation_clips.empty())
                 child.attachments.emplace_back(
                     Visual{std::nullopt,
@@ -858,7 +835,7 @@ RoomStageProjection::material_operation_nodes(const StageSnapshot& stages,
     const auto* definition =
         std::get_if<InteractableDefinitionMaterialOccurrence>(&target.occurrence);
     const auto matches = [&](const std::optional<PresentationOwner>& owner,
-                             const MaterialOccurrence& occurrence,
+                             const MaterialParameterTarget& occurrence,
                              const std::optional<MaterialId>& material) {
         return owner && material == std::optional{target.material} &&
                (wide || (*owner == target.owner && occurrence == target.occurrence));
@@ -866,31 +843,20 @@ RoomStageProjection::material_operation_nodes(const StageSnapshot& stages,
     const auto root = [&](std::string name) {
         addresses.push_back({{}, {identifier<StageNodeId>(std::move(name))}});
     };
-    if (metadata.background &&
-        matches(metadata.background->material_owner, BackgroundMaterialOccurrence{},
-                metadata.background->material))
+    if (metadata.background && matches(metadata.background->material_owner,
+                                       stage_background_material(), metadata.background->material))
         root("background");
     for (const auto& actor : metadata.actors)
         for (const auto& layer : actor.layers)
-            if (matches(actor.material_owner, ActorMaterialOccurrence{actor.key, layer.id},
+            if (matches(actor.material_owner, stage_actor_material(actor.key, layer.id),
                         layer.material))
                 addresses.push_back(stage_actor_layer_address(actor.key, layer.id));
     for (const auto& prop : metadata.props) {
-        std::optional<PresentationPropInstanceId> instance;
-        if (const auto* scoped = std::get_if<ScopedPropPresentationKey>(&prop.key))
-            instance = scoped->instance;
-        else if (const auto* room = std::get_if<RoomPropPresentationKey>(&prop.key)) {
-            auto created = PresentationPropInstanceId::create(
-                "room-" + std::to_string(room->room.text().size()) + "-" + room->room.text() +
-                "-prop-" + room->prop.text());
-            if (created)
-                instance = created.value();
-        }
-        if (instance && matches(prop.owner, PropMaterialOccurrence{*instance}, prop.material))
+        if (matches(prop.owner, stage_prop_material(prop.key), prop.material))
             root(prop_id(prop.key));
     }
     for (const auto& environment : metadata.environments)
-        if (matches(environment.owner, EnvironmentMaterialOccurrence{environment.instance},
+        if (matches(environment.owner, stage_environment_material(environment.instance),
                     environment.material))
             root(qualified("environment", environment.instance));
     for (const auto& interactable : metadata.interactables) {
@@ -909,6 +875,12 @@ RoomStageProjection::material_operation_nodes(const StageSnapshot& stages,
                 return output.stage == stage.key && (!viewport || viewport->visible);
             }))
             continue;
+        if (const auto* concrete = std::get_if<StageNodeMaterialOccurrence>(&target.occurrence);
+            concrete && target.owner == stage.key.owner && concrete->slot == stage.key.slot) {
+            const StageNodeKey key{stage.key, concrete->address};
+            if (std::ranges::any_of(stage.nodes, [&](const auto& node) { return node.key == key; }))
+                result.push_back(key);
+        }
         for (const auto& address : addresses) {
             StageNodeKey key{stage.key, address};
             if (const auto alias = stages.operation_aliases.find(key);

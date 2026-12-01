@@ -1101,17 +1101,20 @@ std::string saved_material_occurrence_key(const SavedMaterialOccurrence& occurre
                 return std::string{"material"};
             else if constexpr (std::is_same_v<T, SavedInteractableDefinitionMaterialOccurrence>)
                 return std::string{"interactable-definition:"} + value.definition.text();
-            else if constexpr (std::is_same_v<T, SavedBackgroundMaterialOccurrence>)
-                return std::string{"background"};
-            else if constexpr (std::is_same_v<T, SavedActorMaterialOccurrence>)
-                return std::string{"actor:"} + saved_actor_key_text(value.key) + ":" +
-                       value.layer.text();
-            else if constexpr (std::is_same_v<T, SavedInteractableMaterialOccurrence>)
+            else if constexpr (std::is_same_v<T, StageNodeMaterialOccurrence>) {
+                std::string key = "stage-node:" + value.slot.text();
+                const auto append = [&](const StageNodePath& path) {
+                    key += "/" + std::to_string(path.size());
+                    for (const auto& node : path)
+                        key += ":" + std::to_string(node.text().size()) + ":" + node.text();
+                };
+                for (const auto& path : value.address.composition_instances)
+                    append(path);
+                key += "/terminal";
+                append(value.address.terminal);
+                return key;
+            } else if constexpr (std::is_same_v<T, SavedInteractableMaterialOccurrence>)
                 return std::string{"interactable:"} + value.interactable.text();
-            else if constexpr (std::is_same_v<T, SavedPropMaterialOccurrence>)
-                return std::string{"prop:"} + value.instance.text();
-            else if constexpr (std::is_same_v<T, SavedEnvironmentMaterialOccurrence>)
-                return std::string{"environment:"} + value.instance.text();
             else if constexpr (std::is_same_v<T, SavedLayoutMaterialOccurrence>)
                 return std::string{"layout:"} + saved_mount_key_text(value.key) + ":" +
                        value.material.text();
@@ -1469,7 +1472,8 @@ bool valid_desired_audio_record(const CompiledProject& project, const SaveState&
                         std::get_if<SavedScenePresentationOwner>(&audio.owner);
                     return scene_owner &&
                            std::ranges::any_of(
-                               save.actors, [&](const SavedActorPresentation& actor) {
+                               stage_features<SavedActorPresentation>(save.stage_features),
+                               [&](const SavedActorPresentation& actor) {
                                    const auto* key = std::get_if<SavedSceneActorKey>(&actor.key);
                                    return key && key->owner == *scene_owner &&
                                           key->slot == source.slot;
@@ -2276,8 +2280,15 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
                   "Stage Node override has a stale owner, invalid address, or invalid transform.");
     }
 
+    for (const auto& [key, feature] : save.stage_features) {
+        if (!valid_saved_owner(project, save, key.owner) ||
+            !valid_stage_node_address(key.address) || key != saved_stage_feature_key(feature))
+            error("save_codec.invalid_presentation_record",
+                  "Stage feature has a stale owner or mismatched durable node key.");
+    }
+
     std::unordered_set<std::string> background_owners;
-    for (const auto& background : save.background_overrides) {
+    for (const auto& background : stage_features<SavedBackgroundOverride>(save.stage_features)) {
         if (!background_owners.insert(saved_owner_key(background.owner)).second)
             error("save_codec.duplicate_presentation_record",
                   "Background override owner appears more than once.");
@@ -2288,7 +2299,7 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
     }
 
     std::unordered_set<std::string> camera_owners;
-    for (const auto& camera : save.camera_views) {
+    for (const auto& camera : stage_features<SavedCameraView>(save.stage_features)) {
         if (!camera_owners.insert(saved_owner_key(camera.owner)).second)
             error("save_codec.duplicate_presentation_record",
                   "Camera View owner appears more than once.");
@@ -2301,7 +2312,7 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
     }
 
     std::unordered_set<std::string> actor_keys;
-    for (const auto& actor : save.actors) {
+    for (const auto& actor : stage_features<SavedActorPresentation>(save.stage_features)) {
         if (!actor_keys.insert(saved_actor_key_text(actor.key) + "|" + saved_owner_key(actor.owner))
                  .second)
             error("save_codec.duplicate_presentation_record",
@@ -2312,7 +2323,7 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
     }
 
     std::unordered_set<std::string> prop_ids;
-    for (const auto& prop : save.presentation_props) {
+    for (const auto& prop : stage_features<SavedPresentationProp>(save.stage_features)) {
         if (!prop_ids.insert(prop.instance.text() + "|" + saved_owner_key(prop.owner)).second)
             error("save_codec.duplicate_presentation_record",
                   "Presentation prop identity appears more than once.");
@@ -2322,7 +2333,8 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
     }
 
     std::unordered_set<std::string> environment_ids;
-    for (const auto& environment : save.presentation_environments) {
+    for (const auto& environment :
+         stage_features<SavedPresentationEnvironment>(save.stage_features)) {
         if (!environment_ids
                  .insert(environment.instance.text() + "|" + saved_owner_key(environment.owner))
                  .second)

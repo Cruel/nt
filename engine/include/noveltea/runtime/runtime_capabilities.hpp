@@ -362,10 +362,11 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     upsert_material_parameter(core::DesiredMaterialParameter value) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
-    remove_material_parameter(core::MaterialOccurrence occurrence, core::PresentationOwner owner,
-                              core::MaterialId material, std::string parameter) const;
+    remove_material_parameter(core::MaterialParameterTarget occurrence,
+                              core::PresentationOwner owner, core::MaterialId material,
+                              std::string parameter) const;
     [[nodiscard]] core::Result<std::optional<core::DesiredMaterialParameter>, core::Diagnostics>
-    material_parameter(const core::MaterialOccurrence& occurrence,
+    material_parameter(const core::MaterialParameterTarget& occurrence,
                        const core::PresentationOwner& owner, const core::MaterialId& material,
                        std::string_view parameter) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>

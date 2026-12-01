@@ -11,12 +11,7 @@ namespace noveltea::core {
 
 [[nodiscard]] FinitePresentationOperationTarget
 operation_target(const FinitePresentationOperation& operation);
-[[nodiscard]] StageNodeAddress stage_actor_address(const ActorPresentationKey& key);
-[[nodiscard]] StageNodeAddress stage_actor_layer_address(const ActorPresentationKey& key,
-                                                         const CharacterPresentationLayerId& layer);
 [[nodiscard]] StageNodeAddress stage_motion_address(const MotionOperationTarget& target);
-[[nodiscard]] StageNodeId stage_qualified_node_id(std::string_view kind,
-                                                  std::span<const std::string_view> components);
 [[nodiscard]] bool operation_skippable(const FinitePresentationOperation& operation) noexcept;
 [[nodiscard]] bool motion_target_occurrence_matches(
     const std::optional<ResolvedRoomInteractableOccurrenceId>& occurrence,

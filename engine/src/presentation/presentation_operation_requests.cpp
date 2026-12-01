@@ -17,63 +17,14 @@ bool gameplay_owner(const PresentationOwner& owner) noexcept
     return presentation_authority(owner) == PresentationAuthority::Gameplay;
 }
 
-template<class Value, class Key, class KeyOf>
-void upsert(std::vector<Value>& values, Value value, const Key& key, KeyOf key_of)
-{
-    const auto found = std::find_if(values.begin(), values.end(),
-                                    [&](const Value& current) { return key_of(current) == key; });
-    if (found == values.end())
-        values.push_back(std::move(value));
-    else
-        *found = std::move(value);
-}
 } // namespace
-
-StageNodeId stage_qualified_node_id(std::string_view kind,
-                                    std::span<const std::string_view> components)
-{
-    std::string name(kind);
-    for (const auto component : components)
-        name += "-" + std::to_string(component.size()) + "-" + std::string(component);
-    return StageNodeId::create(std::move(name)).value();
-}
 
 namespace {
 template<class... Ids> StageNodeId semantic_node(std::string_view kind, const Ids&... ids)
 {
-    const std::array<std::string_view, sizeof...(Ids)> components{ids.text()...};
-    return stage_qualified_node_id(kind, components);
+    return stage_semantic_node(kind, ids...);
 }
 } // namespace
-
-StageNodeAddress stage_actor_address(const ActorPresentationKey& key)
-{
-    const auto node = std::visit(
-        [](const auto& value) -> StageNodeId {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, CharacterActorKey>)
-                return semantic_node("character", value.character);
-            else if constexpr (std::is_same_v<T, RoomCastActorKey>)
-                return semantic_node("cast", value.room, value.entry);
-            else if constexpr (std::is_same_v<T, SceneActorKey>)
-                return StageNodeId::create(
-                           semantic_node("scene-actor", value.owner.scene, value.slot).text() +
-                           "-" + std::to_string(value.owner.invocation.number()))
-                    .value();
-            else
-                return semantic_node("scoped-actor", value.instance);
-        },
-        key);
-    return {{}, {node}};
-}
-
-StageNodeAddress stage_actor_layer_address(const ActorPresentationKey& key,
-                                           const CharacterPresentationLayerId& layer)
-{
-    auto address = stage_actor_address(key);
-    address.terminal.push_back(semantic_node("layer", layer));
-    return address;
-}
 
 StageNodeAddress stage_motion_address(const MotionOperationTarget& target)
 {
@@ -307,80 +258,66 @@ build_transition_group_target(const PresentationTargetDraft& source,
         auto applied = std::visit(
             [&](const auto& value) -> Result<void, Diagnostics> {
                 using T = std::decay_t<decltype(value)>;
-                if constexpr (std::is_same_v<T, TransitionGroupUpsertBackgroundTarget>) {
-                    if (!gameplay_owner(value.value.owner))
+                if constexpr (std::is_same_v<T, TransitionGroupStageNodeMutation>) {
+                    if (!gameplay_owner(value.target.mount.owner) ||
+                        !valid_stage_node_address(value.target.address))
                         return Result<void, Diagnostics>::failure({diagnostic(
                             "presentation.invalid_transition_group_owner",
-                            "TransitionGroup background mutations require gameplay authority")});
-                    upsert(target.background_overrides, value.value, value.value.owner,
-                           [](const DesiredBackgroundOverride& current) { return current.owner; });
-                } else if constexpr (std::is_same_v<T, TransitionGroupClearBackgroundTarget>) {
-                    if (!gameplay_owner(value.owner))
+                            "TransitionGroup requires a gameplay-owned Stage Node address")});
+                    if (!value.replacement) {
+                        target.nodes.erase(value.target);
+                        return Result<void, Diagnostics>::success();
+                    }
+                    if (stage_feature_key(*value.replacement) != value.target)
                         return Result<void, Diagnostics>::failure({diagnostic(
-                            "presentation.invalid_transition_group_owner",
-                            "TransitionGroup background mutations require gameplay authority")});
-                    std::erase_if(target.background_overrides,
-                                  [&](const DesiredBackgroundOverride& current) {
-                                      return current.owner == value.owner;
-                                  });
-                } else if constexpr (std::is_same_v<T, TransitionGroupUpsertCameraTarget>) {
-                    if (!gameplay_owner(value.value.owner) ||
-                        !std::isfinite(value.value.view.center.x) ||
-                        !std::isfinite(value.value.view.center.y) ||
-                        !std::isfinite(value.value.view.zoom) || value.value.view.zoom <= 0.0 ||
-                        !std::isfinite(value.value.view.rotation_degrees))
-                        return Result<void, Diagnostics>::failure(
-                            {diagnostic("presentation.invalid_transition_group_camera",
-                                        "TransitionGroup Camera View targets require gameplay "
-                                        "authority and finite logical framing")});
-                    upsert(target.camera_views, value.value, value.value.owner,
-                           [](const DesiredCameraView& current) { return current.owner; });
-                } else if constexpr (std::is_same_v<T, TransitionGroupClearCameraTarget>) {
-                    if (!gameplay_owner(value.owner))
-                        return Result<void, Diagnostics>::failure({diagnostic(
-                            "presentation.invalid_transition_group_owner",
-                            "TransitionGroup Camera View mutations require gameplay authority")});
-                    std::erase_if(target.camera_views, [&](const DesiredCameraView& current) {
-                        return current.owner == value.owner;
-                    });
-                } else if constexpr (std::is_same_v<T, TransitionGroupUpsertActorTarget>) {
-                    if (!gameplay_owner(value.value.owner) ||
-                        !std::isfinite(value.value.placement.offset.x) ||
-                        !std::isfinite(value.value.placement.offset.y) ||
-                        !std::isfinite(value.value.placement.scale) ||
-                        value.value.placement.scale <= 0.0 || !value.value.presentation_complete)
-                        return Result<void, Diagnostics>::failure({diagnostic(
-                            "presentation.invalid_transition_group_actor",
-                            "TransitionGroup actor targets require gameplay authority, finite "
-                            "placement, and a durable completed target")});
-                    upsert(target.actors, value.value, value.value.key,
-                           [](const DesiredActorPresentation& current) { return current.key; });
-                } else if constexpr (std::is_same_v<T, TransitionGroupRemoveActorTarget>) {
-                    if (!gameplay_owner(value.owner))
-                        return Result<void, Diagnostics>::failure({diagnostic(
-                            "presentation.invalid_transition_group_owner",
-                            "TransitionGroup actor mutations require gameplay authority")});
-                    std::erase_if(target.actors, [&](const DesiredActorPresentation& current) {
-                        return current.key == value.key && current.owner == value.owner;
-                    });
-                } else if constexpr (std::is_same_v<T, TransitionGroupUpsertLayoutTarget>) {
-                    if (!gameplay_owner(value.value.owner) ||
-                        value.value.policy.plane != PresentationPlane::WorldOverlay ||
-                        value.value.composition_group != PresentationCompositionGroup::World)
-                        return Result<void, Diagnostics>::failure({diagnostic(
-                            "presentation.excluded_transition_group_plane",
-                            "TransitionGroup Layout targets require gameplay-owned WorldOverlay "
-                            "participation")});
-                    upsert(target.layouts, value.value, value.value.key,
-                           [](const DesiredMountedLayout& current) { return current.key; });
+                            "presentation.invalid_transition_group_node",
+                            "TransitionGroup replacement must match its Stage Node address")});
+                    if (const auto* camera = std::get_if<DesiredCameraView>(&*value.replacement)) {
+                        if (!std::isfinite(camera->view.center.x) ||
+                            !std::isfinite(camera->view.center.y) ||
+                            !std::isfinite(camera->view.zoom) || camera->view.zoom <= 0.0 ||
+                            !std::isfinite(camera->view.rotation_degrees))
+                            return Result<void, Diagnostics>::failure({diagnostic(
+                                "presentation.invalid_transition_group_camera",
+                                "TransitionGroup Camera View requires finite logical framing")});
+                    }
+                    if (const auto* actor =
+                            std::get_if<DesiredActorPresentation>(&*value.replacement)) {
+                        if (!std::isfinite(actor->placement.offset.x) ||
+                            !std::isfinite(actor->placement.offset.y) ||
+                            !std::isfinite(actor->placement.scale) ||
+                            actor->placement.scale <= 0.0 || !actor->presentation_complete)
+                            return Result<void, Diagnostics>::failure(
+                                {diagnostic("presentation.invalid_transition_group_actor",
+                                            "TransitionGroup Sprite track requires finite "
+                                            "placement and a durable completed target")});
+                    }
+                    target.nodes.insert_or_assign(value.target, *value.replacement);
                 } else {
-                    if (!gameplay_owner(value.owner))
+                    if (!gameplay_owner(value.target.owner))
                         return Result<void, Diagnostics>::failure({diagnostic(
                             "presentation.invalid_transition_group_owner",
                             "TransitionGroup Layout mutations require gameplay authority")});
-                    std::erase_if(target.layouts, [&](const DesiredMountedLayout& current) {
-                        return current.key == value.key && current.owner == value.owner;
-                    });
+                    const auto matches = [&](const DesiredMountedLayout& current) {
+                        return current.owner == value.target.owner &&
+                               current.key == value.target.layout;
+                    };
+                    if (!value.replacement) {
+                        std::erase_if(target.layouts, matches);
+                        return Result<void, Diagnostics>::success();
+                    }
+                    if (!matches(*value.replacement) ||
+                        value.replacement->policy.plane != PresentationPlane::WorldOverlay ||
+                        value.replacement->composition_group != PresentationCompositionGroup::World)
+                        return Result<void, Diagnostics>::failure(
+                            {diagnostic("presentation.excluded_transition_group_plane",
+                                        "TransitionGroup Layout requires gameplay-owned "
+                                        "WorldOverlay participation")});
+                    const auto found = std::ranges::find_if(target.layouts, matches);
+                    if (found == target.layouts.end())
+                        target.layouts.push_back(*value.replacement);
+                    else
+                        *found = *value.replacement;
                 }
                 return Result<void, Diagnostics>::success();
             },

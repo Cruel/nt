@@ -810,8 +810,8 @@ RuntimeCapabilitySet::upsert_material_parameter(core::DesiredMaterialParameter v
 }
 
 core::Result<void, core::Diagnostics> RuntimeCapabilitySet::remove_material_parameter(
-    core::MaterialOccurrence occurrence, core::PresentationOwner owner, core::MaterialId material,
-    std::string parameter) const
+    core::MaterialParameterTarget occurrence, core::PresentationOwner owner,
+    core::MaterialId material, std::string parameter) const
 {
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Presentation, "Material Parameter clearing"),
@@ -822,7 +822,7 @@ core::Result<void, core::Diagnostics> RuntimeCapabilitySet::remove_material_para
 }
 
 core::Result<std::optional<core::DesiredMaterialParameter>, core::Diagnostics>
-RuntimeCapabilitySet::material_parameter(const core::MaterialOccurrence& occurrence,
+RuntimeCapabilitySet::material_parameter(const core::MaterialParameterTarget& occurrence,
                                          const core::PresentationOwner& owner,
                                          const core::MaterialId& material,
                                          std::string_view parameter) const

@@ -81,25 +81,6 @@ void append_world_overlay_command(std::vector<OrderedWorldOverlayBatch>& batches
     batches.insert(found, std::move(batch));
 }
 
-std::optional<core::PresentationPropInstanceId>
-prop_material_instance(const core::PresentationPropKey& key)
-{
-    return std::visit(
-        [](const auto& value) -> std::optional<core::PresentationPropInstanceId> {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, core::RoomPropPresentationKey>) {
-                auto id = core::PresentationPropInstanceId::create(
-                    "room-" + std::to_string(value.room.text().size()) + "-" + value.room.text() +
-                    "-prop-" + value.prop.text());
-                return id ? std::optional<core::PresentationPropInstanceId>{*id.value_if()}
-                          : std::nullopt;
-            } else {
-                return value.instance;
-            }
-        },
-        key);
-}
-
 std::string prop_identity(const core::PresentationPropKey& key)
 {
     return std::visit(
@@ -1219,7 +1200,7 @@ core::Result<bool, core::Diagnostics> WorldPresentationBackend::reconcile(
                 WorldDrawFamily::Background, 0, "background", 1, fitted.rect, fitted.uv, *visual,
                 std::nullopt, std::nullopt, {0.0, 0.0}, background.material_owner,
                 background.material_owner
-                    ? std::optional<core::MaterialOccurrence>{core::BackgroundMaterialOccurrence{}}
+                    ? std::optional<core::MaterialOccurrence>{core::stage_background_material()}
                     : std::nullopt);
             if (candidate.draws.size() != draw_index) {
                 auto& command = candidate.draws.back().command;
@@ -1258,8 +1239,7 @@ core::Result<bool, core::Diagnostics> WorldPresentationBackend::reconcile(
                 WorldPresentationLayoutPolicy::normalized_rect(environment.bounds, viewport),
                 full_uv, visual, std::nullopt, environment.clock, environment.scroll_per_second,
                 environment.owner,
-                core::MaterialOccurrence{
-                    core::EnvironmentMaterialOccurrence{environment.instance}});
+                core::MaterialOccurrence{core::stage_environment_material(environment.instance)});
             if (candidate.draws.size() != draw_index) {
                 auto& command = candidate.draws.back().command;
                 for (const auto& texture : environment.material_texture_overrides)
@@ -1285,16 +1265,11 @@ core::Result<bool, core::Diagnostics> WorldPresentationBackend::reconcile(
             continue;
         }
         const auto* visual = resolved.value_if();
-        const auto material_instance = prop_material_instance(prop.key);
         const auto draw_index = candidate.draws.size();
-        append_visual_draw(
-            candidate.draws, prop.plane, WorldDrawFamily::Prop, prop.order, identity, 0,
-            WorldPresentationLayoutPolicy::normalized_rect(prop.bounds, viewport), full_uv, *visual,
-            std::nullopt, std::nullopt, {0.0, 0.0}, prop.owner,
-            material_instance
-                ? std::optional<core::MaterialOccurrence>{core::PropMaterialOccurrence{
-                      *material_instance}}
-                : std::nullopt);
+        append_visual_draw(candidate.draws, prop.plane, WorldDrawFamily::Prop, prop.order, identity,
+                           0, WorldPresentationLayoutPolicy::normalized_rect(prop.bounds, viewport),
+                           full_uv, *visual, std::nullopt, std::nullopt, {0.0, 0.0}, prop.owner,
+                           core::MaterialOccurrence{core::stage_prop_material(prop.key)});
         if (candidate.draws.size() != draw_index) {
             auto& command = candidate.draws.back().command;
             for (const auto& texture : prop.material_texture_overrides)
@@ -1333,8 +1308,8 @@ core::Result<bool, core::Diagnostics> WorldPresentationBackend::reconcile(
             WorldPresentationLayoutPolicy::normalized_rect(interactable.bounds, viewport), full_uv,
             *visual, std::nullopt, std::nullopt, {0.0, 0.0}, interactable.material_owner,
             interactable.material_owner
-                ? std::optional<core::MaterialOccurrence>{core::InteractableMaterialOccurrence{
-                      interactable.interactable}}
+                ? std::optional<core::MaterialOccurrence>{core::stage_interactable_material(
+                      interactable)}
                 : std::nullopt);
         if (candidate.draws.size() == draw_index)
             continue;
@@ -1377,8 +1352,8 @@ core::Result<bool, core::Diagnostics> WorldPresentationBackend::reconcile(
                 static_cast<std::int32_t>(layer_index), rect, full_uv, *visual, actor.idle,
                 std::nullopt, {0.0, 0.0}, actor.material_owner,
                 actor.material_owner
-                    ? std::optional<core::MaterialOccurrence>{core::ActorMaterialOccurrence{
-                          actor.key, layer.id}}
+                    ? std::optional<core::MaterialOccurrence>{core::stage_actor_material(actor.key,
+                                                                                         layer.id)}
                     : std::nullopt);
             if (candidate.draws.size() == draw_index)
                 continue;

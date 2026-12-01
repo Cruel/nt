@@ -269,6 +269,43 @@ struct SavedPresentationEnvironment {
     bool visible = true;
 };
 
+using SavedStageFeature =
+    std::variant<SavedBackgroundOverride, SavedCameraView, SavedActorPresentation,
+                 SavedPresentationProp, SavedPresentationEnvironment>;
+using SavedStageFeatureState = std::map<SavedStageNodeKey, SavedStageFeature>;
+
+[[nodiscard]] inline SavedStageNodeKey saved_stage_feature_key(const SavedStageFeature& feature)
+{
+    return std::visit(
+        [](const auto& value) -> SavedStageNodeKey {
+            using T = std::decay_t<decltype(value)>;
+            const auto occurrence = [&]() -> StageNodeMaterialOccurrence {
+                if constexpr (std::is_same_v<T, SavedBackgroundOverride>)
+                    return stage_background_material();
+                else if constexpr (std::is_same_v<T, SavedCameraView>)
+                    return stage_material_occurrence({{}, {StageNodeId::create("camera").value()}});
+                else if constexpr (std::is_same_v<T, SavedActorPresentation>) {
+                    return stage_material_occurrence(std::visit(
+                        [](const auto& key) -> StageNodeAddress {
+                            using K = std::decay_t<decltype(key)>;
+                            if constexpr (std::is_same_v<K, SavedSceneActorKey>)
+                                return {{},
+                                        {stage_semantic_node("scene-actor", key.owner.scene,
+                                                             key.slot)}};
+                            else
+                                return stage_actor_address(ActorPresentationKey{key});
+                        },
+                        value.key));
+                } else if constexpr (std::is_same_v<T, SavedPresentationProp>)
+                    return stage_prop_material(value.instance);
+                else
+                    return stage_environment_material(value.instance);
+            }();
+            return {value.owner, occurrence.slot, occurrence.address};
+        },
+        feature);
+}
+
 struct SavedMaterialWideMaterialOccurrence {
     auto operator<=>(const SavedMaterialWideMaterialOccurrence&) const = default;
 };
@@ -276,25 +313,9 @@ struct SavedInteractableDefinitionMaterialOccurrence {
     InteractableDefinitionId definition;
     auto operator<=>(const SavedInteractableDefinitionMaterialOccurrence&) const = default;
 };
-struct SavedBackgroundMaterialOccurrence {
-    auto operator<=>(const SavedBackgroundMaterialOccurrence&) const = default;
-};
-struct SavedActorMaterialOccurrence {
-    SavedActorPresentationKey key;
-    CharacterPresentationLayerId layer;
-    auto operator<=>(const SavedActorMaterialOccurrence&) const = default;
-};
 struct SavedInteractableMaterialOccurrence {
     InteractableInstanceId interactable;
     auto operator<=>(const SavedInteractableMaterialOccurrence&) const = default;
-};
-struct SavedPropMaterialOccurrence {
-    PresentationPropInstanceId instance;
-    auto operator<=>(const SavedPropMaterialOccurrence&) const = default;
-};
-struct SavedEnvironmentMaterialOccurrence {
-    PresentationEnvironmentInstanceId instance;
-    auto operator<=>(const SavedEnvironmentMaterialOccurrence&) const = default;
 };
 struct SavedLayoutMaterialOccurrence {
     MountedLayoutPresentationKey key;
@@ -307,10 +328,8 @@ struct SavedPostprocessMaterialOccurrence {
 };
 using SavedMaterialOccurrence =
     std::variant<SavedMaterialWideMaterialOccurrence, SavedInteractableDefinitionMaterialOccurrence,
-                 SavedBackgroundMaterialOccurrence, SavedActorMaterialOccurrence,
-                 SavedInteractableMaterialOccurrence, SavedPropMaterialOccurrence,
-                 SavedEnvironmentMaterialOccurrence, SavedLayoutMaterialOccurrence,
-                 SavedPostprocessMaterialOccurrence>;
+                 StageNodeMaterialOccurrence, SavedInteractableMaterialOccurrence,
+                 SavedLayoutMaterialOccurrence, SavedPostprocessMaterialOccurrence>;
 
 struct SavedMotionSelection {
     SavedPresentationOwner owner;
@@ -419,11 +438,7 @@ struct SaveState {
     std::vector<SavedLogicalTimer> logical_timers;
     std::vector<SavedLogicalTimerCompletion> pending_timer_completions;
     SavedStageDesiredState stage_desired;
-    std::vector<SavedBackgroundOverride> background_overrides;
-    std::vector<SavedCameraView> camera_views;
-    std::vector<SavedActorPresentation> actors;
-    std::vector<SavedPresentationProp> presentation_props;
-    std::vector<SavedPresentationEnvironment> presentation_environments;
+    SavedStageFeatureState stage_features;
     std::vector<SavedMotionSelection> motion_selections;
     std::vector<SavedMaterialSelection> material_selections;
     std::vector<SavedMaterialParameter> material_parameters;

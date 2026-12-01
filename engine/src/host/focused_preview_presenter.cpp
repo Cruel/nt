@@ -1846,10 +1846,9 @@ FocusedPreviewPresenter::prepare_room_state(
     if (const auto& background = snapshot.value_if()->background;
         background && background->material && background->material_owner) {
         for (const auto& parameter : background->material_parameters)
-            append_authored_parameter(
-                parameter, *background->material_owner,
-                core::MaterialOccurrence{core::BackgroundMaterialOccurrence{}},
-                *background->material, "room", document.room_id);
+            append_authored_parameter(parameter, *background->material_owner,
+                                      core::MaterialOccurrence{core::stage_background_material()},
+                                      *background->material, "room", document.room_id);
     }
     for (const auto& actor : snapshot.value_if()->actors) {
         if (!actor.material_owner)
@@ -1860,7 +1859,7 @@ FocusedPreviewPresenter::prepare_room_state(
             for (const auto& parameter : layer.material_parameters)
                 append_authored_parameter(
                     parameter, *actor.material_owner,
-                    core::MaterialOccurrence{core::ActorMaterialOccurrence{actor.key, layer.id}},
+                    core::MaterialOccurrence{core::stage_actor_material(actor.key, layer.id)},
                     *layer.material, "character", actor.character.text());
         }
     }
@@ -1874,11 +1873,10 @@ FocusedPreviewPresenter::prepare_room_state(
         if (source == document.world.interactables.end())
             continue;
         for (const auto& parameter : source->material_parameters)
-            append_authored_parameter(parameter, *interactable.material_owner,
-                                      core::MaterialOccurrence{core::InteractableMaterialOccurrence{
-                                          interactable.interactable}},
-                                      *interactable.material, "interactable",
-                                      interactable.interactable.text());
+            append_authored_parameter(
+                parameter, *interactable.material_owner,
+                core::MaterialOccurrence{core::stage_interactable_material(interactable)},
+                *interactable.material, "interactable", interactable.interactable.text());
     }
     for (const auto& prop : snapshot.value_if()->props) {
         if (!prop.material)
@@ -1886,22 +1884,16 @@ FocusedPreviewPresenter::prepare_room_state(
         const auto* key = std::get_if<core::RoomPropPresentationKey>(&prop.key);
         if (key == nullptr)
             continue;
-        auto occurrence = core::PresentationPropInstanceId::create(
-            "room-" + std::to_string(key->room.text().size()) + "-" + key->room.text() + "-prop-" +
-            key->prop.text());
-        if (!occurrence)
-            continue;
         for (const auto& parameter : prop.material_parameters)
-            append_authored_parameter(
-                parameter, prop.owner,
-                core::MaterialOccurrence{core::PropMaterialOccurrence{*occurrence.value_if()}},
-                *prop.material, "room", key->room.text());
+            append_authored_parameter(parameter, prop.owner,
+                                      core::MaterialOccurrence{core::stage_prop_material(prop.key)},
+                                      *prop.material, "room", key->room.text());
     }
     for (const auto& environment : snapshot.value_if()->environments) {
         for (const auto& parameter : environment.material_parameters)
             append_authored_parameter(
                 parameter, environment.owner,
-                core::MaterialOccurrence{core::EnvironmentMaterialOccurrence{environment.instance}},
+                core::MaterialOccurrence{core::stage_environment_material(environment.instance)},
                 environment.material, "room", document.room_id);
     }
     // Adapt the bounded preview document to the same Room lowering as runtime publication.

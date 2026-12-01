@@ -213,7 +213,7 @@ Result<SavedActorPresentationKey, Diagnostics> save_actor_key(const SavedFrameMa
 }
 
 Result<SavedMaterialOccurrence, Diagnostics>
-save_material_occurrence(const SavedFrameMap& frame_ids, const MaterialOccurrence& occurrence)
+save_material_occurrence(const MaterialParameterTarget& occurrence)
 {
     return std::visit(
         [&](const auto& value) -> Result<SavedMaterialOccurrence, Diagnostics> {
@@ -224,24 +224,11 @@ save_material_occurrence(const SavedFrameMap& frame_ids, const MaterialOccurrenc
             else if constexpr (std::is_same_v<T, InteractableDefinitionMaterialOccurrence>)
                 return Result<SavedMaterialOccurrence, Diagnostics>::success(
                     SavedInteractableDefinitionMaterialOccurrence{value.definition});
-            else if constexpr (std::is_same_v<T, BackgroundMaterialOccurrence>)
-                return Result<SavedMaterialOccurrence, Diagnostics>::success(
-                    SavedBackgroundMaterialOccurrence{});
-            else if constexpr (std::is_same_v<T, ActorMaterialOccurrence>) {
-                auto key = save_actor_key(frame_ids, value.key);
-                if (!key)
-                    return Result<SavedMaterialOccurrence, Diagnostics>::failure(key.error());
-                return Result<SavedMaterialOccurrence, Diagnostics>::success(
-                    SavedActorMaterialOccurrence{std::move(*key.value_if()), value.layer});
-            } else if constexpr (std::is_same_v<T, InteractableMaterialOccurrence>)
+            else if constexpr (std::is_same_v<T, StageNodeMaterialOccurrence>)
+                return Result<SavedMaterialOccurrence, Diagnostics>::success(value);
+            else if constexpr (std::is_same_v<T, InteractableMaterialOccurrence>)
                 return Result<SavedMaterialOccurrence, Diagnostics>::success(
                     SavedInteractableMaterialOccurrence{value.interactable});
-            else if constexpr (std::is_same_v<T, PropMaterialOccurrence>)
-                return Result<SavedMaterialOccurrence, Diagnostics>::success(
-                    SavedPropMaterialOccurrence{value.instance});
-            else if constexpr (std::is_same_v<T, EnvironmentMaterialOccurrence>)
-                return Result<SavedMaterialOccurrence, Diagnostics>::success(
-                    SavedEnvironmentMaterialOccurrence{value.instance});
             else if constexpr (std::is_same_v<T, LayoutMaterialOccurrence>)
                 return Result<SavedMaterialOccurrence, Diagnostics>::success(
                     SavedLayoutMaterialOccurrence{value.key, value.material});
@@ -371,11 +358,7 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
         .logical_timers = {},
         .pending_timer_completions = {},
         .stage_desired = {},
-        .background_overrides = {},
-        .camera_views = {},
-        .actors = {},
-        .presentation_props = {},
-        .presentation_environments = {},
+        .stage_features = {},
         .motion_selections = {},
         .material_selections = {},
         .material_parameters = {},
@@ -442,22 +425,25 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
         return Result<SaveState, Diagnostics>::failure(std::move(stage_desired).error());
     save.stage_desired = std::move(stage_desired).value();
 
-    for (const auto& background : session.m_background_overrides) {
+    auto add_stage_feature = [&](SavedStageFeature feature) {
+        auto key = saved_stage_feature_key(feature);
+        save.stage_features.emplace(std::move(key), std::move(feature));
+    };
+    for (const auto& background : session.background_overrides()) {
         auto owner = save_presentation_owner(session, frame_ids, background.owner);
         if (!owner)
             return Result<SaveState, Diagnostics>::failure(owner.error());
         if (*owner.value_if())
-            save.background_overrides.push_back(
-                SavedBackgroundOverride{**owner.value_if(), background.background});
+            add_stage_feature(SavedBackgroundOverride{**owner.value_if(), background.background});
     }
-    for (const auto& camera : session.m_camera_views) {
+    for (const auto& camera : session.camera_views()) {
         auto owner = save_presentation_owner(session, frame_ids, camera.owner);
         if (!owner)
             return Result<SaveState, Diagnostics>::failure(owner.error());
         if (*owner.value_if())
-            save.camera_views.push_back(SavedCameraView{**owner.value_if(), camera.view});
+            add_stage_feature(SavedCameraView{**owner.value_if(), camera.view});
     }
-    for (const auto& actor : session.m_actors) {
+    for (const auto& actor : session.actors()) {
         auto owner = save_presentation_owner(session, frame_ids, actor.owner);
         if (!owner)
             return Result<SaveState, Diagnostics>::failure(owner.error());
@@ -466,26 +452,26 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
         auto key = save_actor_key(frame_ids, actor.key);
         if (!key)
             return Result<SaveState, Diagnostics>::failure(key.error());
-        save.actors.push_back(SavedActorPresentation{
+        add_stage_feature(SavedActorPresentation{
             *key.value_if(), **owner.value_if(), actor.character, actor.profile, actor.pose,
             actor.expression, actor.appearance, actor.idle, actor.placement, actor.visible,
             actor.presentation_complete});
     }
-    for (const auto& prop : session.m_presentation_props) {
+    for (const auto& prop : session.presentation_props()) {
         auto owner = save_presentation_owner(session, frame_ids, prop.owner);
         if (!owner)
             return Result<SaveState, Diagnostics>::failure(owner.error());
         if (*owner.value_if())
-            save.presentation_props.push_back(SavedPresentationProp{
-                prop.instance, **owner.value_if(), prop.asset, prop.material, prop.placement,
-                prop.bounds, prop.plane, prop.order, prop.visible});
+            add_stage_feature(SavedPresentationProp{prop.instance, **owner.value_if(), prop.asset,
+                                                    prop.material, prop.placement, prop.bounds,
+                                                    prop.plane, prop.order, prop.visible});
     }
-    for (const auto& environment : session.m_presentation_environments) {
+    for (const auto& environment : session.presentation_environments()) {
         auto owner = save_presentation_owner(session, frame_ids, environment.owner);
         if (!owner)
             return Result<SaveState, Diagnostics>::failure(owner.error());
         if (*owner.value_if())
-            save.presentation_environments.push_back(SavedPresentationEnvironment{
+            add_stage_feature(SavedPresentationEnvironment{
                 environment.instance, **owner.value_if(), environment.stop_key, environment.asset,
                 environment.material, environment.bounds, environment.plane, environment.order,
                 environment.clock, environment.scroll_per_second, environment.opacity,
@@ -513,7 +499,7 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
             return Result<SaveState, Diagnostics>::failure(owner.error());
         if (!*owner.value_if())
             continue;
-        auto occurrence = save_material_occurrence(frame_ids, parameter.occurrence);
+        auto occurrence = save_material_occurrence(parameter.occurrence);
         if (!occurrence)
             return Result<SaveState, Diagnostics>::failure(occurrence.error());
         save.material_parameters.push_back(SavedMaterialParameter{

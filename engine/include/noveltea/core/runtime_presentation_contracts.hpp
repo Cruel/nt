@@ -107,6 +107,30 @@ struct PresentationInteractable {
     bool operator==(const PresentationInteractable&) const = default;
 };
 
+[[nodiscard]] inline StageNodeMaterialOccurrence
+stage_interactable_material(const PresentationInteractable& entry)
+{
+    if (!entry.occurrence)
+        return stage_material_occurrence(
+            {{},
+             {stage_semantic_node("interactable-placement", entry.interactable,
+                                  entry.placement.placement_id)}});
+    return std::visit(
+        [](const auto& occurrence) {
+            using T = std::decay_t<decltype(occurrence)>;
+            if constexpr (std::is_same_v<T, RoomInteractableEntryId>)
+                return stage_material_occurrence(
+                    {{}, {stage_semantic_node("interactable-entry", occurrence)}});
+            else if constexpr (std::is_same_v<T, DynamicRoomInteractableOccurrenceId>)
+                return stage_material_occurrence(
+                    {{}, {stage_semantic_node("interactable-dynamic", occurrence.interactable)}});
+            else
+                return stage_material_occurrence(
+                    {{}, {stage_semantic_node("interactable-fallback", occurrence.interactable)}});
+        },
+        *entry.occurrence);
+}
+
 struct RoomPropPresentationKey {
     RoomId room;
     RoomPropId prop;
@@ -117,6 +141,19 @@ struct ScopedPropPresentationKey {
     auto operator<=>(const ScopedPropPresentationKey&) const = default;
 };
 using PresentationPropKey = std::variant<RoomPropPresentationKey, ScopedPropPresentationKey>;
+
+[[nodiscard]] inline StageNodeMaterialOccurrence stage_prop_material(const PresentationPropKey& key)
+{
+    return std::visit(
+        [](const auto& value) {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, RoomPropPresentationKey>)
+                return stage_room_prop_material(value.room, value.prop);
+            else
+                return stage_prop_material(value.instance);
+        },
+        key);
+}
 
 struct PresentationProp {
     PresentationPropKey key;

@@ -650,11 +650,11 @@ parse_material_selection_target(const sol::table& target)
                                    "Unknown Material occurrence kind '" + *kind + "'"));
 }
 
-core::Result<core::MaterialOccurrence, core::Diagnostics>
+core::Result<core::MaterialParameterTarget, core::Diagnostics>
 parse_material_occurrence(const sol::table& target, const core::PresentationOwner& owner,
                           const core::MaterialId& material)
 {
-    using Result = core::Result<core::MaterialOccurrence, core::Diagnostics>;
+    using Result = core::Result<core::MaterialParameterTarget, core::Diagnostics>;
     const auto kind = table_option<std::string>(target, "kind");
     if (!kind)
         return Result::failure(
@@ -680,7 +680,7 @@ parse_material_occurrence(const sol::table& target, const core::PresentationOwne
                   : Result::failure(id.error());
     }
     if (*kind == "background")
-        return Result::success(core::BackgroundMaterialOccurrence{});
+        return Result::success(core::stage_background_material());
     if (*kind == "scene-actor" || *kind == "scoped-actor") {
         const auto layer_name = table_option<std::string>(target, "layer");
         if (!layer_name)
@@ -702,9 +702,9 @@ parse_material_occurrence(const sol::table& target, const core::PresentationOwne
                 return Result::failure(invalid(
                     "runtime.material_scene_actor_owner_mismatch",
                     "Scene Actor Material occurrence requires Scene presentation ownership"));
-            return Result::success(core::ActorMaterialOccurrence{
+            return Result::success(core::stage_actor_material(
                 core::ActorPresentationKey{core::SceneActorKey{*scene, *slot.value_if()}},
-                *layer.value_if()});
+                *layer.value_if()));
         }
         const auto instance_name = table_option<std::string>(target, "instance_id");
         if (!instance_name)
@@ -712,9 +712,9 @@ parse_material_occurrence(const sol::table& target, const core::PresentationOwne
                                            "Scoped Actor occurrence requires instance_id"));
         auto instance = parse_id<decltype(core::ScopedActorKey::instance)>(*instance_name);
         return instance
-                   ? Result::success(core::ActorMaterialOccurrence{
+                   ? Result::success(core::stage_actor_material(
                          core::ActorPresentationKey{core::ScopedActorKey{*instance.value_if()}},
-                         *layer.value_if()})
+                         *layer.value_if()))
                    : Result::failure(instance.error());
     }
     if (*kind == "prop") {
@@ -723,7 +723,7 @@ parse_material_occurrence(const sol::table& target, const core::PresentationOwne
             return Result::failure(invalid("runtime.invalid_material_occurrence",
                                            "Prop occurrence requires instance_id"));
         auto id = parse_id<core::PresentationPropInstanceId>(*name);
-        return id ? Result::success(core::PropMaterialOccurrence{*id.value_if()})
+        return id ? Result::success(core::stage_prop_material(*id.value_if()))
                   : Result::failure(id.error());
     }
     if (*kind == "environment") {
@@ -732,7 +732,7 @@ parse_material_occurrence(const sol::table& target, const core::PresentationOwne
             return Result::failure(invalid("runtime.invalid_material_occurrence",
                                            "Environment occurrence requires instance_id"));
         auto id = parse_id<core::PresentationEnvironmentInstanceId>(*name);
-        return id ? Result::success(core::EnvironmentMaterialOccurrence{*id.value_if()})
+        return id ? Result::success(core::stage_environment_material(*id.value_if()))
                   : Result::failure(id.error());
     }
     if (*kind == "reserved-layout") {

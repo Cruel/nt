@@ -257,7 +257,8 @@ TEST_CASE("Saved Stage keys remap owners and distinguish direct and nested sibli
     const auto& records = encoded.value()["presentation"]["stageNodes"];
     REQUIRE(records.size() == 5);
     for (const auto& record : records) {
-        CHECK(record.size() == 4);
+        CHECK(record.size() == 5);
+        CHECK(record["feature"].is_null());
         CHECK_FALSE(record.contains("occurrence"));
         CHECK_FALSE(record.contains("worldMatrix"));
     }

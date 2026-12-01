@@ -3922,14 +3922,14 @@ TEST_CASE("finite target reconciliation failure restores the source before opera
         test_support::create_runtime_session(project, scripts, presentation, saves, "en");
     REQUIRE(created);
     auto session = std::move(created).value();
-    const auto source_backgrounds = session->presentation_state().background_overrides();
+    const auto source_nodes = session->presentation_state().stage_feature_state();
 
     auto started = session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
     CHECK(started.disposition == runtime::RuntimeInputDisposition::Failed);
     CHECK(diagnostics_have_code(started.diagnostics, "presentation.test_reconcile_failed"));
     CHECK_FALSE(started.publication);
     CHECK(presentation.presentation_operations.empty());
-    CHECK(session->presentation_state().background_overrides() == source_backgrounds);
+    CHECK(session->presentation_state().stage_feature_state() == source_nodes);
     REQUIRE(presentation.reconciled_snapshots.size() == 2);
     CHECK(presentation.reconciled_snapshots.front().revision.number() == 1);
     CHECK(presentation.reconciled_snapshots.back().revision.number() == 2);

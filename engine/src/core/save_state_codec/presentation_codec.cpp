@@ -2,6 +2,7 @@
 #include "../motion_policy_codec.hpp"
 
 #include <limits>
+#include <set>
 
 namespace noveltea::core::save_state_codec {
 namespace {
@@ -358,55 +359,6 @@ std::optional<TransformOverride> decode_stage_transform(Decoder& d, const nlohma
     if (!valid_stage_transform_override(result) || result == TransformOverride{}) {
         d.error(k_value, "Invalid or empty desired Stage transform.", std::string(pointer));
         return std::nullopt;
-    }
-    return result;
-}
-
-nlohmann::json encode_stage_desired(const SavedStageDesiredState& desired)
-{
-    auto records = nlohmann::json::array();
-    for (const auto& [key, value] : desired)
-        records.push_back({{"owner", encode_presentation_owner(key.owner)},
-                           {"slot", key.slot.text()},
-                           {"address", encode_stage_address(key.address)},
-                           {"transform", encode_stage_transform(value)}});
-    return records;
-}
-
-std::optional<SavedStageDesiredState> decode_stage_desired(Decoder& d, const nlohmann::json& value,
-                                                           std::string_view pointer)
-{
-    if (!value.is_array()) {
-        d.error(k_type, "Expected a Stage Node override array.", std::string(pointer));
-        return std::nullopt;
-    }
-    SavedStageDesiredState result;
-    for (std::size_t i = 0; i < value.size(); ++i) {
-        const auto& entry = value[i];
-        const auto entry_pointer = child(pointer, std::to_string(i));
-        if (!d.object(entry, entry_pointer, {"owner", "slot", "address", "transform"}))
-            return std::nullopt;
-        const auto* owner_value = d.member(entry, "owner", entry_pointer);
-        const auto* slot_value = d.member(entry, "slot", entry_pointer);
-        const auto* address_value = d.member(entry, "address", entry_pointer);
-        const auto* transform_value = d.member(entry, "transform", entry_pointer);
-        if (!owner_value || !slot_value || !address_value || !transform_value)
-            return std::nullopt;
-        auto owner = decode_presentation_owner(d, *owner_value, child(entry_pointer, "owner"));
-        auto slot = d.id<StageMountSlotId>(*slot_value, child(entry_pointer, "slot"));
-        auto address = decode_stage_address(d, *address_value, child(entry_pointer, "address"));
-        auto transform =
-            decode_stage_transform(d, *transform_value, child(entry_pointer, "transform"));
-        if (!owner || !slot || !address || !transform)
-            return std::nullopt;
-        if (!result
-                 .emplace(
-                     SavedStageNodeKey{std::move(*owner), std::move(*slot), std::move(*address)},
-                     std::move(*transform))
-                 .second) {
-            d.error(k_value, "Duplicate saved Stage Node key.", entry_pointer);
-            return std::nullopt;
-        }
     }
     return result;
 }
@@ -1212,18 +1164,12 @@ nlohmann::json encode_material_occurrence(const SavedMaterialOccurrence& occurre
                 return {{"kind", "material"}};
             else if constexpr (std::is_same_v<T, SavedInteractableDefinitionMaterialOccurrence>)
                 return {{"kind", "interactable-definition"}, {"id", value.definition.text()}};
-            else if constexpr (std::is_same_v<T, SavedBackgroundMaterialOccurrence>)
-                return {{"kind", "background"}};
-            else if constexpr (std::is_same_v<T, SavedActorMaterialOccurrence>)
-                return {{"kind", "actor"},
-                        {"key", encode_actor_key(value.key)},
-                        {"layer", value.layer.text()}};
+            else if constexpr (std::is_same_v<T, StageNodeMaterialOccurrence>)
+                return {{"kind", "stage-node"},
+                        {"slot", value.slot.text()},
+                        {"address", encode_stage_address(value.address)}};
             else if constexpr (std::is_same_v<T, SavedInteractableMaterialOccurrence>)
                 return {{"kind", "interactable"}, {"interactable", value.interactable.text()}};
-            else if constexpr (std::is_same_v<T, SavedPropMaterialOccurrence>)
-                return {{"kind", "prop"}, {"instance", value.instance.text()}};
-            else if constexpr (std::is_same_v<T, SavedEnvironmentMaterialOccurrence>)
-                return {{"kind", "environment"}, {"instance", value.instance.text()}};
             else if constexpr (std::is_same_v<T, SavedLayoutMaterialOccurrence>)
                 return {{"kind", "layout"},
                         {"key", encode_mount_key(value.key)},
@@ -1260,22 +1206,19 @@ decode_material_occurrence(Decoder& d, const nlohmann::json& value, std::string_
                          std::move(*definition)}}
                    : std::nullopt;
     }
-    if (*kind == "background") {
-        d.object(value, pointer, {"kind"});
-        return SavedBackgroundMaterialOccurrence{};
-    }
-    if (*kind == "actor") {
-        d.object(value, pointer, {"key", "kind", "layer"});
-        const auto* key_value = d.member(value, "key", pointer);
-        const auto* layer_value = d.member(value, "layer", pointer);
-        auto key =
-            key_value ? decode_actor_key(d, *key_value, child(pointer, "key")) : std::nullopt;
-        auto layer = layer_value
-                         ? d.id<CharacterPresentationLayerId>(*layer_value, child(pointer, "layer"))
-                         : std::nullopt;
-        return key && layer ? std::optional<SavedMaterialOccurrence>{SavedActorMaterialOccurrence{
-                                  std::move(*key), std::move(*layer)}}
-                            : std::nullopt;
+    if (*kind == "stage-node") {
+        if (!d.object(value, pointer, {"kind", "slot", "address"}))
+            return std::nullopt;
+        const auto* slot_value = d.member(value, "slot", pointer);
+        const auto* address_value = d.member(value, "address", pointer);
+        auto slot =
+            slot_value ? d.id<StageMountSlotId>(*slot_value, child(pointer, "slot")) : std::nullopt;
+        auto address = address_value
+                           ? decode_stage_address(d, *address_value, child(pointer, "address"))
+                           : std::nullopt;
+        if (!slot || !address)
+            return std::nullopt;
+        return StageNodeMaterialOccurrence{std::move(*slot), std::move(*address)};
     }
     if (*kind == "interactable") {
         d.object(value, pointer, {"interactable", "kind"});
@@ -1288,27 +1231,6 @@ decode_material_occurrence(Decoder& d, const nlohmann::json& value, std::string_
                    ? std::optional<SavedMaterialOccurrence>{SavedInteractableMaterialOccurrence{
                          std::move(*interactable)}}
                    : std::nullopt;
-    }
-    if (*kind == "prop") {
-        d.object(value, pointer, {"instance", "kind"});
-        const auto* instance_value = d.member(value, "instance", pointer);
-        auto instance =
-            instance_value
-                ? d.id<PresentationPropInstanceId>(*instance_value, child(pointer, "instance"))
-                : std::nullopt;
-        return instance ? std::optional<SavedMaterialOccurrence>{SavedPropMaterialOccurrence{
-                              std::move(*instance)}}
-                        : std::nullopt;
-    }
-    if (*kind == "environment") {
-        d.object(value, pointer, {"instance", "kind"});
-        const auto* instance_value = d.member(value, "instance", pointer);
-        auto instance = instance_value ? d.id<PresentationEnvironmentInstanceId>(
-                                             *instance_value, child(pointer, "instance"))
-                                       : std::nullopt;
-        return instance ? std::optional<SavedMaterialOccurrence>{SavedEnvironmentMaterialOccurrence{
-                              std::move(*instance)}}
-                        : std::nullopt;
     }
     if (*kind == "layout") {
         d.object(value, pointer, {"key", "kind", "material"});
@@ -1754,67 +1676,420 @@ decode_layout_state_owner(Decoder& d, const nlohmann::json& value, std::string_v
     return std::nullopt;
 }
 
+std::optional<SavedBackgroundOverride>
+decode_stage_backgrounds(Decoder& d, const nlohmann::json& entry, const std::string& entry_pointer,
+                         const SavedPresentationOwner& record_owner)
+{
+    if (!d.object(entry, entry_pointer, {"kind", "background"}))
+        return std::nullopt;
+    const auto* background_value = d.member(entry, "background", entry_pointer);
+    auto owner = std::optional{record_owner};
+    auto background = background_value ? decode_background(d, *background_value,
+                                                           child(entry_pointer, "background"))
+                                       : std::nullopt;
+    return owner && background
+               ? std::optional<SavedBackgroundOverride>{{std::move(*owner), std::move(*background)}}
+               : std::nullopt;
+}
+
+std::optional<SavedCameraView> decode_stage_camera_views(Decoder& d, const nlohmann::json& entry,
+                                                         const std::string& entry_pointer,
+                                                         const SavedPresentationOwner& record_owner)
+{
+    if (!d.object(entry, entry_pointer, {"kind", "view"}))
+        return std::nullopt;
+    const auto* view_value = d.member(entry, "view", entry_pointer);
+    auto owner = std::optional{record_owner};
+    std::optional<compiled::CameraView> view;
+    if (view_value && d.object(*view_value, child(entry_pointer, "view"),
+                               {"center", "rotationDegrees", "zoom"})) {
+        const auto view_pointer = child(entry_pointer, "view");
+        const auto* center_value = d.member(*view_value, "center", view_pointer);
+        const auto* zoom_value = d.member(*view_value, "zoom", view_pointer);
+        const auto* rotation_value = d.member(*view_value, "rotationDegrees", view_pointer);
+        std::optional<compiled::Vector2> center;
+        if (center_value && d.object(*center_value, child(view_pointer, "center"), {"x", "y"})) {
+            const auto center_pointer = child(view_pointer, "center");
+            const auto* x_value = d.member(*center_value, "x", center_pointer);
+            const auto* y_value = d.member(*center_value, "y", center_pointer);
+            auto x =
+                x_value ? decode_number(d, *x_value, child(center_pointer, "x")) : std::nullopt;
+            auto y =
+                y_value ? decode_number(d, *y_value, child(center_pointer, "y")) : std::nullopt;
+            if (x && y)
+                center = compiled::Vector2{*x, *y};
+        }
+        auto zoom =
+            zoom_value ? decode_number(d, *zoom_value, child(view_pointer, "zoom")) : std::nullopt;
+        auto rotation = rotation_value ? decode_number(d, *rotation_value,
+                                                       child(view_pointer, "rotationDegrees"))
+                                       : std::nullopt;
+        if (center && zoom && *zoom > 0.0 && rotation)
+            view = compiled::CameraView{std::move(*center), *zoom, *rotation};
+    }
+    return owner && view ? std::optional<SavedCameraView>{{std::move(*owner), std::move(*view)}}
+                         : std::nullopt;
+}
+
+std::optional<SavedActorPresentation>
+decode_stage_actors(Decoder& d, const nlohmann::json& entry, const std::string& entry_pointer,
+                    const SavedPresentationOwner& record_owner)
+{
+    if (!d.object(entry, entry_pointer,
+                  {"appearance", "character", "expression", "idle", "key", "kind", "placement",
+                   "pose", "presentationComplete", "profile", "visible"}))
+        return std::nullopt;
+    const auto* key_value = d.member(entry, "key", entry_pointer);
+    const auto* character_value = d.member(entry, "character", entry_pointer);
+    const auto* profile_value = d.member(entry, "profile", entry_pointer);
+    const auto* pose_value = d.member(entry, "pose", entry_pointer);
+    const auto* expression_value = d.member(entry, "expression", entry_pointer);
+    const auto* appearance_value = d.member(entry, "appearance", entry_pointer);
+    const auto* idle_value = d.member(entry, "idle", entry_pointer);
+    const auto* placement_value = d.member(entry, "placement", entry_pointer);
+    const auto* visible_value = d.member(entry, "visible", entry_pointer);
+    const auto* complete_value = d.member(entry, "presentationComplete", entry_pointer);
+    auto key =
+        key_value ? decode_actor_key(d, *key_value, child(entry_pointer, "key")) : std::nullopt;
+    auto owner = std::optional{record_owner};
+    auto character = character_value
+                         ? d.id<CharacterId>(*character_value, child(entry_pointer, "character"))
+                         : std::nullopt;
+    auto profile =
+        profile_value
+            ? d.id<CharacterPresentationProfileId>(*profile_value, child(entry_pointer, "profile"))
+            : std::nullopt;
+    auto pose = pose_value ? d.id<CharacterPoseId>(*pose_value, child(entry_pointer, "pose"))
+                           : std::nullopt;
+    auto expression =
+        expression_value
+            ? d.id<CharacterExpressionId>(*expression_value, child(entry_pointer, "expression"))
+            : std::nullopt;
+    auto appearance = appearance_value
+                          ? decode_optional_id_value<CharacterAppearanceId>(
+                                d, *appearance_value, child(entry_pointer, "appearance"))
+                          : std::nullopt;
+    auto idle = idle_value ? decode_optional_id_value<CharacterIdleId>(d, *idle_value,
+                                                                       child(entry_pointer, "idle"))
+                           : std::nullopt;
+    auto placement = placement_value ? decode_actor_placement(d, *placement_value,
+                                                              child(entry_pointer, "placement"))
+                                     : std::nullopt;
+    auto visible =
+        visible_value ? d.boolean(*visible_value, child(entry_pointer, "visible")) : std::nullopt;
+    auto complete = complete_value
+                        ? d.boolean(*complete_value, child(entry_pointer, "presentationComplete"))
+                        : std::nullopt;
+    return key && owner && character && profile && pose && expression && appearance && idle &&
+                   placement && visible && complete
+               ? std::optional<SavedActorPresentation>{{std::move(*key), std::move(*owner),
+                                                        std::move(*character), std::move(*profile),
+                                                        std::move(*pose), std::move(*expression),
+                                                        std::move(*appearance), std::move(*idle),
+                                                        std::move(*placement), *visible, *complete}}
+               : std::nullopt;
+}
+
+std::optional<SavedPresentationProp> decode_stage_props(Decoder& d, const nlohmann::json& entry,
+                                                        const std::string& entry_pointer,
+                                                        const SavedPresentationOwner& record_owner)
+{
+    if (!d.object(entry, entry_pointer,
+                  {"instance", "kind", "asset", "material", "placement", "bounds", "plane", "order",
+                   "visible"}))
+        return std::nullopt;
+    const auto* instance_value = d.member(entry, "instance", entry_pointer);
+    const auto* asset_value = d.member(entry, "asset", entry_pointer);
+    const auto* material_value = d.member(entry, "material", entry_pointer);
+    const auto* placement_value = d.member(entry, "placement", entry_pointer);
+    const auto* bounds_value = d.member(entry, "bounds", entry_pointer);
+    const auto* plane_value = d.member(entry, "plane", entry_pointer);
+    const auto* order_value = d.member(entry, "order", entry_pointer);
+    const auto* visible_value = d.member(entry, "visible", entry_pointer);
+    auto instance =
+        instance_value
+            ? d.id<PresentationPropInstanceId>(*instance_value, child(entry_pointer, "instance"))
+            : std::nullopt;
+    auto owner = std::optional{record_owner};
+    auto asset = asset_value ? decode_optional_id_value<AssetId>(d, *asset_value,
+                                                                 child(entry_pointer, "asset"))
+                             : std::nullopt;
+    auto material = material_value ? decode_optional_id_value<MaterialId>(
+                                         d, *material_value, child(entry_pointer, "material"))
+                                   : std::nullopt;
+    auto placement = placement_value ? decode_optional_placement(d, *placement_value,
+                                                                 child(entry_pointer, "placement"))
+                                     : std::nullopt;
+    auto bounds =
+        bounds_value ? decode_rect(d, *bounds_value, child(entry_pointer, "bounds")) : std::nullopt;
+    auto plane = plane_value ? decode_enum(d, *plane_value, child(entry_pointer, "plane"),
+                                           PresentationPlane::Debug)
+                             : std::nullopt;
+    auto order =
+        order_value ? decode_order(d, *order_value, child(entry_pointer, "order")) : std::nullopt;
+    auto visible =
+        visible_value ? d.boolean(*visible_value, child(entry_pointer, "visible")) : std::nullopt;
+    return instance && owner && asset && material && placement && bounds && plane && order &&
+                   visible
+               ? std::optional<SavedPresentationProp>{{std::move(*instance), std::move(*owner),
+                                                       std::move(*asset), std::move(*material),
+                                                       std::move(*placement), *bounds, *plane,
+                                                       *order, *visible}}
+               : std::nullopt;
+}
+
+std::optional<SavedPresentationEnvironment>
+decode_stage_environments(Decoder& d, const nlohmann::json& entry, const std::string& entry_pointer,
+                          const SavedPresentationOwner& record_owner)
+{
+    if (!d.object(entry, entry_pointer,
+                  {"instance", "kind", "stopKey", "asset", "material", "bounds", "plane", "order",
+                   "clock", "scrollPerSecond", "opacity", "visible"}))
+        return std::nullopt;
+    const auto* instance_value = d.member(entry, "instance", entry_pointer);
+    const auto* stop_key_value = d.member(entry, "stopKey", entry_pointer);
+    const auto* asset_value = d.member(entry, "asset", entry_pointer);
+    const auto* material_value = d.member(entry, "material", entry_pointer);
+    const auto* bounds_value = d.member(entry, "bounds", entry_pointer);
+    const auto* plane_value = d.member(entry, "plane", entry_pointer);
+    const auto* order_value = d.member(entry, "order", entry_pointer);
+    const auto* clock_value = d.member(entry, "clock", entry_pointer);
+    const auto* scroll_value = d.member(entry, "scrollPerSecond", entry_pointer);
+    const auto* opacity_value = d.member(entry, "opacity", entry_pointer);
+    const auto* visible_value = d.member(entry, "visible", entry_pointer);
+    auto instance = instance_value ? d.id<PresentationEnvironmentInstanceId>(
+                                         *instance_value, child(entry_pointer, "instance"))
+                                   : std::nullopt;
+    auto owner = std::optional{record_owner};
+    auto stop_key =
+        stop_key_value
+            ? d.id<PresentationEnvironmentStopKey>(*stop_key_value, child(entry_pointer, "stopKey"))
+            : std::nullopt;
+    auto asset = asset_value ? decode_optional_id_value<AssetId>(d, *asset_value,
+                                                                 child(entry_pointer, "asset"))
+                             : std::nullopt;
+    auto material = material_value
+                        ? d.id<MaterialId>(*material_value, child(entry_pointer, "material"))
+                        : std::nullopt;
+    auto bounds =
+        bounds_value ? decode_rect(d, *bounds_value, child(entry_pointer, "bounds")) : std::nullopt;
+    auto plane = plane_value ? decode_enum(d, *plane_value, child(entry_pointer, "plane"),
+                                           PresentationPlane::Debug)
+                             : std::nullopt;
+    auto order =
+        order_value ? decode_order(d, *order_value, child(entry_pointer, "order")) : std::nullopt;
+    auto clock = clock_value ? decode_enum(d, *clock_value, child(entry_pointer, "clock"),
+                                           LayoutClockDomain::UnscaledPresentation)
+                             : std::nullopt;
+    std::optional<compiled::Vector2> scroll;
+    if (scroll_value &&
+        d.object(*scroll_value, child(entry_pointer, "scrollPerSecond"), {"x", "y"})) {
+        const auto scroll_pointer = child(entry_pointer, "scrollPerSecond");
+        const auto* x_value = d.member(*scroll_value, "x", scroll_pointer);
+        const auto* y_value = d.member(*scroll_value, "y", scroll_pointer);
+        auto x = x_value ? decode_number(d, *x_value, child(scroll_pointer, "x")) : std::nullopt;
+        auto y = y_value ? decode_number(d, *y_value, child(scroll_pointer, "y")) : std::nullopt;
+        if (x && y)
+            scroll = compiled::Vector2{*x, *y};
+    }
+    auto opacity = opacity_value ? decode_number(d, *opacity_value, child(entry_pointer, "opacity"))
+                                 : std::nullopt;
+    auto visible =
+        visible_value ? d.boolean(*visible_value, child(entry_pointer, "visible")) : std::nullopt;
+    return instance && owner && stop_key && asset && material && bounds && plane && order &&
+                   clock && scroll && opacity && visible
+               ? std::optional<SavedPresentationEnvironment>{{std::move(*instance),
+                                                              std::move(*owner),
+                                                              std::move(*stop_key),
+                                                              std::move(*asset),
+                                                              std::move(*material), *bounds, *plane,
+                                                              *order, *clock, *scroll, *opacity,
+                                                              *visible}}
+               : std::nullopt;
+}
+
+std::optional<SavedStageFeature> decode_stage_feature(Decoder& d, const nlohmann::json& entry,
+                                                      const std::string& pointer,
+                                                      const SavedPresentationOwner& owner)
+{
+    const auto* kind_value = d.member(entry, "kind", pointer);
+    const auto kind = kind_value ? d.string(*kind_value, child(pointer, "kind")) : std::nullopt;
+    if (!kind)
+        return std::nullopt;
+    if (*kind == "sprite-background") {
+        auto feature = decode_stage_backgrounds(d, entry, pointer, owner);
+        if (feature)
+            return SavedStageFeature{std::move(*feature)};
+        return std::nullopt;
+    }
+    if (*kind == "camera") {
+        auto feature = decode_stage_camera_views(d, entry, pointer, owner);
+        if (feature)
+            return SavedStageFeature{std::move(*feature)};
+        return std::nullopt;
+    }
+    if (*kind == "sprite-track") {
+        auto feature = decode_stage_actors(d, entry, pointer, owner);
+        if (feature)
+            return SavedStageFeature{std::move(*feature)};
+        return std::nullopt;
+    }
+    if (*kind == "sprite-prop") {
+        auto feature = decode_stage_props(d, entry, pointer, owner);
+        if (feature)
+            return SavedStageFeature{std::move(*feature)};
+        return std::nullopt;
+    }
+    if (*kind == "sprite-environment") {
+        auto feature = decode_stage_environments(d, entry, pointer, owner);
+        if (feature)
+            return SavedStageFeature{std::move(*feature)};
+        return std::nullopt;
+    }
+    d.error(k_variant, "Unknown Stage feature kind.", child(pointer, "kind"));
+    return std::nullopt;
+}
+
+nlohmann::json encode_stage_feature(const SavedStageFeature& feature)
+{
+    return std::visit(
+        [](const auto& value) -> nlohmann::json {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, SavedBackgroundOverride>) {
+                return {{"kind", "sprite-background"},
+                        {"background", encode_background(value.background)}};
+            } else if constexpr (std::is_same_v<T, SavedCameraView>) {
+                return {{"kind", "camera"},
+                        {"view",
+                         {{"center", {{"x", value.view.center.x}, {"y", value.view.center.y}}},
+                          {"zoom", value.view.zoom},
+                          {"rotationDegrees", value.view.rotation_degrees}}}};
+            } else if constexpr (std::is_same_v<T, SavedActorPresentation>) {
+                return {{"key", encode_actor_key(value.key)},
+                        {"kind", "sprite-track"},
+                        {"character", value.character.text()},
+                        {"profile", value.profile.text()},
+                        {"pose", value.pose.text()},
+                        {"expression", value.expression.text()},
+                        {"appearance", encode_optional_id(value.appearance)},
+                        {"idle", encode_optional_id(value.idle)},
+                        {"placement", encode_actor_placement(value.placement)},
+                        {"visible", value.visible},
+                        {"presentationComplete", value.presentation_complete}};
+            } else if constexpr (std::is_same_v<T, SavedPresentationProp>) {
+                return {{"instance", value.instance.text()},
+                        {"kind", "sprite-prop"},
+                        {"asset", encode_optional_id(value.asset)},
+                        {"material", encode_optional_id(value.material)},
+                        {"placement", encode_optional_placement(value.placement)},
+                        {"bounds", encode_rect(value.bounds)},
+                        {"plane", encode_enum(value.plane)},
+                        {"order", value.order},
+                        {"visible", value.visible}};
+            } else {
+                return {{"instance", value.instance.text()},
+                        {"kind", "sprite-environment"},
+                        {"stopKey", value.stop_key.text()},
+                        {"asset", encode_optional_id(value.asset)},
+                        {"material", value.material.text()},
+                        {"bounds", encode_rect(value.bounds)},
+                        {"plane", encode_enum(value.plane)},
+                        {"order", value.order},
+                        {"clock", encode_enum(value.clock)},
+                        {"scrollPerSecond",
+                         {{"x", value.scroll_per_second.x}, {"y", value.scroll_per_second.y}}},
+                        {"opacity", value.opacity},
+                        {"visible", value.visible}};
+            }
+        },
+        feature);
+}
+
+nlohmann::json encode_stage_nodes(const SaveState& save)
+{
+    std::set<SavedStageNodeKey> keys;
+    for (const auto& [key, value] : save.stage_desired)
+        keys.insert(key);
+    for (const auto& [key, value] : save.stage_features)
+        keys.insert(key);
+    auto records = nlohmann::json::array();
+    for (const auto& key : keys) {
+        const auto transform = save.stage_desired.find(key);
+        const auto feature = save.stage_features.find(key);
+        records.push_back({{"owner", encode_presentation_owner(key.owner)},
+                           {"slot", key.slot.text()},
+                           {"address", encode_stage_address(key.address)},
+                           {"transform", transform == save.stage_desired.end()
+                                             ? nlohmann::json(nullptr)
+                                             : encode_stage_transform(transform->second)},
+                           {"feature", feature == save.stage_features.end()
+                                           ? nlohmann::json(nullptr)
+                                           : encode_stage_feature(feature->second)}});
+    }
+    return records;
+}
+
+struct SavedStageRecords {
+    SavedStageDesiredState desired;
+    SavedStageFeatureState features;
+};
+
+std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const nlohmann::json& value,
+                                                    std::string_view pointer)
+{
+    if (!value.is_array()) {
+        d.error(k_type, "Expected a Stage Node record array.", std::string(pointer));
+        return std::nullopt;
+    }
+    SavedStageRecords result;
+    std::set<SavedStageNodeKey> keys;
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        const auto& entry = value[i];
+        const auto path = child(pointer, std::to_string(i));
+        if (!d.object(entry, path, {"owner", "slot", "address", "transform", "feature"}))
+            return std::nullopt;
+        const auto* owner_value = d.member(entry, "owner", path);
+        const auto* slot_value = d.member(entry, "slot", path);
+        const auto* address_value = d.member(entry, "address", path);
+        const auto* transform_value = d.member(entry, "transform", path);
+        const auto* feature_value = d.member(entry, "feature", path);
+        if (!owner_value || !slot_value || !address_value || !transform_value || !feature_value)
+            return std::nullopt;
+        auto owner = decode_presentation_owner(d, *owner_value, child(path, "owner"));
+        auto slot = d.id<StageMountSlotId>(*slot_value, child(path, "slot"));
+        auto address = decode_stage_address(d, *address_value, child(path, "address"));
+        if (!owner || !slot || !address)
+            return std::nullopt;
+        SavedStageNodeKey key{std::move(*owner), std::move(*slot), std::move(*address)};
+        if (!keys.insert(key).second || (transform_value->is_null() && feature_value->is_null())) {
+            d.error(k_value, "Duplicate or empty saved Stage Node record.", path);
+            return std::nullopt;
+        }
+        if (!transform_value->is_null()) {
+            auto transform = decode_stage_transform(d, *transform_value, child(path, "transform"));
+            if (!transform)
+                return std::nullopt;
+            result.desired.emplace(key, std::move(*transform));
+        }
+        if (!feature_value->is_null()) {
+            auto feature =
+                decode_stage_feature(d, *feature_value, child(path, "feature"), key.owner);
+            if (!feature)
+                return std::nullopt;
+            if (saved_stage_feature_key(*feature) != key) {
+                d.error(k_value, "Stage feature does not match its durable node key.", path);
+                return std::nullopt;
+            }
+            result.features.emplace(std::move(key), std::move(*feature));
+        }
+    }
+    return result;
+}
+
 } // namespace
 
 nlohmann::json encode_presentation_records(const CompiledProject& project, const SaveState& save)
 {
-    nlohmann::json backgrounds = nlohmann::json::array();
-    for (const auto& value : save.background_overrides)
-        backgrounds.push_back({{"owner", encode_presentation_owner(value.owner)},
-                               {"background", encode_background(value.background)}});
-
-    nlohmann::json camera_views = nlohmann::json::array();
-    for (const auto& value : save.camera_views)
-        camera_views.push_back(
-            {{"owner", encode_presentation_owner(value.owner)},
-             {"view",
-              {{"center", {{"x", value.view.center.x}, {"y", value.view.center.y}}},
-               {"zoom", value.view.zoom},
-               {"rotationDegrees", value.view.rotation_degrees}}}});
-
-    nlohmann::json actors = nlohmann::json::array();
-    for (const auto& value : save.actors)
-        actors.push_back({{"key", encode_actor_key(value.key)},
-                          {"owner", encode_presentation_owner(value.owner)},
-                          {"character", value.character.text()},
-                          {"profile", value.profile.text()},
-                          {"pose", value.pose.text()},
-                          {"expression", value.expression.text()},
-                          {"appearance", encode_optional_id(value.appearance)},
-                          {"idle", encode_optional_id(value.idle)},
-                          {"placement", encode_actor_placement(value.placement)},
-                          {"visible", value.visible},
-                          {"presentationComplete", value.presentation_complete}});
-
-    nlohmann::json props = nlohmann::json::array();
-    for (const auto& value : save.presentation_props)
-        props.push_back({{"instance", value.instance.text()},
-                         {"owner", encode_presentation_owner(value.owner)},
-                         {"asset", encode_optional_id(value.asset)},
-                         {"material", encode_optional_id(value.material)},
-                         {"placement", encode_optional_placement(value.placement)},
-                         {"bounds", encode_rect(value.bounds)},
-                         {"plane", encode_enum(value.plane)},
-                         {"order", value.order},
-                         {"visible", value.visible}});
-
-    nlohmann::json environments = nlohmann::json::array();
-    for (const auto& value : save.presentation_environments)
-        environments.push_back(
-            {{"instance", value.instance.text()},
-             {"owner", encode_presentation_owner(value.owner)},
-             {"stopKey", value.stop_key.text()},
-             {"asset", encode_optional_id(value.asset)},
-             {"material", value.material.text()},
-             {"bounds", encode_rect(value.bounds)},
-             {"plane", encode_enum(value.plane)},
-             {"order", value.order},
-             {"clock", encode_enum(value.clock)},
-             {"scrollPerSecond",
-              {{"x", value.scroll_per_second.x}, {"y", value.scroll_per_second.y}}},
-             {"opacity", value.opacity},
-             {"visible", value.visible}});
-
     nlohmann::json motion_selections = nlohmann::json::array();
     for (const auto& value : save.motion_selections)
         motion_selections.push_back({{"owner", encode_presentation_owner(value.owner)},
@@ -1900,12 +2175,7 @@ nlohmann::json encode_presentation_records(const CompiledProject& project, const
                                  {"fadeOutMs", value.fade_out.count()},
                                  {"replacementKey", encode_optional_id(value.replacement_key)}});
 
-    return {{"stageNodes", encode_stage_desired(save.stage_desired)},
-            {"backgroundOverrides", std::move(backgrounds)},
-            {"cameraViews", std::move(camera_views)},
-            {"actors", std::move(actors)},
-            {"props", std::move(props)},
-            {"environments", std::move(environments)},
+    return {{"stageNodes", encode_stage_nodes(save)},
             {"motionSelections", std::move(motion_selections)},
             {"materialSelections", std::move(material_selections)},
             {"materialParameters", std::move(material_parameters)},
@@ -1921,20 +2191,14 @@ std::optional<SavedPresentationRecords>
 decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string_view pointer)
 {
     if (!d.object(value, pointer,
-                  {"stageNodes", "backgroundOverrides", "cameraViews", "actors", "props",
-                   "environments", "motionSelections", "materialSelections", "materialParameters",
+                  {"stageNodes", "motionSelections", "materialSelections", "materialParameters",
                    "postprocessEffects", "mountedLayouts", "layoutStateSlots", "desiredAudio",
                    "presentedText", "activeChoice"}))
         return std::nullopt;
     const auto* stage_nodes_value = d.member(value, "stageNodes", pointer);
-    auto stage_desired = stage_nodes_value ? decode_stage_desired(d, *stage_nodes_value,
-                                                                  child(pointer, "stageNodes"))
-                                           : std::nullopt;
-    const auto* backgrounds_value = d.member(value, "backgroundOverrides", pointer);
-    const auto* camera_views_value = d.member(value, "cameraViews", pointer);
-    const auto* actors_value = d.member(value, "actors", pointer);
-    const auto* props_value = d.member(value, "props", pointer);
-    const auto* environments_value = d.member(value, "environments", pointer);
+    auto stage_records =
+        stage_nodes_value ? decode_stage_nodes(d, *stage_nodes_value, child(pointer, "stageNodes"))
+                          : std::nullopt;
     const auto* motion_selections_value = d.member(value, "motionSelections", pointer);
     const auto* material_selections_value = d.member(value, "materialSelections", pointer);
     const auto* material_parameters_value = d.member(value, "materialParameters", pointer);
@@ -1944,316 +2208,6 @@ decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string
     const auto* desired_audio_value = d.member(value, "desiredAudio", pointer);
     const auto* text_value = d.member(value, "presentedText", pointer);
     const auto* choice_value = d.member(value, "activeChoice", pointer);
-
-    auto backgrounds =
-        backgrounds_value
-            ? decode_required_array<SavedBackgroundOverride>(
-                  d, *backgrounds_value, child(pointer, "backgroundOverrides"),
-                  [&d](const nlohmann::json& entry,
-                       const std::string& entry_pointer) -> std::optional<SavedBackgroundOverride> {
-                      if (!d.object(entry, entry_pointer, {"owner", "background"}))
-                          return std::nullopt;
-                      const auto* owner_value = d.member(entry, "owner", entry_pointer);
-                      const auto* background_value = d.member(entry, "background", entry_pointer);
-                      auto owner = owner_value ? decode_presentation_owner(
-                                                     d, *owner_value, child(entry_pointer, "owner"))
-                                               : std::nullopt;
-                      auto background = background_value
-                                            ? decode_background(d, *background_value,
-                                                                child(entry_pointer, "background"))
-                                            : std::nullopt;
-                      return owner && background
-                                 ? std::optional<SavedBackgroundOverride>{{std::move(*owner),
-                                                                           std::move(*background)}}
-                                 : std::nullopt;
-                  })
-            : std::nullopt;
-
-    auto camera_views =
-        camera_views_value
-            ? decode_required_array<SavedCameraView>(
-                  d, *camera_views_value, child(pointer, "cameraViews"),
-                  [&d](const nlohmann::json& entry,
-                       const std::string& entry_pointer) -> std::optional<SavedCameraView> {
-                      if (!d.object(entry, entry_pointer, {"owner", "view"}))
-                          return std::nullopt;
-                      const auto* owner_value = d.member(entry, "owner", entry_pointer);
-                      const auto* view_value = d.member(entry, "view", entry_pointer);
-                      auto owner = owner_value ? decode_presentation_owner(
-                                                     d, *owner_value, child(entry_pointer, "owner"))
-                                               : std::nullopt;
-                      std::optional<compiled::CameraView> view;
-                      if (view_value && d.object(*view_value, child(entry_pointer, "view"),
-                                                 {"center", "rotationDegrees", "zoom"})) {
-                          const auto view_pointer = child(entry_pointer, "view");
-                          const auto* center_value = d.member(*view_value, "center", view_pointer);
-                          const auto* zoom_value = d.member(*view_value, "zoom", view_pointer);
-                          const auto* rotation_value =
-                              d.member(*view_value, "rotationDegrees", view_pointer);
-                          std::optional<compiled::Vector2> center;
-                          if (center_value &&
-                              d.object(*center_value, child(view_pointer, "center"), {"x", "y"})) {
-                              const auto center_pointer = child(view_pointer, "center");
-                              const auto* x_value = d.member(*center_value, "x", center_pointer);
-                              const auto* y_value = d.member(*center_value, "y", center_pointer);
-                              auto x = x_value
-                                           ? decode_number(d, *x_value, child(center_pointer, "x"))
-                                           : std::nullopt;
-                              auto y = y_value
-                                           ? decode_number(d, *y_value, child(center_pointer, "y"))
-                                           : std::nullopt;
-                              if (x && y)
-                                  center = compiled::Vector2{*x, *y};
-                          }
-                          auto zoom = zoom_value ? decode_number(d, *zoom_value,
-                                                                 child(view_pointer, "zoom"))
-                                                 : std::nullopt;
-                          auto rotation =
-                              rotation_value ? decode_number(d, *rotation_value,
-                                                             child(view_pointer, "rotationDegrees"))
-                                             : std::nullopt;
-                          if (center && zoom && *zoom > 0.0 && rotation)
-                              view = compiled::CameraView{std::move(*center), *zoom, *rotation};
-                      }
-                      return owner && view ? std::optional<SavedCameraView>{{std::move(*owner),
-                                                                             std::move(*view)}}
-                                           : std::nullopt;
-                  })
-            : std::nullopt;
-
-    auto actors =
-        actors_value
-            ? decode_required_array<SavedActorPresentation>(
-                  d, *actors_value, child(pointer, "actors"),
-                  [&d](const nlohmann::json& entry,
-                       const std::string& entry_pointer) -> std::optional<SavedActorPresentation> {
-                      if (!d.object(entry, entry_pointer,
-                                    {"appearance", "character", "expression", "idle", "key",
-                                     "owner", "placement", "pose", "presentationComplete",
-                                     "profile", "visible"}))
-                          return std::nullopt;
-                      const auto* key_value = d.member(entry, "key", entry_pointer);
-                      const auto* owner_value = d.member(entry, "owner", entry_pointer);
-                      const auto* character_value = d.member(entry, "character", entry_pointer);
-                      const auto* profile_value = d.member(entry, "profile", entry_pointer);
-                      const auto* pose_value = d.member(entry, "pose", entry_pointer);
-                      const auto* expression_value = d.member(entry, "expression", entry_pointer);
-                      const auto* appearance_value = d.member(entry, "appearance", entry_pointer);
-                      const auto* idle_value = d.member(entry, "idle", entry_pointer);
-                      const auto* placement_value = d.member(entry, "placement", entry_pointer);
-                      const auto* visible_value = d.member(entry, "visible", entry_pointer);
-                      const auto* complete_value =
-                          d.member(entry, "presentationComplete", entry_pointer);
-                      auto key = key_value
-                                     ? decode_actor_key(d, *key_value, child(entry_pointer, "key"))
-                                     : std::nullopt;
-                      auto owner = owner_value ? decode_presentation_owner(
-                                                     d, *owner_value, child(entry_pointer, "owner"))
-                                               : std::nullopt;
-                      auto character = character_value
-                                           ? d.id<CharacterId>(*character_value,
-                                                               child(entry_pointer, "character"))
-                                           : std::nullopt;
-                      auto profile = profile_value
-                                         ? d.id<CharacterPresentationProfileId>(
-                                               *profile_value, child(entry_pointer, "profile"))
-                                         : std::nullopt;
-                      auto pose = pose_value ? d.id<CharacterPoseId>(*pose_value,
-                                                                     child(entry_pointer, "pose"))
-                                             : std::nullopt;
-                      auto expression =
-                          expression_value
-                              ? d.id<CharacterExpressionId>(*expression_value,
-                                                            child(entry_pointer, "expression"))
-                              : std::nullopt;
-                      auto appearance =
-                          appearance_value
-                              ? decode_optional_id_value<CharacterAppearanceId>(
-                                    d, *appearance_value, child(entry_pointer, "appearance"))
-                              : std::nullopt;
-                      auto idle = idle_value ? decode_optional_id_value<CharacterIdleId>(
-                                                   d, *idle_value, child(entry_pointer, "idle"))
-                                             : std::nullopt;
-                      auto placement =
-                          placement_value
-                              ? decode_actor_placement(d, *placement_value,
-                                                       child(entry_pointer, "placement"))
-                              : std::nullopt;
-                      auto visible =
-                          visible_value ? d.boolean(*visible_value, child(entry_pointer, "visible"))
-                                        : std::nullopt;
-                      auto complete = complete_value
-                                          ? d.boolean(*complete_value,
-                                                      child(entry_pointer, "presentationComplete"))
-                                          : std::nullopt;
-                      return key && owner && character && profile && pose && expression &&
-                                     appearance && idle && placement && visible && complete
-                                 ? std::optional<SavedActorPresentation>{{std::move(*key),
-                                                                          std::move(*owner),
-                                                                          std::move(*character),
-                                                                          std::move(*profile),
-                                                                          std::move(*pose),
-                                                                          std::move(*expression),
-                                                                          std::move(*appearance),
-                                                                          std::move(*idle),
-                                                                          std::move(*placement),
-                                                                          *visible, *complete}}
-                                 : std::nullopt;
-                  })
-            : std::nullopt;
-
-    auto props =
-        props_value
-            ? decode_required_array<SavedPresentationProp>(
-                  d, *props_value, child(pointer, "props"),
-                  [&d](const nlohmann::json& entry,
-                       const std::string& entry_pointer) -> std::optional<SavedPresentationProp> {
-                      if (!d.object(entry, entry_pointer,
-                                    {"instance", "owner", "asset", "material", "placement",
-                                     "bounds", "plane", "order", "visible"}))
-                          return std::nullopt;
-                      const auto* instance_value = d.member(entry, "instance", entry_pointer);
-                      const auto* owner_value = d.member(entry, "owner", entry_pointer);
-                      const auto* asset_value = d.member(entry, "asset", entry_pointer);
-                      const auto* material_value = d.member(entry, "material", entry_pointer);
-                      const auto* placement_value = d.member(entry, "placement", entry_pointer);
-                      const auto* bounds_value = d.member(entry, "bounds", entry_pointer);
-                      const auto* plane_value = d.member(entry, "plane", entry_pointer);
-                      const auto* order_value = d.member(entry, "order", entry_pointer);
-                      const auto* visible_value = d.member(entry, "visible", entry_pointer);
-                      auto instance = instance_value
-                                          ? d.id<PresentationPropInstanceId>(
-                                                *instance_value, child(entry_pointer, "instance"))
-                                          : std::nullopt;
-                      auto owner = owner_value ? decode_presentation_owner(
-                                                     d, *owner_value, child(entry_pointer, "owner"))
-                                               : std::nullopt;
-                      auto asset = asset_value ? decode_optional_id_value<AssetId>(
-                                                     d, *asset_value, child(entry_pointer, "asset"))
-                                               : std::nullopt;
-                      auto material =
-                          material_value ? decode_optional_id_value<MaterialId>(
-                                               d, *material_value, child(entry_pointer, "material"))
-                                         : std::nullopt;
-                      auto placement =
-                          placement_value
-                              ? decode_optional_placement(d, *placement_value,
-                                                          child(entry_pointer, "placement"))
-                              : std::nullopt;
-                      auto bounds = bounds_value ? decode_rect(d, *bounds_value,
-                                                               child(entry_pointer, "bounds"))
-                                                 : std::nullopt;
-                      auto plane = plane_value
-                                       ? decode_enum(d, *plane_value, child(entry_pointer, "plane"),
-                                                     PresentationPlane::Debug)
-                                       : std::nullopt;
-                      auto order =
-                          order_value ? decode_order(d, *order_value, child(entry_pointer, "order"))
-                                      : std::nullopt;
-                      auto visible =
-                          visible_value ? d.boolean(*visible_value, child(entry_pointer, "visible"))
-                                        : std::nullopt;
-                      return instance && owner && asset && material && placement && bounds &&
-                                     plane && order && visible
-                                 ? std::optional<SavedPresentationProp>{{std::move(*instance),
-                                                                         std::move(*owner),
-                                                                         std::move(*asset),
-                                                                         std::move(*material),
-                                                                         std::move(*placement),
-                                                                         *bounds, *plane, *order,
-                                                                         *visible}}
-                                 : std::nullopt;
-                  })
-            : std::nullopt;
-
-    auto environments =
-        environments_value
-            ? decode_required_array<SavedPresentationEnvironment>(
-                  d, *environments_value, child(pointer, "environments"),
-                  [&d](const nlohmann::json& entry, const std::string& entry_pointer)
-                      -> std::optional<SavedPresentationEnvironment> {
-                      if (!d.object(entry, entry_pointer,
-                                    {"instance", "owner", "stopKey", "asset", "material", "bounds",
-                                     "plane", "order", "clock", "scrollPerSecond", "opacity",
-                                     "visible"}))
-                          return std::nullopt;
-                      const auto* instance_value = d.member(entry, "instance", entry_pointer);
-                      const auto* owner_value = d.member(entry, "owner", entry_pointer);
-                      const auto* stop_key_value = d.member(entry, "stopKey", entry_pointer);
-                      const auto* asset_value = d.member(entry, "asset", entry_pointer);
-                      const auto* material_value = d.member(entry, "material", entry_pointer);
-                      const auto* bounds_value = d.member(entry, "bounds", entry_pointer);
-                      const auto* plane_value = d.member(entry, "plane", entry_pointer);
-                      const auto* order_value = d.member(entry, "order", entry_pointer);
-                      const auto* clock_value = d.member(entry, "clock", entry_pointer);
-                      const auto* scroll_value = d.member(entry, "scrollPerSecond", entry_pointer);
-                      const auto* opacity_value = d.member(entry, "opacity", entry_pointer);
-                      const auto* visible_value = d.member(entry, "visible", entry_pointer);
-                      auto instance = instance_value
-                                          ? d.id<PresentationEnvironmentInstanceId>(
-                                                *instance_value, child(entry_pointer, "instance"))
-                                          : std::nullopt;
-                      auto owner = owner_value ? decode_presentation_owner(
-                                                     d, *owner_value, child(entry_pointer, "owner"))
-                                               : std::nullopt;
-                      auto stop_key = stop_key_value
-                                          ? d.id<PresentationEnvironmentStopKey>(
-                                                *stop_key_value, child(entry_pointer, "stopKey"))
-                                          : std::nullopt;
-                      auto asset = asset_value ? decode_optional_id_value<AssetId>(
-                                                     d, *asset_value, child(entry_pointer, "asset"))
-                                               : std::nullopt;
-                      auto material =
-                          material_value
-                              ? d.id<MaterialId>(*material_value, child(entry_pointer, "material"))
-                              : std::nullopt;
-                      auto bounds = bounds_value ? decode_rect(d, *bounds_value,
-                                                               child(entry_pointer, "bounds"))
-                                                 : std::nullopt;
-                      auto plane = plane_value
-                                       ? decode_enum(d, *plane_value, child(entry_pointer, "plane"),
-                                                     PresentationPlane::Debug)
-                                       : std::nullopt;
-                      auto order =
-                          order_value ? decode_order(d, *order_value, child(entry_pointer, "order"))
-                                      : std::nullopt;
-                      auto clock = clock_value
-                                       ? decode_enum(d, *clock_value, child(entry_pointer, "clock"),
-                                                     LayoutClockDomain::UnscaledPresentation)
-                                       : std::nullopt;
-                      std::optional<compiled::Vector2> scroll;
-                      if (scroll_value &&
-                          d.object(*scroll_value, child(entry_pointer, "scrollPerSecond"),
-                                   {"x", "y"})) {
-                          const auto scroll_pointer = child(entry_pointer, "scrollPerSecond");
-                          const auto* x_value = d.member(*scroll_value, "x", scroll_pointer);
-                          const auto* y_value = d.member(*scroll_value, "y", scroll_pointer);
-                          auto x = x_value ? decode_number(d, *x_value, child(scroll_pointer, "x"))
-                                           : std::nullopt;
-                          auto y = y_value ? decode_number(d, *y_value, child(scroll_pointer, "y"))
-                                           : std::nullopt;
-                          if (x && y)
-                              scroll = compiled::Vector2{*x, *y};
-                      }
-                      auto opacity = opacity_value ? decode_number(d, *opacity_value,
-                                                                   child(entry_pointer, "opacity"))
-                                                   : std::nullopt;
-                      auto visible =
-                          visible_value ? d.boolean(*visible_value, child(entry_pointer, "visible"))
-                                        : std::nullopt;
-                      return instance && owner && stop_key && asset && material && bounds &&
-                                     plane && order && clock && scroll && opacity && visible
-                                 ? std::optional<
-                                       SavedPresentationEnvironment>{{std::move(*instance),
-                                                                      std::move(*owner),
-                                                                      std::move(*stop_key),
-                                                                      std::move(*asset),
-                                                                      std::move(*material), *bounds,
-                                                                      *plane, *order, *clock,
-                                                                      *scroll, *opacity, *visible}}
-                                 : std::nullopt;
-                  })
-            : std::nullopt;
 
     auto motion_selections =
         motion_selections_value
@@ -2725,17 +2679,12 @@ decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string
                              ? decode_choice(d, *choice_value, child(pointer, "activeChoice"))
                              : std::nullopt;
 
-    if (!stage_desired || !backgrounds || !camera_views || !actors || !props || !environments ||
-        !motion_selections || !material_selections || !material_parameters ||
+    if (!stage_records || !motion_selections || !material_selections || !material_parameters ||
         !postprocess_effects || !layouts || !layout_state_slots || !desired_audio ||
         !presented_text || !active_choice)
         return std::nullopt;
-    return SavedPresentationRecords{std::move(*stage_desired),
-                                    std::move(*backgrounds),
-                                    std::move(*camera_views),
-                                    std::move(*actors),
-                                    std::move(*props),
-                                    std::move(*environments),
+    return SavedPresentationRecords{std::move(stage_records->desired),
+                                    std::move(stage_records->features),
                                     std::move(*motion_selections),
                                     std::move(*material_selections),
                                     std::move(*material_parameters),

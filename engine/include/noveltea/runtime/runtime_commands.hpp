@@ -173,7 +173,7 @@ struct UpsertMaterialParameterCommand {
     bool operator==(const UpsertMaterialParameterCommand&) const = default;
 };
 struct RemoveMaterialParameterCommand {
-    core::MaterialOccurrence occurrence;
+    core::MaterialParameterTarget occurrence;
     core::PresentationOwner owner;
     core::MaterialId material;
     std::string parameter;

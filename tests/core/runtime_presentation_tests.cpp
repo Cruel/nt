@@ -1067,7 +1067,7 @@ TEST_CASE("Room and Character authored Material Applications project parameters 
 
     const auto background_parameter =
         std::ranges::find_if(projected.value().material_parameters, [&](const auto& value) {
-            return value.occurrence == MaterialOccurrence{BackgroundMaterialOccurrence{}} &&
+            return value.occurrence == MaterialOccurrence{stage_background_material()} &&
                    value.material == material && value.parameter == "u_amount";
         });
     REQUIRE(background_parameter != projected.value().material_parameters.end());
@@ -1089,7 +1089,7 @@ TEST_CASE("Room and Character authored Material Applications project parameters 
     const auto actor_parameter =
         std::ranges::find_if(projected.value().material_parameters, [&](const auto& value) {
             return value.occurrence ==
-                       MaterialOccurrence{ActorMaterialOccurrence{actor->key, layer->id}} &&
+                       MaterialOccurrence{stage_actor_material(actor->key, layer->id)} &&
                    value.material == material && value.parameter == "u_amount";
         });
     REQUIRE(actor_parameter != projected.value().material_parameters.end());
@@ -1110,9 +1110,10 @@ TEST_CASE("Interactable runtime Material parameters resolve scoped precedence an
     const auto material = id<MaterialId>("sprite-material");
     const auto definition = id<InteractableDefinitionId>("key");
     const auto interactable = id<InteractableInstanceId>("key");
-    const MaterialOccurrence material_scope{MaterialWideMaterialOccurrence{}};
-    const MaterialOccurrence definition_scope{InteractableDefinitionMaterialOccurrence{definition}};
-    const MaterialOccurrence occurrence_scope{InteractableMaterialOccurrence{interactable}};
+    const MaterialParameterTarget material_scope{MaterialWideMaterialOccurrence{}};
+    const MaterialParameterTarget definition_scope{
+        InteractableDefinitionMaterialOccurrence{definition}};
+    const MaterialParameterTarget occurrence_scope{InteractableMaterialOccurrence{interactable}};
 
     REQUIRE(state.upsert_material_parameter(
         project, DesiredMaterialParameter{owner, material_scope, material, "u_amount", 0.1,
@@ -1153,8 +1154,13 @@ TEST_CASE("Interactable runtime Material parameters resolve scoped precedence an
 
     const auto find_parameter = [&](const RuntimePresentationSnapshot& snapshot,
                                     std::string_view name) {
+        const auto entry = std::ranges::find_if(snapshot.interactables, [&](const auto& value) {
+            return value.interactable == interactable;
+        });
+        REQUIRE(entry != snapshot.interactables.end());
+        const MaterialOccurrence occurrence = stage_interactable_material(*entry);
         return std::ranges::find_if(snapshot.material_parameters, [&](const auto& parameter) {
-            return parameter.occurrence == occurrence_scope && parameter.material == material &&
+            return parameter.occurrence == occurrence && parameter.material == material &&
                    parameter.parameter == name;
         });
     };
@@ -1174,7 +1180,7 @@ TEST_CASE("Interactable runtime Material parameters resolve scoped precedence an
     CHECK(std::get<double>(*material_value->value) == 0.8);
     const auto background_material_value =
         std::ranges::find_if(projected.value().material_parameters, [&](const auto& parameter) {
-            return parameter.occurrence == MaterialOccurrence{BackgroundMaterialOccurrence{}} &&
+            return parameter.occurrence == MaterialOccurrence{stage_background_material()} &&
                    parameter.material == material && parameter.parameter == "u_material";
         });
     REQUIRE(background_material_value != projected.value().material_parameters.end());
@@ -1222,7 +1228,7 @@ TEST_CASE(
     const MaterialSelectionTarget definition_target =
         InteractableDefinitionMaterialOccurrence{definition};
     const MaterialSelectionTarget instance_target = InteractableMaterialOccurrence{interactable};
-    const MaterialOccurrence occurrence_scope{InteractableMaterialOccurrence{interactable}};
+    const MaterialParameterTarget occurrence_scope{InteractableMaterialOccurrence{interactable}};
 
     REQUIRE(state.upsert_material_parameter(
         project, DesiredMaterialParameter{owner, occurrence_scope, authored_material, "u_amount",
@@ -1247,8 +1253,11 @@ TEST_CASE(
     };
     const auto find_amount = [&](const RuntimePresentationSnapshot& snapshot,
                                  const MaterialId& material) {
+        const auto entry = find_interactable(snapshot);
+        REQUIRE(entry != snapshot.interactables.end());
+        const MaterialOccurrence occurrence = stage_interactable_material(*entry);
         return std::ranges::find_if(snapshot.material_parameters, [&](const auto& value) {
-            return value.occurrence == occurrence_scope && value.material == material &&
+            return value.occurrence == occurrence && value.material == material &&
                    value.parameter == "u_amount";
         });
     };

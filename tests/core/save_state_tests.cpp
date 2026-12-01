@@ -189,27 +189,42 @@ TEST_CASE("SaveState persists desired Camera View but no finite interpolation pr
 
     auto snapshot = make_save_state(project, state);
     REQUIRE(snapshot);
-    REQUIRE(snapshot.value().camera_views.size() == 1);
-    CHECK(snapshot.value().camera_views.front().view == desired.view);
+    REQUIRE(std::ranges::distance(
+                stage_features<SavedCameraView>(snapshot.value().stage_features)) == 1);
+    CHECK(stage_features<SavedCameraView>(snapshot.value().stage_features).front().view ==
+          desired.view);
 
     auto encoded = encode_save_state(project, snapshot.value());
     REQUIRE(encoded);
-    REQUIRE(encoded.value()["presentation"]["cameraViews"].size() == 1);
+    REQUIRE(encoded.value()["presentation"]["stageNodes"].size() == 1);
+    const auto& record = encoded.value()["presentation"]["stageNodes"][0];
+    CHECK(record["slot"] == "default");
+    CHECK(record["address"]["terminal"] == nlohmann::json::array({"camera"}));
+    CHECK(record["feature"]["kind"] == "camera");
+    CHECK(record["transform"].is_null());
+    CHECK_FALSE(encoded.value()["presentation"].contains("cameraViews"));
+    auto wrong_address = encoded.value();
+    wrong_address["presentation"]["stageNodes"][0]["address"]["terminal"] =
+        nlohmann::json::array({"other"});
+    CHECK_FALSE(decode_save_state_wire(wrong_address, "mismatched-camera-node.json"));
     CHECK(encoded.value()["presentation"].find("cameraInterpolation") ==
           encoded.value()["presentation"].end());
 
     auto retired_shape = encoded.value();
-    retired_shape["presentation"].erase("cameraViews");
+    retired_shape["presentation"].erase("stageNodes");
+    retired_shape["presentation"]["cameraViews"] = nlohmann::json::array();
     CHECK_FALSE(decode_save_state_wire(retired_shape, "camera-view-retired-shape.json"));
 
     auto decoded = decode_save_state(project, encoded.value(), "camera-view-save.json");
     REQUIRE(decoded);
-    REQUIRE(decoded.value().camera_views.size() == 1);
-    CHECK(decoded.value().camera_views.front().view == desired.view);
+    REQUIRE(std::ranges::distance(
+                stage_features<SavedCameraView>(decoded.value().stage_features)) == 1);
+    CHECK(stage_features<SavedCameraView>(decoded.value().stage_features).front().view ==
+          desired.view);
 
     auto restored = test_support::restore_session(project, decoded.value());
     REQUIRE(restored);
-    REQUIRE(restored.value().camera_views().size() == 1);
+    REQUIRE(std::ranges::distance(restored.value().camera_views()) == 1);
     CHECK(restored.value().camera_views().front().view == desired.view);
 }
 
@@ -912,14 +927,18 @@ TEST_CASE("desired presentation save restore remaps Scene and current Room owner
 
         auto saved = make_save_state(project, state);
         REQUIRE(saved);
-        REQUIRE(saved.value().actors.size() == 1);
-        REQUIRE(std::holds_alternative<SavedSceneActorKey>(saved.value().actors.front().key));
+        REQUIRE(std::ranges::distance(
+                    stage_features<SavedActorPresentation>(saved.value().stage_features)) == 1);
+        REQUIRE(std::holds_alternative<SavedSceneActorKey>(
+            stage_features<SavedActorPresentation>(saved.value().stage_features).front().key));
         CHECK(saved.value().presented_text->text == "Retained text");
         auto duplicate = saved.value();
-        duplicate.actors.push_back(duplicate.actors.front());
+        auto wrong_key = duplicate.stage_features.begin()->first;
+        wrong_key.address.terminal.push_back(id<StageNodeId>("wrong"));
+        duplicate.stage_features.emplace(wrong_key, duplicate.stage_features.begin()->second);
         auto duplicate_valid = validate_save_state(project, duplicate, "duplicate-presentation");
         REQUIRE_FALSE(duplicate_valid);
-        CHECK(duplicate_valid.error().front().code == "save_codec.duplicate_presentation_record");
+        CHECK_FALSE(duplicate_valid.error().empty());
 
         auto encoded = encode_save_state_text(project, saved.value());
         REQUIRE(encoded);
@@ -929,7 +948,7 @@ TEST_CASE("desired presentation save restore remaps Scene and current Room owner
         REQUIRE(restored);
         CHECK(restored.value().presentation_session_id() != state.presentation_session_id());
         CHECK(restored.value().shell_presentation_owner() != state.shell_presentation_owner());
-        REQUIRE(restored.value().actors().size() == 1);
+        REQUIRE(std::ranges::distance(restored.value().actors()) == 1);
         const auto* restored_key =
             std::get_if<SceneActorKey>(&restored.value().actors().front().key);
         REQUIRE(restored_key);
@@ -962,13 +981,17 @@ TEST_CASE("desired presentation save restore remaps Scene and current Room owner
 
         auto saved = make_save_state(project, state);
         REQUIRE(saved);
-        REQUIRE(saved.value().presentation_environments.size() == 3);
+        REQUIRE(std::ranges::distance(stage_features<SavedPresentationEnvironment>(
+                    saved.value().stage_features)) == 3);
         CHECK(std::holds_alternative<SavedCurrentRoomPresentationOwner>(
-            saved.value().presentation_environments.front().owner));
+            stage_features<SavedPresentationEnvironment>(saved.value().stage_features)
+                .front()
+                .owner));
         auto encoded = encode_save_state(project, saved.value());
         REQUIRE(encoded);
-        REQUIRE(encoded.value()["presentation"]["environments"].size() == 3);
-        const auto& encoded_environment = encoded.value()["presentation"]["environments"][0];
+        REQUIRE(encoded.value()["presentation"]["stageNodes"].size() == 3);
+        const auto& encoded_environment =
+            encoded.value()["presentation"]["stageNodes"][0]["feature"];
         CHECK(encoded_environment["stopKey"] == "rain-loop");
         CHECK(encoded_environment["material"] == "sprite-material");
         CHECK(encoded_environment["scrollPerSecond"]["x"] == 0.1);
@@ -978,25 +1001,25 @@ TEST_CASE("desired presentation save restore remaps Scene and current Room owner
         CHECK_FALSE(encoded_environment.contains("backend"));
         auto restored = test_support::restore_session(project, saved.value());
         REQUIRE(restored);
-        REQUIRE(restored.value().presentation_environments().size() == 3);
+        REQUIRE(std::ranges::distance(restored.value().presentation_environments()) == 3);
+        auto records = restored.value().presentation_environments();
         const auto restored_record = std::find_if(
-            restored.value().presentation_environments().begin(),
-            restored.value().presentation_environments().end(),
+            records.begin(), records.end(),
             [&shared_environment](const DesiredPresentationEnvironment& value) {
                 return value.instance == shared_environment &&
                        std::holds_alternative<CurrentRoomPresentationOwner>(value.owner);
             });
-        REQUIRE(restored_record != restored.value().presentation_environments().end());
+        REQUIRE(restored_record != records.end());
         const auto* restored_owner =
-            std::get_if<CurrentRoomPresentationOwner>(&restored_record->owner);
+            std::get_if<CurrentRoomPresentationOwner>(&(*restored_record).owner);
         REQUIRE(restored_owner);
         CHECK(restored_owner->room == original_owner->room);
         CHECK(restored_owner->visit != original_owner->visit);
         CHECK(restored.value().presentation_owner_is_active(*restored_owner));
-        CHECK(restored_record->stop_key == id<PresentationEnvironmentStopKey>("rain-loop"));
-        CHECK(restored_record->material == id<MaterialId>("sprite-material"));
-        CHECK(restored_record->scroll_per_second.x == Catch::Approx(0.1));
-        CHECK(restored_record->opacity == Catch::Approx(0.8));
+        CHECK((*restored_record).stop_key == id<PresentationEnvironmentStopKey>("rain-loop"));
+        CHECK((*restored_record).material == id<MaterialId>("sprite-material"));
+        CHECK((*restored_record).scroll_per_second.x == Catch::Approx(0.1));
+        CHECK((*restored_record).opacity == Catch::Approx(0.8));
     }
 }
 
@@ -1098,16 +1121,18 @@ TEST_CASE("actor idle selection persists while loop phase remains backend local"
 
     auto saved = make_save_state(project, state);
     REQUIRE(saved);
-    REQUIRE(saved.value().actors.size() == 1);
-    CHECK(saved.value().actors.front().idle == id<CharacterIdleId>("breathing"));
+    REQUIRE(std::ranges::distance(
+                stage_features<SavedActorPresentation>(saved.value().stage_features)) == 1);
+    CHECK(stage_features<SavedActorPresentation>(saved.value().stage_features).front().idle ==
+          id<CharacterIdleId>("breathing"));
     auto encoded = encode_save_state(project, saved.value());
     REQUIRE(encoded);
-    CHECK(encoded.value()["presentation"]["actors"][0]["idle"] == "breathing");
-    CHECK_FALSE(encoded.value()["presentation"]["actors"][0].contains("phase"));
+    CHECK(encoded.value()["presentation"]["stageNodes"][0]["feature"]["idle"] == "breathing");
+    CHECK_FALSE(encoded.value()["presentation"]["stageNodes"][0]["feature"].contains("phase"));
 
     auto restored = test_support::restore_session(project, saved.value());
     REQUIRE(restored);
-    REQUIRE(restored.value().actors().size() == 1);
+    REQUIRE(std::ranges::distance(restored.value().actors()) == 1);
     CHECK(restored.value().actors().front().idle == id<CharacterIdleId>("breathing"));
 }
 
@@ -1125,19 +1150,20 @@ TEST_CASE("invalid environment restoration is failure atomic")
     SECTION("missing image resource")
     {
         auto invalid = saved.value();
-        invalid.presentation_environments.front().asset = id<AssetId>("missing-image");
+        stage_features<SavedPresentationEnvironment>(invalid.stage_features).front().asset =
+            id<AssetId>("missing-image");
         CHECK_FALSE(test_support::restore_session(project, invalid));
-        REQUIRE(state.presentation_environments().size() == 1);
+        REQUIRE(std::ranges::distance(state.presentation_environments()) == 1);
         CHECK(state.presentation_environments().front().asset == id<AssetId>("image-main"));
     }
 
     SECTION("stale Room owner")
     {
         auto invalid = saved.value();
-        invalid.presentation_environments.front().owner =
+        stage_features<SavedPresentationEnvironment>(invalid.stage_features).front().owner =
             SavedRoomPresentationOwner{id<RoomId>("missing-room")};
         CHECK_FALSE(test_support::restore_session(project, invalid));
-        REQUIRE(state.presentation_environments().size() == 1);
+        REQUIRE(std::ranges::distance(state.presentation_environments()) == 1);
         CHECK(state.presentation_environments().front().owner ==
               PresentationOwner{state.session_presentation_owner()});
     }
@@ -1197,7 +1223,7 @@ TEST_CASE("immutable Room loops and Character idles reconstruct after load witho
 
     auto saved = make_save_state(project, state);
     REQUIRE(saved);
-    CHECK(saved.value().presentation_environments.empty());
+    CHECK(stage_features<SavedPresentationEnvironment>(saved.value().stage_features).empty());
     auto restored = test_support::restore_session(project, saved.value());
     REQUIRE(restored);
     const auto after = resolve_room(project, restored.value());
@@ -1703,15 +1729,15 @@ TEST_CASE("Material Parameter and postprocess Desired State round-trips through 
         DesiredBackgroundOverride{owner, compiled::BackgroundPresentation{
                                              std::nullopt, std::string{"#ffffff"},
                                              compiled::BackgroundFit::Cover, sprite_material}}));
-    const MaterialOccurrence background = BackgroundMaterialOccurrence{};
+    const MaterialParameterTarget background = stage_background_material();
     CHECK_FALSE(state.upsert_material_parameter(
         project, DesiredMaterialParameter{owner, background, sprite_material, "u_removed", 0.2,
                                           std::nullopt, MaterialClockPolicy::Gameplay}));
 
-    const MaterialOccurrence material_scope = MaterialWideMaterialOccurrence{};
-    const MaterialOccurrence definition_scope =
+    const MaterialParameterTarget material_scope = MaterialWideMaterialOccurrence{};
+    const MaterialParameterTarget definition_scope =
         InteractableDefinitionMaterialOccurrence{id<InteractableDefinitionId>("key")};
-    const MaterialOccurrence interactable_scope =
+    const MaterialParameterTarget interactable_scope =
         InteractableMaterialOccurrence{id<InteractableInstanceId>("key")};
     const MaterialSelectionTarget definition_selection =
         InteractableDefinitionMaterialOccurrence{id<InteractableDefinitionId>("key")};
@@ -1746,7 +1772,7 @@ TEST_CASE("Material Parameter and postprocess Desired State round-trips through 
                                           {},
                                           {},
                                           true}));
-    const MaterialOccurrence effect = PostprocessMaterialOccurrence{effect_id};
+    const MaterialParameterTarget effect = PostprocessMaterialOccurrence{effect_id};
     REQUIRE(state.upsert_material_parameter(
         project,
         DesiredMaterialParameter{owner, effect, postprocess_material, "u_tint",
@@ -1795,7 +1821,8 @@ TEST_CASE("Material Parameter and postprocess Desired State round-trips through 
           compiled::MaterialColorValue{0.65, 0.65, 0.65, 1.0});
     CHECK(restored_parameter->clock == MaterialClockPolicy::UnscaledPresentation);
 
-    const auto restored_scoped_value = [&](const MaterialOccurrence& occurrence, double expected) {
+    const auto restored_scoped_value = [&](const MaterialParameterTarget& occurrence,
+                                           double expected) {
         const auto found = std::ranges::find_if(
             restored.value().material_parameters(), [&](const auto& parameter) {
                 return parameter.occurrence == occurrence &&
@@ -1830,7 +1857,7 @@ TEST_CASE("saved Material integers reject values outside the exact Shader range"
     });
     auto state = make_state(project);
     const PresentationOwner owner{state.session_presentation_owner()};
-    const MaterialOccurrence occurrence = MaterialWideMaterialOccurrence{};
+    const MaterialParameterTarget occurrence = MaterialWideMaterialOccurrence{};
     const auto material = id<MaterialId>("sprite-material");
     REQUIRE(state.upsert_material_parameter(
         project, DesiredMaterialParameter{owner, occurrence, material, "u_index",

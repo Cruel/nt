@@ -879,13 +879,10 @@ RuntimeCommandGateway::remove_background_override(core::PresentationOwner owner)
 core::Result<std::optional<core::DesiredBackgroundOverride>, core::Diagnostics>
 RuntimeCommandGateway::background_override(const core::PresentationOwner& owner) const
 {
-    const auto found = std::find_if(
-        m_state.background_overrides().begin(), m_state.background_overrides().end(),
-        [&owner](const core::DesiredBackgroundOverride& value) { return value.owner == owner; });
+    const auto* found = core::stage_feature<core::DesiredBackgroundOverride>(
+        m_state.stage_feature_state(), core::stage_background_key(owner));
     return core::Result<std::optional<core::DesiredBackgroundOverride>, core::Diagnostics>::success(
-        found == m_state.background_overrides().end()
-            ? std::nullopt
-            : std::optional<core::DesiredBackgroundOverride>{*found});
+        !found ? std::nullopt : std::optional<core::DesiredBackgroundOverride>{*found});
 }
 
 core::Result<void, core::Diagnostics>
@@ -933,15 +930,10 @@ core::Result<std::optional<core::DesiredPresentationProp>, core::Diagnostics>
 RuntimeCommandGateway::presentation_prop(const core::PresentationPropInstanceId& instance,
                                          const core::PresentationOwner& owner) const
 {
-    const auto found =
-        std::find_if(m_state.presentation_props().begin(), m_state.presentation_props().end(),
-                     [&instance, &owner](const core::DesiredPresentationProp& value) {
-                         return value.instance == instance && value.owner == owner;
-                     });
+    const auto* found = core::stage_feature<core::DesiredPresentationProp>(
+        m_state.stage_feature_state(), core::stage_prop_key(owner, instance));
     return core::Result<std::optional<core::DesiredPresentationProp>, core::Diagnostics>::success(
-        found == m_state.presentation_props().end()
-            ? std::nullopt
-            : std::optional<core::DesiredPresentationProp>{*found});
+        !found ? std::nullopt : std::optional<core::DesiredPresentationProp>{*found});
 }
 
 core::Result<void, core::Diagnostics>
@@ -974,15 +966,11 @@ RuntimeCommandGateway::presentation_environment(
     const core::PresentationEnvironmentInstanceId& instance,
     const core::PresentationOwner& owner) const
 {
-    const auto found = std::find_if(
-        m_state.presentation_environments().begin(), m_state.presentation_environments().end(),
-        [&instance, &owner](const core::DesiredPresentationEnvironment& value) {
-            return value.instance == instance && value.owner == owner;
-        });
+    const auto* found = core::stage_feature<core::DesiredPresentationEnvironment>(
+        m_state.stage_feature_state(), core::stage_environment_key(owner, instance));
     return core::Result<std::optional<core::DesiredPresentationEnvironment>, core::Diagnostics>::
-        success(found == m_state.presentation_environments().end()
-                    ? std::nullopt
-                    : std::optional<core::DesiredPresentationEnvironment>{*found});
+        success(!found ? std::nullopt
+                       : std::optional<core::DesiredPresentationEnvironment>{*found});
 }
 
 core::Result<void, core::Diagnostics>
@@ -1033,7 +1021,7 @@ RuntimeCommandGateway::upsert_material_parameter(core::DesiredMaterialParameter 
 }
 
 core::Result<void, core::Diagnostics>
-RuntimeCommandGateway::remove_material_parameter(core::MaterialOccurrence occurrence,
+RuntimeCommandGateway::remove_material_parameter(core::MaterialParameterTarget occurrence,
                                                  core::PresentationOwner owner,
                                                  core::MaterialId material, std::string parameter)
 {
@@ -1045,7 +1033,7 @@ RuntimeCommandGateway::remove_material_parameter(core::MaterialOccurrence occurr
 }
 
 core::Result<std::optional<core::DesiredMaterialParameter>, core::Diagnostics>
-RuntimeCommandGateway::material_parameter(const core::MaterialOccurrence& occurrence,
+RuntimeCommandGateway::material_parameter(const core::MaterialParameterTarget& occurrence,
                                           const core::PresentationOwner& owner,
                                           const core::MaterialId& material,
                                           std::string_view parameter) const

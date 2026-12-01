@@ -127,42 +127,28 @@ restore_actor_key(const SavedActorPresentationKey& key,
         key);
 }
 
-Result<MaterialOccurrence, Diagnostics>
-restore_material_occurrence(const SavedMaterialOccurrence& occurrence,
-                            const std::unordered_map<std::uint64_t, FlowFrameId>& frame_ids)
+Result<MaterialParameterTarget, Diagnostics>
+restore_material_occurrence(const SavedMaterialOccurrence& occurrence)
 {
     return std::visit(
-        [&](const auto& value) -> Result<MaterialOccurrence, Diagnostics> {
+        [&](const auto& value) -> Result<MaterialParameterTarget, Diagnostics> {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, SavedMaterialWideMaterialOccurrence>)
-                return Result<MaterialOccurrence, Diagnostics>::success(
+                return Result<MaterialParameterTarget, Diagnostics>::success(
                     MaterialWideMaterialOccurrence{});
             else if constexpr (std::is_same_v<T, SavedInteractableDefinitionMaterialOccurrence>)
-                return Result<MaterialOccurrence, Diagnostics>::success(
+                return Result<MaterialParameterTarget, Diagnostics>::success(
                     InteractableDefinitionMaterialOccurrence{value.definition});
-            else if constexpr (std::is_same_v<T, SavedBackgroundMaterialOccurrence>)
-                return Result<MaterialOccurrence, Diagnostics>::success(
-                    BackgroundMaterialOccurrence{});
-            else if constexpr (std::is_same_v<T, SavedActorMaterialOccurrence>) {
-                auto key = restore_actor_key(value.key, frame_ids);
-                if (!key)
-                    return Result<MaterialOccurrence, Diagnostics>::failure(key.error());
-                return Result<MaterialOccurrence, Diagnostics>::success(
-                    ActorMaterialOccurrence{std::move(*key.value_if()), value.layer});
-            } else if constexpr (std::is_same_v<T, SavedInteractableMaterialOccurrence>)
-                return Result<MaterialOccurrence, Diagnostics>::success(
+            else if constexpr (std::is_same_v<T, StageNodeMaterialOccurrence>)
+                return Result<MaterialParameterTarget, Diagnostics>::success(value);
+            else if constexpr (std::is_same_v<T, SavedInteractableMaterialOccurrence>)
+                return Result<MaterialParameterTarget, Diagnostics>::success(
                     InteractableMaterialOccurrence{value.interactable});
-            else if constexpr (std::is_same_v<T, SavedPropMaterialOccurrence>)
-                return Result<MaterialOccurrence, Diagnostics>::success(
-                    PropMaterialOccurrence{value.instance});
-            else if constexpr (std::is_same_v<T, SavedEnvironmentMaterialOccurrence>)
-                return Result<MaterialOccurrence, Diagnostics>::success(
-                    EnvironmentMaterialOccurrence{value.instance});
             else if constexpr (std::is_same_v<T, SavedLayoutMaterialOccurrence>)
-                return Result<MaterialOccurrence, Diagnostics>::success(
+                return Result<MaterialParameterTarget, Diagnostics>::success(
                     LayoutMaterialOccurrence{value.key, value.material});
             else
-                return Result<MaterialOccurrence, Diagnostics>::success(
+                return Result<MaterialParameterTarget, Diagnostics>::success(
                     PostprocessMaterialOccurrence{value.instance});
         },
         occurrence);
@@ -595,11 +581,7 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
             return Result<SessionState, Diagnostics>::failure(restored.error());
     }
 
-    state->m_background_overrides.clear();
-    state->m_camera_views.clear();
-    state->m_actors.clear();
-    state->m_presentation_props.clear();
-    state->m_presentation_environments.clear();
+    state->m_stage_features.clear();
     state->m_motion_selections.clear();
     state->m_material_selections.clear();
     state->m_material_parameters.clear();
@@ -724,7 +706,7 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
         }
     }
 
-    for (const auto& saved : save.background_overrides) {
+    for (const auto& saved : stage_features<SavedBackgroundOverride>(save.stage_features)) {
         auto owner = restore_presentation_owner(saved.owner, frame_ids, *state);
         if (!owner)
             return Result<SessionState, Diagnostics>::failure(owner.error());
@@ -733,7 +715,7 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
         if (!restored)
             return Result<SessionState, Diagnostics>::failure(restored.error());
     }
-    for (const auto& saved : save.camera_views) {
+    for (const auto& saved : stage_features<SavedCameraView>(save.stage_features)) {
         auto owner = restore_presentation_owner(saved.owner, frame_ids, *state);
         if (!owner)
             return Result<SessionState, Diagnostics>::failure(owner.error());
@@ -742,7 +724,7 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
         if (!restored)
             return Result<SessionState, Diagnostics>::failure(restored.error());
     }
-    for (const auto& saved : save.actors) {
+    for (const auto& saved : stage_features<SavedActorPresentation>(save.stage_features)) {
         auto owner = restore_presentation_owner(saved.owner, frame_ids, *state);
         if (!owner)
             return Result<SessionState, Diagnostics>::failure(owner.error());
@@ -757,7 +739,7 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
         if (!restored)
             return Result<SessionState, Diagnostics>::failure(restored.error());
     }
-    for (const auto& saved : save.presentation_props) {
+    for (const auto& saved : stage_features<SavedPresentationProp>(save.stage_features)) {
         auto owner = restore_presentation_owner(saved.owner, frame_ids, *state);
         if (!owner)
             return Result<SessionState, Diagnostics>::failure(owner.error());
@@ -768,7 +750,7 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
         if (!restored)
             return Result<SessionState, Diagnostics>::failure(restored.error());
     }
-    for (const auto& saved : save.presentation_environments) {
+    for (const auto& saved : stage_features<SavedPresentationEnvironment>(save.stage_features)) {
         auto owner = restore_presentation_owner(saved.owner, frame_ids, *state);
         if (!owner)
             return Result<SessionState, Diagnostics>::failure(owner.error());
@@ -878,7 +860,7 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
         auto owner = restore_presentation_owner(saved.owner, frame_ids, *state);
         if (!owner)
             return Result<SessionState, Diagnostics>::failure(owner.error());
-        auto occurrence = restore_material_occurrence(saved.occurrence, frame_ids);
+        auto occurrence = restore_material_occurrence(saved.occurrence);
         if (!occurrence)
             return Result<SessionState, Diagnostics>::failure(occurrence.error());
         auto restored = state->upsert_material_parameter(

@@ -1631,13 +1631,9 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         return fault(resolved_owner.error());
                     const core::PresentationOwner owner = *resolved_owner.value_if();
                     const core::DesiredBackgroundOverride desired{owner, value.background};
-                    const auto current =
-                        std::find_if(m_state.background_overrides().begin(),
-                                     m_state.background_overrides().end(),
-                                     [&owner](const core::DesiredBackgroundOverride& candidate) {
-                                         return candidate.owner == owner;
-                                     });
-                    if (current != m_state.background_overrides().end() && *current == desired)
+                    const auto* current = core::stage_feature<core::DesiredBackgroundOverride>(
+                        m_state.stage_feature_state(), core::stage_background_key(owner));
+                    if (current && *current == desired)
                         return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
 
                     const core::SessionState source_state = m_state;
@@ -2348,34 +2344,38 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     const core::PresentationOwner owner = *resolved_owner.value_if();
                     const auto occurrence = std::visit(
                         [&](const auto& target)
-                            -> core::Result<core::MaterialOccurrence, core::Diagnostics> {
+                            -> core::Result<core::MaterialParameterTarget, core::Diagnostics> {
                             using Target = std::decay_t<decltype(target)>;
                             if constexpr (std::is_same_v<Target,
                                                          core::compiled::
                                                              BackgroundMaterialInstructionTarget>) {
-                                return core::Result<core::MaterialOccurrence, core::Diagnostics>::
-                                    success(core::BackgroundMaterialOccurrence{});
+                                return core::Result<
+                                    core::MaterialParameterTarget,
+                                    core::Diagnostics>::success(core::stage_background_material());
                             } else if constexpr (std::is_same_v<
                                                      Target, core::compiled::
                                                                  ActorMaterialInstructionTarget>) {
                                 auto key = scene_actor_key(*frame, value.owner, owner, target.slot);
-                                return key ? core::Result<core::MaterialOccurrence,
+                                return key ? core::Result<core::MaterialParameterTarget,
                                                           core::Diagnostics>::
-                                                 success(core::ActorMaterialOccurrence{
-                                                     *key.value_if(), target.layer})
-                                           : core::Result<core::MaterialOccurrence,
+                                                 success(core::stage_actor_material(*key.value_if(),
+                                                                                    target.layer))
+                                           : core::Result<core::MaterialParameterTarget,
                                                           core::Diagnostics>::failure(key.error());
                             } else if constexpr (std::is_same_v<
                                                      Target, core::compiled::
                                                                  LayoutMaterialInstructionTarget>) {
-                                return core::Result<core::MaterialOccurrence, core::Diagnostics>::
-                                    success(core::LayoutMaterialOccurrence{
-                                        core::MountedLayoutPresentationKey{
-                                            core::ReservedLayoutMountKey{target.slot}},
-                                        value.material});
+                                return core::Result<
+                                    core::MaterialParameterTarget,
+                                    core::Diagnostics>::success(core::LayoutMaterialOccurrence{
+                                    core::MountedLayoutPresentationKey{
+                                        core::ReservedLayoutMountKey{target.slot}},
+                                    value.material});
                             } else {
-                                return core::Result<core::MaterialOccurrence, core::Diagnostics>::
-                                    success(core::PostprocessMaterialOccurrence{target.instance});
+                                return core::Result<
+                                    core::MaterialParameterTarget,
+                                    core::Diagnostics>::success(core::PostprocessMaterialOccurrence{
+                                    target.instance});
                             }
                         },
                         value.target);
@@ -2505,9 +2505,8 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     if (!resolved_owner)
                         return fault(resolved_owner.error());
                     const core::PresentationOwner owner = *resolved_owner.value_if();
-                    const core::PresentationTargetDraft source_target{
-                        m_state.background_overrides(), m_state.camera_views(), m_state.actors(),
-                        m_state.mounted_layouts()};
+                    const core::PresentationTargetDraft source_target{m_state.stage_feature_state(),
+                                                                      m_state.mounted_layouts()};
                     std::vector<core::TransitionGroupTargetMutation> mutations;
                     mutations.reserve(value.children.size());
                     for (const auto& child : value.children) {
@@ -2521,16 +2520,17 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                                          TransitionGroupSetBackgroundMutation>) {
                                     return core::Result<core::TransitionGroupTargetMutation,
                                                         core::Diagnostics>::
-                                        success(core::TransitionGroupUpsertBackgroundTarget{
+                                        success(core::stage_node_mutation(
                                             core::DesiredBackgroundOverride{owner,
-                                                                            item.background}});
+                                                                            item.background}));
                                 } else if constexpr (
                                     std::is_same_v<
                                         C,
                                         core::compiled::TransitionGroupClearBackgroundMutation>) {
                                     return core::Result<core::TransitionGroupTargetMutation,
                                                         core::Diagnostics>::
-                                        success(core::TransitionGroupClearBackgroundTarget{owner});
+                                        success(core::TransitionGroupStageNodeMutation{
+                                            core::stage_background_key(owner), std::nullopt});
                                 } else if constexpr (std::is_same_v<
                                                          C, core::compiled::
                                                                 TransitionGroupActorMutation>) {
@@ -2589,7 +2589,7 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                         visible = false;
                                     return core::Result<core::TransitionGroupTargetMutation,
                                                         core::Diagnostics>::
-                                        success(core::TransitionGroupUpsertActorTarget{
+                                        success(core::stage_node_mutation(
                                             core::DesiredActorPresentation{
                                                 key,
                                                 owner,
@@ -2602,15 +2602,15 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                                                    : character->defaults.idle_id,
                                                 {item.position, item.offset, item.scale},
                                                 visible,
-                                                true}});
+                                                true}));
                                 } else {
                                     const core::MountedLayoutPresentationKey key =
                                         core::ReservedLayoutMountKey{item.slot};
                                     if (item.action == core::compiled::LayoutAction::Hide)
                                         return core::Result<core::TransitionGroupTargetMutation,
                                                             core::Diagnostics>::
-                                            success(core::TransitionGroupRemoveLayoutTarget{key,
-                                                                                            owner});
+                                            success(core::TransitionGroupLayoutMutation{
+                                                {key, owner}, std::nullopt});
                                     if (!item.layout)
                                         return core::Result<core::TransitionGroupTargetMutation,
                                                             core::Diagnostics>::
@@ -2639,7 +2639,7 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                                 "TransitionGroup Layout target was not created"));
                                     return core::Result<core::TransitionGroupTargetMutation,
                                                         core::Diagnostics>::
-                                        success(core::TransitionGroupUpsertLayoutTarget{*mounted});
+                                        success(core::layout_mutation(*mounted));
                                 }
                             },
                             child);

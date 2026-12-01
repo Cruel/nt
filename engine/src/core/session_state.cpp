@@ -1150,14 +1150,8 @@ void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) 
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_motion_selections,
                   [&owner](const auto& value) { return value.owner == owner; });
-    std::erase_if(m_background_overrides,
-                  [&owner](const auto& value) { return value.owner == owner; });
-    std::erase_if(m_camera_views, [&owner](const auto& value) { return value.owner == owner; });
-    std::erase_if(m_actors, [&owner](const auto& value) { return value.owner == owner; });
-    std::erase_if(m_presentation_props,
-                  [&owner](const auto& value) { return value.owner == owner; });
-    std::erase_if(m_presentation_environments,
-                  [&owner](const auto& value) { return value.owner == owner; });
+    std::erase_if(m_stage_features,
+                  [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_material_parameters,
                   [&owner](const auto& value) { return value.owner == owner; });
     std::erase_if(m_postprocess_effects,
@@ -1223,33 +1217,20 @@ Result<void, Diagnostics> SessionState::upsert_background_override(const Compile
             !owner ? owner.error()
                    : feature_error("runtime.invalid_background_override",
                                    "Background override contains an invalid owner or resource"));
-    const auto found = std::find_if(m_background_overrides.begin(), m_background_overrides.end(),
-                                    [&value](const DesiredBackgroundOverride& current) {
-                                        return current.owner == value.owner;
-                                    });
-    if (found == m_background_overrides.end())
-        m_background_overrides.push_back(std::move(value));
-    else
-        *found = std::move(value);
+    const auto key = stage_background_key(value.owner);
+    m_stage_features.insert_or_assign(key, std::move(value));
     return Result<void, Diagnostics>::success();
 }
 
 Result<void, Diagnostics> SessionState::remove_background_override(const PresentationOwner& owner)
 {
-    const auto found = std::find_if(
-        m_background_overrides.begin(), m_background_overrides.end(),
-        [&owner](const DesiredBackgroundOverride& value) { return value.owner == owner; });
-    if (found != m_background_overrides.end())
-        m_background_overrides.erase(found);
+    m_stage_features.erase(stage_background_key(owner));
     return Result<void, Diagnostics>::success();
 }
 
 const DesiredCameraView* SessionState::camera_view(const PresentationOwner& owner) const noexcept
 {
-    const auto found =
-        std::find_if(m_camera_views.begin(), m_camera_views.end(),
-                     [&owner](const DesiredCameraView& value) { return value.owner == owner; });
-    return found == m_camera_views.end() ? nullptr : &*found;
+    return stage_feature<DesiredCameraView>(m_stage_features, stage_camera_key(owner));
 }
 
 Result<void, Diagnostics> SessionState::set_camera_view(const CompiledProject& project,
@@ -1262,20 +1243,14 @@ Result<void, Diagnostics> SessionState::set_camera_view(const CompiledProject& p
                    : feature_error("runtime.invalid_camera_view",
                                    "Camera View must use finite coordinates, positive zoom, and "
                                    "finite rotation"));
-    const auto found = std::find_if(
-        m_camera_views.begin(), m_camera_views.end(),
-        [&value](const DesiredCameraView& current) { return current.owner == value.owner; });
-    if (found == m_camera_views.end())
-        m_camera_views.push_back(std::move(value));
-    else
-        *found = std::move(value);
+    const auto key = stage_camera_key(value.owner);
+    m_stage_features.insert_or_assign(key, std::move(value));
     return Result<void, Diagnostics>::success();
 }
 
 Result<void, Diagnostics> SessionState::remove_camera_view(const PresentationOwner& owner)
 {
-    std::erase_if(m_camera_views,
-                  [&owner](const DesiredCameraView& value) { return value.owner == owner; });
+    m_stage_features.erase(stage_camera_key(owner));
     return Result<void, Diagnostics>::success();
 }
 
@@ -1290,11 +1265,7 @@ Result<void, Diagnostics> SessionState::set_background(const CompiledProject& pr
 const DesiredActorPresentation* SessionState::actor(const ActorPresentationKey& key,
                                                     const PresentationOwner& owner) const noexcept
 {
-    const auto found = std::find_if(m_actors.begin(), m_actors.end(),
-                                    [&key, &owner](const DesiredActorPresentation& value) {
-                                        return value.key == key && value.owner == owner;
-                                    });
-    return found == m_actors.end() ? nullptr : &*found;
+    return stage_feature<DesiredActorPresentation>(m_stage_features, stage_actor_key(owner, key));
 }
 
 Result<void, Diagnostics> SessionState::set_actor(const CompiledProject& project,
@@ -1334,14 +1305,8 @@ Result<void, Diagnostics> SessionState::set_actor(const CompiledProject& project
         return Result<void, Diagnostics>::failure(feature_error(
             "runtime.invalid_actor_state", "Actor desired state must reference a valid owner, "
                                            "identity, Character, pose, expression, and idle"));
-    const auto found = std::find_if(
-        m_actors.begin(), m_actors.end(), [&value](const DesiredActorPresentation& current) {
-            return current.key == value.key && current.owner == value.owner;
-        });
-    if (found == m_actors.end())
-        m_actors.push_back(std::move(value));
-    else
-        *found = std::move(value);
+    const auto address = stage_actor_key(value.owner, value.key);
+    m_stage_features.insert_or_assign(address, std::move(value));
     return Result<void, Diagnostics>::success();
 }
 
@@ -1350,14 +1315,9 @@ Result<void, Diagnostics> SessionState::remove_actor(const CompiledProject& proj
                                                      const PresentationOwner& owner)
 {
     (void)project;
-    const auto found = std::find_if(m_actors.begin(), m_actors.end(),
-                                    [&key, &owner](const DesiredActorPresentation& value) {
-                                        return value.key == key && value.owner == owner;
-                                    });
-    if (found == m_actors.end())
+    if (!m_stage_features.erase(stage_actor_key(owner, key)))
         return Result<void, Diagnostics>::failure(
             feature_error("runtime.unknown_actor", "Actor slot has no live state"));
-    m_actors.erase(found);
     return Result<void, Diagnostics>::success();
 }
 
@@ -1367,11 +1327,9 @@ SessionState::set_actor_presentation_complete(const CompiledProject& project,
                                               const PresentationOwner& owner, bool complete)
 {
     (void)project;
-    const auto found = std::find_if(m_actors.begin(), m_actors.end(),
-                                    [&key, &owner](const DesiredActorPresentation& value) {
-                                        return value.key == key && value.owner == owner;
-                                    });
-    if (found == m_actors.end())
+    auto* found =
+        stage_feature<DesiredActorPresentation>(m_stage_features, stage_actor_key(owner, key));
+    if (!found)
         return Result<void, Diagnostics>::failure(
             feature_error("runtime.unknown_actor", "Actor slot has no live state"));
     found->presentation_complete = complete;
@@ -1384,11 +1342,9 @@ Result<void, Diagnostics> SessionState::set_actor_speaking(const CompiledProject
                                                            bool speaking)
 {
     (void)project;
-    const auto found = std::find_if(m_actors.begin(), m_actors.end(),
-                                    [&key, &owner](const DesiredActorPresentation& value) {
-                                        return value.key == key && value.owner == owner;
-                                    });
-    if (found == m_actors.end())
+    auto* found =
+        stage_feature<DesiredActorPresentation>(m_stage_features, stage_actor_key(owner, key));
+    if (!found)
         return Result<void, Diagnostics>::failure(
             feature_error("runtime.unknown_actor", "Actor slot has no live state"));
     found->speaking = speaking;
@@ -1406,15 +1362,8 @@ Result<void, Diagnostics> SessionState::upsert_presentation_prop(const CompiledP
         return Result<void, Diagnostics>::failure(feature_error(
             "runtime.invalid_presentation_prop",
             "Presentation prop contains an invalid owner, resource, placement, bounds, or plane"));
-    const auto found =
-        std::find_if(m_presentation_props.begin(), m_presentation_props.end(),
-                     [&value](const DesiredPresentationProp& current) {
-                         return current.instance == value.instance && current.owner == value.owner;
-                     });
-    if (found == m_presentation_props.end())
-        m_presentation_props.push_back(std::move(value));
-    else
-        *found = std::move(value);
+    const auto key = stage_prop_key(value.owner, value.instance);
+    m_stage_features.insert_or_assign(key, std::move(value));
     return Result<void, Diagnostics>::success();
 }
 
@@ -1422,9 +1371,7 @@ Result<void, Diagnostics>
 SessionState::remove_presentation_prop(const PresentationPropInstanceId& instance,
                                        const PresentationOwner& owner)
 {
-    std::erase_if(m_presentation_props, [&instance, &owner](const DesiredPresentationProp& value) {
-        return value.instance == instance && value.owner == owner;
-    });
+    m_stage_features.erase(stage_prop_key(owner, instance));
     return Result<void, Diagnostics>::success();
 }
 
@@ -1446,15 +1393,8 @@ SessionState::upsert_presentation_environment(const CompiledProject& project,
             "runtime.invalid_presentation_environment",
             "Presentation environment contains an invalid owner, resource, bounds, plane, clock, "
             "scroll rate, or opacity"));
-    const auto found =
-        std::find_if(m_presentation_environments.begin(), m_presentation_environments.end(),
-                     [&value](const DesiredPresentationEnvironment& current) {
-                         return current.instance == value.instance && current.owner == value.owner;
-                     });
-    if (found == m_presentation_environments.end())
-        m_presentation_environments.push_back(std::move(value));
-    else
-        *found = std::move(value);
+    const auto key = stage_environment_key(value.owner, value.instance);
+    m_stage_features.insert_or_assign(key, std::move(value));
     return Result<void, Diagnostics>::success();
 }
 
@@ -1462,10 +1402,7 @@ Result<void, Diagnostics>
 SessionState::remove_presentation_environment(const PresentationEnvironmentInstanceId& instance,
                                               const PresentationOwner& owner)
 {
-    std::erase_if(m_presentation_environments,
-                  [&instance, &owner](const DesiredPresentationEnvironment& value) {
-                      return value.instance == instance && value.owner == owner;
-                  });
+    m_stage_features.erase(stage_environment_key(owner, instance));
     return Result<void, Diagnostics>::success();
 }
 
@@ -1473,10 +1410,10 @@ Result<void, Diagnostics>
 SessionState::remove_presentation_environments(const PresentationEnvironmentStopKey& stop_key,
                                                const PresentationOwner& owner)
 {
-    std::erase_if(m_presentation_environments,
-                  [&stop_key, &owner](const DesiredPresentationEnvironment& value) {
-                      return value.stop_key == stop_key && value.owner == owner;
-                  });
+    std::erase_if(m_stage_features, [&stop_key, &owner](const auto& entry) {
+        const auto* value = std::get_if<DesiredPresentationEnvironment>(&entry.second);
+        return value && value->stop_key == stop_key && value->owner == owner;
+    });
     return Result<void, Diagnostics>::success();
 }
 
@@ -1600,7 +1537,7 @@ SessionState::remove_material_selection(const MaterialSelectionTarget& target,
 }
 
 const DesiredMaterialParameter*
-SessionState::material_parameter(const MaterialOccurrence& occurrence,
+SessionState::material_parameter(const MaterialParameterTarget& occurrence,
                                  const PresentationOwner& owner, const MaterialId& material,
                                  std::string_view parameter) const noexcept
 {
@@ -1685,45 +1622,51 @@ Result<void, Diagnostics> SessionState::upsert_material_parameter(const Compiled
             } else if constexpr (std::is_same_v<O, InteractableDefinitionMaterialOccurrence>) {
                 return project.find_interactable_definition(occurrence.definition) != nullptr &&
                        material->role == compiled::MaterialRole::Engine2D;
-            } else if constexpr (std::is_same_v<O, BackgroundMaterialOccurrence>) {
-                const auto background =
-                    std::find_if(m_background_overrides.begin(), m_background_overrides.end(),
-                                 [&](const DesiredBackgroundOverride& item) {
-                                     return item.owner == value.owner;
-                                 });
-                if (background == m_background_overrides.end() ||
-                    background->background.material != std::optional<MaterialId>{value.material})
+            } else if constexpr (std::is_same_v<O, StageNodeMaterialOccurrence>) {
+                if (material->role != compiled::MaterialRole::Engine2D ||
+                    !valid_stage_node_address(occurrence.address))
                     return false;
-                return material->role == compiled::MaterialRole::Engine2D;
-            } else if constexpr (std::is_same_v<O, ActorMaterialOccurrence>) {
-                const auto* desired_actor = actor(occurrence.key, value.owner);
-                if (desired_actor == nullptr)
-                    return false;
-                const auto* character = runtime_character(*this, desired_actor->character);
-                if (character == nullptr)
-                    return false;
-                const auto selected =
-                    resolved_actor_layer_material(*character, *desired_actor, occurrence.layer);
-                return selected == std::optional<MaterialId>{value.material} &&
-                       material->role == compiled::MaterialRole::Engine2D;
+                if (occurrence == stage_background_material())
+                    return std::ranges::any_of(background_overrides(), [&](const auto& item) {
+                        return item.owner == value.owner &&
+                               item.background.material == std::optional{value.material};
+                    });
+                for (const auto& desired : actors()) {
+                    if (desired.owner != value.owner)
+                        continue;
+                    const auto* character = runtime_character(*this, desired.character);
+                    if (!character)
+                        continue;
+                    const auto profile =
+                        std::ranges::find_if(character->profiles, [&](const auto& entry) {
+                            return entry.id == desired.profile;
+                        });
+                    if (profile == character->profiles.end())
+                        continue;
+                    const auto pose = std::ranges::find_if(profile->poses, [&](const auto& entry) {
+                        return entry.id == desired.pose;
+                    });
+                    if (pose == profile->poses.end())
+                        continue;
+                    for (const auto& layer : pose->layers)
+                        if (occurrence == stage_actor_material(desired.key, layer.layer_id))
+                            return resolved_actor_layer_material(*character, desired,
+                                                                 layer.layer_id) ==
+                                   std::optional{value.material};
+                }
+                if (std::ranges::any_of(presentation_props(), [&](const auto& item) {
+                        return item.owner == value.owner &&
+                               occurrence == stage_prop_material(item.instance) &&
+                               item.material == std::optional{value.material};
+                    }))
+                    return true;
+                return std::ranges::any_of(presentation_environments(), [&](const auto& item) {
+                    return item.owner == value.owner &&
+                           occurrence == stage_environment_material(item.instance) &&
+                           item.material == value.material;
+                });
             } else if constexpr (std::is_same_v<O, InteractableMaterialOccurrence>) {
                 return runtime_interactable(*this, occurrence.interactable) != nullptr &&
-                       material->role == compiled::MaterialRole::Engine2D;
-            } else if constexpr (std::is_same_v<O, PropMaterialOccurrence>) {
-                const auto found = std::ranges::find_if(
-                    m_presentation_props, [&](const DesiredPresentationProp& item) {
-                        return item.instance == occurrence.instance && item.owner == value.owner;
-                    });
-                return found != m_presentation_props.end() &&
-                       found->material == std::optional<MaterialId>{value.material} &&
-                       material->role == compiled::MaterialRole::Engine2D;
-            } else if constexpr (std::is_same_v<O, EnvironmentMaterialOccurrence>) {
-                const auto found = std::ranges::find_if(
-                    m_presentation_environments, [&](const DesiredPresentationEnvironment& item) {
-                        return item.instance == occurrence.instance && item.owner == value.owner;
-                    });
-                return found != m_presentation_environments.end() &&
-                       found->material == value.material &&
                        material->role == compiled::MaterialRole::Engine2D;
             } else if constexpr (std::is_same_v<O, LayoutMaterialOccurrence>) {
                 const auto found =
@@ -1773,7 +1716,7 @@ Result<void, Diagnostics> SessionState::upsert_material_parameter(const Compiled
 }
 
 Result<void, Diagnostics>
-SessionState::remove_material_parameter(const MaterialOccurrence& occurrence,
+SessionState::remove_material_parameter(const MaterialParameterTarget& occurrence,
                                         const PresentationOwner& owner, const MaterialId& material,
                                         std::string_view parameter)
 {
@@ -1876,7 +1819,7 @@ Result<void, Diagnostics> SessionState::upsert_desired_audio(const CompiledProje
                 if constexpr (std::is_same_v<T, compiled::SceneActorAudioPanSource>) {
                     const auto* scene_owner = std::get_if<ScenePresentationOwner>(&value.owner);
                     return scene_owner && std::ranges::any_of(
-                                              m_actors, [&](const DesiredActorPresentation& actor) {
+                                              actors(), [&](const DesiredActorPresentation& actor) {
                                                   const auto* key =
                                                       std::get_if<SceneActorKey>(&actor.key);
                                                   return key && key->owner == *scene_owner &&
@@ -1960,17 +1903,18 @@ SessionState::resolve_audio_pan(const CompiledProject& project, const Presentati
                 const auto* scene_owner = std::get_if<ScenePresentationOwner>(&owner);
                 if (scene_owner == nullptr)
                     return std::nullopt;
+                auto actor_records = actors();
                 const auto actor =
-                    std::find_if(m_actors.begin(), m_actors.end(),
+                    std::find_if(actor_records.begin(), actor_records.end(),
                                  [&](const DesiredActorPresentation& candidate) {
                                      const auto* key = std::get_if<SceneActorKey>(&candidate.key);
                                      return key != nullptr && key->owner == *scene_owner &&
                                             key->slot == value.slot;
                                  });
-                if (actor == m_actors.end())
+                if (actor == actor_records.end())
                     return std::nullopt;
                 double normalized_x = 0.5;
-                switch (actor->placement.position) {
+                switch ((*actor).placement.position) {
                 case compiled::ActorPosition::Left:
                     normalized_x = 0.25;
                     break;
@@ -1981,7 +1925,7 @@ SessionState::resolve_audio_pan(const CompiledProject& project, const Presentati
                 case compiled::ActorPosition::Custom:
                     break;
                 }
-                normalized_x += actor->placement.offset.x;
+                normalized_x += (*actor).placement.offset.x;
                 return std::clamp(normalized_x * 2.0 - 1.0, -1.0, 1.0);
             } else {
                 const auto* room = runtime_room(*this, value.room);
@@ -3075,9 +3019,7 @@ SessionState::apply_presentation_target(const CompiledProject& project,
                                         const PresentationTargetDraft& target)
 {
     SessionState candidate = *this;
-    candidate.m_background_overrides.clear();
-    candidate.m_camera_views.clear();
-    candidate.m_actors.clear();
+    candidate.m_stage_features.clear();
     candidate.m_mounted_layouts.erase(
         std::remove_if(candidate.m_mounted_layouts.begin(), candidate.m_mounted_layouts.end(),
                        [&](const DesiredMountedLayout& mounted) {
@@ -3089,18 +3031,26 @@ SessionState::apply_presentation_target(const CompiledProject& project,
                        }),
         candidate.m_mounted_layouts.end());
 
-    for (const auto& background : target.background_overrides) {
-        auto applied = candidate.upsert_background_override(project, background);
-        if (!applied)
-            return applied;
-    }
-    for (const auto& camera : target.camera_views) {
-        auto applied = candidate.set_camera_view(project, camera);
-        if (!applied)
-            return applied;
-    }
-    for (const auto& actor : target.actors) {
-        auto applied = candidate.set_actor(project, actor);
+    for (const auto& [key, feature] : target.nodes) {
+        if (key != stage_feature_key(feature))
+            return Result<void, Diagnostics>::failure(
+                feature_error("spatial.invalid_stage_feature_key",
+                              "Feature state does not match its Stage Node key"));
+        auto applied = std::visit(
+            [&](const auto& value) -> Result<void, Diagnostics> {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, DesiredBackgroundOverride>)
+                    return candidate.upsert_background_override(project, value);
+                else if constexpr (std::is_same_v<T, DesiredCameraView>)
+                    return candidate.set_camera_view(project, value);
+                else if constexpr (std::is_same_v<T, DesiredActorPresentation>)
+                    return candidate.set_actor(project, value);
+                else if constexpr (std::is_same_v<T, DesiredPresentationProp>)
+                    return candidate.upsert_presentation_prop(project, value);
+                else
+                    return candidate.upsert_presentation_environment(project, value);
+            },
+            feature);
         if (!applied)
             return applied;
     }
@@ -3110,9 +3060,7 @@ SessionState::apply_presentation_target(const CompiledProject& project,
             return applied;
     }
 
-    m_background_overrides = std::move(candidate.m_background_overrides);
-    m_camera_views = std::move(candidate.m_camera_views);
-    m_actors = std::move(candidate.m_actors);
+    m_stage_features = std::move(candidate.m_stage_features);
     m_mounted_layouts = std::move(candidate.m_mounted_layouts);
     m_next_layout_mount_occurrence = candidate.m_next_layout_mount_occurrence;
     return Result<void, Diagnostics>::success();

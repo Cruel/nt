@@ -45,7 +45,7 @@ struct LayoutOperationTarget {
 };
 struct MaterialParameterOperationTarget {
     PresentationOwner owner;
-    MaterialOccurrence occurrence;
+    MaterialParameterTarget occurrence;
     MaterialId material;
     std::string parameter;
     bool operator==(const MaterialParameterOperationTarget&) const = default;
@@ -270,43 +270,32 @@ using FinitePresentationOperation =
                  LayoutFinitePresentationOperation, MaterialParameterTransitionOperation>;
 
 struct PresentationTargetDraft {
-    std::vector<DesiredBackgroundOverride> background_overrides;
-    std::vector<DesiredCameraView> camera_views;
-    std::vector<DesiredActorPresentation> actors;
+    StageFeatureState nodes;
     std::vector<DesiredMountedLayout> layouts;
     bool operator==(const PresentationTargetDraft&) const = default;
 };
 
-struct TransitionGroupUpsertBackgroundTarget {
-    DesiredBackgroundOverride value;
+struct TransitionGroupStageNodeMutation {
+    StageNodeKey target;
+    std::optional<DesiredStageFeature> replacement;
 };
-struct TransitionGroupClearBackgroundTarget {
-    PresentationOwner owner;
-};
-struct TransitionGroupUpsertCameraTarget {
-    DesiredCameraView value;
-};
-struct TransitionGroupClearCameraTarget {
-    PresentationOwner owner;
-};
-struct TransitionGroupUpsertActorTarget {
-    DesiredActorPresentation value;
-};
-struct TransitionGroupRemoveActorTarget {
-    ActorPresentationKey key;
-    PresentationOwner owner;
-};
-struct TransitionGroupUpsertLayoutTarget {
-    DesiredMountedLayout value;
-};
-struct TransitionGroupRemoveLayoutTarget {
-    MountedLayoutPresentationKey key;
-    PresentationOwner owner;
+struct TransitionGroupLayoutMutation {
+    LayoutOperationTarget target;
+    std::optional<DesiredMountedLayout> replacement;
 };
 using TransitionGroupTargetMutation =
-    std::variant<TransitionGroupUpsertBackgroundTarget, TransitionGroupClearBackgroundTarget,
-                 TransitionGroupUpsertCameraTarget, TransitionGroupClearCameraTarget,
-                 TransitionGroupUpsertActorTarget, TransitionGroupRemoveActorTarget,
-                 TransitionGroupUpsertLayoutTarget, TransitionGroupRemoveLayoutTarget>;
+    std::variant<TransitionGroupStageNodeMutation, TransitionGroupLayoutMutation>;
+
+[[nodiscard]] inline TransitionGroupStageNodeMutation
+stage_node_mutation(DesiredStageFeature replacement)
+{
+    auto key = stage_feature_key(replacement);
+    return {std::move(key), std::move(replacement)};
+}
+[[nodiscard]] inline TransitionGroupLayoutMutation layout_mutation(DesiredMountedLayout replacement)
+{
+    LayoutOperationTarget key{replacement.key, replacement.owner};
+    return {std::move(key), std::move(replacement)};
+}
 
 } // namespace noveltea::core

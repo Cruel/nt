@@ -754,7 +754,7 @@ TEST_CASE("TransitionGroup target construction is atomic and rejects excluded pl
     const PresentationOwner owner = RoomPresentationOwner{id<RoomId>("room")};
     const ActorPresentationKey actor_key = CharacterActorKey{id<CharacterId>("hero")};
     PresentationTargetDraft source;
-    source.actors.push_back({
+    const auto feature = stage_node_mutation(DesiredActorPresentation{
         .key = actor_key,
         .owner = owner,
         .character = id<CharacterId>("hero"),
@@ -766,6 +766,7 @@ TEST_CASE("TransitionGroup target construction is atomic and rejects excluded pl
         .visible = true,
         .presentation_complete = true,
     });
+    source.nodes.emplace(feature.target, *feature.replacement);
 
     DesiredMountedLayout invalid_layout{
         .key = ReservedLayoutMountKey{compiled::LayoutSlot::Overlay},
@@ -783,27 +784,29 @@ TEST_CASE("TransitionGroup target construction is atomic and rejects excluded pl
         .composition_group = PresentationCompositionGroup::Interface,
     };
     std::vector<TransitionGroupTargetMutation> invalid_mutations;
-    invalid_mutations.push_back(TransitionGroupRemoveActorTarget{actor_key, owner});
-    invalid_mutations.push_back(TransitionGroupUpsertLayoutTarget{invalid_layout});
+    invalid_mutations.push_back(
+        TransitionGroupStageNodeMutation{stage_actor_key(owner, actor_key), std::nullopt});
+    invalid_mutations.push_back(layout_mutation(invalid_layout));
     auto rejected = build_transition_group_target(source, invalid_mutations);
     REQUIRE_FALSE(rejected);
     CHECK(rejected.error().front().code == "presentation.excluded_transition_group_plane");
-    REQUIRE(source.actors.size() == 1);
+    REQUIRE(source.nodes.size() == 1);
     CHECK(source.layouts.empty());
 
     auto valid_layout = invalid_layout;
     valid_layout.policy.plane = PresentationPlane::WorldOverlay;
     valid_layout.composition_group = PresentationCompositionGroup::World;
     const DesiredCameraView camera{owner, {{640.0, 360.0}, 1.5, 12.0}};
-    auto built =
-        build_transition_group_target(source, {TransitionGroupRemoveActorTarget{actor_key, owner},
-                                               TransitionGroupUpsertCameraTarget{camera},
-                                               TransitionGroupUpsertLayoutTarget{valid_layout}});
+    auto built = build_transition_group_target(
+        source, {TransitionGroupStageNodeMutation{stage_actor_key(owner, actor_key), std::nullopt},
+                 stage_node_mutation(camera), layout_mutation(valid_layout)});
     REQUIRE(built);
-    CHECK(built.value().actors.empty());
-    REQUIRE(built.value().camera_views.size() == 1);
-    CHECK(built.value().camera_views.front() == camera);
+    CHECK_FALSE(built.value().nodes.contains(stage_actor_key(owner, actor_key)));
+    REQUIRE(built.value().nodes.size() == 1);
+    REQUIRE(stage_feature<DesiredCameraView>(built.value().nodes, stage_camera_key(owner)));
+    CHECK(*stage_feature<DesiredCameraView>(built.value().nodes, stage_camera_key(owner)) ==
+          camera);
     REQUIRE(built.value().layouts.size() == 1);
-    REQUIRE(source.actors.size() == 1);
+    REQUIRE(source.nodes.size() == 1);
     CHECK(source.layouts.empty());
 }

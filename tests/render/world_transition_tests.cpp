@@ -433,7 +433,7 @@ TEST_CASE("Stage material transition samples only its addressed Sprite", "[spati
     REQUIRE(transitions.realize(
         targeted_delivery(30, MaterialParameterTransitionOperation{
                                   common(30),
-                                  {owner, BackgroundMaterialOccurrence{}, material, "strength"},
+                                  {owner, stage_background_material(), material, "strength"},
                                   0.0,
                                   1.0,
                                   std::nullopt})));

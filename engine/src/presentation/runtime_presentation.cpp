@@ -236,7 +236,7 @@ const Selection* active_desired_selection(const SessionState& state,
 }
 
 const DesiredMaterialParameter* active_material_parameter(const SessionState& state,
-                                                          const MaterialOccurrence& occurrence,
+                                                          const MaterialParameterTarget& occurrence,
                                                           const MaterialId& material,
                                                           std::string_view parameter) noexcept
 {
@@ -541,13 +541,6 @@ void append_actor(const CompiledProject& project, const runtime::RuntimeWorld& w
                                               actor.visible,
                                               actor.presentation_complete,
                                               actor.speaking});
-}
-
-Result<PresentationPropInstanceId, Diagnostics> room_prop_material_instance(const RoomId& room,
-                                                                            const RoomPropId& prop)
-{
-    return PresentationPropInstanceId::create("room-" + std::to_string(room.text().size()) + "-" +
-                                              room.text() + "-prop-" + prop.text());
 }
 
 Result<PresentationEnvironmentInstanceId, Diagnostics>
@@ -1769,7 +1762,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
             const MaterialId& material) -> std::optional<PresentationMaterialParameter> {
         return project_authored_parameter(
             parameter, *interactable.material_owner,
-            MaterialOccurrence{InteractableMaterialOccurrence{interactable.interactable}}, material,
+            MaterialOccurrence{stage_interactable_material(interactable)}, material,
             PropertyOwnerRef{interactable.interactable});
     };
 
@@ -1832,11 +1825,12 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
         const auto* interface = project.find_material_interface(*interactable.material);
         if (interface == nullptr)
             continue;
-        const auto occurrence =
-            MaterialOccurrence{InteractableMaterialOccurrence{interactable.interactable}};
-        const auto definition_occurrence =
-            MaterialOccurrence{InteractableDefinitionMaterialOccurrence{effective->identity.id}};
-        const auto material_occurrence = MaterialOccurrence{MaterialWideMaterialOccurrence{}};
+        const MaterialOccurrence occurrence = stage_interactable_material(interactable);
+        const MaterialParameterTarget instance_occurrence =
+            InteractableMaterialOccurrence{interactable.interactable};
+        const auto definition_occurrence = MaterialParameterTarget{
+            InteractableDefinitionMaterialOccurrence{effective->identity.id}};
+        const auto material_occurrence = MaterialParameterTarget{MaterialWideMaterialOccurrence{}};
         const auto selected_material_id = *interactable.material;
 
         for (const auto& declaration : interface->parameters) {
@@ -1844,7 +1838,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
                 continue;
 
             if (const auto* desired = active_material_parameter(
-                    state, occurrence, selected_material_id, declaration.name)) {
+                    state, instance_occurrence, selected_material_id, declaration.name)) {
                 if (auto projected = project_runtime_parameter(
                         *desired, *interactable.material_owner, occurrence))
                     result.material_parameters.push_back(std::move(*projected));
@@ -1921,8 +1915,8 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
             for (const auto& declaration : interface->parameters) {
                 if (declaration.renderer_binding)
                     continue;
-                if (const auto* desired =
-                        active_material_parameter(state, occurrence, material, declaration.name)) {
+                if (const auto* desired = active_material_parameter(
+                        state, material_parameter_target(occurrence), material, declaration.name)) {
                     const bool already_projected =
                         std::ranges::any_of(result.material_parameters, [&](const auto& parameter) {
                             return parameter.owner == owner && parameter.occurrence == occurrence &&
@@ -1948,7 +1942,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
 
     if (result.background && result.background->material && result.background->material_owner)
         append_authored_application_parameters(
-            *result.background->material_owner, MaterialOccurrence{BackgroundMaterialOccurrence{}},
+            *result.background->material_owner, MaterialOccurrence{stage_background_material()},
             *result.background->material, result.background->material_parameters,
             result.background->material_property_owner);
 
@@ -1960,7 +1954,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
                 continue;
             append_authored_application_parameters(
                 *actor.material_owner,
-                MaterialOccurrence{ActorMaterialOccurrence{actor.key, layer.id}}, *layer.material,
+                MaterialOccurrence{stage_actor_material(actor.key, layer.id)}, *layer.material,
                 layer.material_parameters, PropertyOwnerRef{actor.character});
         }
     }
@@ -1968,28 +1962,14 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
     for (const auto& prop : result.props) {
         if (!prop.material)
             continue;
-        std::optional<PresentationPropInstanceId> material_instance;
-        if (const auto* scoped = std::get_if<ScopedPropPresentationKey>(&prop.key)) {
-            material_instance = scoped->instance;
-        } else if (const auto* room_prop = std::get_if<RoomPropPresentationKey>(&prop.key)) {
-            auto created = room_prop_material_instance(room_prop->room, room_prop->prop);
-            if (!created) {
-                append_diagnostics(diagnostics, std::move(created.error()));
-                continue;
-            }
-            material_instance = *created.value_if();
-        }
-        if (!material_instance)
-            continue;
         append_authored_application_parameters(
-            prop.owner, MaterialOccurrence{PropMaterialOccurrence{*material_instance}},
-            *prop.material, prop.material_parameters, prop.material_property_owner);
+            prop.owner, MaterialOccurrence{stage_prop_material(prop.key)}, *prop.material,
+            prop.material_parameters, prop.material_property_owner);
     }
 
     for (const auto& environment : result.environments)
         append_authored_application_parameters(
-            environment.owner,
-            MaterialOccurrence{EnvironmentMaterialOccurrence{environment.instance}},
+            environment.owner, MaterialOccurrence{stage_environment_material(environment.instance)},
             environment.material, environment.material_parameters,
             environment.material_property_owner);
 
@@ -2010,7 +1990,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
         for (const auto& parameter : application->material_parameters) {
             auto projected =
                 project_authored_parameter(parameter, state.session_presentation_owner(),
-                                           MaterialOccurrence{MaterialWideMaterialOccurrence{}},
+                                           MaterialOccurrence{stage_background_material()},
                                            application->material, property_owner);
             if (projected)
                 hotspot.material_parameters.push_back(PresentationHotspotMaterialParameter{
@@ -2030,7 +2010,8 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
                                          const MaterialOccurrence& occurrence,
                                          const MaterialId& material) {
         if (material != desired.material ||
-            state.material_parameter(occurrence, owner, material, desired.parameter) != nullptr ||
+            state.material_parameter(material_parameter_target(occurrence), owner, material,
+                                     desired.parameter) != nullptr ||
             std::ranges::any_of(result.material_parameters, [&](const auto& parameter) {
                 return parameter.owner == owner && parameter.occurrence == occurrence &&
                        parameter.material == material && parameter.parameter == desired.parameter;
@@ -2040,7 +2021,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
             result.material_parameters.push_back(std::move(*projected));
     };
 
-    const MaterialOccurrence material_scope{MaterialWideMaterialOccurrence{}};
+    const MaterialParameterTarget material_scope{MaterialWideMaterialOccurrence{}};
     for (const auto& desired : state.material_parameters()) {
         if (!std::holds_alternative<MaterialWideMaterialOccurrence>(desired.occurrence) ||
             active_material_parameter(state, material_scope, desired.material, desired.parameter) !=
@@ -2049,7 +2030,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
 
         if (result.background && result.background->material && result.background->material_owner)
             append_materialwide(desired, *result.background->material_owner,
-                                MaterialOccurrence{BackgroundMaterialOccurrence{}},
+                                MaterialOccurrence{stage_background_material()},
                                 *result.background->material);
         for (const auto& actor : result.actors) {
             if (!actor.material_owner)
@@ -2058,33 +2039,20 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
                 if (layer.material)
                     append_materialwide(
                         desired, *actor.material_owner,
-                        MaterialOccurrence{ActorMaterialOccurrence{actor.key, layer.id}},
+                        MaterialOccurrence{stage_actor_material(actor.key, layer.id)},
                         *layer.material);
             }
         }
         for (const auto& prop : result.props) {
             if (!prop.material)
                 continue;
-            std::optional<PresentationPropInstanceId> material_instance;
-            if (const auto* scoped = std::get_if<ScopedPropPresentationKey>(&prop.key)) {
-                material_instance = scoped->instance;
-            } else if (const auto* room_prop = std::get_if<RoomPropPresentationKey>(&prop.key)) {
-                auto created = room_prop_material_instance(room_prop->room, room_prop->prop);
-                if (!created) {
-                    append_diagnostics(diagnostics, std::move(created.error()));
-                    continue;
-                }
-                material_instance = *created.value_if();
-            }
-            if (material_instance)
-                append_materialwide(desired, prop.owner,
-                                    MaterialOccurrence{PropMaterialOccurrence{*material_instance}},
-                                    *prop.material);
+            append_materialwide(desired, prop.owner,
+                                MaterialOccurrence{stage_prop_material(prop.key)}, *prop.material);
         }
         for (const auto& environment : result.environments)
             append_materialwide(
                 desired, environment.owner,
-                MaterialOccurrence{EnvironmentMaterialOccurrence{environment.instance}},
+                MaterialOccurrence{stage_environment_material(environment.instance)},
                 environment.material);
         for (const auto& effect : state.postprocess_effects()) {
             if (state.presentation_owner_is_active(effect.owner) && effect.visible)
@@ -2103,19 +2071,16 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
     }
 
     for (const auto& desired : state.material_parameters()) {
-        if (!state.presentation_owner_is_active(desired.owner) ||
-            std::holds_alternative<MaterialWideMaterialOccurrence>(desired.occurrence) ||
-            std::holds_alternative<InteractableDefinitionMaterialOccurrence>(desired.occurrence) ||
-            std::holds_alternative<InteractableMaterialOccurrence>(desired.occurrence))
+        const auto occurrence = concrete_material_occurrence(desired.occurrence);
+        if (!state.presentation_owner_is_active(desired.owner) || !occurrence)
             continue;
         if (std::ranges::any_of(result.material_parameters, [&](const auto& parameter) {
-                return parameter.owner == desired.owner &&
-                       parameter.occurrence == desired.occurrence &&
+                return parameter.owner == desired.owner && parameter.occurrence == *occurrence &&
                        parameter.material == desired.material &&
                        parameter.parameter == desired.parameter;
             }))
             continue;
-        if (auto projected = project_runtime_parameter(desired, desired.owner, desired.occurrence))
+        if (auto projected = project_runtime_parameter(desired, desired.owner, *occurrence))
             result.material_parameters.push_back(std::move(*projected));
     }
 

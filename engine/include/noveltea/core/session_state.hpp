@@ -167,11 +167,7 @@ protected:
     PresentationSessionId m_presentation_session;
     ShellPresentationScopeId m_shell_presentation_scope;
     StageDesiredState m_stage_desired;
-    std::vector<DesiredBackgroundOverride> m_background_overrides;
-    std::vector<DesiredCameraView> m_camera_views;
-    std::vector<DesiredActorPresentation> m_actors;
-    std::vector<DesiredPresentationProp> m_presentation_props;
-    std::vector<DesiredPresentationEnvironment> m_presentation_environments;
+    StageFeatureState m_stage_features;
     std::vector<DesiredMotionSelection> m_motion_selections;
     std::vector<DesiredMaterialSelection> m_material_selections;
     std::vector<DesiredMaterialParameter> m_material_parameters;
@@ -287,18 +283,17 @@ public:
     void remove_presentation_owned_by(const PresentationOwner& owner) noexcept;
     void remove_scene_presentation(const FlowFrame& frame) noexcept;
 
-    [[nodiscard]] const std::vector<DesiredBackgroundOverride>&
-    background_overrides() const noexcept
+    [[nodiscard]] auto background_overrides() const noexcept
     {
-        return m_background_overrides;
+        return stage_features<DesiredBackgroundOverride>(m_stage_features);
     }
     [[nodiscard]] Result<void, Diagnostics>
     upsert_background_override(const CompiledProject& project, DesiredBackgroundOverride value);
     [[nodiscard]] Result<void, Diagnostics>
     remove_background_override(const PresentationOwner& owner);
-    [[nodiscard]] const std::vector<DesiredCameraView>& camera_views() const noexcept
+    [[nodiscard]] auto camera_views() const noexcept
     {
-        return m_camera_views;
+        return stage_features<DesiredCameraView>(m_stage_features);
     }
     [[nodiscard]] const DesiredCameraView*
     camera_view(const PresentationOwner& owner) const noexcept;
@@ -314,9 +309,9 @@ public:
         return set_background(project, session_presentation_owner(), std::move(background));
     }
 
-    [[nodiscard]] const std::vector<DesiredActorPresentation>& actors() const noexcept
+    [[nodiscard]] auto actors() const noexcept
     {
-        return m_actors;
+        return stage_features<DesiredActorPresentation>(m_stage_features);
     }
     [[nodiscard]] const DesiredActorPresentation*
     actor(const ActorPresentationKey& key, const PresentationOwner& owner) const noexcept;
@@ -332,19 +327,22 @@ public:
                                                                const ActorPresentationKey& key,
                                                                const PresentationOwner& owner,
                                                                bool speaking);
-    [[nodiscard]] const std::vector<DesiredPresentationProp>& presentation_props() const noexcept
+    [[nodiscard]] auto presentation_props() const noexcept
     {
-        return m_presentation_props;
+        return stage_features<DesiredPresentationProp>(m_stage_features);
     }
     [[nodiscard]] Result<void, Diagnostics> upsert_presentation_prop(const CompiledProject& project,
                                                                      DesiredPresentationProp value);
     [[nodiscard]] Result<void, Diagnostics>
     remove_presentation_prop(const PresentationPropInstanceId& instance,
                              const PresentationOwner& owner);
-    [[nodiscard]] const std::vector<DesiredPresentationEnvironment>&
-    presentation_environments() const noexcept
+    [[nodiscard]] auto presentation_environments() const noexcept
     {
-        return m_presentation_environments;
+        return stage_features<DesiredPresentationEnvironment>(m_stage_features);
+    }
+    [[nodiscard]] const StageFeatureState& stage_feature_state() const noexcept
+    {
+        return m_stage_features;
     }
     [[nodiscard]] Result<void, Diagnostics>
     upsert_presentation_environment(const CompiledProject& project,
@@ -391,13 +389,14 @@ public:
                                                                      StageNodeKey key,
                                                                      TransformOverride value);
     [[nodiscard]] const DesiredMaterialParameter*
-    material_parameter(const MaterialOccurrence& occurrence, const PresentationOwner& owner,
+    material_parameter(const MaterialParameterTarget& occurrence, const PresentationOwner& owner,
                        const MaterialId& material, std::string_view parameter) const noexcept;
     [[nodiscard]] Result<void, Diagnostics>
     upsert_material_parameter(const CompiledProject& project, DesiredMaterialParameter value);
     [[nodiscard]] Result<void, Diagnostics>
-    remove_material_parameter(const MaterialOccurrence& occurrence, const PresentationOwner& owner,
-                              const MaterialId& material, std::string_view parameter);
+    remove_material_parameter(const MaterialParameterTarget& occurrence,
+                              const PresentationOwner& owner, const MaterialId& material,
+                              std::string_view parameter);
     [[nodiscard]] const std::vector<DesiredPostprocessEffect>& postprocess_effects() const noexcept
     {
         return m_postprocess_effects;
