@@ -149,11 +149,17 @@ and animation clocks across Camera outputs, retaining predecessor revisions, and
 all candidate viewport outputs together. The Stage snapshot travels with the presentation
 revision through the runtime port and mandatory asset collection. The Renderer submits the
 resulting affine quads in output order with per-output raster clipping and normal quad merging.
-The live Room renderer still consumes the temporary legacy adapter pending the operation and
-transition cutover; flattened groups, Render Surface outputs, and LayoutSurface attachments are
-not yet supported by the direct backend. While the adapter is in use, world resource preparation
-must succeed before Layout admission, and Layout edits are admitted as a single candidate
-rather than a sequence of visible mount updates.
+The live Room renderer and pointer dispatch consume the Stage backend; the old world backend
+remains for focused preview. StageTransitionBackend samples retained revisions with gameplay
+and unscaled clocks. Room and Scene transitions share a whole-stage target, while background,
+Character, and motion requests map to Stage Node addresses. Sprite tracks carry the lowered
+automatic and finite Character animation samples. Resolved material applications carry their
+facet clocks. Resource preparation must succeed before Layout admission, and Layout edits are
+admitted as a single candidate rather than a sequence of visible mount updates.
+
+The remaining cutover work includes flattened groups, Render Surface outputs, LayoutSurface
+attachments, Input Region highlights and fully sampled transition picking, the authoritative
+operation payload and save-record migration, and atomic transition surface admission.
 
 Disposable transform samples do not enter saved state or semantic interaction messages.
 A live admitted Region resolves to its stable gameplay target before dispatch; a typed

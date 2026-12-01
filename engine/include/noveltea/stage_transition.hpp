@@ -1,0 +1,105 @@
+#pragma once
+
+#include "noveltea/stage_presentation.hpp"
+#include "noveltea/world_transition.hpp"
+
+namespace noveltea {
+
+// A finite operation is sampled over retained Stage frames, never over the
+// authoring families or a mutable renderer scene. The host submits the sampled
+// output batches through the same RenderHost passes as an ordinary Stage.
+class StageTransitionBackend final : public PresentationTransitionBackend {
+public:
+    explicit StageTransitionBackend(StagePresentationBackend& stages) : m_stages(stages) {}
+
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    realize(const core::CoordinatedOperationDelivery& delivery) override;
+    void advance(const core::RuntimeClockUpdate& clocks) override;
+    void snap_to_target(core::PresentationOperationRef operation) override;
+    void fail_active(core::Diagnostic diagnostic) override;
+    void fail_operation(core::PresentationOperationRef operation,
+                        core::Diagnostic diagnostic) override;
+    void reset(core::PresentationCancellationReason reason) override;
+
+    [[nodiscard]] std::vector<core::BackendOperationAcknowledgement>
+    take_acknowledgements() override;
+    [[nodiscard]] std::vector<CharacterGestureCueCrossing> take_gesture_cues() override;
+    [[nodiscard]] const std::optional<WorldTransitionRenderState>&
+    render_state() const noexcept override
+    {
+        return m_whole_stage;
+    }
+    [[nodiscard]] std::vector<LayoutTransitionRenderState> layout_render_states() const override;
+    [[nodiscard]] std::vector<core::PresentationSnapshotRevision> active_revisions() const override;
+    [[nodiscard]] bool has_targeted_operations() const noexcept;
+    [[nodiscard]] std::vector<core::PresentationOperationRef> active_targeted_operations() const;
+    [[nodiscard]] core::Result<std::vector<RealizedCanvasOutput>, core::Diagnostics>
+    compose(core::PresentationSnapshotRevision revision) const;
+
+private:
+    struct NodeBlend {
+        core::StageNodeOperationTarget target;
+        bool slide = false;
+    };
+    struct CameraBlend {
+        core::compiled::CameraView source;
+        core::compiled::CameraView target;
+    };
+    struct CameraFocus {
+        core::compiled::WorldPresentationRect bounds;
+    };
+    struct CameraShake {
+        core::compiled::Vector2 amplitude;
+        double frequency_hz;
+    };
+    struct CameraPunch {
+        core::compiled::Vector2 translation;
+        double zoom_delta;
+        double rotation_degrees;
+    };
+    struct CameraFlash {
+        Color color;
+        double opacity;
+    };
+    struct WholeStage {
+        WorldTransitionVisualKind kind;
+        Color color;
+    };
+    struct SpriteTrackEffect {
+        core::StageNodeOperationTarget target;
+        std::string track;
+        std::vector<core::compiled::CharacterGestureCue> cues;
+        std::vector<core::CharacterGestureCueId> emitted;
+    };
+    using Effect = std::variant<WholeStage, NodeBlend, CameraBlend, CameraFocus, CameraShake,
+                                CameraPunch, CameraFlash, core::LayoutOperationTarget,
+                                PreparedStageMotion, SpriteTrackEffect>;
+    struct Active {
+        core::PresentationOperationMetadata metadata;
+        core::FinitePresentationOperationCommon common;
+        core::FinitePresentationOperationTarget target;
+        Effect effect;
+        animation::TweenHandle tween;
+        mutable bool endpoint_submitted = false;
+        bool motion_sample_ready = false;
+    };
+
+    [[nodiscard]] animation::TweenService& clock(core::LayoutClockDomain domain) noexcept;
+    [[nodiscard]] const animation::TweenService&
+    clock(core::LayoutClockDomain domain) const noexcept;
+    [[nodiscard]] float progress(const Active& active) const noexcept;
+    void acknowledge(const core::PresentationOperationMetadata& metadata,
+                     core::BackendOperationFact fact);
+    void update_whole_stage();
+    void emit_cues(Active& active, std::uint64_t elapsed_ms);
+
+    StagePresentationBackend& m_stages;
+    std::vector<Active> m_active;
+    std::optional<WorldTransitionRenderState> m_whole_stage;
+    std::vector<core::BackendOperationAcknowledgement> m_acknowledgements;
+    std::vector<CharacterGestureCueCrossing> m_gesture_cues;
+    animation::TweenService m_gameplay;
+    animation::TweenService m_unscaled;
+};
+
+} // namespace noveltea

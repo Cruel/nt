@@ -928,7 +928,7 @@ TEST_CASE("awaited Scene and Room finite operations register exact causal owners
     CHECK(accepted_room.value().metadata.checkpoint_class == CheckpointClass::CausalBarrier);
     CHECK(std::get<PresentationFlowCompletion>(accepted_room.value().metadata.completion) ==
           completion);
-    CHECK(std::holds_alternative<RoomNavigationOperationTarget>(
+    CHECK(std::holds_alternative<WholeStageOperationTarget>(
         operation_target(FinitePresentationOperation{room_operation})));
 }
 

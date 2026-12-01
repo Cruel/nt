@@ -13,6 +13,7 @@
 #include "noveltea/preview_bridge.hpp"
 #include "noveltea/boundary/running_game_loader.hpp"
 #include "noveltea/runtime/runtime_capabilities.hpp"
+#include "noveltea/presentation/room_stage_projection.hpp"
 #include "platform/sdl/sdl_platform.hpp"
 #include "ui/rmlui/runtime_ui_facade_access.hpp"
 
@@ -339,14 +340,15 @@ runtime_postprocess_stack(const core::CompiledProject& project,
 Engine::Impl::Impl()
     : m_world_presentation_resources(m_assets),
       m_world_presentation(m_world_presentation_resources), m_world_hotspots(m_world_presentation),
-      m_world_transitions(m_world_presentation), m_audio(make_miniaudio_backend()),
+      m_stage_presentation(m_world_presentation_resources), m_stage_hotspots(m_stage_presentation),
+      m_stage_transitions(m_stage_presentation), m_audio(make_miniaudio_backend()),
       m_screenshot_service(m_renderer, *m_job_execution.executor),
       m_checkpoint_thumbnail_captures(m_screenshot_service),
       m_layout_realizer(m_assets, m_runtime_ui), m_game_host(host::GameHost::Dependencies {
           .content_assets = m_assets, .script_invocations = m_scripts, .save_slots = m_typed_saves,
           .runtime_ui = m_runtime_ui, .layout_realizer = &m_layout_realizer, .audio = m_audio,
           .runtime_clock = m_runtime_clock, .host_values = m_game_host_values,
-          .system_layout_host = *this, .world_transitions = &m_world_transitions,
+          .system_layout_host = *this, .world_transitions = &m_stage_transitions,
           .script_certifier = m_scripts,
           .script_debug_sink =
 #if NOVELTEA_ENABLE_DEVTOOLS
@@ -1277,15 +1279,15 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
         m_presentation_layouts.bind_project(project);
         auto snapshot_backend = m_game_host.runtime_presentation().bind_snapshot_backend(
             [this, &project](const core::RuntimePresentationSnapshot& snapshot) {
-                auto world = m_world_presentation.reconcile(
+                auto stage = m_stage_presentation.reconcile(
                     snapshot,
                     {static_cast<float>(m_renderer.reference_width()),
                      static_cast<float>(m_renderer.reference_height())},
                     [&]() { return m_presentation_layouts.reconcile(snapshot); });
-                if (!world)
-                    return core::Result<void, core::Diagnostics>::failure(std::move(world).error());
-                if (*world.value_if()) {
-                    m_world_hotspots.presentation_changed();
+                if (!stage)
+                    return core::Result<void, core::Diagnostics>::failure(std::move(stage).error());
+                if (*stage.value_if()) {
+                    m_stage_hotspots.presentation_changed();
                     sync_world_hotspot_cursor();
                 }
 
@@ -1341,6 +1343,8 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
         m_mandatory_assets.clear_package_on_owner();
         m_world_presentation.reset();
         m_world_hotspots.cancel();
+        m_stage_presentation.reset();
+        m_stage_hotspots.cancel();
         sync_world_hotspot_cursor();
         m_world_presentation_resources.clear();
         m_presentation_layouts.clear_session();
@@ -2424,6 +2428,7 @@ bool Engine::Impl::publish_pending_runtime_locale_resources(
     m_assets.set_font_locale(target);
     m_world_presentation_resources.bind_package(running_game.package(), target);
     m_world_presentation.invalidate_resources();
+    m_stage_presentation.invalidate_resources();
     auto published =
         m_game_host.runtime_presentation().commit_prepared_published_snapshot_resources();
     if (published)
@@ -2433,6 +2438,7 @@ bool Engine::Impl::publish_pending_runtime_locale_resources(
     m_assets.set_font_locale(previous_locale);
     m_world_presentation_resources.bind_package(running_game.package(), previous_locale);
     m_world_presentation.invalidate_resources();
+    m_stage_presentation.invalidate_resources();
     (void)m_game_host.commit_runtime_locale(previous_locale);
     m_game_host.runtime_presentation().cancel_prepared_published_snapshot_resources();
     (void)m_mandatory_assets.set_active_locale_on_owner(previous_locale);
@@ -2688,14 +2694,18 @@ void Engine::Impl::resize_host(const HostSurfaceMetrics& surface)
     m_presentation = std::move(*presentation.value_if());
     m_renderer.resize(m_presentation);
     m_runtime_ui.resize(m_presentation);
-    auto resized = m_world_presentation.resize({static_cast<float>(m_renderer.reference_width()),
-                                                static_cast<float>(m_renderer.reference_height())});
+    const Size viewport{static_cast<float>(m_renderer.reference_width()),
+                        static_cast<float>(m_renderer.reference_height())};
+    auto resized = m_stage_presentation.resize(viewport);
     if (!resized) {
         auto diagnostics = std::move(resized).error();
         if (!diagnostics.empty())
-            m_world_transitions.fail_active(diagnostics.front());
+            m_stage_transitions.fail_active(diagnostics.front());
         append_runtime_diagnostics(std::move(diagnostics));
     }
+    auto focused_resized = m_world_presentation.resize(viewport);
+    if (!focused_resized)
+        append_runtime_diagnostics(std::move(focused_resized).error());
     SDL_assert(m_game_host.running_game() == running_game_before_resize);
     SDL_assert(m_game_host.session_generation() == session_generation_before_resize);
     SDL_assert(m_game_host.backend_generation() == backend_generation_before_resize);
@@ -2774,6 +2784,7 @@ void Engine::Impl::handle_events()
             mouse.button.y = -1.0f;
             (void)m_debug_ui.process_event(mouse, m_platform.surface());
             m_world_hotspots.cancel();
+            m_stage_hotspots.cancel();
         }
 
         for (const auto& action : routed.lifecycle_actions) {
@@ -2847,6 +2858,7 @@ void Engine::Impl::handle_events()
             // loaded play-runtime project. A presentation-skip click is also terminally consumed so
             // it cannot activate a hotspot revealed by the same skip.
             m_world_hotspots.cancel();
+            m_stage_hotspots.cancel();
             sync_world_hotspot_cursor();
         } else {
             std::optional<WorldPointerEventKind> world_kind;
@@ -2892,14 +2904,16 @@ void Engine::Impl::handle_events()
                 const Vec2 reference = routed.pointer_update
                                            ? routed.pointer_update->reference_position
                                            : m_pointer_position;
-                auto world = m_world_hotspots.handle(
-                    {.kind = *world_kind,
-                     .host_position = normalized.host_position,
-                     .reference_position = reference,
-                     .pointer_id = touch ? normalized.touch_id : 0,
-                     .primary = touch || normalized.mouse_button == SDL_BUTTON_LEFT,
-                     .admitted = focused_room_preview || routed.route_diagnostics.gameplay_admitted,
-                     .secondary = !touch && normalized.mouse_button == SDL_BUTTON_RIGHT});
+                const WorldPointerEvent pointer_event{
+                    .kind = *world_kind,
+                    .host_position = normalized.host_position,
+                    .reference_position = reference,
+                    .pointer_id = touch ? normalized.touch_id : 0,
+                    .primary = touch || normalized.mouse_button == SDL_BUTTON_LEFT,
+                    .admitted = focused_room_preview || routed.route_diagnostics.gameplay_admitted,
+                    .secondary = !touch && normalized.mouse_button == SDL_BUTTON_RIGHT};
+                auto world = focused_room_preview ? m_world_hotspots.handle(pointer_event)
+                                                  : m_stage_hotspots.handle(pointer_event);
 #if NOVELTEA_ENABLE_DEVTOOLS
                 world_trace_result = world;
 #endif
@@ -2938,7 +2952,7 @@ void Engine::Impl::handle_events()
                                         "world hotspot",
                              .causes = std::move(rejection_diagnostics)});
                     }
-                    m_world_hotspots.target_completed();
+                    m_stage_hotspots.target_completed();
                 }
                 sync_world_hotspot_cursor();
                 if (world.consumed)
@@ -3072,7 +3086,7 @@ core::EffectiveGameplayPause Engine::Impl::current_effective_gameplay_pause() co
 void Engine::Impl::update_presentation_audio_backends(bool runtime_input_admitted)
 {
     const auto& clocks = m_game_host_values.frame_clock;
-    m_world_transitions.advance(clocks);
+    m_stage_transitions.advance(clocks);
     (void)m_game_host.flush_runtime_presentation();
     const auto seconds = [](std::chrono::microseconds duration) {
         return std::chrono::duration<double>(duration).count();
@@ -3094,10 +3108,23 @@ void Engine::Impl::update_presentation_audio_backends(bool runtime_input_admitte
 void Engine::Impl::realize_layouts_and_bind_ui()
 {
     const auto& clocks = m_game_host_values.frame_clock;
-    m_world_presentation.realize(clocks);
-    append_runtime_diagnostics(m_world_presentation.take_media_diagnostics());
-    m_world_hotspots.realization_changed();
-    m_presentation_layouts.apply_transition_state(m_world_transitions, m_world_presentation);
+    m_stage_presentation.realize(clocks);
+    append_runtime_diagnostics(m_stage_presentation.take_diagnostics());
+    m_stage_hotspots.realization_changed();
+    if (!using_live_stage()) {
+        m_world_presentation.realize(clocks);
+        append_runtime_diagnostics(m_world_presentation.take_media_diagnostics());
+        m_world_hotspots.realization_changed();
+    }
+    m_presentation_layouts.apply_transition_state(m_stage_transitions, m_stage_presentation);
+    sync_world_hotspot_cursor();
+}
+
+bool Engine::Impl::using_live_stage() const noexcept
+{
+    return m_stage_presentation.frame() &&
+           (!m_preview_widget ||
+            m_preview_host.focused_content_owner().kind == host::FocusedContentKind::None);
 }
 
 void Engine::Impl::apply_pending_debug_ui_commands()
@@ -3191,7 +3218,8 @@ devtools::DevtoolsSnapshot Engine::Impl::devtools_snapshot() const
     input.pointer_valid = m_pointer_valid;
     auto rmlui = m_runtime_ui.devtools_context_snapshot();
 
-    const auto world_observation = m_world_hotspots.debug_observation();
+    const auto world_observation = using_live_stage() ? m_stage_hotspots.debug_observation()
+                                                      : m_world_hotspots.debug_observation();
     devtools::DevtoolsWorldSnapshot world{
         .reference_pointer = world_observation.last_mouse_reference,
         .pointer_valid = world_observation.last_mouse_valid,
@@ -3210,7 +3238,71 @@ devtools::DevtoolsSnapshot Engine::Impl::devtools_snapshot() const
                 : std::nullopt,
         .hotspots = {},
     };
-    if (const auto* frame = m_world_presentation.frame()) {
+    if (using_live_stage()) {
+        const auto* frame = m_stage_presentation.frame();
+        const auto* presentation = m_stage_presentation.snapshot(*m_stage_presentation.revision());
+        if (frame && presentation) {
+            for (const auto& hotspot : presentation->hotspots) {
+                devtools::DevtoolsWorldHotspotSnapshot observation;
+                observation.identity = world_hotspot_identity(hotspot.ref);
+                observation.label = hotspot.label;
+                observation.condition_eligible = hotspot.condition_eligible;
+                observation.target_available = hotspot.target_available;
+                observation.target = resolved_hotspot_target_name(hotspot.target);
+                observation.highlight = hotspot_highlight_name(hotspot.highlight);
+                if (hotspot.cursor)
+                    observation.cursor = cursor_target_name(*hotspot.cursor);
+                if (const auto* rect =
+                        std::get_if<core::compiled::RectHotspotShape>(&hotspot.shape)) {
+                    observation.hit_shape_x = rect->bounds.x;
+                    observation.hit_shape_y = rect->bounds.y;
+                    observation.hit_shape_width = rect->bounds.width;
+                    observation.hit_shape_height = rect->bounds.height;
+                }
+                std::uint32_t order = 0;
+                for (auto output = frame->outputs.rbegin(); output != frame->outputs.rend();
+                     ++output) {
+                    for (const auto& region : output->geometry.regions) {
+                        const core::SpatialHitResult hit{
+                            region.node,  region.region.id, {},          {},
+                            std::nullopt, std::nullopt,     std::nullopt};
+                        if (core::RoomStageProjection::semantic_hotspot(
+                                *frame->snapshot, *presentation, hit) == &hotspot) {
+                            observation.prepared_hit_target = true;
+                            observation.hit_test_order = order;
+                            observation.input_order = region.region.input_order;
+                            observation.hit_shape =
+                                region.region.sample_visual_alpha || region.region.alpha_mask
+                                    ? "alpha"
+                                    : "rect";
+                            const auto sprite = std::ranges::find_if(
+                                output->geometry.sprites, [&](const auto& draw) {
+                                    return draw.node == region.node && draw.visual.source;
+                                });
+                            if (sprite != output->geometry.sprites.end()) {
+                                const auto [left, right] =
+                                    std::ranges::minmax_element(sprite->corners, {}, &Vec2::x);
+                                const auto [top, bottom] =
+                                    std::ranges::minmax_element(sprite->corners, {}, &Vec2::y);
+                                observation.hit_bounds_x = left->x;
+                                observation.hit_bounds_y = top->y;
+                                observation.hit_bounds_width = right->x - left->x;
+                                observation.hit_bounds_height = bottom->y - top->y;
+                            }
+                            break;
+                        }
+                        ++order;
+                    }
+                    if (observation.prepared_hit_target)
+                        break;
+                }
+                observation.under_pointer = world.under_pointer == observation.identity;
+                observation.hovered = world.hovered == observation.identity;
+                observation.pressed = world.pressed == observation.identity;
+                world.hotspots.push_back(std::move(observation));
+            }
+        }
+    } else if (const auto* frame = m_world_presentation.frame()) {
         if (const auto* presentation = m_world_presentation.snapshot(frame->revision)) {
             world.hotspots.reserve(presentation->hotspots.size());
             for (const auto& hotspot : presentation->hotspots) {
@@ -3278,38 +3370,44 @@ devtools::DevtoolsSnapshot Engine::Impl::devtools_snapshot() const
     auto video_hardware = media::native_video_hardware_diagnostics();
     std::vector<VideoOccurrenceDiagnostics> video_occurrences;
     std::vector<const WorldVideoStream*> observed_streams;
-    const auto observe_video = [&](const WorldPresentationFrame* frame) {
+    const auto observe_stream = [&](const std::shared_ptr<SpriteVideoStream>& stream,
+                                    std::string identity) {
+        if (!stream || std::ranges::find(observed_streams, stream.get()) != observed_streams.end())
+            return;
+        observed_streams.push_back(stream.get());
+        const auto backend = std::string(stream->backend());
+        const auto mode = video_decode_mode(backend);
+        if (mode == "software" && video_hardware.status == "not-probed") {
+            video_hardware.status = "unconfirmed";
+            video_hardware.reason =
+                "Current video uses software; hardware support is not confirmed for this host "
+                "and stream.";
+        }
+        if (mode == "hardware") {
+            video_hardware.status = "confirmed";
+            video_hardware.reason =
+                "Hardware decoding realized a sample in the current world presentation.";
+        }
+        video_occurrences.push_back({.identity = std::move(identity),
+                                     .backend = backend,
+                                     .mode = mode,
+                                     .fallback_reason = stream->fallback_reason()});
+    };
+    const auto observe_stage_video = [&](const RealizedStageFrame* frame) {
         if (!frame)
             return;
-        for (const auto& draw : frame->draws) {
-            if (!draw.video_stream ||
-                std::ranges::find(observed_streams, draw.video_stream.get()) !=
-                    observed_streams.end())
-                continue;
-            observed_streams.push_back(draw.video_stream.get());
-            const auto backend = std::string(draw.video_stream->backend());
-            const auto mode = video_decode_mode(backend);
-            if (mode == "software" && video_hardware.status == "not-probed") {
-                video_hardware.status = "unconfirmed";
-                video_hardware.reason =
-                    "Current video uses software; hardware support is not confirmed for this host "
-                    "and stream.";
-            }
-            if (mode == "hardware") {
-                video_hardware.status = "confirmed";
-                video_hardware.reason =
-                    "Hardware decoding realized a sample in the current world presentation.";
-            }
-            video_occurrences.push_back({.identity = draw.stable_identity,
-                                         .backend = backend,
-                                         .mode = mode,
-                                         .fallback_reason = draw.video_stream->fallback_reason()});
-        }
+        for (const auto& [key, sprite] : frame->sprites)
+            observe_stream(sprite.resource.video_stream, "stage/" +
+                                                             std::to_string(key.node.number()) +
+                                                             "/" + std::to_string(key.attachment));
     };
-    observe_video(m_world_presentation.frame());
-    if (const auto& transition = m_world_transitions.render_state()) {
-        observe_video(m_world_presentation.frame(transition->source));
-        observe_video(m_world_presentation.frame(transition->target));
+    if (using_live_stage()) {
+        observe_stage_video(m_stage_presentation.frame());
+        for (const auto revision : m_stage_transitions.active_revisions())
+            observe_stage_video(m_stage_presentation.frame(revision));
+    } else if (const auto* frame = m_world_presentation.frame()) {
+        for (const auto& draw : frame->draws)
+            observe_stream(draw.video_stream, draw.stable_identity);
     }
 
     bool native_debug_ui_available = false;
@@ -3542,8 +3640,18 @@ void Engine::Impl::append_runtime_diagnostics(core::Diagnostics diagnostics)
 
 void Engine::Impl::sync_world_hotspot_cursor()
 {
-    const auto* hovered = m_world_hotspots.hovered_target();
-    if (hovered == nullptr) {
+    std::optional<core::compiled::HotspotRef> ref;
+    std::optional<core::compiled::CursorTarget> cursor;
+    if (using_live_stage()) {
+        if (const auto* hovered = m_stage_hotspots.hovered_target()) {
+            ref = hovered->ref;
+            cursor = hovered->cursor;
+        }
+    } else if (const auto* hovered = m_world_hotspots.hovered_target()) {
+        ref = hovered->ref;
+        cursor = hovered->cursor;
+    }
+    if (!ref) {
         m_runtime_ui.clear_world_hotspot_cursor();
         return;
     }
@@ -3556,8 +3664,8 @@ void Engine::Impl::sync_world_hotspot_cursor()
                 return std::string("interactable-hotspot:") + ref.interactable.text() + ":" +
                        ref.hotspot_id.text();
         },
-        hovered->ref);
-    m_runtime_ui.set_world_hotspot_cursor(hovered->cursor, owner);
+        *ref);
+    m_runtime_ui.set_world_hotspot_cursor(cursor, owner);
 }
 
 void Engine::Impl::render()
@@ -3606,16 +3714,22 @@ void Engine::Impl::render()
     shader_inputs.pointer_valid = m_pointer_valid;
     m_renderer.set_shader_standard_inputs(shader_inputs);
     const float gameplay_time_seconds = std::chrono::duration<float>(clocks.gameplay_time).count();
-    const double camera_zoom = m_world_presentation.frame() && m_world_presentation.frame()->camera
-                                   ? m_world_presentation.frame()->camera->view.zoom
-                                   : 1.0;
+    const bool live_stage = using_live_stage();
+    const auto* stage_frame = live_stage ? m_stage_presentation.frame() : nullptr;
+    const double camera_zoom =
+        stage_frame && !stage_frame->outputs.empty()
+            ? stage_frame->outputs.back().geometry.camera_zoom
+            : (m_world_presentation.frame() && m_world_presentation.frame()->camera
+                   ? m_world_presentation.frame()->camera->view.zoom
+                   : 1.0);
     m_renderer.set_runtime_material_times(gameplay_time_seconds, unscaled_time_seconds,
                                           static_cast<float>(camera_zoom));
 
     m_renderer.begin_frame();
     bool transition_surfaces_ready = false;
     std::optional<WorldTransitionScenePlan> transition_scene_plan;
-    if (const auto& pending_transition = m_world_transitions.render_state()) {
+    if (const auto pending_transition =
+            live_stage ? m_stage_transitions.render_state() : std::nullopt) {
         transition_scene_plan = make_world_transition_scene_plan(*pending_transition);
         const WorldTransitionSceneMode scene_mode =
             transition_scene_plan->render_source && transition_scene_plan->render_target
@@ -3624,7 +3738,7 @@ void Engine::Impl::render()
                                                         : WorldTransitionSceneMode::TargetOnly);
         transition_surfaces_ready = m_renderer.prepare_world_transition_surfaces(scene_mode);
         if (!transition_surfaces_ready) {
-            m_world_transitions.fail_active(
+            m_stage_transitions.fail_active(
                 {.code = "presentation.world_transition_surface_failed",
                  .message = "Failed to create world-raster and native-scene transition surfaces"});
             m_renderer.retire_world_transition_surfaces();
@@ -3632,7 +3746,7 @@ void Engine::Impl::render()
     } else {
         m_renderer.retire_world_transition_surfaces();
     }
-    const auto& transition = m_world_transitions.render_state();
+    const auto transition = live_stage ? m_stage_transitions.render_state() : std::nullopt;
     if (!transition)
         transition_scene_plan.reset();
     const bool rendering_full_world_transition = transition && transition_surfaces_ready;
@@ -3669,51 +3783,74 @@ void Engine::Impl::render()
                              "[runtime-presentation] WorldOverlay ordered pass range exhausted");
         };
 
-    if (rendering_full_world_transition) {
-        const auto* source = m_world_presentation.frame(transition->source);
-        const auto* target = m_world_presentation.frame(transition->target);
-        if (transition_scene_plan->render_source) {
-            if (source) {
-                m_renderer.draw_world_2d(source->world_composition_batch,
-                                         WorldCompositionPass::Source);
+    const auto render_stage_outputs = [&](const std::vector<RealizedCanvasOutput>& outputs,
+                                          WorldCompositionPass pass) {
+        std::vector<OrderedWorldOverlayBatch> overlays;
+        const bool native_overlay =
+            outputs.size() == 1 && outputs.front().geometry.viewport ==
+                                       Rect{0, 0, static_cast<float>(m_renderer.reference_width()),
+                                            static_cast<float>(m_renderer.reference_height())};
+        for (const auto& output : outputs) {
+            QuadBatch world;
+            const auto& commands = output.batch.commands();
+            for (std::size_t index = 0; index < commands.size(); ++index) {
+                const auto placement =
+                    index < output.geometry.sprites.size()
+                        ? output.geometry.sprites[index].canvas
+                        : core::CanvasPlacement{.plane = core::PresentationPlane::WorldOverlay,
+                                                .painter_order =
+                                                    std::numeric_limits<std::int32_t>::max()};
+                if (placement.plane == core::PresentationPlane::GameUi)
+                    continue;
+                if (native_overlay && placement.plane == core::PresentationPlane::WorldOverlay) {
+                    const auto found = std::lower_bound(
+                        overlays.begin(), overlays.end(), placement.painter_order,
+                        [](const auto& entry, auto order) { return entry.order < order; });
+                    if (found != overlays.end() && found->order == placement.painter_order)
+                        found->batch.draw(commands[index]);
+                    else {
+                        OrderedWorldOverlayBatch overlay;
+                        overlay.order = placement.painter_order;
+                        overlay.batch.draw(commands[index]);
+                        overlays.insert(found, std::move(overlay));
+                    }
+                } else {
+                    world.draw(commands[index]);
+                }
             }
+            m_renderer.draw_stage_canvas(world, output.geometry.viewport, pass);
+        }
+        return overlays;
+    };
+    const auto render_stage_revision = [&](core::PresentationSnapshotRevision revision,
+                                           WorldCompositionPass pass, bool sample_operations) {
+        if (sample_operations && m_stage_transitions.has_targeted_operations()) {
+            auto sampled = m_stage_transitions.compose(revision);
+            if (sampled)
+                return render_stage_outputs(sampled.value(), pass);
+            const auto operations = m_stage_transitions.active_targeted_operations();
+            for (const auto& diagnostic : sampled.error())
+                for (const auto& operation : operations)
+                    m_stage_transitions.fail_operation(operation, diagnostic);
+            append_runtime_diagnostics(std::move(sampled).error());
+        }
+        if (const auto* frame = m_stage_presentation.frame(revision))
+            return render_stage_outputs(frame->outputs, pass);
+        return std::vector<OrderedWorldOverlayBatch>{};
+    };
+
+    if (rendering_full_world_transition) {
+        if (transition_scene_plan->render_source) {
+            auto overlays =
+                render_stage_revision(transition->source, WorldCompositionPass::Source, false);
             m_renderer.composite_world_surface_to_transition_scene(WorldCompositionPass::Source);
-            if (source)
-                render_ordered_world_overlay(true, source->world_overlay_batches);
-            else
-                m_runtime_ui.render_world_overlay_source();
+            render_ordered_world_overlay(true, overlays);
         }
         if (transition_scene_plan->render_target) {
-            const auto targeted_states = m_world_transitions.targeted_render_states();
-            auto targeted = m_world_transitions.compose_targeted_world_batch();
-            const std::vector<OrderedWorldOverlayBatch>* target_overlay_batches =
-                target ? &target->world_overlay_batches : nullptr;
-            if (!targeted_states.empty() && targeted) {
-                m_renderer.draw_world_2d(targeted.value().world_composition_batch,
-                                         WorldCompositionPass::Target);
-                target_overlay_batches = &targeted.value().world_overlay_batches;
-            } else if (!targeted_states.empty()) {
-                for (const auto& diagnostic : targeted.error()) {
-                    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[runtime-presentation] %s %s %s",
-                                 diagnostic.code.c_str(), diagnostic.source_path.c_str(),
-                                 diagnostic.message.c_str());
-                    for (const auto& state : targeted_states)
-                        m_world_transitions.fail_operation(state.operation, diagnostic);
-                }
-                append_runtime_diagnostics(std::move(targeted).error());
-                if (target) {
-                    m_renderer.draw_world_2d(target->world_composition_batch,
-                                             WorldCompositionPass::Target);
-                }
-            } else if (target) {
-                m_renderer.draw_world_2d(target->world_composition_batch,
-                                         WorldCompositionPass::Target);
-            }
+            auto overlays =
+                render_stage_revision(transition->target, WorldCompositionPass::Target, true);
             m_renderer.composite_world_surface_to_transition_scene(WorldCompositionPass::Target);
-            if (target_overlay_batches)
-                render_ordered_world_overlay(false, *target_overlay_batches);
-            else
-                m_runtime_ui.render_world_overlay_target();
+            render_ordered_world_overlay(false, overlays);
         }
 
         if (transition_scene_plan->blend_completed_scenes) {
@@ -3725,33 +3862,11 @@ void Engine::Impl::render()
         } else if (transition_scene_plan->render_target) {
             m_renderer.composite_world_transition_scene(WorldCompositionPass::Target);
         }
-    } else if (!m_world_transitions.targeted_render_states().empty()) {
-        auto targeted = m_world_transitions.compose_targeted_world_batch();
-        if (targeted) {
-            m_renderer.draw_world_2d(targeted.value().world_composition_batch,
-                                     WorldCompositionPass::Ordinary);
-            m_renderer.composite_ordinary_world_surface();
-            render_ordered_world_overlay(false, targeted.value().world_overlay_batches);
-        } else {
-            const auto states = m_world_transitions.targeted_render_states();
-            for (const auto& diagnostic : targeted.error()) {
-                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[runtime-presentation] %s %s %s",
-                             diagnostic.code.c_str(), diagnostic.source_path.c_str(),
-                             diagnostic.message.c_str());
-                for (const auto& state : states)
-                    m_world_transitions.fail_operation(state.operation, diagnostic);
-            }
-            append_runtime_diagnostics(std::move(targeted).error());
-            if (const auto* frame = m_world_presentation.frame()) {
-                m_renderer.draw_world_2d(frame->world_composition_batch,
-                                         WorldCompositionPass::Ordinary);
-                m_renderer.composite_ordinary_world_surface();
-                render_ordered_world_overlay(false, frame->world_overlay_batches);
-            } else {
-                m_renderer.composite_ordinary_world_surface();
-                m_runtime_ui.render_world_overlay_target();
-            }
-        }
+    } else if (live_stage) {
+        auto overlays = render_stage_revision(*m_stage_presentation.revision(),
+                                              WorldCompositionPass::Ordinary, true);
+        m_renderer.composite_ordinary_world_surface();
+        render_ordered_world_overlay(false, overlays);
     } else if (const auto* frame = m_world_presentation.frame()) {
         m_renderer.draw_world_2d(frame->world_composition_batch, WorldCompositionPass::Ordinary);
         m_renderer.composite_ordinary_world_surface();
@@ -3772,7 +3887,20 @@ void Engine::Impl::render()
         m_renderer.draw_fullscreen_color(transition_color);
     }
     m_renderer.composite_postprocess_surface(PostprocessScope::World);
-    if (const auto* frame = m_world_presentation.frame()) {
+    if (live_stage) {
+        if (const auto* frame = m_stage_presentation.frame())
+            for (const auto& output : frame->outputs) {
+                QuadBatch underlay;
+                const auto& commands = output.batch.commands();
+                for (std::size_t index = 0;
+                     index < output.geometry.sprites.size() && index < commands.size(); ++index)
+                    if (output.geometry.sprites[index].canvas.plane ==
+                        core::PresentationPlane::GameUi)
+                        underlay.draw(commands[index]);
+                m_renderer.draw_stage_canvas(underlay, output.geometry.viewport,
+                                             WorldCompositionPass::GameUiUnderlay);
+            }
+    } else if (const auto* frame = m_world_presentation.frame()) {
         m_renderer.draw_world_2d(frame->game_ui_underlay_batch,
                                  WorldCompositionPass::GameUiUnderlay);
     }
@@ -3887,6 +4015,8 @@ bool Engine::Impl::shutdown()
     m_layout_realizer.clear_session();
     m_world_presentation.reset();
     m_world_hotspots.cancel();
+    m_stage_presentation.reset();
+    m_stage_hotspots.cancel();
     m_world_presentation_resources.clear();
     m_runtime_ui.shutdown();
     m_runtime_clock.reset();
@@ -3941,6 +4071,7 @@ void Engine::Impl::set_preview_running(bool running)
     if (!m_preview_running) {
         m_input_router.reset();
         m_world_hotspots.cancel();
+        m_stage_hotspots.cancel();
         sync_world_hotspot_cursor();
         m_pointer_valid = false;
     }

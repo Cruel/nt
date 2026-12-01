@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/core/feature_state.hpp"
+#include "noveltea/core/stage_node_key.hpp"
 
 #include <chrono>
 #include <optional>
@@ -15,16 +16,20 @@ struct PresentationRevisionBinding {
     auto operator<=>(const PresentationRevisionBinding&) const = default;
 };
 
-struct WorldCompositionOperationTarget {
-    auto operator<=>(const WorldCompositionOperationTarget&) const = default;
+struct WholeStageOperationTarget {
+    auto operator<=>(const WholeStageOperationTarget&) const = default;
 };
 struct RoomNavigationOperationTarget {
     std::optional<RoomId> source_room;
     RoomId target_room;
     auto operator<=>(const RoomNavigationOperationTarget&) const = default;
 };
-struct BackgroundOperationTarget {
-    auto operator<=>(const BackgroundOperationTarget&) const = default;
+struct StageNodeOperationTarget {
+    StageNodeAddress address;
+    // Authored Stage operations name their mount explicitly. Room/Scene
+    // instructions are lowered relative to the foreground Stage.
+    std::optional<StageMountKey> mount = std::nullopt;
+    bool operator==(const StageNodeOperationTarget&) const = default;
 };
 struct CameraOperationTarget {
     auto operator<=>(const CameraOperationTarget&) const = default;
@@ -76,9 +81,8 @@ using MotionOperationTarget =
     std::variant<EnvironmentMotionOperationTarget, InteractableMotionOperationTarget,
                  ActorLayerMotionOperationTarget>;
 using FinitePresentationOperationTarget =
-    std::variant<WorldCompositionOperationTarget, RoomNavigationOperationTarget,
-                 BackgroundOperationTarget, CameraOperationTarget, ActorOperationTarget,
-                 LayoutOperationTarget, MaterialParameterOperationTarget, MotionOperationTarget>;
+    std::variant<WholeStageOperationTarget, StageNodeOperationTarget, CameraOperationTarget,
+                 LayoutOperationTarget, MaterialParameterOperationTarget>;
 
 enum class PresentationEasing : std::uint8_t {
     Linear,

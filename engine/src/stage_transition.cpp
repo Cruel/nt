@@ -1,0 +1,773 @@
+#include "noveltea/stage_transition.hpp"
+
+#include "noveltea/presentation/presentation_operation_requests.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <limits>
+#include <numbers>
+#include <tuple>
+
+namespace noveltea {
+namespace {
+
+core::Diagnostic diagnostic(std::string code, std::string message)
+{
+    return {.code = std::move(code), .message = std::move(message)};
+}
+
+std::optional<Color> parse_transition_color(std::string_view text)
+{
+    if ((text.size() != 7 && text.size() != 9) || text.front() != '#')
+        return std::nullopt;
+    unsigned rgba = 0;
+    const auto result = std::from_chars(text.data() + 1, text.data() + text.size(), rgba, 16);
+    if (result.ec != std::errc{} || result.ptr != text.data() + text.size())
+        return std::nullopt;
+    if (text.size() == 7)
+        rgba = (rgba << 8) | 255;
+    return Color::from_rgba8(rgba >> 24, (rgba >> 16) & 255, (rgba >> 8) & 255, rgba & 255);
+}
+
+animation::TweenEasing easing(core::PresentationEasing value)
+{
+    switch (value) {
+    case core::PresentationEasing::EaseIn:
+        return animation::TweenEasing::QuadraticIn;
+    case core::PresentationEasing::EaseOut:
+        return animation::TweenEasing::QuadraticOut;
+    case core::PresentationEasing::EaseInOut:
+        return animation::TweenEasing::QuadraticInOut;
+    case core::PresentationEasing::Linear:
+        return animation::TweenEasing::Linear;
+    }
+    return animation::TweenEasing::Linear;
+}
+
+const core::MountedStage* mounted(const RealizedStageFrame& frame, const core::StageMountKey& key)
+{
+    const auto found = std::ranges::find_if(frame.snapshot->stages,
+                                            [&](const auto& stage) { return stage.key == key; });
+    return found == frame.snapshot->stages.end() ? nullptr : &*found;
+}
+
+const core::MountedStageNode* node(const core::MountedStage& stage, core::StageOccurrenceId id)
+{
+    const auto found = std::ranges::find_if(
+        stage.nodes, [&](const auto& value) { return value.occurrence == id; });
+    return found == stage.nodes.end() ? nullptr : &*found;
+}
+
+const core::MountedStageNode* operation_node(const RealizedStageFrame& frame,
+                                             const core::MountedStage& stage,
+                                             const core::StageNodeOperationTarget& target)
+{
+    if (target.mount && *target.mount != stage.key)
+        return nullptr;
+    core::StageNodeKey key{stage.key, target.address};
+    if (const auto alias = frame.snapshot->operation_aliases.find(key);
+        alias != frame.snapshot->operation_aliases.end())
+        key = alias->second;
+    const auto found =
+        std::ranges::find_if(stage.nodes, [&](const auto& value) { return value.key == key; });
+    return found == stage.nodes.end() ? nullptr : &*found;
+}
+
+bool descendant(const core::MountedStage& stage, core::StageOccurrenceId id,
+                const core::MountedStageNode* root)
+{
+    if (!root)
+        return false;
+    for (auto* value = node(stage, id); value;
+         value = value->parent ? node(stage, *value->parent) : nullptr)
+        if (value->occurrence == root->occurrence)
+            return true;
+    return false;
+}
+
+const RealizedCanvasOutput* matching_output(const RealizedStageFrame& frame,
+                                            const RealizedCanvasOutput& output)
+{
+    const auto found = std::ranges::find_if(frame.outputs, [&](const auto& candidate) {
+        return candidate.geometry.stage == output.geometry.stage &&
+               candidate.geometry.camera == output.geometry.camera &&
+               candidate.geometry.viewport == output.geometry.viewport;
+    });
+    return found == frame.outputs.end() ? nullptr : &*found;
+}
+
+struct Draw {
+    core::CanvasSpriteDraw sprite;
+    QuadCommand command;
+    std::size_t order;
+};
+
+std::vector<Draw> draws(const RealizedCanvasOutput& output)
+{
+    std::vector<Draw> result;
+    const auto& commands = output.batch.commands();
+    const auto& sprites = output.geometry.sprites;
+    result.reserve(std::min(commands.size(), sprites.size()));
+    for (std::size_t index = 0; index < commands.size() && index < sprites.size(); ++index) {
+        auto sprite = sprites[index];
+        if (commands[index].affine_corners)
+            sprite.corners = *commands[index].affine_corners;
+        result.push_back({std::move(sprite), commands[index], index});
+    }
+    return result;
+}
+
+void set_corners(Draw& draw, const std::array<Vec2, 4>& corners)
+{
+    draw.sprite.corners = corners;
+    draw.command.affine_corners = corners;
+    draw.command.rect = {corners[0].x, corners[0].y,
+                         std::hypot(corners[1].x - corners[0].x, corners[1].y - corners[0].y),
+                         std::hypot(corners[3].x - corners[0].x, corners[3].y - corners[0].y)};
+}
+
+std::array<Vec2, 4> interpolate(const std::array<Vec2, 4>& from, const std::array<Vec2, 4>& to,
+                                float progress)
+{
+    auto result = from;
+    for (std::size_t i = 0; i < result.size(); ++i)
+        result[i] = {std::lerp(from[i].x, to[i].x, progress),
+                     std::lerp(from[i].y, to[i].y, progress)};
+    return result;
+}
+
+std::array<Vec2, 4> offscreen(const std::array<Vec2, 4>& corners, Rect viewport)
+{
+    auto result = corners;
+    const auto [left, right] = std::ranges::minmax_element(corners, {}, &Vec2::x);
+    const float center = (left->x + right->x) * 0.5f;
+    const float offset = center < viewport.x + viewport.width * 0.5f
+                             ? viewport.x - right->x
+                             : viewport.x + viewport.width - left->x;
+    for (auto& corner : result)
+        corner.x += offset;
+    return result;
+}
+
+core::compiled::CameraView interpolate_camera(const core::compiled::CameraView& a,
+                                              const core::compiled::CameraView& b, float t)
+{
+    return {{std::lerp(a.center.x, b.center.x, t), std::lerp(a.center.y, b.center.y, t)},
+            std::lerp(a.zoom, b.zoom, t),
+            std::lerp(a.rotation_degrees, b.rotation_degrees, t)};
+}
+
+// Re-evaluate the camera feature against the same retained Stage graph; the
+// renderer receives exact affine geometry (including zpos/zzoom), not an
+// interpolation of unrelated axis-aligned legacy rectangles.
+core::Result<core::CanvasStageOutputFrame, core::Diagnostics>
+camera_geometry(const RealizedStageFrame& frame, const RealizedCanvasOutput& output,
+                const core::compiled::CameraView& view)
+{
+    using Result = core::Result<core::CanvasStageOutputFrame, core::Diagnostics>;
+    const auto* original = mounted(frame, output.geometry.stage);
+    if (!original)
+        return Result::failure({diagnostic("stage.transition_camera_missing",
+                                           "Camera output lost its mounted Stage")});
+    auto stage = *original;
+    const auto camera = std::ranges::find_if(
+        stage.nodes, [&](const auto& value) { return value.occurrence == output.geometry.camera; });
+    if (camera == stage.nodes.end())
+        return Result::failure(
+            {diagnostic("stage.transition_camera_missing", "Camera output lost its Camera node")});
+    bool found = false;
+    std::map<core::StageOccurrenceId, core::TransformOverride> finite;
+    for (auto& attachment : camera->attachments) {
+        auto* feature = std::get_if<core::Camera>(&attachment);
+        auto* canvas = feature ? std::get_if<core::Canvas2D>(&feature->projection) : nullptr;
+        if (!canvas)
+            continue;
+        canvas->zoom = static_cast<float>(view.zoom);
+        core::TransformOverride transform;
+        transform.position =
+            Vec3{static_cast<float>(view.center.x) - canvas->reference_size.width / 2,
+                 static_cast<float>(view.center.y) - canvas->reference_size.height / 2, 0};
+        transform.rotation =
+            core::euler_yxz_degrees({0, 0, static_cast<float>(view.rotation_degrees)});
+        finite.emplace(camera->occurrence, std::move(transform));
+        found = true;
+        break;
+    }
+    if (!found)
+        return Result::failure({diagnostic("stage.transition_camera_missing",
+                                           "Camera operation requires a Canvas2D feature")});
+    const auto definition = std::ranges::find_if(frame.snapshot->outputs, [&](const auto& value) {
+        return value.stage == output.geometry.stage && value.camera == output.geometry.camera;
+    });
+    if (definition == frame.snapshot->outputs.end())
+        return Result::failure(
+            {diagnostic("stage.transition_camera_missing", "Camera output definition is missing")});
+    return core::evaluate_canvas_output(stage, *definition,
+                                        {0, 0, frame.viewport.width, frame.viewport.height},
+                                        frame.snapshot->desired, finite);
+}
+
+void rebuild(RealizedCanvasOutput& output, std::vector<Draw> items)
+{
+    std::stable_sort(items.begin(), items.end(), [](const auto& a, const auto& b) {
+        return std::tie(a.sprite.canvas.plane, a.sprite.canvas.painter_order, a.order) <
+               std::tie(b.sprite.canvas.plane, b.sprite.canvas.painter_order, b.order);
+    });
+    output.geometry.sprites.clear();
+    output.batch.clear();
+    for (auto& item : items) {
+        output.geometry.sprites.push_back(std::move(item.sprite));
+        output.batch.draw(std::move(item.command));
+    }
+}
+
+} // namespace
+
+animation::TweenService& StageTransitionBackend::clock(core::LayoutClockDomain domain) noexcept
+{
+    return domain == core::LayoutClockDomain::Gameplay ? m_gameplay : m_unscaled;
+}
+const animation::TweenService&
+StageTransitionBackend::clock(core::LayoutClockDomain domain) const noexcept
+{
+    return domain == core::LayoutClockDomain::Gameplay ? m_gameplay : m_unscaled;
+}
+float StageTransitionBackend::progress(const Active& active) const noexcept
+{
+    const auto sample = clock(active.common.clock).sample(active.tween);
+    return sample ? sample->value : 1.0f;
+}
+void StageTransitionBackend::acknowledge(const core::PresentationOperationMetadata& metadata,
+                                         core::BackendOperationFact fact)
+{
+    m_acknowledgements.push_back(
+        {metadata.operation, metadata.sequence, metadata.owner, std::move(fact)});
+}
+
+core::Result<void, core::Diagnostics>
+StageTransitionBackend::realize(const core::CoordinatedOperationDelivery& delivery)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto reject = [&](std::string code, std::string message) {
+        acknowledge(delivery.metadata,
+                    core::BackendOperationFailed{core::PresentationFailureDomain::WorldPresentation,
+                                                 diagnostic(std::move(code), std::move(message))});
+        return Result::success();
+    };
+    if (std::ranges::any_of(m_active, [&](const auto& active) {
+            return active.metadata.operation == delivery.metadata.operation;
+        })) {
+        acknowledge(delivery.metadata, core::BackendOperationRunning{});
+        return Result::success();
+    }
+    const auto request = std::visit(
+        [](const auto& value) -> std::optional<core::FinitePresentationOperation> {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_constructible_v<core::FinitePresentationOperation, T>)
+                return core::FinitePresentationOperation{value};
+            return std::nullopt;
+        },
+        delivery.operation);
+    if (!request)
+        return reject("stage.operation_unsupported",
+                      "Stage backend requires a finite visual operation");
+    const auto common = std::visit([](const auto& value) { return value.common; }, *request);
+    const auto* source = m_stages.frame(common.revisions.source);
+    const auto* target = m_stages.frame(common.revisions.target);
+    if (!source || !target)
+        return reject("stage.transition_revision_missing",
+                      "Stage transition requires both exact retained revisions");
+    auto domain = core::operation_target(*request);
+    std::optional<core::Diagnostics> preparation_failure;
+    auto effect = std::visit(
+        [&](const auto& value) -> std::optional<Effect> {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, core::SceneTransitionGroupOperation> ||
+                          std::is_same_v<T, core::RoomNavigationTransitionOperation>) {
+                if (value.kind == core::compiled::TransitionKind::Dissolve)
+                    return WholeStage{WorldTransitionVisualKind::Dissolve, {}};
+                if (value.kind != core::compiled::TransitionKind::Fade)
+                    return std::nullopt;
+                if (const auto color = parse_transition_color(value.color.value_or("#000000")))
+                    return WholeStage{WorldTransitionVisualKind::Fade, *color};
+                return std::nullopt;
+            } else if constexpr (std::is_same_v<T, core::BackgroundPresentationOperation> ||
+                                 std::is_same_v<T, core::ActorPresentationOperation>) {
+                const auto* selected = std::get_if<core::StageNodeOperationTarget>(&domain);
+                if (!selected)
+                    return std::nullopt;
+                bool slide = false;
+                if constexpr (std::is_same_v<T, core::ActorPresentationOperation>)
+                    slide = value.kind == core::ActorOperationKind::Slide;
+                return NodeBlend{*selected, slide};
+            } else if constexpr (std::is_same_v<T, core::CameraPanOperation> ||
+                                 std::is_same_v<T, core::CameraZoomOperation> ||
+                                 std::is_same_v<T, core::CameraRotationOperation>) {
+                return CameraBlend{value.source_view, value.target_view};
+            } else if constexpr (std::is_same_v<T, core::CameraFocusOperation>) {
+                return CameraFocus{value.capture.bounds};
+            } else if constexpr (std::is_same_v<T, core::CameraShakeOperation>) {
+                return CameraShake{value.amplitude, value.frequency_hz};
+            } else if constexpr (std::is_same_v<T, core::CameraPunchOperation>) {
+                return CameraPunch{value.translation, value.zoom_delta, value.rotation_degrees};
+            } else if constexpr (std::is_same_v<T, core::CameraFlashOperation>) {
+                if (const auto color = parse_transition_color(value.color))
+                    return CameraFlash{*color, value.opacity};
+                return std::nullopt;
+            } else if constexpr (std::is_same_v<T, core::LayoutFinitePresentationOperation>) {
+                return value.target;
+            } else if constexpr (std::is_same_v<T, core::CharacterGestureOperation>) {
+                const auto* selected = std::get_if<core::StageNodeOperationTarget>(&domain);
+                if (!selected)
+                    return std::nullopt;
+                bool found = false;
+                for (const auto& output : target->outputs) {
+                    const auto* stage = mounted(*target, output.geometry.stage);
+                    const auto* root = stage ? operation_node(*target, *stage, *selected) : nullptr;
+                    if (!root)
+                        continue;
+                    for (const auto& sprite : output.geometry.sprites) {
+                        if (!descendant(*stage, sprite.node, root))
+                            continue;
+                        found = true;
+                        const auto resource =
+                            target->sprites.find({sprite.node, sprite.attachment_index});
+                        if (resource == target->sprites.end() ||
+                            std::ranges::none_of(resource->second.tracks, [&](const auto& track) {
+                                return track.id == value.clip.text();
+                            }))
+                            return std::nullopt;
+                    }
+                }
+                if (found)
+                    return SpriteTrackEffect{*selected, value.clip.text(), value.cues, {}};
+                return std::nullopt;
+            } else if constexpr (std::is_same_v<T, core::PlayMotionOperation> ||
+                                 std::is_same_v<T, core::TransitionMotionOperation>) {
+                const auto* selected = std::get_if<core::StageNodeOperationTarget>(&domain);
+                if (!selected)
+                    return std::nullopt;
+                for (const auto& output : target->outputs) {
+                    const auto* stage = mounted(*target, output.geometry.stage);
+                    const auto* target_node =
+                        stage ? operation_node(*target, *stage, *selected) : nullptr;
+                    if (!target_node)
+                        continue;
+                    for (const auto& sprite : output.geometry.sprites) {
+                        if (sprite.node != target_node->occurrence || !sprite.visual.source ||
+                            !std::holds_alternative<core::compiled::AnimationVisual>(
+                                *sprite.visual.source))
+                            continue;
+                        auto motion = m_stages.prepare_motion(
+                            common.revisions.target, {sprite.node, sprite.attachment_index},
+                            value.motion, value.playback);
+                        if (!motion) {
+                            preparation_failure = std::move(motion).error();
+                            return std::nullopt;
+                        }
+                        if (motion.value().duration != common.duration) {
+                            preparation_failure = core::Diagnostics{diagnostic(
+                                "stage.motion_duration_mismatch",
+                                "Finite motion duration must match its prepared endpoint")};
+                            return std::nullopt;
+                        }
+                        return std::move(motion).value();
+                    }
+                }
+                return std::nullopt;
+            } else {
+                return std::nullopt;
+            }
+        },
+        *request);
+    if (preparation_failure && !preparation_failure->empty()) {
+        acknowledge(delivery.metadata,
+                    core::BackendOperationFailed{core::PresentationFailureDomain::WorldPresentation,
+                                                 std::move(preparation_failure->front())});
+        return Result::success();
+    }
+    if (!effect)
+        return reject("stage.operation_unsupported",
+                      "Finite operation has no Stage feature realization");
+    if (const auto* blend = std::get_if<NodeBlend>(&*effect)) {
+        const auto exists = [&](const RealizedStageFrame& frame) {
+            return std::ranges::any_of(frame.outputs, [&](const auto& output) {
+                const auto* stage = mounted(frame, output.geometry.stage);
+                return stage && operation_node(frame, *stage, blend->target);
+            });
+        };
+        if (!exists(*source) && !exists(*target))
+            return reject("stage.transition_node_missing",
+                          "Finite operation target has no mounted Stage Node");
+    }
+    const auto started =
+        clock(common.clock)
+            .start_scalar(
+                {.from = 0,
+                 .to = 1,
+                 .duration = std::chrono::duration_cast<std::chrono::microseconds>(common.duration),
+                 .easing = easing(common.easing)});
+    if (!started) {
+        acknowledge(delivery.metadata,
+                    core::BackendOperationFailed{core::PresentationFailureDomain::WorldPresentation,
+                                                 started.error()});
+        return Result::success();
+    }
+    // Replacement is admitted only after the new operation prepared successfully.
+    for (auto it = m_active.begin(); it != m_active.end();) {
+        if (it->target == domain) {
+            (void)clock(it->common.clock).cancel(it->tween);
+            it = m_active.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    m_active.push_back(
+        {delivery.metadata, common, std::move(domain), std::move(*effect), started.value()});
+    emit_cues(m_active.back(), 0);
+    update_whole_stage();
+    acknowledge(delivery.metadata, core::BackendOperationRunning{});
+    return Result::success();
+}
+
+void StageTransitionBackend::advance(const core::RuntimeClockUpdate& clocks)
+{
+    m_gameplay.advance(clocks.gameplay_delta);
+    m_unscaled.advance(clocks.unscaled_presentation_delta);
+    for (auto it = m_active.begin(); it != m_active.end();) {
+        const auto sample = clock(it->common.clock).sample(it->tween);
+        if (sample) {
+            emit_cues(*it,
+                      sample->completed
+                          ? static_cast<std::uint64_t>(it->common.duration.count())
+                          : static_cast<std::uint64_t>(
+                                static_cast<double>(it->common.duration.count()) * sample->value));
+            if (auto* motion = std::get_if<PreparedStageMotion>(&it->effect)) {
+                const auto elapsed =
+                    std::chrono::duration_cast<std::chrono::microseconds>(it->common.duration);
+                auto sampled = StagePresentationBackend::sample_motion(
+                    *motion, std::chrono::microseconds{
+                                 static_cast<std::int64_t>(elapsed.count() * sample->value)});
+                if (!sampled) {
+                    const auto metadata = it->metadata;
+                    (void)clock(it->common.clock).release(it->tween);
+                    acknowledge(metadata, core::BackendOperationFailed{
+                                              core::PresentationFailureDomain::WorldPresentation,
+                                              std::move(sampled).error().front()});
+                    it = m_active.erase(it);
+                    continue;
+                }
+                it->motion_sample_ready = sampled.value();
+                if (!it->motion_sample_ready || (sample->completed && !it->endpoint_submitted)) {
+                    ++it;
+                    continue;
+                }
+            }
+        }
+        if (sample && !sample->completed) {
+            ++it;
+            continue;
+        }
+        if (sample) {
+            (void)clock(it->common.clock).release(it->tween);
+            acknowledge(it->metadata, core::BackendOperationCompleted{});
+        } else {
+            acknowledge(it->metadata, core::BackendOperationFailed{
+                                          core::PresentationFailureDomain::WorldPresentation,
+                                          diagnostic("stage.transition_sample_missing",
+                                                     "Stage operation lost its finite clock")});
+        }
+        it = m_active.erase(it);
+    }
+    update_whole_stage();
+}
+
+void StageTransitionBackend::snap_to_target(core::PresentationOperationRef operation)
+{
+    const auto found = std::ranges::find_if(
+        m_active, [&](const auto& active) { return active.metadata.operation == operation; });
+    if (found != m_active.end()) {
+        (void)clock(found->common.clock).cancel(found->tween);
+        m_active.erase(found);
+    }
+    update_whole_stage();
+}
+void StageTransitionBackend::fail_active(core::Diagnostic failure)
+{
+    if (m_whole_stage)
+        fail_operation(m_whole_stage->operation, std::move(failure));
+}
+void StageTransitionBackend::fail_operation(core::PresentationOperationRef operation,
+                                            core::Diagnostic failure)
+{
+    const auto found = std::ranges::find_if(
+        m_active, [&](const auto& active) { return active.metadata.operation == operation; });
+    if (found == m_active.end())
+        return;
+    const auto metadata = found->metadata;
+    snap_to_target(operation);
+    acknowledge(metadata,
+                core::BackendOperationFailed{core::PresentationFailureDomain::WorldPresentation,
+                                             std::move(failure)});
+}
+void StageTransitionBackend::reset(core::PresentationCancellationReason)
+{
+    m_active.clear();
+    m_whole_stage.reset();
+    m_acknowledgements.clear();
+    m_gesture_cues.clear();
+    m_gameplay.reset();
+    m_unscaled.reset();
+}
+std::vector<core::BackendOperationAcknowledgement> StageTransitionBackend::take_acknowledgements()
+{
+    return std::exchange(m_acknowledgements, {});
+}
+std::vector<CharacterGestureCueCrossing> StageTransitionBackend::take_gesture_cues()
+{
+    return std::exchange(m_gesture_cues, {});
+}
+void StageTransitionBackend::emit_cues(Active& active, std::uint64_t elapsed_ms)
+{
+    auto* gesture = std::get_if<SpriteTrackEffect>(&active.effect);
+    if (!gesture)
+        return;
+    for (const auto& cue : gesture->cues) {
+        const auto at = std::visit([](const auto& value) { return value.at_ms; }, cue);
+        const auto id = std::visit([](const auto& value) { return value.id; }, cue);
+        if (at > elapsed_ms || std::ranges::find(gesture->emitted, id) != gesture->emitted.end())
+            continue;
+        gesture->emitted.push_back(id);
+        m_gesture_cues.push_back({active.metadata.operation, id, cue});
+    }
+}
+void StageTransitionBackend::update_whole_stage()
+{
+    m_whole_stage.reset();
+    for (const auto& active : m_active)
+        if (const auto* whole = std::get_if<WholeStage>(&active.effect)) {
+            m_whole_stage = WorldTransitionRenderState{active.metadata.operation,
+                                                       active.common.revisions.source,
+                                                       active.common.revisions.target,
+                                                       whole->kind,
+                                                       whole->color,
+                                                       progress(active)};
+            return;
+        }
+}
+std::vector<LayoutTransitionRenderState> StageTransitionBackend::layout_render_states() const
+{
+    std::vector<LayoutTransitionRenderState> result;
+    for (const auto& active : m_active)
+        if (const auto* layout = std::get_if<core::LayoutOperationTarget>(&active.effect))
+            result.push_back(
+                {active.metadata.operation, *layout, active.common.revisions, progress(active)});
+    return result;
+}
+std::vector<core::PresentationSnapshotRevision> StageTransitionBackend::active_revisions() const
+{
+    std::vector<core::PresentationSnapshotRevision> result;
+    for (const auto& active : m_active) {
+        for (const auto revision : {active.common.revisions.source, active.common.revisions.target})
+            if (std::ranges::find(result, revision) == result.end())
+                result.push_back(revision);
+    }
+    return result;
+}
+bool StageTransitionBackend::has_targeted_operations() const noexcept
+{
+    return std::ranges::any_of(m_active, [](const auto& active) {
+        return !std::holds_alternative<WholeStage>(active.effect);
+    });
+}
+std::vector<core::PresentationOperationRef>
+StageTransitionBackend::active_targeted_operations() const
+{
+    std::vector<core::PresentationOperationRef> result;
+    for (const auto& active : m_active)
+        if (!std::holds_alternative<WholeStage>(active.effect))
+            result.push_back(active.metadata.operation);
+    return result;
+}
+
+core::Result<std::vector<RealizedCanvasOutput>, core::Diagnostics>
+StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) const
+{
+    using Result = core::Result<std::vector<RealizedCanvasOutput>, core::Diagnostics>;
+    const auto* current = m_stages.frame(revision);
+    if (!current)
+        return Result::failure(
+            {diagnostic("stage.transition_revision_missing", "Sampled Stage revision is missing")});
+    auto outputs = current->outputs;
+    for (auto& output : outputs) {
+        const auto* current_stage = mounted(*current, output.geometry.stage);
+        if (!current_stage)
+            continue;
+        auto items = draws(output);
+        // Camera features are sampled before node blend effects so every draw
+        // shares the same output geometry.
+        for (const auto& active : m_active) {
+            const float t = progress(active);
+            const auto* metadata = m_stages.snapshot(revision);
+            std::optional<core::compiled::CameraView> view;
+            if (const auto* blend = std::get_if<CameraBlend>(&active.effect)) {
+                view = interpolate_camera(blend->source, blend->target, t);
+            } else if (metadata && metadata->camera) {
+                const auto& camera = *metadata->camera;
+                const auto envelope = std::sin(std::numbers::pi_v<double> * t);
+                if (const auto* focus = std::get_if<CameraFocus>(&active.effect)) {
+                    auto focused = camera.view;
+                    focused.center = {focus->bounds.x + focus->bounds.width * 0.5,
+                                      focus->bounds.y + focus->bounds.height * 0.5};
+                    focused.zoom = std::min(camera.space.size.x / focus->bounds.width,
+                                            camera.space.size.y / focus->bounds.height);
+                    view = interpolate_camera(camera.view, focused, static_cast<float>(envelope));
+                } else if (const auto* shake = std::get_if<CameraShake>(&active.effect)) {
+                    view = camera.view;
+                    const auto phase =
+                        2 * std::numbers::pi_v<double> * shake->frequency_hz *
+                        std::chrono::duration<double>(active.common.duration).count() * t;
+                    view->center.x += shake->amplitude.x * std::sin(phase) * envelope;
+                    view->center.y += shake->amplitude.y * std::cos(phase) * envelope;
+                } else if (const auto* punch = std::get_if<CameraPunch>(&active.effect)) {
+                    view = camera.view;
+                    view->center.x -= punch->translation.x * envelope;
+                    view->center.y -= punch->translation.y * envelope;
+                    view->zoom = std::max(0.001, view->zoom + punch->zoom_delta * envelope);
+                    view->rotation_degrees += punch->rotation_degrees * envelope;
+                }
+            }
+            if (!view)
+                continue;
+            if (metadata && metadata->camera)
+                *view = core::resolve_canvas_camera_view(metadata->camera->space, *view);
+            auto geometry = camera_geometry(*current, output, *view);
+            if (!geometry)
+                return Result::failure(std::move(geometry).error());
+            for (auto& item : items) {
+                const auto found =
+                    std::ranges::find_if(geometry.value().sprites, [&](const auto& sprite) {
+                        return sprite.node == item.sprite.node &&
+                               sprite.attachment_index == item.sprite.attachment_index;
+                    });
+                if (found != geometry.value().sprites.end()) {
+                    item.sprite.projected = found->projected;
+                    set_corners(item, found->corners);
+                }
+            }
+            output.geometry.regions = std::move(geometry.value().regions);
+            output.geometry.camera_zoom = geometry.value().camera_zoom;
+        }
+        for (const auto& active : m_active) {
+            if (const auto* gesture = std::get_if<SpriteTrackEffect>(&active.effect)) {
+                const auto* root = operation_node(*current, *current_stage, gesture->target);
+                const auto elapsed = static_cast<std::uint64_t>(
+                    static_cast<double>(active.common.duration.count()) * progress(active));
+                for (auto& item : items) {
+                    if (!descendant(*current_stage, item.sprite.node, root))
+                        continue;
+                    auto sampled = m_stages.sample_track(
+                        revision, {item.sprite.node, item.sprite.attachment_index}, gesture->track,
+                        elapsed, item.sprite, item.command);
+                    if (!sampled)
+                        return Result::failure(std::move(sampled).error());
+                    if (item.command.affine_corners)
+                        item.sprite.corners = *item.command.affine_corners;
+                }
+                continue;
+            }
+            if (const auto* motion = std::get_if<PreparedStageMotion>(&active.effect)) {
+                for (auto& item : items) {
+                    if (motion->key ==
+                        StageSpriteKey{item.sprite.node, item.sprite.attachment_index}) {
+                        StagePresentationBackend::apply_motion(*motion, item.command);
+                        const auto sample = clock(active.common.clock).sample(active.tween);
+                        if (sample && sample->completed && active.motion_sample_ready)
+                            active.endpoint_submitted = true;
+                    }
+                }
+                continue;
+            }
+            const auto* blend = std::get_if<NodeBlend>(&active.effect);
+            if (!blend)
+                continue;
+            const auto* source = m_stages.frame(active.common.revisions.source);
+            const auto* target = m_stages.frame(active.common.revisions.target);
+            if (!source || !target)
+                return Result::failure(
+                    {diagnostic("stage.transition_revision_missing",
+                                "Node operation lost an exact retained Stage revision")});
+            const auto* source_output = matching_output(*source, output);
+            const auto* target_output = matching_output(*target, output);
+            const auto* source_stage =
+                source_output ? mounted(*source, source_output->geometry.stage) : nullptr;
+            const auto* target_stage =
+                target_output ? mounted(*target, target_output->geometry.stage) : nullptr;
+            const auto* source_node =
+                source_stage ? operation_node(*source, *source_stage, blend->target) : nullptr;
+            const auto* target_node =
+                target_stage ? operation_node(*target, *target_stage, blend->target) : nullptr;
+            const auto* current_node = operation_node(*current, *current_stage, blend->target);
+            auto old_items = source_output ? draws(*source_output) : std::vector<Draw>{};
+            auto new_items = target_output ? draws(*target_output) : std::vector<Draw>{};
+            std::erase_if(old_items, [&](const auto& item) {
+                return !source_stage || !descendant(*source_stage, item.sprite.node, source_node);
+            });
+            std::erase_if(new_items, [&](const auto& item) {
+                return !target_stage || !descendant(*target_stage, item.sprite.node, target_node);
+            });
+            std::erase_if(items, [&](const auto& item) {
+                return descendant(*current_stage, item.sprite.node, current_node);
+            });
+            const float t = progress(active);
+            if (!blend->slide) {
+                for (auto& item : old_items) {
+                    item.command.color.a *= 1 - t;
+                    items.push_back(std::move(item));
+                }
+                for (auto& item : new_items) {
+                    item.command.color.a *= t;
+                    items.push_back(std::move(item));
+                }
+            } else if (new_items.empty()) {
+                for (auto& item : old_items) {
+                    set_corners(
+                        item,
+                        interpolate(item.sprite.corners,
+                                    offscreen(item.sprite.corners, output.geometry.viewport), t));
+                    items.push_back(std::move(item));
+                }
+            } else {
+                for (auto& item : new_items) {
+                    const auto* identity = node(*target_stage, item.sprite.node);
+                    const auto old = std::ranges::find_if(old_items, [&](const auto& candidate) {
+                        const auto* previous = node(*source_stage, candidate.sprite.node);
+                        return identity && previous && identity->key == previous->key &&
+                               item.sprite.attachment_index == candidate.sprite.attachment_index;
+                    });
+                    if (!old_items.empty() && old == old_items.end())
+                        return Result::failure({diagnostic(
+                            "stage.transition_slide_mismatch",
+                            "Node slide requires stable Sprite identities across revisions")});
+                    const auto from = old == old_items.end()
+                                          ? offscreen(item.sprite.corners, output.geometry.viewport)
+                                          : old->sprite.corners;
+                    set_corners(item, interpolate(from, item.sprite.corners, t));
+                    items.push_back(std::move(item));
+                }
+            }
+        }
+        rebuild(output, std::move(items));
+        for (const auto& active : m_active)
+            if (const auto* flash = std::get_if<CameraFlash>(&active.effect)) {
+                auto color = flash->color;
+                color.a *= static_cast<float>(
+                    flash->opacity * std::sin(std::numbers::pi_v<double> * progress(active)));
+                output.batch.draw_colored_quad(output.geometry.viewport, color);
+            }
+    }
+    return Result::success(std::move(outputs));
+}
+
+} // namespace noveltea

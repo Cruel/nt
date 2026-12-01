@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <set>
 
 namespace noveltea {
@@ -78,14 +79,39 @@ bool sample_material_clock(StageSpriteResource& sprite, const core::RuntimeClock
 {
     if (!sprite.material_started_at)
         sprite.material_started_at = clock.gameplay_time;
-    return sprite.visual.material &&
-           std::ranges::any_of(sprite.visual.material->parameters, [](const auto& param) {
-               const auto* facet =
-                   std::get_if<core::compiled::MaterialApplicationStandardFacetSource>(
-                       &param.source);
-               return facet && facet->facet ==
-                                   core::compiled::MaterialApplicationStandardFacet::OccurrenceTime;
-           });
+    if (!sprite.material_unscaled_started_at)
+        sprite.material_unscaled_started_at = clock.unscaled_presentation_time;
+    bool animated = false;
+    if (sprite.visual.scroll_per_second.x != 0 || sprite.visual.scroll_per_second.y != 0) {
+        if (!sprite.scroll_started_at)
+            sprite.scroll_started_at = clock_time(clock, sprite.visual.clock);
+        animated = true;
+    }
+    if (sprite.visual.automatic_track) {
+        const auto track = std::ranges::find_if(sprite.tracks, [&](const auto& value) {
+            return value.id == sprite.visual.automatic_track->track;
+        });
+        if (track != sprite.tracks.end()) {
+            if (!sprite.automatic_started_at)
+                sprite.automatic_started_at = clock_time(clock, track->clock);
+            animated = true;
+        }
+    }
+    if (sprite.visual.oscillation) {
+        if (!sprite.oscillation_started_at)
+            sprite.oscillation_started_at = clock_time(clock, sprite.visual.oscillation->clock);
+        animated = true;
+    }
+    return animated ||
+           (sprite.visual.material &&
+            std::ranges::any_of(sprite.visual.material->parameters, [](const auto& param) {
+                const auto* facet =
+                    std::get_if<core::compiled::MaterialApplicationStandardFacetSource>(
+                        &param.source);
+                return facet &&
+                       facet->facet ==
+                           core::compiled::MaterialApplicationStandardFacet::OccurrenceTime;
+            }));
 }
 
 bool sample_sprite(StageSpriteResource& sprite, const core::RuntimeClockUpdate& clock,
@@ -143,6 +169,109 @@ std::optional<float> coverage_alpha(const assets::TextureAsset* texture, Vec2 uv
 
 Color multiply_color(Color a, Color b) { return {a.r * b.r, a.g * b.g, a.b * b.b, a.a * b.a}; }
 
+void set_quad_corners(QuadCommand& command, const std::array<Vec2, 4>& corners)
+{
+    command.affine_corners = corners;
+    command.rect = {corners[0].x, corners[0].y,
+                    std::hypot(corners[1].x - corners[0].x, corners[1].y - corners[0].y),
+                    std::hypot(corners[3].x - corners[0].x, corners[3].y - corners[0].y)};
+}
+
+std::uint64_t track_duration(const PreparedSpriteTrack& track)
+{
+    std::uint64_t duration = 0;
+    for (const auto& frame : track.frames) {
+        if (!frame.pose.duration_ms ||
+            frame.pose.duration_ms > std::numeric_limits<std::uint64_t>::max() - duration)
+            return 0;
+        duration += frame.pose.duration_ms;
+    }
+    return duration;
+}
+
+core::Result<void, core::Diagnostics>
+sample_track_pose(StageSpriteResource& sprite, PreparedSpriteTrack& track, std::uint64_t elapsed,
+                  const core::CanvasSpriteDraw& draw, QuadCommand& command,
+                  bool sample_media = true)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto duration = track_duration(track);
+    if (!duration)
+        return failure<void>("stage.track_invalid", "Sprite track has no positive duration");
+    auto phase = std::min(elapsed, duration - 1);
+    auto* selected = &track.frames.back();
+    for (auto& frame : track.frames) {
+        if (phase < frame.pose.duration_ms) {
+            selected = &frame;
+            break;
+        }
+        phase -= frame.pose.duration_ms;
+    }
+    const auto& pose = selected->pose;
+    if (!pose.visible) {
+        command.color.a = 0;
+        return Result::success();
+    }
+    command.color = multiply_color(draw.visual.color.value_or(Color{}), sprite.resource.tint);
+    const auto point = [&](float x, float y) {
+        const auto p = core::transform_point(draw.projected, {x, y, 0});
+        return Vec2{p.x, p.y};
+    };
+    const auto& b = pose.bounds;
+    set_quad_corners(command, {point(b.x, b.y), point(b.x + b.width, b.y),
+                               point(b.x + b.width, b.y + b.height), point(b.x, b.y + b.height)});
+    if (selected->replacement) {
+        auto& replacement = *selected->replacement;
+        if (pose.replace_source || !draw.visual.source) {
+            const assets::TextureAsset* texture =
+                replacement.texture ? &*replacement.texture : nullptr;
+            if (!replacement.animation_frames.empty()) {
+                const auto policy =
+                    replacement.motion_policy.value_or(core::MotionPlaybackPolicy{});
+                const auto sample = core::raster_motion_phase(
+                    policy, motion_duration(replacement), replacement.motion_loop_ms,
+                    replacement.motion_initial_ms,
+                    std::chrono::milliseconds{static_cast<std::int64_t>(phase)});
+                if (replacement.video_stream) {
+                    if (sample_media) {
+                        auto decoded =
+                            replacement.video_stream->sample(static_cast<std::uint64_t>(sample));
+                        if (!decoded)
+                            return Result::failure(std::move(decoded).error());
+                        if (*decoded.value_if())
+                            selected->sampled_lease = std::move(**decoded.value_if());
+                    }
+                    if (selected->sampled_lease)
+                        texture = &selected->sampled_lease->asset();
+                } else {
+                    texture = &motion_frame(replacement, sample).texture;
+                }
+            }
+            command.texture = texture ? Texture{texture->handle} : Texture{};
+            if (texture)
+                command.texture_sampler = texture->sampler;
+            command.video_alpha_required =
+                replacement.video_stream && replacement.video_stream->has_alpha_mask();
+            command.video_alpha_mask = command.video_alpha_required
+                                           ? replacement.video_stream->alpha_mask()
+                                           : std::nullopt;
+        }
+        if (pose.replace_material || !draw.visual.material) {
+            command.material = replacement.material.value_or(MaterialId{});
+            command.material_uniform_overrides.clear();
+            command.material_texture_overrides = selected->texture_bindings;
+            if (pose.material)
+                for (const auto& parameter : pose.material->parameters)
+                    if (const auto* literal =
+                            std::get_if<core::compiled::MaterialApplicationLiteralSource>(
+                                &parameter.source))
+                        if (auto value = render_material_parameter_value(literal->value))
+                            command.material_uniform_overrides.push_back({parameter.name, *value});
+        }
+    }
+    return Result::success();
+}
+
 } // namespace
 
 core::Result<std::shared_ptr<RealizedStageFrame>, core::Diagnostics>
@@ -198,8 +327,13 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     old = &found->second;
             }
             if (old && old->visual.source == draw.visual.source &&
-                old->visual.material == draw.visual.material && !refresh_resources) {
+                old->visual.material == draw.visual.material &&
+                old->visual.tracks == draw.visual.tracks && !refresh_resources) {
                 auto reused = *old;
+                if (reused.visual.automatic_track != draw.visual.automatic_track)
+                    reused.automatic_started_at.reset();
+                if (reused.visual.oscillation != draw.visual.oscillation)
+                    reused.oscillation_started_at.reset();
                 reused.visual = draw.visual;
                 candidate->sprites.emplace(key, std::move(reused));
                 continue;
@@ -286,6 +420,55 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             }
             if (old && old->visual.material == sprite.visual.material)
                 sprite.material_started_at = old->material_started_at;
+            if (old && old->visual.material == sprite.visual.material)
+                sprite.material_unscaled_started_at = old->material_unscaled_started_at;
+            if (old && old->visual.clock == sprite.visual.clock)
+                sprite.scroll_started_at = old->scroll_started_at;
+            for (const auto& track : draw.visual.tracks) {
+                PreparedSpriteTrack prepared_track{track.id, track.clock, {}};
+                for (const auto& pose : track.frames) {
+                    PreparedSpriteTrackFrame prepared_pose{pose, std::nullopt, {}, {}};
+                    if (pose.visible && (pose.replace_source || pose.replace_material ||
+                                         (!draw.visual.source && !draw.visual.material))) {
+                        const auto material_id =
+                            pose.material ? std::optional{pose.material->material} : std::nullopt;
+                        auto replacement =
+                            pose.source ? m_resources.resolve_visual(*pose.source, material_id,
+                                                                     context + "/track/" + track.id)
+                                        : m_resources.resolve(std::nullopt, material_id,
+                                                              context + "/track/" + track.id);
+                        if (!replacement)
+                            return Result::failure(std::move(replacement).error());
+                        prepared_pose.replacement = std::move(replacement).value();
+                        if (pose.material)
+                            for (const auto& texture : pose.material->textures) {
+                                auto binding =
+                                    m_resources.resolve(texture.source, std::nullopt, context);
+                                if (!binding)
+                                    return Result::failure(std::move(binding).error());
+                                if (!binding.value().texture || !binding.value().texture_lease)
+                                    return failure<std::shared_ptr<RealizedStageFrame>>(
+                                        "stage.track_texture_missing",
+                                        "Sprite track material texture is unavailable");
+                                prepared_pose.texture_bindings.push_back(
+                                    {texture.name, binding.value().texture->path});
+                                prepared_pose.texture_overrides.push_back(
+                                    *binding.value().texture_lease);
+                            }
+                    }
+                    prepared_track.frames.push_back(std::move(prepared_pose));
+                }
+                if (!track_duration(prepared_track))
+                    return failure<std::shared_ptr<RealizedStageFrame>>(
+                        "stage.track_invalid",
+                        "Sprite track requires nonempty, positive-duration samples");
+                sprite.tracks.push_back(std::move(prepared_track));
+            }
+            if (old && old->visual.automatic_track == sprite.visual.automatic_track &&
+                old->visual.tracks == sprite.visual.tracks)
+                sprite.automatic_started_at = old->automatic_started_at;
+            if (old && old->visual.oscillation == sprite.visual.oscillation)
+                sprite.oscillation_started_at = old->oscillation_started_at;
             candidate->sprites.emplace(key, std::move(sprite));
         }
         for (const auto& target : geometry.value().regions) {
@@ -314,11 +497,11 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
         }
         candidate->outputs.push_back({std::move(geometry).value(), {}});
     }
-    rebuild_batches(*candidate);
+    rebuild_batches(*candidate, false);
     return Result::success(std::move(candidate));
 }
 
-void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame)
+void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool sample_media)
 {
     for (auto& output : frame.outputs) {
         output.batch.clear();
@@ -326,7 +509,7 @@ void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame)
             const auto found = frame.sprites.find({draw.node, draw.attachment_index});
             if (found == frame.sprites.end())
                 continue;
-            const auto& sprite = found->second;
+            auto& sprite = found->second;
             QuadCommand command;
             command.rect = {draw.corners[0].x, draw.corners[0].y,
                             std::hypot(draw.corners[1].x - draw.corners[0].x,
@@ -335,8 +518,20 @@ void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame)
                                        draw.corners[3].y - draw.corners[0].y)};
             command.affine_corners = draw.corners;
             command.uv = draw.visual.source_uv;
+            if (m_clock &&
+                (draw.visual.scroll_per_second.x != 0 || draw.visual.scroll_per_second.y != 0)) {
+                const auto elapsed = std::chrono::duration<float>(
+                                         elapsed_since(clock_time(*m_clock, draw.visual.clock),
+                                                       sprite.scroll_started_at))
+                                         .count();
+                command.uv.x += draw.visual.scroll_per_second.x * elapsed;
+                command.uv.y += draw.visual.scroll_per_second.y * elapsed;
+                command.time_seconds = elapsed;
+            }
             command.color =
                 multiply_color(draw.visual.color.value_or(Color{}), sprite.resource.tint);
+            if (!draw.visual.base_visible)
+                command.color.a = 0;
             if (const auto* texture = displayed_texture(sprite)) {
                 command.texture = Texture{texture->handle};
                 command.texture_sampler = texture->sampler;
@@ -362,11 +557,21 @@ void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame)
                         using Facet = core::compiled::MaterialApplicationStandardFacet;
                         switch (standard->facet) {
                         case Facet::OccurrenceTime:
-                            if (m_clock)
-                                scalar = std::chrono::duration<float>(
-                                             elapsed_since(m_clock->gameplay_time,
-                                                           sprite.material_started_at))
-                                             .count();
+                            if (m_clock) {
+                                const auto domain =
+                                    draw.visual.material_clocks.find(parameter.name);
+                                const bool unscaled =
+                                    domain != draw.visual.material_clocks.end() &&
+                                    domain->second ==
+                                        core::MaterialClockPolicy::UnscaledPresentation;
+                                scalar =
+                                    std::chrono::duration<float>(
+                                        elapsed_since(unscaled ? m_clock->unscaled_presentation_time
+                                                               : m_clock->gameplay_time,
+                                                      unscaled ? sprite.material_unscaled_started_at
+                                                               : sprite.material_started_at))
+                                        .count();
+                            }
                             break;
                         case Facet::PaintWidth:
                             scalar = command.rect.width;
@@ -389,6 +594,54 @@ void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame)
                     if (value)
                         command.material_uniform_overrides.push_back({parameter.name, *value});
                 }
+            }
+            if (m_clock && draw.visual.automatic_track) {
+                const auto& automatic = *draw.visual.automatic_track;
+                const auto track = std::ranges::find_if(
+                    sprite.tracks, [&](const auto& value) { return value.id == automatic.track; });
+                if (track != sprite.tracks.end()) {
+                    const auto duration = track_duration(*track);
+                    if (duration && automatic.lead_in_ms <=
+                                        std::numeric_limits<std::uint64_t>::max() - duration) {
+                        const auto elapsed =
+                            std::chrono::duration_cast<std::chrono::milliseconds>(elapsed_since(
+                                clock_time(*m_clock, track->clock), sprite.automatic_started_at));
+                        const auto phase = static_cast<std::uint64_t>(elapsed.count()) %
+                                           (duration + automatic.lead_in_ms);
+                        if (phase >= automatic.lead_in_ms) {
+                            auto sampled =
+                                sample_track_pose(sprite, *track, phase - automatic.lead_in_ms,
+                                                  draw, command, sample_media);
+                            if (!sampled)
+                                core::append_diagnostics(m_diagnostics, std::move(sampled).error());
+                        }
+                    }
+                }
+            }
+            if (m_clock && draw.visual.oscillation && draw.visual.oscillation->period_ms) {
+                const auto& oscillation = *draw.visual.oscillation;
+                const auto elapsed = std::chrono::duration<double, std::milli>(
+                                         elapsed_since(clock_time(*m_clock, oscillation.clock),
+                                                       sprite.oscillation_started_at))
+                                         .count();
+                const auto wave = static_cast<float>(
+                    std::sin(elapsed / oscillation.period_ms * std::numbers::pi_v<double> * 2));
+                const float amount = oscillation.amplitude * wave;
+                auto corners = command.affine_corners.value_or(draw.corners);
+                const Vec2 center{(corners[0].x + corners[2].x) * 0.5f,
+                                  (corners[0].y + corners[2].y) * 0.5f};
+                for (auto& corner : corners) {
+                    if (oscillation.kind == core::SpriteOscillationKind::Horizontal)
+                        corner.x += amount * frame.viewport.width;
+                    else if (oscillation.kind == core::SpriteOscillationKind::Vertical)
+                        corner.y -= amount * frame.viewport.height;
+                    else {
+                        const auto scale = std::max(0.0f, 1.0f + amount);
+                        corner = {center.x + (corner.x - center.x) * scale,
+                                  center.y + (corner.y - center.y) * scale};
+                    }
+                }
+                set_quad_corners(command, corners);
             }
             output.batch.draw(std::move(command));
         }
@@ -438,6 +691,135 @@ const RealizedStageFrame* StagePresentationBackend::frame() const noexcept
     return m_revision ? frame(*m_revision) : nullptr;
 }
 
+core::Result<PreparedStageMotion, core::Diagnostics>
+StagePresentationBackend::prepare_motion(core::PresentationSnapshotRevision revision,
+                                         StageSpriteKey key, const core::AnimationMotionId& motion,
+                                         const core::MotionPlaybackPolicy& policy)
+{
+    using Result = core::Result<PreparedStageMotion, core::Diagnostics>;
+    const auto* current = frame(revision);
+    if (!current)
+        return failure<PreparedStageMotion>("stage.motion_revision_missing",
+                                            "Motion revision is unavailable");
+    const auto base = current->sprites.find(key);
+    if (base == current->sprites.end() || !base->second.visual.source)
+        return failure<PreparedStageMotion>("stage.motion_sprite_missing",
+                                            "Motion requires a realized Sprite");
+    const auto* animation =
+        std::get_if<core::compiled::AnimationVisual>(&*base->second.visual.source);
+    if (!animation)
+        return failure<PreparedStageMotion>("stage.motion_sprite_invalid",
+                                            "Motion requires an Animation Visual");
+    auto selected = *animation;
+    selected.motion = motion;
+    selected.playback = policy;
+    auto sprite = base->second;
+    sprite.visual.source = core::compiled::Visual{selected};
+    auto resolved = m_resources.resolve_visual(
+        *sprite.visual.source,
+        sprite.visual.material ? std::optional{sprite.visual.material->material} : std::nullopt,
+        "stage/finite-motion/" + std::to_string(key.node.number()) + "/" +
+            std::to_string(key.attachment));
+    if (!resolved)
+        return Result::failure(std::move(resolved).error());
+    sprite.resource = std::move(resolved).value();
+    const auto total = motion_duration(sprite.resource);
+    const auto initial = sprite.resource.motion_initial_ms;
+    if (total <= initial || !std::isfinite(policy.rate) || policy.rate <= 0)
+        return failure<PreparedStageMotion>("stage.motion_duration_invalid",
+                                            "Finite motion has no positive endpoint");
+    const auto duration = std::ceil(static_cast<long double>(total - initial) / policy.rate);
+    if (duration > std::numeric_limits<std::int64_t>::max())
+        return failure<PreparedStageMotion>("stage.motion_duration_invalid",
+                                            "Finite motion duration exceeds the clock range");
+    set_displayed(sprite, sprite.resource.texture, sprite.resource.texture_lease);
+    sprite.started_at = std::chrono::microseconds{0};
+    PreparedStageMotion prepared{key, std::move(sprite),
+                                 std::chrono::milliseconds{static_cast<std::int64_t>(duration)}};
+    auto sampled = sample_motion(prepared, std::chrono::microseconds{0});
+    if (!sampled)
+        return Result::failure(std::move(sampled).error());
+    return Result::success(std::move(prepared));
+}
+
+core::Result<bool, core::Diagnostics>
+StagePresentationBackend::sample_motion(PreparedStageMotion& motion,
+                                        std::chrono::microseconds elapsed)
+{
+    using Result = core::Result<bool, core::Diagnostics>;
+    auto& sprite = motion.sprite;
+    auto& resource = sprite.resource;
+    const auto policy = resource.motion_policy.value_or(core::MotionPlaybackPolicy{});
+    const auto total = motion_duration(resource);
+    if (total == 0)
+        return failure<bool>("stage.motion_frames_missing", "Finite motion has no raster samples");
+    const auto phase =
+        std::min(static_cast<long double>(total - 1),
+                 static_cast<long double>(resource.motion_initial_ms) +
+                     static_cast<long double>(elapsed.count()) * policy.rate / 1000.0L);
+    if (resource.video_stream) {
+        auto sampled = resource.video_stream->sample(static_cast<std::uint64_t>(phase));
+        if (!sampled)
+            return Result::failure(std::move(sampled).error());
+        if (*sampled.value_if()) {
+            sprite.displayed_lease = std::move(**sampled.value_if());
+            sprite.displayed_texture.reset();
+        }
+        return Result::success(
+            resource.video_stream->sample_ready(static_cast<std::uint64_t>(phase)));
+    }
+    const auto& selected = motion_frame(resource, phase);
+    set_displayed(sprite, selected.texture, selected.texture_lease);
+    return Result::success(true);
+}
+
+void StagePresentationBackend::apply_motion(const PreparedStageMotion& motion, QuadCommand& command)
+{
+    if (const auto* texture = displayed_texture(motion.sprite)) {
+        command.texture = Texture{texture->handle};
+        command.texture_sampler = texture->sampler;
+    }
+    const auto& stream = motion.sprite.resource.video_stream;
+    command.video_alpha_required = stream && stream->has_alpha_mask();
+    command.video_alpha_mask = command.video_alpha_required ? stream->alpha_mask() : std::nullopt;
+}
+
+core::Result<void, core::Diagnostics> StagePresentationBackend::sample_track(
+    core::PresentationSnapshotRevision revision, StageSpriteKey key, std::string_view id,
+    std::uint64_t elapsed_ms, const core::CanvasSpriteDraw& draw, QuadCommand& command)
+{
+    const auto frame = m_frames.find(revision);
+    if (frame == m_frames.end())
+        return failure<void>("stage.track_revision_missing",
+                             "Sprite track revision is unavailable");
+    const auto sprite = frame->second->sprites.find(key);
+    if (sprite == frame->second->sprites.end())
+        return failure<void>("stage.track_sprite_missing",
+                             "Sprite track occurrence is unavailable");
+    const auto track = std::ranges::find_if(sprite->second.tracks,
+                                            [&](const auto& value) { return value.id == id; });
+    if (track == sprite->second.tracks.end())
+        return failure<void>("stage.track_missing", "Sprite track is not prepared");
+    return sample_track_pose(sprite->second, *track, elapsed_ms, draw, command);
+}
+
+core::Result<bool, core::Diagnostics>
+StagePresentationBackend::reconcile(const core::RuntimePresentationSnapshot& snapshot,
+                                    Size viewport, const Admission& admit)
+{
+    auto result = reconcile(snapshot.stages, snapshot.revision, viewport, admit);
+    if (result)
+        m_snapshots.insert_or_assign(snapshot.revision, snapshot);
+    return result;
+}
+
+const core::RuntimePresentationSnapshot*
+StagePresentationBackend::snapshot(core::PresentationSnapshotRevision revision) const noexcept
+{
+    const auto found = m_snapshots.find(revision);
+    return found == m_snapshots.end() ? nullptr : &found->second;
+}
+
 const RealizedStageFrame*
 StagePresentationBackend::frame(core::PresentationSnapshotRevision revision) const noexcept
 {
@@ -485,15 +867,23 @@ void StagePresentationBackend::retire_unreferenced_streams(
     const std::vector<std::shared_ptr<RealizedStageFrame>>& retired)
 {
     std::set<SpriteVideoStream*> live;
-    for (const auto& [_, frame] : m_frames)
-        for (const auto& [sprite_key, sprite] : frame->sprites)
+    const auto visit = [](const RealizedStageFrame& frame, const auto& callback) {
+        for (const auto& [_, sprite] : frame.sprites) {
             if (sprite.resource.video_stream)
-                live.insert(sprite.resource.video_stream.get());
+                callback(sprite.resource.video_stream.get());
+            for (const auto& track : sprite.tracks)
+                for (const auto& pose : track.frames)
+                    if (pose.replacement && pose.replacement->video_stream)
+                        callback(pose.replacement->video_stream.get());
+        }
+    };
+    for (const auto& [_, frame] : m_frames)
+        visit(*frame, [&](auto* stream) { live.insert(stream); });
     for (const auto& frame : retired)
-        for (const auto& [_, sprite] : frame->sprites)
-            if (sprite.resource.video_stream &&
-                live.insert(sprite.resource.video_stream.get()).second)
-                sprite.resource.video_stream->suspend();
+        visit(*frame, [&](auto* stream) {
+            if (live.insert(stream).second)
+                stream->suspend();
+        });
 }
 
 void StagePresentationBackend::retain_only(
@@ -506,6 +896,7 @@ void StagePresentationBackend::retain_only(
             continue;
         }
         retired.push_back(std::move(it->second));
+        m_snapshots.erase(it->first);
         it = m_frames.erase(it);
     }
     retire_unreferenced_streams(retired);
@@ -517,6 +908,7 @@ void StagePresentationBackend::reset() noexcept
     for (auto& [_, frame] : m_frames)
         retired.push_back(std::move(frame));
     m_frames.clear();
+    m_snapshots.clear();
     retire_unreferenced_streams(retired);
     m_revision.reset();
     m_clock.reset();

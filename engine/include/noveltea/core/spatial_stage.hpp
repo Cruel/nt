@@ -37,6 +37,42 @@ struct CanvasPlacement {
     bool operator==(const CanvasPlacement&) const = default;
 };
 
+// Timed Sprite samples are a feature contract, not a Character or Room
+// realization family. Legacy pose/gesture clips lower into these tracks.
+struct SpriteTrackFrame {
+    std::uint64_t duration_ms;
+    Rect bounds;
+    bool visible;
+    bool replace_source;
+    bool replace_material;
+    std::optional<compiled::Visual> source;
+    std::optional<compiled::MaterialApplication> material;
+    bool operator==(const SpriteTrackFrame&) const = default;
+};
+struct SpriteTrack {
+    std::string id;
+    LayoutClockDomain clock;
+    std::vector<SpriteTrackFrame> frames;
+    bool operator==(const SpriteTrack&) const = default;
+};
+struct SpriteAutomaticTrack {
+    std::string track;
+    std::uint64_t lead_in_ms;
+    bool operator==(const SpriteAutomaticTrack&) const = default;
+};
+enum class SpriteOscillationKind : std::uint8_t {
+    Horizontal,
+    Vertical,
+    Scale
+};
+struct SpriteOscillation {
+    SpriteOscillationKind kind;
+    float amplitude;
+    std::uint64_t period_ms;
+    LayoutClockDomain clock;
+    bool operator==(const SpriteOscillation&) const = default;
+};
+
 struct Visual {
     std::optional<compiled::Visual> source;
     std::optional<compiled::MaterialApplication> material;
@@ -44,6 +80,15 @@ struct Visual {
     std::optional<Color> color;
     Rect bounds{0, 0, 1, 1};
     Rect source_uv{0, 0, 1, 1};
+    // Evaluated applications carry the clock of each standard facet. Scroll
+    // is a Sprite feature, independent of the authoring record that produced it.
+    std::map<std::string, MaterialClockPolicy> material_clocks = {};
+    LayoutClockDomain clock = LayoutClockDomain::Gameplay;
+    Vec2 scroll_per_second = {};
+    std::vector<SpriteTrack> tracks = {};
+    std::optional<SpriteAutomaticTrack> automatic_track = std::nullopt;
+    std::optional<SpriteOscillation> oscillation = std::nullopt;
+    bool base_visible = true;
     bool operator==(const Visual&) const = default;
 };
 
@@ -218,6 +263,9 @@ struct StageSnapshot {
     // Only overrides belonging to currently mounted nodes. The authoritative
     // state remains in SessionState, including dormant Room-owned values.
     StageDesiredState desired = {};
+    // Semantic authoring instructions resolve to mounted addresses at the
+    // Room lowering boundary. These aliases are never persisted.
+    std::map<StageNodeKey, StageNodeKey> operation_aliases = {};
     bool operator==(const StageSnapshot&) const = default;
 };
 
@@ -230,6 +278,7 @@ struct CanvasSpriteDraw {
     Visual visual;
     std::array<Vec2, 4> corners;
     CanvasPlacement canvas;
+    Mat4 projected = identity_matrix;
 };
 
 struct CanvasInputTarget {
@@ -340,6 +389,10 @@ public:
     // Validates the complete evaluated candidate before changing its snapshot.
     [[nodiscard]] Result<std::vector<StageNodeKey>, Diagnostics>
     bind_desired(const StageDesiredState& desired);
+    void bind_operation_aliases(std::map<StageNodeKey, StageNodeKey> aliases)
+    {
+        m_snapshot.operation_aliases = std::move(aliases);
+    }
 
 private:
     StageSnapshot m_snapshot;

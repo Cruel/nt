@@ -12,7 +12,7 @@
 
 namespace noveltea {
 
-class WorldTransitionBackend;
+class PresentationTransitionBackend;
 
 struct RuntimeCharacterPresentationCue {
     core::PresentationOperationRef operation;
@@ -76,7 +76,7 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     bind_snapshot_backend(std::function<core::Result<void, core::Diagnostics>(
                               const core::RuntimePresentationSnapshot&)> backend);
-    void bind_world_transition_backend(WorldTransitionBackend* backend) noexcept;
+    void bind_world_transition_backend(PresentationTransitionBackend* backend) noexcept;
     void bind_mandatory_asset_gate(assets::MandatoryAssetGate* gate) noexcept;
     [[nodiscard]] bool mandatory_assets_pending() const noexcept;
     [[nodiscard]] bool mandatory_asset_commit_held() const noexcept
@@ -123,7 +123,7 @@ private:
         m_snapshot_backend;
     std::optional<core::RuntimePresentationSnapshot> m_primed_predecessor_snapshot;
     std::vector<core::PresentationDesiredAudio> m_published_desired_audio;
-    WorldTransitionBackend* m_world_transition_backend = nullptr;
+    PresentationTransitionBackend* m_world_transition_backend = nullptr;
     assets::MandatoryAssetGate* m_mandatory_asset_gate = nullptr;
     std::optional<core::RuntimePresentationSnapshot> m_pending_mandatory_snapshot;
     std::optional<core::RuntimePresentationSnapshot> m_published_snapshot;

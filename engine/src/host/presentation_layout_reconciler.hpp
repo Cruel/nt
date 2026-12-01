@@ -13,8 +13,8 @@
 
 namespace noveltea {
 
-class WorldPresentationBackend;
-class WorldTransitionBackend;
+class StagePresentationBackend;
+class PresentationTransitionBackend;
 
 namespace core {
 class CompiledProject;
@@ -41,8 +41,8 @@ public:
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconcile(const core::RuntimePresentationSnapshot& snapshot);
-    void apply_transition_state(const WorldTransitionBackend& transitions,
-                                WorldPresentationBackend& world);
+    void apply_transition_state(const PresentationTransitionBackend& transitions,
+                                StagePresentationBackend& world);
 
     [[nodiscard]] std::optional<core::PresentationSnapshotRevision>
     current_revision() const noexcept
@@ -75,8 +75,8 @@ private:
         std::optional<core::PresentationLayoutRoomGeometry> room_geometry;
     };
 
-    void release_retained(const WorldTransitionBackend& transitions,
-                          WorldPresentationBackend& world);
+    void release_retained(const PresentationTransitionBackend& transitions,
+                          StagePresentationBackend& world);
 
     presentation::RuntimeLayoutManager& m_layouts;
     LayoutRealizer& m_realizer;

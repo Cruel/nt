@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "noveltea/world_transition.hpp"
+#include "noveltea/stage_transition.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -332,6 +333,53 @@ TEST_CASE("world transition scene plan completes both native scenes for dissolve
     CHECK(make_world_transition_scene_plan(state) == plan);
 }
 
+TEST_CASE("Stage transitions retain both revisions and obey their clock domain",
+          "[spatial][stage-backend]")
+{
+    EmptyWorldResources resources;
+    StagePresentationBackend stages(resources);
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    const auto empty = std::make_shared<const StageSnapshot>();
+    REQUIRE(stages.reconcile(empty, first, {1280, 720}));
+    REQUIRE(stages.reconcile(empty, second, {1280, 720}));
+    StageTransitionBackend transitions(stages);
+
+    REQUIRE(transitions.realize(delivery(1, LayoutClockDomain::Gameplay)));
+    auto facts = transitions.take_acknowledgements();
+    REQUIRE(facts.size() == 1);
+    CHECK(std::holds_alternative<BackendOperationRunning>(facts.front().fact));
+    CHECK(transitions.active_revisions() == std::vector{first, second});
+    RuntimeClockUpdate clocks;
+    clocks.gameplay_paused = true;
+    clocks.unscaled_presentation_delta = std::chrono::milliseconds{50};
+    transitions.advance(clocks);
+    REQUIRE(transitions.render_state());
+    CHECK(transitions.render_state()->progress == 0);
+    clocks.gameplay_paused = false;
+    clocks.gameplay_delta = std::chrono::milliseconds{50};
+    transitions.advance(clocks);
+    REQUIRE(transitions.render_state());
+    CHECK(transitions.render_state()->progress == Catch::Approx(0.5f));
+    transitions.advance(clocks);
+    CHECK_FALSE(transitions.render_state());
+    CHECK(transitions.active_revisions().empty());
+    facts = transitions.take_acknowledgements();
+    REQUIRE(facts.size() == 1);
+    CHECK(std::holds_alternative<BackendOperationCompleted>(facts.front().fact));
+
+    REQUIRE(transitions.realize(
+        delivery(2, LayoutClockDomain::UnscaledPresentation, compiled::TransitionKind::Dissolve)));
+    (void)transitions.take_acknowledgements();
+    clocks.gameplay_paused = true;
+    clocks.gameplay_delta = {};
+    transitions.advance(clocks);
+    REQUIRE(transitions.render_state());
+    CHECK(transitions.render_state()->progress == Catch::Approx(0.5f));
+    transitions.snap_to_target(PresentationOperationId::from_number(2));
+    CHECK_FALSE(transitions.render_state());
+}
+
 TEST_CASE("world transition backend keeps causal barrier until exact completion acknowledgement")
 {
     EmptyWorldResources resources;
@@ -392,7 +440,7 @@ TEST_CASE("world transition backend requires exact source and target revisions")
     CHECK_FALSE(transitions.render_state());
 }
 
-TEST_CASE("unrelated world transition targets cannot silently displace active work")
+TEST_CASE("scene and room transitions share the whole-stage target")
 {
     EmptyWorldResources resources;
     WorldPresentationBackend world(resources);
@@ -419,12 +467,10 @@ TEST_CASE("unrelated world transition targets cannot silently displace active wo
 
     const auto facts = transitions.take_acknowledgements();
     REQUIRE(facts.size() == 1);
-    const auto* failed = std::get_if<BackendOperationFailed>(&facts.front().fact);
-    REQUIRE(failed != nullptr);
-    CHECK(failed->diagnostic.code == "presentation.world_transition_target_conflict");
+    CHECK(std::holds_alternative<BackendOperationRunning>(facts.front().fact));
     REQUIRE(transitions.render_state());
     CHECK(transitions.render_state()->operation ==
-          PresentationOperationRef{PresentationOperationId::from_number(40)});
+          PresentationOperationRef{PresentationOperationId::from_number(41)});
 }
 
 TEST_CASE("gameplay world transitions freeze while gameplay is paused")

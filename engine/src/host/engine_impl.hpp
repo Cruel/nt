@@ -30,6 +30,9 @@
 #include "ui/rmlui/runtime_ui.hpp"
 #include "noveltea/world_presentation.hpp"
 #include "noveltea/world_transition.hpp"
+#include "noveltea/stage_presentation.hpp"
+#include "noveltea/stage_transition.hpp"
+#include "noveltea/stage_input.hpp"
 #include "noveltea/platform.hpp"
 
 #include <array>
@@ -75,6 +78,7 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     update_host_clocks(double host_delta_seconds);
     void update_presentation_audio_backends(bool runtime_input_admitted);
     void realize_layouts_and_bind_ui();
+    [[nodiscard]] bool using_live_stage() const noexcept;
     void apply_pending_debug_ui_commands();
     [[nodiscard]] devtools::DevtoolsSnapshot devtools_snapshot() const;
 #if NOVELTEA_ENABLE_DEVTOOLS
@@ -160,7 +164,9 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     AssetWorldPresentationResourceResolver m_world_presentation_resources;
     WorldPresentationBackend m_world_presentation;
     WorldHotspotController m_world_hotspots;
-    WorldTransitionBackend m_world_transitions;
+    StagePresentationBackend m_stage_presentation;
+    StageInputController m_stage_hotspots;
+    StageTransitionBackend m_stage_transitions;
     AudioSystem m_audio;
     Platform m_platform;
     PresentationSettings m_presentation_settings{};

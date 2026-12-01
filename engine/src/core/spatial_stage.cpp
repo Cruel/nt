@@ -722,7 +722,8 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                      *visual,
                      {point(b.x, b.y), point(b.x + b.width, b.y),
                       point(b.x + b.width, b.y + b.height), point(b.x, b.y + b.height)},
-                     node.canvas});
+                     node.canvas,
+                     projected});
             } else if (const auto* region = std::get_if<InputRegion>(&attachment);
                        region && region->admits_input && admits_input) {
                 regions.push_back({node.occurrence, *region, world, *view});

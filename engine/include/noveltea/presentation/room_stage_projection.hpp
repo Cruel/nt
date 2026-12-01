@@ -69,6 +69,9 @@ public:
     semantic_hotspot_target(const StageSnapshot& stages,
                             const RuntimePresentationSnapshot& metadata,
                             const SpatialHitResult& hit);
+    [[nodiscard]] static const PresentationHotspot*
+    semantic_hotspot(const StageSnapshot& stages, const RuntimePresentationSnapshot& metadata,
+                     const SpatialHitResult& hit);
 
     [[nodiscard]] Result<void, Diagnostics> recompose(const CompiledProject& project,
                                                       const runtime::RuntimeWorld& world,

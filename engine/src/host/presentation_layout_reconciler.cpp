@@ -3,7 +3,7 @@
 #include "host/layout_composition.hpp"
 #include "host/layout_realizer.hpp"
 #include "noveltea/core/compiled_project.hpp"
-#include "noveltea/world_presentation.hpp"
+#include "noveltea/stage_presentation.hpp"
 #include "noveltea/world_transition.hpp"
 
 #include <algorithm>
@@ -309,8 +309,8 @@ PresentationLayoutReconciler::reconcile(const core::RuntimePresentationSnapshot&
     return core::Result<void, core::Diagnostics>::success();
 }
 
-void PresentationLayoutReconciler::release_retained(const WorldTransitionBackend& transitions,
-                                                    WorldPresentationBackend& world)
+void PresentationLayoutReconciler::release_retained(
+    const PresentationTransitionBackend& transitions, StagePresentationBackend& world)
 {
     std::vector<core::PresentationSnapshotRevision> retained = transitions.active_revisions();
     if (m_current_revision &&
@@ -334,8 +334,8 @@ void PresentationLayoutReconciler::release_retained(const WorldTransitionBackend
     world.retain_only(retained);
 }
 
-void PresentationLayoutReconciler::apply_transition_state(const WorldTransitionBackend& transitions,
-                                                          WorldPresentationBackend& world)
+void PresentationLayoutReconciler::apply_transition_state(
+    const PresentationTransitionBackend& transitions, StagePresentationBackend& world)
 {
     const auto apply = [&](const MountedPresentationLayout& layout, bool transition_visible,
                            float opacity) {

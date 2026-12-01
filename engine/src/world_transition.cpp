@@ -89,7 +89,7 @@ world_target(const core::CoordinatedPresentationOperation& operation)
             if constexpr (std::is_same_v<T, core::SceneTransitionGroupOperation> ||
                           std::is_same_v<T, core::RoomNavigationTransitionOperation>)
                 return core::operation_target(core::FinitePresentationOperation{value});
-            return core::WorldCompositionOperationTarget{};
+            return core::WholeStageOperationTarget{};
         },
         operation);
 }

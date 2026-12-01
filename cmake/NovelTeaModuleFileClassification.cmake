@@ -283,6 +283,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/include/noveltea/text/text_style.hpp
     engine/include/noveltea/world_presentation.hpp
     engine/include/noveltea/stage_presentation.hpp
+    engine/include/noveltea/stage_input.hpp
+    engine/include/noveltea/stage_transition.hpp
     engine/include/noveltea/world_transition.hpp
     engine/include/noveltea/devtools_snapshot.hpp
     engine/include/noveltea/devtools_debug_report.hpp
@@ -445,6 +447,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/render/bgfx/web_video_texture.hpp
     engine/src/world_presentation.cpp
     engine/src/stage_presentation.cpp
+    engine/src/stage_input.cpp
+    engine/src/stage_transition.cpp
     engine/src/render/material_parameter_value.cpp
     engine/src/world_transition.cpp
 )

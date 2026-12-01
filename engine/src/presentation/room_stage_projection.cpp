@@ -1,4 +1,5 @@
 #include "noveltea/presentation/room_stage_projection.hpp"
+#include "noveltea/presentation/presentation_operation_requests.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -84,22 +85,55 @@ void visual(StageNode& node, std::optional<compiled::Visual> source,
             Visual{std::move(source), std::move(application), true, color, bounds, source_uv});
 }
 
+// Resolve legacy application inputs at the lowering boundary. A realized Sprite
+// must never need to consult gameplay Property state or a presentation family.
+void bind_material_parameters(StageNode& node, const RuntimePresentationSnapshot& snapshot,
+                              const std::optional<PresentationOwner>& owner,
+                              const MaterialOccurrence& occurrence)
+{
+    if (!owner)
+        return;
+    for (auto& attachment : node.attachments) {
+        auto* sprite = std::get_if<Visual>(&attachment);
+        if (!sprite || !sprite->material)
+            continue;
+        auto& parameters = sprite->material->parameters;
+        for (const auto& projected : snapshot.material_parameters) {
+            if (projected.owner != *owner || projected.occurrence != occurrence ||
+                projected.material != sprite->material->material)
+                continue;
+            std::optional<compiled::MaterialApplicationParameterOverride> value;
+            if (projected.value) {
+                // MaterialParameterType and MaterialParameterValue deliberately use
+                // the same scalar/vector/color/int/bool ordering.
+                value = compiled::MaterialApplicationParameterOverride{
+                    projected.parameter,
+                    static_cast<compiled::MaterialParameterType>(projected.value->index()),
+                    compiled::MaterialApplicationLiteralSource{*projected.value}};
+            } else if (projected.standard_facet) {
+                value = compiled::MaterialApplicationParameterOverride{
+                    projected.parameter, compiled::MaterialParameterType::Float,
+                    compiled::MaterialApplicationStandardFacetSource{
+                        static_cast<compiled::MaterialApplicationStandardFacet>(
+                            *projected.standard_facet)}};
+            }
+            if (!value)
+                continue;
+            const auto found = std::ranges::find_if(parameters, [&](const auto& parameter) {
+                return parameter.name == projected.parameter;
+            });
+            if (found != parameters.end())
+                *found = std::move(*value);
+            else
+                parameters.push_back(std::move(*value));
+            sprite->material_clocks.insert_or_assign(projected.parameter, projected.clock);
+        }
+    }
+}
+
 std::string actor_id(const ActorPresentationKey& key)
 {
-    return std::visit(
-        [](const auto& k) {
-            using T = std::decay_t<decltype(k)>;
-            if constexpr (std::is_same_v<T, CharacterActorKey>)
-                return qualified("character", k.character);
-            else if constexpr (std::is_same_v<T, RoomCastActorKey>)
-                return qualified("cast", k.room, k.entry);
-            else if constexpr (std::is_same_v<T, SceneActorKey>)
-                return qualified("scene-actor", k.owner.scene, k.slot) + "-" +
-                       std::to_string(k.owner.invocation.number());
-            else
-                return qualified("scoped-actor", k.instance);
-        },
-        key);
+    return stage_actor_address(key).terminal.front().text();
 }
 
 std::string interactable_id(const PresentationInteractable& entry)
@@ -236,6 +270,8 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
                material(catalog, value.material, value.material_parameters,
                         value.material_texture_overrides),
                background_bounds, std::nullopt, background_uv);
+        bind_material_parameters(background, source, value.material_owner,
+                                 BackgroundMaterialOccurrence{});
     }
     for (const auto& hotspot : geometry.hotspots) {
         const auto resolved = std::ranges::find_if(source.hotspots, [&](const auto& entry) {
@@ -263,6 +299,14 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
                material(catalog, environment.material, environment.material_parameters,
                         environment.material_texture_overrides),
                bounds, Color{1, 1, 1, static_cast<float>(environment.opacity)});
+        bind_material_parameters(node, source, environment.owner,
+                                 EnvironmentMaterialOccurrence{environment.instance});
+        for (auto& attachment : node.attachments)
+            if (auto* sprite = std::get_if<Visual>(&attachment)) {
+                sprite->clock = environment.clock;
+                sprite->scroll_per_second = {static_cast<float>(environment.scroll_per_second.x),
+                                             static_cast<float>(environment.scroll_per_second.y)};
+            }
         stage.nodes.push_back(std::move(node));
     }
     for (const auto& prop : source.props) {
@@ -274,6 +318,17 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
                material(catalog, prop.material, prop.material_parameters,
                         prop.material_texture_overrides),
                *node.canvas_bounds);
+        if (const auto* scoped = std::get_if<ScopedPropPresentationKey>(&prop.key)) {
+            bind_material_parameters(node, source, prop.owner,
+                                     PropMaterialOccurrence{scoped->instance});
+        } else if (const auto* room_prop = std::get_if<RoomPropPresentationKey>(&prop.key)) {
+            auto instance = PresentationPropInstanceId::create(
+                "room-" + std::to_string(room_prop->room.text().size()) + "-" +
+                room_prop->room.text() + "-prop-" + room_prop->prop.text());
+            if (instance)
+                bind_material_parameters(node, source, prop.owner,
+                                         PropMaterialOccurrence{instance.value()});
+        }
         stage.nodes.push_back(std::move(node));
     }
     for (const auto& entry : source.interactables) {
@@ -289,6 +344,8 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
         visual(node, entry.visual,
                material(catalog, entry.material, parameters, entry.material_texture_overrides),
                bounds);
+        bind_material_parameters(node, source, entry.material_owner,
+                                 InteractableMaterialOccurrence{entry.interactable});
         if (definition) {
             const auto append = [&](const compiled::InteractableHotspotBehavior& hotspot,
                                     const compiled::RectHotspotShape* shape) {
@@ -320,7 +377,7 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
     for (const auto& actor : source.actors) {
         auto node = make_node(
             actor_id(authored_key(actor.key, room.origins ? &room.origins->actors : nullptr)),
-            actor.plane, actor.order, actor.visible);
+            actor.plane, actor.order, actor.visible && actor.enabled);
         float x = size.width * 0.5f, y = size.height;
         if (actor.room_bounds) {
             const auto bounds = canvas_rect(*actor.room_bounds, size);
@@ -354,6 +411,110 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
                    {-static_cast<float>(layer.anchor.x) * dimensions.width,
                     -static_cast<float>(layer.anchor.y) * dimensions.height, dimensions.width,
                     dimensions.height});
+            bind_material_parameters(child, source, actor.material_owner,
+                                     ActorMaterialOccurrence{actor.key, layer.id});
+            if (child.attachments.empty() && !actor.animation_clips.empty())
+                child.attachments.emplace_back(
+                    Visual{std::nullopt,
+                           std::nullopt,
+                           true,
+                           std::nullopt,
+                           {-static_cast<float>(layer.anchor.x) * dimensions.width,
+                            -static_cast<float>(layer.anchor.y) * dimensions.height,
+                            dimensions.width, dimensions.height}});
+            for (auto& attachment : child.attachments) {
+                auto* sprite = std::get_if<Visual>(&attachment);
+                if (!sprite)
+                    continue;
+                sprite->base_visible = layer.visible && (layer.visual || layer.material);
+                if (actor.idle) {
+                    const auto kind = actor.idle->kind == compiled::CharacterIdleKind::Bob
+                                          ? SpriteOscillationKind::Vertical
+                                          : (actor.idle->kind == compiled::CharacterIdleKind::Sway
+                                                 ? SpriteOscillationKind::Horizontal
+                                                 : SpriteOscillationKind::Scale);
+                    sprite->oscillation =
+                        SpriteOscillation{kind, static_cast<float>(actor.idle->amplitude),
+                                          actor.idle->period_ms, actor.idle->clock};
+                }
+                for (const auto& clip : actor.animation_clips) {
+                    SpriteTrack track{clip.id.text(), clip.clock, {}};
+                    for (const auto& frame : clip.frames) {
+                        auto animated = layer;
+                        const auto patch =
+                            std::ranges::find_if(frame.layers, [&](const auto& value) {
+                                return value.layer_id == layer.id;
+                            });
+                        bool replace_source = false, replace_material = false;
+                        if (patch != frame.layers.end()) {
+                            replace_source = patch->visual.specified;
+                            replace_material = patch->material.specified;
+                            if (replace_source)
+                                animated.visual = patch->visual.value;
+                            if (replace_material) {
+                                animated.material = patch->material.value;
+                                animated.material_parameters = patch->material_parameters;
+                                animated.material_texture_overrides.clear();
+                            }
+                            if (patch->anchor)
+                                animated.anchor = *patch->anchor;
+                            if (patch->offset)
+                                animated.offset = *patch->offset;
+                            if (patch->scale)
+                                animated.scale = *patch->scale;
+                            if (patch->visible)
+                                animated.visible = *patch->visible;
+                        }
+                        const auto sample_pixels =
+                            visual_size(catalog, animated.visual,
+                                        {logical.width * 0.32f, logical.height * 0.78f});
+                        const auto ratio =
+                            scale > 0 ? static_cast<float>(animated.scale) / scale : 1.0f;
+                        const Size sample_size{sample_pixels.width * world_per_pixel.width * ratio,
+                                               sample_pixels.height * world_per_pixel.height *
+                                                   ratio};
+                        const float offset_x =
+                            scale > 0 ? (static_cast<float>(animated.offset.x * animated.scale) *
+                                             world_per_pixel.width -
+                                         child.transform.position.x) /
+                                            scale
+                                      : 0;
+                        const float offset_y =
+                            scale > 0 ? (static_cast<float>(animated.offset.y * animated.scale) *
+                                             world_per_pixel.height -
+                                         child.transform.position.y) /
+                                            scale
+                                      : 0;
+                        auto application =
+                            material(catalog, animated.material, animated.material_parameters,
+                                     animated.material_texture_overrides);
+                        if (replace_material && application && patch != frame.layers.end())
+                            application->textures = patch->material_textures;
+                        if (!replace_material)
+                            application = sprite->material;
+                        track.frames.push_back(
+                            {frame.duration_ms,
+                             {offset_x - static_cast<float>(animated.anchor.x) * sample_size.width,
+                              offset_y - static_cast<float>(animated.anchor.y) * sample_size.height,
+                              sample_size.width, sample_size.height},
+                             animated.visible && (animated.visual || animated.material),
+                             replace_source,
+                             replace_material,
+                             animated.visual,
+                             std::move(application)});
+                    }
+                    sprite->tracks.push_back(std::move(track));
+                }
+                if (actor.speaking && actor.automatic_animations.speaking)
+                    sprite->automatic_track = SpriteAutomaticTrack{
+                        actor.automatic_animations.speaking->clip_id.text(), 0};
+                else if (actor.automatic_animations.blink)
+                    sprite->automatic_track =
+                        SpriteAutomaticTrack{actor.automatic_animations.blink->clip_id.text(),
+                                             actor.automatic_animations.blink->interval_ms};
+                if (!sprite->tracks.empty())
+                    child.visible = true;
+            }
             node.children.push_back(std::move(child));
         }
         stage.nodes.push_back(std::move(node));
@@ -494,6 +655,9 @@ RoomStageProjection::legacy_snapshot(const MountedStage& stage,
                         "A legacy Character layer has no corresponding mounted Stage Node"}});
             layer.visible = child->visible;
             const auto* visual = raster(*child);
+            for (const auto& attachment : child->attachments)
+                if (const auto* sprite = std::get_if<Visual>(&attachment))
+                    layer.visible = sprite->base_visible;
             layer.visual = visual ? visual->source : std::nullopt;
             layer.material = material_id(visual);
         }
@@ -544,6 +708,7 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
 {
     std::vector<StageMount> mounts;
     std::map<StageMountKey, Stage> resolved;
+    std::map<StageNodeKey, StageNodeKey> aliases;
     for (const auto& room : rooms) {
         const auto* current = std::get_if<CurrentRoomPresentationOwner>(&room.owner);
         const bool exploration = current != nullptr && room.output_visible;
@@ -560,6 +725,29 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
         if (room.mounts.empty()) {
             auto stage = lower_room(catalog, room, exploration);
             StageMountKey key{room.owner, identifier<StageMountSlotId>("default")};
+            if (room.origins) {
+                for (const auto& [semantic, authored] : room.origins->actors) {
+                    aliases.emplace(StageNodeKey{key, stage_actor_address(semantic)},
+                                    StageNodeKey{key, stage_actor_address(authored)});
+                    const auto actor =
+                        std::ranges::find_if(room.presentation.actors, [&](const auto& value) {
+                            return value.key == semantic;
+                        });
+                    if (actor != room.presentation.actors.end())
+                        for (const auto& layer : actor->layers)
+                            aliases.emplace(
+                                StageNodeKey{key, stage_actor_layer_address(semantic, layer.id)},
+                                StageNodeKey{key, stage_actor_layer_address(authored, layer.id)});
+                }
+                for (const auto& [semantic, authored] : room.origins->environments)
+                    aliases.emplace(
+                        StageNodeKey{
+                            key,
+                            {{}, {identifier<StageNodeId>(qualified("environment", semantic))}}},
+                        StageNodeKey{
+                            key,
+                            {{}, {identifier<StageNodeId>(qualified("environment", authored))}}});
+            }
             mounts.push_back({key, stage.id});
             resolved.emplace(std::move(key), std::move(stage));
         } else {
@@ -581,16 +769,19 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
             }
         }
     }
-    return previous.prepare(authored, mounts, resolved);
+    auto candidate = previous.prepare(authored, mounts, resolved);
+    if (candidate)
+        candidate.value_if()->bind_operation_aliases(std::move(aliases));
+    return candidate;
 }
 
-std::optional<compiled::ResolvedHotspotTarget>
-RoomStageProjection::semantic_hotspot_target(const StageSnapshot& stages,
-                                             const RuntimePresentationSnapshot& metadata,
-                                             const SpatialHitResult& hit)
+const PresentationHotspot*
+RoomStageProjection::semantic_hotspot(const StageSnapshot& stages,
+                                      const RuntimePresentationSnapshot& metadata,
+                                      const SpatialHitResult& hit)
 {
     if (!metadata.current_room || metadata.mode != PresentationRuntimeMode::Room)
-        return std::nullopt;
+        return nullptr;
     for (const auto& stage : stages.stages) {
         const auto* owner = std::get_if<CurrentRoomPresentationOwner>(&stage.key.owner);
         if (!owner || owner->room != *metadata.current_room)
@@ -611,7 +802,7 @@ RoomStageProjection::semantic_hotspot_target(const StageSnapshot& stages,
             return input && input->id == hit.region && input->admits_input;
         });
         if (region == node->attachments.end())
-            return std::nullopt;
+            return nullptr;
         for (const auto& hotspot : metadata.hotspots) {
             if (!hotspot.condition_eligible || !hotspot.target_available)
                 continue;
@@ -637,11 +828,20 @@ RoomStageProjection::semantic_hotspot_target(const StageSnapshot& stages,
                 },
                 hotspot.ref);
             if (matches)
-                return hotspot.target;
+                return &hotspot;
         }
-        return std::nullopt;
+        return nullptr;
     }
-    return std::nullopt;
+    return nullptr;
+}
+
+std::optional<compiled::ResolvedHotspotTarget>
+RoomStageProjection::semantic_hotspot_target(const StageSnapshot& stages,
+                                             const RuntimePresentationSnapshot& metadata,
+                                             const SpatialHitResult& hit)
+{
+    const auto* hotspot = semantic_hotspot(stages, metadata, hit);
+    return hotspot ? std::optional{hotspot->target} : std::nullopt;
 }
 
 Result<void, Diagnostics> RoomStageProjection::recompose(const CompiledProject& project,

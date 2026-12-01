@@ -79,27 +79,48 @@ struct LayoutTransitionRenderState {
     bool operator==(const LayoutTransitionRenderState&) const = default;
 };
 
-class WorldTransitionBackend final : public core::PresentationOperationBackendPort {
+// Host operation lifecycle, independent of a particular spatial realizer.
+class PresentationTransitionBackend : public core::PresentationOperationBackendPort {
+public:
+    virtual void advance(const core::RuntimeClockUpdate& clocks) = 0;
+    virtual void snap_to_target(core::PresentationOperationRef operation) = 0;
+    virtual void fail_active(core::Diagnostic diagnostic) = 0;
+    virtual void fail_operation(core::PresentationOperationRef operation,
+                                core::Diagnostic diagnostic) = 0;
+    [[nodiscard]] virtual std::vector<core::BackendOperationAcknowledgement>
+    take_acknowledgements() = 0;
+    [[nodiscard]] virtual std::vector<CharacterGestureCueCrossing> take_gesture_cues() = 0;
+    [[nodiscard]] virtual const std::optional<WorldTransitionRenderState>&
+    render_state() const noexcept = 0;
+    [[nodiscard]] virtual std::vector<LayoutTransitionRenderState> layout_render_states() const = 0;
+    [[nodiscard]] virtual std::vector<core::PresentationSnapshotRevision>
+    active_revisions() const = 0;
+};
+
+class WorldTransitionBackend final : public PresentationTransitionBackend {
 public:
     explicit WorldTransitionBackend(WorldPresentationBackend& world) : m_world(world) {}
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
     realize(const core::CoordinatedOperationDelivery& delivery) override;
-    void advance(const core::RuntimeClockUpdate& clocks);
-    void snap_to_target(core::PresentationOperationRef operation);
-    void fail_active(core::Diagnostic diagnostic);
-    void fail_operation(core::PresentationOperationRef operation, core::Diagnostic diagnostic);
+    void advance(const core::RuntimeClockUpdate& clocks) override;
+    void snap_to_target(core::PresentationOperationRef operation) override;
+    void fail_active(core::Diagnostic diagnostic) override;
+    void fail_operation(core::PresentationOperationRef operation,
+                        core::Diagnostic diagnostic) override;
     void reset(core::PresentationCancellationReason reason) override;
 
-    [[nodiscard]] std::vector<core::BackendOperationAcknowledgement> take_acknowledgements();
-    [[nodiscard]] std::vector<CharacterGestureCueCrossing> take_gesture_cues();
-    [[nodiscard]] const std::optional<WorldTransitionRenderState>& render_state() const noexcept
+    [[nodiscard]] std::vector<core::BackendOperationAcknowledgement>
+    take_acknowledgements() override;
+    [[nodiscard]] std::vector<CharacterGestureCueCrossing> take_gesture_cues() override;
+    [[nodiscard]] const std::optional<WorldTransitionRenderState>&
+    render_state() const noexcept override
     {
         return m_render_state;
     }
     [[nodiscard]] std::vector<TargetedPresentationRenderState> targeted_render_states() const;
-    [[nodiscard]] std::vector<LayoutTransitionRenderState> layout_render_states() const;
-    [[nodiscard]] std::vector<core::PresentationSnapshotRevision> active_revisions() const;
+    [[nodiscard]] std::vector<LayoutTransitionRenderState> layout_render_states() const override;
+    [[nodiscard]] std::vector<core::PresentationSnapshotRevision> active_revisions() const override;
     [[nodiscard]] core::Result<TargetedWorldComposition, core::Diagnostics>
     compose_targeted_world_batch() const;
 

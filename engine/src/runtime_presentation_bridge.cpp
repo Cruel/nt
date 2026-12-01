@@ -837,7 +837,7 @@ core::Result<void, core::Diagnostics> RuntimePresentationBridge::bind_snapshot_b
 }
 
 void RuntimePresentationBridge::bind_world_transition_backend(
-    WorldTransitionBackend* backend) noexcept
+    PresentationTransitionBackend* backend) noexcept
 {
     m_world_transition_backend = backend;
 }

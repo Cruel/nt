@@ -29,20 +29,102 @@ void upsert(std::vector<Value>& values, Value value, const Key& key, KeyOf key_o
 }
 } // namespace
 
+StageNodeId stage_qualified_node_id(std::string_view kind,
+                                    std::span<const std::string_view> components)
+{
+    std::string name(kind);
+    for (const auto component : components)
+        name += "-" + std::to_string(component.size()) + "-" + std::string(component);
+    return StageNodeId::create(std::move(name)).value();
+}
+
+namespace {
+template<class... Ids> StageNodeId semantic_node(std::string_view kind, const Ids&... ids)
+{
+    const std::array<std::string_view, sizeof...(Ids)> components{ids.text()...};
+    return stage_qualified_node_id(kind, components);
+}
+} // namespace
+
+StageNodeAddress stage_actor_address(const ActorPresentationKey& key)
+{
+    const auto node = std::visit(
+        [](const auto& value) -> StageNodeId {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, CharacterActorKey>)
+                return semantic_node("character", value.character);
+            else if constexpr (std::is_same_v<T, RoomCastActorKey>)
+                return semantic_node("cast", value.room, value.entry);
+            else if constexpr (std::is_same_v<T, SceneActorKey>)
+                return StageNodeId::create(
+                           semantic_node("scene-actor", value.owner.scene, value.slot).text() +
+                           "-" + std::to_string(value.owner.invocation.number()))
+                    .value();
+            else
+                return semantic_node("scoped-actor", value.instance);
+        },
+        key);
+    return {{}, {node}};
+}
+
+StageNodeAddress stage_actor_layer_address(const ActorPresentationKey& key,
+                                           const CharacterPresentationLayerId& layer)
+{
+    auto address = stage_actor_address(key);
+    address.terminal.push_back(semantic_node("layer", layer));
+    return address;
+}
+
+StageNodeAddress stage_motion_address(const MotionOperationTarget& target)
+{
+    return std::visit(
+        [](const auto& value) -> StageNodeAddress {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, EnvironmentMotionOperationTarget>) {
+                return {{}, {semantic_node("environment", value.environment)}};
+            } else if constexpr (std::is_same_v<T, ActorLayerMotionOperationTarget>) {
+                return stage_actor_layer_address(value.actor, value.layer);
+            } else {
+                if (!value.occurrence)
+                    return {{},
+                            {semantic_node("interactable-placement", value.interactable,
+                                           value.placement.placement_id)}};
+                return std::visit(
+                    [](const auto& occurrence) -> StageNodeAddress {
+                        using O = std::decay_t<decltype(occurrence)>;
+                        if constexpr (std::is_same_v<O, RoomInteractableEntryId>)
+                            return {{}, {semantic_node("interactable-entry", occurrence)}};
+                        else if constexpr (std::is_same_v<O, DynamicInteractableMotionOccurrence>)
+                            return {
+                                {},
+                                {semantic_node("interactable-dynamic", occurrence.interactable)}};
+                        else
+                            return {
+                                {},
+                                {semantic_node("interactable-fallback", occurrence.interactable)}};
+                    },
+                    *value.occurrence);
+            }
+        },
+        target);
+}
+
 FinitePresentationOperationTarget operation_target(const FinitePresentationOperation& operation)
 {
     return std::visit(
         [](const auto& value) -> FinitePresentationOperationTarget {
             using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, SceneTransitionGroupOperation>)
-                return WorldCompositionOperationTarget{};
-            else if constexpr (std::is_same_v<T, RoomNavigationTransitionOperation>)
-                return value.target;
+            if constexpr (std::is_same_v<T, SceneTransitionGroupOperation> ||
+                          std::is_same_v<T, RoomNavigationTransitionOperation>)
+                return WholeStageOperationTarget{};
             else if constexpr (std::is_same_v<T, BackgroundPresentationOperation>)
-                return BackgroundOperationTarget{};
+                return StageNodeOperationTarget{{{}, {StageNodeId::create("background").value()}}};
+            else if constexpr (std::is_same_v<T, ActorPresentationOperation> ||
+                               std::is_same_v<T, CharacterGestureOperation>)
+                return StageNodeOperationTarget{stage_actor_address(value.target.actor)};
             else if constexpr (std::is_same_v<T, PlayMotionOperation> ||
                                std::is_same_v<T, TransitionMotionOperation>)
-                return value.target;
+                return StageNodeOperationTarget{stage_motion_address(value.target)};
             else
                 return value.target;
         },

@@ -421,7 +421,7 @@ TEST_CASE("finite presentation requests preserve typed targets and revision meta
     CHECK(delivered->common.revisions.source.number() == 1);
     CHECK(delivered->common.revisions.target.number() == 2);
     CHECK(operation_skippable(FinitePresentationOperation{*delivered}));
-    CHECK(std::holds_alternative<WorldCompositionOperationTarget>(
+    CHECK(std::holds_alternative<WholeStageOperationTarget>(
         operation_target(FinitePresentationOperation{*delivered})));
     REQUIRE(
         coordinator.acknowledge(acknowledgement(accepted.value(), BackendOperationCompleted{})));
