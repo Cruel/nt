@@ -1597,13 +1597,11 @@ TEST_CASE("native finite video play and transition realize prepared endpoints",
         REQUIRE(world.reconcile(source, {640.0f, 360.0f}));
         REQUIRE(world.reconcile(target, {640.0f, 360.0f}));
         WorldTransitionBackend transitions(world);
-        const core::CoordinatedOperationDelivery delivery{
+        const LegacyWorldOperationDelivery delivery{
             {common.id, core::PresentationOperationSequence::from_number(100),
              core::PresentationOperationOwner::GameplayRuntime, core::CheckpointClass::Disposable,
              core::NoPresentationCompletion{}},
-            std::visit(
-                [](const auto& value) -> core::CoordinatedPresentationOperation { return value; },
-                operation)};
+            operation};
         REQUIRE(transitions.realize(delivery));
         auto composed = transitions.compose_targeted_world_batch();
         REQUIRE(composed);

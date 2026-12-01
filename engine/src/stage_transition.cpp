@@ -309,18 +309,11 @@ StageTransitionBackend::realize(const core::CoordinatedOperationDelivery& delive
         acknowledge(delivery.metadata, core::BackendOperationRunning{});
         return Result::success();
     }
-    const auto request = std::visit(
-        [](const auto& value) -> std::optional<core::FinitePresentationOperation> {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_constructible_v<core::FinitePresentationOperation, T>)
-                return core::FinitePresentationOperation{value};
-            return std::nullopt;
-        },
-        delivery.operation);
+    const auto* request = std::get_if<core::FinitePresentationOperation>(&delivery.operation);
     if (!request)
         return reject("stage.operation_unsupported",
                       "Stage backend requires a finite visual operation");
-    const auto common = std::visit([](const auto& value) { return value.common; }, *request);
+    const auto& common = request->common;
     const auto* source = m_stages.frame(common.revisions.source);
     const auto* target = m_stages.frame(common.revisions.target);
     if (!source || !target)
@@ -328,140 +321,140 @@ StageTransitionBackend::realize(const core::CoordinatedOperationDelivery& delive
                       "Stage transition requires both exact retained revisions");
     auto domain = core::operation_target(*request);
     std::optional<core::Diagnostics> preparation_failure;
+    const auto prepare_effect = [&](const auto& value) -> std::optional<Effect> {
+        using T = std::decay_t<decltype(value)>;
+        if constexpr (std::is_same_v<T, core::WholeStageFiniteEffect>) {
+            if (value.kind == core::compiled::TransitionKind::Dissolve)
+                return WholeStage{WorldTransitionVisualKind::Dissolve, {}};
+            if (value.kind != core::compiled::TransitionKind::Fade)
+                return std::nullopt;
+            if (const auto color = parse_transition_color(value.color.value_or("#000000")))
+                return WholeStage{WorldTransitionVisualKind::Fade, *color};
+            return std::nullopt;
+        } else if constexpr (std::is_same_v<T, core::StageNodeBlendKind>) {
+            const auto* selected = std::get_if<core::StageNodeOperationTarget>(&domain);
+            if (!selected)
+                return std::nullopt;
+            return NodeBlend{*selected, value == core::StageNodeBlendKind::Slide};
+        } else if constexpr (std::is_same_v<T, core::CameraViewBlend>) {
+            return CameraBlend{value.source_view, value.target_view};
+        } else if constexpr (std::is_same_v<T, core::CameraFocusEffect>) {
+            return CameraFocus{value.bounds};
+        } else if constexpr (std::is_same_v<T, core::CameraShakeEffect>) {
+            return CameraShake{value.amplitude, value.frequency_hz};
+        } else if constexpr (std::is_same_v<T, core::CameraPunchEffect>) {
+            return CameraPunch{value.translation, value.zoom_delta, value.rotation_degrees};
+        } else if constexpr (std::is_same_v<T, core::CameraFlashEffect>) {
+            if (const auto color = parse_transition_color(value.color))
+                return CameraFlash{*color, value.opacity};
+            return std::nullopt;
+        } else if constexpr (std::is_same_v<T, core::LayoutFiniteEffect>) {
+            return value.target;
+        } else if constexpr (std::is_same_v<T, core::MaterialParameterFiniteEffect>) {
+            const auto from = render_material_parameter_value(value.source_value);
+            const auto to = render_material_parameter_value(value.target_value);
+            if (!from || !to || from->index() != to->index())
+                return std::nullopt;
+            MaterialBlend blend{{}, value.target.parameter, *from, *to};
+            if (const auto* metadata = m_stages.snapshot(common.revisions.target)) {
+                const auto keys = core::RoomStageProjection::material_operation_nodes(
+                    *target->snapshot, *metadata, value.target);
+                for (const auto& key : keys) {
+                    const auto* stage = mounted(*target, key.mount);
+                    if (!stage)
+                        continue;
+                    const auto selected = std::ranges::find_if(
+                        stage->nodes, [&](const auto& node) { return node.key == key; });
+                    if (selected == stage->nodes.end())
+                        continue;
+                    for (const auto& [sprite_key, sprite] : target->sprites) {
+                        if (sprite_key.node != selected->occurrence ||
+                            literal_parameter(sprite, value.target.parameter) !=
+                                std::optional{value.target_value})
+                            continue;
+                        const auto before = source->sprites.find(sprite_key);
+                        // A more specific override can suppress an inherited
+                        // material-wide/definition update. Do not tween it.
+                        if (before != source->sprites.end() &&
+                            literal_parameter(before->second, value.target.parameter) ==
+                                std::optional{value.source_value})
+                            blend.sprites.push_back(sprite_key);
+                    }
+                }
+            }
+            return blend;
+        } else if constexpr (std::is_same_v<T, core::SpriteTrackPlayback>) {
+            const auto* selected = std::get_if<core::StageNodeOperationTarget>(&domain);
+            if (!selected)
+                return std::nullopt;
+            bool found = false;
+            for (const auto& output : target->outputs) {
+                const auto* stage = mounted(*target, output.geometry.stage);
+                const auto* root = stage ? operation_node(*target, *stage, *selected) : nullptr;
+                if (!root)
+                    continue;
+                for (const auto& sprite : output.geometry.sprites) {
+                    if (!descendant(*stage, sprite.node, root))
+                        continue;
+                    found = true;
+                    const auto resource =
+                        target->sprites.find({sprite.node, sprite.attachment_index});
+                    if (resource == target->sprites.end() ||
+                        std::ranges::none_of(resource->second.tracks, [&](const auto& track) {
+                            return track.id == value.clip.text();
+                        }))
+                        return std::nullopt;
+                }
+            }
+            if (found)
+                return SpriteTrackEffect{*selected, value.clip.text(), value.cues, {}};
+            return std::nullopt;
+        } else if constexpr (std::is_same_v<T, core::RasterMotionPlayback>) {
+            const auto* selected = std::get_if<core::StageNodeOperationTarget>(&domain);
+            if (!selected)
+                return std::nullopt;
+            for (const auto& output : target->outputs) {
+                const auto* stage = mounted(*target, output.geometry.stage);
+                const auto* target_node =
+                    stage ? operation_node(*target, *stage, *selected) : nullptr;
+                if (!target_node)
+                    continue;
+                for (const auto& sprite : output.geometry.sprites) {
+                    if (sprite.node != target_node->occurrence || !sprite.visual.source ||
+                        !std::holds_alternative<core::compiled::AnimationVisual>(
+                            *sprite.visual.source))
+                        continue;
+                    auto motion = m_stages.prepare_motion(common.revisions.target,
+                                                          {sprite.node, sprite.attachment_index},
+                                                          value.motion, value.playback);
+                    if (!motion) {
+                        preparation_failure = std::move(motion).error();
+                        return std::nullopt;
+                    }
+                    if (motion.value().duration != common.duration) {
+                        preparation_failure = core::Diagnostics{
+                            diagnostic("stage.motion_duration_mismatch",
+                                       "Finite motion duration must match its prepared endpoint")};
+                        return std::nullopt;
+                    }
+                    return std::move(motion).value();
+                }
+            }
+            return std::nullopt;
+        } else {
+            return std::nullopt;
+        }
+    };
     auto effect = std::visit(
         [&](const auto& value) -> std::optional<Effect> {
             using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, core::SceneTransitionGroupOperation> ||
-                          std::is_same_v<T, core::RoomNavigationTransitionOperation>) {
-                if (value.kind == core::compiled::TransitionKind::Dissolve)
-                    return WholeStage{WorldTransitionVisualKind::Dissolve, {}};
-                if (value.kind != core::compiled::TransitionKind::Fade)
-                    return std::nullopt;
-                if (const auto color = parse_transition_color(value.color.value_or("#000000")))
-                    return WholeStage{WorldTransitionVisualKind::Fade, *color};
-                return std::nullopt;
-            } else if constexpr (std::is_same_v<T, core::BackgroundPresentationOperation> ||
-                                 std::is_same_v<T, core::ActorPresentationOperation>) {
-                const auto* selected = std::get_if<core::StageNodeOperationTarget>(&domain);
-                if (!selected)
-                    return std::nullopt;
-                bool slide = false;
-                if constexpr (std::is_same_v<T, core::ActorPresentationOperation>)
-                    slide = value.kind == core::ActorOperationKind::Slide;
-                return NodeBlend{*selected, slide};
-            } else if constexpr (std::is_same_v<T, core::CameraPanOperation> ||
-                                 std::is_same_v<T, core::CameraZoomOperation> ||
-                                 std::is_same_v<T, core::CameraRotationOperation>) {
-                return CameraBlend{value.source_view, value.target_view};
-            } else if constexpr (std::is_same_v<T, core::CameraFocusOperation>) {
-                return CameraFocus{value.capture.bounds};
-            } else if constexpr (std::is_same_v<T, core::CameraShakeOperation>) {
-                return CameraShake{value.amplitude, value.frequency_hz};
-            } else if constexpr (std::is_same_v<T, core::CameraPunchOperation>) {
-                return CameraPunch{value.translation, value.zoom_delta, value.rotation_degrees};
-            } else if constexpr (std::is_same_v<T, core::CameraFlashOperation>) {
-                if (const auto color = parse_transition_color(value.color))
-                    return CameraFlash{*color, value.opacity};
-                return std::nullopt;
-            } else if constexpr (std::is_same_v<T, core::LayoutFinitePresentationOperation>) {
-                return value.target;
-            } else if constexpr (std::is_same_v<T, core::MaterialParameterTransitionOperation>) {
-                const auto from = render_material_parameter_value(value.source_value);
-                const auto to = render_material_parameter_value(value.target_value);
-                if (!from || !to || from->index() != to->index())
-                    return std::nullopt;
-                MaterialBlend blend{{}, value.target.parameter, *from, *to};
-                if (const auto* metadata = m_stages.snapshot(common.revisions.target)) {
-                    const auto keys = core::RoomStageProjection::material_operation_nodes(
-                        *target->snapshot, *metadata, value.target);
-                    for (const auto& key : keys) {
-                        const auto* stage = mounted(*target, key.mount);
-                        if (!stage)
-                            continue;
-                        const auto selected = std::ranges::find_if(
-                            stage->nodes, [&](const auto& node) { return node.key == key; });
-                        if (selected == stage->nodes.end())
-                            continue;
-                        for (const auto& [sprite_key, sprite] : target->sprites) {
-                            if (sprite_key.node != selected->occurrence ||
-                                literal_parameter(sprite, value.target.parameter) !=
-                                    std::optional{value.target_value})
-                                continue;
-                            const auto before = source->sprites.find(sprite_key);
-                            // A more specific override can suppress an inherited
-                            // material-wide/definition update. Do not tween it.
-                            if (before != source->sprites.end() &&
-                                literal_parameter(before->second, value.target.parameter) ==
-                                    std::optional{value.source_value})
-                                blend.sprites.push_back(sprite_key);
-                        }
-                    }
-                }
-                return blend;
-            } else if constexpr (std::is_same_v<T, core::CharacterGestureOperation>) {
-                const auto* selected = std::get_if<core::StageNodeOperationTarget>(&domain);
-                if (!selected)
-                    return std::nullopt;
-                bool found = false;
-                for (const auto& output : target->outputs) {
-                    const auto* stage = mounted(*target, output.geometry.stage);
-                    const auto* root = stage ? operation_node(*target, *stage, *selected) : nullptr;
-                    if (!root)
-                        continue;
-                    for (const auto& sprite : output.geometry.sprites) {
-                        if (!descendant(*stage, sprite.node, root))
-                            continue;
-                        found = true;
-                        const auto resource =
-                            target->sprites.find({sprite.node, sprite.attachment_index});
-                        if (resource == target->sprites.end() ||
-                            std::ranges::none_of(resource->second.tracks, [&](const auto& track) {
-                                return track.id == value.clip.text();
-                            }))
-                            return std::nullopt;
-                    }
-                }
-                if (found)
-                    return SpriteTrackEffect{*selected, value.clip.text(), value.cues, {}};
-                return std::nullopt;
-            } else if constexpr (std::is_same_v<T, core::PlayMotionOperation> ||
-                                 std::is_same_v<T, core::TransitionMotionOperation>) {
-                const auto* selected = std::get_if<core::StageNodeOperationTarget>(&domain);
-                if (!selected)
-                    return std::nullopt;
-                for (const auto& output : target->outputs) {
-                    const auto* stage = mounted(*target, output.geometry.stage);
-                    const auto* target_node =
-                        stage ? operation_node(*target, *stage, *selected) : nullptr;
-                    if (!target_node)
-                        continue;
-                    for (const auto& sprite : output.geometry.sprites) {
-                        if (sprite.node != target_node->occurrence || !sprite.visual.source ||
-                            !std::holds_alternative<core::compiled::AnimationVisual>(
-                                *sprite.visual.source))
-                            continue;
-                        auto motion = m_stages.prepare_motion(
-                            common.revisions.target, {sprite.node, sprite.attachment_index},
-                            value.motion, value.playback);
-                        if (!motion) {
-                            preparation_failure = std::move(motion).error();
-                            return std::nullopt;
-                        }
-                        if (motion.value().duration != common.duration) {
-                            preparation_failure = core::Diagnostics{diagnostic(
-                                "stage.motion_duration_mismatch",
-                                "Finite motion duration must match its prepared endpoint")};
-                            return std::nullopt;
-                        }
-                        return std::move(motion).value();
-                    }
-                }
-                return std::nullopt;
-            } else {
-                return std::nullopt;
-            }
+            if constexpr (std::is_same_v<T, core::StageNodeFiniteEffect> ||
+                          std::is_same_v<T, core::CameraFiniteEffect>)
+                return std::visit(prepare_effect, value.effect);
+            else
+                return prepare_effect(value);
         },
-        *request);
+        request->effect);
     if (preparation_failure && !preparation_failure->empty()) {
         acknowledge(delivery.metadata,
                     core::BackendOperationFailed{core::PresentationFailureDomain::WorldPresentation,

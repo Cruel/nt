@@ -261,13 +261,94 @@ struct MaterialParameterTransitionOperation {
     bool operator==(const MaterialParameterTransitionOperation&) const = default;
 };
 
-using FinitePresentationOperation =
+// Semantic requests produced by the instruction executor. These are lowered
+// at admission; the coordinator and live backend do not retain this variant.
+using AuthoredPresentationOperation =
     std::variant<SceneTransitionGroupOperation, RoomNavigationTransitionOperation,
                  BackgroundPresentationOperation, CameraPanOperation, CameraZoomOperation,
                  CameraRotationOperation, CameraFocusOperation, CameraShakeOperation,
                  CameraPunchOperation, CameraFlashOperation, ActorPresentationOperation,
                  CharacterGestureOperation, PlayMotionOperation, TransitionMotionOperation,
                  LayoutFinitePresentationOperation, MaterialParameterTransitionOperation>;
+
+struct WholeStageFiniteEffect {
+    compiled::TransitionKind kind;
+    std::optional<std::string> color;
+    bool operator==(const WholeStageFiniteEffect&) const = default;
+};
+
+enum class StageNodeBlendKind : std::uint8_t {
+    CrossFade,
+    Slide
+};
+struct SpriteTrackPlayback {
+    CharacterAnimationClipId clip;
+    std::vector<compiled::CharacterGestureCue> cues;
+    bool operator==(const SpriteTrackPlayback&) const = default;
+};
+struct RasterMotionPlayback {
+    AnimationMotionId motion;
+    MotionPlaybackPolicy playback;
+    bool operator==(const RasterMotionPlayback&) const = default;
+};
+struct StageNodeFiniteEffect {
+    StageNodeOperationTarget target;
+    std::variant<StageNodeBlendKind, SpriteTrackPlayback, RasterMotionPlayback> effect;
+    bool operator==(const StageNodeFiniteEffect&) const = default;
+};
+
+struct CameraViewBlend {
+    compiled::CameraView source_view;
+    compiled::CameraView target_view;
+    bool operator==(const CameraViewBlend&) const = default;
+};
+struct CameraFocusEffect {
+    compiled::WorldPresentationRect bounds;
+    bool operator==(const CameraFocusEffect&) const = default;
+};
+struct CameraShakeEffect {
+    compiled::Vector2 amplitude;
+    double frequency_hz;
+    bool operator==(const CameraShakeEffect&) const = default;
+};
+struct CameraPunchEffect {
+    compiled::Vector2 translation;
+    double zoom_delta;
+    double rotation_degrees;
+    bool operator==(const CameraPunchEffect&) const = default;
+};
+struct CameraFlashEffect {
+    std::string color;
+    double opacity;
+    bool operator==(const CameraFlashEffect&) const = default;
+};
+struct CameraFiniteEffect {
+    std::variant<CameraViewBlend, CameraFocusEffect, CameraShakeEffect, CameraPunchEffect,
+                 CameraFlashEffect>
+        effect;
+    bool operator==(const CameraFiniteEffect&) const = default;
+};
+struct LayoutFiniteEffect {
+    LayoutOperationTarget target;
+    bool operator==(const LayoutFiniteEffect&) const = default;
+};
+struct MaterialParameterFiniteEffect {
+    MaterialParameterOperationTarget target;
+    compiled::MaterialParameterValue source_value;
+    compiled::MaterialParameterValue target_value;
+    bool operator==(const MaterialParameterFiniteEffect&) const = default;
+};
+
+// Exactly five finite operation domains. The common lifecycle, revision
+// binding, easing and clock are independent of the feature-specific sample.
+using FinitePresentationEffect =
+    std::variant<WholeStageFiniteEffect, StageNodeFiniteEffect, CameraFiniteEffect,
+                 LayoutFiniteEffect, MaterialParameterFiniteEffect>;
+struct FinitePresentationOperation {
+    FinitePresentationOperationCommon common;
+    FinitePresentationEffect effect;
+    bool operator==(const FinitePresentationOperation&) const = default;
+};
 
 struct PresentationTargetDraft {
     StageFeatureState nodes;

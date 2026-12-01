@@ -231,13 +231,7 @@ using RuntimeInputMessage = std::variant<
     ReplayPlaybackInput, CompletePresentationInput, CancelPresentationInput, CompleteAudioInput,
     CancelAudioInput, AcknowledgeAudioTerminationInput>;
 
-using PresentationOperation =
-    std::variant<SceneTransitionGroupOperation, RoomNavigationTransitionOperation,
-                 BackgroundPresentationOperation, CameraPanOperation, CameraZoomOperation,
-                 CameraRotationOperation, CameraFocusOperation, CameraShakeOperation,
-                 CameraPunchOperation, CameraFlashOperation, ActorPresentationOperation,
-                 CharacterGestureOperation, PlayMotionOperation, TransitionMotionOperation,
-                 LayoutFinitePresentationOperation, MaterialParameterTransitionOperation>;
+using PresentationOperation = AuthoredPresentationOperation;
 
 struct NewAudioPlaybackTarget {
     auto operator<=>(const NewAudioPlaybackTarget&) const = default;

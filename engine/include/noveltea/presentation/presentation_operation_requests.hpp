@@ -11,6 +11,9 @@ namespace noveltea::core {
 
 [[nodiscard]] FinitePresentationOperationTarget
 operation_target(const FinitePresentationOperation& operation);
+[[nodiscard]] FinitePresentationOperation
+lower_finite_operation(const AuthoredPresentationOperation& request);
+[[nodiscard]] bool operation_staged_motion(const FinitePresentationOperation& operation) noexcept;
 [[nodiscard]] StageNodeAddress stage_motion_address(const MotionOperationTarget& target);
 [[nodiscard]] bool operation_skippable(const FinitePresentationOperation& operation) noexcept;
 [[nodiscard]] bool motion_target_occurrence_matches(

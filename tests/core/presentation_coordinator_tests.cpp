@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "noveltea/presentation/presentation_operation_requests.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include <bit>
 #include <chrono>
@@ -416,16 +417,80 @@ TEST_CASE("finite presentation requests preserve typed targets and revision meta
     REQUIRE(coordinator.deliver_pending());
     REQUIRE(backend.deliveries.size() == 1);
     const auto* delivered =
-        std::get_if<SceneTransitionGroupOperation>(&backend.deliveries.front().operation);
+        std::get_if<FinitePresentationOperation>(&backend.deliveries.front().operation);
     REQUIRE(delivered != nullptr);
+    const auto* whole = std::get_if<WholeStageFiniteEffect>(&delivered->effect);
+    REQUIRE(whole);
+    CHECK(whole->kind == compiled::TransitionKind::Fade);
+    CHECK(whole->color == group.color);
     CHECK(delivered->common.revisions.source.number() == 1);
     CHECK(delivered->common.revisions.target.number() == 2);
-    CHECK(operation_skippable(FinitePresentationOperation{*delivered}));
-    CHECK(std::holds_alternative<WholeStageOperationTarget>(
-        operation_target(FinitePresentationOperation{*delivered})));
+    CHECK(operation_skippable(*delivered));
+    CHECK(std::holds_alternative<WholeStageOperationTarget>(operation_target(*delivered)));
     REQUIRE(
         coordinator.acknowledge(acknowledgement(accepted.value(), BackendOperationCompleted{})));
     CHECK_FALSE(coordinator.has_active_visual_operation());
+}
+
+TEST_CASE("finite Stage Node operations bind mount identity before replacement")
+{
+    FakeBackend backend;
+    PresentationCoordinator coordinator(&backend, &backend);
+    const auto actor_key = ActorPresentationKey{CharacterActorKey{id<CharacterId>("hero")}};
+    const auto address = stage_actor_address(actor_key);
+    const auto owner =
+        PresentationOwner{SessionPresentationOwner{PresentationSessionId::from_number(1)}};
+    const StageMountKey first{owner, id<StageMountSlotId>("first")};
+    const StageMountKey second{owner, id<StageMountSlotId>("second")};
+
+    SpatialDefinitions definitions;
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    const Stage stage{id<StageId>("test"),
+                      StageSpace::Canvas2D,
+                      {camera, StageNode{.id = address.terminal.front()}},
+                      {{{{}, {camera.id}}, ViewportOutput{}}}};
+    definitions.stages.emplace(stage.id, stage);
+    StageOccurrences occurrences;
+    const auto reconcile = [&](std::uint64_t revision, std::vector<StageMount> mounts) {
+        REQUIRE(occurrences.recompose(definitions, mounts));
+        RuntimePresentationSnapshot snapshot;
+        snapshot.revision = PresentationSnapshotRevision::from_number(revision);
+        snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+        REQUIRE(coordinator.reconcile_snapshot(snapshot));
+    };
+
+    reconcile(2, {{first, stage.id}});
+    REQUIRE(coordinator.accept(PresentationOperation{actor(1, "hero")}));
+    REQUIRE(coordinator.deliver_pending());
+    REQUIRE(backend.deliveries.size() == 1);
+    const auto* operation =
+        std::get_if<FinitePresentationOperation>(&backend.deliveries.front().operation);
+    REQUIRE(operation);
+    const auto* node = std::get_if<StageNodeFiniteEffect>(&operation->effect);
+    REQUIRE(node);
+    CHECK(node->target.mount == first);
+    CHECK(node->target.address == address);
+    CHECK(std::get<StageNodeBlendKind>(node->effect) == StageNodeBlendKind::CrossFade);
+
+    reconcile(3, {{second, stage.id}});
+    auto next = actor(2, "hero");
+    next.common = finite_common(2, 2, 3);
+    REQUIRE(coordinator.accept(PresentationOperation{next}));
+    REQUIRE(coordinator.lifecycles().size() == 2);
+    CHECK(std::holds_alternative<PresentationOperationAccepted>(coordinator.lifecycles()[0].state));
+    REQUIRE(coordinator.deliver_pending());
+    REQUIRE(backend.deliveries.size() == 2);
+    const auto& delivered =
+        std::get<FinitePresentationOperation>(backend.deliveries.back().operation);
+    CHECK(std::get<StageNodeFiniteEffect>(delivered.effect).target.mount == second);
+
+    reconcile(4, {{first, stage.id}, {second, stage.id}});
+    next.common = finite_common(3, 3, 4);
+    auto ambiguous = coordinator.accept(PresentationOperation{next});
+    REQUIRE_FALSE(ambiguous);
+    CHECK(ambiguous.error().front().code == "presentation.ambiguous_stage_operation_target");
+    CHECK(coordinator.lifecycles().size() == 2);
 }
 
 TEST_CASE("camera finite operations are typed disposable operations with shared replacement target")
@@ -444,12 +509,12 @@ TEST_CASE("camera finite operations are typed disposable operations with shared 
     REQUIRE(pan);
     CHECK(pan.value().metadata.checkpoint_class == CheckpointClass::Disposable);
     CHECK(std::holds_alternative<CameraOperationTarget>(
-        operation_target(FinitePresentationOperation{CameraPanOperation{
+        operation_target(lower_finite_operation(AuthoredPresentationOperation{CameraPanOperation{
             .common = pan_common,
             .target = {},
             .source_view = source,
             .target_view = panned,
-        }})));
+        }}))));
 
     auto zoom = coordinator.accept(PresentationOperation{CameraZoomOperation{
         .common = finite_common(11, 2, 3),
@@ -472,13 +537,14 @@ TEST_CASE("camera finite operations are typed disposable operations with shared 
     }});
     REQUIRE(focus);
     CHECK(focus.value().metadata.checkpoint_class == CheckpointClass::Disposable);
-    CHECK(operation_skippable(FinitePresentationOperation{CameraFocusOperation{
-        .common = finite_common(13, 4, 5),
-        .target = {},
-        .capture = {RoomAnchorFocusSource{id<RoomId>("room"), id<RoomAnchorId>("desk")},
-                    {200.0, 300.0, 400.0, 250.0}},
-        .return_view = {{720.0, 540.0}, 1.5, 0.0},
-    }}));
+    CHECK(operation_skippable(
+        lower_finite_operation(AuthoredPresentationOperation{CameraFocusOperation{
+            .common = finite_common(13, 4, 5),
+            .target = {},
+            .capture = {RoomAnchorFocusSource{id<RoomId>("room"), id<RoomAnchorId>("desk")},
+                        {200.0, 300.0, 400.0, 250.0}},
+            .return_view = {{720.0, 540.0}, 1.5, 0.0},
+        }})));
 }
 
 TEST_CASE("camera finite operations validate axis-specific and captured-focus semantics")

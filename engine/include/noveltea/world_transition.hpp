@@ -97,30 +97,35 @@ public:
     active_revisions() const = 0;
 };
 
-class WorldTransitionBackend final : public PresentationTransitionBackend {
+// Temporary legacy-preview/test bridge. It cannot be installed as a live
+// PresentationOperationBackendPort; only StageTransitionBackend consumes the
+// coordinator's canonical finite operations.
+struct LegacyWorldOperationDelivery {
+    core::PresentationOperationMetadata metadata;
+    core::AuthoredPresentationOperation operation;
+};
+
+class WorldTransitionBackend final {
 public:
     explicit WorldTransitionBackend(WorldPresentationBackend& world) : m_world(world) {}
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
-    realize(const core::CoordinatedOperationDelivery& delivery) override;
-    void advance(const core::RuntimeClockUpdate& clocks) override;
-    void snap_to_target(core::PresentationOperationRef operation) override;
-    void fail_active(core::Diagnostic diagnostic) override;
-    void fail_operation(core::PresentationOperationRef operation,
-                        core::Diagnostic diagnostic) override;
-    void reset(core::PresentationCancellationReason reason) override;
+    realize(const LegacyWorldOperationDelivery& delivery);
+    void advance(const core::RuntimeClockUpdate& clocks);
+    void snap_to_target(core::PresentationOperationRef operation);
+    void fail_active(core::Diagnostic diagnostic);
+    void fail_operation(core::PresentationOperationRef operation, core::Diagnostic diagnostic);
+    void reset(core::PresentationCancellationReason reason);
 
-    [[nodiscard]] std::vector<core::BackendOperationAcknowledgement>
-    take_acknowledgements() override;
-    [[nodiscard]] std::vector<CharacterGestureCueCrossing> take_gesture_cues() override;
-    [[nodiscard]] const std::optional<WorldTransitionRenderState>&
-    render_state() const noexcept override
+    [[nodiscard]] std::vector<core::BackendOperationAcknowledgement> take_acknowledgements();
+    [[nodiscard]] std::vector<CharacterGestureCueCrossing> take_gesture_cues();
+    [[nodiscard]] const std::optional<WorldTransitionRenderState>& render_state() const noexcept
     {
         return m_render_state;
     }
     [[nodiscard]] std::vector<TargetedPresentationRenderState> targeted_render_states() const;
-    [[nodiscard]] std::vector<LayoutTransitionRenderState> layout_render_states() const override;
-    [[nodiscard]] std::vector<core::PresentationSnapshotRevision> active_revisions() const override;
+    [[nodiscard]] std::vector<LayoutTransitionRenderState> layout_render_states() const;
+    [[nodiscard]] std::vector<core::PresentationSnapshotRevision> active_revisions() const;
     [[nodiscard]] core::Result<TargetedWorldComposition, core::Diagnostics>
     compose_targeted_world_batch() const;
 
@@ -157,8 +162,7 @@ private:
                        animation::TweenHandle handle) noexcept;
     void publish_running(const core::PresentationOperationMetadata& metadata);
     void publish_completed(const core::PresentationOperationMetadata& metadata);
-    void publish_failure(const core::CoordinatedOperationDelivery& delivery,
-                         core::Diagnostic diagnostic);
+    void publish_failure(const LegacyWorldOperationDelivery& delivery, core::Diagnostic diagnostic);
     void update_render_state();
 
     WorldPresentationBackend& m_world;

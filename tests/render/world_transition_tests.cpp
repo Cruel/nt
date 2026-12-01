@@ -3,6 +3,7 @@
 
 #include "noveltea/world_transition.hpp"
 #include "noveltea/stage_transition.hpp"
+#include "noveltea/presentation/presentation_operation_requests.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -174,7 +175,7 @@ PresentationCamera camera(compiled::CameraView view)
             .view = std::move(view)};
 }
 
-CoordinatedOperationDelivery
+LegacyWorldOperationDelivery
 delivery(std::uint64_t operation, LayoutClockDomain clock,
          compiled::TransitionKind kind = compiled::TransitionKind::Fade)
 {
@@ -208,13 +209,18 @@ FinitePresentationOperationCommon common(std::uint64_t operation, std::uint64_t 
 }
 
 template<class Operation>
-CoordinatedOperationDelivery targeted_delivery(std::uint64_t operation, Operation value)
+LegacyWorldOperationDelivery targeted_delivery(std::uint64_t operation, Operation value)
 {
     const auto id = PresentationOperationId::from_number(operation);
     return {{id, PresentationOperationSequence::from_number(operation),
              PresentationOperationOwner::GameplayRuntime, CheckpointClass::Disposable,
              NoPresentationCompletion{}},
             std::move(value)};
+}
+
+CoordinatedOperationDelivery stage_delivery(LegacyWorldOperationDelivery request)
+{
+    return {std::move(request.metadata), lower_finite_operation(request.operation)};
 }
 
 PresentationActor actor(ActorPresentationKey key, compiled::ActorPosition position,
@@ -345,7 +351,7 @@ TEST_CASE("Stage transitions retain both revisions and obey their clock domain",
     REQUIRE(stages.reconcile(empty, second, {1280, 720}));
     StageTransitionBackend transitions(stages);
 
-    REQUIRE(transitions.realize(delivery(1, LayoutClockDomain::Gameplay)));
+    REQUIRE(transitions.realize(stage_delivery(delivery(1, LayoutClockDomain::Gameplay))));
     auto facts = transitions.take_acknowledgements();
     REQUIRE(facts.size() == 1);
     CHECK(std::holds_alternative<BackendOperationRunning>(facts.front().fact));
@@ -368,8 +374,8 @@ TEST_CASE("Stage transitions retain both revisions and obey their clock domain",
     REQUIRE(facts.size() == 1);
     CHECK(std::holds_alternative<BackendOperationCompleted>(facts.front().fact));
 
-    REQUIRE(transitions.realize(
-        delivery(2, LayoutClockDomain::UnscaledPresentation, compiled::TransitionKind::Dissolve)));
+    REQUIRE(transitions.realize(stage_delivery(
+        delivery(2, LayoutClockDomain::UnscaledPresentation, compiled::TransitionKind::Dissolve))));
     (void)transitions.take_acknowledgements();
     clocks.gameplay_paused = true;
     clocks.gameplay_delta = {};
@@ -430,13 +436,13 @@ TEST_CASE("Stage material transition samples only its addressed Sprite", "[spati
     const auto second = make(2, 1.0);
     REQUIRE(stages.reconcile(second, {100, 100}));
     StageTransitionBackend transitions(stages);
-    REQUIRE(transitions.realize(
+    REQUIRE(transitions.realize(stage_delivery(
         targeted_delivery(30, MaterialParameterTransitionOperation{
                                   common(30),
                                   {owner, stage_background_material(), material, "strength"},
                                   0.0,
                                   1.0,
-                                  std::nullopt})));
+                                  std::nullopt}))));
     RuntimeClockUpdate clocks;
     clocks.gameplay_delta = std::chrono::milliseconds{50};
     transitions.advance(clocks);
@@ -458,13 +464,14 @@ TEST_CASE("Stage material transition samples only its addressed Sprite", "[spati
     check(1.0f);
 }
 
-TEST_CASE("world transition backend keeps causal barrier until exact completion acknowledgement")
+TEST_CASE("Stage transition backend keeps causal barrier until exact completion acknowledgement")
 {
     EmptyWorldResources resources;
-    WorldPresentationBackend world(resources);
-    REQUIRE(world.reconcile(snapshot(1), {1280.0f, 720.0f}));
-    REQUIRE(world.reconcile(snapshot(2), {1280.0f, 720.0f}));
-    WorldTransitionBackend transitions(world);
+    StagePresentationBackend stages(resources);
+    const auto empty = std::make_shared<const StageSnapshot>();
+    REQUIRE(stages.reconcile(empty, PresentationSnapshotRevision::from_number(1), {1280, 720}));
+    REQUIRE(stages.reconcile(empty, PresentationSnapshotRevision::from_number(2), {1280, 720}));
+    StageTransitionBackend transitions(stages);
 
     class SnapshotBackend final : public PresentationSnapshotBackendPort {
     public:

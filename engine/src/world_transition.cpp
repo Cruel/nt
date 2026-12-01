@@ -45,7 +45,7 @@ struct NormalizedWorldTransition {
 };
 
 core::Result<NormalizedWorldTransition, core::Diagnostic>
-normalize_world(const core::CoordinatedPresentationOperation& operation)
+normalize_world(const core::AuthoredPresentationOperation& operation)
 {
     return std::visit(
         [](const auto& value) -> core::Result<NormalizedWorldTransition, core::Diagnostic> {
@@ -81,14 +81,15 @@ normalize_world(const core::CoordinatedPresentationOperation& operation)
 }
 
 core::FinitePresentationOperationTarget
-world_target(const core::CoordinatedPresentationOperation& operation)
+world_target(const core::AuthoredPresentationOperation& operation)
 {
     return std::visit(
         [](const auto& value) -> core::FinitePresentationOperationTarget {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, core::SceneTransitionGroupOperation> ||
                           std::is_same_v<T, core::RoomNavigationTransitionOperation>)
-                return core::operation_target(core::FinitePresentationOperation{value});
+                return core::operation_target(
+                    core::lower_finite_operation(core::AuthoredPresentationOperation{value}));
             return core::WholeStageOperationTarget{};
         },
         operation);
@@ -109,7 +110,8 @@ targeted_target(const TargetedPresentationOperation& operation)
 {
     return std::visit(
         [](const auto& value) {
-            return core::operation_target(core::FinitePresentationOperation{value});
+            return core::operation_target(
+                core::lower_finite_operation(core::AuthoredPresentationOperation{value}));
         },
         operation);
 }
@@ -435,7 +437,7 @@ make_world_transition_scene_plan(const WorldTransitionRenderState& state) noexce
 }
 
 core::Result<void, core::Diagnostics>
-WorldTransitionBackend::realize(const core::CoordinatedOperationDelivery& delivery)
+WorldTransitionBackend::realize(const LegacyWorldOperationDelivery& delivery)
 {
     if (std::holds_alternative<core::SceneTransitionGroupOperation>(delivery.operation) ||
         std::holds_alternative<core::RoomNavigationTransitionOperation>(delivery.operation)) {
@@ -1219,7 +1221,7 @@ void WorldTransitionBackend::publish_completed(const core::PresentationOperation
         {metadata.operation, metadata.sequence, metadata.owner, core::BackendOperationCompleted{}});
 }
 
-void WorldTransitionBackend::publish_failure(const core::CoordinatedOperationDelivery& delivery,
+void WorldTransitionBackend::publish_failure(const LegacyWorldOperationDelivery& delivery,
                                              core::Diagnostic diagnostic)
 {
     m_acknowledgements.push_back(

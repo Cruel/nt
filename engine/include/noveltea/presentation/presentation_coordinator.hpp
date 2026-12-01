@@ -25,13 +25,7 @@ struct ActiveTextPresentationOperation {
 };
 
 using CoordinatedPresentationOperation =
-    std::variant<SceneTransitionGroupOperation, RoomNavigationTransitionOperation,
-                 BackgroundPresentationOperation, CameraPanOperation, CameraZoomOperation,
-                 CameraRotationOperation, CameraFocusOperation, CameraShakeOperation,
-                 CameraPunchOperation, CameraFlashOperation, ActorPresentationOperation,
-                 CharacterGestureOperation, PlayMotionOperation, TransitionMotionOperation,
-                 LayoutFinitePresentationOperation, MaterialParameterTransitionOperation,
-                 AudioOperation, ActiveTextPresentationOperation>;
+    std::variant<FinitePresentationOperation, AudioOperation, ActiveTextPresentationOperation>;
 
 struct CoordinatedOperationDelivery {
     PresentationOperationMetadata metadata;

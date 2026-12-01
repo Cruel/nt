@@ -60,31 +60,87 @@ StageNodeAddress stage_motion_address(const MotionOperationTarget& target)
         target);
 }
 
+FinitePresentationOperation lower_finite_operation(const AuthoredPresentationOperation& request)
+{
+    return std::visit(
+        [](const auto& value) -> FinitePresentationOperation {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, SceneTransitionGroupOperation> ||
+                          std::is_same_v<T, RoomNavigationTransitionOperation>)
+                return {value.common, WholeStageFiniteEffect{value.kind, value.color}};
+            else if constexpr (std::is_same_v<T, BackgroundPresentationOperation>)
+                return {value.common,
+                        StageNodeFiniteEffect{
+                            StageNodeOperationTarget{stage_background_material().address},
+                            StageNodeBlendKind::CrossFade}};
+            else if constexpr (std::is_same_v<T, ActorPresentationOperation>)
+                return {value.common,
+                        StageNodeFiniteEffect{
+                            StageNodeOperationTarget{stage_actor_address(value.target.actor)},
+                            value.kind == ActorOperationKind::Slide
+                                ? StageNodeBlendKind::Slide
+                                : StageNodeBlendKind::CrossFade}};
+            else if constexpr (std::is_same_v<T, CharacterGestureOperation>)
+                return {value.common,
+                        StageNodeFiniteEffect{
+                            StageNodeOperationTarget{stage_actor_address(value.target.actor)},
+                            SpriteTrackPlayback{value.clip, value.cues}}};
+            else if constexpr (std::is_same_v<T, PlayMotionOperation> ||
+                               std::is_same_v<T, TransitionMotionOperation>)
+                return {value.common,
+                        StageNodeFiniteEffect{
+                            StageNodeOperationTarget{stage_motion_address(value.target)},
+                            RasterMotionPlayback{value.motion, value.playback}}};
+            else if constexpr (std::is_same_v<T, CameraPanOperation> ||
+                               std::is_same_v<T, CameraZoomOperation> ||
+                               std::is_same_v<T, CameraRotationOperation>)
+                return {value.common,
+                        CameraFiniteEffect{CameraViewBlend{value.source_view, value.target_view}}};
+            else if constexpr (std::is_same_v<T, CameraFocusOperation>)
+                return {value.common, CameraFiniteEffect{CameraFocusEffect{value.capture.bounds}}};
+            else if constexpr (std::is_same_v<T, CameraShakeOperation>)
+                return {value.common,
+                        CameraFiniteEffect{CameraShakeEffect{value.amplitude, value.frequency_hz}}};
+            else if constexpr (std::is_same_v<T, CameraPunchOperation>)
+                return {value.common,
+                        CameraFiniteEffect{CameraPunchEffect{value.translation, value.zoom_delta,
+                                                             value.rotation_degrees}}};
+            else if constexpr (std::is_same_v<T, CameraFlashOperation>)
+                return {value.common,
+                        CameraFiniteEffect{CameraFlashEffect{value.color, value.opacity}}};
+            else if constexpr (std::is_same_v<T, LayoutFinitePresentationOperation>)
+                return {value.common, LayoutFiniteEffect{value.target}};
+            else
+                return {value.common, MaterialParameterFiniteEffect{
+                                          value.target, value.source_value, value.target_value}};
+        },
+        request);
+}
+
 FinitePresentationOperationTarget operation_target(const FinitePresentationOperation& operation)
 {
     return std::visit(
         [](const auto& value) -> FinitePresentationOperationTarget {
             using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, SceneTransitionGroupOperation> ||
-                          std::is_same_v<T, RoomNavigationTransitionOperation>)
+            if constexpr (std::is_same_v<T, WholeStageFiniteEffect>)
                 return WholeStageOperationTarget{};
-            else if constexpr (std::is_same_v<T, BackgroundPresentationOperation>)
-                return StageNodeOperationTarget{{{}, {StageNodeId::create("background").value()}}};
-            else if constexpr (std::is_same_v<T, ActorPresentationOperation> ||
-                               std::is_same_v<T, CharacterGestureOperation>)
-                return StageNodeOperationTarget{stage_actor_address(value.target.actor)};
-            else if constexpr (std::is_same_v<T, PlayMotionOperation> ||
-                               std::is_same_v<T, TransitionMotionOperation>)
-                return StageNodeOperationTarget{stage_motion_address(value.target)};
+            else if constexpr (std::is_same_v<T, CameraFiniteEffect>)
+                return CameraOperationTarget{};
             else
                 return value.target;
         },
-        operation);
+        operation.effect);
+}
+
+bool operation_staged_motion(const FinitePresentationOperation& operation) noexcept
+{
+    const auto* node = std::get_if<StageNodeFiniteEffect>(&operation.effect);
+    return node && std::holds_alternative<RasterMotionPlayback>(node->effect);
 }
 
 bool operation_skippable(const FinitePresentationOperation& operation) noexcept
 {
-    return std::visit([](const auto& value) { return value.common.skippable; }, operation);
+    return operation.common.skippable;
 }
 
 bool motion_target_occurrence_matches(

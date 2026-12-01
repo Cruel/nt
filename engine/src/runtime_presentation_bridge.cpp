@@ -276,22 +276,7 @@ RuntimePresentationBridge::realize(const core::CoordinatedOperationDelivery& del
                                    delivery.metadata.owner, core::BackendOperationRunning{}});
         return core::Result<void, core::Diagnostics>::success();
     }
-    if (std::holds_alternative<core::SceneTransitionGroupOperation>(delivery.operation) ||
-        std::holds_alternative<core::RoomNavigationTransitionOperation>(delivery.operation) ||
-        std::holds_alternative<core::BackgroundPresentationOperation>(delivery.operation) ||
-        std::holds_alternative<core::CameraPanOperation>(delivery.operation) ||
-        std::holds_alternative<core::CameraZoomOperation>(delivery.operation) ||
-        std::holds_alternative<core::CameraRotationOperation>(delivery.operation) ||
-        std::holds_alternative<core::CameraFocusOperation>(delivery.operation) ||
-        std::holds_alternative<core::CameraShakeOperation>(delivery.operation) ||
-        std::holds_alternative<core::CameraPunchOperation>(delivery.operation) ||
-        std::holds_alternative<core::CameraFlashOperation>(delivery.operation) ||
-        std::holds_alternative<core::ActorPresentationOperation>(delivery.operation) ||
-        std::holds_alternative<core::CharacterGestureOperation>(delivery.operation) ||
-        std::holds_alternative<core::PlayMotionOperation>(delivery.operation) ||
-        std::holds_alternative<core::TransitionMotionOperation>(delivery.operation) ||
-        std::holds_alternative<core::LayoutFinitePresentationOperation>(delivery.operation) ||
-        std::holds_alternative<core::MaterialParameterTransitionOperation>(delivery.operation)) {
+    if (std::holds_alternative<core::FinitePresentationOperation>(delivery.operation)) {
         if (m_world_transition_backend)
             return m_world_transition_backend->realize(delivery);
         m_backend_facts.push_back(
