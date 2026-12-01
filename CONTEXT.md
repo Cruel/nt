@@ -108,7 +108,7 @@ A VN-semantic specialization of an Input Region that normally maps pointer input
 A stable owner-local semantic part of a Room or Interactable that can be targeted independently for interaction without being a top-level Project entity. A Feature has no independent Location and follows the semantic context of its owner.
 
 **Anchor**:
-A stable occupant-free Room-local presentation target used to position or arrange visual occurrences. An Anchor is not a Location and does not own its occupants.
+A stable occupant-free spatial target (authored on a Room or lowered to a Stage Node) used to position, frame, or arrange presentation occurrences. An Anchor is not a Location and does not own its occupants.
 
 **Room Visual**:
 A lightweight Room-owned presentation occurrence with a stable Room-local presentation key but no independent gameplay identity. Conventional roles such as background remain Room Visual roles rather than separate semantic entities. A Room Visual may realize a Feature, but it has no Location, Properties, Traits, Inventory, or interaction behavior of its own.
@@ -198,7 +198,7 @@ _See_: `docs/engine/SCENE.md`
 One runtime occurrence of a Scene with its own execution position, waits, presentation scope, and causal ancestry. Multiple invocations of the same Scene remain distinct.
 
 **Scene Stage**:
-The single world-presentation context local to one Scene Invocation, based explicitly on inherited presentation, a staged Room Presentation, or a blank stage. Its presentation ends with that invocation unless an Event explicitly targets a longer-lived owner; staging a Room does not change Current Room or run Room Lifecycle.
+The Stage-selection policy local to one Scene Invocation — choosing inherited presentation, a staged Room Presentation, or a blank Stage — distinct from a Stage presentation root itself. Presentation mounted by the invocation ends with it unless an Event explicitly targets a longer-lived owner; staging a Room does not change Current Room, admit Exploration, or run Room Lifecycle.
 
 **Scene Event**:
 A stable authored item in a Scene's ordered semantic timeline. A control-changing Event forms a runtime suspension or continuation boundary without requiring authors to arrange Scene content as a graph of labeled groups.
@@ -282,23 +282,23 @@ Typed reconstructible intent describing what should currently exist in a present
 Ordered finite or one-shot presentation or audio work with an explicit semantic lifecycle, skip behavior, replacement target, and checkpoint policy. Operation progress is not Desired Presentation State.
 
 **Stage**:
-A spatially homogeneous presentation root owning a coordinate space (2D Canvas or 3D World), a hierarchy of Stage Nodes, active camera-to-viewport outputs, and presentation ownership. Multiple Stage outputs may compose together into a final viewport across coordinate spaces (such as a 3D World Stage layered beneath a 2D Canvas foreground Stage and Screen UI).
+A spatially homogeneous presentation root owning one coordinate space (`2D Canvas` or `3D World`), a hierarchy of Stage Nodes, active camera-to-viewport outputs, and presentation ownership. Multiple Stage outputs may compose together into a final viewport across coordinate spaces (such as a `3D World` Stage layered beneath a `2D Canvas` foreground Stage and Screen UI).
 
 **Stage Node**:
-A hierarchical spatial node within a Stage carrying a stable stage- and instance-qualified identity (distinguishing multiple mounted Stages under the same owner and guarding against stale remounted handles), a 2D/3D transform, and optional typed attachments such as visuals, meshes, cameras, lights, input regions, layouts, text, audio sources, or controllers.
+A hierarchical spatial node within a Stage carrying three distinct identity layers — authored record/node identity, durable restorable occurrence key (owner, Stage mount slot, and Composition instance path), and live handle generation (preserved across recomposition, invalidated on unmount/remount) — plus a 2D/3D transform and optional typed attachments such as visuals, meshes, cameras, input regions, or world-projected layouts.
 _Avoid_: VisualNode
 
 **Composition**:
-An immutable reusable Stage Node subtree with a declared typed contract of inputs, signals, and asset dependencies that may be instantiated multiple times with independent instance-qualified identities.
+An immutable reusable Stage Node subtree (stored under `records/compositions/`) that may be instantiated multiple times—including nested instances up to a bounded depth—with independent stage- and instance-qualified identities, desired overrides, and static asset dependency closure; typed input/signal contracts arrive in Phase 2.
 
 **Input Region**:
-A spatial pointer hit-test attachment on a Stage Node that resolves ray or 2D pointer intersections into a structured hit result (node, region, local and world intersection positions, 3D ray distance, and optional UV coordinates and surface normal) for semantic VN targets, world-projected Layouts, or scripted controllers.
+A spatial pointer hit-test attachment on a Stage Node that resolves ray or 2D pointer intersections into a structured hit result (Stage Node, Input Region, local and world intersection positions, 3D ray distance, and optional UV coordinates and surface normal) for semantic VN targets, world-projected Layouts, or scripted controllers.
 
 **Render Surface**:
 A pooled offscreen rendering target owned by the graphics host that may receive a Stage camera output, flattened Stage Node subtree, or world-projected Layout and be sampled as a Material texture input under validated acyclic producer-before-consumer scheduling.
 
 **Camera View**:
-The engine-owned projection configuration of a Stage camera (`Canvas2D`, `Orthographic3D`, or `Perspective3D`) whose spatial pose is derived solely from its owning Stage Node transform. It is normally static unless explicitly moved by a Presentation Operation or controller.
+The engine-owned framing and projection configuration (`Canvas2D`, `Orthographic3D`, or `Perspective3D`) of a `Camera` attachment whose spatial pose is derived solely from its owning Stage Node transform. It is normally static unless explicitly moved by a Presentation Operation or controller.
 
 **Camera Focus**:
 A temporary Presentation Operation that frames a captured presentation occurrence or Room Anchor, optionally holds, and returns to the unchanged desired Camera View. It does not continuously follow its target.

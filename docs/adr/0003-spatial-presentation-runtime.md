@@ -17,14 +17,24 @@ into `Stage Node` trees at projection time rather than owning separate rendering
 Key foundational invariants locked in across Phases 1–5:
 
 - **Unified `Stage Node` with typed attachments (not an ECS):** Every node carries an
-  exact stage- and instance-qualified path identity (`PresentationOwner` + mounted `Stage`
-  instance/occurrence identity + ordered path segments, distinguishing multiple mounted Stages
-  under the same owner, preventing stale runtime handles from resolving to subsequently remounted
-  instances, and supporting multiple independent nested `Composition` instances), a 2D/3D
-  `Transform` (`Vec3` position/scale, quaternion rotation with SLERP internally and Euler degrees
-  in authoring, pivot, and `billboard: none | y_axis | full`), and optional typed attachments
-  (`Visual`, `Mesh`, `Camera`, `Input Region`, `LayoutSurface`, `Text`, `Light`, `AudioSource`,
-  `Controller`).
+  explicit three-tier identity model: (1) immutable **authored record/node identity**, (2) a
+  **durable restorable occurrence key** (`PresentationOwner` + Stage mount-slot ID + ordered
+  `Composition` instance path segments, persisted in saves and rebound to a fresh live occurrence
+  on restore, with missing/removed saved paths diagnosed and dropped cleanly), and (3) a **live
+  monotonic handle generation** (`StageOccurrenceId`, preserved across recomposition and
+  invalidated immediately on unmount/remount so stale runtime or Lua handles never resolve to
+  subsequently remounted instances). Each node owns a 2D/3D `Transform` (`Vec3` position/scale,
+  internal quaternion rotation with SLERP and authored Euler YXZ degrees, pivot, and
+  `billboard: none | y_axis | full`) and sparse typed attachments (`Visual`, `Mesh`, `Camera`,
+  `Input Region`, `LayoutSurface` in Phase 1; future `Text`, `Light`, `AudioSource`, and
+  `Controller` remain design notes until their consuming phases land).
+- **Authored Stage entry points & Room mounting:** Opt-in authored Stages and Compositions live in
+  `records/stages/<id>.yaml` and `records/compositions/<id>.yaml`. `Room` gains an optional ordered
+  `stages:` mount list with explicit mount-slot IDs. A legacy `Room` with no `stages:` continues
+  lowering its existing fields into one default `2D Canvas` Stage unchanged; a `Room` with
+  `stages:` mounts those ordered Stages while preserving the distinction between `Current Room`
+  (admits Exploration) and `Scene`-staged Rooms (presentation-only). `Scene Stage` remains the
+  Scene's Stage-selection policy (`inherited` | `staged-room` | `blank`).
 - **Explicit dual coordinate spaces and multi-Stage composition:** Each `Stage` is spatially
   homogeneous — either `2D Canvas` (NovelTea's Y-down reference frame with explicit
   `PresentationPlane` + integer painter ordering plus `zpos`/`zzoom` parallax) or `3D World`
@@ -33,17 +43,20 @@ Key foundational invariants locked in across Phases 1–5:
   global singleton: `RuntimePresentationSnapshot` publishes an ordered list of Stage outputs that
   compose across coordinate spaces (e.g., `3D World` Stage beneath a `2D Canvas` foreground Stage
   beneath Screen UI) while preserving independent `Current Room`, `Scene Invocation`, `Session`,
-  and `Shell` ownership lifetimes.
+  and `Shell` ownership lifetimes. Screen UI wins input precedence per `LayoutInputMode`; among
+  overlapping Stage outputs, the topmost admitting output receives pointer queries.
 - **Projection-agnostic cameras with single pose ownership:** `Camera` is a `Stage Node`
   attachment whose spatial pose comes solely from its owning `Stage Node` `Transform` (no second
   camera position/orientation store), paired with one of three projection configurations:
   `Canvas2D`, `Orthographic3D` (isometric/stylized 3D), or `Perspective3D`. A `Stage` publishes
   an ordered list of camera-to-viewport outputs.
 - **Pooled `Render Surface`s with validated pass dependencies:** `RenderHost` owns a pooled
-  `Render Surface` registry usable for Stage transitions, group `flatten` / grid-mesh shaders,
-  and world-projected `LayoutSurface`s — and bindable as a `Material` texture sampler input.
-  Surface passes follow validated acyclic producer-before-consumer scheduling (rejecting cyclic
-  dependencies and same-pass feedback), with explicit ownership, resize, invalidation, and
+  `Render Surface` registry (bounded pool cap with structured exhaustion diagnostics, one producer
+  per surface per frame) usable for Stage transitions, `2D Canvas` group `flatten` / grid-mesh
+  shaders (Phase 1; 3D group flattening deferred), and world-projected `LayoutSurface`s — and
+  bindable as a `Material` texture sampler input. Surface passes follow validated acyclic
+  producer-before-consumer scheduling (rejecting cyclic dependencies and same-pass feedback), with
+  explicit ownership, resize, invalidation, missing-producer/recycled-target diagnostics, and
   premultiplied-alpha / color-space sampling conventions.
 - **Generalized spatial `Input Region` picking and diegetic Layouts:** World picking resolves
   pointers to a structured `SpatialHitResult` carrying required `Stage Node` identity,
@@ -51,15 +64,16 @@ Key foundational invariants locked in across Phases 1–5:
   and optional UV coordinates and surface normal (when applicable — so untextured collision
   shapes work cleanly alongside 2D alpha masks and textured meshes). World-projected RmlUi
   `LayoutSurface`s consume UV hit coordinates, participate in centralized cursor arbitration
-  (`cursor: none` on hover), and emit `pointer_leave` on ray exit.
-- **Four-tier state separation & layered evaluation:** Separate (1) immutable Authored Definition,
-  (2) Mounted Instance (path-qualified), (3) authoritative Desired State (`SessionState`), and
-  (4) disposable Evaluated/Realized State. Evaluate node/material properties in deterministic
-  precedence: Authored Base → Desired Override → seekable `MotionTrack` (`f(t)`, replace or
-  additive) → non-seekable stateful `ReactiveDriver` (`Disposable`) → transient controller
-  override (`Disposable`) → parent `mat4` transform. Transient controller overrides and
-  non-committing `MotionTrack` samples never directly mutate authoritative state; permanent
-  desired-state mutations must commit through queued `RuntimeCommandGateway` boundary commands.
+  (`cursor: none` while hovered, restored on exit), and emit `pointer_leave` on ray exit.
+- **Four-tier state separation & Phase 1 evaluation ceiling:** Separate (1) immutable Authored
+  Definition, (2) Mounted Instance, (3) authoritative Desired State (`SessionState`), and
+  (4) disposable Evaluated/Realized State. In Phase 1, evaluation executes Authored Base → Desired
+  Override → existing Finite Operations → Disposable overrides exercised in Phase 1 (Editor
+  viewport drag and the internal test-only Lua probe) → parent `mat4` transform. Seekable
+  `MotionTrack` (`f(t)`, replace or additive) and non-seekable stateful `ReactiveDriver`
+  (`Disposable`) are reserved extension slots implemented in Phase 2 rather than dead Phase 1
+  scaffolding. Transient controller overrides never directly mutate authoritative state; permanent
+  desired-state mutations commit only through queued `RuntimeCommandGateway` boundary commands.
 - **Six-axis runtime invariance:** Every spatial primitive honors Save/Load reconstruction from
   `DesiredPresentationState`, Rollback without serializing Lua/GPU/filter state, deterministic
   preview scrubbing (seekable tracks only; stateful drivers snap neutrally), semantic Skip,
@@ -81,14 +95,15 @@ Key foundational invariants locked in across Phases 1–5:
   Preserve `MODULE_BOUNDARY_POLICY.md` strictly so `noveltea_domain`, `noveltea_content`,
   `noveltea_runtime`, and the headless `noveltea` CLI never depend on `bgfx` or graphical
   realization. Split every attachment kind into: (a) a backend-neutral **Feature Contract**
-  (data model, validation, deterministic dependency enumeration across Package Inclusion,
-  Validation, Mandatory Readiness, Speculative Prefetch, Runtime Demand, and Residency, plus
-  compiler-derived required capability flags such as `spatial-3d` derived automatically from the
-  compiled dependency closure including nested `Composition`s), and (b) an engine-layer
-  **Feature Module** consuming `RenderHost`'s `RenderPassContext` (bgfx lifecycle, view/pass
-  scheduling, pooled `Render Surface`s, `BgfxMaterialBinder`, indexed and transient dynamic mesh
-  submission, GPU asset preparation, picking, and devtools). Older 2D projects derive zero
-  optional capability requirements and remain unaffected.
+  (data model, validation, one shared backend-neutral dependency graph consumed distinctly by
+  Validation, Package Inclusion, Mandatory Readiness, Speculative Prefetch, Runtime Demand, and
+  Residency with bounded `Composition` recursion cycle/depth checks, plus compiler-derived
+  `requiredFeatures` / `compiledFeatures` such as `spatial-3d` — distinct from OS permission
+  `capabilities` — derived automatically from the compiled closure including nested `Composition`s),
+  and (b) an engine-layer **Feature Module** consuming `RenderHost`'s `RenderPassContext` (bgfx
+  lifecycle, view/pass scheduling, pooled `Render Surface`s, `BgfxMaterialBinder`, indexed and
+  transient dynamic mesh submission, GPU asset preparation, picking, and devtools). Older 2D
+  projects derive zero optional `compiledFeatures` and remain unaffected.
 
 ## Considered Options
 
@@ -109,13 +124,16 @@ Key foundational invariants locked in across Phases 1–5:
 - `RuntimePresentationSnapshot`, `WorldPresentationBackend`, `WorldTransitionBackend`,
   `MaterialOccurrence`, `FinitePresentationOperation`, `FocusedPreviewPresenter`,
   `DevtoolsWorldSnapshot`, and `save_state_codec/presentation_codec.cpp` are cleanly replaced or
-  generalized onto `Stage` / `Stage Node` in Phase 1 (breaking incompatible save contracts per
-  `SCHEMA_VERSION_POLICY.md`, with zero dual legacy runtime paths).
+  generalized onto `Stage` / `Stage Node` in Phase 1. Because `compiled_project_save_contract`
+  hashes gameplay definitions rather than presentation codec wire shape alone, the cutover bumps
+  the save-contract prefix (`sc1:` → `sc2:`) and enforces strict V1 presentation codec rejection
+  across native and TypeScript producers/readers/fixtures per `SCHEMA_VERSION_POLICY.md` (no dual
+  legacy save path; zero parallel legacy runtime survives Phase 1 acceptance).
 - Phase 1 establishes the minimum `Composition` foundation (reusable `Stage Node` subtree, nested
-  instancing, stage- and instance-qualified identities, independent desired overrides, and
-  backend-neutral dependency/capability closure), while deferring richer typed contracts
-  (`inputs`/`signals`), bindings, motion tracks, focused scrubbable previews, and dedicated
-  authoring UI to Phase 2.
+  instancing with bounded expansion depth and cycle rejection, stage- and instance-qualified
+  identities, independent desired overrides, and backend-neutral dependency/feature closure),
+  while deferring richer typed contracts (`inputs`/`signals`), bindings, motion tracks, focused
+  scrubbable previews, and dedicated authoring UI to Phase 2.
 - Existing `Room` YAML records remain valid in Phase 1 and lower directly into `Stage Node`s at
   projection time, preserving existing authored Room YAML and `compose` Lua hook names so
   `tests/projects/feature-lab` stays an unbroken regression baseline while additive spatial YAML
