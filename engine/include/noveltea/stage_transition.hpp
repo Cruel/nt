@@ -10,7 +10,12 @@ namespace noveltea {
 // output batches through the same RenderHost passes as an ordinary Stage.
 class StageTransitionBackend final : public PresentationTransitionBackend {
 public:
-    explicit StageTransitionBackend(StagePresentationBackend& stages) : m_stages(stages) {}
+    using WholeStageAdmission = std::function<bool(WorldTransitionVisualKind)>;
+    explicit StageTransitionBackend(StagePresentationBackend& stages,
+                                    WholeStageAdmission admit_whole_stage = {})
+        : m_stages(stages), m_admit_whole_stage(std::move(admit_whole_stage))
+    {
+    }
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
     realize(const core::CoordinatedOperationDelivery& delivery) override;
@@ -100,6 +105,7 @@ private:
     void emit_cues(Active& active, std::uint64_t elapsed_ms);
 
     StagePresentationBackend& m_stages;
+    WholeStageAdmission m_admit_whole_stage;
     std::vector<Active> m_active;
     std::optional<WorldTransitionRenderState> m_whole_stage;
     std::vector<core::BackendOperationAcknowledgement> m_acknowledgements;

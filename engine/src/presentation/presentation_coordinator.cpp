@@ -562,8 +562,10 @@ PresentationCoordinator::accept_normalized(CoordinatedPresentationOperation oper
         return Result<PresentationOperationLifecycle, Diagnostics>::failure({diagnostic(
             "presentation.duplicate_operation", "Operation identity was already accepted")});
     std::vector<std::size_t> replacements;
-    // Named motion replacement commits only after mandatory preparation and backend startup.
-    const bool defer_replacement = staged_motion(operation);
+    // Live finite operations replace only after all backend preparation
+    // succeeds. Without a realizer, ordinary logical operations are admitted
+    // synchronously; named motions retain their explicit startup barrier.
+    const bool defer_replacement = m_operation_backend || staged_motion(operation);
     if (const auto target = finite_target(operation); target && !defer_replacement) {
         for (std::size_t index = 0; index < m_records.size(); ++index) {
             const auto current_target = finite_target(m_records[index].operation);
@@ -634,7 +636,8 @@ PresentationCoordinator::acknowledge(const BackendOperationAcknowledgement& ackn
             !record->running_reacknowledgement_allowed)
             return Result<void, Diagnostics>::failure({diagnostic(
                 "presentation.duplicate_acknowledgement", "Operation is already running")});
-        if (staged_motion(record->operation)) {
+        if (finite_target(record->operation) &&
+            (m_operation_backend || staged_motion(record->operation))) {
             const auto target = finite_target(record->operation);
             for (auto& previous : m_records) {
                 if (previous.lifecycle.metadata.sequence.number() >=
@@ -790,18 +793,22 @@ PresentationCoordinator::reconcile_snapshot(const RuntimePresentationSnapshot& s
         return Result<void, Diagnostics>::failure(
             {diagnostic("presentation.snapshot_revision_conflict",
                         "A snapshot revision cannot identify two different desired-state values")});
+    const auto previous_activity = m_checkpoint_status.reconstructible_activity;
+    const auto previous_checkpoint_revision = m_checkpoint_status.revision;
     auto activity_updated = update_reconstructible_activity(snapshot);
     if (!activity_updated)
         return activity_updated;
-    m_snapshot = snapshot;
-    if (m_reconciled_revision && *m_reconciled_revision == snapshot.revision)
-        return Result<void, Diagnostics>::success();
-    if (!m_snapshot_backend)
-        return Result<void, Diagnostics>::success();
-    auto reconciled = m_snapshot_backend->reconcile(snapshot);
-    if (reconciled)
+    if (m_snapshot_backend && m_reconciled_revision != snapshot.revision) {
+        auto reconciled = m_snapshot_backend->reconcile(snapshot);
+        if (!reconciled) {
+            m_checkpoint_status.reconstructible_activity = previous_activity;
+            m_checkpoint_status.revision = previous_checkpoint_revision;
+            return reconciled;
+        }
         m_reconciled_revision = snapshot.revision;
-    return reconciled;
+    }
+    m_snapshot = snapshot;
+    return Result<void, Diagnostics>::success();
 }
 
 Result<void, Diagnostics> PresentationCoordinator::deliver_pending()

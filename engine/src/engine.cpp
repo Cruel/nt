@@ -343,7 +343,14 @@ Engine::Impl::Impl()
       m_stage_presentation(
           m_world_presentation_resources,
           [this](Rect viewport) { return m_renderer.allocate_stage_surface(viewport); }),
-      m_stage_hotspots(m_stage_presentation), m_stage_transitions(m_stage_presentation),
+      m_stage_hotspots(m_stage_presentation),
+      m_stage_transitions(m_stage_presentation,
+                          [this](WorldTransitionVisualKind kind) {
+                              return m_renderer.reserve_world_transition_surfaces(
+                                  kind == WorldTransitionVisualKind::Dissolve
+                                      ? WorldTransitionSceneMode::Dual
+                                      : WorldTransitionSceneMode::SourceOnly);
+                          }),
       m_audio(make_miniaudio_backend()),
       m_screenshot_service(m_renderer, *m_job_execution.executor),
       m_checkpoint_thumbnail_captures(m_screenshot_service),
@@ -3700,6 +3707,10 @@ void Engine::Impl::render()
     const auto& clocks = m_game_host_values.frame_clock;
     const float unscaled_time_seconds =
         std::chrono::duration<float>(clocks.unscaled_presentation_time).count();
+    m_runtime_ui.begin_frame(clocks);
+    // UI updates can enqueue presentation work before this frame chooses its render passes.
+    (void)m_game_host.flush_runtime_presentation();
+
     ShaderStandardInputs shader_inputs;
     shader_inputs.time_seconds = unscaled_time_seconds;
     shader_inputs.paint_dimensions = {static_cast<float>(m_renderer.reference_width()),
@@ -3765,8 +3776,6 @@ void Engine::Impl::render()
         m_renderer.world_transition_framebuffer(WorldCompositionPass::Source),
         m_renderer.world_transition_framebuffer(WorldCompositionPass::Target),
         transition.has_value() && transition_surfaces_ready);
-    m_runtime_ui.begin_frame(clocks);
-    (void)m_game_host.flush_runtime_presentation();
 
     const auto render_ordered_world_overlay =
         [&](bool source, const std::vector<OrderedWorldOverlayBatch>& batches) {

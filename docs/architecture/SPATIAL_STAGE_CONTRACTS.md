@@ -135,12 +135,13 @@ dormant Stage mounts while the foreground output stays visible; the mounts disap
 when the invocation completes or is cancelled. Changes to the Stage registry participate
 in runtime publication independently of changes to the legacy snapshot.
 
-The #656 intermediate save contract uses the `sc2:` prefix and persists Stage Node desired
-transform overrides by durable owner and node key. Restore remaps owners and resolves keys
+The `sc2:` Save Contract persists Stage Node desired state by durable owner and node key.
+Restore remaps owners and resolves keys
 against mounted occurrences; missing nodes under mounted owners are dropped with a diagnostic
 after successful runtime publication. Overrides under dormant owners are retained. The Stage
 snapshot exposes the resolved desired state and changes to it advance the presentation revision.
-Legacy family save records are still present pending the authoritative operation/save cutover.
+V1 presentation state stores these records in `stageNodes`. The strict V1 codec rejects the
+former family arrays.
 
 Canvas output evaluation uses the same camera/parallax and hierarchical transform matrices
 for Sprite corners and Input Region picking, including source UVs for alpha sampling.
@@ -165,10 +166,12 @@ changes in those bounds do not require another allocation. Flatten materials sam
 premultiplied group image. Camera-to-surface outputs also own a generation and are producers,
 not visible viewport outputs. Direct Canvas outputs need no additional surface.
 Candidate allocation or resize failure releases the candidate's generations without replacing
-the previously retained frame. Transition color-target replacement likewise prepares its new
-targets before retiring the previous ones. The RenderHost reserves 24 producer views ahead of
-the normal presentation views, including on Web; native video conversion uses the preceding
-232 views. Both targets use a 512-view bgfx configuration.
+the previously retained frame. Whole-stage operation startup reserves the current-size color
+targets before replacing a running operation. The frame binds render passes after flushing
+presentation facts so its render plan and framebuffer bindings use the same operation.
+The RenderHost reserves 24 producer views ahead of the normal presentation views, including
+on Web. Native video conversion uses the preceding 232 views. Both targets use a 512-view
+bgfx configuration.
 
 Finite Sprite material transitions resolve the legacy instruction selector to concrete mounted
 node/attachment keys and interpolate uniform values between the retained endpoint revisions.
@@ -176,9 +179,8 @@ The source and target endpoint values must both match, so a more specific inheri
 is not inadvertently animated. Layout and Postprocess material sampling still need migration.
 
 The remaining cutover work includes named Render Surface consumers and LayoutSurface
-attachments, Input Region highlights and fully sampled transition picking, the authoritative
-operation payload and save-record migration, and end-to-end atomic host admission of transition
-surfaces and presentation frames.
+attachments, Input Region highlights and fully sampled transition picking, and end-to-end
+atomic host admission of transition surfaces and presentation frames.
 
 Disposable transform samples do not enter saved state or semantic interaction messages.
 A live admitted Region resolves to its stable gameplay target before dispatch; a typed

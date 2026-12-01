@@ -1010,6 +1010,16 @@ std::uint16_t Renderer::postprocess_framebuffer(PostprocessScope scope) const no
 
 bool Renderer::prepare_world_transition_surfaces(WorldTransitionSceneMode mode)
 {
+    return admit_world_transition_surfaces(mode, true);
+}
+
+bool Renderer::reserve_world_transition_surfaces(WorldTransitionSceneMode mode)
+{
+    return admit_world_transition_surfaces(mode, false);
+}
+
+bool Renderer::admit_world_transition_surfaces(WorldTransitionSceneMode mode, bool bind_passes)
+{
     if (!m_initialized)
         return false;
     const auto world_width = static_cast<std::uint16_t>(std::max(world_raster().size.width, 1));
@@ -1064,35 +1074,37 @@ bool Renderer::prepare_world_transition_surfaces(WorldTransitionSceneMode mode)
     for (std::size_t index = required_scene_count; index < scene_targets.size(); ++index)
         scene_targets[index] = {};
 
-    std::vector<RenderPassDeclaration> declarations{
-        {world_targets[0], {}, ViewWorldSourceBackground, ViewWorldSourceContent},
-        {world_targets[1], {}, ViewWorldTargetBackground, ViewWorldTargetContent}};
-    for (const auto pass : {WorldCompositionPass::Source, WorldCompositionPass::Target}) {
-        if (!transition_mode_uses_pass(mode, pass))
-            continue;
-        const auto index = transition_scene_target_index(mode, pass);
-        const auto view = transition_scene_composite_view(pass);
-        declarations.push_back({scene_targets[index],
-                                {world_targets[transition_world_target_index(pass)]},
-                                view,
-                                static_cast<std::uint16_t>(pass == WorldCompositionPass::Source
-                                                               ? ViewWorldSourceOverlayEnd
-                                                               : ViewWorldTargetOverlayEnd)});
-    }
-    if (!m_render_host->declare_passes(declarations))
-        return rollback();
-    const auto bind_world = [&](bgfx::ViewId background, bgfx::ViewId content,
-                                RenderSurface target) {
-        return bind_surface_target(background, target) && bind_surface_target(content, target);
-    };
-    if (!bind_world(ViewWorldSourceBackground, ViewWorldSourceContent, world_targets[0]) ||
-        !bind_world(ViewWorldTargetBackground, ViewWorldTargetContent, world_targets[1]))
-        return rollback();
-    for (const auto pass : {WorldCompositionPass::Source, WorldCompositionPass::Target})
-        if (transition_mode_uses_pass(mode, pass) &&
-            !bind_surface_target(transition_scene_composite_view(pass),
-                                 scene_targets[transition_scene_target_index(mode, pass)]))
+    if (bind_passes) {
+        std::vector<RenderPassDeclaration> declarations{
+            {world_targets[0], {}, ViewWorldSourceBackground, ViewWorldSourceContent},
+            {world_targets[1], {}, ViewWorldTargetBackground, ViewWorldTargetContent}};
+        for (const auto pass : {WorldCompositionPass::Source, WorldCompositionPass::Target}) {
+            if (!transition_mode_uses_pass(mode, pass))
+                continue;
+            const auto index = transition_scene_target_index(mode, pass);
+            const auto view = transition_scene_composite_view(pass);
+            declarations.push_back({scene_targets[index],
+                                    {world_targets[transition_world_target_index(pass)]},
+                                    view,
+                                    static_cast<std::uint16_t>(pass == WorldCompositionPass::Source
+                                                                   ? ViewWorldSourceOverlayEnd
+                                                                   : ViewWorldTargetOverlayEnd)});
+        }
+        if (!m_render_host->declare_passes(declarations))
             return rollback();
+        const auto bind_world = [&](bgfx::ViewId background, bgfx::ViewId content,
+                                    RenderSurface target) {
+            return bind_surface_target(background, target) && bind_surface_target(content, target);
+        };
+        if (!bind_world(ViewWorldSourceBackground, ViewWorldSourceContent, world_targets[0]) ||
+            !bind_world(ViewWorldTargetBackground, ViewWorldTargetContent, world_targets[1]))
+            return rollback();
+        for (const auto pass : {WorldCompositionPass::Source, WorldCompositionPass::Target})
+            if (transition_mode_uses_pass(mode, pass) &&
+                !bind_surface_target(transition_scene_composite_view(pass),
+                                     scene_targets[transition_scene_target_index(mode, pass)]))
+                return rollback();
+    }
 
     // Only retire the previous generations after all replacement allocations
     // and pass declarations have been admitted.
@@ -1117,6 +1129,9 @@ bool Renderer::prepare_world_transition_surfaces(WorldTransitionSceneMode mode)
     m_world_transition_surface_diagnostics.peak_native_scene_targets =
         std::max(m_world_transition_surface_diagnostics.peak_native_scene_targets,
                  static_cast<std::uint32_t>(required_scene_count));
+
+    if (!bind_passes)
+        return true;
 
     const auto configure_world = [&](bgfx::ViewId background, bgfx::ViewId content,
                                      RenderSurface target) {

@@ -159,6 +159,9 @@ public:
         return m_postprocess_surface_diagnostics;
     }
     [[nodiscard]] bool prepare_world_transition_surfaces(WorldTransitionSceneMode mode);
+    // Allocate and admit writable generations before a finite operation starts.
+    // No render-pass declarations or GPU submissions are made by reservation.
+    [[nodiscard]] bool reserve_world_transition_surfaces(WorldTransitionSceneMode mode);
     void retire_world_transition_surfaces();
     void composite_world_surface_to_transition_scene(WorldCompositionPass pass);
     void composite_world_transition_scene(WorldCompositionPass pass, float opacity = 1.0f);
@@ -247,6 +250,8 @@ private:
     void destroy_ordinary_world_surface();
     void destroy_postprocess_surface();
     void destroy_world_transition_surfaces();
+    [[nodiscard]] bool admit_world_transition_surfaces(WorldTransitionSceneMode mode,
+                                                       bool bind_passes);
     void create_text();
     void destroy_text();
     void resize_text();

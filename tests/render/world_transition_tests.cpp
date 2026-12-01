@@ -386,6 +386,67 @@ TEST_CASE("Stage transitions retain both revisions and obey their clock domain",
     CHECK_FALSE(transitions.render_state());
 }
 
+TEST_CASE("Stage transition reservation failure preserves the admitted operation",
+          "[spatial][stage-backend]")
+{
+    EmptyWorldResources resources;
+    StagePresentationBackend stages(resources);
+    const auto empty = std::make_shared<const StageSnapshot>();
+    for (const auto revision : {1u, 2u, 3u})
+        REQUIRE(stages.reconcile(empty, PresentationSnapshotRevision::from_number(revision),
+                                 {1280, 720}));
+    bool allow = true;
+    StageTransitionBackend transitions(stages, [&](WorldTransitionVisualKind) { return allow; });
+    PresentationCoordinator coordinator(nullptr, &transitions);
+    auto initial =
+        std::get<SceneTransitionGroupOperation>(delivery(1, LayoutClockDomain::Gameplay).operation);
+    const auto first = coordinator.accept(PresentationOperation{initial});
+    REQUIRE(first);
+    REQUIRE(coordinator.deliver_pending());
+    auto facts = transitions.take_acknowledgements();
+    REQUIRE(facts.size() == 1);
+    REQUIRE(std::holds_alternative<BackendOperationRunning>(facts.front().fact));
+    REQUIRE(coordinator.acknowledge(facts.front()));
+
+    RuntimeClockUpdate clocks;
+    clocks.gameplay_delta = std::chrono::milliseconds{25};
+    transitions.advance(clocks);
+    const auto prior = transitions.render_state();
+    REQUIRE(prior);
+    auto replacement = initial;
+    replacement.common = common(2, 2, 3);
+    replacement.kind = compiled::TransitionKind::Dissolve;
+    replacement.color.reset();
+    allow = false;
+    const auto rejected = coordinator.accept(PresentationOperation{replacement});
+    REQUIRE(rejected);
+    REQUIRE(coordinator.deliver_pending());
+    facts = transitions.take_acknowledgements();
+    REQUIRE(facts.size() == 1);
+    const auto* failure = std::get_if<BackendOperationFailed>(&facts.front().fact);
+    REQUIRE(failure);
+    CHECK(failure->diagnostic.code == "presentation.world_transition_surface_failed");
+    REQUIRE(coordinator.acknowledge(facts.front()));
+    CHECK(transitions.render_state() == prior);
+    CHECK(std::holds_alternative<PresentationOperationRunning>(coordinator.lifecycles()[0].state));
+    CHECK(std::holds_alternative<PresentationOperationFailed>(coordinator.lifecycles()[1].state));
+    CHECK(transitions.active_revisions() ==
+          std::vector{PresentationSnapshotRevision::from_number(1),
+                      PresentationSnapshotRevision::from_number(2)});
+
+    allow = true;
+    replacement.common.id = PresentationOperationId::from_number(3);
+    const auto accepted = coordinator.accept(PresentationOperation{replacement});
+    REQUIRE(accepted);
+    REQUIRE(coordinator.deliver_pending());
+    facts = transitions.take_acknowledgements();
+    REQUIRE(facts.size() == 1);
+    REQUIRE(coordinator.acknowledge(facts.front()));
+    CHECK(std::holds_alternative<PresentationOperationReplaced>(coordinator.lifecycles()[0].state));
+    REQUIRE(transitions.render_state());
+    CHECK(transitions.render_state()->operation == accepted.value().metadata.operation);
+}
+
 TEST_CASE("Stage material transition samples only its addressed Sprite", "[spatial][stage-backend]")
 {
     EmptyWorldResources resources;

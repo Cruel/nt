@@ -488,6 +488,12 @@ StageTransitionBackend::realize(const core::CoordinatedOperationDelivery& delive
                                                  started.error()});
         return Result::success();
     }
+    if (const auto* whole = std::get_if<WholeStage>(&*effect);
+        whole && m_admit_whole_stage && !m_admit_whole_stage(whole->kind)) {
+        (void)clock(common.clock).cancel(started.value());
+        return reject("presentation.world_transition_surface_failed",
+                      "Failed to reserve all candidate transition surface generations");
+    }
     // Replacement is admitted only after the new operation prepared successfully.
     for (auto it = m_active.begin(); it != m_active.end();) {
         if (it->target == domain) {

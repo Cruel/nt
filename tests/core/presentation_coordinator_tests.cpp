@@ -313,10 +313,15 @@ TEST_CASE("coordinator snapshot reconciliation is idempotent and operation deliv
 
     auto next_snapshot = snapshot;
     next_snapshot.revision = PresentationSnapshotRevision::from_number(8);
+    const auto previous_checkpoint = coordinator.checkpoint_status();
     backend.fail_reconcile = true;
     auto failed_reconcile = coordinator.reconcile_snapshot(next_snapshot);
     REQUIRE_FALSE(failed_reconcile);
     CHECK(failed_reconcile.error().front().code == "fake.reconcile");
+    CHECK(coordinator.desired_snapshot() == snapshot);
+    CHECK(coordinator.checkpoint_status().revision == previous_checkpoint.revision);
+    CHECK(coordinator.checkpoint_status().reconstructible_activity ==
+          previous_checkpoint.reconstructible_activity);
     REQUIRE(coordinator.reconcile_snapshot(next_snapshot));
     REQUIRE(coordinator.reconcile_snapshot(next_snapshot));
     CHECK(backend.snapshot_attempts == std::vector<std::uint64_t>{7, 8, 8});
