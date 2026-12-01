@@ -30,7 +30,14 @@ public:
     {
         return std::nullopt;
     }
-    [[nodiscard]] virtual bool alpha_hit(float, float) const noexcept { return false; }
+    [[nodiscard]] bool alpha_hit(float u, float v) const noexcept
+    {
+        return alpha_at(u, v).value_or(0.0f) > 0.0f;
+    }
+    [[nodiscard]] virtual std::optional<float> alpha_at(float, float) const noexcept
+    {
+        return std::nullopt;
+    }
 };
 
 struct PreparedSpriteVisual {

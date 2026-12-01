@@ -616,9 +616,9 @@ public:
     {
         return m_alpha && m_alpha->ready() ? std::optional{m_alpha->texture()} : std::nullopt;
     }
-    bool alpha_hit(float u, float v) const noexcept override
+    std::optional<float> alpha_at(float u, float v) const noexcept override
     {
-        return m_alpha && m_alpha->hit(u, v);
+        return m_alpha ? m_alpha->alpha_at(u, v) : std::nullopt;
     }
     bool sample_ready(std::uint64_t time_ms) const noexcept override
     {

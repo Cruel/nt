@@ -145,6 +145,9 @@ former family arrays.
 
 Canvas output evaluation uses the same camera/parallax and hierarchical transform matrices
 for Sprite corners and Input Region picking, including source UVs for alpha sampling.
+Input Regions compare their threshold against the retained source alpha sample. Images with
+binary alpha use a bit per pixel. Images with partial alpha retain one byte per pixel.
+Video picking samples the alpha page used by the current mask texture.
 `StagePresentationBackend` realizes these outputs directly, sharing Sprite resource leases
 and animation clocks across Camera outputs, retaining predecessor revisions, and admitting
 all candidate viewport outputs together. The Stage snapshot travels with the presentation

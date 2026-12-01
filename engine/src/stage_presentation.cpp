@@ -153,18 +153,11 @@ bool sample_sprite(StageSpriteResource& sprite, const core::RuntimeClockUpdate& 
     return changed || (after ? after->handle : UINT16_MAX) != handle;
 }
 
-std::optional<float> coverage_alpha(const assets::TextureAsset* texture, Vec2 uv, float threshold)
+std::optional<float> coverage_alpha(const assets::TextureAsset* texture, Vec2 uv)
 {
     if (!texture || !texture->alpha_coverage)
         return std::nullopt;
-    // Legacy alpha coverage retains a nonzero-alpha bit, not an 8-bit sample.
-    // It can exactly answer the authored nonzero-alpha predicate. For a higher
-    // threshold, a nonzero bit alone is insufficient evidence: fail closed.
-    if (!assets::texture_alpha_coverage_contains(*texture->alpha_coverage, uv.x, uv.y))
-        return 0;
-    if (threshold > 1.0f / 255.0f)
-        return std::nullopt;
-    return 1.0f / 255.0f;
+    return assets::sample_texture_alpha_coverage(*texture->alpha_coverage, uv.x, uv.y);
 }
 
 Color multiply_color(Color a, Color b) { return {a.r * b.r, a.g * b.g, a.b * b.b, a.a * b.a}; }
@@ -1309,21 +1302,16 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
                         if (sprite == current->sprites.end())
                             continue;
                         if (const auto& video = sprite->second.resource.video_stream;
-                            video && video->has_alpha_mask()) {
-                            if (region.alpha_threshold > 1.0f / 255.0f)
-                                return std::nullopt;
-                            return video->alpha_hit(uv.x, uv.y) ? 1.0f / 255.0f : 0.0f;
-                        }
-                        return coverage_alpha(displayed_texture(sprite->second), uv,
-                                              region.alpha_threshold);
+                            video && video->has_alpha_mask())
+                            return video->alpha_at(uv.x, uv.y);
+                        return coverage_alpha(displayed_texture(sprite->second), uv);
                     }
                     return std::nullopt;
                 }
                 if (region.alpha_mask) {
                     const auto mask = current->alpha_masks.find(*region.alpha_mask);
                     if (mask != current->alpha_masks.end() && mask->second.texture_lease)
-                        return coverage_alpha(&mask->second.texture_lease->asset(), uv,
-                                              region.alpha_threshold);
+                        return coverage_alpha(&mask->second.texture_lease->asset(), uv);
                 }
                 return std::nullopt;
             });

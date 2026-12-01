@@ -86,10 +86,12 @@ public:
     {
         return presented ? std::optional<Texture>{{91}} : std::nullopt;
     }
-    bool alpha_hit(float u, float v) const noexcept override
+    std::optional<float> alpha_at(float u, float v) const noexcept override
     {
-        return presented && u >= 0.0f && u <= 1.0f && v >= 0.0f && v <= 1.0f &&
-               (page == 0 ? (u >= 0.25f && u < 0.5f) : (u >= 0.5f && u < 0.75f));
+        if (!presented || !(u >= 0.0f && u <= 1.0f && v >= 0.0f && v <= 1.0f))
+            return std::nullopt;
+        const bool opaque = page == 0 ? (u >= 0.25f && u < 0.5f) : (u >= 0.5f && u < 0.75f);
+        return opaque ? 1.0f : 0.0f;
     }
     bool sample_ready(std::uint64_t ms) const noexcept override
     {

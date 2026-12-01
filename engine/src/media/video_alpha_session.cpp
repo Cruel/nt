@@ -70,16 +70,16 @@ public:
         return m_presented ? Texture{m_textures[m_current].idx} : Texture{};
     }
 
-    bool hit(float u, float v) const noexcept override
+    std::optional<float> alpha_at(float u, float v) const noexcept override
     {
         if (!m_presented || !std::isfinite(u) || !std::isfinite(v) || u < 0.0f || v < 0.0f ||
             u > 1.0f || v > 1.0f)
-            return false;
+            return std::nullopt;
         const auto x = std::min(static_cast<std::uint32_t>(u * m_decoder.width()),
                                 static_cast<std::uint32_t>(m_decoder.width() - 1));
         const auto y = std::min(static_cast<std::uint32_t>(v * m_decoder.height()),
                                 static_cast<std::uint32_t>(m_decoder.height() - 1));
-        return m_decoder.alpha()[static_cast<std::size_t>(y) * m_decoder.width() + x] > 0;
+        return m_decoder.alpha()[static_cast<std::size_t>(y) * m_decoder.width() + x] / 255.0f;
     }
 
     bool ready() const noexcept override { return m_presented; }
