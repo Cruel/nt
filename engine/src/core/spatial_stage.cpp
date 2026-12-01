@@ -220,6 +220,10 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
         (canvas && node.transform.billboard != Billboard::None))
         return fail<void>("spatial.invalid_canvas_node", "Invalid Canvas placement or billboard");
     bool camera_seen = false;
+    const Mesh* panel_mesh = nullptr;
+    std::size_t mesh_count = 0;
+    std::size_t layout_count = 0;
+    bool rectangular_regions = true;
     std::set<InputRegionId> regions;
     for (const auto& attachment : node.attachments) {
         if (const auto* camera = std::get_if<Camera>(&attachment)) {
@@ -230,6 +234,7 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                                   "Duplicate, invalid, or cross-space Camera");
             camera_seen = true;
         } else if (const auto* region = std::get_if<InputRegion>(&attachment)) {
+            rectangular_regions &= std::holds_alternative<Rect>(region->shape);
             if (!regions.insert(region->id).second || !valid_region(*region) ||
                 (canvas && !std::holds_alternative<Rect>(region->shape)))
                 return fail<void>("spatial.invalid_input_region",
@@ -240,6 +245,8 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 return fail<void>("spatial.invalid_visual",
                                   "Visual needs a source, color, or Material and valid bounds");
         } else if (const auto* mesh = std::get_if<Mesh>(&attachment)) {
+            panel_mesh = mesh;
+            ++mesh_count;
             if (canvas)
                 return fail<void>("spatial.cross_space_mesh", "Mesh requires a 3D World Stage");
             if (!std::isfinite(mesh->size.x) || !std::isfinite(mesh->size.y) ||
@@ -247,8 +254,16 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 mesh->size.z <= 0)
                 return fail<void>("spatial.invalid_mesh_size",
                                   "Mesh size must be finite and positive");
+        } else if (std::holds_alternative<LayoutSurface>(attachment)) {
+            ++layout_count;
         }
     }
+    if (layout_count && (canvas || layout_count != 1 || mesh_count != 1 ||
+                         panel_mesh->primitive != MeshPrimitive::Plane || regions.size() > 1 ||
+                         !rectangular_regions))
+        return fail<void>("spatial.invalid_layout_panel",
+                          "LayoutSurface requires one plane Mesh and at most one rectangular "
+                          "Input Region on the same World Stage Node");
     if (space == StageSpace::World3D && node.flatten)
         return fail<void>("spatial.cross_space_flatten", "Group flatten requires a Canvas Stage");
     return Result<void, Diagnostics>::success();
@@ -837,6 +852,16 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
         if (!world)
             return fail<WorldStageOutputFrame>("spatial.invalid_billboard",
                                                "Invalid evaluated World billboard");
+        const LayoutSurface* layout_surface = nullptr;
+        std::optional<Rect> panel;
+        for (const auto& attachment : node.attachments)
+            if (const auto* layout = std::get_if<LayoutSurface>(&attachment))
+                layout_surface = layout;
+        if (layout_surface)
+            for (const auto& attachment : node.attachments)
+                if (const auto* mesh = std::get_if<Mesh>(&attachment);
+                    mesh && mesh->primitive == MeshPrimitive::Plane)
+                    panel = Rect{-mesh->size.x / 2, -mesh->size.y / 2, mesh->size.x, mesh->size.y};
         const auto append_draw = [&](std::size_t attachment_index, auto attachment,
                                      WorldPrimitive shape, bool transparent, Vec3 center) {
             const auto depth = -transform_point(matrices->view, transform_point(*world, center)).z;
@@ -861,10 +886,12 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         ? WorldPrimitive{Rect{-s.x / 2, -s.y / 2, s.x, s.y}}
                         : WorldPrimitive{InputBox{{-s.x / 2, -s.y / 2, -s.z / 2},
                                                   {s.x / 2, s.y / 2, s.z / 2}}};
-                append_draw(i, *mesh, shape, mesh->transparent, {});
+                append_draw(i, *mesh, shape, mesh->transparent || panel.has_value(), {});
+                if (panel && std::holds_alternative<Rect>(shape))
+                    frame.draws.back().layout_surface = *layout_surface;
             } else if (const auto* region = std::get_if<InputRegion>(&attachment);
                        region && admits_input && region->admits_input) {
-                regions.push_back({node.occurrence, *region, *world});
+                regions.push_back({node.occurrence, *region, *world, panel});
             }
         }
         std::sort(regions.begin(), regions.end(), [](const auto& a, const auto& b) {
@@ -902,6 +929,12 @@ std::optional<SpatialHitResult> pick_world_output(const WorldStageOutputFrame& o
             (!alpha || !hit->uv ||
              !alpha_admits(target.region, alpha(target.node, target.region, *hit->uv))))
             continue;
+        if (target.panel_bounds) {
+            const auto panel = intersect_rectangle(*ray, target.world, *target.panel_bounds);
+            if (!panel)
+                continue;
+            hit->uv = panel->uv;
+        }
         candidates.push_back({hit, *hit->ray_distance});
     }
     for (const auto& draw : output.draws) {

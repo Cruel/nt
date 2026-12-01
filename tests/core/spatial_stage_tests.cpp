@@ -269,6 +269,46 @@ TEST_CASE("World output evaluates camera, billboards, draw order and occluded ra
         pick_world_output(frame.value(), {50, 50}, [](auto, const auto&, auto) { return 1.f; }));
 }
 
+TEST_CASE("LayoutSurface panels use same-node plane geometry and mesh UVs", "[spatial]")
+{
+    auto panel = node("monitor");
+    panel.transform.position = {0, 0, -4};
+    panel.attachments.emplace_back(
+        LayoutSurface{id<LayoutId>("monitor"), id<RenderSurfaceId>("screen"), std::nullopt});
+    CHECK_FALSE(validate_stage_node(panel, StageSpace::World3D));
+    panel.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Box, .size = {2, 2, 1}});
+    CHECK_FALSE(validate_stage_node(panel, StageSpace::World3D));
+    std::get<Mesh>(panel.attachments.back()).primitive = MeshPrimitive::Plane;
+    CHECK(validate_stage_node(panel, StageSpace::World3D));
+    CHECK_FALSE(validate_stage_node(panel, StageSpace::Canvas2D));
+    panel.attachments.emplace_back(
+        InputRegion{.id = id<InputRegionId>("buttons"), .shape = Rect{0, -1, 1, 2}});
+
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Orthographic3D{4, 1, 20}});
+    const auto stage_id = id<StageId>("world");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::World3D,
+                                               {camera, panel},
+                                               {{address({"camera"}), ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {mount(shell(), "main", "world")}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto output = evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                              {0, 0, 100, 100}, {});
+    REQUIRE(output);
+    REQUIRE(output.value().draws.size() == 1);
+    REQUIRE(output.value().draws.front().layout_surface);
+    CHECK(output.value().draws.front().layout_surface->surface == id<RenderSurfaceId>("screen"));
+    CHECK_FALSE(pick_world_output(output.value(), {37.5f, 50}));
+    const auto hit = pick_world_output(output.value(), {62.5f, 50});
+    REQUIRE(hit);
+    REQUIRE(hit->uv);
+    CHECK(hit->uv->x == Approx(0.75f));
+    CHECK(hit->uv->y == Approx(0.5f));
+}
+
 TEST_CASE("Saved Stage keys remap owners and distinguish direct and nested siblings", "[spatial]")
 {
     const auto project = scene_project();

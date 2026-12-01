@@ -211,6 +211,13 @@ node/attachment keys and interpolate uniform values between the retained endpoin
 The source and target endpoint values must both match, so a more specific inherited override
 is not inadvertently animated. Layout and Postprocess material sampling still need migration.
 
+An authored LayoutSurface names its Layout and Render Surface on a World Stage Node with
+one plane Mesh. The Mesh defines the panel geometry. An optional rectangular Input Region
+limits the interactive area. A ray must intersect both the region and the plane to hit an
+interactive panel. The hit reports the plane's normalized UV so that a region covering only
+part of the panel still maps into the full Layout. Omitting the Input Region makes the panel
+display only. Live LayoutSurface realization and pointer delivery are still pending.
+
 Room hotspot highlights retain their material and mask leases with the Stage. Hotspot
 bounds follow the owning Sprite's raster motion, and targeted transition picking uses the
 last submitted Canvas sample. The same Stage occurrence and Input Region own hover, cursor

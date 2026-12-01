@@ -324,12 +324,14 @@ struct WorldDraw {
     Mat4 world;
     WorldPrimitive shape;
     bool transparent;
+    std::optional<LayoutSurface> layout_surface = std::nullopt;
 };
 
 struct WorldInputTarget {
     StageOccurrenceId node;
     InputRegion region;
     Mat4 world;
+    std::optional<Rect> panel_bounds = std::nullopt;
 };
 
 struct WorldStageOutputFrame {
