@@ -99,6 +99,10 @@ public:
     LayoutRealizer(assets::AssetManager& assets, Backend& backend,
                    BorrowedBackendForTesting) noexcept;
     ~LayoutRealizer() override;
+    void set_layout_surface_slot_reservation(std::function<bool(std::uint16_t)> reserved)
+    {
+        m_layout_surface_slot_reserved = std::move(reserved);
+    }
 
     LayoutRealizer(const LayoutRealizer&) = delete;
     LayoutRealizer& operator=(const LayoutRealizer&) = delete;
@@ -161,6 +165,10 @@ public:
     set_opacity(core::MountedLayoutInstanceId instance, float opacity);
     [[nodiscard]] std::optional<std::string>
     document_id(core::MountedLayoutInstanceId instance) const;
+    // Available only while the admission callback is executing. The staged
+    // document has policy and mount context but has not been shown.
+    [[nodiscard]] std::optional<std::string>
+    candidate_document_id(core::MountedLayoutInstanceId instance) const;
     [[nodiscard]] std::optional<std::string>
     document_id(const core::ScopedLayoutInstanceId& semantic_instance) const;
     [[nodiscard]] std::optional<std::string> document_id(const core::LayoutId& layout) const;
@@ -258,6 +266,8 @@ private:
     std::optional<HostGeneration> m_host_generation;
     BackendGeneration m_backend_generation = *BackendGeneration::from_number(1);
     RealizedMap m_realized;
+    std::function<bool(std::uint16_t)> m_layout_surface_slot_reserved;
+    std::unordered_map<std::uint64_t, std::string> m_admission_documents;
     std::vector<std::string> m_focused_committed_documents;
     std::vector<std::string> m_focused_candidate_documents;
     std::unordered_map<std::string, core::LayoutVisibility> m_focused_committed_visibility;

@@ -656,6 +656,15 @@ TEST_CASE("LayoutSurface leases are shared by cameras and admitted atomically",
     }));
     CHECK(backend.revision() == first);
     CHECK(backend.frame()->layout_surfaces.begin()->second.target->surface == surface);
+    const auto before_resize = backend.generation();
+    REQUIRE_FALSE(backend.resize({200, 100}, true, [&](const auto& candidate) {
+        CHECK(candidate.layout_surfaces.begin()->second.target->extent.width == 200);
+        CHECK(candidate.layout_surfaces.begin()->second.target->surface != surface);
+        return Result<void, Diagnostics>::failure(
+            {{.code = "test.panel_admission", .message = "Rejected resized panel"}});
+    }));
+    CHECK(backend.generation() == before_resize);
+    CHECK(backend.frame()->layout_surfaces.begin()->second.target->surface == surface);
     REQUIRE(backend.resize({200, 100}));
     CHECK(backend.frame()->layout_surfaces.begin()->second.target->extent.width == 200);
     CHECK(backend.frame()->layout_surfaces.begin()->second.target->surface != surface);

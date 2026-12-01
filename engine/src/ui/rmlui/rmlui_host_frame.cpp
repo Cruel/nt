@@ -307,18 +307,36 @@ void RmlUiHost::render_context(ContextRecord& record)
     m_rendered_contexts.insert(record.context);
 }
 
+std::optional<std::uint16_t> RmlUiHost::layout_surface_slot(Rml::Context* context) const noexcept
+{
+    const auto record = std::ranges::find(m_contexts, context, &ContextRecord::context);
+    if (record == m_contexts.end() || !is_layout_surface_context(record->key))
+        return std::nullopt;
+    return static_cast<std::uint16_t>(record->key.compatibility_group);
+}
+
 bool RmlUiHost::render_layout_surface(Rml::Context* context, RenderSurfaceExtent extent,
                                       std::uint16_t framebuffer)
 {
+    return bool(submit_layout_surface(context, extent, framebuffer));
+}
+
+core::Result<void, core::Diagnostics> RmlUiHost::submit_layout_surface(Rml::Context* context,
+                                                                       RenderSurfaceExtent extent,
+                                                                       std::uint16_t framebuffer)
+{
+    using Result = core::Result<void, core::Diagnostics>;
     const auto record = std::ranges::find(m_contexts, context, &ContextRecord::context);
     if (record == m_contexts.end() || !is_layout_surface_context(record->key) || !extent.width ||
         !extent.height || framebuffer == UINT16_MAX)
-        return false;
+        return Result::failure({{.code = "stage.layout_producer_missing",
+                                 .message = "Invalid LayoutSurface context or framebuffer"}});
     const auto renderer = std::ranges::find_if(m_plane_renderers, [&](const auto& value) {
         return value.layout_surface && value.layout_surface_slot == record->key.compatibility_group;
     });
-    if (renderer == m_plane_renderers.end() || !renderer->bgfx || renderer->view_range_started)
-        return false;
+    if (renderer == m_plane_renderers.end() || !renderer->bgfx)
+        return Result::failure({{.code = "stage.layout_producer_unavailable",
+                                 .message = "LayoutSurface renderer unavailable"}});
     auto presentation = m_presentation;
     presentation.ui_raster.size = {extent.width, extent.height};
     auto metrics = record->metrics;
@@ -343,10 +361,13 @@ bool RmlUiHost::render_layout_surface(Rml::Context* context, RenderSurfaceExtent
                                     m_clocks, record->material_camera_zoom);
     backend.begin_frame(false);
     renderer->view_range_started = true;
-    context->Render();
+    const bool rendered = context->Render();
     backend.end_frame();
     m_rendered_contexts.insert(context);
-    return true;
+    if (!rendered)
+        return Result::failure({{.code = "stage.layout_producer_failed",
+                                 .message = "RmlUi Context rejected LayoutSurface rendering"}});
+    return backend.frame_result();
 }
 
 void RmlUiHost::render_contexts(bool world_source_only, bool world_target_only,

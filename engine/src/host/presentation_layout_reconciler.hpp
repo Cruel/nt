@@ -7,6 +7,7 @@
 #include "noveltea/presentation/runtime_layout_manager.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -16,6 +17,7 @@ namespace noveltea {
 
 class StagePresentationBackend;
 struct RealizedStageFrame;
+struct StageSurfacePass;
 class PresentationTransitionBackend;
 
 namespace core {
@@ -44,7 +46,9 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconcile(const core::RuntimePresentationSnapshot& snapshot,
               const presentation::LayoutPublicationAdmission& admit = {},
-              const RealizedStageFrame* stage = nullptr);
+              const RealizedStageFrame* stage = nullptr,
+              const std::function<core::Result<void, core::Diagnostics>(
+                  const StageSurfacePass&, const std::string&)>& admit_surface = {});
     [[nodiscard]] std::optional<std::string>
     surface_document(core::PresentationSnapshotRevision revision,
                      core::StageOccurrenceId node) const;

@@ -85,10 +85,11 @@ void PresentationLayoutReconciler::clear_session() noexcept
     m_project = nullptr;
 }
 
-core::Result<void, core::Diagnostics>
-PresentationLayoutReconciler::reconcile(const core::RuntimePresentationSnapshot& snapshot,
-                                        const presentation::LayoutPublicationAdmission& admit,
-                                        const RealizedStageFrame* stage)
+core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
+    const core::RuntimePresentationSnapshot& snapshot,
+    const presentation::LayoutPublicationAdmission& admit, const RealizedStageFrame* stage,
+    const std::function<core::Result<void, core::Diagnostics>(const StageSurfacePass&,
+                                                              const std::string&)>& admit_surface)
 {
     if (!m_project) {
         return core::Result<void, core::Diagnostics>::failure(
@@ -387,7 +388,29 @@ PresentationLayoutReconciler::reconcile(const core::RuntimePresentationSnapshot&
         }
         return core::Result<void, core::Diagnostics>::success();
     };
-    auto publication = m_layouts.publish(prepare, admit);
+    auto publication = m_layouts.publish(prepare, [&] {
+        using Result = core::Result<void, core::Diagnostics>;
+        if (stage && admit_surface) {
+            for (const auto& [node, surface] : stage->layout_surfaces) {
+                const auto mount = std::ranges::find_if(
+                    next, [&](const auto& entry) { return entry.second.surface_node == node; });
+                if (mount == next.end())
+                    return Result::failure({{.code = "stage.layout_producer_missing",
+                                             .message = "Candidate LayoutSurface mount missing"}});
+                auto document = m_realizer.candidate_document_id(mount->second.instance);
+                if (!document)
+                    document = m_realizer.document_id(mount->second.instance);
+                if (!document)
+                    return Result::failure(
+                        {{.code = "stage.layout_producer_missing",
+                          .message = "Candidate LayoutSurface document missing"}});
+                auto rendered = admit_surface(surface, *document);
+                if (!rendered)
+                    return rendered;
+            }
+        }
+        return admit ? admit() : Result::success();
+    });
     if (!publication)
         return publication;
     m_retained = std::move(retained);

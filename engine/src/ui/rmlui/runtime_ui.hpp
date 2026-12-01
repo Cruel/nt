@@ -96,7 +96,9 @@ public:
     void render_world_overlay_source();
     [[nodiscard]] core::Result<void, core::Diagnostics>
     render_layout_surface(const std::string& document, RenderSurfaceExtent extent,
-                          std::uint16_t framebuffer);
+                          std::uint16_t framebuffer, bool preflight = false);
+    [[nodiscard]] std::optional<std::uint16_t>
+    layout_surface_slot(const std::string& document) const noexcept;
     void render_world_overlay_target();
     using WorldOverlayExternalDraw = ui::rmlui::RmlUiHost::WorldOverlayExternalDraw;
     [[nodiscard]] bool render_world_overlay_source(std::span<const std::int32_t> external_orders,

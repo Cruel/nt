@@ -2325,35 +2325,50 @@ TEST_CASE("LayoutSurface renders premultiplied RmlUi into a projected World mesh
     REQUIRE(bgfx::isValid(capture.readback));
     capture.framebuffer = bgfx::createFrameBuffer(1, &capture.color, false);
     REQUIRE(bgfx::isValid(capture.framebuffer));
-    renderer.begin_frame();
-    bgfx::setViewFrameBuffer(bgfx_backend::ViewWorldTargetContent, capture.framebuffer);
-    bgfx::setViewClear(bgfx_backend::ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
-    REQUIRE(renderer.draw_stage_surface_passes(
-        passes,
-        [&](const LayoutSurfaceBatch&, RenderSurfaceExtent extent, std::uint16_t framebuffer) {
-            return host.render_layout_surface(context, extent, framebuffer)
-                       ? Result<void, Diagnostics>::success()
-                       : Result<void, Diagnostics>::failure(
-                             {{.code = "test.panel_render", .message = "Panel render failed"}});
-        }));
-    QuadBatch composite;
-    composite.draw({.rect = viewport, .surface_source = world.value()->surface});
-    renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
-    renderer.end_frame();
-    bgfx::TextureRegion readback_region, color_region;
-    readback_region.init(capture.readback, 0, 0, size, size);
-    color_region.init(capture.color, 0, 0, size, size);
-    bgfx::blit(0, readback_region, color_region);
-    std::vector<std::array<std::uint8_t, 4>> pixels(size * size);
-    const auto ready_frame = bgfx::read(readback_region, pixels.data());
-    bool ready = false;
-    for (unsigned frame = 0; frame < 16; ++frame) {
-        if (bgfx::frame() >= ready_frame) {
-            ready = true;
-            break;
+    unsigned submissions = 0;
+    Diagnostics submission_errors;
+    const auto render_panel = [&](RenderSurfaceExtent extent, std::uint16_t framebuffer) {
+        ++submissions;
+        auto result = host.submit_layout_surface(context, extent, framebuffer);
+        if (!result)
+            submission_errors = result.error();
+        return result;
+    };
+    const auto draw_and_read = [&] {
+        renderer.begin_frame();
+        bgfx::setViewFrameBuffer(bgfx_backend::ViewWorldTargetContent, capture.framebuffer);
+        bgfx::setViewClear(bgfx_backend::ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
+        REQUIRE(renderer.draw_stage_surface_passes(
+            passes, [&](const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t) {
+                return renderer.render_layout_surface_transaction(passes.front(), 0, false,
+                                                                  render_panel);
+            }));
+        QuadBatch composite;
+        composite.draw({.rect = viewport, .surface_source = world.value()->surface});
+        renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
+        renderer.end_frame();
+        bgfx::TextureRegion readback_region, color_region;
+        readback_region.init(capture.readback, 0, 0, size, size);
+        color_region.init(capture.color, 0, 0, size, size);
+        bgfx::blit(0, readback_region, color_region);
+        std::vector<std::array<std::uint8_t, 4>> pixels(size * size);
+        const auto ready_frame = bgfx::read(readback_region, pixels.data());
+        bool ready = false;
+        for (unsigned frame = 0; frame < 16; ++frame) {
+            if (bgfx::frame() >= ready_frame) {
+                ready = true;
+                break;
+            }
         }
-    }
-    REQUIRE(ready);
+        REQUIRE(ready);
+        return pixels;
+    };
+    // Admission submits before begin_frame; the ordinary draw must reuse that
+    // submission, not reconfigure the same private views or clear the result.
+    REQUIRE(renderer.render_layout_surface_transaction(passes.front(), 0, true, render_panel));
+    host.begin_frame({});
+    const auto pixels = draw_and_read();
+    CHECK(submissions == 1);
     const auto center = pixels[(size / 2) * size + size / 2];
     CHECK(center[0] >= 125);
     CHECK(center[0] <= 131);
@@ -2362,6 +2377,53 @@ TEST_CASE("LayoutSurface renders premultiplied RmlUi into a projected World mesh
     CHECK(center[2] == 0);
     CHECK(center[3] == 255);
     CHECK(pixels[4 * size + 4] == std::array<std::uint8_t, 4>{0, 255, 0, 255});
+
+    std::string effects;
+    for (unsigned i = 0; i < 12; ++i)
+        effects += "<div style='position:absolute;left:16px;top:16px;width:80px;"
+                   "height:80px;background-color:#00ff00;filter:blur(4px);'></div>";
+    document->SetInnerRML(effects);
+    host.begin_frame({});
+    host.update_contexts();
+    // A live, authored effect-heavy document exceeds its private pass budget.
+    // Geometry and authored panel Materials must still sample the last good image.
+    CHECK(draw_and_read() == pixels);
+    CHECK(submissions == 2);
+    REQUIRE_FALSE(submission_errors.empty());
+    CHECK(submission_errors.front().code == "stage.layout_surface_pass_capacity");
+
+    // A replacement cannot be admitted merely because its predecessor has a
+    // valid image, and rejected candidates keep their queued generations alive.
+    host.begin_frame({});
+    host.update_contexts();
+    auto candidate = renderer.allocate_stage_surface(viewport);
+    REQUIRE(candidate);
+    auto replacement = passes.front();
+    replacement.target = std::move(candidate).value();
+    const auto rejected =
+        renderer.render_layout_surface_transaction(replacement, 0, true, render_panel);
+    REQUIRE_FALSE(rejected);
+    REQUIRE_FALSE(rejected.error().empty());
+    CHECK(rejected.error().front().code == "stage.layout_surface_pass_capacity");
+    replacement.target.reset();
+    CHECK(draw_and_read() == pixels);
+    CHECK(submissions == 3);
+
+    document->SetInnerRML("");
+    REQUIRE(document->SetProperty("background-color", "rgba(0,0,255,128)"));
+    host.begin_frame({});
+    host.update_contexts();
+    submission_errors.clear();
+    const auto recovered = draw_and_read();
+    CHECK(submissions == 4);
+    CHECK(submission_errors.empty());
+    const auto recovered_center = recovered[(size / 2) * size + size / 2];
+    CHECK(recovered_center[0] == 0);
+    CHECK(recovered_center[1] >= 124);
+    CHECK(recovered_center[1] <= 131);
+    CHECK(recovered_center[2] >= 125);
+    CHECK(recovered_center[2] <= 131);
+    CHECK(recovered_center[3] == 255);
 }
 
 TEST_CASE("LayoutSurface routes UV pointer input and restores the cursor on exit", "[spatial]")

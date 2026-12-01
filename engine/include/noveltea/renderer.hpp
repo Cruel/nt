@@ -145,6 +145,13 @@ public:
             const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t)>& render_layout = {});
     [[nodiscard]] core::Result<void, core::Diagnostics>
     validate_stage_surface_passes(std::span<const StageSurfacePass> passes) const;
+    // Reserve one producer slot until the actual bgfx frame is submitted.
+    // Failed scratch rendering cannot overwrite a previously admitted panel.
+    [[nodiscard]] bool layout_surface_slot_queued(std::uint16_t slot) const noexcept;
+    [[nodiscard]] core::Result<void, core::Diagnostics> render_layout_surface_transaction(
+        const StageSurfacePass& pass, std::uint16_t slot, bool preflight,
+        const std::function<core::Result<void, core::Diagnostics>(RenderSurfaceExtent,
+                                                                  std::uint16_t)>& render);
 
     void draw_world_overlay_2d(const QuadBatch& batch, std::uint16_t view, float opacity = 1.0f);
     void composite_ordinary_world_surface();
@@ -348,6 +355,13 @@ private:
     void* m_text_renderer = nullptr;
     std::unique_ptr<bgfx_backend::RenderHost> m_render_host;
     std::uint16_t m_stage_producer_count = 0;
+    struct LayoutSurfaceSubmission {
+        std::uint16_t slot;
+        RenderSurfaceLease target;
+        core::Diagnostics errors;
+    };
+    std::vector<LayoutSurfaceSubmission> m_layout_surface_submissions;
+    std::vector<RenderSurface> m_initialized_layout_surfaces;
     std::shared_ptr<int> m_surface_lifetime;
     ShaderMaterialProject m_builtin_hotspot_materials = make_builtin_hotspot_material_project();
     std::string m_texture_status = "procedural checker";

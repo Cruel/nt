@@ -96,6 +96,10 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     void append_runtime_diagnostics(core::Diagnostics diagnostics);
     void sync_world_hotspot_cursor();
     void settle_layout_surface_pointer();
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    render_stage_layout_surface(const StageSurfacePass& pass, const std::string& document,
+                                bool preflight);
+    void resize_stage_presentation();
     void configure_assets(const EngineConfig& engine_config);
     bool load_project_shader_materials();
     bool load_compiled_project(const std::string& logical_path, bool load_title_screen = true,
@@ -230,6 +234,7 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     // Retain host-logical mouse coordinates across reference/viewport changes.
     // Touch positions never synthesize stationary mouse hover.
     std::optional<Vec2> m_panel_host_pointer;
+    bool m_stage_resize_pending = false;
     bool m_debug_ui_enabled = true;
     bool m_render_perf_logging = false;
     bool m_benchmark_frame_timing_enabled = false;

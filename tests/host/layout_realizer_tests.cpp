@@ -632,6 +632,32 @@ TEST_CASE("PresentationLayoutReconciler admits diegetic documents with their Sta
     CHECK(reconciler.surface_document(source.revision, node) == document);
     CHECK_FALSE(reconciler.surface_document(candidate.revision, node));
     CHECK(backend.visible_documents.contains(*document));
+    bool admitted = false;
+    std::optional<std::string> rejected_document;
+    REQUIRE_FALSE(reconciler.reconcile(
+        candidate,
+        [&] {
+            admitted = true;
+            return core::Result<void, core::Diagnostics>::success();
+        },
+        &frame,
+        [&](const StageSurfacePass& pass, const std::string& staged) {
+            CHECK(std::get<LayoutSurfaceBatch>(pass.content).revision == candidate.revision);
+            CHECK(staged != *document);
+            CHECK(backend.document_exists(staged));
+            CHECK_FALSE(backend.visible_documents.contains(staged));
+            CHECK(backend.visible_documents.contains(*document));
+            rejected_document = staged;
+            return core::Result<void, core::Diagnostics>::failure(
+                {{.code = "stage.layout_surface_pass_capacity",
+                  .message = "Exhausted private RmlUi views"}});
+        }));
+    REQUIRE(rejected_document);
+    CHECK_FALSE(admitted);
+    CHECK_FALSE(backend.document_exists(*rejected_document));
+    CHECK(reconciler.current_revision() == source.revision);
+    CHECK(reconciler.surface_document(source.revision, node) == document);
+    CHECK(backend.visible_documents.contains(*document));
     REQUIRE(reconciler.reconcile(candidate, {}, &frame));
     CHECK(reconciler.surface_document(source.revision, node) == document);
     REQUIRE(reconciler.surface_document(candidate.revision, node));
@@ -710,6 +736,33 @@ TEST_CASE("LayoutRealizer reserves distinct diegetic producer slots before stagi
     CHECK(failed.error().front().code == "stage.layout_surface_pass_capacity");
     CHECK(backend.order == old_order);
     CHECK(realizer.realized_count() == layout_surface_producer_capacity);
+}
+
+TEST_CASE("LayoutRealizer excludes a retired but queued panel producer slot", "[spatial]")
+{
+    assets::AssetManager assets;
+    FakeLayoutBackend backend;
+    LayoutRealizer realizer(assets, backend, LayoutRealizer::BorrowedBackendForTesting{});
+    const auto project = load_project("minimal.json");
+    REQUIRE(realizer.bind_session(project, *HostGeneration::from_number(7)));
+    bool slot_zero_queued = true;
+    realizer.set_layout_surface_slot_reservation(
+        [&](std::uint16_t slot) { return slot_zero_queued && slot == 0; });
+    auto panel = memory_layout(1, "new-panel", 0, "<rml><body>panel</body></rml>");
+    panel.composition_group = core::PresentationCompositionGroup::LayoutSurface;
+    panel.mounted.policy.plane = core::PresentationPlane::WorldContent;
+    REQUIRE(realizer.reconcile_layouts({panel}));
+    REQUIRE_FALSE(backend.context_policies.empty());
+    CHECK(backend.context_policies.back().compatibility_group == 1);
+    slot_zero_queued = false;
+    auto next_panel = memory_layout(2, "next-panel", 0, "<rml><body>panel</body></rml>");
+    next_panel.composition_group = core::PresentationCompositionGroup::LayoutSurface;
+    next_panel.mounted.policy.plane = core::PresentationPlane::WorldContent;
+    REQUIRE(realizer.reconcile_layouts({panel, next_panel}));
+    REQUIRE_FALSE(backend.context_policies.empty());
+    CHECK(std::ranges::any_of(backend.context_policies, [](const auto& context) {
+        return context.compatibility_group == 0;
+    }));
 }
 
 TEST_CASE("LayoutRealizer deterministically reconciles logical mounted Layout state")

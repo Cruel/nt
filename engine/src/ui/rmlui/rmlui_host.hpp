@@ -168,6 +168,11 @@ public:
     void render_world_overlay_source();
     [[nodiscard]] bool render_layout_surface(Rml::Context* context, RenderSurfaceExtent extent,
                                              std::uint16_t framebuffer);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    submit_layout_surface(Rml::Context* context, RenderSurfaceExtent extent,
+                          std::uint16_t framebuffer);
+    [[nodiscard]] std::optional<std::uint16_t>
+    layout_surface_slot(Rml::Context* context) const noexcept;
     void render_world_overlay_target();
     [[nodiscard]] bool render_world_overlay_source(std::span<const std::int32_t> external_orders,
                                                    const WorldOverlayExternalDraw& draw_external);

@@ -147,6 +147,11 @@ public:
     create_color_surface(RenderSurfaceExtent extent);
     [[nodiscard]] core::DiagnosticResult<RenderSurface>
     create_color_depth_surface(RenderSurfaceExtent extent);
+    // Private scratch storage for the panel producer slots, outside the
+    // public generation-checked surface pool and its admission capacity.
+    [[nodiscard]] core::DiagnosticResult<RenderSurfaceResource>
+    layout_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent);
+    void retire_idle_layout_surface_scratch();
     [[nodiscard]] static Rect surface_uv(Rect logical_uv = {0, 0, 1, 1}) noexcept;
     [[nodiscard]] bool release_surface(RenderSurface surface);
     [[nodiscard]] bool live(RenderSurface surface) const noexcept
@@ -216,6 +221,12 @@ private:
     void* m_android_native_window = nullptr;
 #endif
     RenderSurfacePool m_surfaces;
+    struct LayoutSurfaceScratch {
+        std::optional<RenderSurfaceResource> resource;
+        RenderSurfaceExtent extent{};
+        bool used = false;
+    };
+    std::array<LayoutSurfaceScratch, RenderSurfacePool::capacity> m_layout_surface_scratch{};
     FrameSurfaceProducers m_frame_producers;
 };
 

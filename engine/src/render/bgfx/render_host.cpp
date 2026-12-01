@@ -505,6 +505,55 @@ RenderHost::create_color_depth_surface(RenderSurfaceExtent extent)
     return create_surface(extent, true);
 }
 
+core::DiagnosticResult<RenderSurfaceResource>
+RenderHost::layout_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent)
+{
+    using Result = core::DiagnosticResult<RenderSurfaceResource>;
+    static_assert(RenderSurfacePool::capacity == layout_surface_producer_capacity);
+    if (!m_initialized || slot >= m_layout_surface_scratch.size() || !extent.width ||
+        !extent.height)
+        return Result::failure(
+            {"stage.layout_surface_scratch_invalid", "Invalid LayoutSurface scratch reservation"});
+    auto& scratch = m_layout_surface_scratch[slot];
+    if (!scratch.resource || scratch.extent != extent) {
+        const auto* caps = bgfx::getCaps();
+        if (!caps || extent.width > caps->limits.maxTextureSize ||
+            extent.height > caps->limits.maxTextureSize)
+            return Result::failure({"stage.layout_surface_scratch_invalid",
+                                    "LayoutSurface scratch extent unavailable"});
+        const auto texture =
+            bgfx::createTexture2D(extent.width, extent.height, false, 1, bgfx::TextureFormat::RGBA8,
+                                  BGFX_TEXTURE_RT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+        if (!bgfx::isValid(texture))
+            return Result::failure({"stage.layout_surface_scratch_failed",
+                                    "LayoutSurface scratch texture allocation failed"});
+        const auto framebuffer = bgfx::createFrameBuffer(1, &texture, false);
+        if (!bgfx::isValid(framebuffer)) {
+            bgfx::destroy(texture);
+            return Result::failure({"stage.layout_surface_scratch_failed",
+                                    "LayoutSurface scratch framebuffer allocation failed"});
+        }
+        if (scratch.resource)
+            destroy_surface_resource(*scratch.resource);
+        scratch.resource = RenderSurfaceResource{texture.idx, framebuffer.idx};
+        scratch.extent = extent;
+        ++m_spatial_counters.color_target_allocations;
+    }
+    scratch.used = true;
+    return Result::success(*scratch.resource);
+}
+
+void RenderHost::retire_idle_layout_surface_scratch()
+{
+    for (auto& scratch : m_layout_surface_scratch) {
+        if (!scratch.used && scratch.resource) {
+            destroy_surface_resource(*scratch.resource);
+            scratch.resource.reset();
+        }
+        scratch.used = false;
+    }
+}
+
 core::DiagnosticResult<RenderSurface> RenderHost::create_surface(RenderSurfaceExtent extent,
                                                                  bool with_depth)
 {
@@ -631,6 +680,11 @@ void RenderHost::shutdown()
     m_spatial_counters = {};
     m_spatial_views.reset();
     m_surfaces.invalidate(destroy_surface_resource);
+    for (auto& scratch : m_layout_surface_scratch) {
+        if (scratch.resource)
+            destroy_surface_resource(*scratch.resource);
+        scratch = {};
+    }
     bgfx::shutdown();
     m_initialized = false;
 #if defined(NOVELTEA_PLATFORM_ANDROID)

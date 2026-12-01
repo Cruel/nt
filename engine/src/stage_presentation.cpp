@@ -1348,8 +1348,8 @@ StagePresentationBackend::frame(core::PresentationSnapshotRevision revision) con
     return found == m_frames.end() ? nullptr : found->second.get();
 }
 
-core::Result<bool, core::Diagnostics> StagePresentationBackend::resize(Size viewport,
-                                                                       bool raster_changed)
+core::Result<bool, core::Diagnostics>
+StagePresentationBackend::resize(Size viewport, bool raster_changed, const Admission& admit)
 {
     using Result = core::Result<bool, core::Diagnostics>;
     const bool needs_surfaces =
@@ -1372,6 +1372,11 @@ core::Result<bool, core::Diagnostics> StagePresentationBackend::resize(Size view
                                  snapshot(revision));
         if (!candidate)
             return Result::failure(std::move(candidate).error());
+        if (admit) {
+            auto admitted = admit(*candidate.value());
+            if (!admitted)
+                return Result::failure(std::move(admitted).error());
+        }
         prepared.emplace(previous.get(), candidate.value());
         candidates.emplace(revision, std::move(candidate).value());
     }

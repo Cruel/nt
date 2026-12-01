@@ -636,6 +636,98 @@ Renderer::validate_stage_surface_passes(std::span<const StageSurfacePass> passes
     return valid ? Result::success() : Result::failure({std::move(valid).error()});
 }
 
+bool Renderer::layout_surface_slot_queued(std::uint16_t slot) const noexcept
+{
+    return std::ranges::find(m_layout_surface_submissions, slot, &LayoutSurfaceSubmission::slot) !=
+           m_layout_surface_submissions.end();
+}
+
+core::Result<void, core::Diagnostics> Renderer::render_layout_surface_transaction(
+    const StageSurfacePass& pass, std::uint16_t slot, bool preflight,
+    const std::function<core::Result<void, core::Diagnostics>(RenderSurfaceExtent, std::uint16_t)>&
+        render)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (!pass.target || !m_render_host->live(pass.target->surface) ||
+        slot >= layout_surface_producer_capacity || !render)
+        return Result::failure({{.code = "stage.layout_producer_unavailable",
+                                 .message = "LayoutSurface producer or target unavailable"}});
+    const auto target = pass.target->surface;
+    const bool initialized = std::ranges::find(m_initialized_layout_surfaces, target) !=
+                             m_initialized_layout_surfaces.end();
+    // Unchanged publications and retained transition sources already have a complete image.
+    if (preflight && initialized)
+        return Result::success();
+    const auto recover = [&](core::Diagnostics errors) {
+        if (!preflight && initialized) {
+            for (const auto& error : errors)
+                SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "[layout-surface] %s: %s",
+                            error.code.c_str(), error.message.c_str());
+            return Result::success();
+        }
+        return Result::failure(std::move(errors));
+    };
+    const auto queued =
+        std::ranges::find(m_layout_surface_submissions, slot, &LayoutSurfaceSubmission::slot);
+    if (queued != m_layout_surface_submissions.end()) {
+        if (queued->target->surface == target && queued->errors.empty())
+            return Result::success();
+        return recover({{.code = "stage.layout_surface_pass_capacity",
+                         .message = "LayoutSurface slot already submitted in this GPU frame"}});
+    }
+
+    const auto extent = pass.target->extent;
+    auto allocated = m_render_host->layout_surface_scratch(slot, extent);
+    if (!allocated)
+        return recover({allocated.error()});
+    const auto scratch = allocated.value();
+    // The host owns scratch for this slot. Retain the exact published/candidate
+    // generation through bgfx::frame(), even if admission subsequently rolls back.
+    const auto index = m_layout_surface_submissions.size();
+    m_layout_surface_submissions.push_back({slot,
+                                            pass.target,
+                                            {{.code = "stage.layout_producer_failed",
+                                              .message = "LayoutSurface submission pending"}}});
+    auto rendered = render(extent, scratch.framebuffer);
+    if (!rendered) {
+        m_layout_surface_submissions[index].errors = std::move(rendered).error();
+        return recover(m_layout_surface_submissions[index].errors);
+    }
+
+    const auto view = layout_surface_last_view(slot);
+    const auto texture = bgfx::TextureHandle{scratch.texture};
+    const auto framebuffer = bgfx::FrameBufferHandle{m_render_host->framebuffer_index(target)};
+    const auto program = bgfx::ProgramHandle{m_premultiplied_quad_program};
+    QuadCommand copy;
+    copy.rect = {0, 0, 1, 1};
+    copy.uv = RenderHost::surface_uv();
+    copy.texture = Texture{texture.idx};
+    copy.color = {1, 1, 1, 1};
+    if (!bgfx::isValid(texture) || !bgfx::isValid(framebuffer) || !bgfx::isValid(program) ||
+        !set_quad_buffers(copy)) {
+        m_layout_surface_submissions[index].errors = {
+            {.code = "stage.layout_surface_promotion_failed",
+             .message = "LayoutSurface copy submission unavailable"}};
+        return recover(m_layout_surface_submissions[index].errors);
+    }
+    // The panel's dedicated final view follows every private RmlUi pass. A replace
+    // copy preserves premultiplied alpha and never clears the committed target early.
+    const float ortho[16]{2, 0, 0, 0, 0, -2, 0, 0, 0, 0, 1, 0, -1, 1, 0, 1};
+    bgfx::setViewFrameBuffer(view, framebuffer);
+    bgfx::setViewRect(view, 0, 0, extent.width, extent.height);
+    bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
+    bgfx::setViewClear(view, BGFX_CLEAR_NONE);
+    bgfx::setViewTransform(view, nullptr, ortho);
+    bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, texture);
+    bgfx::setScissor(UINT16_MAX);
+    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+    m_render_host->pass(view).submit(program);
+    m_layout_surface_submissions[index].errors.clear();
+    if (!initialized)
+        m_initialized_layout_surfaces.push_back(target);
+    return Result::success();
+}
+
 core::Result<void, core::Diagnostics> Renderer::draw_stage_surface_passes(
     std::span<const StageSurfacePass> passes,
     const std::function<core::Result<void, core::Diagnostics>(

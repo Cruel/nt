@@ -439,14 +439,16 @@ Rml::RenderInterface* RmlUiHost::renderer_for(ContextKey key, const ResolvedCont
         renderer.owned = std::make_unique<HeadlessRenderInterface>();
     } else {
         const auto views =
-            layout_surface
-                ? rmlui_bgfx::ViewRange{static_cast<bgfx::ViewId>(
-                                            bgfx_backend::layout_surface_first_view(
-                                                static_cast<std::uint16_t>(
-                                                    key.compatibility_group)) +
-                                            1),
-                                        bgfx_backend::layout_surface_last_view(
-                                            static_cast<std::uint16_t>(key.compatibility_group))}
+            layout_surface            ? rmlui_bgfx::ViewRange{static_cast<bgfx::ViewId>(
+                                                       bgfx_backend::layout_surface_first_view(
+                                                           static_cast<std::uint16_t>(
+                                                               key.compatibility_group)) +
+                                                       1),
+                                                   static_cast<bgfx::ViewId>(
+                                                       bgfx_backend::layout_surface_last_view(
+                                                           static_cast<std::uint16_t>(
+                                                               key.compatibility_group)) -
+                                                       1)}
             : world_transition_source ? rmlui_bgfx_world_source_overlay_view_range()
                                       : (host_surface ? rmlui_bgfx_debugger_host_view_range()
                                                       : rmlui_bgfx_plane_view_range(key.plane));

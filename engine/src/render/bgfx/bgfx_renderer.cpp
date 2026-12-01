@@ -335,6 +335,10 @@ Renderer::ScissorRect Renderer::current_scissor() const
 void Renderer::end_frame()
 {
     m_render_host->frame();
+    m_layout_surface_submissions.clear();
+    m_render_host->retire_idle_layout_surface_scratch();
+    std::erase_if(m_initialized_layout_surfaces,
+                  [this](RenderSurface surface) { return !m_render_host->live(surface); });
     reset_native_video_upload_views();
     advance_web_video_render_epoch();
 }
@@ -417,6 +421,8 @@ bool Renderer::rebind_android_surface(void* native_window)
 
 void Renderer::shutdown()
 {
+    m_layout_surface_submissions.clear();
+    m_initialized_layout_surfaces.clear();
     m_surface_lifetime.reset();
     if (m_initialized) {
         destroy_text();

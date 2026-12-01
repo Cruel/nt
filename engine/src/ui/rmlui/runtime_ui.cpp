@@ -2814,19 +2814,52 @@ void RuntimeUI::render_world_overlay_source()
         m_state->host->render_world_overlay_source();
 }
 
+std::optional<std::uint16_t>
+RuntimeUI::layout_surface_slot(const std::string& document) const noexcept
+{
+    if (!m_state || !m_state->host || !m_state->document_registry)
+        return std::nullopt;
+    return m_state->host->layout_surface_slot(
+        m_state->document_registry->document_context(document));
+}
+
 core::Result<void, core::Diagnostics> RuntimeUI::render_layout_surface(const std::string& document,
                                                                        RenderSurfaceExtent extent,
-                                                                       std::uint16_t framebuffer)
+                                                                       std::uint16_t framebuffer,
+                                                                       bool preflight)
 {
     using Result = core::Result<void, core::Diagnostics>;
     if (!m_state || !m_state->host || !m_state->document_registry)
         return Result::failure({{.code = "stage.layout_producer_unavailable",
                                  .message = "Layout surface document host unavailable"}});
     auto* context = m_state->document_registry->document_context(document);
-    if (!context || !m_state->host->render_layout_surface(context, extent, framebuffer))
-        return Result::failure({{.code = "stage.layout_producer_failed",
-                                 .message = "Layout surface could not render: " + document}});
-    return Result::success();
+    auto* element = m_state->document_registry->document(document);
+    if (!context || !element)
+        return Result::failure({{.code = "stage.layout_producer_missing",
+                                 .message = "Layout surface document is missing: " + document}});
+    // Prepare a hidden candidate without Show/Hide (which dispatch authored lifecycle events).
+    const bool temporary_visibility = preflight && !element->IsVisible();
+    const auto previous_visibility =
+        temporary_visibility ? local_property(*element, Rml::PropertyId::Visibility) : std::nullopt;
+    if (temporary_visibility) {
+        m_state->host->set_context_clock(
+            m_state->document_registry->context_key_or_default(document));
+        element->SetProperty(Rml::PropertyId::Visibility,
+                             Rml::Property(Rml::Style::Visibility::Visible));
+        element->UpdateDocument();
+    }
+    auto rendered = (!preflight || context->Update())
+                        ? m_state->host->submit_layout_surface(context, extent, framebuffer)
+                        : Result::failure({{.code = "stage.layout_producer_failed",
+                                            .message = "LayoutSurface context update failed"}});
+    if (temporary_visibility) {
+        if (previous_visibility)
+            element->SetProperty(Rml::PropertyId::Visibility, *previous_visibility);
+        else
+            element->RemoveProperty(Rml::PropertyId::Visibility);
+        element->UpdateDocument();
+    }
+    return rendered;
 }
 
 void RuntimeUI::render_world_overlay_target()

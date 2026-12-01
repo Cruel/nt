@@ -1333,15 +1333,20 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                         auto surfaces = m_renderer.validate_stage_surface_passes(passes);
                         if (!surfaces)
                             return surfaces;
+                        const auto admit_panel = [this](const StageSurfacePass& pass,
+                                                        const std::string& document) {
+                            return render_stage_layout_surface(pass, document, true);
+                        };
                         if (!operation)
-                            return m_presentation_layouts.reconcile(snapshot, admit, &candidate);
+                            return m_presentation_layouts.reconcile(snapshot, admit, &candidate,
+                                                                    admit_panel);
                         return m_presentation_layouts.reconcile(
                             snapshot,
                             [&] {
                                 return m_stage_transitions.realize_candidate(*operation, candidate,
                                                                              snapshot, admit);
                             },
-                            &candidate);
+                            &candidate, admit_panel);
                     });
                 if (!stage)
                     return core::Result<void, core::Diagnostics>::failure(std::move(stage).error());
@@ -1748,6 +1753,8 @@ bool Engine::Impl::initialize(const PlatformConfig& config, const EngineConfig& 
                               const EngineToolingConfig& tooling_config)
 {
     SDL_Log("[engine] initializing...");
+    m_layout_realizer.set_layout_surface_slot_reservation(
+        [this](std::uint16_t slot) { return m_renderer.layout_surface_slot_queued(slot); });
     if (m_job_execution.startup_failure) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[jobs] %s: %s",
                      m_job_execution.startup_failure->code.c_str(),
@@ -2757,10 +2764,7 @@ void Engine::Impl::resize_host(const HostSurfaceMetrics& surface)
     m_runtime_ui.resize(m_presentation);
     const Size viewport{static_cast<float>(m_renderer.reference_width()),
                         static_cast<float>(m_renderer.reference_height())};
-    auto resized = m_stage_presentation.resize(viewport, true);
-    if (!resized) {
-        append_runtime_diagnostics(std::move(resized).error());
-    }
+    resize_stage_presentation();
     auto focused_resized = m_world_presentation.resize(viewport);
     if (!focused_resized)
         append_runtime_diagnostics(std::move(focused_resized).error());
@@ -3739,6 +3743,45 @@ void Engine::Impl::append_runtime_diagnostics(core::Diagnostics diagnostics)
                                            std::move(diagnostics));
 }
 
+core::Result<void, core::Diagnostics>
+Engine::Impl::render_stage_layout_surface(const StageSurfacePass& pass, const std::string& document,
+                                          bool preflight)
+{
+    const auto slot = m_runtime_ui.layout_surface_slot(document);
+    if (!slot)
+        return core::Result<void, core::Diagnostics>::failure(
+            {{.code = "stage.layout_producer_missing",
+              .message = "LayoutSurface producer context missing: " + document}});
+    return m_renderer.render_layout_surface_transaction(
+        pass, *slot, preflight, [&](RenderSurfaceExtent extent, std::uint16_t framebuffer) {
+            return m_runtime_ui.render_layout_surface(document, extent, framebuffer, preflight);
+        });
+}
+
+void Engine::Impl::resize_stage_presentation()
+{
+    const Size viewport{static_cast<float>(m_renderer.reference_width()),
+                        static_cast<float>(m_renderer.reference_height())};
+    auto resized =
+        m_stage_presentation.resize(viewport, true, [&](const RealizedStageFrame& candidate) {
+            using Result = core::Result<void, core::Diagnostics>;
+            for (const auto& [node, pass] : candidate.layout_surfaces) {
+                const auto& panel = std::get<LayoutSurfaceBatch>(pass.content);
+                const auto document = m_presentation_layouts.surface_document(panel.revision, node);
+                if (!document)
+                    return Result::failure({{.code = "stage.layout_producer_missing",
+                                             .message = "LayoutSurface resize document missing"}});
+                auto rendered = render_stage_layout_surface(pass, *document, true);
+                if (!rendered)
+                    return rendered;
+            }
+            return Result::success();
+        });
+    m_stage_resize_pending = !resized;
+    if (!resized)
+        append_runtime_diagnostics(std::move(resized).error());
+}
+
 void Engine::Impl::settle_layout_surface_pointer()
 {
     const auto* frame = using_live_stage() ? m_stage_presentation.frame() : nullptr;
@@ -3858,6 +3901,8 @@ void Engine::Impl::render()
     const auto* pointer_stage = using_live_stage() ? m_stage_presentation.frame() : nullptr;
     m_runtime_ui.begin_frame(clocks, !pointer_stage || pointer_stage->layout_surfaces.empty() ||
                                          !m_panel_host_pointer);
+    if (m_stage_resize_pending)
+        resize_stage_presentation();
     // UI updates can enqueue presentation work before this frame chooses its render passes.
     (void)m_game_host.flush_runtime_presentation();
 
@@ -4079,15 +4124,28 @@ void Engine::Impl::render()
             for (auto& pass : current_stage_plan.surfaces)
                 passes.push_back(std::move(pass));
             auto admitted = m_renderer.draw_stage_surface_passes(
-                passes, [&](const LayoutSurfaceBatch& panel, RenderSurfaceExtent extent,
-                            std::uint16_t framebuffer) {
+                passes, [&](const LayoutSurfaceBatch& panel, RenderSurfaceExtent, std::uint16_t) {
                     const auto document =
                         m_presentation_layouts.surface_document(panel.revision, panel.node);
                     if (!document)
                         return core::Result<void, core::Diagnostics>::failure(
                             {{.code = "stage.layout_producer_missing",
                               .message = "LayoutSurface document was not published"}});
-                    return m_runtime_ui.render_layout_surface(*document, extent, framebuffer);
+                    const auto* frame = m_stage_presentation.frame(panel.revision);
+                    if (!frame)
+                        return core::Result<void, core::Diagnostics>::failure(
+                            {{.code = "stage.layout_producer_missing",
+                              .message = "LayoutSurface pass was not published"}});
+                    const auto surface = frame->layout_surfaces.find(panel.node);
+                    if (surface == frame->layout_surfaces.end())
+                        return core::Result<void, core::Diagnostics>::failure(
+                            {{.code = "stage.layout_producer_missing",
+                              .message = "LayoutSurface pass was not published"}});
+                    // Transition sources retain their last complete image, rather than
+                    // rendering the hidden predecessor document over that image.
+                    return render_stage_layout_surface(surface->second, *document,
+                                                       m_stage_presentation.revision() !=
+                                                           panel.revision);
                 });
             if (!admitted) {
                 stage_passes_ready = false;
@@ -4099,8 +4157,6 @@ void Engine::Impl::render()
             }
         }
     }
-    settle_layout_surface_pointer();
-
     if (rendering_full_world_transition && stage_passes_ready) {
         if (transition_scene_plan->render_source) {
             const auto& source = source_stage_plan ? *source_stage_plan : current_stage_plan;
@@ -4216,6 +4272,9 @@ void Engine::Impl::render()
     } else {
         m_renderer.end_frame();
     }
+    // Synthetic hover events may publish runtime state. Settle only after every
+    // draw-plan consumer has finished and the reserved panel views are retired.
+    settle_layout_surface_pointer();
 }
 
 bool Engine::Impl::shutdown()

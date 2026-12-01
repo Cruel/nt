@@ -157,8 +157,8 @@ public:
     [[nodiscard]] const core::RuntimePresentationSnapshot*
     snapshot(core::PresentationSnapshotRevision revision) const noexcept;
     void invalidate_resources() noexcept { m_resources_dirty = true; }
-    [[nodiscard]] core::Result<bool, core::Diagnostics> resize(Size viewport,
-                                                               bool raster_changed = false);
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    resize(Size viewport, bool raster_changed = false, const Admission& admit = {});
     void realize(const core::RuntimeClockUpdate& clock);
     [[nodiscard]] core::Diagnostics take_diagnostics() { return std::exchange(m_diagnostics, {}); }
 

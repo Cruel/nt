@@ -205,6 +205,10 @@ if allocation at the resized extent fails.
 The RenderHost reserves 24 Stage producer views ahead of the normal presentation views, including
 on Web. Each admitted LayoutSurface document owns a stable, independent 20-view reservation
 from the 24 pooled producer slots. Native video conversion retains its original 232-view budget.
+The reservation contains one scratch clear, eighteen private RmlUi views, and one final
+replace-copy view. Private scratch storage is reused by the RenderHost independently of
+the public leased surface pool. A slot cannot be reconfigured until its queued GPU frame
+is submitted, even when the candidate is rejected or its document is unloaded.
 The 1024-view bgfx configuration accommodates these nonoverlapping ranges; Canvas-only frames
 do not allocate or submit LayoutSurface passes.
 
@@ -220,15 +224,22 @@ interactive panel. The hit reports the plane's normalized UV so that a region co
 part of the panel still maps into the full Layout. Omitting the Input Region makes the panel
 display only. Live realization admits a revision-local document with the Stage candidate and
 allocates one pooled color surface per panel occurrence, shared across observing cameras. The
-document is rendered into that surface before the World consumer, using the reference Layout
-extent and the existing RmlUi raster scaling. An authored LayoutSurface engine-2d Material may
+document is preflight-rendered before Stage admission into private scratch storage, using the
+reference Layout extent and the existing RmlUi raster scaling. Hidden candidate documents
+settle temporary CSS visibility without dispatching Show or Hide. The RmlUi frame submission
+result must succeed before a replace copy is queued into the new public surface; any failure
+rejects the candidate before publication. The already submitted image is reused by that
+frame's World consumer. Subsequent incomplete panel submissions retain the last successful
+image, including retained transition sources. Raster resize likewise admits new panel targets
+before replacing their predecessors. An authored LayoutSurface engine-2d Material may
 process the generation-checked premultiplied texture in panel UV space before the World mesh
 projects it. The Material pass retains its own pooled target and asset leases. Arbitrary authored
 World vertex programs remain outside this primitive path. Independent predecessor and candidate documents and surface leases
 survive transitions and retire together. Panel contexts do not participate in screen-space input
 or compositing. Admitted rays map UVs into the document's logical extent; capture is released on
 ray exit, pointer_leave is delivered, and centralized cursor authority hides the host cursor until
-the ray leaves or input is cancelled.
+the ray leaves or input is cancelled. Frame settlement reprojects the last stationary
+host-logical pointer after Stage submission, including after a publication or resize.
 
 Room hotspot highlights retain their material and mask leases with the Stage. Hotspot
 bounds follow the owning Sprite's raster motion, and targeted transition picking uses the

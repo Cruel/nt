@@ -1235,6 +1235,14 @@ std::optional<std::string> LayoutRealizer::document_id(core::MountedLayoutInstan
 }
 
 std::optional<std::string>
+LayoutRealizer::candidate_document_id(core::MountedLayoutInstanceId instance) const
+{
+    const auto found = m_admission_documents.find(instance.number());
+    return found == m_admission_documents.end() ? std::nullopt
+                                                : std::optional<std::string>(found->second);
+}
+
+std::optional<std::string>
 LayoutRealizer::document_id(const core::ScopedLayoutInstanceId& semantic_instance) const
 {
     std::optional<std::string> result;
@@ -1369,6 +1377,10 @@ LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recrea
     // Existing and staged panel documents can coexist throughout admission.
     // Keep their producer slots disjoint until the transaction commits.
     std::bitset<layout_surface_producer_capacity> panel_slots;
+    if (m_layout_surface_slot_reserved)
+        for (std::uint16_t slot = 0; slot < layout_surface_producer_capacity; ++slot)
+            if (m_layout_surface_slot_reserved(slot))
+                panel_slots.set(slot);
     for (const auto& [_, realized] : m_realized) {
         if (realized.desired.composition_group == core::PresentationCompositionGroup::LayoutSurface)
             panel_slots.set(realized.compatibility_group);
@@ -1380,7 +1392,8 @@ LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recrea
             const auto existing = m_realized.find(mounted.instance.number());
             if (existing != m_realized.end() &&
                 existing->second.desired.composition_group ==
-                    core::PresentationCompositionGroup::LayoutSurface) {
+                    core::PresentationCompositionGroup::LayoutSurface &&
+                existing->second.document_id == candidate.realized.document_id) {
                 candidate.realized.compatibility_group = existing->second.compatibility_group;
             } else {
                 std::size_t slot = 0;
@@ -1482,7 +1495,11 @@ LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recrea
     // Admit before showing candidates or unloading obsolete predecessors so rejected publications
     // never fire candidate show handlers or discard live predecessor DOM/widget state.
     if (admit) {
+        for (const auto& candidate : candidates)
+            m_admission_documents.emplace(candidate.realized.desired.mounted.instance.number(),
+                                          candidate.realized.document_id);
         auto admitted = admit();
+        m_admission_documents.clear();
         if (!admitted) {
             rollback();
             return admitted;
