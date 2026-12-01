@@ -142,14 +142,14 @@ struct StageNode {
     StageNodeId id;
     Transform transform{};
     CanvasPlacement canvas{};
-    std::vector<StageAttachment> attachments;
-    std::optional<CompositionId> composition;
-    std::vector<StageNode> children;
+    std::vector<StageAttachment> attachments{};
+    std::optional<CompositionId> composition = std::nullopt;
+    std::vector<StageNode> children{};
     bool visible = true;
-    std::optional<Rect> canvas_bounds;
+    std::optional<Rect> canvas_bounds = std::nullopt;
     bool flatten = false;
-    std::optional<CanvasGridMesh> grid_mesh;
-    std::optional<compiled::MaterialApplication> flatten_material;
+    std::optional<CanvasGridMesh> grid_mesh = std::nullopt;
+    std::optional<compiled::MaterialApplication> flatten_material = std::nullopt;
 };
 
 struct ViewportOutput {
@@ -196,10 +196,10 @@ struct MountedStageNode {
     CanvasPlacement canvas;
     std::vector<StageAttachment> attachments;
     bool visible = true;
-    std::optional<Rect> canvas_bounds;
+    std::optional<Rect> canvas_bounds = std::nullopt;
     bool flatten = false;
-    std::optional<CanvasGridMesh> grid_mesh;
-    std::optional<compiled::MaterialApplication> flatten_material;
+    std::optional<CanvasGridMesh> grid_mesh = std::nullopt;
+    std::optional<compiled::MaterialApplication> flatten_material = std::nullopt;
     bool operator==(const MountedStageNode&) const = default;
 };
 

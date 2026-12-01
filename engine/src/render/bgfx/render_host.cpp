@@ -71,8 +71,9 @@ RenderHost::~RenderHost() { shutdown(); }
 
 void RenderPassContext::set_camera(const core::CameraMatrices& camera) const
 {
-    const auto range = bgfx::getCaps()->homogeneousDepth ? core::ClipDepthRange::NegativeOneToOne
-                                                         : core::ClipDepthRange::ZeroToOne;
+    const auto* caps = bgfx::getCaps();
+    const auto range = (caps && caps->homogeneousDepth) ? core::ClipDepthRange::NegativeOneToOne
+                                                        : core::ClipDepthRange::ZeroToOne;
     const auto projection = core::projection_for_clip_depth(camera.projection, range);
     bgfx::setViewTransform(m_view, camera.view.data(), projection.data());
 }
