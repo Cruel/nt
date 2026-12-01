@@ -102,7 +102,7 @@ Runtime UI presentation of one exact owner-qualified Inventory. Rows project exa
 The ancestry formed when an Interactable Instance is located in an owner-local Inventory. Its direct Location remains that Inventory while its ultimate world context follows the Inventory owner chain.
 
 **Hotspot**:
-An authored pointer region that normally maps input to a semantic interaction subject or Exit navigation target. A Hotspot may instead have the explicit `none` target while its geometry is being authored or intentionally kept inert; such a Hotspot is not hit-tested at runtime. A Hotspot is not itself a gameplay object or behavior.
+A VN-semantic specialization of an Input Region that normally maps pointer input to a semantic interaction subject or Exit navigation target. A Hotspot may instead have the explicit `none` target while its geometry is being authored or intentionally kept inert; such a Hotspot is not hit-tested at runtime. A Hotspot is not itself a gameplay object or behavior.
 
 **Feature**:
 A stable owner-local semantic part of a Room or Interactable that can be targeted independently for interaction without being a top-level Project entity. A Feature has no independent Location and follows the semantic context of its owner.
@@ -116,8 +116,9 @@ A lightweight Room-owned presentation occurrence with a stable Room-local presen
 **Room Presentation**:
 The derived description of how a Room is presented in a particular presentation context, assembled from Room declarations, semantic state, and desired presentation intent. Current-Room and Scene-staged presentations are distinct contexts; a Scene may stage a Room Presentation without changing the Current Room or running Room lifecycle. A Room Presentation is not an independently authoritative or saved copy of the Room.
 
-**Room Composition**:
-The deterministic derivation of Room Presentation from Room declarations, semantic state, and scoped presentation intent. An optional composition hook may modify only a temporary presentation draft and cannot perform gameplay side effects.
+**Room Resolution**:
+The deterministic derivation of Room Presentation from Room declarations, semantic state, and scoped presentation intent. An optional resolution hook may modify only a temporary presentation draft and cannot perform gameplay side effects.
+_Avoid_: Room Composition
 
 **Exit**:
 A stable Room-owned directed navigation edge naming a target Room. Exits define authoritative Room topology; traversing one uses canonical Room lifecycle and creates a new Active Room Context even when it targets the Current Room.
@@ -280,8 +281,24 @@ Typed reconstructible intent describing what should currently exist in a present
 **Presentation Operation**:
 Ordered finite or one-shot presentation or audio work with an explicit semantic lifecycle, skip behavior, replacement target, and checkpoint policy. Operation progress is not Desired Presentation State.
 
+**Stage**:
+A spatially homogeneous presentation root owning a coordinate space (2D Canvas or 3D World), a hierarchy of Stage Nodes, active camera-to-viewport outputs, and presentation ownership. Multiple Stage outputs may compose together into a final viewport across coordinate spaces (such as a 3D World Stage layered beneath a 2D Canvas foreground Stage and Screen UI).
+
+**Stage Node**:
+A hierarchical spatial node within a Stage carrying a stable stage- and instance-qualified identity (distinguishing multiple mounted Stages under the same owner and guarding against stale remounted handles), a 2D/3D transform, and optional typed attachments such as visuals, meshes, cameras, lights, input regions, layouts, text, audio sources, or controllers.
+_Avoid_: VisualNode
+
+**Composition**:
+An immutable reusable Stage Node subtree with a declared typed contract of inputs, signals, and asset dependencies that may be instantiated multiple times with independent instance-qualified identities.
+
+**Input Region**:
+A spatial pointer hit-test attachment on a Stage Node that resolves ray or 2D pointer intersections into a structured hit result (node, region, local and world intersection positions, 3D ray distance, and optional UV coordinates and surface normal) for semantic VN targets, world-projected Layouts, or scripted controllers.
+
+**Render Surface**:
+A pooled offscreen rendering target owned by the graphics host that may receive a Stage camera output, flattened Stage Node subtree, or world-projected Layout and be sampled as a Material texture input under validated acyclic producer-before-consumer scheduling.
+
 **Camera View**:
-The engine-owned logical two-dimensional framing of one world presentation context, expressed by logical center or offset, zoom, and rotation over an identity default. It is normally a static authored View over presentation content that may be wider than the viewport, not a camera that implicitly follows a Character.
+The engine-owned projection configuration of a Stage camera (`Canvas2D`, `Orthographic3D`, or `Perspective3D`) whose spatial pose is derived solely from its owning Stage Node transform. It is normally static unless explicitly moved by a Presentation Operation or controller.
 
 **Camera Focus**:
 A temporary Presentation Operation that frames a captured presentation occurrence or Room Anchor, optionally holds, and returns to the unchanged desired Camera View. It does not continuously follow its target.
@@ -367,7 +384,7 @@ A Project-owned Lua resource imported by stable identity through the Project's V
 A Script Module explicitly referenced by a supported hook mapping and therefore loaded automatically during registry construction so its named handlers can be resolved before the Hook Registry freezes. A dedicated file paired with one definition is an editor convenience rather than exclusive module ownership or implicit top-level gameplay execution.
 
 **Pure Script Context**:
-A synchronous Lua evaluation context, such as a condition, text expression, or lifecycle guard, that may observe admitted authoritative state but cannot leave mutations in gameplay state, Lua globals, module state, closure state, or the module cache. Room Composition is a specialized Pure Script Context whose only mutable target is its temporary presentation draft.
+A synchronous Lua evaluation context, such as a condition, text expression, or lifecycle guard, that may observe admitted authoritative state but cannot leave mutations in gameplay state, Lua globals, module state, closure state, or the module cache. Room Resolution is a specialized Pure Script Context whose only mutable target is its temporary presentation draft.
 
 **Game Ready Hook**:
 The synchronous, non-yielding `on_ready` lifecycle handler that rebuilds transient Lua state after authoritative gameplay state has been established in a fresh VM. It runs for new game, reset, and save restoration, may read current gameplay state and mutate only transient Lua state, and is presented to authors as **On Game Ready**.
