@@ -288,7 +288,7 @@ else()
     target_compile_definitions(noveltea_engine PRIVATE NOVELTEA_PLATFORM_DESKTOP)
 endif()
 
-target_compile_definitions(noveltea_engine PRIVATE
+set_property(SOURCE src/engine.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     NOVELTEA_DEFAULT_RUNTIME_ASSET_ROOT="${CMAKE_BINARY_DIR}/runtime-assets/system"
     NOVELTEA_DEFAULT_PROJECT_ASSET_ROOT="${CMAKE_BINARY_DIR}/runtime-assets/project"
     NOVELTEA_DEFAULT_CACHE_ASSET_ROOT="${CMAKE_BINARY_DIR}/cache"

@@ -8,6 +8,7 @@ if(NOT NOVELTEA_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)(-[0-9A-Za-z.-]+
 endif()
 set(NOVELTEA_VERSION_CORE
     "${CMAKE_MATCH_1}.${CMAKE_MATCH_2}.${CMAKE_MATCH_3}")
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/NovelTeaLocalCacheBootstrap.cmake")
 project(noveltea VERSION ${NOVELTEA_VERSION_CORE} LANGUAGES C CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -171,6 +172,7 @@ else()
 endif()
 option(NOVELTEA_ENABLE_RENDER_PERF "Compile renderer performance counters and optional perf logging" ON)
 option(NOVELTEA_COMPILE_SHADERS "Compile bgfx shader binaries with the NovelTea host CLI's embedded shaderc" ON)
+include(NovelTeaLocalBuild)
 option(NOVELTEA_ENABLE_THREADS "Enable NovelTea job worker creation" ON)
 option(
     NOVELTEA_ENABLE_WEB_STACK_OVERFLOW_CHECK
@@ -199,6 +201,8 @@ set(NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS "JSON_NOEXCEPTION=1" CACHE STRING
 set(NOVELTEA_RMLUI_BGFX_GIT_REPOSITORY "https://github.com/Cruel/rmlui-bgfx.git" CACHE STRING "rmlui-bgfx Git repository used when NOVELTEA_FETCH_RMLUI_BGFX is enabled")
 set(NOVELTEA_RMLUI_BGFX_GIT_TAG "master" CACHE STRING "rmlui-bgfx Git ref used when NOVELTEA_FETCH_RMLUI_BGFX is enabled")
 set(NOVELTEA_LOCAL_RMLUI_BGFX_DIR "${CMAKE_SOURCE_DIR}/rmlui-bgfx" CACHE PATH "Local rmlui-bgfx checkout used when NOVELTEA_USE_LOCAL_RMLUI_BGFX is enabled")
+include(NovelTeaLocalPackages)
+include(NovelTeaCachedSources)
 
 if(NOVELTEA_TARGET_WINDOWS_10_1809)
     if(NOT WIN32)
@@ -317,8 +321,34 @@ endif()
 
 # --- bgfx: mandatory for the engine ---
 
-if(NOVELTEA_FETCH_BGFX)
+if(NOVELTEA_LOCAL_CACHE_PRODUCER STREQUAL "lief")
+    include(NovelTeaLief)
+    noveltea_provide_lief()
+    FetchContent_GetProperties(noveltea_lief SOURCE_DIR _lief_source)
+    noveltea_cache_export("LIEF::" "${_lief_source}")
+    return()
+endif()
+
+if(NOVELTEA_LOCAL_PACKAGES_ACTIVE AND NOT NOVELTEA_LOCAL_CACHE_PRODUCER)
+    set(_cache_host_tools ${NOVELTEA_BUILD_HOST_TOOLS})
+    if(NOVELTEA_PREBUILT_SHADERC_ROOT)
+        set(_cache_host_tools OFF)
+    endif()
+    noveltea_resolve_local_package(bgfx NOVELTEA_CACHE_BGFX_BUILD
+        INPUTS cmake/NovelTeaEmbeddedShaderc.cmake cmake/patch-bgfx-miniz.cmake
+            cmake/patch-bgfx-dav1d-msvc.cmake cmake/patch-bgfx-glibc228.cmake
+            cmake/patch-bgfx-shaderc-preprocess-leak.cmake cmake/patch-bimg-texturec-entry.cmake
+        OPTIONS "-DNOVELTEA_BUILD_HOST_TOOLS=${_cache_host_tools}")
+endif()
+if(NOVELTEA_CACHE_BGFX_BUILD)
+    noveltea_import_cached_bgfx("${NOVELTEA_CACHE_BGFX_BUILD}")
+elseif(NOVELTEA_LOCAL_CACHE_PRODUCER STREQUAL "rmlui" OR NOVELTEA_LOCAL_CACHE_PRODUCER STREQUAL "lief")
+    # These packages do not link the renderer.
+elseif(NOVELTEA_FETCH_BGFX)
     include(FetchContent)
+    noveltea_cached_source(source-archive
+        "https://github.com/bkaradzic/bgfx.cmake/releases/download/v${NOVELTEA_BGFX_VERSION}/bgfx.cmake.v${NOVELTEA_BGFX_VERSION}.tar.gz"
+        "${NOVELTEA_BGFX_ARCHIVE_SHA256}" _noveltea_bgfx_archive)
     unset(BGFX_DIR CACHE)
     unset(BX_DIR CACHE)
     unset(BIMG_DIR CACHE)
@@ -364,7 +394,7 @@ if(NOVELTEA_FETCH_BGFX)
 
         FetchContent_Declare(
             bgfx.cmake
-            URL https://github.com/bkaradzic/bgfx.cmake/releases/download/v${NOVELTEA_BGFX_VERSION}/bgfx.cmake.v${NOVELTEA_BGFX_VERSION}.tar.gz
+            URL "${_noveltea_bgfx_archive}"
             URL_HASH SHA256=${NOVELTEA_BGFX_ARCHIVE_SHA256}
             SOURCE_SUBDIR .
             PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/patch-bgfx-emscripten.cmake
@@ -375,7 +405,7 @@ if(NOVELTEA_FETCH_BGFX)
     else()
         FetchContent_Declare(
             bgfx.cmake
-            URL https://github.com/bkaradzic/bgfx.cmake/releases/download/v${NOVELTEA_BGFX_VERSION}/bgfx.cmake.v${NOVELTEA_BGFX_VERSION}.tar.gz
+            URL "${_noveltea_bgfx_archive}"
             URL_HASH SHA256=${NOVELTEA_BGFX_ARCHIVE_SHA256}
             SOURCE_SUBDIR .
             PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/patch-bgfx-miniz.cmake
@@ -425,7 +455,17 @@ elseif(NOT EMSCRIPTEN AND NOT CMAKE_SYSTEM_NAME STREQUAL "Android")
     find_package(bgfx CONFIG REQUIRED)
 endif()
 
-if(NOT TARGET bgfx::bgfx)
+if(NOVELTEA_LOCAL_CACHE_PRODUCER STREQUAL "bgfx")
+    set(_embedded_targets)
+    if(NOVELTEA_BUILD_HOST_TOOLS)
+        include(NovelTeaEmbeddedShaderc)
+        noveltea_configure_embedded_shaderc()
+        list(APPEND _embedded_targets noveltea_bgfx_shaderc_embedded noveltea_bimg_texturec_embedded)
+    endif()
+    noveltea_cache_export("bgfx::" "${NOVELTEA_BGFX_SOURCE_DIR}" ${_embedded_targets})
+    return()
+endif()
+if(NOT TARGET bgfx::bgfx AND NOT NOVELTEA_LOCAL_CACHE_PRODUCER MATCHES "^(rmlui|lief)$")
     message(FATAL_ERROR "bgfx is required for the NovelTea engine. "
         "Install via vcpkg or enable NOVELTEA_FETCH_BGFX.")
 endif()
@@ -476,6 +516,12 @@ endif()
 
 # --- Twink: mandatory backend-local interpolation dependency ---
 
+if(NOVELTEA_LOCAL_CACHE_PRODUCER STREQUAL "rmlui")
+    noveltea_provide_rmlui_dependency()
+    noveltea_cache_export("RmlUi::" "${NOVELTEA_RMLUI_SOURCE_DIR}")
+    return()
+endif()
+
 include(FetchContent)
 set(TWINK_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(TWINK_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -493,11 +539,35 @@ noveltea_apply_runtime_dependency_policy(twink::twink)
 
 # --- RmlUi + RmlUi Lua: mandatory for the engine ---
 
-noveltea_provide_rmlui_dependency()
+if(NOVELTEA_LOCAL_PACKAGES_ACTIVE AND NOT NOVELTEA_LOCAL_CACHE_PRODUCER)
+    noveltea_resolve_local_package(rmlui NOVELTEA_CACHE_RMLUI_BUILD
+        INPUTS cmake/NovelTeaRmlUi.cmake cmake/NovelTeaLua.cmake cmake/NovelTeaText.cmake
+            cmake/ApplyRepositoryPatch.cmake cmake/patches
+        OPTIONS -DNOVELTEA_BUILD_HOST_TOOLS=OFF)
+endif()
+if(NOVELTEA_CACHE_RMLUI_BUILD)
+    noveltea_import_cached_rmlui("${NOVELTEA_CACHE_RMLUI_BUILD}")
+else()
+    noveltea_provide_rmlui_dependency()
+endif()
 
 # --- RmlUi bgfx renderer package ---
 
-if(NOVELTEA_USE_LOCAL_RMLUI_BGFX)
+string(LENGTH "${NOVELTEA_RMLUI_BGFX_GIT_TAG}" _rmlui_bgfx_tag_length)
+if(NOVELTEA_LOCAL_PACKAGES_ACTIVE AND NOT NOVELTEA_LOCAL_CACHE_PRODUCER AND
+   NOT NOVELTEA_USE_LOCAL_RMLUI_BGFX AND _rmlui_bgfx_tag_length EQUAL 40 AND
+   NOVELTEA_RMLUI_BGFX_GIT_TAG MATCHES "^[a-f0-9]+$")
+    noveltea_resolve_local_package(rmlui-bgfx NOVELTEA_CACHE_RMLUI_BGFX_BUILD
+        OPTIONS -DNOVELTEA_BUILD_HOST_TOOLS=OFF
+            "-DNOVELTEA_CACHE_BGFX_BUILD=${NOVELTEA_CACHE_BGFX_BUILD}"
+            "-DNOVELTEA_CACHE_RMLUI_BUILD=${NOVELTEA_CACHE_RMLUI_BUILD}"
+            "-DNOVELTEA_RMLUI_BGFX_GIT_REPOSITORY=${NOVELTEA_RMLUI_BGFX_GIT_REPOSITORY}"
+            "-DNOVELTEA_RMLUI_BGFX_GIT_TAG=${NOVELTEA_RMLUI_BGFX_GIT_TAG}"
+            "-DNOVELTEA_ENABLE_RENDER_PERF=${NOVELTEA_ENABLE_RENDER_PERF}")
+endif()
+if(NOVELTEA_CACHE_RMLUI_BGFX_BUILD)
+    noveltea_import_local_package("${NOVELTEA_CACHE_RMLUI_BGFX_BUILD}")
+elseif(NOVELTEA_USE_LOCAL_RMLUI_BGFX)
     include(FetchContent)
     if(NOT IS_ABSOLUTE "${NOVELTEA_LOCAL_RMLUI_BGFX_DIR}")
         get_filename_component(NOVELTEA_LOCAL_RMLUI_BGFX_DIR_ABS
@@ -520,16 +590,20 @@ if(NOVELTEA_USE_LOCAL_RMLUI_BGFX)
     )
     FetchContent_MakeAvailable(rmlui_bgfx)
 else()
-    find_package(rmlui_bgfx CONFIG QUIET)
+    if(NOT NOVELTEA_LOCAL_CACHE_PRODUCER STREQUAL "rmlui-bgfx")
+        find_package(rmlui_bgfx CONFIG QUIET)
+    endif()
     if(NOT TARGET rmlui_bgfx::rmlui_bgfx AND NOVELTEA_FETCH_RMLUI_BGFX)
         include(FetchContent)
         set(RMLUI_BGFX_BUILD_TESTS OFF CACHE BOOL "" FORCE)
         set(RMLUI_BGFX_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
         set(RMLUI_BGFX_INSTALL OFF CACHE BOOL "" FORCE)
         set(RMLUI_BGFX_ENABLE_RENDER_PERF ${NOVELTEA_ENABLE_RENDER_PERF} CACHE BOOL "" FORCE)
+        noveltea_cached_source(source-git "${NOVELTEA_RMLUI_BGFX_GIT_REPOSITORY}"
+            "${NOVELTEA_RMLUI_BGFX_GIT_TAG}" _noveltea_rmlui_bgfx_repository)
         FetchContent_Declare(
             rmlui_bgfx
-            GIT_REPOSITORY ${NOVELTEA_RMLUI_BGFX_GIT_REPOSITORY}
+            GIT_REPOSITORY "${_noveltea_rmlui_bgfx_repository}"
             GIT_TAG ${NOVELTEA_RMLUI_BGFX_GIT_TAG}
         )
         FetchContent_MakeAvailable(rmlui_bgfx)
@@ -542,8 +616,16 @@ if(NOT TARGET rmlui_bgfx::rmlui_bgfx)
 endif()
 
 noveltea_apply_runtime_dependency_policy(rmlui_bgfx::rmlui_bgfx)
+if(NOVELTEA_LOCAL_CACHE_PRODUCER STREQUAL "rmlui-bgfx")
+    FetchContent_GetProperties(rmlui_bgfx SOURCE_DIR _renderer_source)
+    noveltea_cache_export("rmlui_bgfx::" "${_renderer_source}")
+    return()
+endif()
 
 include("${CMAKE_SOURCE_DIR}/cmake/NovelTeaXxhash.cmake")
+if(COMMAND noveltea_enable_private_thin_archives)
+    noveltea_enable_private_thin_archives()
+endif()
 add_subdirectory(engine)
 
 function(noveltea_attach_generated_shaders target)
@@ -572,6 +654,11 @@ noveltea_add_public_header_probes()
 add_dependencies(cxx-policy public-header-probes)
 
 if(NOVELTEA_BUILD_HOST_TOOLS AND NOT EMSCRIPTEN AND NOT CMAKE_SYSTEM_NAME STREQUAL "Android")
+    if(NOVELTEA_LOCAL_PACKAGES_ACTIVE)
+        noveltea_resolve_local_package(lief _cache_lief_build
+            INPUTS cmake/NovelTeaLief.cmake OPTIONS -DNOVELTEA_BUILD_HOST_TOOLS=OFF)
+        noveltea_import_local_package("${_cache_lief_build}")
+    endif()
     add_subdirectory(tools/project_authoring)
     add_subdirectory(tools/editor_tool)
     if(NOVELTEA_BUILD_BENCHMARKS)
@@ -623,3 +710,15 @@ include(NovelTeaCoverage)
 include(NovelTeaModuleInventory)
 noveltea_add_module_dependency_inventory(
     OUTPUT "${CMAKE_BINARY_DIR}/reports/module-dependency-inventory.txt")
+
+# Reclaim unreferenced packages opportunistically. A configured build's
+# references are already registered, and active producers hold their locks.
+if(NOVELTEA_LOCAL_CACHE_ACTIVE)
+    execute_process(
+        COMMAND "${_noveltea_cache_node}" "${CMAKE_SOURCE_DIR}/scripts/build-cache.mjs"
+            prune "--root=${NOVELTEA_BUILD_CACHE_ROOT}"
+        RESULT_VARIABLE _cache_prune_result OUTPUT_QUIET)
+    if(NOT _cache_prune_result EQUAL 0)
+        message(WARNING "NovelTea local cache pruning failed; run pnpm build:cache doctor")
+    endif()
+endif()

@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.24)
+if(NOT DEFINED SOURCE_URL OR NOT DEFINED SOURCE_SHA256 OR NOT DEFINED SOURCE_DESTINATION)
+    message(FATAL_ERROR "SOURCE_URL, SOURCE_SHA256 and SOURCE_DESTINATION are required")
+endif()
+file(DOWNLOAD "${SOURCE_URL}" "${SOURCE_DESTINATION}"
+    EXPECTED_HASH "SHA256=${SOURCE_SHA256}" TLS_VERIFY ON STATUS _status)
+list(GET _status 0 _code)
+if(NOT _code EQUAL 0)
+    message(FATAL_ERROR "Pinned source download failed: ${_status}")
+endif()

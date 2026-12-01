@@ -1,0 +1,101 @@
+# Local Linux Debug builds and dependency cache
+
+`cmake --preset linux-debug` uses Ninja. Native local Debug builds probe the
+compiler and linker for split DWARF, zstd (falling back to zlib), and LLD.
+They retain full debug information, assertions, and the C++ runtime policies.
+Private module archives use thin archives when the archiver supports them.
+An existing Unix Makefiles build needs a fresh binary directory (or removal
+of its generated build files) before switching to Ninja.
+
+Keep the build directory, including its object and `.dwo` files, for linking
+and source-level debugging. Thin archives are not standalone distributions.
+When installed, ccache is selected automatically unless a compiler launcher
+is explicitly configured. Its own configuration and size limit are respected.
+For automatically configured ccache builds inside the worktree, compiler debug
+paths are mapped relative to the worktree root. Identical translation units in
+worktrees using the same relative build directory can then reuse object and
+split-DWARF files. Start GDB with the worktree as its working directory so that
+it can resolve the relative compilation directory before loading symbols:
+
+```sh
+gdb -cd "$PWD" build/linux-debug/tests/noveltea_runtime_tests
+# Equivalent from the repository root, using the package script:
+pnpm build:debug build/linux-debug/tests/noveltea_runtime_tests
+```
+
+Run that command from the worktree root, or supply its absolute path to
+`-cd` when launching from elsewhere. The same requirement applies to IDE
+debugger startup (not merely the inferior process's working directory).
+Shared package producers and out-of-tree builds retain absolute debug paths.
+Hardlink mode is disabled for the automatic launcher; directory hashing is
+not disabled.
+
+## Shared packages
+
+The host-local package store is enabled for fresh canonical native Linux
+Debug worktrees. The standard preset prepares and resolves packages:
+
+```sh
+cmake --preset linux-debug
+cmake --build --preset linux-debug
+```
+
+Or run `pnpm build:cache prepare`. The first configuration may build the
+dependencies before generating the private engine build graph. Keep the
+existing `CMAKE_BUILD_PARALLEL_LEVEL` environment limit when building.
+Node.js, flock, Ninja and an initialized canonical vcpkg checkout are required.
+Explicit toolchain and dependency overrides may select the private provider.
+Existing private builds do not automatically switch to the shared store. Use
+`cmake --fresh --preset linux-debug -DNOVELTEA_LOCAL_DEPENDENCY_CACHE=ON`
+to migrate an existing Ninja build; use a new binary directory if migrating
+from another generator. Install the pinned JavaScript dependencies as usual
+when configuring native host tools in a new worktree.
+Use a fresh binary directory when switching vcpkg providers or when the shared
+vcpkg fingerprint changes, to avoid stale CMake package discovery entries.
+When overriding the preset's binary directory with `-B`, set
+`VCPKG_INSTALLED_DIR` to that directory's `vcpkg_installed` subdirectory.
+
+Each package has a fingerprint of the recipe, toolchain, relevant flags,
+dependency inputs and transitive package identities. A package is complete
+only after its manifest has been published while holding its per-key lock.
+Dependency sources, compiled archives, generated headers, audit compile
+commands and split debug data are retained at stable paths in the store.
+Packages do not share a mutable build graph. The dependency policy audit
+includes the producer's recorded compile commands. Shader outputs are copied
+into the private output directory; their key includes the shader compiler
+binary and shader inputs. Pinned bgfx and LIEF download archives and pinned
+RmlUi and rmlui-bgfx Git repositories are cached independently of compiled
+package configurations. Patched/extracted sources remain private to each
+compiled package, preserving stable debug source locations without sharing
+mutable checkouts.
+
+```sh
+pnpm build:cache status
+pnpm build:cache doctor
+pnpm build:cache prune --dry-run
+pnpm build:cache prune
+pnpm build:cache clear
+```
+
+Set `NOVELTEA_BUILD_CACHE_ROOT` to override the default store location and
+`NOVELTEA_BUILD_CACHE_MAX_BYTES` to override the 20 GiB pruning budget.
+Successful shared configurations opportunistically prune unreferenced
+packages; the budget is a soft target when live builds need more storage.
+`doctor` verifies content hashes; normal resolution checks the manifest,
+file sizes and modification times, hashing changed files. `clear` and `prune`
+never deliberately remove a package referenced by an existing build directory
+or locked by another process. Obsolete references remain conservatively
+protected until their build directories are removed. A corrupt referenced
+package must not be overwritten: remove its dependent generated build
+directories and clear the unreferenced package before rebuilding.
+
+Use `-DNOVELTEA_LOCAL_DEPENDENCY_CACHE=OFF` to select private dependencies.
+The local optimization options can be disabled independently. CI, sanitizer,
+coverage, release and cross-compiled builds retain their existing artifact
+contracts; this store is not a remote cache or a distribution mechanism.
+
+The focused cache lifecycle tests run with:
+
+```sh
+node --test scripts/build-cache.test.mjs scripts/build-cache-debug.test.mjs scripts/build-cache-source.test.mjs
+```

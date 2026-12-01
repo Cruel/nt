@@ -68,6 +68,9 @@ admitted Linux x64 development host, build or refresh it before a CMake preset t
 pnpm -C editor run noveltea:build
 ```
 
+For the local Ninja/debug artifact defaults and optional shared dependency
+packages, see [Local build cache](LOCAL_BUILD_CACHE.md).
+
 ```sh
 cmake --preset linux-debug
 cmake --build --preset linux-debug

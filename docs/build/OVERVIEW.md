@@ -7,6 +7,7 @@ Use this entrypoint before changing CMake presets, dependencies, shader compilat
 ## Current Documents
 
 - `docs/build/BUILD_AND_VERIFY.md` lists the common local verification commands for Linux, Web, Android, editor, and smoke checks.
+- `docs/build/LOCAL_BUILD_CACHE.md` documents Linux Debug artifact optimizations and the host-local dependency store.
 - `docs/build/GRAPHICS_BENCHMARK.md` documents the standalone Linux/Android SDL3/bgfx graphics benchmark, measurement semantics, platform launch/ADB report retrieval, and hardware smoke.
 - `docs/build/COVERAGE.md` describes separate informational native/editor coverage, exclusions, CI artifacts, and local measurement.
 - `docs/build/EXTENDED_QUALIFICATION.md` documents the nightly/on-demand exact-SHA diagnostic workflow, qualification evidence, and cache allocation boundary.

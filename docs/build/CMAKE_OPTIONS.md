@@ -95,6 +95,21 @@ text/font-raster-scale extensions, dynamic fallback-family replacement over alre
 Lua ownership independent of CRT pointer formatting, and Lua-listener creation-state teardown without enabling RmlUi's upstream test suite. CTest also configures fake current and outdated installed packages to
 exercise the `NOVELTEA_FETCH_RMLUI=OFF` revision and extension probe.
 
+### Local Linux Debug builds
+
+These options apply only to native Linux Debug development, not CI, sanitizer,
+coverage, release, or cross-compiled configurations.
+
+| Variable | Default | Description |
+|---|---|---|
+| `NOVELTEA_LOCAL_BUILD_OPTIMIZATIONS` | `ON` (eligible local builds) | Probe split DWARF, zstd (or zlib) debug compression, and LLD; retain full Debug information. |
+| `NOVELTEA_LOCAL_THIN_ARCHIVES` | `ON` (eligible local builds) | Use thin archives with a supported GNU/LLVM archiver for private build targets. Do not distribute these archives independently of their objects. |
+| `NOVELTEA_LOCAL_CCACHE` | `ON` (eligible local builds) | Use ccache when installed and no explicit compiler launcher is supplied. Respect the host ccache configuration. |
+| `NOVELTEA_LOCAL_DEPENDENCY_CACHE` | `ON` (fresh eligible local builds) | Immutable dependency packages and pinned source downloads; requires Node.js and flock. Existing private builds retain their previous provider until reconfigured with a fresh cache. |
+| `NOVELTEA_BUILD_CACHE_ROOT` | `$XDG_CACHE_HOME/noveltea/build-cache` or `$HOME/.cache/noveltea/build-cache` | Local package store; the environment variable of the same name also selects the default. |
+
+See [Local build cache](LOCAL_BUILD_CACHE.md) for migration, debugging, and package management.
+
 ### Shader Tool Paths
 
 | Variable | Default | Description |

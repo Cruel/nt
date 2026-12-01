@@ -7,6 +7,8 @@
     "node": "24.18.0"
   },
   "scripts": {
+    "build:cache": "node scripts/build-cache.mjs",
+    "build:debug": "gdb -cd .",
     "android:export-config": "node scripts/write-android-export-config.mjs",
     "web:smoke": "node scripts/web-smoke.mjs --build-dir build/web-debug --threshold readback_gallery_debug --frames 12 --min-perf-lines 2 --label web-debug",
     "web:smoke:debug": "node scripts/web-smoke.mjs --build-dir build/web-debug --threshold readback_gallery_debug --frames 12 --min-perf-lines 2 --label web-debug",

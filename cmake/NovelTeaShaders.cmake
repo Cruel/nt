@@ -115,6 +115,33 @@ function(noveltea_add_shader_target)
     noveltea_collect_shader_outputs(VARIANTS ${ARG_VARIANTS} OUTPUT_ROOT "${ARG_OUTPUT_ROOT}" OUT_VAR _outputs)
     noveltea_collect_shader_inputs("${ARG_SOURCE_DIR}" _inputs)
     list(JOIN ARG_VARIANTS ";" _variants_arg)
+    if(NOVELTEA_LOCAL_CACHE_ACTIVE)
+        # Include the entire source directory and include closure, not just
+        # listed shader programs, so an include-only change invalidates output.
+        file(GLOB_RECURSE _shader_includes CONFIGURE_DEPENDS
+            "${ARG_SOURCE_DIR}/*" "${ARG_BGFX_INCLUDE_DIR}/*.sh")
+        add_custom_command(
+            OUTPUT ${_outputs}
+            COMMAND "${_noveltea_cache_node}" "${CMAKE_SOURCE_DIR}/scripts/build-cache.mjs"
+                materialize-shaders "--kind=shaders"
+                "--root=${NOVELTEA_BUILD_CACHE_ROOT}" "--source=${CMAKE_SOURCE_DIR}"
+                "--build=${CMAKE_BINARY_DIR}" "--output=${ARG_OUTPUT_ROOT}"
+                "--cmake=${CMAKE_COMMAND}"
+                --input=cmake/NovelTeaShaderManifest.cmake
+                --input=cmake/NovelTeaShaders.cmake --input=cmake/CompileNovelTeaShaders.cmake
+                "--external-input=${ARG_SOURCE_DIR}" "--external-input=${ARG_BGFX_INCLUDE_DIR}"
+                "--external-input=${ARG_NOVELTEA}"
+                "--option=-DNOVELTEA_CLI_EXECUTABLE=${ARG_NOVELTEA}"
+                "--option=-DNOVELTEA_SHADER_SOURCE_DIR=${ARG_SOURCE_DIR}"
+                "--option=-DNOVELTEA_SHADER_VARIANTS=${_variants_arg}"
+                "--option=-DNOVELTEA_BGFX_SHADER_INCLUDE_DIR=${ARG_BGFX_INCLUDE_DIR}"
+            DEPENDS ${_inputs} ${_shader_includes} "${ARG_NOVELTEA}"
+                "${CMAKE_SOURCE_DIR}/scripts/build-cache.mjs"
+            COMMENT "Resolving cached NovelTea bgfx shader assets"
+            VERBATIM)
+        add_custom_target(${ARG_TARGET} DEPENDS ${_outputs})
+        return()
+    endif()
     add_custom_command(
         OUTPUT ${_outputs}
         COMMAND "${CMAKE_COMMAND}"

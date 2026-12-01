@@ -31,11 +31,14 @@ function(noveltea_prepare_embedded_engine_shader_resources)
 endfunction()
 
 function(noveltea_configure_embedded_shaderc)
-    if(TARGET noveltea_bgfx_shaderc_embedded)
-        return()
-    endif()
-
     noveltea_prepare_embedded_engine_shader_resources()
+
+    # A host-local package exports the actual embedded targets. Regenerate the
+    # worktree's engine shader resource header from current inputs, not from
+    # the dependency producer's engine checkout.
+    if(TARGET noveltea_bgfx_shaderc_embedded)
+        set(noveltea_bgfx_shaderc_source_SOURCE_DIR "${NOVELTEA_BGFX_SOURCE_DIR}")
+    else()
 
     if(NOVELTEA_PREBUILT_SHADERC_ROOT)
         get_filename_component(_noveltea_shaderc_root "${NOVELTEA_PREBUILT_SHADERC_ROOT}" ABSOLUTE)
@@ -231,6 +234,7 @@ function(noveltea_configure_embedded_shaderc)
         "${noveltea_bgfx_shaderc_source_SOURCE_DIR}/bx/include")
     set_target_properties(shaderc PROPERTIES EXCLUDE_FROM_ALL TRUE)
     set_target_properties(texturec PROPERTIES EXCLUDE_FROM_ALL TRUE)
+    endif()
 
     set(_resource_dir "${CMAKE_BINARY_DIR}/generated/noveltea-bgfx-toolchain")
     file(MAKE_DIRECTORY "${_resource_dir}")
