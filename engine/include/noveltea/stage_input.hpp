@@ -13,6 +13,11 @@ public:
 
     [[nodiscard]] WorldPointerEventResult handle(const WorldPointerEvent& event);
     [[nodiscard]] const core::PresentationHotspot* hovered_target() const;
+    [[nodiscard]] std::optional<StageHotspotSelection> highlighted() const;
+    [[nodiscard]] bool highlight_pressed() const noexcept
+    {
+        return m_capture && !m_capture->canceled;
+    }
     [[nodiscard]] WorldHotspotDebugObservation debug_observation() const;
     void target_completed();
     void presentation_changed();

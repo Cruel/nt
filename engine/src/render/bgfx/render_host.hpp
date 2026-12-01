@@ -160,6 +160,12 @@ public:
     {
         return m_frame_producers.declare_passes(m_surfaces, passes);
     }
+    [[nodiscard]] core::DiagnosticResult<void>
+    validate_passes(std::span<const RenderPassDeclaration> passes) const
+    {
+        FrameSurfaceProducers producers;
+        return producers.declare_passes(m_surfaces, passes);
+    }
     [[nodiscard]] core::DiagnosticResult<bgfx::TextureHandle>
     sampler_texture(RenderSurface surface, bgfx::ViewId view,
                     std::optional<RenderSurface> output = std::nullopt) const;

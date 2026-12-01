@@ -40,6 +40,34 @@ compiled::hotspot_motion_coverage_regions(const RectHotspotShape& shape)
     return regions;
 }
 
+std::optional<compiled::NormalizedRect>
+compiled::sample_hotspot_shape(const RectHotspotShape& shape,
+                               const std::optional<AnimationMotionId>& motion, long double time_ms)
+{
+    if (!motion)
+        return shape.bounds;
+    const auto track = std::ranges::find_if(
+        shape.motion_tracks, [&](const auto& candidate) { return candidate.motion_id == *motion; });
+    if (track == shape.motion_tracks.end() || track->keyframes.empty())
+        return shape.bounds;
+    const auto next = std::ranges::find_if(
+        track->keyframes, [&](const auto& keyframe) { return time_ms < keyframe.time_ms; });
+    if (next == track->keyframes.begin())
+        return shape.bounds;
+    const auto& current = *(next - 1);
+    if (!current.active)
+        return std::nullopt;
+    if (current.interpolation != RectHotspotShape::Interpolation::Linear ||
+        next == track->keyframes.end() || !next->active || next->time_ms <= current.time_ms)
+        return current.bounds;
+    const auto t =
+        static_cast<double>((time_ms - current.time_ms) / (next->time_ms - current.time_ms));
+    return NormalizedRect{std::lerp(current.bounds.x, next->bounds.x, t),
+                          std::lerp(current.bounds.y, next->bounds.y, t),
+                          std::lerp(current.bounds.width, next->bounds.width, t),
+                          std::lerp(current.bounds.height, next->bounds.height, t)};
+}
+
 namespace {
 
 Diagnostics duplicate_id(std::string_view collection, std::string_view id)

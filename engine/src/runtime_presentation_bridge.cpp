@@ -38,8 +38,16 @@ RuntimePresentationBridge::RuntimePresentationBridge(RuntimeAudioAdapter& audio)
 core::Result<void, core::Diagnostics>
 RuntimePresentationBridge::reconcile_snapshot(const core::RuntimePresentationSnapshot& snapshot)
 {
-    m_audio.cancel_inactive_owners(snapshot.active_audio_owners);
     return m_coordinator.reconcile_snapshot(snapshot);
+}
+
+core::Result<void, core::Diagnostics> RuntimePresentationBridge::reconcile_operation_snapshot(
+    const core::RuntimePresentationSnapshot& snapshot, core::PresentationOperationId operation)
+{
+    m_reconciling_operation = operation;
+    auto reconciled = reconcile_snapshot(snapshot);
+    m_reconciling_operation.reset();
+    return reconciled;
 }
 
 bool RuntimePresentationBridge::presentation_operation_active(
@@ -138,17 +146,25 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::flush()
 
     if (m_pending_mandatory_snapshot && m_mandatory_asset_gate) {
         const auto state = m_mandatory_asset_gate->poll_on_owner();
+        const auto operation = m_pending_snapshot_operation;
         if (state.disposition == assets::MandatoryAssetGateDisposition::Pending ||
-            state.disposition == assets::MandatoryAssetGateDisposition::Failed)
+            m_hold_mandatory_commit)
             return result;
-        if (state.disposition == assets::MandatoryAssetGateDisposition::Canceled) {
-            core::append_diagnostics(result.diagnostics, state.diagnostics);
+        const bool ready = state.disposition == assets::MandatoryAssetGateDisposition::Ready;
+        if (!ready && !operation) {
+            if (state.disposition == assets::MandatoryAssetGateDisposition::Canceled)
+                core::append_diagnostics(result.diagnostics, state.diagnostics);
             return result;
         }
-        if (m_hold_mandatory_commit)
-            return result;
-        auto committed = commit_pending_mandatory_snapshot();
+        auto committed = ready ? commit_pending_mandatory_snapshot()
+                               : core::Result<void, core::Diagnostics>::failure(state.diagnostics);
+        if (operation)
+            result.operation_publication = RuntimePresentationDispatchResult::OperationPublication{
+                *operation, bool(committed)};
         if (!committed) {
+            m_mandatory_asset_gate->rollback_candidate_on_owner();
+            m_pending_mandatory_snapshot.reset();
+            m_pending_snapshot_operation.reset();
             auto diagnostics = std::move(committed).error();
             const core::Diagnostic failure =
                 diagnostics.empty()
@@ -156,7 +172,9 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::flush()
                                        .message = "Mandatory publication backend commit failed"}
                     : diagnostics.front();
             for (const auto& lifecycle : m_coordinator.lifecycles()) {
-                if (!std::holds_alternative<core::PresentationOperationAccepted>(lifecycle.state))
+                if ((operation &&
+                     lifecycle.metadata.operation != core::PresentationOperationRef{*operation}) ||
+                    !std::holds_alternative<core::PresentationOperationAccepted>(lifecycle.state))
                     continue;
                 m_backend_facts.push_back(
                     {lifecycle.metadata.operation, lifecycle.metadata.sequence,
@@ -164,10 +182,15 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::flush()
                      core::BackendOperationFailed{
                          core::PresentationFailureDomain::WorldPresentation, failure}});
             }
-            auto terminal = drain_backend_facts();
+            auto terminal = drain_backend_facts(operation);
             if (terminal.diagnostics.empty())
-                terminal.diagnostics = std::move(diagnostics);
+                terminal.diagnostics = diagnostics.empty() ? one(failure) : std::move(diagnostics);
             append_dispatch_result(result, std::move(terminal));
+            if (m_published_snapshot) {
+                auto restored = m_coordinator.reconcile_snapshot(*m_published_snapshot);
+                if (!restored)
+                    core::append_diagnostics(result.diagnostics, std::move(restored).error());
+            }
             return result;
         }
     }
@@ -316,7 +339,8 @@ core::Diagnostics RuntimePresentationBridge::poll_audio_preparations()
     return diagnostics;
 }
 
-RuntimePresentationDispatchResult RuntimePresentationBridge::drain_backend_facts()
+RuntimePresentationDispatchResult RuntimePresentationBridge::drain_backend_facts(
+    std::optional<core::PresentationOperationId> rejected_publication)
 {
     RuntimePresentationDispatchResult result;
     auto facts = std::move(m_backend_facts);
@@ -335,7 +359,9 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::drain_backend_facts
             core::append_diagnostics(result.diagnostics, std::move(acknowledged).error());
             continue;
         }
-        if ((completed || failed)) {
+        if ((completed || failed) &&
+            (!rejected_publication ||
+             fact.operation != core::PresentationOperationRef{*rejected_publication})) {
             if (auto input = terminal_input(lifecycle, completed))
                 result.inputs.push_back(std::move(*input));
         }
@@ -426,6 +452,11 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::poll_audio()
 RuntimePresentationFastForwardResult RuntimePresentationBridge::fast_forward_one()
 {
     RuntimePresentationFastForwardResult result;
+    if (m_pending_snapshot_operation) {
+        result.disposition =
+            core::PresentationFastForwardDisposition::StoppedAtNonSkippableOperation;
+        return result;
+    }
     auto advanced = m_coordinator.fast_forward_one();
     if (!advanced) {
         result.diagnostics = std::move(advanced).error();
@@ -567,13 +598,13 @@ RuntimePresentationBridge::prime_snapshot_backend(const core::RuntimePresentatio
     m_primed_predecessor_snapshot = snapshot;
     if (!m_snapshot_backend)
         return core::Result<void, core::Diagnostics>::success();
-    auto primed = m_snapshot_backend(snapshot);
+    auto primed = m_snapshot_backend(snapshot, {}, nullptr);
     if (!primed)
         return primed;
     // Runtime dispatch may already have reconciled the target before the host receives the exact
     // predecessor. Keep the predecessor retained, but restore the published target as current.
     if (m_published_snapshot && m_published_snapshot->revision != snapshot.revision)
-        return m_snapshot_backend(*m_published_snapshot);
+        return m_snapshot_backend(*m_published_snapshot, {}, nullptr);
     return core::Result<void, core::Diagnostics>::success();
 }
 
@@ -649,7 +680,7 @@ RuntimePresentationBridge::reapply_published_snapshot_backend()
 {
     if (!m_published_snapshot || !m_snapshot_backend)
         return core::Result<void, core::Diagnostics>::success();
-    return m_snapshot_backend(*m_published_snapshot);
+    return m_snapshot_backend(*m_published_snapshot, {}, nullptr);
 }
 
 void RuntimePresentationBridge::cancel_prepared_published_snapshot_resources() noexcept
@@ -659,14 +690,22 @@ void RuntimePresentationBridge::cancel_prepared_published_snapshot_resources() n
     if (m_mandatory_asset_gate)
         m_mandatory_asset_gate->rollback_candidate_on_owner();
     m_pending_mandatory_snapshot.reset();
+    m_pending_snapshot_operation.reset();
     m_hold_mandatory_commit = false;
 }
 
 core::Result<void, core::Diagnostics>
 RuntimePresentationBridge::reconcile(const core::RuntimePresentationSnapshot& snapshot)
 {
-    if (m_published_snapshot && *m_published_snapshot == snapshot)
+    if (m_published_snapshot && *m_published_snapshot == snapshot) {
+        if (m_pending_mandatory_snapshot && !m_hold_mandatory_commit &&
+            *m_pending_mandatory_snapshot != snapshot) {
+            m_mandatory_asset_gate->rollback_candidate_on_owner();
+            m_pending_mandatory_snapshot.reset();
+            m_pending_snapshot_operation.reset();
+        }
         return core::Result<void, core::Diagnostics>::success();
+    }
     if (m_pending_mandatory_snapshot && *m_pending_mandatory_snapshot == snapshot)
         return core::Result<void, core::Diagnostics>::success();
     if (m_mandatory_asset_gate) {
@@ -676,7 +715,9 @@ RuntimePresentationBridge::reconcile(const core::RuntimePresentationSnapshot& sn
             return core::Result<void, core::Diagnostics>::failure(std::move(started.diagnostics));
         }
         m_pending_mandatory_snapshot = snapshot;
-        if (started.disposition == assets::MandatoryAssetGateDisposition::Pending)
+        m_pending_snapshot_operation = m_reconciling_operation;
+        if (m_pending_snapshot_operation ||
+            started.disposition == assets::MandatoryAssetGateDisposition::Pending)
             return core::Result<void, core::Diagnostics>::success();
         return commit_pending_mandatory_snapshot();
     }
@@ -685,7 +726,7 @@ RuntimePresentationBridge::reconcile(const core::RuntimePresentationSnapshot& sn
     if (!audio)
         return audio;
     if (m_snapshot_backend) {
-        auto reconciled = m_snapshot_backend(snapshot);
+        auto reconciled = m_snapshot_backend(snapshot, {}, nullptr);
         if (!reconciled) {
             auto rollback = m_audio.reconcile_desired(m_published_desired_audio);
             auto diagnostics = std::move(reconciled).error();
@@ -696,6 +737,7 @@ RuntimePresentationBridge::reconcile(const core::RuntimePresentationSnapshot& sn
     }
     m_published_desired_audio = snapshot.desired_audio;
     m_published_snapshot = snapshot;
+    m_audio.cancel_inactive_owners(snapshot.active_audio_owners);
     return core::Result<void, core::Diagnostics>::success();
 }
 
@@ -711,36 +753,38 @@ core::Result<void, core::Diagnostics> RuntimePresentationBridge::commit_pending_
     }
 
     const auto candidate = *m_pending_mandatory_snapshot;
+    const auto operation = std::exchange(m_pending_snapshot_operation, std::nullopt);
+    const auto delivery =
+        operation ? m_coordinator.pending_finite_delivery(*operation) : std::nullopt;
     auto audio = m_audio.reconcile_desired(candidate.desired_audio);
     if (!audio) {
         m_pending_mandatory_snapshot.reset();
         return audio;
     }
-    if (m_snapshot_backend) {
-        auto reconciled = m_snapshot_backend(candidate);
-        if (!reconciled) {
-            auto rollback = m_audio.reconcile_desired(m_published_desired_audio);
-            auto diagnostics = std::move(reconciled).error();
-            if (!rollback)
-                core::append_diagnostics(diagnostics, std::move(rollback).error());
-            m_pending_mandatory_snapshot.reset();
-            return core::Result<void, core::Diagnostics>::failure(std::move(diagnostics));
-        }
-    }
-    // Finite presentation operations are accepted after their target snapshot is reconciled. Keep
-    // the committed predecessor available across that handoff; flush releases it once no visual
-    // operation can still sample it.
-    auto committed = transaction->commit_on_owner(m_published_snapshot.has_value());
+    // The live backend invokes admission after Stage and Layout preparation, while
+    // the predecessor's live frame and lease set are still available.
+    const auto admit = [&]() -> core::Result<void, core::Diagnostics> {
+        auto leases = transaction->commit_on_owner(m_published_snapshot.has_value());
+        if (!leases)
+            return core::Result<void, core::Diagnostics>::failure(one(std::move(leases).error()));
+        return core::Result<void, core::Diagnostics>::success();
+    };
+    auto committed = m_snapshot_backend
+                         ? m_snapshot_backend(candidate, admit, delivery ? &*delivery : nullptr)
+                         : admit();
     if (!committed) {
         auto rollback = m_audio.reconcile_desired(m_published_desired_audio);
-        auto diagnostics = core::Diagnostics{std::move(committed).error()};
+        auto diagnostics = std::move(committed).error();
         if (!rollback)
             core::append_diagnostics(diagnostics, std::move(rollback).error());
         m_pending_mandatory_snapshot.reset();
         return core::Result<void, core::Diagnostics>::failure(std::move(diagnostics));
     }
+    if (delivery && m_snapshot_backend)
+        m_coordinator.mark_delivered(*operation);
     m_published_desired_audio = candidate.desired_audio;
     m_published_snapshot = candidate;
+    m_audio.cancel_inactive_owners(candidate.active_audio_owners);
     m_pending_mandatory_snapshot.reset();
     return core::Result<void, core::Diagnostics>::success();
 }
@@ -752,6 +796,7 @@ void RuntimePresentationBridge::bind_mandatory_asset_gate(assets::MandatoryAsset
     if (m_mandatory_asset_gate)
         m_mandatory_asset_gate->rollback_candidate_on_owner();
     m_pending_mandatory_snapshot.reset();
+    m_pending_snapshot_operation.reset();
     m_hold_mandatory_commit = false;
     m_mandatory_asset_gate = gate;
 }
@@ -785,6 +830,7 @@ void RuntimePresentationBridge::terminate(core::PresentationCancellationReason r
     if (m_mandatory_asset_gate)
         m_mandatory_asset_gate->rollback_candidate_on_owner();
     m_pending_mandatory_snapshot.reset();
+    m_pending_snapshot_operation.reset();
     m_hold_mandatory_commit = false;
     m_published_snapshot.reset();
     m_primed_predecessor_snapshot.reset();
@@ -812,14 +858,13 @@ void RuntimePresentationBridge::bind_audio_id_allocator(
     m_allocate_audio_id = std::move(allocator);
 }
 
-core::Result<void, core::Diagnostics> RuntimePresentationBridge::bind_snapshot_backend(
-    std::function<core::Result<void, core::Diagnostics>(const core::RuntimePresentationSnapshot&)>
-        backend)
+core::Result<void, core::Diagnostics>
+RuntimePresentationBridge::bind_snapshot_backend(SnapshotBackend backend)
 {
     m_snapshot_backend = std::move(backend);
     if (!m_snapshot_backend || !m_primed_predecessor_snapshot)
         return core::Result<void, core::Diagnostics>::success();
-    return m_snapshot_backend(*m_primed_predecessor_snapshot);
+    return m_snapshot_backend(*m_primed_predecessor_snapshot, {}, nullptr);
 }
 
 void RuntimePresentationBridge::bind_world_transition_backend(

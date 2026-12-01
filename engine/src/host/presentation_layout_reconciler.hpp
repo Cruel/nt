@@ -40,7 +40,8 @@ public:
     void clear_session() noexcept;
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
-    reconcile(const core::RuntimePresentationSnapshot& snapshot);
+    reconcile(const core::RuntimePresentationSnapshot& snapshot,
+              const presentation::LayoutPublicationAdmission& admit = {});
     void apply_transition_state(const PresentationTransitionBackend& transitions,
                                 StagePresentationBackend& world);
 

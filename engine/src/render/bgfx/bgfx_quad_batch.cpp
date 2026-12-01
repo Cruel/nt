@@ -385,9 +385,11 @@ void Renderer::draw_stage_canvas(const QuadBatch& batch, Rect viewport, WorldCom
     const auto view = pass == WorldCompositionPass::Source           ? ViewWorldSourceContent
                       : pass == WorldCompositionPass::GameUiUnderlay ? ViewGameUiUnderlay
                                                                      : ViewWorldTargetContent;
-    const auto raster = pass == WorldCompositionPass::GameUiUnderlay
-                            ? IntegerSize{ui_raster_width(), ui_raster_height()}
-                            : world_raster().size;
+    auto raster = world_raster().size;
+    if (pass == WorldCompositionPass::GameUiUnderlay)
+        raster = {ui_raster_width(), ui_raster_height()};
+    else if (pass == WorldCompositionPass::Source || pass == WorldCompositionPass::Target)
+        raster = {m_world_transition_world_width, m_world_transition_world_height};
     const auto sx = static_cast<float>(raster.width) / reference_width();
     const auto sy = static_cast<float>(raster.height) / reference_height();
     const auto scissor = RasterizationPolicy::clip_scissor(
@@ -441,26 +443,27 @@ core::Result<RenderSurfaceLease, core::Diagnostics> Renderer::allocate_stage_sur
                            }));
 }
 
-core::Result<void, core::Diagnostics>
-Renderer::draw_stage_surface_passes(std::span<const CanvasSurfacePass> passes)
+namespace {
+
+core::Result<std::vector<RenderPassDeclaration>, core::Diagnostics>
+stage_surface_declarations(const RenderHost& host, std::span<const CanvasSurfacePass> passes,
+                           std::uint16_t offset)
 {
-    using Result = core::Result<void, core::Diagnostics>;
-    if (passes.empty())
-        return Result::success();
-    if (passes.size() > static_cast<std::size_t>(stage_producer_capacity - m_stage_producer_count))
+    using Result = core::Result<std::vector<RenderPassDeclaration>, core::Diagnostics>;
+    if (passes.size() > static_cast<std::size_t>(stage_producer_capacity - offset))
         return Result::failure({{.code = "stage.surface_pass_capacity",
                                  .message = "Stage surface producer view budget exhausted"}});
     std::vector<RenderPassDeclaration> declarations;
     declarations.reserve(passes.size());
     for (const auto& pass : passes) {
-        if (!pass.target || !m_render_host->live(pass.target->surface) ||
-            !std::isfinite(pass.viewport.x) || !std::isfinite(pass.viewport.y) ||
-            !std::isfinite(pass.viewport.width) || !std::isfinite(pass.viewport.height) ||
-            pass.viewport.width <= 0 || pass.viewport.height <= 0)
+        if (!pass.target || !host.live(pass.target->surface) || !std::isfinite(pass.viewport.x) ||
+            !std::isfinite(pass.viewport.y) || !std::isfinite(pass.viewport.width) ||
+            !std::isfinite(pass.viewport.height) || pass.viewport.width <= 0 ||
+            pass.viewport.height <= 0)
             return Result::failure({{.code = "stage.surface_stale",
                                      .message = "Stage surface generation is unavailable"}});
-        const auto view = static_cast<std::uint16_t>(stage_producer_begin + m_stage_producer_count +
-                                                     declarations.size());
+        const auto view =
+            static_cast<std::uint16_t>(stage_producer_begin + offset + declarations.size());
         const auto* caps = bgfx::getCaps();
         if (!caps || view >= caps->limits.maxViews)
             return Result::failure(
@@ -474,6 +477,34 @@ Renderer::draw_stage_surface_passes(std::span<const CanvasSurfacePass> passes)
                 declaration.inputs.push_back(*command.surface_source);
         declarations.push_back(std::move(declaration));
     }
+    return Result::success(std::move(declarations));
+}
+
+} // namespace
+
+core::Result<void, core::Diagnostics>
+Renderer::validate_stage_surface_passes(std::span<const CanvasSurfacePass> passes) const
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (passes.empty())
+        return Result::success();
+    auto declarations = stage_surface_declarations(*m_render_host, passes, 0);
+    if (!declarations)
+        return Result::failure(std::move(declarations).error());
+    auto valid = m_render_host->validate_passes(declarations.value());
+    return valid ? Result::success() : Result::failure({std::move(valid).error()});
+}
+
+core::Result<void, core::Diagnostics>
+Renderer::draw_stage_surface_passes(std::span<const CanvasSurfacePass> passes)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (passes.empty())
+        return Result::success();
+    auto planned = stage_surface_declarations(*m_render_host, passes, m_stage_producer_count);
+    if (!planned)
+        return Result::failure(std::move(planned).error());
+    const auto& declarations = planned.value();
     // Admit the entire dependency graph before touching any candidate target.
     const auto admitted = m_render_host->declare_passes(declarations);
     if (!admitted)
@@ -1010,22 +1041,40 @@ std::uint16_t Renderer::postprocess_framebuffer(PostprocessScope scope) const no
 
 bool Renderer::prepare_world_transition_surfaces(WorldTransitionSceneMode mode)
 {
-    return admit_world_transition_surfaces(mode, true);
+    if (admit_world_transition_surfaces(mode, true))
+        return true;
+    // A resize can exhaust the pool while both old and replacement targets
+    // are live. Keep drawing the admitted transition at its prior extent.
+    return m_world_transition_scene_count != 0 &&
+           admit_world_transition_surfaces(mode, true, {}, true);
 }
 
-bool Renderer::reserve_world_transition_surfaces(WorldTransitionSceneMode mode)
+bool Renderer::reserve_world_transition_surfaces(WorldTransitionSceneMode mode,
+                                                 const std::function<bool()>& admit)
 {
-    return admit_world_transition_surfaces(mode, false);
+    return admit_world_transition_surfaces(mode, false, admit);
 }
 
-bool Renderer::admit_world_transition_surfaces(WorldTransitionSceneMode mode, bool bind_passes)
+bool Renderer::admit_world_transition_surfaces(WorldTransitionSceneMode mode, bool bind_passes,
+                                               const std::function<bool()>& admit,
+                                               bool reuse_extent)
 {
     if (!m_initialized)
         return false;
-    const auto world_width = static_cast<std::uint16_t>(std::max(world_raster().size.width, 1));
-    const auto world_height = static_cast<std::uint16_t>(std::max(world_raster().size.height, 1));
-    const auto scene_width = static_cast<std::uint16_t>(std::max(ui_raster_width(), 1));
-    const auto scene_height = static_cast<std::uint16_t>(std::max(ui_raster_height(), 1));
+    const auto world_width =
+        reuse_extent ? m_world_transition_world_width
+                     : static_cast<std::uint16_t>(std::max(world_raster().size.width, 1));
+    const auto world_height =
+        reuse_extent ? m_world_transition_world_height
+                     : static_cast<std::uint16_t>(std::max(world_raster().size.height, 1));
+    const auto scene_width = reuse_extent
+                                 ? m_world_transition_scene_width
+                                 : static_cast<std::uint16_t>(std::max(ui_raster_width(), 1));
+    const auto scene_height = reuse_extent
+                                  ? m_world_transition_scene_height
+                                  : static_cast<std::uint16_t>(std::max(ui_raster_height(), 1));
+    const auto world_policy =
+        reuse_extent ? m_world_transition_world_policy : world_raster().policy;
     const std::uint8_t required_scene_count = mode == WorldTransitionSceneMode::Dual ? 2u : 1u;
     const auto valid_target = [this](RenderSurface target) { return valid_surface(target); };
     const auto destroy_target = [this](RenderSurface& target, std::uint64_t& retirements) {
@@ -1035,7 +1084,7 @@ bool Renderer::admit_world_transition_surfaces(WorldTransitionSceneMode mode, bo
 
     const bool world_dimensions_changed = m_world_transition_world_width != world_width ||
                                           m_world_transition_world_height != world_height ||
-                                          m_world_transition_world_policy != world_raster().policy;
+                                          m_world_transition_world_policy != world_policy;
     const bool scene_dimensions_changed = m_world_transition_scene_width != scene_width ||
                                           m_world_transition_scene_height != scene_height;
     auto world_targets = world_dimensions_changed ? std::array<RenderSurface, 2>{}
@@ -1106,6 +1155,9 @@ bool Renderer::admit_world_transition_surfaces(WorldTransitionSceneMode mode, bo
                 return rollback();
     }
 
+    if (admit && !admit())
+        return rollback();
+
     // Only retire the previous generations after all replacement allocations
     // and pass declarations have been admitted.
     for (auto target : m_world_transition_world_targets)
@@ -1119,7 +1171,7 @@ bool Renderer::admit_world_transition_surfaces(WorldTransitionSceneMode mode, bo
     m_world_transition_surface_diagnostics = counters;
     m_world_transition_world_width = world_width;
     m_world_transition_world_height = world_height;
-    m_world_transition_world_policy = world_raster().policy;
+    m_world_transition_world_policy = world_policy;
     m_world_transition_scene_width = scene_width;
     m_world_transition_scene_height = scene_height;
     m_world_transition_scene_count = required_scene_count;

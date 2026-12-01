@@ -510,7 +510,7 @@ core::Diagnostics RuntimeSession::settle_transaction()
         .output_queue_settled = true,
         .script_input_queue_settled = m_script_inputs.empty(),
         .deferred_command_queue_settled = m_kernel->gateway().command_queue().empty(),
-        .presentation_acknowledgements_settled = true,
+        .presentation_acknowledgements_settled = !m_pending_operation_publication,
         .immediate_script_invocation_active = false,
         .flow_blocker = m_kernel->state().blocker(),
         .detached_flow_blockers =
@@ -1439,7 +1439,10 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         return;
     }
 
-    auto reconciled = m_presentation.reconcile_snapshot(presentation_value);
+    const auto operation_id = core::PresentationOperationId::from_number(m_next_presentation_id);
+    auto reconciled =
+        pending ? m_presentation.reconcile_operation_snapshot(presentation_value, operation_id)
+                : m_presentation.reconcile_snapshot(presentation_value);
     if (!reconciled) {
         core::append_diagnostics(result.diagnostics, std::move(reconciled).error());
         result.disposition = runtime::RuntimeInputDisposition::Failed;
@@ -1449,8 +1452,7 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
     }
 
     if (pending) {
-        const auto operation_id =
-            core::PresentationOperationId::from_number(m_next_presentation_id++);
+        ++m_next_presentation_id;
         auto operation = materialize_operation(*pending, operation_id, source_snapshot->revision,
                                                presentation_value.revision);
         auto accepted = accept_presentation(operation);
@@ -1462,6 +1464,12 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
             if (!restored)
                 core::append_diagnostics(result.diagnostics, std::move(restored).error());
             return;
+        }
+        const bool awaiting_admission = m_presentation.operation_publication_pending(operation_id);
+        if (awaiting_admission) {
+            m_pending_operation_publication = PendingOperationPublication{
+                operation_id, std::move(m_current_publication), std::nullopt,
+                m_pending_presentation, m_last_checkpoint_observation};
         }
         if (const auto completion = pending_completion(*pending)) {
             m_pending_presentation =
@@ -1475,7 +1483,7 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         // The host may have rebound or reset its realization backend since this source revision was
         // published. Re-prime the exact predecessor before every finite operation.
         result.presentation_predecessor = *source_snapshot;
-        m_kernel->commit_pending_presentation();
+        m_kernel->commit_pending_presentation(awaiting_admission);
     }
 
     std::vector<runtime::RuntimeGameplayInstanceSnapshot> gameplay_instances;
@@ -1737,6 +1745,9 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
              .severity = core::ErrorSeverity::Warning});
     }
     if (stage_changed) {
+        if (m_pending_operation_publication)
+            m_pending_operation_publication->previous_stages.emplace(
+                std::move(m_stage_occurrences));
         m_stage_occurrences = std::move(*stages.candidate);
     }
     runtime::RuntimePublication publication{.revision = m_next_publication_revision,
@@ -1754,6 +1765,31 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
     m_current_publication = publication;
     result.publication = std::move(publication);
     m_force_publication = false;
+}
+
+void RuntimeSession::settle_presentation_publication(core::PresentationOperationId operation,
+                                                     bool admitted)
+{
+    assert_owner_thread();
+    if (!m_pending_operation_publication || m_pending_operation_publication->operation != operation)
+        return;
+
+    auto publication = std::move(*m_pending_operation_publication);
+    m_pending_operation_publication.reset();
+    if (admitted) {
+        m_kernel->commit_pending_presentation();
+        return;
+    }
+
+    m_kernel->rollback_pending_presentation();
+    m_current_publication = std::move(publication.previous);
+    if (publication.previous_stages)
+        m_stage_occurrences = std::move(*publication.previous_stages);
+    m_pending_presentation = std::move(publication.previous_completion);
+    m_last_checkpoint_observation = std::move(publication.previous_checkpoint_observation);
+    m_script_view = m_current_publication ? m_current_publication->gameplay_ui
+                                          : core::TypedRuntimeUIViewState{};
+    prune_scene_event_presentation_operations();
 }
 
 RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& input)
@@ -1862,6 +1898,9 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     m_force_publication = true;
                     result.diagnostics = run_kernel(result.events, result.observations);
                 } else if constexpr (std::is_same_v<T, core::StopRuntimeInput>) {
+                    if (m_pending_operation_publication)
+                        settle_presentation_publication(m_pending_operation_publication->operation,
+                                                        false);
                     m_running = false;
                     m_command_builder.reset();
                     m_kernel->flow().discard_all_detached();

@@ -716,6 +716,44 @@ TEST_CASE("LayoutRealizer replacement validates and loads before retiring the ol
     CHECK(load < unload);
 }
 
+TEST_CASE("LayoutRealizer keeps the predecessor when final publication admission fails")
+{
+    assets::AssetManager assets;
+    FakeLayoutBackend backend;
+    LayoutRealizer realizer(assets, backend, LayoutRealizer::BorrowedBackendForTesting{});
+    auto project = load_project("minimal.json");
+    REQUIRE(realizer.bind_session(project, *HostGeneration::from_number(4)));
+
+    auto first = memory_layout(1, "first", 0, "<rml><body>first</body></rml>");
+    first.system_role = core::compiled::SystemLayoutRole::GameHud;
+    auto second = memory_layout(2, "second", 1, "<rml><body>second</body></rml>");
+    second.system_role = core::compiled::SystemLayoutRole::PauseMenu;
+    REQUIRE(realizer.reconcile_layouts({first}));
+    const auto predecessor = realizer.document_id(first.mounted.instance);
+    REQUIRE(predecessor);
+
+    first.mounted.policy.visibility = core::LayoutVisibility::Hidden;
+    bool attempted = false;
+    const auto failed = realizer.reconcile_layouts({first, second}, [&] {
+        attempted = true;
+        return core::Result<void, core::Diagnostics>::failure(
+            {{.code = "test.stale_candidate", .message = "Candidate leases no longer match"}});
+    });
+    REQUIRE(attempted);
+    REQUIRE_FALSE(failed);
+    CHECK(failed.error().front().code == "test.stale_candidate");
+    CHECK(realizer.document_id(first.mounted.instance) == predecessor);
+    CHECK(backend.document_exists(*predecessor));
+    CHECK(backend.documents.size() == 1);
+    CHECK(backend.visible_documents == std::unordered_set<std::string>{*predecessor});
+    CHECK(backend.order == std::vector<std::string>{*predecessor});
+    CHECK_FALSE(realizer.document_id(second.mounted.instance));
+    REQUIRE(backend.system_layout_documents.size() == 1);
+    CHECK(backend.system_layout_documents.front().role ==
+          core::compiled::SystemLayoutRole::GameHud);
+    CHECK(backend.system_layout_documents.front().document_id == *predecessor);
+}
+
 TEST_CASE("LayoutRealizer restores prior documents when removal fails partway")
 {
     assets::AssetManager assets;

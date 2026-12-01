@@ -628,6 +628,12 @@ template<class T> core::StrongId<T> make_id(std::string value)
 
 class FakePresentationRuntime final : public runtime::PresentationRuntimePort {
 public:
+    [[nodiscard]] bool
+    operation_publication_pending(core::PresentationOperationId) const noexcept override
+    {
+        return defer_operation_publication;
+    }
+
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconcile_snapshot(const core::RuntimePresentationSnapshot& snapshot) override
     {
@@ -756,6 +762,7 @@ public:
     bool reject_audio = false;
     bool reject_presentation = false;
     bool reject_reconcile = false;
+    bool defer_operation_publication = false;
     std::optional<std::size_t> reject_reconcile_call;
     bool install_barrier_on_audio_accept = false;
     bool install_barrier_on_presentation_accept = false;
@@ -3952,6 +3959,7 @@ TEST_CASE("Room navigation publishes the prepared target before transition compl
     prepare_project_scripts(scripts, project);
     FakePresentationRuntime presentation;
     presentation.install_barrier_on_presentation_accept = true;
+    presentation.defer_operation_publication = true;
     core::TypedMemorySaveSlotStore saves;
     auto created =
         test_support::create_runtime_session(project, scripts, presentation, saves, "en");
@@ -4039,23 +4047,54 @@ TEST_CASE("Room navigation publishes the prepared target before transition compl
                                  overlay->room == make_id<core::RoomIdTag>("hall");
                       }));
 
-    auto navigation_during_transition = session->dispatch(core::RuntimeInputMessage{
-        core::NavigateRoomInput{make_id<core::RoomExitIdTag>("return-exit")}});
-    CHECK(navigation_during_transition.disposition == runtime::RuntimeInputDisposition::Unhandled);
-    CHECK(navigation_during_transition.diagnostics.empty());
+    SECTION("host admission failure restores the source Room and permits another attempt")
+    {
+        const auto operation = navigation->common.id;
+        presentation.status = {core::CheckpointStatusRevision::from_number(5), {}};
+        session->settle_presentation_publication(operation, false);
+        CHECK(session->presentation_state().flow_stack().empty());
+        CHECK_FALSE(session->presentation_state().blocker());
+        CHECK(std::get<core::RoomMode>(session->presentation_state().mode()).room ==
+              make_id<core::RoomIdTag>("start"));
+        CHECK(session->gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{7}});
 
-    presentation.status = {core::CheckpointStatusRevision::from_number(5), {}};
-    auto navigation_completed =
-        session->dispatch(core::RuntimeInputMessage{core::CompletePresentationInput{
-            navigation->common.id, navigation->completion.owner, navigation->completion.blocker}});
-    REQUIRE(navigation_completed.diagnostics.empty());
-    CHECK(session->gateway().global_property(count).value() == core::RuntimeValue{std::int64_t{8}});
-    REQUIRE(navigation_completed.publication);
-    REQUIRE(navigation_completed.publication->gameplay_ui.room);
-    CHECK(navigation_completed.publication->gameplay_ui.room->room ==
-          make_id<core::RoomIdTag>("hall"));
-    CHECK(navigation_completed.publication->gameplay_ui.room->description == "Hall");
-    CHECK(navigation_completed.publication->gameplay_ui.can_continue);
+        auto retried = session->dispatch(core::RuntimeInputMessage{
+            core::NavigateRoomInput{make_id<core::RoomExitIdTag>("north-exit")}});
+        for (const auto& diagnostic : retried.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(retried.diagnostics.empty());
+        REQUIRE(retried.presentation_predecessor);
+        CHECK(*retried.presentation_predecessor == entered.publication->presentation);
+        REQUIRE(presentation.presentation_operations.size() == 2);
+        CHECK(std::get<core::RoomNavigationTransitionOperation>(
+                  presentation.presentation_operations.back())
+                  .common.id != operation);
+    }
+    SECTION("host admission keeps the destination and completion runs the after hooks")
+    {
+        session->settle_presentation_publication(navigation->common.id, true);
+
+        auto navigation_during_transition = session->dispatch(core::RuntimeInputMessage{
+            core::NavigateRoomInput{make_id<core::RoomExitIdTag>("return-exit")}});
+        CHECK(navigation_during_transition.disposition ==
+              runtime::RuntimeInputDisposition::Unhandled);
+        CHECK(navigation_during_transition.diagnostics.empty());
+
+        presentation.status = {core::CheckpointStatusRevision::from_number(5), {}};
+        auto navigation_completed = session->dispatch(core::RuntimeInputMessage{
+            core::CompletePresentationInput{navigation->common.id, navigation->completion.owner,
+                                            navigation->completion.blocker}});
+        REQUIRE(navigation_completed.diagnostics.empty());
+        CHECK(session->gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{8}});
+        REQUIRE(navigation_completed.publication);
+        REQUIRE(navigation_completed.publication->gameplay_ui.room);
+        CHECK(navigation_completed.publication->gameplay_ui.room->room ==
+              make_id<core::RoomIdTag>("hall"));
+        CHECK(navigation_completed.publication->gameplay_ui.room->description == "Hall");
+        CHECK(navigation_completed.publication->gameplay_ui.can_continue);
+    }
 }
 
 TEST_CASE("reentrant public runtime dispatch is rejected without disturbing the outer operation")

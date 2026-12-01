@@ -86,7 +86,8 @@ void PresentationLayoutReconciler::clear_session() noexcept
 }
 
 core::Result<void, core::Diagnostics>
-PresentationLayoutReconciler::reconcile(const core::RuntimePresentationSnapshot& snapshot)
+PresentationLayoutReconciler::reconcile(const core::RuntimePresentationSnapshot& snapshot,
+                                        const presentation::LayoutPublicationAdmission& admit)
 {
     if (!m_project) {
         return core::Result<void, core::Diagnostics>::failure(
@@ -145,8 +146,7 @@ PresentationLayoutReconciler::reconcile(const core::RuntimePresentationSnapshot&
 
     std::unordered_map<std::string, MountedPresentationLayout> next;
     auto retained = m_retained;
-    auto publication = m_layouts.publish([&](presentation::RuntimeLayoutManager::PublicationDraft&
-                                                 draft) {
+    const auto prepare = [&](presentation::RuntimeLayoutManager::PublicationDraft& draft) {
         const auto retain_layout = [&](const MountedPresentationLayout& layout) {
             auto source_policy = layout.policy;
             source_policy.input = core::LayoutInputMode::None;
@@ -300,7 +300,8 @@ PresentationLayoutReconciler::reconcile(const core::RuntimePresentationSnapshot&
                       .message = "Retained Layout instance no longer exists"}});
         }
         return core::Result<void, core::Diagnostics>::success();
-    });
+    };
+    auto publication = m_layouts.publish(prepare, admit);
     if (!publication)
         return publication;
     m_retained = std::move(retained);

@@ -296,16 +296,37 @@ void StageTransitionBackend::acknowledge(const core::PresentationOperationMetada
 core::Result<void, core::Diagnostics>
 StageTransitionBackend::realize(const core::CoordinatedOperationDelivery& delivery)
 {
-    using Result = core::Result<void, core::Diagnostics>;
-    const auto reject = [&](std::string code, std::string message) {
+    auto realized = realize_with_admission(delivery, nullptr, nullptr, {});
+    if (!realized)
         acknowledge(delivery.metadata,
                     core::BackendOperationFailed{core::PresentationFailureDomain::WorldPresentation,
-                                                 diagnostic(std::move(code), std::move(message))});
-        return Result::success();
+                                                 std::move(realized).error().front()});
+    return core::Result<void, core::Diagnostics>::success();
+}
+
+core::Result<void, core::Diagnostics> StageTransitionBackend::realize_candidate(
+    const core::CoordinatedOperationDelivery& delivery, const RealizedStageFrame& target,
+    const core::RuntimePresentationSnapshot& snapshot, const PublicationAdmission& admit)
+{
+    return realize_with_admission(delivery, &target, &snapshot, admit);
+}
+
+core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admission(
+    const core::CoordinatedOperationDelivery& delivery, const RealizedStageFrame* candidate,
+    const core::RuntimePresentationSnapshot* snapshot, const PublicationAdmission& admit)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto reject = [&](std::string code, std::string message) {
+        return Result::failure({diagnostic(std::move(code), std::move(message))});
     };
     if (std::ranges::any_of(m_active, [&](const auto& active) {
             return active.metadata.operation == delivery.metadata.operation;
         })) {
+        if (admit) {
+            auto admitted = admit();
+            if (!admitted)
+                return admitted;
+        }
         acknowledge(delivery.metadata, core::BackendOperationRunning{});
         return Result::success();
     }
@@ -315,7 +336,10 @@ StageTransitionBackend::realize(const core::CoordinatedOperationDelivery& delive
                       "Stage backend requires a finite visual operation");
     const auto& common = request->common;
     const auto* source = m_stages.frame(common.revisions.source);
-    const auto* target = m_stages.frame(common.revisions.target);
+    const auto* target = candidate ? candidate : m_stages.frame(common.revisions.target);
+    if (snapshot && snapshot->revision != common.revisions.target)
+        return reject("stage.transition_revision_mismatch",
+                      "Finite operation does not name the candidate revision");
     if (!source || !target)
         return reject("stage.transition_revision_missing",
                       "Stage transition requires both exact retained revisions");
@@ -356,7 +380,8 @@ StageTransitionBackend::realize(const core::CoordinatedOperationDelivery& delive
             if (!from || !to || from->index() != to->index())
                 return std::nullopt;
             MaterialBlend blend{{}, value.target.parameter, *from, *to};
-            if (const auto* metadata = m_stages.snapshot(common.revisions.target)) {
+            if (const auto* metadata =
+                    snapshot ? snapshot : m_stages.snapshot(common.revisions.target)) {
                 const auto keys = core::RoomStageProjection::material_operation_nodes(
                     *target->snapshot, *metadata, value.target);
                 for (const auto& key : keys) {
@@ -424,9 +449,9 @@ StageTransitionBackend::realize(const core::CoordinatedOperationDelivery& delive
                         !std::holds_alternative<core::compiled::AnimationVisual>(
                             *sprite.visual.source))
                         continue;
-                    auto motion = m_stages.prepare_motion(common.revisions.target,
-                                                          {sprite.node, sprite.attachment_index},
-                                                          value.motion, value.playback);
+                    auto motion =
+                        m_stages.prepare_motion(*target, {sprite.node, sprite.attachment_index},
+                                                value.motion, value.playback);
                     if (!motion) {
                         preparation_failure = std::move(motion).error();
                         return std::nullopt;
@@ -455,12 +480,8 @@ StageTransitionBackend::realize(const core::CoordinatedOperationDelivery& delive
                 return prepare_effect(value);
         },
         request->effect);
-    if (preparation_failure && !preparation_failure->empty()) {
-        acknowledge(delivery.metadata,
-                    core::BackendOperationFailed{core::PresentationFailureDomain::WorldPresentation,
-                                                 std::move(preparation_failure->front())});
-        return Result::success();
-    }
+    if (preparation_failure && !preparation_failure->empty())
+        return Result::failure(std::move(*preparation_failure));
     if (!effect)
         return reject("stage.operation_unsupported",
                       "Finite operation has no Stage feature realization");
@@ -482,15 +503,21 @@ StageTransitionBackend::realize(const core::CoordinatedOperationDelivery& delive
                  .to = 1,
                  .duration = std::chrono::duration_cast<std::chrono::microseconds>(common.duration),
                  .easing = easing(common.easing)});
-    if (!started) {
-        acknowledge(delivery.metadata,
-                    core::BackendOperationFailed{core::PresentationFailureDomain::WorldPresentation,
-                                                 started.error()});
-        return Result::success();
-    }
-    if (const auto* whole = std::get_if<WholeStage>(&*effect);
-        whole && m_admit_whole_stage && !m_admit_whole_stage(whole->kind)) {
+    if (!started)
+        return Result::failure({started.error()});
+    auto admission = Result::success();
+    const auto commit = [&]() {
+        if (admit)
+            admission = admit();
+        return static_cast<bool>(admission);
+    };
+    const auto* whole = std::get_if<WholeStage>(&*effect);
+    const bool admitted =
+        whole && m_admit_whole_stage ? m_admit_whole_stage(whole->kind, commit) : commit();
+    if (!admitted) {
         (void)clock(common.clock).cancel(started.value());
+        if (!admission)
+            return admission;
         return reject("presentation.world_transition_surface_failed",
                       "Failed to reserve all candidate transition surface generations");
     }
@@ -780,6 +807,12 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                     if (motion->key ==
                         StageSpriteKey{item.sprite.node, item.sprite.attachment_index}) {
                         StagePresentationBackend::apply_motion(*motion, item.command);
+                        const auto& sprite = motion->sprite;
+                        output.motion_samples.insert_or_assign(
+                            motion->key,
+                            RealizedCanvasOutput::MotionSample{
+                                sprite.resource.animation_motion, sprite.motion_phase_ms,
+                                sprite.displayed_lease, sprite.resource.video_stream});
                         const auto sample = clock(active.common.clock).sample(active.tween);
                         if (sample && sample->completed && active.motion_sample_ready)
                             active.endpoint_submitted = true;
@@ -857,6 +890,7 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
             }
         }
         rebuild(output, std::move(items));
+        output.input_transforms_sampled = output.geometry.admits_input;
         for (const auto& active : m_active)
             if (const auto* flash = std::get_if<CameraFlash>(&active.effect)) {
                 auto color = flash->color;

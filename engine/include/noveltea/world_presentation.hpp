@@ -25,12 +25,7 @@ namespace noveltea {
 using WorldVideoStream = SpriteVideoStream;
 using WorldPreparedVisual = PreparedSpriteVisual;
 
-struct WorldPreparedHotspotResources {
-    MaterialId material;
-    std::optional<assets::AssetLease<assets::MaterialAsset>> material_lease;
-    std::optional<assets::HotspotMaskAsset> mask;
-    std::optional<assets::AssetLease<assets::HotspotMaskAsset>> mask_lease;
-};
+using WorldPreparedHotspotResources = PreparedHotspotResources;
 
 class WorldPresentationResourceResolver : public SpriteResourceResolver {
 public:
@@ -39,7 +34,7 @@ public:
     [[nodiscard]] virtual core::Result<WorldPreparedHotspotResources, core::Diagnostics>
     resolve_hotspot(const core::PresentationHotspot& hotspot,
                     std::span<const core::PresentationHotspot> owner_hotspots,
-                    std::string_view context) = 0;
+                    std::string_view context) override = 0;
 };
 
 struct WorldPresentationImageResource {

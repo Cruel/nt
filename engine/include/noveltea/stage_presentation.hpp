@@ -46,6 +46,7 @@ struct StageSpriteResource {
     std::vector<PreparedSpriteTrack> tracks = {};
     std::optional<std::chrono::microseconds> automatic_started_at = std::nullopt;
     std::optional<std::chrono::microseconds> oscillation_started_at = std::nullopt;
+    long double motion_phase_ms = 0;
 };
 
 struct RealizedCanvasOutput {
@@ -68,6 +69,14 @@ struct RealizedCanvasOutput {
     std::map<core::StageOccurrenceId, std::size_t> node_order = {};
     std::optional<core::RenderSurfaceId> surface_id = std::nullopt;
     RenderSurfaceLease surface = nullptr;
+    bool input_transforms_sampled = false;
+    struct MotionSample {
+        std::optional<core::AnimationMotionId> motion;
+        long double phase_ms;
+        std::optional<assets::AssetLease<assets::TextureAsset>> texture;
+        std::shared_ptr<SpriteVideoStream> stream;
+    };
+    std::map<StageSpriteKey, MotionSample> motion_samples = {};
 };
 
 struct CanvasOutputComposition {
@@ -76,7 +85,19 @@ struct CanvasOutputComposition {
     std::vector<core::CanvasPlacement> placements;
 };
 
-[[nodiscard]] CanvasOutputComposition compose_canvas_groups(const RealizedCanvasOutput& output);
+struct StageHotspotSelection {
+    core::StageOccurrenceId node;
+    core::InputRegionId region;
+    auto operator<=>(const StageHotspotSelection&) const = default;
+};
+struct CanvasHighlight {
+    std::size_t sprite;
+    QuadCommand command;
+};
+
+[[nodiscard]] CanvasOutputComposition
+compose_canvas_groups(const RealizedCanvasOutput& output,
+                      const CanvasHighlight* highlight = nullptr);
 
 struct RealizedStageFrame {
     std::shared_ptr<const core::StageSnapshot> snapshot;
@@ -84,6 +105,14 @@ struct RealizedStageFrame {
     std::vector<RealizedCanvasOutput> outputs;
     std::map<StageSpriteKey, StageSpriteResource> sprites;
     std::map<core::AssetId, PreparedSpriteVisual> alpha_masks;
+    struct HotspotHighlight {
+        core::PresentationHotspot definition;
+        PreparedHotspotResources resources;
+        std::optional<std::chrono::microseconds> gameplay_start;
+        std::optional<std::chrono::microseconds> unscaled_start;
+    };
+    std::map<StageHotspotSelection, HotspotHighlight> highlights;
+    std::map<StageHotspotSelection, core::compiled::RectHotspotShape> animated_regions;
 };
 
 struct PreparedStageMotion {
@@ -105,7 +134,8 @@ public:
     {
     }
 
-    using Admission = std::function<core::Result<void, core::Diagnostics>()>;
+    using Admission =
+        std::function<core::Result<void, core::Diagnostics>(const RealizedStageFrame&)>;
     [[nodiscard]] core::Result<bool, core::Diagnostics>
     reconcile(std::shared_ptr<const core::StageSnapshot> snapshot,
               core::PresentationSnapshotRevision revision, Size viewport,
@@ -129,6 +159,10 @@ public:
         return m_revision;
     }
     [[nodiscard]] std::uint64_t generation() const noexcept { return m_generation; }
+    [[nodiscard]] std::pair<std::uint32_t, std::uint32_t> rebuild_counts() const noexcept
+    {
+        return {m_retained_structure_rebuilds, m_clock_batch_rebuilds};
+    }
     [[nodiscard]] bool restore_revision(core::PresentationSnapshotRevision revision) noexcept;
     void retain_only(std::span<const core::PresentationSnapshotRevision> revisions);
     void reset() noexcept;
@@ -136,7 +170,7 @@ public:
     // A finite Sprite motion owns an independent decoder and its leases until
     // its operation is retired. Preparation does not change the published frame.
     [[nodiscard]] core::Result<PreparedStageMotion, core::Diagnostics>
-    prepare_motion(core::PresentationSnapshotRevision revision, StageSpriteKey key,
+    prepare_motion(const RealizedStageFrame& frame, StageSpriteKey key,
                    const core::AnimationMotionId& motion, const core::MotionPlaybackPolicy& policy);
     [[nodiscard]] static core::Result<bool, core::Diagnostics>
     sample_motion(PreparedStageMotion& motion, std::chrono::microseconds elapsed);
@@ -151,11 +185,25 @@ public:
     [[nodiscard]] std::optional<core::SpatialHitResult>
     pick(Vec2 logical_position, core::LayoutInputMode screen_ui = core::LayoutInputMode::Normal,
          bool screen_consumed = false) const;
+    void set_input_sample(std::vector<RealizedCanvasOutput> outputs);
+    [[nodiscard]] std::span<const RealizedCanvasOutput> input_outputs() const noexcept;
+
+    [[nodiscard]] std::optional<CanvasHighlight>
+    highlight(core::PresentationSnapshotRevision revision, const RealizedCanvasOutput& output,
+              const StageHotspotSelection& selection, bool pressed) const;
 
 private:
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    reconcile(std::shared_ptr<const core::StageSnapshot> snapshot,
+              core::PresentationSnapshotRevision revision, Size viewport, const Admission& admit,
+              const core::RuntimePresentationSnapshot* metadata);
     [[nodiscard]] core::Result<std::shared_ptr<RealizedStageFrame>, core::Diagnostics>
     prepare(std::shared_ptr<const core::StageSnapshot> snapshot, Size viewport,
-            const RealizedStageFrame* previous, bool refresh_resources);
+            const RealizedStageFrame* previous, bool refresh_resources,
+            const core::RuntimePresentationSnapshot* metadata);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    prepare_highlights(RealizedStageFrame& frame, const RealizedStageFrame* previous,
+                       const core::RuntimePresentationSnapshot& metadata);
     void rebuild_batches(RealizedStageFrame& frame, bool sample_media = true);
     void
     retire_unreferenced_streams(const std::vector<std::shared_ptr<RealizedStageFrame>>& retired);
@@ -166,8 +214,12 @@ private:
     std::map<core::PresentationSnapshotRevision, core::RuntimePresentationSnapshot> m_snapshots;
     std::optional<core::PresentationSnapshotRevision> m_revision;
     std::optional<core::RuntimeClockUpdate> m_clock;
+    std::vector<RealizedCanvasOutput> m_input_sample;
+    std::uint64_t m_input_sample_generation = 0;
     core::Diagnostics m_diagnostics;
     std::uint64_t m_generation = 0;
+    std::uint32_t m_retained_structure_rebuilds = 0;
+    std::uint32_t m_clock_batch_rebuilds = 0;
     bool m_resources_dirty = false;
 };
 

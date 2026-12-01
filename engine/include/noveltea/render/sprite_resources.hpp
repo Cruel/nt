@@ -2,10 +2,12 @@
 
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/runtime_presentation_contracts.hpp"
 #include "noveltea/render/quad_batch.hpp"
 
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -61,6 +63,13 @@ struct PreparedSpriteVisual {
     std::optional<std::pair<std::uint64_t, std::uint64_t>> motion_loop_ms;
 };
 
+struct PreparedHotspotResources {
+    MaterialId material;
+    std::optional<assets::AssetLease<assets::MaterialAsset>> material_lease;
+    std::optional<assets::HotspotMaskAsset> mask;
+    std::optional<assets::AssetLease<assets::HotspotMaskAsset>> mask_lease;
+};
+
 class SpriteResourceResolver {
 public:
     virtual ~SpriteResourceResolver() = default;
@@ -77,6 +86,15 @@ public:
         return core::Result<PreparedSpriteVisual, core::Diagnostics>::failure(
             {{.code = "presentation.world_animation_unsupported",
               .message = "Sprite resource resolver does not support Animation Visuals.",
+              .source_path = std::string(context)}});
+    }
+    [[nodiscard]] virtual core::Result<PreparedHotspotResources, core::Diagnostics>
+    resolve_hotspot(const core::PresentationHotspot&, std::span<const core::PresentationHotspot>,
+                    std::string_view context)
+    {
+        return core::Result<PreparedHotspotResources, core::Diagnostics>::failure(
+            {{.code = "presentation.hotspot_resources_unsupported",
+              .message = "Sprite resource resolver does not support hotspot highlights.",
               .source_path = std::string(context)}});
     }
 };

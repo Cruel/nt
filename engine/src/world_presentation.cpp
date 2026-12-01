@@ -335,36 +335,6 @@ std::size_t raster_frame_index(const WorldPresentationDraw& draw, long double ti
     return draw.raster_animation_frames.size() - 1;
 }
 
-std::optional<core::compiled::NormalizedRect>
-sample_hotspot_shape(const core::compiled::RectHotspotShape& shape,
-                     const std::optional<core::AnimationMotionId>& motion, long double time_ms)
-{
-    if (!motion)
-        return shape.bounds;
-    const auto track = std::ranges::find_if(
-        shape.motion_tracks, [&](const auto& candidate) { return candidate.motion_id == *motion; });
-    if (track == shape.motion_tracks.end() || track->keyframes.empty())
-        return shape.bounds;
-    const auto next = std::ranges::find_if(
-        track->keyframes, [&](const auto& keyframe) { return time_ms < keyframe.time_ms; });
-    if (next == track->keyframes.begin())
-        return shape.bounds;
-    const auto& current = *(next - 1);
-    if (!current.active)
-        return std::nullopt;
-    if (current.interpolation != core::compiled::RectHotspotShape::Interpolation::Linear ||
-        next == track->keyframes.end() || !next->active || next->time_ms <= current.time_ms)
-        return current.bounds;
-    const auto amount = std::clamp(
-        static_cast<double>((time_ms - current.time_ms) / (next->time_ms - current.time_ms)), 0.0,
-        1.0);
-    const auto lerp = [amount](double from, double to) { return from + (to - from) * amount; };
-    return core::compiled::NormalizedRect{lerp(current.bounds.x, next->bounds.x),
-                                          lerp(current.bounds.y, next->bounds.y),
-                                          lerp(current.bounds.width, next->bounds.width),
-                                          lerp(current.bounds.height, next->bounds.height)};
-}
-
 bool matches_occurrence(const WorldPresentationDraw& draw, const WorldVisualOccurrence& occurrence)
 {
     return draw.family == occurrence.family && draw.stable_identity == occurrence.stable_identity &&
@@ -2378,7 +2348,7 @@ void WorldPresentationBackend::rebuild_batches(WorldPresentationFrame& frame,
                             : draw.video_stream;
                     if (const auto* shape =
                             std::get_if<core::compiled::RectHotspotShape>(&target.authored_shape)) {
-                        const auto sampled = sample_hotspot_shape(
+                        const auto sampled = core::compiled::sample_hotspot_shape(
                             *shape, effective_motion,
                             raster_motion_time.value_or(draw.motion_initial_ms));
                         target.active = sampled.has_value();

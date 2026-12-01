@@ -1000,9 +1000,10 @@ bool LayoutRealizer::submit_focused_preview_input(const core::RuntimeInputMessag
 }
 
 core::Result<void, core::Diagnostics>
-LayoutRealizer::reconcile_layouts(const std::vector<RuntimeMountedLayout>& desired)
+LayoutRealizer::reconcile_layouts(const std::vector<RuntimeMountedLayout>& desired,
+                                  const presentation::LayoutPublicationAdmission& admit)
 {
-    return reconcile(desired, false);
+    return reconcile(desired, false, admit);
 }
 
 LayoutRealizationResult LayoutRealizer::apply_layout_realization(LayoutRealizationRequest request)
@@ -1263,7 +1264,8 @@ std::optional<std::string> LayoutRealizer::document_id(const core::LayoutId& lay
 }
 
 core::Result<void, core::Diagnostics>
-LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recreate)
+LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recreate,
+                          const presentation::LayoutPublicationAdmission& admit)
 {
     auto session = require_session(desired.empty() ? nullptr : &desired.front(), "reconcile");
     if (!session)
@@ -1476,6 +1478,14 @@ LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recrea
             return core::Result<void, core::Diagnostics>::failure(
                 {diagnostic("layout_realizer.remove_failed", "remove", &previous->desired, &source,
                             "RuntimeUI failed to remove obsolete Layout document")});
+        }
+    }
+
+    if (admit) {
+        auto admitted = admit();
+        if (!admitted) {
+            rollback();
+            return admitted;
         }
     }
 

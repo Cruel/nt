@@ -153,8 +153,8 @@ and animation clocks across Camera outputs, retaining predecessor revisions, and
 all candidate viewport outputs together. The Stage snapshot travels with the presentation
 revision through the runtime port and mandatory asset collection. The Renderer submits the
 resulting affine quads in output order with per-output raster clipping and normal quad merging.
-The live Room renderer and pointer dispatch consume the Stage backend; the old world backend
-remains for focused preview. StageTransitionBackend samples retained revisions with gameplay
+The live Room renderer and pointer dispatch consume the Stage backend. The focused preview
+and devtools adapter use the old world backend. StageTransitionBackend samples retained revisions with gameplay
 and unscaled clocks. Room and Scene transitions share a whole-stage target, while background,
 Character, and motion requests map to Stage Node addresses. Sprite tracks carry the lowered
 automatic and finite Character animation samples. Resolved material applications carry their
@@ -169,9 +169,15 @@ changes in those bounds do not require another allocation. Flatten materials sam
 premultiplied group image. Camera-to-surface outputs also own a generation and are producers,
 not visible viewport outputs. Direct Canvas outputs need no additional surface.
 Candidate allocation or resize failure releases the candidate's generations without replacing
-the previously retained frame. Whole-stage operation startup reserves the current-size color
-targets before replacing a running operation. The frame binds render passes after flushing
-presentation facts so its render plan and framebuffer bindings use the same operation.
+the previously retained frame. When a finite operation produces a snapshot, the host holds the
+snapshot until the operation has been admitted. The backend prepares the Stage, validates the
+producer graph and prepares the Layouts, operation and any whole-stage color targets. Lease
+admission runs before the renderer retires old target generations and before the Stage, Layouts
+and input ownership publish. The runtime retains the source state until that admission and
+restores it if preparation fails. A rejected Exploration navigation returns control to the source
+Room. The frame binds render passes after flushing presentation facts so its render plan and
+framebuffer bindings use the same operation. A transition can reuse its previous target extent
+if allocation at the resized extent fails.
 The RenderHost reserves 24 producer views ahead of the normal presentation views, including
 on Web. Native video conversion uses the preceding 232 views. Both targets use a 512-view
 bgfx configuration.
@@ -181,9 +187,11 @@ node/attachment keys and interpolate uniform values between the retained endpoin
 The source and target endpoint values must both match, so a more specific inherited override
 is not inadvertently animated. Layout and Postprocess material sampling still need migration.
 
-The remaining cutover work includes named Render Surface consumers and LayoutSurface
-attachments, Input Region highlights and fully sampled transition picking, and end-to-end
-atomic host admission of transition surfaces and presentation frames.
+Room hotspot highlights retain their material and mask leases with the Stage. Hotspot
+bounds follow the owning Sprite's raster motion, and targeted transition picking uses the
+last submitted Canvas sample. The same Stage occurrence and Input Region own hover, cursor
+selection and pointer capture. Named Render Surface consumers and LayoutSurface attachments
+remain outside the live Room lowering.
 
 Disposable transform samples do not enter saved state or semantic interaction messages.
 A live admitted Region resolves to its stable gameplay target before dispatch; a typed

@@ -140,9 +140,22 @@ public:
     reconcile_snapshot(const core::RuntimePresentationSnapshot& snapshot) override
     {
         m_snapshot = snapshot;
+        m_staged_snapshot_operation.reset();
         if (!m_delegate)
             return core::Result<void, core::Diagnostics>::success();
         return m_delegate->reconcile_snapshot(snapshot);
+    }
+
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    reconcile_operation_snapshot(const core::RuntimePresentationSnapshot& snapshot,
+                                 core::PresentationOperationId operation) override
+    {
+        m_snapshot = snapshot;
+        if (!m_delegate) {
+            m_staged_snapshot_operation = operation;
+            return core::Result<void, core::Diagnostics>::success();
+        }
+        return m_delegate->reconcile_operation_snapshot(snapshot, operation);
     }
 
     [[nodiscard]] core::Result<runtime::PresentationAcceptance, core::Diagnostics>
@@ -173,6 +186,12 @@ public:
     presentation_operation_active(core::PresentationOperationId operation) const noexcept override
     {
         return m_delegate ? m_delegate->presentation_operation_active(operation) : false;
+    }
+
+    [[nodiscard]] bool
+    operation_publication_pending(core::PresentationOperationId operation) const noexcept override
+    {
+        return m_delegate && m_delegate->operation_publication_pending(operation);
     }
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
@@ -225,7 +244,10 @@ public:
     {
         m_delegate = &delegate;
         if (m_snapshot) {
-            auto reconciled = m_delegate->reconcile_snapshot(*m_snapshot);
+            auto reconciled = m_staged_snapshot_operation
+                                  ? m_delegate->reconcile_operation_snapshot(
+                                        *m_snapshot, *m_staged_snapshot_operation)
+                                  : m_delegate->reconcile_snapshot(*m_snapshot);
             if (!reconciled) {
                 m_delegate = nullptr;
                 return reconciled;
@@ -244,6 +266,7 @@ public:
             }
         }
         m_operations.clear();
+        m_staged_snapshot_operation.reset();
         m_host.m_dependencies.runtime_ui.clear_gameplay_cursor();
         m_active = true;
         if (m_staged_cursor) {
@@ -272,6 +295,12 @@ public:
         m_active = false;
     }
 
+    void restore_snapshot(const core::RuntimePresentationSnapshot& snapshot)
+    {
+        m_snapshot = snapshot;
+        m_staged_snapshot_operation.reset();
+    }
+
 private:
     struct CursorName {
         std::string name;
@@ -288,6 +317,7 @@ private:
     runtime::PresentationRuntimePort* m_delegate = nullptr;
     std::optional<core::RuntimePresentationSnapshot> m_snapshot;
     std::vector<StagedOperation> m_operations;
+    std::optional<core::PresentationOperationId> m_staged_snapshot_operation;
     std::optional<StagedCursor> m_staged_cursor;
     bool m_active = false;
     core::PresentationCheckpointStatus m_staged_checkpoint_status{
@@ -1141,8 +1171,9 @@ void GameHost::finalize_runtime_dispatch(
         }
     }
     if (result.publication) {
-        application_accepted =
-            apply_runtime_publication(*result.publication, result.events, application_diagnostics);
+        application_accepted = apply_runtime_publication(*result.publication, result.events,
+                                                         application_diagnostics) &&
+                               application_accepted;
         publication_deferred = m_runtime_presentation.mandatory_assets_pending();
     } else {
         m_runtime_events = result.events;
@@ -1259,11 +1290,19 @@ bool GameHost::flush_runtime_presentation(core::Diagnostics* diagnostics)
     }
 
     auto flushed = m_runtime_presentation.flush();
+    if (flushed.operation_publication) {
+        const auto& publication = *flushed.operation_publication;
+        m_running_game->session().settle_presentation_publication(publication.operation,
+                                                                  publication.admitted);
+        if (!publication.admitted && m_running_game_presentation_port && m_runtime_publication)
+            m_running_game_presentation_port->restore_snapshot(m_runtime_publication->presentation);
+    }
     if (!flushed.diagnostics.empty()) {
         retain_runtime_diagnostics(HostFrameStage::UpdatePresentation, flushed.diagnostics);
         if (diagnostics)
             core::append_diagnostics(*diagnostics, flushed.diagnostics);
-        if (!m_runtime_presentation.mandatory_assets_pending()) {
+        if (!m_runtime_presentation.mandatory_assets_pending() &&
+            (!flushed.operation_publication || !flushed.operation_publication->admitted)) {
             m_pending_runtime_publication.reset();
             m_pending_runtime_publication_events.clear();
         }
@@ -1271,8 +1310,9 @@ bool GameHost::flush_runtime_presentation(core::Diagnostics* diagnostics)
     }
     for (auto& input : flushed.inputs)
         enqueue_runtime_input(std::move(input));
-    if (flushed.diagnostics.empty() && !m_runtime_presentation.mandatory_assets_pending() &&
-        m_pending_runtime_publication) {
+    if ((flushed.diagnostics.empty() ||
+         (flushed.operation_publication && flushed.operation_publication->admitted)) &&
+        !m_runtime_presentation.mandatory_assets_pending() && m_pending_runtime_publication) {
         core::Diagnostics publication_diagnostics;
         accepted = commit_pending_runtime_publication(publication_diagnostics) && accepted;
         if (!publication_diagnostics.empty()) {

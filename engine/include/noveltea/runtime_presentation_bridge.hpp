@@ -22,6 +22,11 @@ struct RuntimeCharacterPresentationCue {
 };
 
 struct RuntimePresentationDispatchResult {
+    struct OperationPublication {
+        core::PresentationOperationId operation;
+        bool admitted;
+    };
+    std::optional<OperationPublication> operation_publication;
     std::vector<core::RuntimeInputMessage> inputs;
     std::vector<RuntimeCharacterPresentationCue> character_presentation_cues;
     core::Diagnostics diagnostics;
@@ -42,6 +47,14 @@ public:
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconcile_snapshot(const core::RuntimePresentationSnapshot& snapshot) override;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    reconcile_operation_snapshot(const core::RuntimePresentationSnapshot& snapshot,
+                                 core::PresentationOperationId operation) override;
+    [[nodiscard]] bool
+    operation_publication_pending(core::PresentationOperationId operation) const noexcept override
+    {
+        return m_pending_snapshot_operation == operation;
+    }
     [[nodiscard]] core::Result<runtime::PresentationAcceptance, core::Diagnostics>
     accept(const core::PresentationOperation& operation) override;
     [[nodiscard]] core::Result<runtime::PresentationAcceptance, core::Diagnostics>
@@ -73,9 +86,12 @@ public:
     void terminate(core::PresentationCancellationReason reason) override;
     void bind_presentation_id_allocator(std::function<core::PresentationOperationId()> allocator);
     void bind_audio_id_allocator(std::function<core::AudioOperationId()> allocator);
+    using SnapshotAdmission = std::function<core::Result<void, core::Diagnostics>()>;
+    using SnapshotBackend = std::function<core::Result<void, core::Diagnostics>(
+        const core::RuntimePresentationSnapshot&, const SnapshotAdmission&,
+        const core::CoordinatedOperationDelivery*)>;
     [[nodiscard]] core::Result<void, core::Diagnostics>
-    bind_snapshot_backend(std::function<core::Result<void, core::Diagnostics>(
-                              const core::RuntimePresentationSnapshot&)> backend);
+    bind_snapshot_backend(SnapshotBackend backend);
     void bind_world_transition_backend(PresentationTransitionBackend* backend) noexcept;
     void bind_mandatory_asset_gate(assets::MandatoryAssetGate* gate) noexcept;
     [[nodiscard]] bool mandatory_assets_pending() const noexcept;
@@ -107,7 +123,8 @@ private:
     realize(const core::CoordinatedOperationDelivery& delivery) override;
     void reset(core::PresentationCancellationReason reason) override;
     [[nodiscard]] core::Diagnostics poll_audio_preparations();
-    [[nodiscard]] RuntimePresentationDispatchResult drain_backend_facts();
+    [[nodiscard]] RuntimePresentationDispatchResult
+    drain_backend_facts(std::optional<core::PresentationOperationId> rejected_publication = {});
     [[nodiscard]] std::optional<core::RuntimeInputMessage>
     terminal_input(const core::PresentationOperationLifecycle& lifecycle, bool completed) const;
 
@@ -119,8 +136,9 @@ private:
     std::optional<core::PresentationOperationId> m_active_text_operation;
     core::ActiveTextPresentationPhase m_active_text_phase =
         core::ActiveTextPresentationPhase::Stable;
-    std::function<core::Result<void, core::Diagnostics>(const core::RuntimePresentationSnapshot&)>
-        m_snapshot_backend;
+    SnapshotBackend m_snapshot_backend;
+    std::optional<core::PresentationOperationId> m_reconciling_operation;
+    std::optional<core::PresentationOperationId> m_pending_snapshot_operation;
     std::optional<core::RuntimePresentationSnapshot> m_primed_predecessor_snapshot;
     std::vector<core::PresentationDesiredAudio> m_published_desired_audio;
     PresentationTransitionBackend* m_world_transition_backend = nullptr;

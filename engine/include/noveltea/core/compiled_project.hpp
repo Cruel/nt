@@ -972,6 +972,9 @@ struct RectHotspotShape {
 
 [[nodiscard]] std::vector<NormalizedRect>
 hotspot_motion_coverage_regions(const RectHotspotShape& shape);
+[[nodiscard]] std::optional<NormalizedRect>
+sample_hotspot_shape(const RectHotspotShape& shape, const std::optional<AnimationMotionId>& motion,
+                     long double time_ms);
 struct RoomHotspot {
     HotspotId id;
     std::string label;

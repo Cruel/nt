@@ -32,18 +32,22 @@ std::optional<StageInputController::Selection> StageInputController::pick(Vec2 p
 
 std::optional<Rect> StageInputController::owner_bounds(const Selection& selection) const
 {
-    const auto* frame = m_stages.frame();
-    if (!frame)
-        return std::nullopt;
-    for (auto output = frame->outputs.rbegin(); output != frame->outputs.rend(); ++output) {
+    const auto outputs = m_stages.input_outputs();
+    for (auto output = outputs.rbegin(); output != outputs.rend(); ++output) {
         if (!output->geometry.admits_input || !output->geometry.viewport.contains(m_pointer))
             continue;
         for (auto sprite = output->geometry.sprites.rbegin();
              sprite != output->geometry.sprites.rend(); ++sprite) {
             if (sprite->node != selection.node)
                 continue;
-            const auto [left, right] = std::ranges::minmax_element(sprite->corners, {}, &Vec2::x);
-            const auto [top, bottom] = std::ranges::minmax_element(sprite->corners, {}, &Vec2::y);
+            const auto index =
+                static_cast<std::size_t>(sprite.base() - output->geometry.sprites.begin() - 1);
+            const auto& commands = output->batch.commands();
+            const auto& corners = index < commands.size() && commands[index].affine_corners
+                                      ? *commands[index].affine_corners
+                                      : sprite->corners;
+            const auto [left, right] = std::ranges::minmax_element(corners, {}, &Vec2::x);
+            const auto [top, bottom] = std::ranges::minmax_element(corners, {}, &Vec2::y);
             return Rect{left->x, top->y, right->x - left->x, bottom->y - top->y};
         }
         break;
@@ -85,6 +89,13 @@ void StageInputController::cancel() noexcept
 const core::PresentationHotspot* StageInputController::hovered_target() const
 {
     return m_hovered ? semantic(*m_hovered) : nullptr;
+}
+std::optional<StageHotspotSelection> StageInputController::highlighted() const
+{
+    const auto* selected =
+        highlight_pressed() ? &m_capture->target : (m_hovered ? &*m_hovered : nullptr);
+    return selected ? std::optional{StageHotspotSelection{selected->node, selected->region}}
+                    : std::nullopt;
 }
 WorldHotspotDebugObservation StageInputController::debug_observation() const
 {

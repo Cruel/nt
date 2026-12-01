@@ -369,4 +369,18 @@ Result<void, Diagnostics> FlowExecutor::complete_room_transition()
     return Result<void, Diagnostics>::success();
 }
 
+void FlowExecutor::abort_unpublished_navigation() noexcept
+{
+    if (m_state.m_flow_stack.size() != 1 || m_state.m_blocker)
+        return;
+    const auto* transition = std::get_if<RoomTransitionFrame>(&m_state.m_flow_stack.back());
+    if (!transition || transition->kind != RoomTransitionKind::NavigationAttempt ||
+        transition->position.stage != RoomTransitionStage::CommitRoomSwitch ||
+        transition->position.awaiting_completion || !transition->source_room)
+        return;
+    m_state.m_mode = RoomMode{*transition->source_room};
+    set_execution_state(transition->frame_id, ExecutionState::Cancelled);
+    m_state.m_flow_stack.pop_back();
+}
+
 } // namespace noveltea::core

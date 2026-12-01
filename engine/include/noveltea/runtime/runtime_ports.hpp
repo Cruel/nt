@@ -272,6 +272,17 @@ public:
 
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
     reconcile_snapshot(const core::RuntimePresentationSnapshot& snapshot) = 0;
+    [[nodiscard]] virtual core::Result<void, core::Diagnostics>
+    reconcile_operation_snapshot(const core::RuntimePresentationSnapshot& snapshot,
+                                 core::PresentationOperationId)
+    {
+        return reconcile_snapshot(snapshot);
+    }
+    [[nodiscard]] virtual bool
+    operation_publication_pending(core::PresentationOperationId) const noexcept
+    {
+        return false;
+    }
     [[nodiscard]] virtual core::Result<PresentationAcceptance, core::Diagnostics>
     accept(const core::PresentationOperation& operation) = 0;
     [[nodiscard]] virtual core::Result<PresentationAcceptance, core::Diagnostics>

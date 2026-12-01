@@ -91,11 +91,14 @@ struct RuntimeSystemLayoutDocumentBinding {
     std::string document_id;
 };
 
+using LayoutPublicationAdmission = std::function<core::Result<void, core::Diagnostics>()>;
+
 class RuntimeLayoutDocumentHost {
 public:
     virtual ~RuntimeLayoutDocumentHost() = default;
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
-    reconcile_layouts(const std::vector<RuntimeMountedLayout>& desired) = 0;
+    reconcile_layouts(const std::vector<RuntimeMountedLayout>& desired,
+                      const LayoutPublicationAdmission& admit = {}) = 0;
 };
 
 struct RuntimeLayoutMountRequest {
@@ -183,7 +186,8 @@ public:
         bool m_changed = false;
     };
     [[nodiscard]] UpdateResult
-    publish(const std::function<UpdateResult(PublicationDraft&)>& prepare);
+    publish(const std::function<UpdateResult(PublicationDraft&)>& prepare,
+            const LayoutPublicationAdmission& admit = {});
 
     [[nodiscard]] MountResult mount(RuntimeLayoutMountRequest request);
     [[nodiscard]] UpdateResult update(core::MountedLayoutInstanceId instance_id,
@@ -214,7 +218,8 @@ public:
 
 private:
     [[nodiscard]] core::Result<void, core::Diagnostics>
-    reconcile_candidate(std::vector<RuntimeMountedLayout>& candidate);
+    reconcile_candidate(std::vector<RuntimeMountedLayout>& candidate,
+                        const LayoutPublicationAdmission& admit);
 
     RuntimeLayoutDocumentHost* m_host = nullptr;
     std::uint64_t m_next_instance_id = 1;

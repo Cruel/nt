@@ -344,13 +344,15 @@ Engine::Impl::Impl()
           m_world_presentation_resources,
           [this](Rect viewport) { return m_renderer.allocate_stage_surface(viewport); }),
       m_stage_hotspots(m_stage_presentation),
-      m_stage_transitions(m_stage_presentation,
-                          [this](WorldTransitionVisualKind kind) {
-                              return m_renderer.reserve_world_transition_surfaces(
-                                  kind == WorldTransitionVisualKind::Dissolve
-                                      ? WorldTransitionSceneMode::Dual
-                                      : WorldTransitionSceneMode::SourceOnly);
-                          }),
+      m_stage_transitions(
+          m_stage_presentation,
+          [this](WorldTransitionVisualKind kind, const std::function<bool()>& admit) {
+              return m_renderer.reserve_world_transition_surfaces(
+                  kind == WorldTransitionVisualKind::Dissolve
+                      ? WorldTransitionSceneMode::Dual
+                      : WorldTransitionSceneMode::SourceOnly,
+                  admit);
+          }),
       m_audio(make_miniaudio_backend()),
       m_screenshot_service(m_renderer, *m_job_execution.executor),
       m_checkpoint_thumbnail_captures(m_screenshot_service),
@@ -1288,12 +1290,46 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                                                std::string(game.runtime_locale()));
         m_presentation_layouts.bind_project(project);
         auto snapshot_backend = m_game_host.runtime_presentation().bind_snapshot_backend(
-            [this, &project](const core::RuntimePresentationSnapshot& snapshot) {
+            [this, &project](const core::RuntimePresentationSnapshot& snapshot,
+                             const RuntimePresentationBridge::SnapshotAdmission& admit,
+                             const core::CoordinatedOperationDelivery* operation) {
                 auto stage = m_stage_presentation.reconcile(
                     snapshot,
                     {static_cast<float>(m_renderer.reference_width()),
                      static_cast<float>(m_renderer.reference_height())},
-                    [&]() { return m_presentation_layouts.reconcile(snapshot); });
+                    [&](const RealizedStageFrame& candidate) {
+                        std::vector<CanvasSurfacePass> passes;
+                        const auto append_surfaces = [&](const RealizedStageFrame& frame) {
+                            for (const auto& output : frame.outputs) {
+                                if (!output.surface && output.groups.empty())
+                                    continue;
+                                auto composed = compose_canvas_groups(output);
+                                for (auto& pass : composed.passes)
+                                    passes.push_back(std::move(pass));
+                            }
+                        };
+                        if (operation) {
+                            const auto& finite =
+                                std::get<core::FinitePresentationOperation>(operation->operation);
+                            if (std::holds_alternative<core::WholeStageFiniteEffect>(
+                                    finite.effect) &&
+                                finite.common.revisions.source != snapshot.revision) {
+                                if (const auto* source =
+                                        m_stage_presentation.frame(finite.common.revisions.source))
+                                    append_surfaces(*source);
+                            }
+                        }
+                        append_surfaces(candidate);
+                        auto surfaces = m_renderer.validate_stage_surface_passes(passes);
+                        if (!surfaces)
+                            return surfaces;
+                        if (!operation)
+                            return m_presentation_layouts.reconcile(snapshot, admit);
+                        return m_presentation_layouts.reconcile(snapshot, [&] {
+                            return m_stage_transitions.realize_candidate(*operation, candidate,
+                                                                         snapshot, admit);
+                        });
+                    });
                 if (!stage)
                     return core::Result<void, core::Diagnostics>::failure(std::move(stage).error());
                 if (*stage.value_if()) {
@@ -2708,10 +2744,7 @@ void Engine::Impl::resize_host(const HostSurfaceMetrics& surface)
                         static_cast<float>(m_renderer.reference_height())};
     auto resized = m_stage_presentation.resize(viewport, true);
     if (!resized) {
-        auto diagnostics = std::move(resized).error();
-        if (!diagnostics.empty())
-            m_stage_transitions.fail_active(diagnostics.front());
-        append_runtime_diagnostics(std::move(diagnostics));
+        append_runtime_diagnostics(std::move(resized).error());
     }
     auto focused_resized = m_world_presentation.resize(viewport);
     if (!focused_resized)
@@ -3805,8 +3838,12 @@ void Engine::Impl::render()
         std::vector<StageDrawOutput> outputs;
         std::vector<OrderedWorldOverlayBatch> overlays;
     };
-    const auto prepare_stage_outputs = [&](const std::vector<RealizedCanvasOutput>& outputs) {
+    const auto prepare_stage_outputs = [&](const std::vector<RealizedCanvasOutput>& outputs,
+                                           core::PresentationSnapshotRevision revision) {
         StageDrawPlan plan;
+        const auto selected = m_stage_presentation.revision() == revision && !transition
+                                  ? m_stage_hotspots.highlighted()
+                                  : std::nullopt;
         const auto screen_outputs =
             std::ranges::count_if(outputs, [](const auto& output) { return !output.surface; });
         const bool native_overlay = screen_outputs == 1;
@@ -3818,8 +3855,12 @@ void Engine::Impl::render()
                                  static_cast<float>(m_renderer.reference_height())};
             StageDrawOutput draw{viewport, {}, {}};
             std::optional<CanvasOutputComposition> composed;
-            if (!output.groups.empty() || output.surface) {
-                composed = compose_canvas_groups(output);
+            const auto highlight =
+                selected ? m_stage_presentation.highlight(revision, output, *selected,
+                                                          m_stage_hotspots.highlight_pressed())
+                         : std::nullopt;
+            if (!output.groups.empty() || output.surface || highlight) {
+                composed = compose_canvas_groups(output, highlight ? &*highlight : nullptr);
                 for (auto& surface : composed->passes)
                     plan.surfaces.push_back(std::move(surface));
             }
@@ -3859,12 +3900,17 @@ void Engine::Impl::render()
         }
         return plan;
     };
+    std::vector<RealizedCanvasOutput> input_sample;
     const auto prepare_stage_revision = [&](core::PresentationSnapshotRevision revision,
                                             bool sample_operations) {
         if (sample_operations && m_stage_transitions.has_targeted_operations()) {
             auto sampled = m_stage_transitions.compose(revision);
-            if (sampled)
-                return prepare_stage_outputs(sampled.value());
+            if (sampled) {
+                auto plan = prepare_stage_outputs(sampled.value(), revision);
+                if (!transition && m_stage_presentation.revision() == revision)
+                    input_sample = std::move(sampled).value();
+                return plan;
+            }
             const auto operations = m_stage_transitions.active_targeted_operations();
             for (const auto& diagnostic : sampled.error())
                 for (const auto& operation : operations)
@@ -3872,7 +3918,7 @@ void Engine::Impl::render()
             append_runtime_diagnostics(std::move(sampled).error());
         }
         if (const auto* frame = m_stage_presentation.frame(revision))
-            return prepare_stage_outputs(frame->outputs);
+            return prepare_stage_outputs(frame->outputs, revision);
         return StageDrawPlan{};
     };
     const auto render_stage_plan = [&](const StageDrawPlan& plan, WorldCompositionPass pass) {
@@ -3902,6 +3948,8 @@ void Engine::Impl::render()
                 if (rendering_full_world_transition && !admitted.error().empty())
                     m_stage_transitions.fail_active(admitted.error().front());
                 append_runtime_diagnostics(std::move(admitted).error());
+            } else {
+                m_stage_presentation.set_input_sample(std::move(input_sample));
             }
         }
     }
@@ -4486,6 +4534,8 @@ EngineTooling::engine_benchmark_frame_timing(const Engine& engine)
 std::pair<std::uint32_t, std::uint32_t>
 EngineTooling::spatial_world_rebuild_counts(const Engine& engine) noexcept
 {
+    if (engine.m_impl->using_live_stage())
+        return engine.m_impl->m_stage_presentation.rebuild_counts();
     const auto& world = engine.m_impl->m_world_presentation;
     return {world.unchanged_structure_rebuilds(), world.unchanged_batch_rebuilds()};
 }

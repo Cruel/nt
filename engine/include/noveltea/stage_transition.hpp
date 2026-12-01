@@ -10,7 +10,9 @@ namespace noveltea {
 // output batches through the same RenderHost passes as an ordinary Stage.
 class StageTransitionBackend final : public PresentationTransitionBackend {
 public:
-    using WholeStageAdmission = std::function<bool(WorldTransitionVisualKind)>;
+    using PublicationAdmission = std::function<core::Result<void, core::Diagnostics>()>;
+    using WholeStageAdmission =
+        std::function<bool(WorldTransitionVisualKind, const std::function<bool()>&)>;
     explicit StageTransitionBackend(StagePresentationBackend& stages,
                                     WholeStageAdmission admit_whole_stage = {})
         : m_stages(stages), m_admit_whole_stage(std::move(admit_whole_stage))
@@ -19,6 +21,9 @@ public:
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
     realize(const core::CoordinatedOperationDelivery& delivery) override;
+    [[nodiscard]] core::Result<void, core::Diagnostics> realize_candidate(
+        const core::CoordinatedOperationDelivery& delivery, const RealizedStageFrame& target,
+        const core::RuntimePresentationSnapshot& snapshot, const PublicationAdmission& admit);
     void advance(const core::RuntimeClockUpdate& clocks) override;
     void snap_to_target(core::PresentationOperationRef operation) override;
     void fail_active(core::Diagnostic diagnostic) override;
@@ -102,6 +107,9 @@ private:
     void acknowledge(const core::PresentationOperationMetadata& metadata,
                      core::BackendOperationFact fact);
     void update_whole_stage();
+    [[nodiscard]] core::Result<void, core::Diagnostics> realize_with_admission(
+        const core::CoordinatedOperationDelivery& delivery, const RealizedStageFrame* target,
+        const core::RuntimePresentationSnapshot* snapshot, const PublicationAdmission& admit);
     void emit_cues(Active& active, std::uint64_t elapsed_ms);
 
     StagePresentationBackend& m_stages;

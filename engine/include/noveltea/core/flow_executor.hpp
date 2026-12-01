@@ -115,6 +115,7 @@ public:
                             RoomRejectionStage rejection_stage);
     [[nodiscard]] Result<void, Diagnostics> complete_room_rejection();
     [[nodiscard]] Result<void, Diagnostics> complete_room_transition();
+    void abort_unpublished_navigation() noexcept;
 
     [[nodiscard]] Result<FlowBlocker, Diagnostics> block_top(FlowBlockerKind kind);
     [[nodiscard]] Result<FlowBlocker, Diagnostics> block_duration(DurationWait duration);

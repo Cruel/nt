@@ -7,6 +7,7 @@
 #include "noveltea/presentation/room_presentation.hpp"
 #include "noveltea/presentation/runtime_presentation.hpp"
 #include "noveltea/runtime/runtime_world.hpp"
+#include "noveltea/stage_input.hpp"
 #include "noveltea/stage_presentation.hpp"
 #include "noveltea/world_presentation.hpp"
 
@@ -431,6 +432,8 @@ TEST_CASE("Stage Canvas publication retains pixels, input and leases on late out
     REQUIRE(old_lease);
     CHECK_FALSE(backend.reconcile(source, first, {100, 100}).value());
     CHECK(resources.resolve_calls == 1);
+    backend.realize(RuntimeClockUpdate{.gameplay_time = std::chrono::milliseconds{50}});
+    CHECK(backend.rebuild_counts() == std::pair<std::uint32_t, std::uint32_t>{0, 0});
 
     REQUIRE(occurrences.recompose(definitions, {lower_mount, upper_mount}));
     const auto target = std::make_shared<const StageSnapshot>(occurrences.snapshot());
@@ -449,12 +452,13 @@ TEST_CASE("Stage Canvas publication retains pixels, input and leases on late out
     CHECK_FALSE(backend.frame(second));
 
     resources.fail_asset("");
-    const auto rejected = backend.reconcile(target, second, {100, 100}, [&]() {
-        CHECK(backend.frame()->outputs.size() == 1);
-        CHECK(backend.generation() == generation);
-        return Result<void, Diagnostics>::failure(
-            {{.code = "test.stage_admission_failed", .message = "Late admission failure"}});
-    });
+    const auto rejected =
+        backend.reconcile(target, second, {100, 100}, [&](const RealizedStageFrame&) {
+            CHECK(backend.frame()->outputs.size() == 1);
+            CHECK(backend.generation() == generation);
+            return Result<void, Diagnostics>::failure(
+                {{.code = "test.stage_admission_failed", .message = "Late admission failure"}});
+        });
     REQUIRE_FALSE(rejected);
     CHECK(backend.revision() == first);
     REQUIRE(backend.reconcile(target, second, {100, 100}));
@@ -662,6 +666,86 @@ TEST_CASE("Stage Sprite Animation shares a clock and alpha sample across Camera 
     REQUIRE(backend.reconcile(snapshot, PresentationSnapshotRevision::from_number(2), {100, 100}));
     CHECK(resources.resolve_calls == 3);
     CHECK(backend.frame()->outputs[0].batch.commands()[0].texture.handle == 2);
+}
+
+TEST_CASE("Stage Room hotspot follows the Sprite motion and retains capture on rejection",
+          "[spatial][stage-backend]")
+{
+    FakeWorldResources resources;
+    resources.add_texture("rain-a", 7, 100, 100);
+    resources.add_texture("rain-b", 8, 100, 100);
+    StagePresentationBackend backend(resources);
+    StageInputController input(backend);
+    auto snapshot = base_snapshot();
+    snapshot.current_room = id<RoomId>("room");
+    const auto motion = id<AnimationMotionId>("fall");
+    const compiled::NormalizedRect initial{0.1, 0.1, 0.2, 0.2};
+    const compiled::NormalizedRect moved{0.6, 0.1, 0.2, 0.2};
+    const auto hotspot_id = id<HotspotId>("desk");
+    const compiled::HotspotRef ref = compiled::RoomHotspotRef{*snapshot.current_room, hotspot_id};
+    snapshot.hotspots.push_back(
+        {ref, "Desk", true, true, semantic_target("desk"),
+         compiled::RectHotspotShape{initial, {{motion, {{60, {}, true, moved}}}}}, 0,
+         compiled::DefaultHotspotHighlight{}, std::nullopt, 100, 100});
+
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    StageNode background{.id = id<StageNodeId>("background")};
+    background.attachments.emplace_back(
+        core::Visual{.source = compiled::AnimationVisual{id<AnimationId>("rain-animation"), motion},
+                     .material = std::nullopt,
+                     .color = std::nullopt,
+                     .bounds = {0, 0, 100, 100}});
+    background.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("desk"),
+                                                    .shape = Rect{10, 10, 20, 20},
+                                                    .alpha_mask = std::nullopt,
+                                                    .source_uv = {0.1f, 0.1f, 0.2f, 0.2f}});
+    const auto stage_id = id<StageId>("room-stage");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {camera, background},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const StageMount mount{
+        {CurrentRoomPresentationOwner{RoomVisitInstanceId::from_number(1), *snapshot.current_room},
+         id<StageMountSlotId>("room")},
+        stage_id};
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    CHECK(backend.pick({15, 15}));
+    CHECK_FALSE(backend.pick({65, 15}));
+    RuntimeClockUpdate clock;
+    backend.realize(clock);
+    clock.gameplay_time = std::chrono::milliseconds{60};
+    backend.realize(clock);
+    CHECK_FALSE(backend.pick({15, 15}));
+
+    const Vec2 point{65, 15};
+    REQUIRE(
+        input.handle({WorldPointerEventKind::MouseMove, point, point, 0, false, true}).hovered ==
+        ref);
+    REQUIRE(input.highlighted());
+    auto highlight = backend.highlight(snapshot.revision, backend.frame()->outputs.front(),
+                                       *input.highlighted(), input.highlight_pressed());
+    REQUIRE(highlight);
+    CHECK(highlight->command.hotspot_hovered);
+    CHECK(highlight->command.hotspot_bounds.x == Catch::Approx(0.6f));
+    CHECK(highlight->command.texture.handle == 8);
+    REQUIRE(input.handle({WorldPointerEventKind::MouseDown, point, point, 0, true, true}).consumed);
+    CHECK(input.highlight_pressed());
+
+    auto candidate = snapshot;
+    candidate.revision = PresentationSnapshotRevision::from_number(2);
+    resources.fail_hotspot_resources = true;
+    backend.invalidate_resources();
+    REQUIRE_FALSE(backend.reconcile(candidate, {100, 100}));
+    input.presentation_changed();
+    CHECK(backend.revision() == snapshot.revision);
+    REQUIRE(input.highlight_pressed());
+    CHECK(input.handle({WorldPointerEventKind::MouseUp, point, point, 0, true, true}).target ==
+          semantic_target("desk"));
 }
 
 TEST_CASE("world background fit policy implements cover contain stretch and center")

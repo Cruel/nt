@@ -147,7 +147,8 @@ public:
     }
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
-    reconcile_layouts(const std::vector<presentation::RuntimeMountedLayout>& desired) override;
+    reconcile_layouts(const std::vector<presentation::RuntimeMountedLayout>& desired,
+                      const presentation::LayoutPublicationAdmission& admit = {}) override;
     [[nodiscard]] LayoutRealizationResult
     apply_layout_realization(LayoutRealizationRequest request) override;
 
@@ -212,7 +213,8 @@ private:
     using FocusedMountMap = std::unordered_map<std::string, presentation::RuntimeMountedLayout>;
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
-    reconcile(std::vector<presentation::RuntimeMountedLayout> desired, bool recreate);
+    reconcile(std::vector<presentation::RuntimeMountedLayout> desired, bool recreate,
+              const presentation::LayoutPublicationAdmission& admit = {});
     [[nodiscard]] core::Result<void, core::Diagnostics> stage_focused_preview_impl(
         const std::vector<core::editor::TypedFocusedRoomLayoutDefinition>& layouts,
         script::ScriptRuntime* scripts, script::ScriptEnvironmentHandle environment,

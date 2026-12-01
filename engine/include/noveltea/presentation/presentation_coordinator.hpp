@@ -106,6 +106,9 @@ public:
     [[nodiscard]] Result<void, Diagnostics>
     reconcile_snapshot(const RuntimePresentationSnapshot& snapshot);
     [[nodiscard]] Result<void, Diagnostics> deliver_pending();
+    [[nodiscard]] std::optional<CoordinatedOperationDelivery>
+    pending_finite_delivery(PresentationOperationId operation) const;
+    void mark_delivered(PresentationOperationId operation);
     void reset_backends(PresentationCancellationReason reason);
     void clear_session();
 

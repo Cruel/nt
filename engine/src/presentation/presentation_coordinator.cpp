@@ -811,6 +811,22 @@ PresentationCoordinator::reconcile_snapshot(const RuntimePresentationSnapshot& s
     return Result<void, Diagnostics>::success();
 }
 
+std::optional<CoordinatedOperationDelivery>
+PresentationCoordinator::pending_finite_delivery(PresentationOperationId operation) const
+{
+    const auto* record = find(operation);
+    if (!record || record->delivered || terminal(record->lifecycle.state) ||
+        !std::holds_alternative<FinitePresentationOperation>(record->operation))
+        return std::nullopt;
+    return CoordinatedOperationDelivery{record->lifecycle.metadata, record->operation};
+}
+
+void PresentationCoordinator::mark_delivered(PresentationOperationId operation)
+{
+    if (auto* record = find(operation))
+        record->delivered = true;
+}
+
 Result<void, Diagnostics> PresentationCoordinator::deliver_pending()
 {
     if (!m_operation_backend)

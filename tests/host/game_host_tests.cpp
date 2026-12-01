@@ -1644,7 +1644,9 @@ TEST_CASE("GameHost rolls back when initial predecessor realization fails")
     const auto previous_session_generation = host.session_generation();
     const auto previous_backend_generation = host.backend_generation();
 
-    const auto failing_backend = [](const core::RuntimePresentationSnapshot&) {
+    const auto failing_backend = [](const core::RuntimePresentationSnapshot&,
+                                    const RuntimePresentationBridge::SnapshotAdmission&,
+                                    const core::CoordinatedOperationDelivery*) {
         return core::Result<void, core::Diagnostics>::failure(
             {{.code = "host.test_predecessor_realization_failed",
               .message = "Exact predecessor realization failed for test"}});

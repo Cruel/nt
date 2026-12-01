@@ -880,9 +880,11 @@ void RuntimeExecutor::stage_pending_presentation(
     m_pending_presentation_source_dirty = m_room_presentation_dirty;
 }
 
-void RuntimeExecutor::commit_pending_presentation() noexcept
+void RuntimeExecutor::commit_pending_presentation(bool retain_source) noexcept
 {
     m_pending_presentation_operation.reset();
+    if (retain_source)
+        return;
     m_pending_presentation_source_state.reset();
     m_pending_presentation_source_room.reset();
     m_pending_presentation_source_locale.clear();
@@ -891,8 +893,12 @@ void RuntimeExecutor::commit_pending_presentation() noexcept
 
 void RuntimeExecutor::rollback_pending_presentation() noexcept
 {
-    if (m_pending_presentation_source_state)
+    if (m_pending_presentation_source_state) {
         m_state = std::move(*m_pending_presentation_source_state);
+        // The source was captured inside the Flow run that requested publication.
+        m_flow.end_run();
+        m_flow.abort_unpublished_navigation();
+    }
     m_room_presentation = std::move(m_pending_presentation_source_room);
     m_room_presentation_locale = std::move(m_pending_presentation_source_locale);
     m_room_presentation_dirty = m_pending_presentation_source_dirty;

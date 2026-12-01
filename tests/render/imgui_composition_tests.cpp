@@ -127,11 +127,29 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
         fixture.renderer.spatial_render_counters().color_target_allocations;
     REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
                               PresentationSnapshotRevision::from_number(1), {size, size}));
+    CHECK(fixture.renderer.spatial_render_counters().color_target_allocations ==
+          prior_allocations + (flattened ? 2 : 0));
+    if (flattened) {
+        auto candidate = occurrences.snapshot();
+        for (auto& attachment : candidate.stages.front().nodes.back().attachments)
+            std::get<core::Visual>(attachment).color = Color{0, 1, 0, 1};
+        const auto result = backend.reconcile(
+            std::make_shared<const StageSnapshot>(std::move(candidate)),
+            PresentationSnapshotRevision::from_number(2), {size, size},
+            [&](const RealizedStageFrame& prepared) -> Result<void, Diagnostics> {
+                REQUIRE(prepared.outputs.size() == 2);
+                const auto composed = compose_canvas_groups(prepared.outputs.back());
+                REQUIRE(composed.passes.size() == 2);
+                REQUIRE(fixture.renderer.validate_stage_surface_passes(composed.passes));
+                return Result<void, Diagnostics>::failure(
+                    {{.code = "test.publication_rejected", .message = "Reject prepared targets"}});
+            });
+        REQUIRE_FALSE(result);
+        CHECK(backend.revision() == PresentationSnapshotRevision::from_number(1));
+    }
     fixture.renderer.begin_frame();
     bgfx::setViewFrameBuffer(ViewWorldTargetContent, fixture.framebuffer);
     bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
-    CHECK(fixture.renderer.spatial_render_counters().color_target_allocations ==
-          prior_allocations + (flattened ? 2 : 0));
     for (const auto& output : backend.frame()->outputs) {
         auto composed = compose_canvas_groups(output);
         REQUIRE(fixture.renderer.draw_stage_surface_passes(composed.passes));

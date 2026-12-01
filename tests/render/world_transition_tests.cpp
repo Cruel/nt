@@ -396,7 +396,10 @@ TEST_CASE("Stage transition reservation failure preserves the admitted operation
         REQUIRE(stages.reconcile(empty, PresentationSnapshotRevision::from_number(revision),
                                  {1280, 720}));
     bool allow = true;
-    StageTransitionBackend transitions(stages, [&](WorldTransitionVisualKind) { return allow; });
+    StageTransitionBackend transitions(
+        stages, [&](WorldTransitionVisualKind, const std::function<bool()>& admit) {
+            return allow && admit();
+        });
     PresentationCoordinator coordinator(nullptr, &transitions);
     auto initial =
         std::get<SceneTransitionGroupOperation>(delivery(1, LayoutClockDomain::Gameplay).operation);
@@ -445,6 +448,31 @@ TEST_CASE("Stage transition reservation failure preserves the admitted operation
     CHECK(std::holds_alternative<PresentationOperationReplaced>(coordinator.lifecycles()[0].state));
     REQUIRE(transitions.render_state());
     CHECK(transitions.render_state()->operation == accepted.value().metadata.operation);
+
+    const auto published = stages.revision();
+    const auto running = transitions.render_state();
+    RuntimePresentationSnapshot candidate;
+    candidate.revision = PresentationSnapshotRevision::from_number(4);
+    candidate.stages = empty;
+    replacement.common = common(4, 3, 4);
+    REQUIRE(coordinator.accept(PresentationOperation{replacement}));
+    const auto pending = coordinator.pending_finite_delivery(replacement.common.id);
+    REQUIRE(pending);
+    bool admission_attempted = false;
+    const auto failed = stages.reconcile(candidate, {1280, 720}, [&](const auto& frame) {
+        return transitions.realize_candidate(*pending, frame, candidate, [&] {
+            admission_attempted = true;
+            return Result<void, Diagnostics>::failure(
+                {{.code = "test.stale_leases", .message = "Candidate leases expired"}});
+        });
+    });
+    CHECK(admission_attempted);
+    REQUIRE_FALSE(failed);
+    CHECK(failed.error().front().code == "test.stale_leases");
+    CHECK(stages.revision() == published);
+    CHECK_FALSE(stages.frame(candidate.revision));
+    CHECK(transitions.render_state() == running);
+    CHECK(transitions.take_acknowledgements().empty());
 }
 
 TEST_CASE("Stage material transition samples only its addressed Sprite", "[spatial][stage-backend]")

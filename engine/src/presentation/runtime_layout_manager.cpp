@@ -395,7 +395,8 @@ RuntimeLayoutManager::PublicationDraft::update(core::MountedLayoutInstanceId id,
 }
 
 RuntimeLayoutManager::UpdateResult
-RuntimeLayoutManager::publish(const std::function<UpdateResult(PublicationDraft&)>& prepare)
+RuntimeLayoutManager::publish(const std::function<UpdateResult(PublicationDraft&)>& prepare,
+                              const LayoutPublicationAdmission& admit)
 {
     if (!m_host)
         return UpdateResult::failure(
@@ -406,8 +407,8 @@ RuntimeLayoutManager::publish(const std::function<UpdateResult(PublicationDraft&
     if (!prepared)
         return prepared;
     if (!draft.m_changed)
-        return UpdateResult::success();
-    auto reconciled = reconcile_candidate(draft.m_candidate);
+        return admit ? admit() : UpdateResult::success();
+    auto reconciled = reconcile_candidate(draft.m_candidate, admit);
     if (!reconciled)
         return reconciled;
     m_mounted_layouts = std::move(draft.m_candidate);
@@ -530,7 +531,7 @@ bool RuntimeLayoutManager::unmount(core::MountedLayoutInstanceId id)
     if (it == candidate.end())
         return false;
     candidate.erase(it);
-    if (!reconcile_candidate(candidate))
+    if (!reconcile_candidate(candidate, {}))
         return false;
     m_mounted_layouts = std::move(candidate);
     return true;
@@ -596,13 +597,14 @@ bool RuntimeLayoutManager::dismiss_escape_target(const RuntimeLayoutDismissal& d
 }
 
 core::Result<void, core::Diagnostics>
-RuntimeLayoutManager::reconcile_candidate(std::vector<RuntimeMountedLayout>& candidate)
+RuntimeLayoutManager::reconcile_candidate(std::vector<RuntimeMountedLayout>& candidate,
+                                          const LayoutPublicationAdmission& admit)
 {
     if (!m_host)
         return core::Result<void, core::Diagnostics>::failure(
             failure("layout.host_unavailable", "Layout realization host is unavailable"));
     std::sort(candidate.begin(), candidate.end(), ordered_before);
-    return m_host->reconcile_layouts(candidate);
+    return m_host->reconcile_layouts(candidate, admit);
 }
 
 } // namespace noveltea::presentation

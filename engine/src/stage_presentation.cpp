@@ -1,4 +1,5 @@
 #include "noveltea/stage_presentation.hpp"
+#include "noveltea/presentation/room_stage_projection.hpp"
 #include "noveltea/render/material_parameter_value.hpp"
 
 #include <algorithm>
@@ -14,6 +15,22 @@ template<class T> core::Result<T, core::Diagnostics> failure(std::string code, s
 {
     return core::Result<T, core::Diagnostics>::failure(
         {{.code = std::move(code), .message = std::move(message)}});
+}
+
+bool same_hotspot_owner(const core::compiled::HotspotRef& left,
+                        const core::compiled::HotspotRef& right)
+{
+    return std::visit(
+        [&](const auto& lhs) {
+            const auto* rhs = std::get_if<std::decay_t<decltype(lhs)>>(&right);
+            if (!rhs)
+                return false;
+            if constexpr (requires { lhs.room; })
+                return lhs.room == rhs->room;
+            else
+                return lhs.interactable == rhs->interactable;
+        },
+        left);
 }
 
 std::chrono::microseconds clock_time(const core::RuntimeClockUpdate& clock,
@@ -141,10 +158,13 @@ bool sample_sprite(StageSpriteResource& sprite, const core::RuntimeClockUpdate& 
             sprite.displayed_lease = std::move(**sampled.value_if());
             sprite.displayed_texture.reset();
         }
+        if (resource.video_stream->sample_ready(static_cast<std::uint64_t>(phase)))
+            sprite.motion_phase_ms = phase;
         const auto mask_after = resource.video_stream->alpha_mask();
         changed |= mask_before.has_value() != mask_after.has_value() ||
                    (mask_before && mask_after && mask_before->handle != mask_after->handle);
     } else {
+        sprite.motion_phase_ms = phase;
         const auto& frame = motion_frame(resource, phase);
         if (frame.texture.handle != handle)
             set_displayed(sprite, frame.texture, frame.texture_lease);
@@ -161,6 +181,53 @@ std::optional<float> coverage_alpha(const assets::TextureAsset* texture, Vec2 uv
 }
 
 Color multiply_color(Color a, Color b) { return {a.r * b.r, a.g * b.g, a.b * b.b, a.a * b.a}; }
+
+std::optional<core::compiled::NormalizedRect>
+sample_region(const core::compiled::RectHotspotShape& shape, const StageSpriteResource* sprite)
+{
+    return sprite ? core::compiled::sample_hotspot_shape(shape, sprite->resource.animation_motion,
+                                                         sprite->motion_phase_ms)
+                  : std::optional{shape.bounds};
+}
+
+void map_sampled_transform(core::CanvasInputTarget& target, Rect bounds,
+                           const std::array<Vec2, 4>& corners)
+{
+    if (bounds.width <= 0 || bounds.height <= 0)
+        return;
+    const auto inverse_world = core::inverse_affine(target.world);
+    if (!inverse_world)
+        return;
+    auto projected = core::identity_matrix;
+    projected[0] = (corners[1].x - corners[0].x) / bounds.width;
+    projected[1] = (corners[1].y - corners[0].y) / bounds.width;
+    projected[4] = (corners[3].x - corners[0].x) / bounds.height;
+    projected[5] = (corners[3].y - corners[0].y) / bounds.height;
+    projected[12] = corners[0].x - projected[0] * bounds.x - projected[4] * bounds.y;
+    projected[13] = corners[0].y - projected[1] * bounds.x - projected[5] * bounds.y;
+    target.view = core::multiply(projected, *inverse_world);
+}
+
+void map_region_bounds(core::InputRegion& region, core::compiled::NormalizedRect shape, Rect owner,
+                       Rect uv)
+{
+    const auto left = std::max(static_cast<float>(shape.x), uv.x);
+    const auto top = std::max(static_cast<float>(shape.y), uv.y);
+    const auto source_right = static_cast<float>(shape.x + shape.width);
+    const auto source_bottom = static_cast<float>(shape.y + shape.height);
+    const auto right = std::min(source_right, uv.x + uv.width);
+    const auto bottom = std::min(source_bottom, uv.y + uv.height);
+    region.admits_input = region.admits_input && left < right && top < bottom;
+    if (!region.admits_input)
+        return;
+    region.source_uv = {left, top, right - left, bottom - top};
+    region.shape =
+        Rect{owner.x + (left - uv.x) * owner.width / uv.width,
+             owner.y + (top - uv.y) * owner.height / uv.height,
+             (right - left) * owner.width / uv.width, (bottom - top) * owner.height / uv.height};
+    region.include_max_x = right < source_right || source_right >= 1;
+    region.include_max_y = bottom < source_bottom || source_bottom >= 1;
+}
 
 void set_quad_corners(QuadCommand& command, const std::array<Vec2, 4>& corners)
 {
@@ -270,7 +337,8 @@ sample_track_pose(StageSpriteResource& sprite, PreparedSpriteTrack& track, std::
 core::Result<std::shared_ptr<RealizedStageFrame>, core::Diagnostics>
 StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> snapshot,
                                   Size viewport, const RealizedStageFrame* previous,
-                                  bool refresh_resources)
+                                  bool refresh_resources,
+                                  const core::RuntimePresentationSnapshot* metadata)
 {
     using Result = core::Result<std::shared_ptr<RealizedStageFrame>, core::Diagnostics>;
     if (!snapshot || !std::isfinite(viewport.width) || !std::isfinite(viewport.height) ||
@@ -354,6 +422,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 return failure<std::shared_ptr<RealizedStageFrame>>(
                     "stage.invalid_motion", "Sprite Animation duration is invalid: " + context);
             set_displayed(sprite, sprite.resource.texture, sprite.resource.texture_lease);
+            sprite.motion_phase_ms = sprite.resource.motion_initial_ms;
             if (!sprite.resource.video_stream && !sprite.resource.animation_frames.empty()) {
                 const auto& initial =
                     motion_frame(sprite.resource, sprite.resource.motion_initial_ms);
@@ -398,6 +467,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     sprite.resource.video_stream = old->resource.video_stream;
                     sprite.displayed_lease = old->displayed_lease;
                     sprite.displayed_texture = old->displayed_texture;
+                    sprite.motion_phase_ms = old->motion_phase_ms;
                 } else if (!sprite.resource.video_stream && m_clock && sprite.started_at &&
                            !sprite.resource.animation_frames.empty()) {
                     const auto policy =
@@ -408,6 +478,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         elapsed_since(clock_time(*m_clock, policy.clock), sprite.started_at));
                     const auto& selected = motion_frame(sprite.resource, phase);
                     set_displayed(sprite, selected.texture, selected.texture_lease);
+                    sprite.motion_phase_ms = phase;
                 }
             }
             if (old && old->visual.material == sprite.visual.material)
@@ -660,14 +731,74 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
         }
         candidate->outputs.push_back(std::move(realized));
     }
+    if (metadata && !metadata->hotspots.empty()) {
+        auto prepared =
+            prepare_highlights(*candidate, refresh_resources ? nullptr : previous, *metadata);
+        if (!prepared)
+            return Result::failure(std::move(prepared).error());
+    }
     rebuild_batches(*candidate, false);
     return Result::success(std::move(candidate));
+}
+
+core::Result<void, core::Diagnostics>
+StagePresentationBackend::prepare_highlights(RealizedStageFrame& frame,
+                                             const RealizedStageFrame* previous,
+                                             const core::RuntimePresentationSnapshot& metadata)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    for (const auto& output : frame.outputs) {
+        if (!output.geometry.admits_input)
+            continue;
+        for (const auto& target : output.geometry.regions) {
+            const StageHotspotSelection selection{target.node, target.region.id};
+            if (frame.highlights.contains(selection))
+                continue;
+            const core::SpatialHitResult hit{selection.node, selection.region, {},          {},
+                                             std::nullopt,   std::nullopt,     std::nullopt};
+            const auto* hotspot =
+                core::RoomStageProjection::semantic_hotspot(*frame.snapshot, metadata, hit);
+            if (!hotspot)
+                continue;
+            if (const auto* shape = std::get_if<core::compiled::RectHotspotShape>(&hotspot->shape);
+                shape && !shape->motion_tracks.empty())
+                frame.animated_regions.try_emplace(selection, *shape);
+            if (std::holds_alternative<core::compiled::NoHotspotHighlight>(hotspot->highlight) ||
+                std::ranges::none_of(output.geometry.sprites, [&](const auto& draw) {
+                    return draw.node == selection.node && draw.visual.source.has_value();
+                }))
+                continue;
+            if (previous) {
+                const auto old = previous->highlights.find(selection);
+                if (old != previous->highlights.end() && old->second.definition == *hotspot) {
+                    frame.highlights.emplace(selection, old->second);
+                    continue;
+                }
+            }
+            std::vector<core::PresentationHotspot> owner_hotspots;
+            for (const auto& candidate : metadata.hotspots)
+                if (same_hotspot_owner(hotspot->ref, candidate.ref))
+                    owner_hotspots.push_back(candidate);
+            auto resources =
+                m_resources.resolve_hotspot(*hotspot, owner_hotspots, selection.region.text());
+            if (!resources)
+                return Result::failure(std::move(resources).error());
+            frame.highlights.emplace(
+                selection,
+                RealizedStageFrame::HotspotHighlight{
+                    *hotspot, std::move(resources).value(),
+                    m_clock ? std::optional{m_clock->gameplay_time} : std::nullopt,
+                    m_clock ? std::optional{m_clock->unscaled_presentation_time} : std::nullopt});
+        }
+    }
+    return Result::success();
 }
 
 void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool sample_media)
 {
     for (auto& output : frame.outputs) {
         output.batch.clear();
+        output.input_transforms_sampled = false;
         for (const auto& draw : output.geometry.sprites) {
             const auto found = frame.sprites.find({draw.node, draw.attachment_index});
             if (found == frame.sprites.end())
@@ -806,6 +937,9 @@ void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool s
                 }
                 set_quad_corners(command, corners);
             }
+            output.input_transforms_sampled |= output.geometry.admits_input &&
+                                               command.affine_corners &&
+                                               *command.affine_corners != draw.corners;
             output.batch.draw(std::move(command));
         }
     }
@@ -816,15 +950,31 @@ StagePresentationBackend::reconcile(std::shared_ptr<const core::StageSnapshot> s
                                     core::PresentationSnapshotRevision revision, Size viewport,
                                     const Admission& admit)
 {
+    return reconcile(std::move(snapshot), revision, viewport, admit, nullptr);
+}
+
+core::Result<bool, core::Diagnostics>
+StagePresentationBackend::reconcile(std::shared_ptr<const core::StageSnapshot> snapshot,
+                                    core::PresentationSnapshotRevision revision, Size viewport,
+                                    const Admission& admit,
+                                    const core::RuntimePresentationSnapshot* metadata)
+{
     using Result = core::Result<bool, core::Diagnostics>;
     const auto* previous = frame();
+    const auto* previous_metadata = m_revision ? this->snapshot(*m_revision) : nullptr;
+    const bool hotspots_changed =
+        metadata && !metadata->hotspots.empty()
+            ? !previous_metadata || previous_metadata->hotspots != metadata->hotspots ||
+                  previous_metadata->mode != metadata->mode ||
+                  previous_metadata->current_room != metadata->current_room
+            : previous && (!previous->highlights.empty() || !previous->animated_regions.empty());
     const bool has_surfaces =
         previous && std::ranges::any_of(previous->outputs, [](const auto& output) {
             return output.surface || !output.groups.empty();
         });
     // A predecessor and a destination may be sampled differently in the same
     // transition frame. They cannot alias writable surface generations.
-    const bool unchanged = previous && snapshot && !m_resources_dirty &&
+    const bool unchanged = previous && snapshot && !m_resources_dirty && !hotspots_changed &&
                            previous->viewport == viewport &&
                            (!has_surfaces || m_revision == revision) &&
                            (previous->snapshot == snapshot || *previous->snapshot == *snapshot);
@@ -833,20 +983,24 @@ StagePresentationBackend::reconcile(std::shared_ptr<const core::StageSnapshot> s
         const auto current = m_frames.find(*m_revision);
         candidate = current->second;
     } else {
-        auto prepared = prepare(std::move(snapshot), viewport, previous, m_resources_dirty);
+        auto prepared =
+            prepare(std::move(snapshot), viewport, previous, m_resources_dirty, metadata);
         if (!prepared)
             return Result::failure(std::move(prepared).error());
         candidate = std::move(prepared).value();
     }
     if (admit) {
-        auto admitted = admit();
+        auto admitted = admit(*candidate);
         if (!admitted)
             return Result::failure(std::move(admitted).error());
     }
     const bool changed = !unchanged || m_revision != revision;
     std::vector<std::shared_ptr<RealizedStageFrame>> retired;
-    if (const auto old = m_frames.find(revision); old != m_frames.end() && old->second != candidate)
+    if (const auto old = m_frames.find(revision);
+        old != m_frames.end() && old->second != candidate) {
+        ++m_retained_structure_rebuilds;
         retired.push_back(old->second);
+    }
     m_frames.insert_or_assign(revision, std::move(candidate));
     m_revision = revision;
     m_resources_dirty = false;
@@ -862,17 +1016,13 @@ const RealizedStageFrame* StagePresentationBackend::frame() const noexcept
 }
 
 core::Result<PreparedStageMotion, core::Diagnostics>
-StagePresentationBackend::prepare_motion(core::PresentationSnapshotRevision revision,
-                                         StageSpriteKey key, const core::AnimationMotionId& motion,
+StagePresentationBackend::prepare_motion(const RealizedStageFrame& current, StageSpriteKey key,
+                                         const core::AnimationMotionId& motion,
                                          const core::MotionPlaybackPolicy& policy)
 {
     using Result = core::Result<PreparedStageMotion, core::Diagnostics>;
-    const auto* current = frame(revision);
-    if (!current)
-        return failure<PreparedStageMotion>("stage.motion_revision_missing",
-                                            "Motion revision is unavailable");
-    const auto base = current->sprites.find(key);
-    if (base == current->sprites.end() || !base->second.visual.source)
+    const auto base = current.sprites.find(key);
+    if (base == current.sprites.end() || !base->second.visual.source)
         return failure<PreparedStageMotion>("stage.motion_sprite_missing",
                                             "Motion requires a realized Sprite");
     const auto* animation =
@@ -903,6 +1053,7 @@ StagePresentationBackend::prepare_motion(core::PresentationSnapshotRevision revi
         return failure<PreparedStageMotion>("stage.motion_duration_invalid",
                                             "Finite motion duration exceeds the clock range");
     set_displayed(sprite, sprite.resource.texture, sprite.resource.texture_lease);
+    sprite.motion_phase_ms = initial;
     sprite.started_at = std::chrono::microseconds{0};
     PreparedStageMotion prepared{key, std::move(sprite),
                                  std::chrono::milliseconds{static_cast<std::int64_t>(duration)}};
@@ -935,11 +1086,14 @@ StagePresentationBackend::sample_motion(PreparedStageMotion& motion,
             sprite.displayed_lease = std::move(**sampled.value_if());
             sprite.displayed_texture.reset();
         }
-        return Result::success(
-            resource.video_stream->sample_ready(static_cast<std::uint64_t>(phase)));
+        const bool ready = resource.video_stream->sample_ready(static_cast<std::uint64_t>(phase));
+        if (ready)
+            sprite.motion_phase_ms = phase;
+        return Result::success(ready);
     }
     const auto& selected = motion_frame(resource, phase);
     set_displayed(sprite, selected.texture, selected.texture_lease);
+    sprite.motion_phase_ms = phase;
     return Result::success(true);
 }
 
@@ -977,7 +1131,7 @@ core::Result<bool, core::Diagnostics>
 StagePresentationBackend::reconcile(const core::RuntimePresentationSnapshot& snapshot,
                                     Size viewport, const Admission& admit)
 {
-    auto result = reconcile(snapshot.stages, snapshot.revision, viewport, admit);
+    auto result = reconcile(snapshot.stages, snapshot.revision, viewport, admit, &snapshot);
     if (result)
         m_snapshots.insert_or_assign(snapshot.revision, snapshot);
     return result;
@@ -1017,7 +1171,8 @@ core::Result<bool, core::Diagnostics> StagePresentationBackend::resize(Size view
             candidates.emplace(revision, found->second);
             continue;
         }
-        auto candidate = prepare(previous->snapshot, viewport, previous.get(), false);
+        auto candidate =
+            prepare(previous->snapshot, viewport, previous.get(), false, snapshot(revision));
         if (!candidate)
             return Result::failure(std::move(candidate).error());
         prepared.emplace(previous.get(), candidate.value());
@@ -1029,7 +1184,8 @@ core::Result<bool, core::Diagnostics> StagePresentationBackend::resize(Size view
     return Result::success(true);
 }
 
-CanvasOutputComposition compose_canvas_groups(const RealizedCanvasOutput& output)
+CanvasOutputComposition compose_canvas_groups(const RealizedCanvasOutput& output,
+                                              const CanvasHighlight* highlight)
 {
     struct Item {
         core::CanvasPlacement placement;
@@ -1058,9 +1214,12 @@ CanvasOutputComposition compose_canvas_groups(const RealizedCanvasOutput& output
             continue;
         }
         const auto& sprite = output.geometry.sprites[i];
-        const auto group = output.sprite_groups.find(sprite.node);
-        append(group == output.sprite_groups.end() ? std::nullopt : std::optional{group->second},
-               {sprite.canvas, commands[i], rank(sprite.node)});
+        const auto found = output.sprite_groups.find(sprite.node);
+        const auto group =
+            found == output.sprite_groups.end() ? std::nullopt : std::optional{found->second};
+        append(group, {sprite.canvas, commands[i], rank(sprite.node)});
+        if (highlight && highlight->sprite == i)
+            append(group, {sprite.canvas, highlight->command, rank(sprite.node)});
     }
     const auto sort = [](std::vector<Item>& items) {
         std::stable_sort(items.begin(), items.end(), [](const auto& a, const auto& b) {
@@ -1206,6 +1365,7 @@ void StagePresentationBackend::reset() noexcept
         retired.push_back(std::move(frame));
     m_frames.clear();
     m_snapshots.clear();
+    m_input_sample.clear();
     retire_unreferenced_streams(retired);
     m_revision.reset();
     m_clock.reset();
@@ -1226,6 +1386,12 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& clock)
     for (auto& [_, frame] : m_frames) {
         if (!visited.insert(frame.get()).second)
             continue;
+        for (auto& [key, highlight] : frame->highlights) {
+            if (!highlight.gameplay_start)
+                highlight.gameplay_start = clock.gameplay_time;
+            if (!highlight.unscaled_start)
+                highlight.unscaled_start = clock.unscaled_presentation_time;
+        }
         for (auto& output : frame->outputs)
             for (auto& group : output.groups) {
                 if (!group.application)
@@ -1261,6 +1427,7 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& clock)
                                               (after ? after->handle : UINT16_MAX);
                     sprite.displayed_lease = previous->displayed_lease;
                     sprite.displayed_texture = previous->displayed_texture;
+                    sprite.motion_phase_ms = previous->motion_phase_ms;
                     sprite.started_at = previous->started_at;
                     changed |= sample_material_clock(sprite, clock);
                     continue;
@@ -1272,9 +1439,122 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& clock)
                 changed |= sample_sprite(sprite, clock, m_diagnostics);
             }
         }
-        if (changed)
+        if (changed) {
             rebuild_batches(*frame);
+            ++m_clock_batch_rebuilds;
+        }
     }
+}
+
+std::optional<CanvasHighlight>
+StagePresentationBackend::highlight(core::PresentationSnapshotRevision revision,
+                                    const RealizedCanvasOutput& output,
+                                    const StageHotspotSelection& selection, bool pressed) const
+{
+    const auto* source = frame(revision);
+    if (!source || !output.geometry.admits_input)
+        return std::nullopt;
+    const auto highlight = source->highlights.find(selection);
+    if (highlight == source->highlights.end())
+        return std::nullopt;
+    const auto& commands = output.batch.commands();
+    auto index = std::min(commands.size(), output.geometry.sprites.size());
+    while (index > 0) {
+        --index;
+        if (output.geometry.sprites[index].node != selection.node ||
+            !commands[index].texture.valid())
+            continue;
+        const auto& [definition, resources, gameplay_start, unscaled_start] = highlight->second;
+        auto command = commands[index];
+        command.material = resources.material;
+        command.material_texture_overrides.clear();
+        for (const auto& texture : definition.material_texture_overrides)
+            command.material_texture_overrides.push_back({texture.name, texture.source});
+        command.material_uniform_overrides.clear();
+        for (const auto& parameter : definition.material_parameters) {
+            std::optional<ShaderUniformValue> value;
+            if (parameter.value) {
+                value = render_material_parameter_value(*parameter.value);
+            } else if (parameter.standard_facet) {
+                float scalar = 0;
+                switch (*parameter.standard_facet) {
+                case core::MaterialStandardFacet::OccurrenceTime:
+                    if (m_clock) {
+                        const bool unscaled =
+                            parameter.clock == core::MaterialClockPolicy::UnscaledPresentation;
+                        scalar = std::chrono::duration<float>(
+                                     elapsed_since(unscaled ? m_clock->unscaled_presentation_time
+                                                            : m_clock->gameplay_time,
+                                                   unscaled ? unscaled_start : gameplay_start))
+                                     .count();
+                    }
+                    break;
+                case core::MaterialStandardFacet::PaintWidth:
+                    scalar = command.rect.width;
+                    break;
+                case core::MaterialStandardFacet::PaintHeight:
+                    scalar = command.rect.height;
+                    break;
+                case core::MaterialStandardFacet::ViewportWidth:
+                    scalar = output.geometry.viewport.width;
+                    break;
+                case core::MaterialStandardFacet::ViewportHeight:
+                    scalar = output.geometry.viewport.height;
+                    break;
+                case core::MaterialStandardFacet::CameraZoom:
+                    scalar = output.geometry.camera_zoom;
+                    break;
+                }
+                value = ShaderUniformValue{scalar};
+            }
+            if (value)
+                command.material_uniform_overrides.push_back({parameter.name, *value});
+        }
+        command.hotspot_bounds = {0, 0, 1, 1};
+        if (const auto* rect = std::get_if<core::compiled::RectHotspotShape>(&definition.shape)) {
+            const auto& draw = output.geometry.sprites[index];
+            const StageSpriteKey key{draw.node, draw.attachment_index};
+            const auto sprite = source->sprites.find(key);
+            const auto motion = output.motion_samples.find(key);
+            const auto bounds =
+                motion == output.motion_samples.end()
+                    ? sample_region(*rect,
+                                    sprite != source->sprites.end() ? &sprite->second : nullptr)
+                    : core::compiled::sample_hotspot_shape(*rect, motion->second.motion,
+                                                           motion->second.phase_ms);
+            if (!bounds)
+                return std::nullopt;
+            command.hotspot_bounds = {static_cast<float>(bounds->x), static_cast<float>(bounds->y),
+                                      static_cast<float>(bounds->width),
+                                      static_cast<float>(bounds->height)};
+        }
+        command.hotspot_image_dimensions = {static_cast<float>(definition.source_width),
+                                            static_cast<float>(definition.source_height)};
+        if (resources.mask) {
+            command.hotspot_mask = Texture{resources.mask->handle};
+            command.hotspot_mask_dimensions = {static_cast<float>(resources.mask->width),
+                                               static_cast<float>(resources.mask->height)};
+        }
+        command.hotspot_hovered = !pressed;
+        command.hotspot_pressed = pressed;
+        return CanvasHighlight{index, std::move(command)};
+    }
+    return std::nullopt;
+}
+
+void StagePresentationBackend::set_input_sample(std::vector<RealizedCanvasOutput> outputs)
+{
+    m_input_sample = std::move(outputs);
+    m_input_sample_generation = m_generation;
+}
+
+std::span<const RealizedCanvasOutput> StagePresentationBackend::input_outputs() const noexcept
+{
+    if (!m_input_sample.empty() && m_input_sample_generation == m_generation)
+        return m_input_sample;
+    if (const auto* current = frame())
+        return current->outputs;
+    return {};
 }
 
 std::optional<core::SpatialHitResult>
@@ -1286,11 +1566,54 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
         screen_ui == core::LayoutInputMode::Modal ||
         (screen_ui == core::LayoutInputMode::Normal && screen_consumed))
         return std::nullopt;
-    for (auto it = current->outputs.rbegin(); it != current->outputs.rend(); ++it) {
+    const auto outputs = input_outputs();
+    for (auto it = outputs.rbegin(); it != outputs.rend(); ++it) {
         if (!it->geometry.admits_input || !it->geometry.viewport.contains(point))
             continue;
+        const auto& geometry = it->geometry;
+        std::optional<core::CanvasStageOutputFrame> animated_geometry;
+        if (!current->animated_regions.empty() || it->input_transforms_sampled) {
+            animated_geometry.emplace(geometry.stage, geometry.camera, geometry.viewport,
+                                      geometry.admits_input, std::vector<core::CanvasSpriteDraw>{},
+                                      geometry.regions, geometry.camera_zoom);
+            for (auto& target : animated_geometry->regions) {
+                const auto shape = current->animated_regions.find({target.node, target.region.id});
+                if (shape == current->animated_regions.end() && !it->input_transforms_sampled)
+                    continue;
+                const auto draw = std::ranges::find_if(
+                    geometry.sprites.rbegin(), geometry.sprites.rend(), [&](const auto& sprite) {
+                        return sprite.node == target.node && sprite.visual.source;
+                    });
+                if (draw == geometry.sprites.rend())
+                    continue;
+                const auto index =
+                    static_cast<std::size_t>(draw.base() - geometry.sprites.begin() - 1);
+                if (it->input_transforms_sampled && index < it->batch.commands().size()) {
+                    const auto& command = it->batch.commands()[index];
+                    if (command.affine_corners)
+                        map_sampled_transform(target, draw->visual.bounds, *command.affine_corners);
+                }
+                if (shape == current->animated_regions.end())
+                    continue;
+                const StageSpriteKey key{draw->node, draw->attachment_index};
+                const auto sprite = current->sprites.find(key);
+                const auto motion = it->motion_samples.find(key);
+                const auto bounds =
+                    motion == it->motion_samples.end()
+                        ? sample_region(shape->second, sprite == current->sprites.end()
+                                                           ? nullptr
+                                                           : &sprite->second)
+                        : core::compiled::sample_hotspot_shape(shape->second, motion->second.motion,
+                                                               motion->second.phase_ms);
+                if (bounds)
+                    map_region_bounds(target.region, *bounds, draw->visual.bounds,
+                                      draw->visual.source_uv);
+                else
+                    target.region.admits_input = false;
+            }
+        }
         return core::pick_canvas_output(
-            it->geometry, point,
+            animated_geometry ? *animated_geometry : geometry, point,
             [&](auto node, const auto& region, Vec2 uv) -> std::optional<float> {
                 if (region.sample_visual_alpha) {
                     // The frontmost raster Visual on the node supplies the sample.
@@ -1298,7 +1621,16 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
                          draw != it->geometry.sprites.rend(); ++draw) {
                         if (draw->node != node || !draw->visual.source)
                             continue;
-                        const auto sprite = current->sprites.find({node, draw->attachment_index});
+                        const StageSpriteKey key{node, draw->attachment_index};
+                        const auto motion = it->motion_samples.find(key);
+                        if (motion != it->motion_samples.end()) {
+                            const auto& sample = motion->second;
+                            if (sample.stream && sample.stream->has_alpha_mask())
+                                return sample.stream->alpha_at(uv.x, uv.y);
+                            if (sample.texture)
+                                return coverage_alpha(&sample.texture->asset(), uv);
+                        }
+                        const auto sprite = current->sprites.find(key);
                         if (sprite == current->sprites.end())
                             continue;
                         if (const auto& video = sprite->second.resource.video_stream;

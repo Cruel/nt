@@ -139,6 +139,9 @@ public:
     allocate_stage_surface(Rect logical_viewport);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     draw_stage_surface_passes(std::span<const CanvasSurfacePass> passes);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    validate_stage_surface_passes(std::span<const CanvasSurfacePass> passes) const;
+
     void draw_world_overlay_2d(const QuadBatch& batch, std::uint16_t view, float opacity = 1.0f);
     void composite_ordinary_world_surface();
     void set_postprocess_material(std::optional<MaterialId> material,
@@ -161,7 +164,8 @@ public:
     [[nodiscard]] bool prepare_world_transition_surfaces(WorldTransitionSceneMode mode);
     // Allocate and admit writable generations before a finite operation starts.
     // No render-pass declarations or GPU submissions are made by reservation.
-    [[nodiscard]] bool reserve_world_transition_surfaces(WorldTransitionSceneMode mode);
+    [[nodiscard]] bool reserve_world_transition_surfaces(WorldTransitionSceneMode mode,
+                                                         const std::function<bool()>& admit);
     void retire_world_transition_surfaces();
     void composite_world_surface_to_transition_scene(WorldCompositionPass pass);
     void composite_world_transition_scene(WorldCompositionPass pass, float opacity = 1.0f);
@@ -251,7 +255,9 @@ private:
     void destroy_postprocess_surface();
     void destroy_world_transition_surfaces();
     [[nodiscard]] bool admit_world_transition_surfaces(WorldTransitionSceneMode mode,
-                                                       bool bind_passes);
+                                                       bool bind_passes,
+                                                       const std::function<bool()>& admit = {},
+                                                       bool reuse_extent = false);
     void create_text();
     void destroy_text();
     void resize_text();
