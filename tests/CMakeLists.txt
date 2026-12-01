@@ -672,6 +672,7 @@ catch_discover_tests(noveltea_tween_tests)
 # --- Render backend integration tests (bgfx is mandatory) ---
 
 add_executable(noveltea_render_backend_tests
+    render/render_surface_pool_tests.cpp
     render/material_binder_tests.cpp
     render/screenshot_capture_tests.cpp
     render/shader_variant_tests.cpp

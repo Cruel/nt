@@ -5,6 +5,7 @@
 #include "noveltea/render/quad_batch.hpp"
 #include "noveltea/render/material.hpp"
 #include "noveltea/render/rasterization_policy.hpp"
+#include "noveltea/render/render_surface.hpp"
 #include "noveltea/render/shader.hpp"
 #include "noveltea/active_text_layout.hpp"
 #include "noveltea/assets/asset_manager.hpp"
@@ -101,9 +102,7 @@ struct RuntimePostprocessPass {
 };
 
 namespace bgfx_backend {
-class BgfxMaterialBinder;
-class BgfxShaderProgramCache;
-class BgfxTypedAssetLoader;
+class RenderHost;
 } // namespace bgfx_backend
 
 struct RendererConfig {
@@ -278,6 +277,16 @@ public:
     void debug_printf(uint16_t x, uint16_t y, uint8_t color, const char* fmt, ...);
 
 private:
+    [[nodiscard]] bool allocate_surface(RenderSurface& surface, std::uint16_t width,
+                                        std::uint16_t height);
+    bool release_surface(RenderSurface& surface);
+    [[nodiscard]] std::uint16_t surface_texture(RenderSurface surface) const;
+    [[nodiscard]] std::uint16_t surface_framebuffer(RenderSurface surface) const;
+    [[nodiscard]] bool valid_surface(RenderSurface surface) const;
+    [[nodiscard]] bool declare_surface_producer(RenderSurface surface, std::uint16_t final_view);
+    [[nodiscard]] std::uint16_t
+    sample_surface(RenderSurface surface, std::uint16_t view,
+                   std::optional<RenderSurface> output = std::nullopt) const;
     void record_spatial_view(std::uint16_t view) noexcept;
     void touch_spatial_view(std::uint16_t view);
     void create_2d();
@@ -318,9 +327,6 @@ private:
     ShaderStandardInputs m_shader_standard_inputs{};
     RendererDeviceDiagnostics m_device_diagnostics;
     bool m_initialized = false;
-#if defined(NOVELTEA_PLATFORM_ANDROID)
-    void* m_android_native_window = nullptr;
-#endif
     bool m_vsync = true;
     PresentationMetrics m_presentation{};
     IntegerSize m_backbuffer_size{};
@@ -339,17 +345,12 @@ private:
     uint16_t m_checker_texture = UINT16_MAX;
     uint16_t m_white_texture = UINT16_MAX;
     uint16_t m_sampler = UINT16_MAX;
-    uint16_t m_world_color_texture = UINT16_MAX;
-    uint16_t m_world_color_framebuffer = UINT16_MAX;
+    RenderSurface m_world_color_target{};
     uint16_t m_world_color_width = 0;
     uint16_t m_world_color_height = 0;
     WorldRasterPolicy m_world_color_policy = WorldRasterPolicy::Capped;
-    struct RenderTargetHandles {
-        uint16_t texture = UINT16_MAX;
-        uint16_t framebuffer = UINT16_MAX;
-    };
-    std::array<RenderTargetHandles, 2> m_world_transition_world_targets{};
-    std::array<RenderTargetHandles, 2> m_world_transition_scene_targets{};
+    std::array<RenderSurface, 2> m_world_transition_world_targets{};
+    std::array<RenderSurface, 2> m_world_transition_scene_targets{};
     uint16_t m_world_transition_world_width = 0;
     uint16_t m_world_transition_world_height = 0;
     uint16_t m_world_transition_scene_width = 0;
@@ -358,8 +359,8 @@ private:
     WorldTransitionSceneMode m_world_transition_scene_mode = WorldTransitionSceneMode::SourceOnly;
     std::uint8_t m_world_transition_scene_count = 0;
     WorldTransitionSurfaceDiagnostics m_world_transition_surface_diagnostics{};
-    std::array<RenderTargetHandles, 2> m_postprocess_scene_targets{};
-    std::array<RenderTargetHandles, 2> m_postprocess_pingpong_targets{};
+    std::array<RenderSurface, 2> m_postprocess_scene_targets{};
+    std::array<RenderSurface, 6> m_postprocess_intermediate_targets{};
     uint16_t m_postprocess_scene_width = 0;
     uint16_t m_postprocess_scene_height = 0;
     std::optional<MaterialId> m_postprocess_material;
@@ -371,8 +372,8 @@ private:
     float m_runtime_camera_zoom = 1.0f;
     std::unordered_map<std::string, float> m_postprocess_epochs;
     PostprocessSurfaceDiagnostics m_postprocess_surface_diagnostics{};
-    RenderTargetHandles m_screenshot_scene_target{};
-    RenderTargetHandles m_screenshot_output_target{};
+    RenderSurface m_screenshot_scene_target{};
+    RenderSurface m_screenshot_output_target{};
     uint16_t m_screenshot_readback_texture = UINT16_MAX;
     uint16_t m_screenshot_scene_width = 0;
     uint16_t m_screenshot_scene_height = 0;
@@ -380,9 +381,7 @@ private:
     uint16_t m_screenshot_output_height = 0;
     uint32_t m_default_text_font = 0;
     void* m_text_renderer = nullptr;
-    std::unique_ptr<bgfx_backend::BgfxShaderProgramCache> m_shader_program_cache;
-    std::unique_ptr<bgfx_backend::BgfxTypedAssetLoader> m_typed_asset_loader;
-    std::unique_ptr<bgfx_backend::BgfxMaterialBinder> m_material_binder;
+    std::unique_ptr<bgfx_backend::RenderHost> m_render_host;
     ShaderMaterialProject m_builtin_hotspot_materials = make_builtin_hotspot_material_project();
     std::string m_texture_status = "procedural checker";
     std::optional<RendererScreenshotRequest> m_pending_screenshot_capture;

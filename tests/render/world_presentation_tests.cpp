@@ -430,6 +430,13 @@ TEST_CASE("world resource invalidation re-resolves an unchanged semantic snapsho
     CHECK_FALSE(unchanged.value());
     CHECK(resources.resolve_calls == 1);
 
+    const auto rebuilds = backend.unchanged_batch_rebuilds();
+    backend.realize(RuntimeClockUpdate{});
+    backend.realize(RuntimeClockUpdate{});
+    CHECK(backend.unchanged_batch_rebuilds() == rebuilds);
+    REQUIRE(backend.frame());
+    CHECK(backend.frame()->revision == snapshot.revision);
+
     backend.invalidate_resources();
     auto refreshed = backend.reconcile(snapshot, {1280.0f, 720.0f});
     REQUIRE(refreshed);

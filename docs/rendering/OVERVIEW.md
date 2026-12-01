@@ -48,6 +48,28 @@ mandatory leases are diagnostics and publication failures rather than synchronou
 Direct renderer font loading in the sandbox demonstration harness is a tooling-only backend exercise,
 not an `AssetManager` production path.
 
+## Spatial presentation foundation
+
+The bgfx `RenderHost` owns device initialization, reset, frame submission and shutdown,
+material resource lifetime, and a bounded registry of color render surfaces. The existing
+`Renderer` facade retains composition policy during the spatial presentation migration.
+`RenderSurface` is a generation-checked lease, not a bgfx texture or framebuffer index.
+Persistent targets are reused at unchanged extents; release invalidates the lease and
+destroys its backing resources. Targets use RGBA8 with clamp sampling and no depth attachment.
+Compositing preserves the existing premultiplied-alpha convention.
+
+The current fixed view schedule declares one logical producer per sampled surface each
+frame; the producer's final view must precede the sampling view. Invalid, recycled,
+undeclared, feedback, and out-of-order samples produce diagnostics. Multi-pass postprocess
+chains allocate distinct intermediate surfaces for each producer rather than rewriting one
+surface within a frame. The separate pass planner validates general acyclic dependency graphs.
+Static retained world batches skip clock-only rebuilding; resource invalidation and semantic
+changes still reconcile normally. Clock-sensitive animation, media and material commands retain
+the existing realization path.
+
+The pinned pre-refactor performance workload and comparison contract are documented in
+`docs/architecture/certifications/spatial-2d-baseline.md`.
+
 ## Agent Rules
 
 Keep backend-neutral text/layout/state separate from bgfx submission and platform windowing details.

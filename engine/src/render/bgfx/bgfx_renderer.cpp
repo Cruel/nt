@@ -1,6 +1,7 @@
 #include "noveltea/renderer.hpp"
 
 #include "bgfx_renderer_internal.hpp"
+#include "render/bgfx/render_host.hpp"
 #include "render/bgfx/bgfx_material_binder.hpp"
 #include "render/bgfx/bgfx_shader_loader.hpp"
 #include "render/bgfx/bgfx_shader_program_cache.hpp"
@@ -181,22 +182,22 @@ RendererCallback s_renderer_callback;
 // Renderer implementation
 // ---------------------------------------------------------------------------
 
-Renderer::Renderer() = default;
+Renderer::Renderer() : m_render_host(std::make_unique<RenderHost>()) {}
 Renderer::~Renderer() { shutdown(); }
 
 void Renderer::set_shader_material_project(const ShaderMaterialProject* project)
 {
     m_shader_materials = project;
-    if (m_typed_asset_loader) {
-        m_typed_asset_loader->set_shader_material_project(project);
+    if (m_render_host->typed_asset_loader) {
+        m_render_host->typed_asset_loader->set_shader_material_project(project);
     }
 }
 
 void Renderer::set_asset_lease_lookup_scope(assets::AssetLeaseLookupScope scope) noexcept
 {
     m_asset_lease_lookup_scope = scope;
-    if (m_material_binder)
-        m_material_binder->set_asset_lookup_scope(scope);
+    if (m_render_host->material_binder)
+        m_render_host->material_binder->set_asset_lookup_scope(scope);
 }
 
 void Renderer::set_shader_standard_inputs(const ShaderStandardInputs& inputs)
@@ -204,7 +205,7 @@ void Renderer::set_shader_standard_inputs(const ShaderStandardInputs& inputs)
     m_shader_standard_inputs = inputs;
 }
 
-bool Renderer::initialize(const RendererConfig& config)
+bool RenderHost::initialize(const RendererConfig& config, IntegerSize backbuffer_size)
 {
     if (m_initialized)
         return true;
@@ -232,9 +233,6 @@ bool Renderer::initialize(const RendererConfig& config)
 #endif
     init.platformData = pd;
     init.callback = &s_renderer_callback;
-    const PresentationMetrics presentation = config.presentation;
-    const HostSurfaceMetrics host = sanitize_host_surface_metrics(presentation.host);
-    const IntegerSize backbuffer_size = resolve_backbuffer_size({}, host.framebuffer_size);
     init.swapChain.nwh = config.native_window;
     init.swapChain.ndt = config.native_display;
     init.swapChain.width = static_cast<uint32_t>(backbuffer_size.width);
@@ -259,6 +257,19 @@ bool Renderer::initialize(const RendererConfig& config)
         std::fprintf(stderr, "[renderer] bgfx::init failed\n");
         return false;
     }
+    m_initialized = true;
+    return true;
+}
+
+bool Renderer::initialize(const RendererConfig& config)
+{
+    if (m_initialized)
+        return true;
+    const PresentationMetrics presentation = config.presentation;
+    const HostSurfaceMetrics host = sanitize_host_surface_metrics(presentation.host);
+    const IntegerSize backbuffer_size = resolve_backbuffer_size({}, host.framebuffer_size);
+    if (!m_render_host->initialize(config, backbuffer_size))
+        return false;
     SDL_Log("[renderer] bgfx core initialized: %s", renderer_name());
 
     m_presentation = presentation;
@@ -293,6 +304,7 @@ bool Renderer::initialize(const RendererConfig& config)
 
 void Renderer::begin_frame()
 {
+    m_render_host->begin_frame();
     m_spatial_views.reset();
     m_spatial_counters.passes = 0;
     m_spatial_counters.merged_quads = 0;
@@ -306,6 +318,11 @@ void Renderer::begin_frame()
 
     const auto& host = m_presentation.host;
     const auto& viewport = m_presentation.viewport.host_framebuffer_rect;
+    if (m_active_screenshot_capture &&
+        (!declare_surface_producer(m_screenshot_scene_target, ViewFullGamePostprocessEnd) ||
+         !declare_surface_producer(m_screenshot_output_target, ViewScreenshotResize))) {
+        m_active_screenshot_capture.reset();
+    }
     const bool capture_frame = m_active_screenshot_capture.has_value();
     const auto fb_x = static_cast<uint16_t>(capture_frame ? 0 : viewport.x);
     const auto fb_y = static_cast<uint16_t>(capture_frame ? 0 : viewport.y);
@@ -319,7 +336,7 @@ void Renderer::begin_frame()
                                                              : host.framebuffer_size.height);
     bgfx::FrameBufferHandle final_framebuffer = BGFX_INVALID_HANDLE;
     if (capture_frame)
-        final_framebuffer = bgfx::FrameBufferHandle{m_screenshot_scene_target.framebuffer};
+        final_framebuffer = bgfx::FrameBufferHandle{surface_framebuffer(m_screenshot_scene_target)};
 
     bgfx::setViewFrameBuffer(ViewPresentationClear, final_framebuffer);
     bgfx::setViewClear(ViewPresentationClear, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, m_bar_color_rgba,
@@ -331,7 +348,8 @@ void Renderer::begin_frame()
                        1.0f, 0);
     bgfx::setViewClear(ViewWorldSourceSceneComposite, BGFX_CLEAR_NONE);
     bgfx::setViewClear(ViewWorldTargetSceneComposite, BGFX_CLEAR_NONE);
-    if (!prepare_ordinary_world_surface())
+    if (!prepare_ordinary_world_surface() ||
+        !declare_surface_producer(m_world_color_target, ViewWorldTargetContent))
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "[renderer] ordinary world color target is unavailable");
     for (const auto view :
@@ -378,18 +396,6 @@ void Renderer::begin_frame()
     bgfx::setDebug(BGFX_DEBUG_TEXT);
     bgfx::dbgTextClear();
 
-    touch_spatial_view(ViewWorldSourceBackground);
-    touch_spatial_view(ViewWorldSourceContent);
-    touch_spatial_view(ViewWorldSourceSceneComposite);
-    touch_spatial_view(ViewWorldTargetSceneComposite);
-    touch_spatial_view(ViewWorldNativeOverlay);
-    touch_spatial_view(ViewWorldTransitionSourceComposite);
-    touch_spatial_view(ViewWorldTransitionTargetComposite);
-    touch_spatial_view(ViewGameTransition);
-    touch_spatial_view(ViewWorldPostprocessComposite);
-    touch_spatial_view(ViewGameUiUnderlay);
-    touch_spatial_view(ViewFullGamePostprocessComposite);
-
     // Reset scissor stack at the start of each frame.
     m_scissor_stack.clear();
 }
@@ -405,7 +411,7 @@ void Renderer::record_spatial_view(std::uint16_t view) noexcept
 void Renderer::touch_spatial_view(std::uint16_t view)
 {
     record_spatial_view(view);
-    bgfx::touch(view);
+    m_render_host->pass(view).touch();
 }
 
 void Renderer::push_scissor(int16_t x, int16_t y, uint16_t w, uint16_t h)
@@ -427,7 +433,7 @@ Renderer::ScissorRect Renderer::current_scissor() const
 
 void Renderer::end_frame()
 {
-    m_bgfx_frame = bgfx::frame();
+    m_bgfx_frame = m_render_host->frame();
     reset_native_video_upload_views();
     advance_web_video_render_epoch();
 }
@@ -440,10 +446,7 @@ void Renderer::set_vsync(bool enabled)
     if (!m_initialized)
         return;
 
-    bgfx::SwapChain swap_chain;
-    swap_chain.width = static_cast<uint32_t>(m_backbuffer_size.width);
-    swap_chain.height = static_cast<uint32_t>(m_backbuffer_size.height);
-    bgfx::reset(m_vsync ? BGFX_RESET_VSYNC : 0, &swap_chain);
+    m_render_host->reset(m_vsync, m_backbuffer_size);
 }
 
 bool Renderer::request_screenshot_capture(RendererScreenshotRequest request)
@@ -473,7 +476,8 @@ bool Renderer::game_viewport_capture_pending() const noexcept
 
 std::uint16_t Renderer::screenshot_output_framebuffer() const noexcept
 {
-    return m_active_screenshot_capture ? m_screenshot_scene_target.framebuffer : UINT16_MAX;
+    return m_active_screenshot_capture ? surface_framebuffer(m_screenshot_scene_target)
+                                       : UINT16_MAX;
 }
 
 std::optional<RendererScreenshotCapture> Renderer::take_screenshot_capture()
@@ -510,10 +514,7 @@ void Renderer::resize(const PresentationMetrics& presentation)
     const IntegerSize next_backbuffer_size =
         resolve_backbuffer_size(m_backbuffer_size, host.framebuffer_size);
     if (next_backbuffer_size != m_backbuffer_size) {
-        bgfx::SwapChain swap_chain;
-        swap_chain.width = static_cast<uint32_t>(next_backbuffer_size.width);
-        swap_chain.height = static_cast<uint32_t>(next_backbuffer_size.height);
-        bgfx::reset((m_vsync ? BGFX_RESET_VSYNC : 0), &swap_chain);
+        m_render_host->reset(m_vsync, next_backbuffer_size);
         m_backbuffer_size = next_backbuffer_size;
     }
     bgfx::setViewRect(ViewPresentationClear, 0, 0,
@@ -531,10 +532,15 @@ void Renderer::resize(const PresentationMetrics& presentation)
 #if defined(NOVELTEA_PLATFORM_ANDROID)
 bool Renderer::matches_android_surface(void* native_window) const noexcept
 {
-    return m_android_native_window == native_window;
+    return m_render_host->matches_android_surface(native_window);
 }
 
 bool Renderer::rebind_android_surface(void* native_window)
+{
+    return m_render_host->rebind_android_surface(native_window, m_vsync, m_backbuffer_size);
+}
+
+bool RenderHost::rebind_android_surface(void* native_window, bool vsync, IntegerSize size)
 {
     if (!m_initialized || !native_window)
         return false;
@@ -545,13 +551,9 @@ bool Renderer::rebind_android_surface(void* native_window)
     // Android EGL context requires the repository's narrow native-window
     // rebind patch to use the new handle when creating the next EGL surface.
     // The existing GL context and application-owned textures survive.
-    bgfx::SwapChain swap_chain;
-    swap_chain.nwh = native_window;
-    swap_chain.width = static_cast<uint32_t>(m_backbuffer_size.width);
-    swap_chain.height = static_cast<uint32_t>(m_backbuffer_size.height);
-    bgfx::reset(m_vsync ? BGFX_RESET_VSYNC : 0, &swap_chain);
+    reset(vsync, size, native_window);
     bgfx::touch(0);
-    bgfx::frame();
+    frame();
     // This project configures bgfx's renderer as single-threaded. The reset
     // and EGL surface replacement have completed before frame() returns.
     if (old_native_window)
@@ -571,7 +573,7 @@ void Renderer::shutdown()
         destroy_ordinary_world_surface();
         destroy_2d();
         drain_web_video_textures_on_owner();
-        bgfx::shutdown();
+        m_render_host->shutdown();
         m_pending_screenshot_capture.reset();
         m_active_screenshot_capture.reset();
         m_outstanding_screenshot_capture.reset();
@@ -585,13 +587,6 @@ void Renderer::shutdown()
         m_spatial_views.reset();
         std::printf("[renderer] bgfx shutdown\n");
     }
-#if defined(NOVELTEA_PLATFORM_ANDROID)
-    // bgfx has finished all EGL work before releasing the retained native window.
-    if (m_android_native_window) {
-        ANativeWindow_release(static_cast<ANativeWindow*>(m_android_native_window));
-        m_android_native_window = nullptr;
-    }
-#endif
 }
 
 const char* Renderer::renderer_name() const
@@ -603,7 +598,9 @@ const char* Renderer::renderer_name() const
 
 const char* Renderer::active_shader_variant() const
 {
-    return m_shader_program_cache ? m_shader_program_cache->active_variant() : "";
+    return m_render_host->shader_program_cache
+               ? m_render_host->shader_program_cache->active_variant()
+               : "";
 }
 
 void Renderer::debug_printf(uint16_t x, uint16_t y, uint8_t color, const char* fmt, ...)

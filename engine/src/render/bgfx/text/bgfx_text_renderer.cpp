@@ -1,4 +1,5 @@
 #include "noveltea/renderer.hpp"
+#include "render/bgfx/render_host.hpp"
 
 #include "noveltea/core/rich_text.hpp"
 #include "noveltea/render/shader_manifest.hpp"
@@ -888,7 +889,7 @@ void Renderer::draw_active_text(const ActiveTextLayout& layout)
         inputs.paint_dimensions = {layout.bounds.width, layout.bounds.height};
         text->set_standard_inputs(inputs);
         text->draw_active_text(layout, FontHandle{m_default_text_font}, m_shader_materials,
-                               m_material_binder.get(),
+                               m_render_host->material_binder.get(),
                                m_active_postprocess_scope == PostprocessScope::FullGameViewport);
     }
 }

@@ -2820,14 +2820,29 @@ bool WorldPresentationBackend::update_hotspot_visual_state(HotspotInteractionVis
 void WorldPresentationBackend::realize(const core::RuntimeClockUpdate& clock)
 {
     m_last_clock = clock;
-    for (auto& [_, frame] : m_frames) {
+    for (auto& [revision, frame] : m_frames) {
+        // Static batches are already realized by reconcile. Be conservative about
+        // authored material parameters and media: their clock dependencies may
+        // be resolved only while building the commands.
+        const bool clock_sensitive =
+            !m_finite_motion_samples.empty() || !frame.animation_occurrences.empty() ||
+            !frame.material_parameters.empty() ||
+            std::ranges::any_of(frame.draws,
+                                [](const auto& draw) {
+                                    return draw.actor_idle || draw.environment_clock ||
+                                           draw.video_stream ||
+                                           !draw.raster_animation_frames.empty() ||
+                                           !draw.actor_animation_clips.empty();
+                                }) ||
+            std::ranges::any_of(frame.hotspot_surfaces, [](const auto& surface) {
+                return !surface.overlay.authored_hotspot_parameters.empty();
+            });
+        if (!clock_sensitive)
+            continue;
         ++m_unchanged_batch_rebuilds;
         rebuild_batches(frame, &clock);
-    }
-    if (m_snapshot) {
-        const auto found = m_frames.find(m_snapshot->revision.number());
-        if (found != m_frames.end())
-            m_frame = found->second;
+        if (m_snapshot && revision == m_snapshot->revision.number())
+            m_frame = frame;
     }
 }
 
