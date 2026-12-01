@@ -573,9 +573,9 @@ TEST_CASE("Flatten surface generations commit together and retire after rollback
     {
         const auto composition = compose_canvas_groups(backend.frame()->outputs.back());
         REQUIRE(composition.passes.size() == 2);
-        REQUIRE(composition.passes[1].batch.commands().size() == 1);
-        CHECK(composition.passes[1].batch.commands().front().surface_source ==
-              composition.passes[0].target->surface);
+        const auto& batch = std::get<QuadBatch>(composition.passes[1].content);
+        REQUIRE(batch.commands().size() == 1);
+        CHECK(batch.commands().front().surface_source == composition.passes[0].target->surface);
         REQUIRE(composition.batch.commands().size() == 1);
         CHECK(composition.batch.commands().front().surface_source ==
               composition.passes[1].target->surface);

@@ -55,7 +55,8 @@ function(noveltea_collect_shader_inputs source_dir out_var)
         "${_cmake_dir}/NovelTeaShaderManifest.cmake"
         "${_cmake_dir}/NovelTeaShaders.cmake"
         "${_cmake_dir}/CompileNovelTeaShaders.cmake"
-        "${source_dir}/varying.def.sc")
+        "${source_dir}/varying.def.sc"
+        "${source_dir}/world/varying.def.sc")
     list(LENGTH NOVELTEA_SHADER_PROGRAMS _len)
     math(EXPR _last "${_len} - 1")
     foreach(_i RANGE 0 ${_last} 3)

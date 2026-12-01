@@ -3,6 +3,7 @@
 #include "noveltea/platform.hpp"
 #include "noveltea/render_diagnostics.hpp"
 #include "noveltea/render/quad_batch.hpp"
+#include "noveltea/render/stage_surface_pass.hpp"
 #include "noveltea/render/material.hpp"
 #include "noveltea/render/rasterization_policy.hpp"
 #include "noveltea/render/render_surface.hpp"
@@ -136,11 +137,11 @@ public:
     void draw_stage_canvas(const QuadBatch& batch, Rect logical_viewport, WorldCompositionPass pass,
                            float opacity = 1.0f);
     [[nodiscard]] core::Result<RenderSurfaceLease, core::Diagnostics>
-    allocate_stage_surface(Rect logical_viewport);
+    allocate_stage_surface(Rect logical_viewport, bool with_depth = false);
     [[nodiscard]] core::Result<void, core::Diagnostics>
-    draw_stage_surface_passes(std::span<const CanvasSurfacePass> passes);
+    draw_stage_surface_passes(std::span<const StageSurfacePass> passes);
     [[nodiscard]] core::Result<void, core::Diagnostics>
-    validate_stage_surface_passes(std::span<const CanvasSurfacePass> passes) const;
+    validate_stage_surface_passes(std::span<const StageSurfacePass> passes) const;
 
     void draw_world_overlay_2d(const QuadBatch& batch, std::uint16_t view, float opacity = 1.0f);
     void composite_ordinary_world_surface();
@@ -303,6 +304,8 @@ private:
 
     // Backend resource handles (stored as uint16_t indices; UINT16_MAX = invalid).
     uint16_t m_quad_program = UINT16_MAX;
+    uint16_t m_world_mesh_program = UINT16_MAX;
+    uint16_t m_world_surface_program = UINT16_MAX;
     uint16_t m_video_alpha_program = UINT16_MAX;
     uint16_t m_video_alpha_sampler = UINT16_MAX;
     uint16_t m_premultiplied_quad_program = UINT16_MAX;

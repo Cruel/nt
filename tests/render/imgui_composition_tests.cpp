@@ -191,6 +191,101 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
     CHECK(pixel(size - 8, size - 8) == std::array<std::uint8_t, 4>{255, 0, 0, 255});
 }
 
+TEST_CASE("World Stage surfaces depth test indexed primitives and composite with Canvas",
+          "[gpu][spatial]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    using namespace noveltea::bgfx_backend;
+    constexpr std::uint16_t size = 128;
+    const Rect viewport{0, 0, size, size};
+    DebugCompositionFixture fixture;
+    REQUIRE(fixture.platform.initialize(
+        {.title = "Stage World", .width = size, .height = size, .vsync = false}));
+    fixture.assets.mount_directory("system",
+                                   std::string(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) + "/system");
+    const auto handles = fixture.platform.native_window_handles();
+    const auto presentation = make_presentation_metrics(fixture.platform.surface(),
+                                                        {.reference = {.size = {size, size}}});
+    REQUIRE(presentation);
+    REQUIRE(fixture.renderer.initialize({.native_display = handles.display,
+                                         .native_window = handles.window,
+                                         .native_window_type = handles.type,
+                                         .presentation = presentation.value(),
+                                         .vsync = false,
+                                         .assets = &fixture.assets}));
+    fixture.color =
+        bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_RT);
+    fixture.readback = bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8,
+                                             BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK);
+    REQUIRE(bgfx::isValid(fixture.color));
+    REQUIRE(bgfx::isValid(fixture.readback));
+    fixture.framebuffer = bgfx::createFrameBuffer(1, &fixture.color, false);
+    REQUIRE(bgfx::isValid(fixture.framebuffer));
+
+    CameraProjection projection = Orthographic3D{4, 0.1f, 100};
+    SECTION("orthographic") {}
+    SECTION("perspective") { projection = Perspective3D{60, 0.1f, 100}; }
+    const auto camera = camera_matrices(projection, identity_matrix, viewport);
+    REQUIRE(camera);
+    const auto at = [](float z) {
+        auto matrix = identity_matrix;
+        matrix[14] = z;
+        return matrix;
+    };
+    WorldMeshBatch mesh{*camera,
+                        {{.shape = InputBox{{-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}},
+                          .world = at(-3),
+                          .color = {0, 1, 0, 1}},
+                         {.shape = Rect{-4, -4, 8, 8}, .world = at(-5), .color = {1, 0, 0, 1}},
+                         {.shape = Rect{-1, -1, 2, 2},
+                          .world = at(-2),
+                          .color = {0, 0, 1, 0.5f},
+                          .transparent = true}}};
+    const auto color_only = fixture.renderer.allocate_stage_surface(viewport);
+    REQUIRE(color_only);
+    StageSurfacePass pass{color_only.value(), viewport, mesh};
+    CHECK_FALSE(fixture.renderer.validate_stage_surface_passes(std::span(&pass, 1)));
+    const auto depth = fixture.renderer.allocate_stage_surface(viewport, true);
+    REQUIRE(depth);
+    pass.target = depth.value();
+    REQUIRE(fixture.renderer.validate_stage_surface_passes(std::span(&pass, 1)));
+    fixture.renderer.begin_frame();
+    bgfx::setViewFrameBuffer(ViewWorldTargetContent, fixture.framebuffer);
+    bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
+    REQUIRE(fixture.renderer.draw_stage_surface_passes(std::span(&pass, 1)));
+    QuadBatch composite;
+    composite.draw({.rect = viewport, .surface_source = pass.target->surface});
+    composite.draw_colored_quad({0, 0, 8, size}, {1, 1, 1, 1});
+    fixture.renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
+    fixture.renderer.end_frame();
+
+    bgfx::TextureRegion readback_region;
+    readback_region.init(fixture.readback, 0, 0, size, size);
+    bgfx::TextureRegion color_region;
+    color_region.init(fixture.color, 0, 0, size, size);
+    bgfx::blit(0, readback_region, color_region);
+    fixture.pixels.resize(size * size);
+    const auto ready_frame = bgfx::read(readback_region, fixture.pixels.data());
+    bool ready = false;
+    for (unsigned frame = 0; frame < 16; ++frame) {
+        if (bgfx::frame() >= ready_frame) {
+            ready = true;
+            break;
+        }
+    }
+    REQUIRE(ready);
+    const auto pixel = [&](unsigned x, unsigned y) { return fixture.pixels[y * size + x]; };
+    const auto center = pixel(size / 2, size / 2);
+    CHECK(center[0] == 0);
+    CHECK(center[1] >= 126);
+    CHECK(center[1] <= 129);
+    CHECK(center[2] >= 126);
+    CHECK(center[2] <= 129);
+    CHECK(center[3] == 255);
+    CHECK(pixel(4, size / 2) == std::array<std::uint8_t, 4>{255, 255, 255, 255});
+}
+
 TEST_CASE("Native ImGui remains visible after presentation clear", "[gpu][imgui]")
 {
     using namespace noveltea;

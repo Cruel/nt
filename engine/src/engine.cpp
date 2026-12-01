@@ -1298,7 +1298,7 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                     {static_cast<float>(m_renderer.reference_width()),
                      static_cast<float>(m_renderer.reference_height())},
                     [&](const RealizedStageFrame& candidate) {
-                        std::vector<CanvasSurfacePass> passes;
+                        std::vector<StageSurfacePass> passes;
                         const auto append_surfaces = [&](const RealizedStageFrame& frame) {
                             for (const auto& output : frame.outputs) {
                                 if (!output.surface && output.groups.empty())
@@ -3835,7 +3835,7 @@ void Engine::Impl::render()
         QuadBatch underlay;
     };
     struct StageDrawPlan {
-        std::vector<CanvasSurfacePass> surfaces;
+        std::vector<StageSurfacePass> surfaces;
         std::vector<StageDrawOutput> outputs;
         std::vector<OrderedWorldOverlayBatch> overlays;
     };
@@ -3937,7 +3937,7 @@ void Engine::Impl::render()
             if (rendering_full_world_transition && transition_scene_plan->render_source &&
                 transition->source != target_revision)
                 source_stage_plan = prepare_stage_revision(transition->source, false);
-            std::vector<CanvasSurfacePass> passes;
+            std::vector<StageSurfacePass> passes;
             if (source_stage_plan)
                 for (auto& pass : source_stage_plan->surfaces)
                     passes.push_back(std::move(pass));

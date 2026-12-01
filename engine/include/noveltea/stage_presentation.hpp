@@ -4,6 +4,7 @@
 #include "noveltea/core/runtime_clock.hpp"
 #include "noveltea/core/runtime_presentation_contracts.hpp"
 #include "noveltea/render/sprite_resources.hpp"
+#include "noveltea/render/stage_surface_pass.hpp"
 
 #include <map>
 #include <memory>
@@ -80,7 +81,7 @@ struct RealizedCanvasOutput {
 };
 
 struct CanvasOutputComposition {
-    std::vector<CanvasSurfacePass> passes;
+    std::vector<StageSurfacePass> passes;
     QuadBatch batch;
     std::vector<core::CanvasPlacement> placements;
 };

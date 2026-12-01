@@ -153,6 +153,11 @@ public:
     {
         return m_surfaces.live(surface);
     }
+    [[nodiscard]] bool has_depth(RenderSurface surface) const
+    {
+        const auto resource = m_surfaces.resolve(surface);
+        return resource && resource.value().depth_texture != UINT16_MAX;
+    }
     [[nodiscard]] std::uint16_t texture_index(RenderSurface surface) const;
     [[nodiscard]] std::uint16_t framebuffer_index(RenderSurface surface) const;
     [[nodiscard]] core::DiagnosticResult<void>

@@ -139,10 +139,4 @@ private:
     std::vector<QuadCommand> m_commands;
 };
 
-struct CanvasSurfacePass {
-    RenderSurfaceLease target;
-    Rect viewport;
-    QuadBatch batch;
-};
-
 } // namespace noveltea

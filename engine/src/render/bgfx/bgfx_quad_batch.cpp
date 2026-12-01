@@ -413,7 +413,8 @@ void Renderer::draw_stage_canvas(const QuadBatch& batch, Rect viewport, WorldCom
         scissor, m_white_texture, m_sampler, m_quad_program);
 }
 
-core::Result<RenderSurfaceLease, core::Diagnostics> Renderer::allocate_stage_surface(Rect viewport)
+core::Result<RenderSurfaceLease, core::Diagnostics>
+Renderer::allocate_stage_surface(Rect viewport, bool with_depth)
 {
     using Result = core::Result<RenderSurfaceLease, core::Diagnostics>;
     if (!m_initialized || reference_width() <= 0 || reference_height() <= 0)
@@ -428,7 +429,8 @@ core::Result<RenderSurfaceLease, core::Diagnostics> Renderer::allocate_stage_sur
                                  .message = "Invalid Stage surface raster extent"}});
     const RenderSurfaceExtent extent{static_cast<std::uint16_t>(width),
                                      static_cast<std::uint16_t>(height)};
-    auto allocated = m_render_host->create_color_surface(extent);
+    auto allocated = with_depth ? m_render_host->create_color_depth_surface(extent)
+                                : m_render_host->create_color_surface(extent);
     if (!allocated)
         return Result::failure({allocated.error()});
     if (!m_surface_lifetime)
@@ -445,8 +447,94 @@ core::Result<RenderSurfaceLease, core::Diagnostics> Renderer::allocate_stage_sur
 
 namespace {
 
+struct MeshVertex {
+    float x, y, z, u, v, r, g, b, a;
+};
+
+bgfx::VertexLayout mesh_vertex_layout()
+{
+    bgfx::VertexLayout layout;
+    layout.begin()
+        .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Float)
+        .end();
+    return layout;
+}
+
+bool submit_world_mesh(RenderHost& host, bgfx::ViewId view, const WorldMeshCommand& command,
+                       std::uint16_t mesh_program, std::uint16_t surface_program,
+                       std::uint16_t white_texture, std::uint16_t sampler)
+{
+    auto texture =
+        bgfx::TextureHandle{command.texture.valid() ? command.texture.handle : white_texture};
+    auto uv = command.uv;
+    auto program = bgfx::ProgramHandle{mesh_program};
+    if (command.surface_source) {
+        const auto sampled = host.sampler_texture(*command.surface_source, view);
+        if (!sampled)
+            return false;
+        texture = sampled.value();
+        uv = RenderHost::surface_uv(uv);
+        program = bgfx::ProgramHandle{surface_program};
+    }
+    if (!bgfx::isValid(texture) || !bgfx::isValid(program))
+        return false;
+
+    const bool box = std::holds_alternative<core::InputBox>(command.shape);
+    bgfx::TransientVertexBuffer tvb;
+    bgfx::TransientIndexBuffer tib;
+    if (!RenderPassContext::allocate_transient(mesh_vertex_layout(), box ? 24 : 4, box ? 36 : 6,
+                                               tvb, tib))
+        return false;
+    auto* vertices = reinterpret_cast<MeshVertex*>(tvb.data);
+    auto* indices = reinterpret_cast<std::uint16_t*>(tib.data);
+    std::uint16_t face = 0;
+    const auto write_face = [&](std::array<Vec3, 4> corners) {
+        const auto base = static_cast<std::uint16_t>(face * 4);
+        const std::array<Vec2, 4> uvs{{{uv.x, uv.y},
+                                       {uv.x + uv.width, uv.y},
+                                       {uv.x + uv.width, uv.y + uv.height},
+                                       {uv.x, uv.y + uv.height}}};
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            const auto p = corners[i];
+            const auto t = uvs[i];
+            const auto c = command.color;
+            vertices[base + i] = {p.x, p.y, p.z, t.x, t.y, c.r, c.g, c.b, c.a};
+        }
+        for (const auto index : {0, 1, 2, 0, 2, 3})
+            *indices++ = static_cast<std::uint16_t>(base + index);
+        ++face;
+    };
+    if (const auto* rect = std::get_if<Rect>(&command.shape)) {
+        const auto x = rect->x, y = rect->y, r = x + rect->width, t = y + rect->height;
+        write_face({{{x, t, 0}, {r, t, 0}, {r, y, 0}, {x, y, 0}}});
+    } else {
+        const auto& bounds = std::get<core::InputBox>(command.shape);
+        const auto a = bounds.minimum, b = bounds.maximum;
+        write_face({{{a.x, b.y, b.z}, {b.x, b.y, b.z}, {b.x, a.y, b.z}, {a.x, a.y, b.z}}});
+        write_face({{{b.x, b.y, a.z}, {a.x, b.y, a.z}, {a.x, a.y, a.z}, {b.x, a.y, a.z}}});
+        write_face({{{a.x, b.y, a.z}, {a.x, b.y, b.z}, {a.x, a.y, b.z}, {a.x, a.y, a.z}}});
+        write_face({{{b.x, b.y, b.z}, {b.x, b.y, a.z}, {b.x, a.y, a.z}, {b.x, a.y, b.z}}});
+        write_face({{{a.x, b.y, a.z}, {b.x, b.y, a.z}, {b.x, b.y, b.z}, {a.x, b.y, b.z}}});
+        write_face({{{a.x, a.y, b.z}, {b.x, a.y, b.z}, {b.x, a.y, a.z}, {a.x, a.y, a.z}}});
+    }
+    bgfx::setTransform(command.world.data());
+    bgfx::setTexture(0, bgfx::UniformHandle{sampler}, texture,
+                     bgfx_sampler_flags(command.texture_sampler));
+    auto state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LEQUAL;
+    if (command.transparent)
+        state |= BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA);
+    else
+        state |= BGFX_STATE_WRITE_Z;
+    bgfx::setState(state);
+    bgfx::setScissor(UINT16_MAX);
+    host.pass(view).submit_transient(program, tvb, tib);
+    return true;
+}
+
 core::Result<std::vector<RenderPassDeclaration>, core::Diagnostics>
-stage_surface_declarations(const RenderHost& host, std::span<const CanvasSurfacePass> passes,
+stage_surface_declarations(const RenderHost& host, std::span<const StageSurfacePass> passes,
                            std::uint16_t offset)
 {
     using Result = core::Result<std::vector<RenderPassDeclaration>, core::Diagnostics>;
@@ -470,11 +558,21 @@ stage_surface_declarations(const RenderHost& host, std::span<const CanvasSurface
                 {{.code = "stage.surface_view_unavailable",
                   .message = "Stage producer view is not available on this device"}});
         RenderPassDeclaration declaration{pass.target->surface, {}, view, view};
-        for (const auto& command : pass.batch.commands())
-            if (command.surface_source &&
-                std::ranges::find(declaration.inputs, *command.surface_source) ==
-                    declaration.inputs.end())
-                declaration.inputs.push_back(*command.surface_source);
+        const auto collect = [&](const auto& commands) {
+            for (const auto& command : commands)
+                if (command.surface_source &&
+                    std::ranges::find(declaration.inputs, *command.surface_source) ==
+                        declaration.inputs.end())
+                    declaration.inputs.push_back(*command.surface_source);
+        };
+        if (const auto* batch = std::get_if<QuadBatch>(&pass.content))
+            collect(batch->commands());
+        else {
+            if (!host.has_depth(pass.target->surface))
+                return Result::failure({{.code = "stage.world_depth_required",
+                                         .message = "World Stage pass requires a depth target"}});
+            collect(std::get<WorldMeshBatch>(pass.content).commands);
+        }
         declarations.push_back(std::move(declaration));
     }
     return Result::success(std::move(declarations));
@@ -483,11 +581,19 @@ stage_surface_declarations(const RenderHost& host, std::span<const CanvasSurface
 } // namespace
 
 core::Result<void, core::Diagnostics>
-Renderer::validate_stage_surface_passes(std::span<const CanvasSurfacePass> passes) const
+Renderer::validate_stage_surface_passes(std::span<const StageSurfacePass> passes) const
 {
     using Result = core::Result<void, core::Diagnostics>;
     if (passes.empty())
         return Result::success();
+    if (std::ranges::any_of(passes,
+                            [](const auto& pass) {
+                                return std::holds_alternative<WorldMeshBatch>(pass.content);
+                            }) &&
+        (!bgfx::isValid(bgfx::ProgramHandle{m_world_mesh_program}) ||
+         !bgfx::isValid(bgfx::ProgramHandle{m_world_surface_program})))
+        return Result::failure({{.code = "stage.world_shader_unavailable",
+                                 .message = "Built-in World Stage shaders are unavailable"}});
     auto declarations = stage_surface_declarations(*m_render_host, passes, 0);
     if (!declarations)
         return Result::failure(std::move(declarations).error());
@@ -496,11 +602,19 @@ Renderer::validate_stage_surface_passes(std::span<const CanvasSurfacePass> passe
 }
 
 core::Result<void, core::Diagnostics>
-Renderer::draw_stage_surface_passes(std::span<const CanvasSurfacePass> passes)
+Renderer::draw_stage_surface_passes(std::span<const StageSurfacePass> passes)
 {
     using Result = core::Result<void, core::Diagnostics>;
     if (passes.empty())
         return Result::success();
+    if (std::ranges::any_of(passes,
+                            [](const auto& pass) {
+                                return std::holds_alternative<WorldMeshBatch>(pass.content);
+                            }) &&
+        (!bgfx::isValid(bgfx::ProgramHandle{m_world_mesh_program}) ||
+         !bgfx::isValid(bgfx::ProgramHandle{m_world_surface_program})))
+        return Result::failure({{.code = "stage.world_shader_unavailable",
+                                 .message = "Built-in World Stage shaders are unavailable"}});
     auto planned = stage_surface_declarations(*m_render_host, passes, m_stage_producer_count);
     if (!planned)
         return Result::failure(std::move(planned).error());
@@ -519,6 +633,17 @@ Renderer::draw_stage_surface_passes(std::span<const CanvasSurfacePass> passes)
         const auto& extent = pass.target->extent;
         bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
         bgfx::setViewRect(view, 0, 0, extent.width, extent.height);
+        if (const auto* world = std::get_if<WorldMeshBatch>(&pass.content)) {
+            bgfx::setViewClear(view, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x00000000, 1.0f);
+            m_render_host->pass(view).set_camera(world->camera);
+            touch_spatial_view(view);
+            for (const auto& command : world->commands)
+                if (!submit_world_mesh(*m_render_host, view, command, m_world_mesh_program,
+                                       m_world_surface_program, m_white_texture, m_sampler))
+                    return Result::failure({{.code = "stage.world_submission_failed",
+                                             .message = "World mesh submission failed"}});
+            continue;
+        }
         bgfx::setViewClear(view, BGFX_CLEAR_COLOR, 0x00000000);
         float ortho[16]{};
         ortho[0] = 2 / pass.viewport.width;
@@ -531,7 +656,8 @@ Renderer::draw_stage_surface_passes(std::span<const CanvasSurfacePass> passes)
         touch_spatial_view(view);
         const RasterScissor clip{0, 0, extent.width, extent.height};
         submit_ordered_quads(
-            *m_render_host, pass.batch, 1, [view](const QuadCommand&) { return view; },
+            *m_render_host, std::get<QuadBatch>(pass.content), 1,
+            [view](const QuadCommand&) { return view; },
             [this, clip](const QuadCommand& command, bgfx::ViewId target) {
                 submit_quad(command, target, 1, clip);
             },
@@ -1317,6 +1443,8 @@ void Renderer::create_2d()
 
     const BgfxShaderLoader shader_loader(*m_assets);
     m_quad_program = shader_loader.load_program(SystemShader::Quad).idx;
+    m_world_mesh_program = shader_loader.load_program(SystemShader::WorldMesh).idx;
+    m_world_surface_program = shader_loader.load_program(SystemShader::WorldSurface).idx;
     m_video_alpha_program = shader_loader.load_program(SystemShader::VideoAlpha).idx;
     m_premultiplied_quad_program = shader_loader.load_program(SystemShader::PremultipliedQuad).idx;
     m_hotspot_alpha_program = shader_loader.load_program(SystemShader::HotspotAlpha).idx;
@@ -1388,6 +1516,10 @@ void Renderer::destroy_2d()
         bgfx::destroy(bgfx::UniformHandle{m_video_alpha_sampler});
     if (bgfx::isValid(bgfx::ProgramHandle{m_quad_program}))
         bgfx::destroy(bgfx::ProgramHandle{m_quad_program});
+    if (bgfx::isValid(bgfx::ProgramHandle{m_world_mesh_program}))
+        bgfx::destroy(bgfx::ProgramHandle{m_world_mesh_program});
+    if (bgfx::isValid(bgfx::ProgramHandle{m_world_surface_program}))
+        bgfx::destroy(bgfx::ProgramHandle{m_world_surface_program});
     if (bgfx::isValid(bgfx::ProgramHandle{m_video_alpha_program}))
         bgfx::destroy(bgfx::ProgramHandle{m_video_alpha_program});
     if (bgfx::isValid(bgfx::ProgramHandle{m_premultiplied_quad_program}))
@@ -1401,6 +1533,8 @@ void Renderer::destroy_2d()
     m_sampler = UINT16_MAX;
     m_video_alpha_sampler = UINT16_MAX;
     m_quad_program = UINT16_MAX;
+    m_world_mesh_program = UINT16_MAX;
+    m_world_surface_program = UINT16_MAX;
     m_video_alpha_program = UINT16_MAX;
     m_premultiplied_quad_program = UINT16_MAX;
     m_hotspot_alpha_program = UINT16_MAX;
