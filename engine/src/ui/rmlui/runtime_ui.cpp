@@ -864,6 +864,22 @@ struct RuntimeUI::State {
     std::optional<core::RuntimeShellViewState> runtime_shell_view;
     std::unordered_map<core::compiled::SystemLayoutRole, std::string> system_layout_documents;
     std::unordered_map<std::string, RuntimeUiLayoutMountContext> layout_mount_contexts;
+    using CursorOwnerToken = host::CursorAuthority::OwnerToken;
+    std::unordered_map<std::string, std::unordered_map<std::uint64_t, CursorOwnerToken>>
+        layout_cursor_owners;
+    CursorOwnerToken next_layout_cursor_owner = 0;
+
+    CursorOwnerToken layout_cursor_owner(const std::string& document, std::uint64_t occurrence)
+    {
+        auto& owners = layout_cursor_owners[document];
+        const auto found = owners.find(occurrence);
+        if (found != owners.end())
+            return found->second;
+        const auto token = ++next_layout_cursor_owner;
+        owners.emplace(occurrence, token);
+        return token;
+    }
+
     std::unordered_map<std::string, RoomLayoutGeometryStyleSnapshot> room_layout_geometry_styles;
     std::unordered_map<std::string, std::unordered_set<host::CursorAuthority::OwnerToken>>
         layout_cursor_retirements;
@@ -1027,7 +1043,7 @@ void RuntimeUI::State::refresh_cursor_eligibility()
         auto* document = document_registry ? document_registry->document(*it) : nullptr;
         if (context == layout_mount_contexts.end() || !document || !document->IsVisible())
             continue;
-        layout_owners.push_back(context->second.occurrence.number());
+        layout_owners.push_back(layout_cursor_owner(*it, context->second.occurrence.number()));
     }
     cursor_authority->set_eligible_order(host::CursorRequestSource::LayoutLua,
                                          std::move(layout_owners));
@@ -2279,11 +2295,13 @@ core::Result<void, core::Diagnostics> RuntimeUI::set_gameplay_cursor(std::string
                 {{.code = "runtime.cursor.layout_context_unavailable",
                   .message = "Layout cursor command has no live Mount occurrence"}});
         }
-        const auto owner = context->second.occurrence.number();
+        const auto owner = m_state->layout_cursor_owner(*m_state->active_layout_mount_document,
+                                                        context->second.occurrence.number());
         m_state->pending_layout_cursors.erase(owner);
-        m_state->cursor_authority->publish(
-            host::CursorRequestSource::LayoutLua, owner, std::move(*presentation),
-            *m_state->active_layout_mount_document + "#" + std::to_string(owner));
+        m_state->cursor_authority->publish(host::CursorRequestSource::LayoutLua, owner,
+                                           std::move(*presentation),
+                                           *m_state->active_layout_mount_document + "#" +
+                                               std::to_string(context->second.occurrence.number()));
         m_state->refresh_cursor_eligibility();
         return core::Result<void, core::Diagnostics>::success();
     }
@@ -2350,8 +2368,10 @@ RuntimeUI::set_gameplay_cursor_image(core::AssetId asset, std::optional<std::uin
                   .message = "Layout cursor command has no live Mount occurrence"}});
         }
         source = host::CursorRequestSource::LayoutLua;
-        owner = context->second.occurrence.number();
-        owner_label = *m_state->active_layout_mount_document + "#" + std::to_string(owner);
+        owner = m_state->layout_cursor_owner(*m_state->active_layout_mount_document,
+                                             context->second.occurrence.number());
+        owner_label = *m_state->active_layout_mount_document + "#" +
+                      std::to_string(context->second.occurrence.number());
     }
 
     const auto clear_pending = [&]() {
@@ -2428,7 +2448,8 @@ void RuntimeUI::clear_gameplay_cursor() noexcept
             m_state->layout_mount_contexts.find(*m_state->active_layout_mount_document);
         if (context == m_state->layout_mount_contexts.end())
             return;
-        const auto owner = context->second.occurrence.number();
+        const auto owner = m_state->layout_cursor_owner(*m_state->active_layout_mount_document,
+                                                        context->second.occurrence.number());
         m_state->pending_layout_cursors.erase(owner);
         m_state->cursor_authority->clear(host::CursorRequestSource::LayoutLua, owner);
         m_state->refresh_cursor_eligibility();
@@ -2445,6 +2466,7 @@ void RuntimeUI::clear_project_cursors() noexcept
         return;
     m_state->pending_gameplay_cursor.reset();
     m_state->pending_layout_cursors.clear();
+    m_state->layout_cursor_owners.clear();
     m_state->layout_cursor_retirements.clear();
     if (m_state->cursor_authority) {
         m_state->cursor_authority->clear_source(host::CursorRequestSource::GameplayLua);
@@ -2967,7 +2989,7 @@ bool RuntimeUI::load_builtin_for_layout(RuntimeLayoutBuiltinDocument builtin_doc
                                         std::uint32_t composition_group,
                                         core::MountedLayoutOwner owner,
                                         core::LayoutScalePolicy scale_policy,
-                                        std::uint32_t compatibility_group)
+                                        std::uint32_t compatibility_group, const std::string& id)
 {
     if (!m_state || !m_state->document_registry)
         return false;
@@ -2976,11 +2998,13 @@ bool RuntimeUI::load_builtin_for_layout(RuntimeLayoutBuiltinDocument builtin_doc
     std::string runtime_document_path;
     if (builtin_document == RuntimeLayoutBuiltinDocument::GameHud && m_state->template_resolver)
         runtime_document_path = m_state->template_resolver->resolve_runtime_document();
-    const std::string document_id{
-        ui::rmlui::RmlUiDocumentRegistry::builtin_document_id(builtin_document)};
+    const std::string document_id =
+        id.empty()
+            ? std::string{ui::rmlui::RmlUiDocumentRegistry::builtin_document_id(builtin_document)}
+            : id;
     const bool loaded = m_state->with_active_layout_mount_document(document_id, [&]() {
         return m_state->document_registry->load_builtin(builtin_document, runtime_document_path,
-                                                        show, key);
+                                                        show, key, document_id);
     });
     if (loaded) {
         if (std::find(m_state->layout_order.begin(), m_state->layout_order.end(), document_id) ==
@@ -2994,6 +3018,18 @@ bool RuntimeUI::load_builtin_for_layout(RuntimeLayoutBuiltinDocument builtin_doc
             m_state->refresh_text_log_map();
     }
     return loaded;
+}
+
+bool RuntimeUI::can_publish_layouts(const std::vector<std::string>& ordered,
+                                    const std::vector<std::string>& retired) const
+{
+    if (!m_state || !m_state->document_registry)
+        return false;
+    const auto ready = [&](const std::string& id) {
+        return m_state->document_registry->document(id) &&
+               m_state->document_registry->document_context(id);
+    };
+    return std::ranges::all_of(ordered, ready) && std::ranges::all_of(retired, ready);
 }
 
 void RuntimeUI::set_system_layout_documents(
@@ -3038,9 +3074,14 @@ bool RuntimeUI::apply_layout_order(const std::vector<std::string>& ordered_docum
         for (auto& [document_id, owners] : m_state->layout_cursor_retirements) {
             if (const auto current = m_state->layout_mount_contexts.find(document_id);
                 current != m_state->layout_mount_contexts.end()) {
-                owners.erase(current->second.occurrence.number());
+                owners.erase(
+                    m_state->layout_cursor_owner(document_id, current->second.occurrence.number()));
             }
             for (const auto owner : owners) {
+                if (const auto tokens = m_state->layout_cursor_owners.find(document_id);
+                    tokens != m_state->layout_cursor_owners.end())
+                    std::erase_if(tokens->second,
+                                  [&](const auto& entry) { return entry.second == owner; });
                 m_state->pending_layout_cursors.erase(owner);
                 m_state->cursor_authority->clear(host::CursorRequestSource::LayoutLua, owner);
             }
@@ -3136,22 +3177,24 @@ bool RuntimeUI::unload_document(const std::string& id)
     const bool unloaded = m_state->with_active_layout_mount_document(
         id, [&]() { return m_state->document_registry->unload(id); });
     if (unloaded) {
-        if (m_state->host && document_context)
+        if (m_state->host && document_context &&
+            std::ranges::none_of(m_state->layout_mount_contexts, [&](const auto& entry) {
+                return entry.first != id && m_state->document_registry->document_context(
+                                                entry.first) == document_context;
+            }))
             m_state->host->set_context_presentation_order(document_context, std::nullopt);
         const auto clear_owner = [state = m_state](host::CursorAuthority::OwnerToken owner) {
             state->pending_layout_cursors.erase(owner);
             if (state->cursor_authority)
                 state->cursor_authority->clear(host::CursorRequestSource::LayoutLua, owner);
         };
-        const auto context = m_state->layout_mount_contexts.find(id);
-        if (context != m_state->layout_mount_contexts.end())
-            clear_owner(context->second.occurrence.number());
-        if (const auto retired = m_state->layout_cursor_retirements.find(id);
-            retired != m_state->layout_cursor_retirements.end()) {
-            for (const auto owner : retired->second)
+        if (const auto owners = m_state->layout_cursor_owners.find(id);
+            owners != m_state->layout_cursor_owners.end()) {
+            for (const auto& [_, owner] : owners->second)
                 clear_owner(owner);
-            m_state->layout_cursor_retirements.erase(retired);
+            m_state->layout_cursor_owners.erase(owners);
         }
+        m_state->layout_cursor_retirements.erase(id);
         m_state->layout_mount_contexts.erase(id);
         m_state->room_layout_geometry_styles.erase(id);
         m_state->layout_cursor_image_dependencies.erase(id);
@@ -3204,19 +3247,21 @@ bool RuntimeUI::with_layout_invocation(const std::string& id, const std::functio
 }
 
 void RuntimeUI::set_layout_mount_context(const std::string& id,
-                                         std::optional<RuntimeUiLayoutMountContext> context)
+                                         std::optional<RuntimeUiLayoutMountContext> context,
+                                         bool staged)
 {
     if (!m_state)
         return;
     const auto previous = m_state->layout_mount_contexts.find(id);
     if (previous != m_state->layout_mount_contexts.end() &&
         (!context || previous->second.occurrence != context->occurrence)) {
-        m_state->layout_cursor_retirements[id].insert(previous->second.occurrence.number());
+        m_state->layout_cursor_retirements[id].insert(
+            m_state->layout_cursor_owner(id, previous->second.occurrence.number()));
     }
     if (context) {
         if (const auto retired = m_state->layout_cursor_retirements.find(id);
             retired != m_state->layout_cursor_retirements.end()) {
-            retired->second.erase(context->occurrence.number());
+            retired->second.erase(m_state->layout_cursor_owner(id, context->occurrence.number()));
             if (retired->second.empty())
                 m_state->layout_cursor_retirements.erase(retired);
         }
@@ -3225,12 +3270,14 @@ void RuntimeUI::set_layout_mount_context(const std::string& id,
                 std::holds_alternative<core::RoomOverlayLayoutMountKey>(context->key) ||
                 std::holds_alternative<core::RoomPlacementLayoutMountKey>(context->key);
             auto* document_context = m_state->document_registry->document_context(id);
-            m_state->host->set_context_material_parameters(
-                document_context, context->occurrence, context->material_parameters,
-                context->material_textures, context->material_camera_zoom);
-            m_state->host->set_context_presentation_order(
-                document_context,
-                ordered_world_mount ? std::optional{context->local_order} : std::nullopt);
+            if (!staged) {
+                m_state->host->set_context_material_parameters(
+                    document_context, context->occurrence, context->material_parameters,
+                    context->material_textures, context->material_camera_zoom);
+                m_state->host->set_context_presentation_order(
+                    document_context,
+                    ordered_world_mount ? std::optional{context->local_order} : std::nullopt);
+            }
             if (auto* document = m_state->document_registry->document(id)) {
                 if (context->room_geometry) {
                     if (!m_state->room_layout_geometry_styles.contains(id))
@@ -3247,7 +3294,7 @@ void RuntimeUI::set_layout_mount_context(const std::string& id,
         }
         m_state->layout_mount_contexts.insert_or_assign(id, std::move(*context));
     } else {
-        if (m_state->host && m_state->document_registry) {
+        if (!staged && m_state->host && m_state->document_registry) {
             auto* document_context = m_state->document_registry->document_context(id);
             m_state->host->set_context_material_parameters(document_context, std::nullopt, {}, {},
                                                            1.0);

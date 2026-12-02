@@ -113,7 +113,8 @@ public:
     bool hide_document(const std::string& id);
     bool set_document_opacity(const std::string& id, float opacity);
     void set_layout_mount_context(const std::string& id,
-                                  std::optional<RuntimeUiLayoutMountContext> context);
+                                  std::optional<RuntimeUiLayoutMountContext> context,
+                                  bool staged = false);
     [[nodiscard]] bool with_layout_invocation(const std::string& id,
                                               const std::function<bool()>& dispatch);
     void set_layout_cursor_image_dependencies(const std::string& id,
@@ -130,11 +131,15 @@ public:
         const core::MountedLayoutPolicy& policy, std::uint32_t composition_group = 0,
         core::MountedLayoutOwner owner = core::MountedLayoutOwner::Gameplay,
         core::LayoutScalePolicy scale_policy = {}, std::uint32_t compatibility_group = 0);
-    bool load_builtin_for_layout(
-        presentation::RuntimeLayoutBuiltinDocument builtin_document, bool show,
-        const core::MountedLayoutPolicy& policy, std::uint32_t composition_group = 0,
-        core::MountedLayoutOwner owner = core::MountedLayoutOwner::Gameplay,
-        core::LayoutScalePolicy scale_policy = {}, std::uint32_t compatibility_group = 0);
+    bool
+    load_builtin_for_layout(presentation::RuntimeLayoutBuiltinDocument builtin_document, bool show,
+                            const core::MountedLayoutPolicy& policy,
+                            std::uint32_t composition_group = 0,
+                            core::MountedLayoutOwner owner = core::MountedLayoutOwner::Gameplay,
+                            core::LayoutScalePolicy scale_policy = {},
+                            std::uint32_t compatibility_group = 0, const std::string& id = {});
+    [[nodiscard]] bool can_publish_layouts(const std::vector<std::string>& ordered,
+                                           const std::vector<std::string>& retired) const;
     void set_system_layout_documents(
         const std::vector<presentation::RuntimeSystemLayoutDocumentBinding>& bindings);
     bool apply_layout_order(const std::vector<std::string>& ordered_document_ids);

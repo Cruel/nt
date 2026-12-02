@@ -3,7 +3,12 @@
 #include "host/presentation_layout_reconciler.hpp"
 #include "script/lua/script_runtime_internal.hpp"
 
+#include "noveltea/assets/mandatory_asset_gate.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/presentation/presentation_coordinator.hpp"
+#include "noveltea/stage_input.hpp"
+#include "noveltea/stage_transition.hpp"
+
 #include "noveltea/core/editor_runtime_protocol.hpp"
 #include "noveltea/jobs/inline_job_executor.hpp"
 #include "noveltea/stage_presentation.hpp"
@@ -175,18 +180,13 @@ public:
         return documents.contains(document_id);
     }
 
-    bool load_builtin(RuntimeLayoutBuiltinDocument document, const core::MountedLayoutPolicy&,
-                      LayoutCompositionGroup, core::MountedLayoutOwner, core::LayoutScalePolicy,
+    bool load_builtin(const std::string& id, RuntimeLayoutBuiltinDocument,
+                      const core::MountedLayoutPolicy&, LayoutCompositionGroup,
+                      core::MountedLayoutOwner, core::LayoutScalePolicy,
                       LayoutContextCompatibilityGroup) override
     {
-        const std::string id = builtin_id(document);
         calls.push_back("load-builtin:" + id);
-        if (fail_next_load) {
-            fail_next_load = false;
-            return false;
-        }
-        documents.insert(id);
-        return true;
+        return load(id);
     }
 
     bool load_path(const std::string& document_id, const std::string& logical_path,
@@ -248,7 +248,7 @@ public:
     }
 
     bool set_mount_context(const std::string& document_id,
-                           const presentation::RuntimeMountedLayout& layout) override
+                           const presentation::RuntimeMountedLayout& layout, bool) override
     {
         calls.push_back("mount-context:" + document_id);
         mount_contexts.insert_or_assign(document_id, layout);
@@ -282,6 +282,24 @@ public:
         order = ordered_document_ids;
         return !fail_order && std::all_of(order.begin(), order.end(),
                                           [&](const auto& id) { return documents.contains(id); });
+    }
+
+    core::Result<void, core::Diagnostics>
+    prepare_publication(const std::vector<std::string>& ordered,
+                        const std::vector<std::string>& retired) override
+    {
+        using Result = core::Result<void, core::Diagnostics>;
+        if (fail_visibility)
+            return Result::failure({{.code = "layout_realizer.visibility_failed"}});
+        if (fail_order)
+            return Result::failure({{.code = "layout_realizer.order_failed"}});
+        if (fail_unload_once && std::ranges::find(retired, *fail_unload_once) != retired.end()) {
+            fail_unload_once.reset();
+            return Result::failure({{.code = "layout_realizer.remove_failed"}});
+        }
+        for (const auto& id : ordered)
+            REQUIRE(document_exists(id));
+        return Result::success();
     }
 
     bool unload(const std::string& document_id) override
@@ -344,11 +362,19 @@ public:
             fail_next_load = false;
             return false;
         }
+        if (fail_load_after) {
+            if (*fail_load_after == 0) {
+                fail_load_after.reset();
+                return false;
+            }
+            --*fail_load_after;
+        }
         documents.insert(document_id);
         return true;
     }
 
     bool fail_next_load = false;
+    std::optional<unsigned> fail_load_after;
     bool fail_policy = false;
     bool fail_visibility = false;
     bool fail_order = false;
@@ -553,7 +579,7 @@ TEST_CASE("PresentationLayoutReconciler does not expose an earlier update when a
     candidate.layouts.front().policy.visibility = core::LayoutVisibility::Hidden;
     candidate.layouts.front().policy.input = core::LayoutInputMode::None;
     candidate.layouts.push_back(make_mount("z-late", core::compiled::builtin_inventory_layout_id));
-    backend.fail_next_load = true;
+    backend.fail_load_after = 1;
     auto failed = reconciler.reconcile(candidate);
     REQUIRE_FALSE(failed);
     CHECK(reconciler.current_revision() == source.revision);
@@ -567,8 +593,11 @@ TEST_CASE("PresentationLayoutReconciler does not expose an earlier update when a
     REQUIRE(reconciler.reconcile(candidate));
     CHECK(reconciler.current_revision() == candidate.revision);
     REQUIRE(layouts.mounted_layouts().size() == 2);
-    CHECK_FALSE(backend.visible_documents.contains(*document));
-    CHECK(realizer.document_id(original.mounted.instance) == document);
+    CHECK_FALSE(backend.document_exists(*document));
+    const auto replacement = realizer.document_id(original.mounted.instance);
+    REQUIRE(replacement);
+    CHECK(replacement != document);
+    CHECK_FALSE(backend.visible_documents.contains(*replacement));
 }
 
 TEST_CASE("PresentationLayoutReconciler admits diegetic documents with their Stage revision",
@@ -915,7 +944,120 @@ TEST_CASE("LayoutRealizer keeps the predecessor when final publication admission
     CHECK(backend.system_layout_documents.front().document_id == *predecessor);
 }
 
-TEST_CASE("LayoutRealizer restores prior documents when removal fails partway")
+TEST_CASE("Layout publication failure leaves Stage, capture, leases and tween admitted",
+          "[spatial]")
+{
+    using namespace core;
+    class EmptyResources : public SpriteResourceResolver {
+    public:
+        Result<PreparedSpriteVisual, Diagnostics>
+        resolve(std::optional<AssetId>, std::optional<core::MaterialId>, std::string_view) override
+        {
+            return Result<PreparedSpriteVisual, Diagnostics>::success({});
+        }
+    } resources;
+    assets::AssetManager assets;
+    assets::MandatoryPublicationScope leases(assets, assets::AssetLeaseLookupScope::Runtime);
+    auto previous_leases =
+        leases.begin_transaction_on_owner({}, assets.source_generation_on_owner());
+    REQUIRE(previous_leases.commit_on_owner(false));
+    FakeLayoutBackend backend;
+    LayoutRealizer realizer(assets, backend, LayoutRealizer::BorrowedBackendForTesting{});
+    const auto project = load_project("minimal.json");
+    REQUIRE(realizer.bind_session(project, *HostGeneration::from_number(4)));
+    const auto layout = memory_layout(1, "prior", 0, "<rml><body>prior</body></rml>");
+    REQUIRE(realizer.reconcile_layouts({layout}));
+    const auto document = realizer.document_id(layout.mounted.instance);
+    REQUIRE(document);
+
+    StagePresentationBackend stages(resources);
+    StageTransitionBackend transitions(stages);
+    PresentationCoordinator coordinator(nullptr, &transitions);
+    StageInputController input(stages);
+    RuntimePresentationSnapshot snapshot;
+    snapshot.mode = PresentationRuntimeMode::Room;
+    snapshot.current_room = RoomId::create("room").value();
+    const auto stage_id = StageId::create("stage").value();
+    const auto exit =
+        compiled::RoomExitRef{*snapshot.current_room, RoomExitId::create("exit").value()};
+    StageNode camera{.id = StageNodeId::create("camera").value(),
+                     .attachments = {Camera{Canvas2D{{100, 100}, 1, 100}}}};
+    StageNode target{.id = StageNodeId::create("target").value(),
+                     .attachments = {InputRegion{.id = InputRegionId::create("exit").value(),
+                                                 .shape = Rect{0, 0, 100, 100},
+                                                 .target = exit}}};
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {camera, target},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(
+        definitions, {{{CurrentRoomPresentationOwner{RoomVisitInstanceId::from_number(1),
+                                                     *snapshot.current_room},
+                        StageMountSlotId::create("main").value()},
+                       stage_id}}));
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    for (const auto revision : {1u, 2u}) {
+        snapshot.revision = PresentationSnapshotRevision::from_number(revision);
+        REQUIRE(stages.reconcile(snapshot, {100, 100}));
+    }
+    const auto operation = [&](std::uint64_t id, std::uint64_t source,
+                               std::uint64_t target_revision) {
+        return SceneTransitionGroupOperation{
+            .common = {.id = PresentationOperationId::from_number(id),
+                       .duration = std::chrono::milliseconds{100},
+                       .revisions = {PresentationSnapshotRevision::from_number(source),
+                                     PresentationSnapshotRevision::from_number(target_revision)}},
+            .kind = compiled::TransitionKind::Fade,
+            .color = "#000000",
+            .completion = std::nullopt};
+    };
+    REQUIRE(coordinator.accept(PresentationOperation{operation(1, 1, 2)}));
+    REQUIRE(coordinator.deliver_pending());
+    REQUIRE(transitions.take_acknowledgements().size() == 1);
+    RuntimeClockUpdate clock;
+    clock.gameplay_delta = std::chrono::milliseconds{25};
+    transitions.advance(clock);
+    const auto tween = transitions.render_state();
+    REQUIRE(tween);
+    const auto* published = stages.frame();
+    const Vec2 point{20, 20};
+    REQUIRE(input.handle({WorldPointerEventKind::MouseDown, point, point, 0, true, true}).consumed);
+
+    snapshot.revision = PresentationSnapshotRevision::from_number(3);
+    const auto replacement = operation(2, 2, 3);
+    REQUIRE(coordinator.accept(PresentationOperation{replacement}));
+    const auto pending = coordinator.pending_finite_delivery(replacement.common.id);
+    REQUIRE(pending);
+    auto candidate_leases =
+        leases.begin_transaction_on_owner({}, assets.source_generation_on_owner());
+    backend.fail_order = true;
+    const auto failed = stages.reconcile(snapshot, {100, 100}, [&](const auto& frame) {
+        return realizer.reconcile_layouts({}, [&] {
+            return transitions.realize_candidate(*pending, frame, snapshot, [&] {
+                REQUIRE(candidate_leases.commit_on_owner(true));
+                return Result<void, Diagnostics>::success();
+            });
+        });
+    });
+    REQUIRE_FALSE(failed);
+    CHECK(failed.error().front().code == "layout_realizer.order_failed");
+    CHECK(assets.has_candidate_leases_on_owner());
+    CHECK(assets.has_published_leases_on_owner());
+    CHECK_FALSE(assets.has_previous_published_leases_on_owner());
+    candidate_leases.rollback_on_owner();
+    CHECK_FALSE(assets.has_candidate_leases_on_owner());
+    CHECK(stages.frame() == published);
+    CHECK_FALSE(stages.frame(snapshot.revision));
+    CHECK(transitions.render_state() == tween);
+    CHECK(transitions.take_acknowledgements().empty());
+    CHECK(backend.visible_documents.contains(*document));
+    CHECK(input.handle({WorldPointerEventKind::MouseUp, point, point, 0, true, true}).target ==
+          compiled::ResolvedHotspotTarget{exit});
+}
+
+TEST_CASE("LayoutRealizer preserves prior documents when retirement preparation fails")
 {
     assets::AssetManager assets;
     FakeLayoutBackend backend;
@@ -933,13 +1075,15 @@ TEST_CASE("LayoutRealizer restores prior documents when removal fails partway")
     REQUIRE(first_document);
     REQUIRE(second_document);
 
+    backend.calls.clear();
     backend.fail_unload_once = *second_document;
     auto failed = realizer.reconcile_layouts({});
     REQUIRE_FALSE(failed);
     CHECK(realizer.realized_count() == 2);
     CHECK(backend.document_exists(*first_document));
     CHECK(backend.document_exists(*second_document));
-    CHECK(backend.system_layout_publication_count > publications_before_failure);
+    CHECK(backend.calls.empty());
+    CHECK(backend.system_layout_publication_count == publications_before_failure);
     REQUIRE(backend.system_layout_documents.size() == 1);
     CHECK(backend.system_layout_documents.front().document_id == *first_document);
 

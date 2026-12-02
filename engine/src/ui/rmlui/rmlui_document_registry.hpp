@@ -68,7 +68,8 @@ public:
                                    bool runtime_input = false);
     [[nodiscard]] bool load_builtin(presentation::RuntimeLayoutBuiltinDocument document,
                                     const std::string& runtime_document_path, bool show,
-                                    ContextKey context = default_context_key());
+                                    ContextKey context = default_context_key(),
+                                    const std::string& id = {});
     [[nodiscard]] bool recreate_in_context(const std::string& id, ContextKey context);
     [[nodiscard]] bool reload_all();
     [[nodiscard]] bool unload(const std::string& id);

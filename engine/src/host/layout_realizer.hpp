@@ -40,12 +40,11 @@ public:
         virtual ~Backend() = default;
 
         [[nodiscard]] virtual bool document_exists(const std::string& document_id) const = 0;
-        [[nodiscard]] virtual bool
-        load_builtin(presentation::RuntimeLayoutBuiltinDocument document,
-                     const core::MountedLayoutPolicy& policy,
-                     LayoutCompositionGroup composition_group, core::MountedLayoutOwner owner,
-                     core::LayoutScalePolicy scale_policy,
-                     LayoutContextCompatibilityGroup compatibility_group) = 0;
+        [[nodiscard]] virtual bool load_builtin(
+            const std::string& document_id, presentation::RuntimeLayoutBuiltinDocument document,
+            const core::MountedLayoutPolicy& policy, LayoutCompositionGroup composition_group,
+            core::MountedLayoutOwner owner, core::LayoutScalePolicy scale_policy,
+            LayoutContextCompatibilityGroup compatibility_group) = 0;
         [[nodiscard]] virtual bool
         load_path(const std::string& document_id, const std::string& logical_path,
                   const core::MountedLayoutPolicy& policy, LayoutCompositionGroup composition_group,
@@ -66,10 +65,11 @@ public:
         [[nodiscard]] virtual bool set_opacity(const std::string& document_id, float opacity) = 0;
         [[nodiscard]] virtual bool
         set_mount_context(const std::string& document_id,
-                          const presentation::RuntimeMountedLayout& layout)
+                          const presentation::RuntimeMountedLayout& layout, bool staged = false)
         {
             (void)document_id;
             (void)layout;
+            (void)staged;
             return true;
         }
         virtual void clear_mount_context(const std::string& document_id) { (void)document_id; }
@@ -87,6 +87,11 @@ public:
         }
         [[nodiscard]] virtual bool
         apply_order(const std::vector<std::string>& ordered_document_ids) = 0;
+        // Verify all document/context handles needed by the final, synchronous publish.
+        // An accepted batch can be shown, ordered and retired without a recoverable failure.
+        [[nodiscard]] virtual core::Result<void, core::Diagnostics>
+        prepare_publication(const std::vector<std::string>& ordered_document_ids,
+                            const std::vector<std::string>& retired_document_ids) = 0;
         [[nodiscard]] virtual bool unload(const std::string& document_id) = 0;
         virtual void set_system_layout_documents(
             const std::vector<presentation::RuntimeSystemLayoutDocumentBinding>& bindings)
@@ -201,6 +206,7 @@ private:
         float opacity = 1.0f;
         core::LayoutScalePolicy scale_policy{};
         LayoutContextCompatibilityGroup compatibility_group = 0;
+        LayoutCompositionGroup composition_group = 0;
         std::vector<assets::AssetLease<assets::FontAsset>> font_leases;
     };
 
@@ -238,9 +244,6 @@ private:
                        const presentation::RuntimeMountedLayout& desired,
                        const char* operation) const;
     [[nodiscard]] bool load_candidate(const CandidateLayout& candidate);
-    [[nodiscard]] core::Result<void, core::Diagnostics>
-    restore_previous_backend_state(const RealizedMap& previous,
-                                   const std::vector<std::string>& previous_order);
     void publish_system_layout_documents(const RealizedMap& realized);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     require_session(const presentation::RuntimeMountedLayout* desired, const char* operation) const;

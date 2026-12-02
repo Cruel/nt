@@ -1,3 +1,4 @@
+#include "host/layout_realizer.hpp"
 #include "noveltea/assets/asset_request_orchestrator.hpp"
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/mandatory_asset_gate.hpp"
@@ -4336,6 +4337,98 @@ TEST_CASE("RuntimeUI composes Mount-owned Lua cursor intent by occurrence and pr
     inspection = RuntimeUiFacadeAccess::cursor_inspection(ui);
     CHECK(inspection.effective == noveltea::host::CursorShape::Progress);
     CHECK(inspection.source == "gameplay-lua");
+}
+
+TEST_CASE("Layout admission rejection preserves the live RmlUi document and its cursor",
+          "[spatial]")
+{
+    using namespace noveltea;
+    using host::LayoutRealizer;
+    test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize());
+    auto& runtime_ui = fixture.runtime_ui();
+    const auto metrics = make_presentation_metrics(make_host_surface_metrics(640, 360, 640, 360),
+                                                   {.reference = {.size = {640, 360}}});
+    REQUIRE(metrics);
+    runtime_ui.resize(metrics.value());
+    LayoutRealizer realizer(fixture.assets(), runtime_ui);
+    std::ifstream project_source(
+        std::string(NOVELTEA_SOURCE_DIR) +
+        "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
+    REQUIRE(project_source.good());
+    const auto project = core::decode_compiled_project(
+        nlohmann::json::parse(project_source, nullptr, false), "layout-admission");
+    REQUIRE(project);
+    REQUIRE(realizer.bind_session(project.value(), *host::HostGeneration::from_number(4)));
+    presentation::RuntimeMountedLayout layout{
+        .mounted = {.instance = core::MountedLayoutInstanceId::from_number(1),
+                    .layout = core::LayoutId::create("form").value(),
+                    .owner = core::MountedLayoutOwner::Gameplay,
+                    .policy = {.plane = core::PresentationPlane::GameUi,
+                               .clock = core::LayoutClockDomain::Gameplay,
+                               .input = core::LayoutInputMode::Normal,
+                               .gameplay_pause = core::GameplayPausePolicy::Continue,
+                               .visibility = core::LayoutVisibility::Visible,
+                               .escape_dismissal = core::EscapeDismissalPolicy::Ignore}},
+        .source =
+            presentation::RuntimeLayoutMemorySource{
+                .source_url = "memory://form.rml",
+                .rml = "<rml><body><input id='field' type='text'/></body></rml>"},
+    };
+    layout.semantic_owner =
+        core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)};
+    layout.semantic_key =
+        core::ScopedLayoutMountKey{core::ScopedLayoutInstanceId::create("form").value()};
+    layout.occurrence = core::LayoutMountOccurrenceId::from_number(1);
+    REQUIRE(realizer.reconcile_layouts({layout}));
+    const auto predecessor = realizer.document_id(layout.mounted.instance);
+    REQUIRE(predecessor);
+    auto* driver = ui::rmlui::RuntimeUiPlaybackDriver::from(runtime_ui);
+    REQUIRE(driver);
+    auto* document = driver->document(*predecessor);
+    auto* field = driver->element(*predecessor, "field");
+    REQUIRE(document);
+    REQUIRE(field);
+    field->SetAttribute("value", Rml::String{"typed"});
+    REQUIRE(field->Focus());
+    CHECK(document->GetContext()->GetFocusElement() == field);
+    REQUIRE(runtime_ui.with_layout_invocation(
+        *predecessor, [&] { return static_cast<bool>(runtime_ui.set_gameplay_cursor("wait")); }));
+
+    layout.mounted.policy.input = core::LayoutInputMode::Modal;
+    std::optional<std::string> staged;
+    const auto rejected = realizer.reconcile_layouts({layout}, [&] {
+        staged = realizer.candidate_document_id(layout.mounted.instance);
+        REQUIRE(staged);
+        REQUIRE(*staged != *predecessor);
+        auto* candidate = driver->document(*staged);
+        REQUIRE(candidate);
+        CHECK_FALSE(candidate->IsVisible());
+        CHECK(candidate->GetContext() != document->GetContext());
+        CHECK(driver->document(*predecessor) == document);
+        REQUIRE(runtime_ui.with_layout_invocation(*staged, [&] {
+            return static_cast<bool>(runtime_ui.set_gameplay_cursor("crosshair"));
+        }));
+        return core::Result<void, core::Diagnostics>::failure({{.code = "test.late_rejection"}});
+    });
+    REQUIRE_FALSE(rejected);
+    CHECK(rejected.error().front().code == "test.late_rejection");
+    REQUIRE(staged);
+    CHECK_FALSE(driver->document(*staged));
+    CHECK(driver->document(*predecessor) == document);
+    CHECK(document->IsVisible());
+    CHECK(document->GetContext()->GetFocusElement() == field);
+    CHECK(field->GetAttribute<Rml::String>("value", "") == "typed");
+    const auto cursor = ui::rmlui::RuntimeUiFacadeAccess::cursor_inspection(runtime_ui);
+    CHECK(cursor.effective == host::CursorShape::Wait);
+    CHECK(cursor.owner == *predecessor + "#1");
+
+    REQUIRE(realizer.reconcile_layouts({layout}));
+    CHECK_FALSE(driver->document(*predecessor));
+    REQUIRE(driver->document(*staged));
+    CHECK(driver->document(*staged)->IsVisible());
+    CHECK(RuntimeUiFacadeAccess::cursor_inspection(runtime_ui).effective !=
+          host::CursorShape::Crosshair);
 }
 
 TEST_CASE("RuntimeUI resolves Project named cursors from RCSS without Layout dependencies")

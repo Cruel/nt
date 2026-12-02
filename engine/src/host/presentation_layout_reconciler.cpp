@@ -198,7 +198,10 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
     const auto prepare = [&](presentation::RuntimeLayoutManager::PublicationDraft& draft) {
         const auto retain_layout = [&](const MountedPresentationLayout& layout) {
             auto source_policy = layout.policy;
-            source_policy.input = core::LayoutInputMode::None;
+            // Only the current Stage routes panel rays. Keep the predecessor producer's
+            // context and document intact so retained frames keep the exact panel image.
+            if (!layout.surface_node)
+                source_policy.input = core::LayoutInputMode::None;
             source_policy.gameplay_pause = core::GameplayPausePolicy::Continue;
             source_policy.visibility = core::LayoutVisibility::Hidden;
             source_policy.escape_dismissal = core::EscapeDismissalPolicy::Ignore;
