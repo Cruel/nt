@@ -679,10 +679,11 @@ Focused publication prepares only the selected initial/marker sample through the
 prepared-video request builder as world presentation; subsequent samples use native persistent
 sessions or browser decoding with ordinary asynchronous residency.
 
-The focused presenter uses the production resource resolver and raster world backend under focused
+The focused presenter uses the production resource resolver and Stage backend under focused
 mandatory leases. Successful prepared publication preserves compatible live Animation occurrence
 epochs, including backend-local pause/seek anchors; unrelated edits therefore do not restart playback. Replacement or backend reconstruction
-starts at semantic start/initial marker. No playback phase is transported in the focused document. See
+starts at semantic start/initial marker. Frozen Room documents do not transport a
+playback phase. Authored Stage documents optionally select a fixed sample time. See
 [Animation realization](../../rendering/ANIMATION_AND_TWEENING.md#raster-animation-realization).
 
 Focused Room Hotspot documents preserve authored `target: { kind: 'none' }` so the editor can keep
@@ -736,6 +737,15 @@ the non-failing publication boundary, after focused candidate preparation succee
 host can correctly apply Room state while the previously loaded legacy RML document remains above
 the focused world and HUD, making the stale preview appear to persist.
 
+Authored `stage-preview` data uses schema `noveltea.stage-preview` and carries
+compiled Stage definitions, reachable Compositions, ordered Stage IDs in `mounts`,
+the preview environment, animation and Material catalogs, and referenced Layout
+preview definitions for LayoutSurface producers. The verified manifest is the
+resource admission authority. An optional integer `sampleTimeMs` (0–86400000)
+selects a fixed preview clock; null or omission uses the host clock. The
+frozen `room-preview` transport retains its `roomResolution` acknowledgment and
+shares the native Stage presenter rather than a separate renderer.
+
 The focused native envelope is closed and versioned:
 
 ```ts
@@ -746,7 +756,7 @@ The focused native envelope is closed and versioned:
   applySequence,
   projectInstanceId,
   resourceStageGeneration,
-  kind: 'room-preview' | 'layout-preview' | 'shader-preview',
+  kind: 'room-preview' | 'stage-preview' | 'layout-preview' | 'shader-preview',
   recordId,
   revision: 'sha256:...',
   resourceRevision: 'sha256:...',

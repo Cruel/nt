@@ -2,6 +2,7 @@
 
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/layout_scale_policy.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/render/material.hpp"
 
 #include <cstdint>
@@ -55,7 +56,7 @@ struct FocusedEditorManifestProjection {
 enum class FocusedEditorDocumentKind : std::uint8_t {
     Layout,
     Shader,
-    Room
+    Stage
 };
 
 struct FocusedEditorDocumentRequest {
@@ -69,6 +70,8 @@ struct FocusedEditorDocumentRequest {
     std::string resource_revision;
     std::vector<FocusedEditorManifestProjection> resources;
     std::string data_json;
+    // Room Edit is a frozen transport adapter, not a separate presenter kind.
+    bool room_adapter = true;
 };
 
 struct TypedFocusedRoomPreviewEnvironment {
@@ -132,6 +135,7 @@ struct TypedFocusedRoomLayoutDefinition {
     LayoutContract contract;
     std::vector<LayoutResolvedInput> preview_inputs;
     std::optional<PersistableValue> preview_state;
+    std::optional<StageOccurrenceId> surface_node = std::nullopt;
 };
 
 struct TypedFocusedRoomLuaAdmission {
@@ -498,6 +502,16 @@ struct TypedEditorShaderPreviewDocument {
     std::string shader_id;
     std::string template_id;
     EditorPreviewShaderVariant active_shader_variant = EditorPreviewShaderVariant::Glsl330;
+};
+
+struct TypedEditorStagePreviewDocument {
+    TypedEditorAuthoredPreviewEnvironment environment;
+    std::shared_ptr<const SpatialDefinitions> definitions;
+    std::vector<StageId> stages;
+    std::vector<compiled::AnimationResource> animations;
+    std::vector<TypedEditorLayoutPreviewDocument> layouts;
+    ShaderMaterialProject shader_materials;
+    std::optional<std::uint64_t> sample_time_ms;
 };
 
 using TypedEditorPreviewDocument =

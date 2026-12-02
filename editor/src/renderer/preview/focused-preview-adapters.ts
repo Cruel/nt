@@ -8,6 +8,7 @@ import {
   layoutPreviewInputsSchema,
   projectNativeManifest,
   roomPreviewInputsSchema,
+  stagePreviewInputsSchema,
   type FocusedPreviewDocumentKind,
   type FocusedPreviewHostCapabilities,
   type FocusedRecordPreviewDocument,
@@ -37,6 +38,8 @@ import type { ShaderVariant } from '../../shared/shader-variants';
 import { parseShaderCompileResponse } from '../../shared/shader-compile-contract';
 import { sha256PrefixedUtf8 } from '../../shared/web-crypto';
 import { buildFocusedRoomPreview } from './room-focused-preview-builder';
+import { lowerSpatialAuthoringProject } from '../../shared/authoring-compiler-shared-lowering';
+import type { StageNodeWire } from '../../shared/project-schema/compiled-project';
 
 export interface FocusedPreviewBuildContext<TInputs> {
   project: AuthoringProject;
@@ -165,6 +168,7 @@ async function materialProjection(
   projectSessionId: string,
   initialMaterialIds: readonly string[],
   variant: ShaderVariant,
+  scopeToSelection = false,
 ): Promise<{
   shaderMaterials: {
     schema: typeof SHADER_MATERIAL_SCHEMA;
@@ -173,7 +177,8 @@ async function materialProjection(
   };
   resources: PreviewResourceManifestEntry[];
 }> {
-  const sourceProject = await buildShaderMaterialProject(project);
+  const options = scopeToSelection ? { materialIds: new Set(initialMaterialIds) } : {};
+  const sourceProject = await buildShaderMaterialProject(project, [], options);
   let compileOutputs: ShaderCompileOutput[] = [];
   if (Object.keys(sourceProject.compilation.programs).length > 0) {
     const response = parseShaderCompileResponse(
@@ -185,7 +190,7 @@ async function materialProjection(
       throw new Error(response.error ?? 'Focused Material shader compilation failed.');
     compileOutputs = response.outputs;
   }
-  const built = await buildShaderMaterialProject(project, compileOutputs);
+  const built = await buildShaderMaterialProject(project, compileOutputs, options);
   if (built.diagnostics.some((item) => item.severity === 'error'))
     throw new Error('Focused preview Material metadata could not be built.');
   const resources: PreviewResourceManifestEntry[] = compileOutputs
@@ -450,9 +455,229 @@ const roomAdapter: FocusedPreviewAdapter<z.infer<typeof roomPreviewInputsSchema>
   },
 };
 
+const stageAdapter: FocusedPreviewAdapter<z.infer<typeof stagePreviewInputsSchema>> = {
+  kind: 'stage-preview',
+  inputSchema: stagePreviewInputsSchema,
+  topologyDependent: true,
+  owningPath: (root) => `/stages/${root.recordId}`,
+  build: async (context) => {
+    const { project, projectSessionId } = context;
+    if (!projectSessionId) throw new Error('Stage preview requires an active Project session.');
+    const spatial = lowerSpatialAuthoringProject(project);
+    const stage = spatial.stages?.find((item) => item.id === context.root.recordId);
+    if (!stage) throw new Error(`Stage '${context.root.recordId}' is missing.`);
+    const compositions = new Map((spatial.compositions ?? []).map((item) => [item.id, item]));
+    const included = new Set<string>();
+    const assets = new Map<string, boolean>();
+    const materials = new Set<string>();
+    const animations = new Set<string>();
+    const layouts = new Set<string>();
+    const addImage = (id: string, alpha = false) =>
+      assets.set(id, alpha || assets.get(id) || false);
+    const visit = (node: StageNodeWire) => {
+      if (node.visual?.kind === 'image') addImage(node.visual.image.id);
+      if (node.visual?.kind === 'animation') animations.add(node.visual.animation.id);
+      if (node.mesh?.texture) addImage(node.mesh.texture.id, node.inputRegion?.sampleVisualAlpha);
+      if (node.inputRegion?.alphaMask) addImage(node.inputRegion.alphaMask.id, true);
+      if (node.inputRegion?.sampleVisualAlpha && node.visual?.kind === 'image')
+        addImage(node.visual.image.id, true);
+      for (const application of [
+        node.materialApplication,
+        node.flattenMaterialApplication,
+        node.mesh?.materialApplication,
+        node.layoutSurface?.materialApplication,
+      ]) {
+        if (!application) continue;
+        materials.add(application.material.id);
+        for (const texture of application.textures) addImage(texture.source.id);
+      }
+      if (node.layoutSurface) layouts.add(node.layoutSurface.layout.id);
+      if (node.composition && !included.has(node.composition.id)) {
+        const composition = compositions.get(node.composition.id);
+        if (!composition) throw new Error(`Missing Composition '${node.composition.id}'.`);
+        included.add(composition.id);
+        composition.nodes.forEach(visit);
+      }
+      node.children?.forEach(visit);
+    };
+    stage.nodes.forEach(visit);
+    const resources: PreviewResourceManifestEntry[] = [];
+    const animationDefinitions = await Promise.all(
+      [...animations].sort().map(async (id) => {
+        const animation = project.animations[id]?.data;
+        if (!animation) throw new Error(`Missing Animation '${id}'.`);
+        return {
+          id,
+          canvas: animation.canvas,
+          defaultMotionId: animation.defaultMotionId,
+          motions: await Promise.all(
+            animation.motions.map(async (motion) => {
+              if (motion.kind === 'video') {
+                const assetId = motion.video.$ref.id;
+                const asset = parseAssetData(project.assets[assetId]?.data);
+                if (asset?.kind !== 'video')
+                  throw new Error(
+                    `Stage Animation '${id}/${motion.id}' has an invalid Video Asset.`,
+                  );
+                const prepared = await window.noveltea.prepareOpaqueVideo(projectSessionId, {
+                  animationId: id,
+                  motionId: motion.id,
+                  assetId,
+                  sourcePath: asset.source.path,
+                  canvas: animation.canvas,
+                  ...(motion.sourceRange ? { sourceRange: motion.sourceRange } : {}),
+                  ...(motion.frameSampling ? { frameSampling: motion.frameSampling } : {}),
+                });
+                const prefix = `prepared-video-${prepared.contentHash.slice(0, 16)}`;
+                const streamId = `${prefix}-stream`;
+                const video = prepared.browserVideo;
+                resources.push({
+                  resourceId: `asset:${streamId}`,
+                  sourceKind: 'prepared-media',
+                  assetId: streamId,
+                  usageRoles: ['stage-preview'],
+                  fetchProjectRelativePath: video.projectRelativePath,
+                  logicalPath: `project:/${video.projectRelativePath}`,
+                  contentHash: `sha256:${video.contentHash}`,
+                  byteSize: video.byteSize,
+                  kind: 'video',
+                  sampling: 'linear',
+                  width: video.width,
+                  height: video.height,
+                });
+                if (prepared.alphaWebp) {
+                  const alpha = prepared.alphaWebp;
+                  resources.push({
+                    resourceId: `asset:${prefix}-alpha`,
+                    sourceKind: 'prepared-media',
+                    assetId: `${prefix}-alpha`,
+                    usageRoles: ['stage-preview'],
+                    fetchProjectRelativePath: alpha.projectRelativePath,
+                    logicalPath: `project:/${alpha.projectRelativePath}`,
+                    contentHash: `sha256:${alpha.contentHash}`,
+                    byteSize: alpha.byteSize,
+                    kind: 'video-alpha',
+                    sampling: 'linear',
+                    width: alpha.width,
+                    height: alpha.height,
+                  });
+                }
+                return {
+                  id: motion.id,
+                  kind: 'sprite-sequence' as const,
+                  markers: motion.markers,
+                  frames: prepared.frameDurationsMs.map((durationMs) => ({
+                    image: { kind: 'asset', id: streamId },
+                    durationMs,
+                  })),
+                };
+              }
+              return {
+                id: motion.id,
+                kind: motion.kind,
+                markers: motion.markers,
+                frames: motion.frames.map((frame) => {
+                  addImage(frame.image.$ref.id, true);
+                  return {
+                    image: { kind: 'asset', id: frame.image.$ref.id },
+                    durationMs: frame.durationMs,
+                  };
+                }),
+              };
+            }),
+          ),
+        };
+      }),
+    );
+    const layoutDocuments: Record<string, unknown>[] = [];
+    for (const id of [...layouts].sort()) {
+      const layout = parseLayoutData(project.layouts[id]?.data);
+      if (!layout) throw new Error(`Missing Layout '${id}'.`);
+      for (const application of layout.dependencies.materials)
+        materials.add(application.material.$ref.id);
+      const built = await layoutAdapter.build({
+        ...context,
+        root: { kind: 'layout-preview', recordId: id },
+        inputs: { displayPreference: context.inputs.displayPreference },
+      });
+      resources.push(...built.resources);
+      layoutDocuments.push(built.data);
+    }
+    const projection = await materialProjection(
+      project,
+      projectSessionId,
+      [...materials].sort(),
+      context.hostCapabilities.activeShaderVariant,
+      true,
+    );
+    resources.push(...projection.resources);
+    for (const [id, alpha] of assets) {
+      const resource = await assetManifestEntry(project, projectSessionId, id, 'stage-preview');
+      if (resource.sourceKind !== 'authoring-asset' || resource.kind !== 'image')
+        throw new Error(`Stage image '${id}' is not an Image Asset.`);
+      const existing = resources.findIndex((item) => item.resourceId === resource.resourceId);
+      if (existing >= 0) {
+        const old = resources[existing];
+        if (old.sourceKind === 'authoring-asset' && old.kind === 'image' && alpha)
+          resources[existing] = { ...old, retainAlphaCoverage: true };
+      } else resources.push(alpha ? { ...resource, retainAlphaCoverage: true } : resource);
+    }
+    // A panel and a spatial attachment can reference the same image; alpha is
+    // the union of their preparation requirements, not a conflicting identity.
+    const alphaIds = new Set(
+      resources.flatMap((item) =>
+        item.sourceKind === 'authoring-asset' && item.kind === 'image' && item.retainAlphaCoverage
+          ? [item.resourceId]
+          : [],
+      ),
+    );
+    const normalizedResources = resources.map((item) =>
+      item.sourceKind === 'authoring-asset' &&
+      item.kind === 'image' &&
+      alphaIds.has(item.resourceId)
+        ? { ...item, retainAlphaCoverage: true }
+        : item,
+    );
+    const settings = projectSettingsFromProject(project);
+    const profile = effectivePreviewDisplay(context.inputs.displayPreference, settings.display);
+    return finishDocument({
+      kind: 'stage-preview',
+      recordId: context.root.recordId,
+      projectInstanceId: context.projectInstanceId,
+      projectRevision: context.projectRevision,
+      inputRevision: context.inputRevision,
+      resources: normalizedResources,
+      data: {
+        schema: 'noveltea.stage-preview',
+        environment: {
+          profile: {
+            name: profile.name,
+            nativeResolution: profile.nativeResolution,
+            scalePolicy: { ui: 'inherit', text: 'inherit' },
+          },
+          project: {
+            referenceResolution: settings.display.referenceResolution,
+            worldRasterPolicy: settings.display.worldRasterPolicy,
+            barColor: settings.display.barColor,
+            accessibility: settings.accessibility,
+          },
+        },
+        stages: [stage],
+        compositions: [...included].sort().map((id) => compositions.get(id)),
+        mounts: [stage.id],
+        animations: animationDefinitions,
+        layouts: layoutDocuments,
+        shaderMaterials: projection.shaderMaterials,
+        sampleTimeMs: context.inputs.sampleTimeMs,
+      },
+    });
+  },
+};
+
 const adapters = new Map<FocusedPreviewDocumentKind, FocusedPreviewAdapter>([
   [layoutAdapter.kind, layoutAdapter],
   [roomAdapter.kind, roomAdapter],
+  [stageAdapter.kind, stageAdapter],
 ]);
 
 export function focusedPreviewAdapterFor(kind: FocusedPreviewDocumentKind): FocusedPreviewAdapter {

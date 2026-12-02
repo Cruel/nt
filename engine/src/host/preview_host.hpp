@@ -68,7 +68,8 @@ public:
         ShaderMaterialProject& shader_materials;
         assets::AssetManager& assets;
         AssetWorldPresentationResourceResolver* world_resources = nullptr;
-        WorldPresentationBackend* world = nullptr;
+        StagePresentationBackend* stage = nullptr;
+        StagePresentationBackend::Admission admit_stage;
         AudioSystem& audio_backend;
         LayoutRealizer& layout_realizer;
         std::function<bool(GameHostLoadRequest)> load_game;
@@ -195,7 +196,7 @@ private:
     Dependencies m_dependencies;
     AudioPreviewAdapter m_audio_preview;
     AssetWorldPresentationResourceResolver m_fallback_world_resources;
-    WorldPresentationBackend m_fallback_world;
+    StagePresentationBackend m_fallback_stage;
     core::Diagnostics m_preview_diagnostics;
     std::uint64_t m_host_generation = 1;
     std::unique_ptr<FocusedPreviewPresenter> m_focused_presenter;

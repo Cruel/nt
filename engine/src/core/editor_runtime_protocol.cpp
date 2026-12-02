@@ -1,5 +1,6 @@
 #include "noveltea/core/editor_runtime_protocol.hpp"
 #include "motion_policy_codec.hpp"
+#include "compiled_project_codec/internal.hpp"
 
 #include "noveltea/core/json_access.hpp"
 #include "noveltea/render/material_codec.hpp"
@@ -2419,8 +2420,11 @@ decode_focused_editor_document_request_text(std::string_view request_text,
         else if (*kind == "shader-preview")
             result.kind = FocusedEditorDocumentKind::Shader;
         else if (*kind == "room-preview")
-            result.kind = FocusedEditorDocumentKind::Room;
-        else
+            result.kind = FocusedEditorDocumentKind::Stage;
+        else if (*kind == "stage-preview") {
+            result.kind = FocusedEditorDocumentKind::Stage;
+            result.room_adapter = false;
+        } else
             diagnostics.push_back(error("editor_preview.invalid_kind",
                                         "Focused preview document kind is unsupported.", "/kind"));
     }
@@ -2629,6 +2633,119 @@ decode_focused_editor_document_request_text(std::string_view request_text,
     if (!diagnostics.empty())
         return Result<FocusedEditorDocumentRequest, Diagnostics>::failure(std::move(diagnostics));
     return Result<FocusedEditorDocumentRequest, Diagnostics>::success(std::move(result));
+}
+
+Result<TypedEditorStagePreviewDocument, Diagnostics>
+decode_editor_stage_preview_document_text(std::string_view data_text,
+                                          const FocusedEditorDocumentLimits& limits)
+{
+    using ResultType = Result<TypedEditorStagePreviewDocument, Diagnostics>;
+    if (data_text.size() > limits.max_request_bytes)
+        return ResultType::failure(
+            {error("editor_preview.size_limit", "Stage preview document exceeds size limit.")});
+    auto document = nlohmann::json::parse(data_text, nullptr, false);
+    if (document.is_discarded() || !document.is_object())
+        return ResultType::failure(
+            {error("editor_preview.malformed_json", "Malformed Stage preview JSON.")});
+    Diagnostics diagnostics;
+    exact_fields(document,
+                 {"schema", "environment", "stages", "compositions", "mounts", "animations",
+                  "layouts", "shaderMaterials", "sampleTimeMs"},
+                 diagnostics, "/");
+    if (json_access::member_as<std::string>(document, "schema") != "noveltea.stage-preview")
+        diagnostics.push_back(
+            error("editor_preview.invalid_schema", "Expected noveltea.stage-preview.", "/schema"));
+    const EditorRuntimeProtocolLimits nested_limits{.max_document_bytes = limits.max_request_bytes,
+                                                    .max_string_bytes = limits.max_string_bytes};
+    TypedEditorStagePreviewDocument result;
+    if (auto environment = preview_authored_environment(document, diagnostics, nested_limits))
+        result.environment = std::move(*environment);
+    namespace wire = compiled::wire::detail;
+    wire::Decoder decoder("focused-stage");
+    result.definitions = wire::decode_spatial_definitions(decoder, document);
+    if (!result.definitions || result.definitions->stages.empty())
+        diagnostics.push_back(error("editor_preview.stage_missing",
+                                    "Stage preview requires at least one Stage.", "/stages"));
+    if (const auto* mounts = json_access::member(document, "mounts")) {
+        if (auto ids = decoder.array<StageId>(*mounts, "/mounts",
+                                              [&](const auto& value, const auto& path) {
+                                                  return decoder.id<StageId>(value, path);
+                                              }))
+            result.stages = std::move(*ids);
+    }
+    std::set<StageId> mounted;
+    for (const auto& id : result.stages)
+        if (!mounted.insert(id).second || !result.definitions ||
+            !result.definitions->stages.contains(id))
+            diagnostics.push_back(error("editor_preview.stage_mount_invalid",
+                                        "Missing or duplicate mounted Stage: " + id.text(),
+                                        "/mounts"));
+    if (result.stages.empty())
+        diagnostics.push_back(error("editor_preview.stage_mount_missing",
+                                    "Stage preview requires a nonempty mounts array.", "/mounts"));
+    if (const auto* animations = json_access::member(document, "animations"))
+        if (auto decoded = decoder.array<compiled::AnimationResource>(
+                *animations, "/animations", [&](const auto& value, const auto& path) {
+                    return wire::decode_animation(decoder, value, path);
+                }))
+            result.animations = std::move(*decoded);
+    decoder.duplicate_ids(result.animations, "/animations", [](const auto& a) { return a.id; });
+    auto spatial_diagnostics = decoder.take_diagnostics();
+    diagnostics.insert(diagnostics.end(), std::make_move_iterator(spatial_diagnostics.begin()),
+                       std::make_move_iterator(spatial_diagnostics.end()));
+    if (result.definitions)
+        for (const auto& [_, stage] : result.definitions->stages) {
+            auto validated = validate_stage_definition(*result.definitions, stage);
+            if (!validated) {
+                auto errors = std::move(validated).error();
+                diagnostics.insert(diagnostics.end(), std::make_move_iterator(errors.begin()),
+                                   std::make_move_iterator(errors.end()));
+            }
+        }
+    if (const auto* materials = json_access::member(document, "shaderMaterials")) {
+        auto parsed = parse_shader_material_project_json_value(*materials);
+        append_material_diagnostics(parsed.diagnostics, diagnostics, "/shaderMaterials");
+        if (parsed.project && !parsed.has_errors())
+            result.shader_materials = std::move(*parsed.project);
+        else if (diagnostics.empty())
+            diagnostics.push_back(
+                error("editor_preview.invalid_materials", "Invalid Stage Materials."));
+    } else {
+        diagnostics.push_back(
+            error("editor_preview.materials_missing", "Missing Stage Materials."));
+    }
+    std::set<std::string> layout_ids;
+    if (const auto* layouts = json_access::member(document, "layouts")) {
+        if (!layouts->is_array() || layouts->size() > limits.max_layouts)
+            diagnostics.push_back(
+                error("editor_preview.invalid_layouts", "Invalid Stage layouts."));
+        else
+            for (const auto& layout : *layouts) {
+                auto decoded = decode_editor_preview_document_text("layout-preview", layout.dump(),
+                                                                   nested_limits);
+                if (!decoded) {
+                    auto errors = std::move(decoded).error();
+                    diagnostics.insert(diagnostics.end(), std::make_move_iterator(errors.begin()),
+                                       std::make_move_iterator(errors.end()));
+                    continue;
+                }
+                auto value = std::get<TypedEditorLayoutPreviewDocument>(std::move(decoded).value());
+                if (!layout_ids.insert(value.layout_id).second)
+                    diagnostics.push_back(
+                        error("editor_preview.duplicate_layout", "Duplicate Stage Layout."));
+                result.layouts.push_back(std::move(value));
+            }
+    }
+    if (const auto* sample = json_access::member(document, "sampleTimeMs");
+        sample && !sample->is_null()) {
+        result.sample_time_ms = nonnegative_integer(*sample);
+        if (!result.sample_time_ms || *result.sample_time_ms > 86'400'000)
+            diagnostics.push_back(error("editor_preview.invalid_sample_time",
+                                        "sampleTimeMs must be between 0 and 86400000."));
+    }
+    if (!diagnostics.empty())
+        return ResultType::failure(std::move(diagnostics));
+    return ResultType::success(std::move(result));
 }
 
 Result<TypedEditorRoomPreviewDocument, Diagnostics>

@@ -11,6 +11,7 @@ export const focusedPreviewDocumentKindValues = [
   'layout-preview',
   'shader-preview',
   'room-preview',
+  'stage-preview',
 ] as const;
 export const focusedPreviewDocumentKindSchema = z.enum(focusedPreviewDocumentKindValues);
 export type FocusedPreviewDocumentKind = (typeof focusedPreviewDocumentKindValues)[number];
@@ -44,6 +45,10 @@ export const roomPreviewInputsSchema = strict({
 export type RoomPreviewInputs = z.infer<typeof roomPreviewInputsSchema>;
 export const layoutPreviewInputsSchema = strict({
   displayPreference: previewDisplayPreferenceSchema,
+});
+export const stagePreviewInputsSchema = strict({
+  displayPreference: previewDisplayPreferenceSchema,
+  sampleTimeMs: z.number().int().nonnegative().max(86_400_000).nullable().default(null),
 });
 export type LayoutPreviewInputs = z.infer<typeof layoutPreviewInputsSchema>;
 export const shaderPreviewInputsSchema = strict({});
@@ -458,6 +463,13 @@ export const appliedPreviewDocumentResultSchema = strict({
     propIds: z.array(z.string().min(1)),
     environmentIds: z.array(z.string().min(1)),
   }).optional(),
+}).superRefine((result, context) => {
+  if (result.roomResolution && result.kind !== 'room-preview')
+    context.addIssue({
+      code: 'custom',
+      path: ['roomResolution'],
+      message: 'Room resolution belongs only to the frozen Room adapter.',
+    });
 });
 export type AppliedPreviewDocumentResult = z.infer<typeof appliedPreviewDocumentResultSchema>;
 export interface PreviewDiagnosticScope {

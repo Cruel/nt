@@ -484,6 +484,25 @@ TEST_CASE("World Camera transition samples the owning node with quaternion SLERP
     CHECK(batch.commands.front().world == world.geometry.draws.front().world);
     CHECK(world.geometry.draws.front().world !=
           stages.frame(second)->outputs.front().world->geometry.draws.front().world);
+
+    // A deterministic preview can reconstruct the finite operation from its
+    // exact retained endpoints and sample at the same elapsed time without
+    // depending on the partition of host frame deltas or a previous sample.
+    StageTransitionBackend replay(stages);
+    PresentationCoordinator replay_coordinator(nullptr, &replay);
+    REQUIRE(replay_coordinator.accept(
+        PresentationOperation{WorldCameraPoseOperation{common(1), {address, key}, std::nullopt}}));
+    REQUIRE(replay_coordinator.deliver_pending());
+    clocks.gameplay_delta = std::chrono::milliseconds{10};
+    replay.advance(clocks);
+    clocks.gameplay_delta = std::chrono::milliseconds{15};
+    replay.advance(clocks);
+    auto repeated = replay.compose(second);
+    REQUIRE(repeated);
+    REQUIRE(repeated.value().front().world);
+    const auto& repeated_world = *repeated.value().front().world;
+    CHECK(repeated_world.geometry.camera_world == world.geometry.camera_world);
+    CHECK(repeated_world.geometry.draws.front().world == world.geometry.draws.front().world);
 }
 
 TEST_CASE("Stage transition reservation failure preserves the admitted operation",

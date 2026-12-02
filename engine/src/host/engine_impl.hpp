@@ -79,6 +79,13 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     void update_presentation_audio_backends(bool runtime_input_admitted);
     void realize_layouts_and_bind_ui();
     [[nodiscard]] bool using_live_stage() const noexcept;
+    [[nodiscard]] bool using_stage() const noexcept;
+    [[nodiscard]] StagePresentationBackend& active_stage() noexcept;
+    [[nodiscard]] const StagePresentationBackend& active_stage() const noexcept;
+    [[nodiscard]] StageInputController& active_stage_input() noexcept;
+    [[nodiscard]] const StageInputController& active_stage_input() const noexcept;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    admit_focused_stage(const RealizedStageFrame& frame, bool candidate = true);
     void apply_pending_debug_ui_commands();
     [[nodiscard]] devtools::DevtoolsSnapshot devtools_snapshot() const;
 #if NOVELTEA_ENABLE_DEVTOOLS
@@ -168,12 +175,13 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     std::shared_ptr<assets::ZipAssetSource> m_runtime_package_source;
     std::string m_runtime_package_logical_path;
     AssetWorldPresentationResourceResolver m_world_presentation_resources;
-    WorldPresentationBackend m_world_presentation;
-    WorldHotspotController m_world_hotspots;
+    AssetWorldPresentationResourceResolver m_focused_stage_resources;
     Platform m_platform;
     Renderer m_renderer;
     StagePresentationBackend m_stage_presentation;
     StageInputController m_stage_hotspots;
+    StagePresentationBackend m_focused_stage;
+    StageInputController m_focused_stage_input;
     StageTransitionBackend m_stage_transitions;
     AudioSystem m_audio;
     PresentationSettings m_presentation_settings{};

@@ -201,6 +201,19 @@ describe('preview protocol validation', () => {
     };
 
     expect(isPreviewToEditorMessage(message)).toBe(true);
+    const { roomResolution: _roomResolution, ...stageResult } = message.result;
+    expect(
+      isPreviewToEditorMessage({
+        ...message,
+        result: { ...stageResult, kind: 'stage-preview', recordId: 'world' },
+      }),
+    ).toBe(true);
+    expect(
+      isPreviewToEditorMessage({
+        ...message,
+        result: { ...message.result, kind: 'stage-preview' },
+      }),
+    ).toBe(false);
     expect(
       isPreviewToEditorMessage({
         ...message,
@@ -243,6 +256,22 @@ describe('preview protocol validation', () => {
         data: {} as never,
       }),
     ).toBe(true);
+    expect(
+      isPreviewDocument({
+        kind: 'stage-preview',
+        recordId: 'stage-a',
+        revision: 'rev',
+        data: { schema: 'noveltea.stage-preview' },
+      }),
+    ).toBe(true);
+    expect(
+      isPreviewDocument({
+        kind: 'stage-preview',
+        recordId: 'stage-a',
+        revision: 'rev',
+        data: { schema: 'noveltea.room-preview' },
+      }),
+    ).toBe(false);
     expect(
       isPreviewDocument({
         kind: 'dialogue-preview',

@@ -549,6 +549,16 @@ core::Result<void, core::Diagnostics> LayoutRealizer::stage_focused_preview_impl
                 scripts->clear_runtime_capabilities();
         }
     } clear_capabilities{scripts};
+    std::bitset<layout_surface_producer_capacity> panel_slots;
+    if (m_layout_surface_slot_reserved)
+        for (std::uint16_t slot = 0; slot < layout_surface_producer_capacity; ++slot)
+            if (m_layout_surface_slot_reserved(slot))
+                panel_slots.set(slot);
+    for (const auto& [_, realized] : m_realized)
+        if (realized.desired.composition_group == core::PresentationCompositionGroup::LayoutSurface)
+            panel_slots.set(realized.compatibility_group);
+    for (const auto& [_, surface] : m_focused_committed_surfaces)
+        panel_slots.set(surface.second);
     ++m_focused_candidate_generation;
     for (std::size_t index = 0; index < layouts.size(); ++index) {
         const auto& layout = layouts[index];
@@ -574,9 +584,27 @@ core::Result<void, core::Diagnostics> LayoutRealizer::stage_focused_preview_impl
         auto staging_policy = committed_policy;
         staging_policy.visibility = core::LayoutVisibility::Hidden;
         m_focused_candidate_visibility.insert_or_assign(document_id, committed_policy.visibility);
-        const auto composition_group =
-            layout_composition_group(game_hud ? core::PresentationCompositionGroup::Interface
-                                              : core::PresentationCompositionGroup::World);
+        const auto composition = layout.surface_node
+                                     ? core::PresentationCompositionGroup::LayoutSurface
+                                 : game_hud ? core::PresentationCompositionGroup::Interface
+                                            : core::PresentationCompositionGroup::World;
+        const auto composition_group = layout_composition_group(composition);
+        std::uint16_t compatibility_group = 0;
+        if (layout.surface_node) {
+            std::size_t slot = 0;
+            while (slot < panel_slots.size() && panel_slots.test(slot))
+                ++slot;
+            if (slot == panel_slots.size()) {
+                rollback_focused_preview();
+                return core::Result<void, core::Diagnostics>::failure(
+                    {{.code = "stage.layout_surface_pass_capacity",
+                      .message = "Focused LayoutSurface producer reservations are exhausted"}});
+            }
+            compatibility_group = static_cast<std::uint16_t>(slot);
+            panel_slots.set(slot);
+            m_focused_candidate_surfaces.emplace(*layout.surface_node,
+                                                 std::pair{document_id, compatibility_group});
+        }
 
         if (layout.synthetic_semantic_mount) {
             if (!layout.layout_id) {
@@ -655,8 +683,9 @@ core::Result<void, core::Diagnostics> LayoutRealizer::stage_focused_preview_impl
                           .message = "Focused Room Layout mount requires a Room preview context",
                           .source_path = layout.source_url}});
                 }
-                auto scoped =
-                    core::ScopedLayoutInstanceId::create("focused-preview-" + *layout.layout_id);
+                auto scoped = core::ScopedLayoutInstanceId::create(
+                    "focused-preview-" +
+                    (layout.surface_node ? layout.instance_id : *layout.layout_id));
                 if (!scoped) {
                     rollback_focused_preview();
                     return core::Result<void, core::Diagnostics>::failure(
@@ -741,8 +770,7 @@ core::Result<void, core::Diagnostics> LayoutRealizer::stage_focused_preview_impl
                 .material_textures = {},
                 .material_camera_zoom = 1.0,
                 .trigger_context = std::nullopt,
-                .composition_group = game_hud ? core::PresentationCompositionGroup::Interface
-                                              : core::PresentationCompositionGroup::World,
+                .composition_group = composition,
                 .publication_revision = core::PresentationSnapshotRevision::from_number(0),
                 .room_geometry = std::nullopt,
             };
@@ -810,16 +838,17 @@ core::Result<void, core::Diagnostics> LayoutRealizer::stage_focused_preview_impl
         bool loaded = false;
         switch (layout.source_kind) {
         case core::editor::TypedFocusedRoomLayoutDefinition::SourceKind::BuiltinGameHud:
-            loaded = m_backend.load_path(
-                document_id, "system:/ui/runtime/runtime_game.rml", staging_policy,
-                composition_group, core::MountedLayoutOwner::Gameplay, layout.scale_policy, 0);
+            loaded = m_backend.load_path(document_id, "system:/ui/runtime/runtime_game.rml",
+                                         staging_policy, composition_group,
+                                         core::MountedLayoutOwner::Gameplay, layout.scale_policy,
+                                         compatibility_group);
             break;
         case core::editor::TypedFocusedRoomLayoutDefinition::SourceKind::Authored:
-            loaded =
-                authored_document && !authored_document->empty() &&
-                m_backend.load_memory(document_id, *authored_document, layout.source_url,
-                                      staging_policy, composition_group,
-                                      core::MountedLayoutOwner::Gameplay, layout.scale_policy, 0);
+            loaded = authored_document && !authored_document->empty() &&
+                     m_backend.load_memory(document_id, *authored_document, layout.source_url,
+                                           staging_policy, composition_group,
+                                           core::MountedLayoutOwner::Gameplay, layout.scale_policy,
+                                           compatibility_group);
             break;
         }
         if (!loaded || !m_backend.set_visible(document_id, false)) {
@@ -856,6 +885,8 @@ void LayoutRealizer::commit_focused_preview() noexcept
     auto previous_documents = std::move(m_focused_committed_documents);
     m_focused_committed_documents = std::move(m_focused_candidate_documents);
     m_focused_candidate_documents.clear();
+    m_focused_committed_surfaces = std::move(m_focused_candidate_surfaces);
+    m_focused_candidate_surfaces.clear();
     m_focused_committed_visibility = std::move(m_focused_candidate_visibility);
     m_focused_candidate_visibility.clear();
     m_focused_committed_mounts = std::move(m_focused_candidate_mounts);
@@ -894,6 +925,7 @@ void LayoutRealizer::rollback_focused_preview() noexcept
             (void)m_backend.unload(document_id);
     }
     m_focused_candidate_documents.clear();
+    m_focused_candidate_surfaces.clear();
     m_focused_candidate_visibility.clear();
     m_focused_candidate_mounts.clear();
     m_focused_candidate_contracts.clear();
@@ -909,10 +941,19 @@ void LayoutRealizer::clear_focused_preview() noexcept
             (void)m_backend.unload(document_id);
     }
     m_focused_committed_documents.clear();
+    m_focused_committed_surfaces.clear();
     m_focused_committed_visibility.clear();
     m_focused_committed_mounts.clear();
     m_focused_committed_contracts.clear();
     m_focused_preview_state.clear();
+}
+
+std::optional<std::string> LayoutRealizer::focused_surface_document(core::StageOccurrenceId node,
+                                                                    bool candidate) const
+{
+    const auto& surfaces = candidate ? m_focused_candidate_surfaces : m_focused_committed_surfaces;
+    const auto found = surfaces.find(node);
+    return found == surfaces.end() ? std::nullopt : std::optional{found->second.first};
 }
 
 bool LayoutRealizer::submit_focused_preview_input(const core::RuntimeInputMessage& input)

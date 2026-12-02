@@ -1759,7 +1759,7 @@ void AssetManager::commit_candidate_leases_on_owner(AssetLeaseLookupScope scope,
     auto& slot = m_leases->slot(scope);
     if (!slot.candidate)
         return;
-    if (scope == AssetLeaseLookupScope::Runtime && retain_predecessor)
+    if (retain_predecessor)
         slot.previous_published = std::move(slot.published);
     else
         slot.previous_published.reset();

@@ -63,6 +63,10 @@ public:
                       std::string_view active_locale = {});
     void bind_catalog(WorldPresentationResourceCatalog catalog);
     void clear();
+    void set_fixed_preview_sample_time(std::optional<std::uint64_t> time_ms) noexcept
+    {
+        m_preview_sample_time_ms = time_ms;
+    }
     void set_asset_lease_lookup_scope(assets::AssetLeaseLookupScope scope) noexcept
     {
         m_lookup_scope = scope;
@@ -85,6 +89,7 @@ private:
     std::unordered_map<std::string, WorldPresentationImageResource> m_images;
     std::unordered_map<std::string, core::compiled::AnimationResource> m_animations;
     std::unordered_map<std::string, core::PreparedVideoMotion> m_prepared_video_motions;
+    std::optional<std::uint64_t> m_preview_sample_time_ms;
 };
 
 struct WorldFittedRect {

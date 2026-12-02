@@ -149,6 +149,8 @@ public:
     void commit_focused_preview() noexcept;
     void rollback_focused_preview() noexcept;
     void clear_focused_preview() noexcept;
+    [[nodiscard]] std::optional<std::string> focused_surface_document(core::StageOccurrenceId node,
+                                                                      bool candidate = false) const;
     [[nodiscard]] bool submit_focused_preview_input(const core::RuntimeInputMessage& input);
     [[nodiscard]] static constexpr std::string_view authored_preview_document_id() noexcept
     {
@@ -273,6 +275,10 @@ private:
     std::unordered_map<std::uint64_t, std::string> m_admission_documents;
     std::vector<std::string> m_focused_committed_documents;
     std::vector<std::string> m_focused_candidate_documents;
+    using FocusedSurfaceMap =
+        std::map<core::StageOccurrenceId, std::pair<std::string, std::uint16_t>>;
+    FocusedSurfaceMap m_focused_committed_surfaces;
+    FocusedSurfaceMap m_focused_candidate_surfaces;
     std::unordered_map<std::string, core::LayoutVisibility> m_focused_committed_visibility;
     std::unordered_map<std::string, core::LayoutVisibility> m_focused_candidate_visibility;
     FocusedMountMap m_focused_committed_mounts;

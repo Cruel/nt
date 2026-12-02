@@ -58,6 +58,7 @@ export type PreviewDocument =
         | 'material-preview'
         | 'layout-preview'
         | 'room-preview'
+        | 'stage-preview'
         | 'scene-preview'
         | 'character-preview'
         | 'dialogue-preview';
@@ -71,6 +72,7 @@ const legacyPreviewDocumentSchemas = {
   'dialogue-preview': 'noveltea.dialogue-preview',
   'scene-preview': 'noveltea.scene-preview',
   'layout-preview': 'noveltea.layout-preview',
+  'stage-preview': 'noveltea.stage-preview',
 } as const;
 
 type DataPreviewDocument = Exclude<PreviewDocument, { kind: 'symbolic' }>;
@@ -1082,6 +1084,7 @@ export function isPreviewDocument(value: unknown): value is PreviewDocument {
       'material-preview',
       'layout-preview',
       'room-preview',
+      'stage-preview',
       'scene-preview',
       'character-preview',
       'dialogue-preview',

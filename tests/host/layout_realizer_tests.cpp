@@ -1616,7 +1616,16 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     FakeLayoutBackend backend;
     LayoutRealizer layouts(assets, backend, LayoutRealizer::BorrowedBackendForTesting{});
     AssetWorldPresentationResourceResolver world(assets);
-    WorldPresentationBackend world_backend(world);
+    std::uint64_t surface_generation = 0;
+    const auto allocate_surface = [&](Rect viewport) {
+        ++surface_generation;
+        return core::Result<RenderSurfaceLease, core::Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{
+                {static_cast<std::uint16_t>(surface_generation), surface_generation},
+                {static_cast<std::uint16_t>(viewport.width),
+                 static_cast<std::uint16_t>(viewport.height)}}));
+    };
+    StagePresentationBackend world_backend(world, allocate_surface, allocate_surface);
     REQUIRE(world_backend.resize({1920.0f, 1080.0f}));
     test_support::MemoryScriptSource script_sources;
     script::ScriptRuntime scripts;
@@ -1632,10 +1641,21 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     std::size_t legacy_preview_retirements = 0;
     std::vector<std::string> focused_cursor_commands;
     bool ui_values_succeed = false;
+    bool stage_admission_succeeds = true;
     FocusedPreviewPresenter presenter({
         .assets = assets,
         .world_resources = world,
-        .world = world_backend,
+        .stage = world_backend,
+        .admit_stage =
+            [&](const RealizedStageFrame& frame) {
+                if (!stage_admission_succeeds)
+                    return core::Result<void, core::Diagnostics>::failure(
+                        {{.code = "test.stage_admission_failed",
+                          .message = "Injected late Stage failure"}});
+                for (const auto& [node, _] : frame.layout_surfaces)
+                    REQUIRE(layouts.focused_surface_document(node, true));
+                return core::Result<void, core::Diagnostics>::success();
+            },
         .layouts = layouts,
         .scripts = scripts,
         .prepare_environment =
@@ -2046,7 +2066,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                                     {"visible", true},
                                     {"occurrenceVisible", true},
                                     {"order", 0}}});
-        auto video_request = make_request(core::editor::FocusedEditorDocumentKind::Room,
+        auto video_request = make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                           "room-video", video_room, 2);
         video_request.resources = {
             {.resource_id = "asset:prepared-video-test-stream",
@@ -2072,14 +2092,14 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         publish_video();
         INFO(last_diagnostic);
         REQUIRE(completions.back() == std::pair<std::string, std::string>{"room-video", "applied"});
-        REQUIRE(world_backend.frame()->draws.size() == 1);
+        REQUIRE(world_backend.frame()->sprites.size() == 1);
         const auto video_decode_count = [&] {
             return std::ranges::count_if(focused_textures.requests, [](const auto& request) {
                 return request.path.starts_with("project:/.noveltea/build/prepared-media/");
             });
         };
         CHECK(video_decode_count() == 1);
-        REQUIRE(world_backend.frame()->draws.front().video_stream);
+        REQUIRE(world_backend.frame()->sprites.begin()->second.resource.video_stream);
         core::RuntimeClockUpdate video_clock;
         world_backend.realize(video_clock);
         video_clock.gameplay_time = std::chrono::milliseconds{75};
@@ -2089,12 +2109,13 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         CHECK(video_decode_count() == 2);
         REQUIRE(focused_textures.requests.back().video_sample);
         CHECK(focused_textures.requests.back().video_sample->time_ms == 100);
-        CHECK((*world_backend.frame()->draws.front().texture_lease)->path.ends_with("opaque.webm"));
+        CHECK((*world_backend.frame()->sprites.begin()->second.displayed_lease)
+                  ->path.ends_with("opaque.webm"));
         presenter.clear();
         return;
     }
     REQUIRE(presenter.apply(
-        make_request(core::editor::FocusedEditorDocumentKind::Room, "room-fail", room, 2)));
+        make_request(core::editor::FocusedEditorDocumentKind::Stage, "room-fail", room, 2)));
     presenter.update();
     CHECK(presenter.committed_owner().kind == FocusedContentKind::Layout);
     CHECK(completions.back() == std::pair<std::string, std::string>{"room-fail", "failed"});
@@ -2118,28 +2139,123 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
 
     ui_values_succeed = true;
     REQUIRE(presenter.apply(
-        make_request(core::editor::FocusedEditorDocumentKind::Room, "room-one", room, 4)));
+        make_request(core::editor::FocusedEditorDocumentKind::Stage, "room-one", room, 4)));
     REQUIRE(presenter.apply(
-        make_request(core::editor::FocusedEditorDocumentKind::Room, "room-two", room, 5)));
+        make_request(core::editor::FocusedEditorDocumentKind::Stage, "room-two", room, 5)));
     CHECK(std::find(completions.begin(), completions.end(),
                     std::pair<std::string, std::string>{"room-one", "superseded"}) !=
           completions.end());
     presenter.update();
-    CHECK(presenter.committed_owner().kind == FocusedContentKind::Room);
+    CHECK(presenter.committed_owner().kind == FocusedContentKind::Stage);
     CHECK(presenter.committed_owner().apply_sequence == 5);
     CHECK(world_presentation_changes > 0);
     CHECK(completions.back() == std::pair<std::string, std::string>{"room-two", "applied"});
     REQUIRE(presenter.committed_room_resolution_for_testing() != nullptr);
     CHECK(presenter.committed_room_resolution_for_testing()->presentation.hotspots.empty());
 
+    SECTION("Authored Canvas and World share atomic publication and retain the prior frame")
+    {
+        auto canvas = nlohmann::json{
+            {"schema", "noveltea.stage-preview"},
+            {"environment", environment},
+            {"shaderMaterials", shader["shaderMaterials"]},
+            {"mounts", nlohmann::json::array({"record"})},
+            {"stages",
+             nlohmann::json::array(
+                 {{{"id", "record"},
+                   {"space", "canvas-2d"},
+                   {"nodes", nlohmann::json::array({{{"id", "camera"},
+                                                     {"camera",
+                                                      {{"projection", "canvas-2d"},
+                                                       {"referenceSize", {1920, 1080}}}}}})}}})},
+            {"sampleTimeMs", 75}};
+        auto submit = [&](std::string id, nlohmann::json data, std::uint64_t seq) {
+            auto request = make_request(core::editor::FocusedEditorDocumentKind::Stage,
+                                        std::move(id), std::move(data), seq);
+            request.room_adapter = false;
+            return presenter.apply(std::move(request));
+        };
+        REQUIRE(submit("canvas", canvas, 6));
+        presenter.update();
+        INFO(last_diagnostic);
+        REQUIRE(completions.back() == std::pair<std::string, std::string>{"canvas", "applied"});
+        REQUIRE(world_backend.frame());
+        REQUIRE(world_backend.fixed_clock());
+        CHECK(world_backend.fixed_clock()->gameplay_time == std::chrono::milliseconds{75});
+        core::RuntimeClockUpdate later;
+        later.gameplay_time = later.unscaled_presentation_time = std::chrono::seconds{12};
+        world_backend.realize(later);
+        REQUIRE(world_backend.fixed_clock());
+        CHECK(world_backend.fixed_clock()->gameplay_time == std::chrono::milliseconds{75});
+        CHECK_FALSE(presenter.committed_owner().room_adapter);
+        CHECK(presenter.committed_room_resolution_for_testing() == nullptr);
+        CHECK(world_backend.frame()->snapshot->stages.front().space == core::StageSpace::Canvas2D);
+        const auto* previous_frame = world_backend.frame();
+        const auto previous_revision = world_backend.revision();
+        auto invalid = canvas;
+        invalid["stages"][0]["nodes"][0]["unknownField"] = true;
+        CHECK_FALSE(submit("invalid", invalid, 7));
+        CHECK(world_backend.frame() == previous_frame);
+        CHECK(world_backend.revision() == previous_revision);
+        auto missing = canvas;
+        missing["stages"][0]["nodes"].push_back(
+            {{"id", "missing-image"},
+             {"visual",
+              {{"kind", "image"}, {"image", {{"kind", "asset"}, {"id", "not-admitted"}}}}}});
+        CHECK_FALSE(submit("missing", missing, 8));
+        CHECK(world_backend.frame() == previous_frame);
+        auto world_document = canvas;
+        world_document["stages"][0]["space"] = "world-3d";
+        world_document["stages"][0]["nodes"] = nlohmann::json::array(
+            {{{"id", "camera"},
+              {"camera",
+               {{"projection", "perspective-3d"}, {"fovDeg", 60}, {"near", 1}, {"far", 20}}}},
+             {{"id", "panel"},
+              {"transform", {{"position", {0, 0, -4}}}},
+              {"mesh", {{"primitive", "plane"}, {"size", {2, 2, 1}}}},
+              {"inputRegion",
+               {{"shape", "rect"}, {"rect", {{"x", -1}, {"y", -1}, {"width", 2}, {"height", 2}}}}},
+              {"layoutSurface",
+               {{"layout", {{"kind", "layout"}, {"id", "record"}}},
+                {"surface", "panel-surface"}}}}});
+        world_document["layouts"] = nlohmann::json::array({layout});
+        backend.on_show = {};
+        stage_admission_succeeds = false;
+        REQUIRE(submit("world-late-failure", world_document, 9));
+        presenter.update();
+        CHECK(completions.back() ==
+              std::pair<std::string, std::string>{"world-late-failure", "failed"});
+        CHECK(world_backend.frame() == previous_frame);
+        CHECK(world_backend.revision() == previous_revision);
+        stage_admission_succeeds = true;
+        REQUIRE(submit("world", world_document, 10));
+        presenter.update();
+        INFO(last_diagnostic);
+        REQUIRE(completions.back() == std::pair<std::string, std::string>{"world", "applied"});
+        REQUIRE(world_backend.frame()->outputs.front().world);
+        REQUIRE(world_backend.frame()->layout_surfaces.size() == 1);
+        const auto panel_node = world_backend.frame()->layout_surfaces.begin()->first;
+        REQUIRE(layouts.focused_surface_document(panel_node));
+        CHECK_FALSE(layouts.focused_surface_document(panel_node, true));
+        CHECK(world_backend.frame(*previous_revision) == previous_frame);
+        auto hit = world_backend.pick({960, 540});
+        REQUIRE(hit);
+        CHECK(hit->node == panel_node);
+        REQUIRE(hit->uv);
+        presenter.clear();
+        CHECK_FALSE(layouts.focused_surface_document(panel_node));
+        CHECK_FALSE(world_backend.frame());
+        return;
+    }
+
     auto lua_text_room = room;
     lua_text_room["ui"]["description"]["source"] = {
         {"kind", "lua-expression"},
         {"source", "local prefix = 'focused'\nreturn prefix .. ' text'"}};
-    REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Room,
+    REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                          "room-lua-text", lua_text_room, 6)));
     presenter.update();
-    CHECK(presenter.committed_owner().kind == FocusedContentKind::Room);
+    CHECK(presenter.committed_owner().kind == FocusedContentKind::Stage);
     CHECK(presenter.committed_owner().apply_sequence == 6);
     REQUIRE(presenter.committed_room_resolution_for_testing() != nullptr);
     CHECK(presenter.committed_room_resolution_for_testing()->view.description == "focused text");
@@ -2150,7 +2266,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         nlohmann::json::array({{{"id", "secret"}, {"type", "integer"}, {"value", 7}}});
     unadmitted_room["ui"]["description"]["source"] = {
         {"kind", "lua-expression"}, {"source", "return tostring(assert(Game.prop('secret')))"}};
-    CHECK_FALSE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Room,
+    CHECK_FALSE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                              "room-unadmitted", unadmitted_room, 7)));
     CHECK(presenter.committed_owner().apply_sequence == 6);
     CHECK(completions.back() == std::pair<std::string, std::string>{"room-unadmitted", "failed"});
@@ -2177,24 +2293,26 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                               {"order", order}};
     };
     lua_predicate_room["world"]["props"] = nlohmann::json::array(
-        {focused_prop("lua-true", {{"kind", "lua-predicate"}, {"source", "return true"}}, 1),
-         focused_prop("lua-false", {{"kind", "lua-predicate"}, {"source", "return false"}}, 2),
-         focused_prop("not-lua-true",
-                      {{"kind", "not"},
-                       {"condition", {{"kind", "lua-predicate"}, {"source", "return true"}}}},
-                      3),
-         focused_prop("not-lua-false",
-                      {{"kind", "not"},
-                       {"condition", {{"kind", "lua-predicate"}, {"source", "return false"}}}},
-                      4)});
+        {focused_prop("lua-true", {{"kind", "lua-predicate"}, {"source", "true"}}, 1),
+         focused_prop("lua-false", {{"kind", "lua-predicate"}, {"source", "false"}}, 2),
+         focused_prop(
+             "not-lua-true",
+             {{"kind", "not"}, {"condition", {{"kind", "lua-predicate"}, {"source", "true"}}}}, 3),
+         focused_prop(
+             "not-lua-false",
+             {{"kind", "not"}, {"condition", {{"kind", "lua-predicate"}, {"source", "false"}}}},
+             4)});
     lua_predicate_room["world"]["overlays"] = nlohmann::json::array(
         {{{"overlayId", "focused-overlay"},
           {"condition", {{"kind", "lua-predicate"}, {"source", "Game.prop('count') == 2"}}},
           {"layoutId", "focused-layout"},
           {"visible", true},
           {"order", 0}}});
-    REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Room,
-                                         "room-lua-predicate", lua_predicate_room, 8)));
+    const auto predicate_applied =
+        presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
+                                     "room-lua-predicate", lua_predicate_room, 8));
+    INFO(last_diagnostic);
+    REQUIRE(predicate_applied);
     presenter.update();
     CHECK(presenter.committed_owner().apply_sequence == 8);
     REQUIRE(presenter.committed_room_resolution_for_testing() != nullptr);
@@ -2222,6 +2340,8 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                                 {"placementId", "table"},
                                 {"visual", nullptr},
                                 {"materialId", nullptr},
+                                {"materialParameters", nlohmann::json::array()},
+                                {"materialTextures", nlohmann::json::array()},
                                 {"enabled", true},
                                 {"visible", true},
                                 {"occurrenceVisible", true},
@@ -2256,8 +2376,10 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
           {"text", "return { compose = function(context, presentation) "
                    "presentation.set_character_visible('hero', false); "
                    "presentation.set_interactable_visible('key', false) end }"}}}};
-    REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Room,
-                                         "room-composition", composition_room, 9)));
+    const auto composed = presenter.apply(make_request(
+        core::editor::FocusedEditorDocumentKind::Stage, "room-composition", composition_room, 9));
+    INFO(last_diagnostic);
+    REQUIRE(composed);
     presenter.update();
     CHECK(presenter.committed_owner().apply_sequence == 9);
     REQUIRE(presenter.committed_room_resolution_for_testing() != nullptr);
@@ -2308,7 +2430,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     auto dedicated_layout_room = room;
     mount_overlay(dedicated_layout_room);
     dedicated_layout_room["layouts"] = nlohmann::json::array({scripted_layout(true, false)});
-    REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Room,
+    REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                          "room-layout-lua", dedicated_layout_room, 10)));
     presenter.update();
     INFO(last_diagnostic);
@@ -2319,7 +2441,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     auto failed_layout = scripted_layout(true, false);
     failed_layout["source"]["lua"]["text"] = "error('dedicated layout failure')";
     failed_layout_room["layouts"] = nlohmann::json::array({std::move(failed_layout)});
-    REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Room,
+    REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                          "room-layout-lua-failure", failed_layout_room, 11)));
     presenter.update();
     CHECK(presenter.committed_owner().apply_sequence == 10);
@@ -2329,7 +2451,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     auto rml_lua_room = room;
     mount_overlay(rml_lua_room);
     rml_lua_room["layouts"] = nlohmann::json::array({scripted_layout(false, true)});
-    REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Room,
+    REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                          "room-rml-lua", rml_lua_room, 12)));
     presenter.update();
     CHECK(presenter.committed_owner().apply_sequence == 12);
@@ -2342,7 +2464,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Layout,
                                          "layout-apply-failure", layout, 13)));
     presenter.update();
-    CHECK(presenter.committed_owner().kind == FocusedContentKind::Room);
+    CHECK(presenter.committed_owner().kind == FocusedContentKind::Stage);
     CHECK(presenter.committed_owner().apply_sequence == 12);
     CHECK(material_applies == material_applies_before_failure);
     CHECK(environment_commits == environment_commits_before_failure);
@@ -2351,7 +2473,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     CHECK(completions.back() ==
           std::pair<std::string, std::string>{"layout-apply-failure", "failed"});
 
-    auto conflicting_resources = make_request(core::editor::FocusedEditorDocumentKind::Room,
+    auto conflicting_resources = make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                               "room-resource-conflict", room, 14);
     conflicting_resources.resources = {
         {.resource_id = "shader:glsl",
@@ -2368,7 +2490,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     CHECK_FALSE(presenter.apply(std::move(conflicting_resources)));
     CHECK(script::detail::ScriptRuntimeAccess::environment_count(scripts) ==
           environments_before_resource_conflict);
-    CHECK(presenter.committed_owner().kind == FocusedContentKind::Room);
+    CHECK(presenter.committed_owner().kind == FocusedContentKind::Stage);
     CHECK(presenter.committed_owner().apply_sequence == 12);
     CHECK(completions.back() ==
           std::pair<std::string, std::string>{"room-resource-conflict", "failed"});
@@ -2381,7 +2503,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Shader,
                                          "shader-apply-failure", shader, 15)));
     presenter.update();
-    CHECK(presenter.committed_owner().kind == FocusedContentKind::Room);
+    CHECK(presenter.committed_owner().kind == FocusedContentKind::Stage);
     CHECK(presenter.committed_owner().apply_sequence == 12);
     CHECK(material_applies == materials_before_shader_failure);
     CHECK(environment_commits == environments_before_shader_failure);
@@ -2398,7 +2520,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     REQUIRE(refreshed);
     REQUIRE(*refreshed.value_if() != candidate_generation);
     presenter.update();
-    CHECK(presenter.committed_owner().kind == FocusedContentKind::Room);
+    CHECK(presenter.committed_owner().kind == FocusedContentKind::Stage);
     CHECK(presenter.committed_owner().apply_sequence == 12);
     CHECK(backend.documents == documents_before_stale_generation);
     CHECK(assets.has_focused_published_leases_on_owner());
@@ -2464,7 +2586,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
             {"shader", "fx"},
             {"textures", {{"s_texColor", {{"address", "repeat"}, {"filter", "nearest"}}}}}}}}}};
     auto renderer_owned_texture_request =
-        make_request(core::editor::FocusedEditorDocumentKind::Room, "room-renderer-owned-texture",
+        make_request(core::editor::FocusedEditorDocumentKind::Stage, "room-renderer-owned-texture",
                      renderer_owned_texture_room, 19);
     renderer_owned_texture_request.resources = {
         {.resource_id = "shader:variant-marker",
@@ -2519,11 +2641,14 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                               {"anchor", {{"x", 0.5}, {"y", 1.0}}},
                               {"visible", true}};
     };
-    animated_room["world"]["persistentCharacters"] = nlohmann::json::array(
-        {{{"characterId", "guide"},
+    animated_room["world"]["cast"] = nlohmann::json::array(
+        {{{"entryId", "guide-cast"},
+          {"characterId", "guide"},
+          {"condition", {{"kind", "always"}}},
           {"placementId", animated_room["world"]["placements"][0]["id"]},
           {"enabled", true},
           {"visible", true},
+          {"occurrenceVisible", true},
           {"order", 1},
           {"visual",
            {{"profileId", "stage"},
@@ -2540,7 +2665,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                                            {"motionId", nullptr},
                                            {"playback", nullptr}}),
                   character_layer("face", {{"kind", "image"}, {"assetId", "frame-a"}})})}}}}});
-    auto animation_request = make_request(core::editor::FocusedEditorDocumentKind::Room,
+    auto animation_request = make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                           "room-animation", animated_room, 20);
     animation_request.resources = {
         {.resource_id = "shader:variant-marker",
@@ -2559,42 +2684,49 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
          .kind = "image",
          .sampling = "linear",
          .asset_id = "frame-b"}};
-    REQUIRE(presenter.apply(animation_request));
+    const auto animation_applied = presenter.apply(animation_request);
+    INFO(last_diagnostic);
+    REQUIRE(animation_applied);
     const auto publish = [&]() {
         for (std::size_t attempt = 0; attempt < 32; ++attempt) {
+            assets.service_asset_progress_on_owner();
             (void)asset_executor.advance_one_step();
             (void)asset_executor.dispatch_owner_completions(
                 std::numeric_limits<std::size_t>::max());
+            assets.service_asset_progress_on_owner();
             presenter.update();
         }
     };
     publish();
+    INFO(last_diagnostic);
+    CAPTURE(completions.back().first, completions.back().second);
     REQUIRE(completions.back() == std::pair<std::string, std::string>{"room-animation", "applied"});
     REQUIRE(world_backend.frame());
-    REQUIRE(world_backend.frame()->draws.size() == 4);
-    CHECK(world_backend.frame()->draws[1].family == WorldDrawFamily::Actor);
-    CHECK(world_backend.frame()->draws[1].raster_animation_frames.size() == 2);
-    CHECK(world_backend.frame()->draws[2].raster_animation_frames.empty());
-    REQUIRE(world_backend.frame()->draws.front().raster_animation_frames[1].texture_lease);
-    CHECK(world_backend.frame()->draws.front().family == WorldDrawFamily::Interactable);
+    REQUIRE(world_backend.frame()->sprites.size() == 4);
+    REQUIRE(world_backend.frame()->outputs.size() == 1);
+    const auto& sprite_draws = world_backend.frame()->outputs.front().geometry.sprites;
+    REQUIRE(sprite_draws.size() == 4);
+    const auto sprite_resource = [&](std::size_t index) -> const StageSpriteResource& {
+        const auto& draw = world_backend.frame()->outputs.front().geometry.sprites[index];
+        return world_backend.frame()->sprites.at({draw.node, draw.attachment_index});
+    };
+    CHECK(sprite_resource(1).resource.animation_frames.size() == 2);
+    CHECK(sprite_resource(2).resource.animation_frames.empty());
+    REQUIRE(sprite_resource(0).resource.animation_frames[1].texture_lease);
     CHECK_FALSE(assets.has_published_leases_on_owner());
     CHECK(assets.has_focused_published_leases_on_owner());
     core::RuntimeClockUpdate clock;
     world_backend.realize(clock);
-    CHECK(world_backend.frame()->base_world_composition_batch.commands().front().texture.handle ==
-          1);
+    CHECK(world_backend.frame()->outputs.front().batch.commands().front().texture.handle == 1);
     clock.unscaled_presentation_time = std::chrono::milliseconds{75};
     world_backend.realize(clock);
-    CHECK(world_backend.frame()->base_world_composition_batch.commands().back().texture.handle ==
-          2);
-    CHECK(world_backend.frame()->base_world_composition_batch.commands().front().texture.handle ==
-          1);
+    CHECK(world_backend.frame()->outputs.front().batch.commands().back().texture.handle == 2);
+    CHECK(world_backend.frame()->outputs.front().batch.commands().front().texture.handle == 1);
     clock.gameplay_time = std::chrono::milliseconds{75};
     world_backend.realize(clock);
-    CHECK(world_backend.frame()->base_world_composition_batch.commands().front().texture.handle ==
-          2);
-    CHECK(world_backend.frame()->base_world_composition_batch.commands()[1].texture.handle == 2);
-    CHECK(world_backend.frame()->base_world_composition_batch.commands()[2].texture.handle == 1);
+    CHECK(world_backend.frame()->outputs.front().batch.commands().front().texture.handle == 2);
+    CHECK(world_backend.frame()->outputs.front().batch.commands()[1].texture.handle == 2);
+    CHECK(world_backend.frame()->outputs.front().batch.commands()[2].texture.handle == 1);
 
     animation_request.request_id = "room-animation-republish";
     animation_request.apply_sequence = 21;
@@ -2606,8 +2738,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
             std::pair<std::string, std::string>{"room-animation-republish", "applied"});
     clock.unscaled_presentation_time += std::chrono::milliseconds{25};
     world_backend.realize(clock);
-    CHECK(world_backend.frame()->base_world_composition_batch.commands().front().texture.handle ==
-          2);
+    CHECK(world_backend.frame()->outputs.front().batch.commands().front().texture.handle == 2);
 
     animation_request.request_id = "room-animation-outside-manifest";
     animation_request.apply_sequence = 22;
@@ -2615,12 +2746,10 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     CHECK_FALSE(presenter.apply(animation_request));
     CHECK(presenter.committed_owner().apply_sequence == 21);
     CHECK(last_diagnostic.find("editor_preview.manifest_asset_missing") != std::string::npos);
-    CHECK(world_backend.frame()->base_world_composition_batch.commands().front().texture.handle ==
-          2);
+    CHECK(world_backend.frame()->outputs.front().batch.commands().front().texture.handle == 2);
 
     auto obsolete_character = animated_room;
-    auto& obsolete_layer =
-        obsolete_character["world"]["persistentCharacters"][0]["visual"]["layers"][0];
+    auto& obsolete_layer = obsolete_character["world"]["cast"][0]["visual"]["layers"][0];
     obsolete_layer.erase("visual");
     obsolete_layer["spriteAssetId"] = "frame-a";
     CHECK_FALSE(core::editor::decode_editor_preview_document_text("room-preview",

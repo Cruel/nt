@@ -763,6 +763,7 @@ void AssetWorldPresentationResourceResolver::bind_catalog(WorldPresentationResou
 
 void AssetWorldPresentationResourceResolver::clear()
 {
+    m_preview_sample_time_ms.reset();
     m_images.clear();
     m_animations.clear();
     m_prepared_video_motions.clear();
@@ -897,7 +898,14 @@ AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Vis
         core::compiled::motion_loop_times(*motion, policy, prepared_video_duration);
     if (prepared_video) {
         result.animation_key += ":video:" + prepared_video->content_hash;
-        const auto initial_index = core::prepared_video_frame_at(*prepared_video, *initial);
+        const auto seed_phase =
+            m_preview_sample_time_ms
+                ? core::raster_motion_phase(policy, *prepared_video_duration, result.motion_loop_ms,
+                                            *initial,
+                                            std::chrono::milliseconds(*m_preview_sample_time_ms))
+                : static_cast<long double>(*initial);
+        const auto initial_index =
+            core::prepared_video_frame_at(*prepared_video, static_cast<std::uint64_t>(seed_phase));
         result.animation_frames.reserve(prepared_video->frames.size());
         for (std::size_t index = 0; index < prepared_video->frames.size(); ++index) {
             const auto& frame = prepared_video->frames[index];

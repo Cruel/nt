@@ -154,11 +154,26 @@ public:
     [[nodiscard]] core::Result<bool, core::Diagnostics>
     reconcile(const core::RuntimePresentationSnapshot& snapshot, Size viewport,
               const Admission& admit = {});
+    // Focused preview resources belong to the candidate's manifest, not the
+    // currently published catalog. Prepare independently, preserving only
+    // compatible playback epochs; publish after the asset transaction commits.
+    [[nodiscard]] core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>
+    prepare_replacement(SpriteResourceResolver& resources,
+                        const core::RuntimePresentationSnapshot& snapshot, Size viewport,
+                        const Admission& admit = {},
+                        std::optional<std::uint64_t> sample_time_ms = std::nullopt);
+    void adopt_replacement(StagePresentationBackend& prepared);
+    [[nodiscard]] const core::RuntimeClockUpdate* fixed_clock() const noexcept
+    {
+        return m_fixed_sample && m_clock ? &*m_clock : nullptr;
+    }
     [[nodiscard]] const core::RuntimePresentationSnapshot*
     snapshot(core::PresentationSnapshotRevision revision) const noexcept;
     void invalidate_resources() noexcept { m_resources_dirty = true; }
-    [[nodiscard]] core::Result<bool, core::Diagnostics>
-    resize(Size viewport, bool raster_changed = false, const Admission& admit = {});
+    [[nodiscard]] core::Result<bool, core::Diagnostics> resize(Size viewport,
+                                                               bool raster_changed = false,
+                                                               const Admission& admit = {},
+                                                               bool current_only = false);
     void realize(const core::RuntimeClockUpdate& clock);
     [[nodiscard]] core::Diagnostics take_diagnostics() { return std::exchange(m_diagnostics, {}); }
 
@@ -233,6 +248,8 @@ private:
     std::uint32_t m_retained_structure_rebuilds = 0;
     std::uint32_t m_clock_batch_rebuilds = 0;
     bool m_resources_dirty = false;
+    bool m_fixed_sample = false;
+    bool m_focused_replacement = false;
 };
 
 } // namespace noveltea

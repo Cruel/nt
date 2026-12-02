@@ -803,8 +803,8 @@ TEST_CASE("editor preview protocol decodes resolved documents and scalar tooling
     CHECK(std::holds_alternative<compiled::InteractableInteractionSubject>(subjects.value()[1]));
 }
 
-TEST_CASE("focused Layout and Shader envelopes preserve kind-specific native visual payloads",
-          "[.focused-preview]")
+TEST_CASE("focused Layout Shader and Stage envelopes preserve kind-specific native visual payloads",
+          "[focused-preview]")
 {
     const std::string revision = "sha256:" + std::string(64, 'a');
     const nlohmann::json environment = {
@@ -852,6 +852,11 @@ TEST_CASE("focused Layout and Shader envelopes preserve kind-specific native vis
                   {"lua", {{"kind", "inline"}, {"text", ""}}},
                   {"script", {{"enabled", false}, {"namespace", nullptr}}},
                   {"scalePolicy", {{"ui", "inherit"}, {"text", "inherit"}}},
+                  {"cursors",
+                   {{"defaultCursor", "default"},
+                    {"pointerCursor", "pointer"},
+                    {"hotspotCursor", "pointer"},
+                    {"named", nlohmann::json::array()}}},
                   {"shaderMaterials",
                    {{"schema", "noveltea.shader-materials"},
                     {"shaders", nlohmann::json::object()},
@@ -888,6 +893,44 @@ TEST_CASE("focused Layout and Shader envelopes preserve kind-specific native vis
     REQUIRE(typed_shader != nullptr);
     CHECK(typed_shader->template_id == "shader-square-v1");
     CHECK(typed_shader->active_shader_variant == EditorPreviewShaderVariant::Glsl330);
+
+    const auto stage_data = nlohmann::json{
+        {"schema", "noveltea.stage-preview"},
+        {"environment", environment},
+        {"shaderMaterials",
+         {{"schema", "noveltea.shader-materials"},
+          {"shaders", nlohmann::json::object()},
+          {"materials", nlohmann::json::object()}}},
+        {"mounts", nlohmann::json::array({"fixture-record"})},
+        {"stages",
+         nlohmann::json::array(
+             {{{"id", "fixture-record"},
+               {"space", "canvas-2d"},
+               {"nodes", nlohmann::json::array({{{"id", "camera"},
+                                                 {"camera",
+                                                  {{"projection", "canvas-2d"},
+                                                   {"referenceSize", {1920, 1080}}}}}})}}})},
+        {"sampleTimeMs", 75}};
+    auto stage_request =
+        decode_focused_editor_document_request_text(envelope("stage-preview", stage_data).dump());
+    REQUIRE(stage_request);
+    CHECK(stage_request.value().kind == FocusedEditorDocumentKind::Stage);
+    CHECK_FALSE(stage_request.value().room_adapter);
+    auto stage = decode_editor_stage_preview_document_text(stage_request.value().data_json);
+    REQUIRE(stage);
+    CHECK(stage.value().sample_time_ms == 75);
+    for (const auto& invalid_time : {nlohmann::json(-1), nlohmann::json(0.5),
+                                     nlohmann::json(86400001), nlohmann::json("75")}) {
+        auto invalid = stage_data;
+        invalid["sampleTimeMs"] = invalid_time;
+        CHECK_FALSE(decode_editor_stage_preview_document_text(invalid.dump()));
+    }
+    auto duplicate = stage_data;
+    duplicate["mounts"].push_back("fixture-record");
+    CHECK_FALSE(decode_editor_stage_preview_document_text(duplicate.dump()));
+    auto foreign_schema = stage_data;
+    foreign_schema["schema"] = "noveltea.room-preview";
+    CHECK_FALSE(decode_editor_stage_preview_document_text(foreign_schema.dump()));
 }
 
 TEST_CASE("focused preview manifest image sampling is explicit and discriminated")

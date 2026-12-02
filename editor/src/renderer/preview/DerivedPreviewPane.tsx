@@ -55,7 +55,9 @@ export function focusedPreviewTarget(root: PreviewRootKey): PreviewTarget {
         ? 'layouts'
         : root.kind === 'shader-preview'
           ? 'shaders'
-          : 'rooms',
+          : root.kind === 'stage-preview'
+            ? 'stages'
+            : 'rooms',
     entityId: root.recordId,
     kind: root.kind.replace('-preview', ''),
   };
@@ -136,7 +138,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
 
   const effectiveInputs = useMemo(
     () =>
-      root?.kind === 'layout-preview'
+      root?.kind === 'layout-preview' || root?.kind === 'stage-preview'
         ? { ...(inputs as Record<string, unknown>), displayPreference: previewDisplay }
         : inputs,
     [inputs, previewDisplay, root?.kind],

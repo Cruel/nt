@@ -88,6 +88,7 @@ bool motion_compatible(const StageSpriteResource& previous, const StageSpriteRes
     return previous.visual.source == candidate.visual.source &&
            previous.resource.animation_key == candidate.resource.animation_key &&
            previous.resource.motion_policy == candidate.resource.motion_policy &&
+           (candidate.resource.motion_policy || previous.visual.clock == candidate.visual.clock) &&
            previous.resource.motion_initial_ms == candidate.resource.motion_initial_ms &&
            previous.resource.motion_loop_ms == candidate.resource.motion_loop_ms;
 }
@@ -138,7 +139,8 @@ bool sample_sprite(StageSpriteResource& sprite, const core::RuntimeClockUpdate& 
     bool changed = sample_material_clock(sprite, clock);
     if (resource.animation_frames.empty())
         return changed;
-    const auto policy = resource.motion_policy.value_or(core::MotionPlaybackPolicy{});
+    const auto policy = resource.motion_policy.value_or(
+        core::MotionPlaybackPolicy{.clock = sprite.visual.clock, .initial_marker = std::nullopt});
     const auto now = clock_time(clock, policy.clock);
     if (!sprite.started_at)
         sprite.started_at = now;
@@ -554,7 +556,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 } else if (!sprite.resource.video_stream && m_clock && sprite.started_at &&
                            !sprite.resource.animation_frames.empty()) {
                     const auto policy =
-                        sprite.resource.motion_policy.value_or(core::MotionPlaybackPolicy{});
+                        sprite.resource.motion_policy.value_or(core::MotionPlaybackPolicy{
+                            .clock = sprite.visual.clock, .initial_marker = std::nullopt});
                     const auto phase = core::raster_motion_phase(
                         policy, motion_duration(sprite.resource), sprite.resource.motion_loop_ms,
                         sprite.resource.motion_initial_ms,
@@ -1341,6 +1344,87 @@ StagePresentationBackend::snapshot(core::PresentationSnapshotRevision revision) 
     return found == m_snapshots.end() ? nullptr : &found->second;
 }
 
+core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>
+StagePresentationBackend::prepare_replacement(SpriteResourceResolver& resources,
+                                              const core::RuntimePresentationSnapshot& snapshot,
+                                              Size viewport, const Admission& admit,
+                                              std::optional<std::uint64_t> sample_time_ms)
+{
+    using Result = core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>;
+    auto candidate =
+        std::make_unique<StagePresentationBackend>(resources, m_surfaces, m_depth_surfaces);
+    candidate->m_clock = sample_time_ms ? std::optional{core::RuntimeClockUpdate{}}
+                                        : (m_fixed_sample ? std::nullopt : m_clock);
+    auto prepared =
+        candidate->prepare(snapshot.stages, viewport, snapshot.revision,
+                           sample_time_ms || m_fixed_sample ? nullptr : frame(), true, &snapshot);
+    if (!prepared)
+        return Result::failure(std::move(prepared).error());
+    candidate->m_frames.emplace(snapshot.revision, std::move(prepared).value());
+    candidate->m_snapshots.emplace(snapshot.revision, snapshot);
+    candidate->m_revision = snapshot.revision;
+    if (sample_time_ms) {
+        // The candidate seed already contains the requested media sample.
+        // Establish deterministic epochs without seeking to time zero first.
+        auto& frame = *candidate->m_frames.find(snapshot.revision)->second;
+        for (auto& [_, sprite] : frame.sprites) {
+            sprite.started_at = sprite.material_started_at = sprite.material_unscaled_started_at =
+                sprite.scroll_started_at = sprite.automatic_started_at =
+                    sprite.oscillation_started_at = std::chrono::microseconds{0};
+        }
+        for (auto& output : frame.outputs)
+            for (auto& group : output.groups)
+                group.started_at = std::chrono::microseconds{0};
+        for (auto& [_, highlight] : frame.highlights)
+            highlight.gameplay_start = highlight.unscaled_start = std::chrono::microseconds{0};
+        core::RuntimeClockUpdate clock;
+        clock.gameplay_time = clock.unscaled_presentation_time =
+            std::chrono::milliseconds(*sample_time_ms);
+        candidate->realize(clock);
+        for (const auto& [_, sprite] : frame.sprites) {
+            const auto& resource = sprite.resource;
+            if (!resource.video_stream)
+                continue;
+            const auto policy = resource.motion_policy.value_or(core::MotionPlaybackPolicy{});
+            const auto phase = core::raster_motion_phase(
+                policy, motion_duration(resource), resource.motion_loop_ms,
+                resource.motion_initial_ms, std::chrono::milliseconds(*sample_time_ms));
+            if (!resource.video_stream->sample_ready(static_cast<std::uint64_t>(phase)))
+                return failure<std::unique_ptr<StagePresentationBackend>>(
+                    "stage.preview_sample_unready", "Fixed Stage video sample is not ready.");
+        }
+        auto diagnostics = candidate->take_diagnostics();
+        if (!diagnostics.empty())
+            return Result::failure(std::move(diagnostics));
+        candidate->m_fixed_sample = true;
+    }
+    if (admit) {
+        auto admitted = admit(*candidate->frame());
+        if (!admitted)
+            return Result::failure(std::move(admitted).error());
+    }
+    return Result::success(std::move(candidate));
+}
+
+void StagePresentationBackend::adopt_replacement(StagePresentationBackend& prepared)
+{
+    const auto predecessor = m_revision;
+    const auto revision = *prepared.m_revision;
+    m_frames.merge(prepared.m_frames);
+    m_snapshots.merge(prepared.m_snapshots);
+    m_revision = revision;
+    m_fixed_sample = prepared.m_fixed_sample;
+    m_focused_replacement = true;
+    m_clock = prepared.m_clock;
+    m_resources_dirty = false;
+    m_input_sample.clear();
+    if (m_generation != std::numeric_limits<std::uint64_t>::max())
+        ++m_generation;
+    ++m_retained_structure_rebuilds;
+    const std::array retained{predecessor.value_or(revision), revision};
+    retain_only(retained);
+}
+
 const RealizedStageFrame*
 StagePresentationBackend::frame(core::PresentationSnapshotRevision revision) const noexcept
 {
@@ -1348,8 +1432,10 @@ StagePresentationBackend::frame(core::PresentationSnapshotRevision revision) con
     return found == m_frames.end() ? nullptr : found->second.get();
 }
 
-core::Result<bool, core::Diagnostics>
-StagePresentationBackend::resize(Size viewport, bool raster_changed, const Admission& admit)
+core::Result<bool, core::Diagnostics> StagePresentationBackend::resize(Size viewport,
+                                                                       bool raster_changed,
+                                                                       const Admission& admit,
+                                                                       bool current_only)
 {
     using Result = core::Result<bool, core::Diagnostics>;
     const bool needs_surfaces =
@@ -1363,6 +1449,10 @@ StagePresentationBackend::resize(Size viewport, bool raster_changed, const Admis
     std::map<core::PresentationSnapshotRevision, std::shared_ptr<RealizedStageFrame>> candidates;
     std::map<const RealizedStageFrame*, std::shared_ptr<RealizedStageFrame>> prepared;
     for (const auto& [revision, previous] : m_frames) {
+        if (current_only && revision != m_revision) {
+            candidates.emplace(revision, previous);
+            continue;
+        }
         const auto found = prepared.find(previous.get());
         if (found != prepared.end()) {
             candidates.emplace(revision, found->second);
@@ -1571,6 +1661,8 @@ void StagePresentationBackend::reset() noexcept
     retire_unreferenced_streams(retired);
     m_revision.reset();
     m_clock.reset();
+    m_fixed_sample = false;
+    m_focused_replacement = false;
     m_diagnostics.clear();
     m_resources_dirty = false;
     if (m_generation != std::numeric_limits<std::uint64_t>::max())
@@ -1579,13 +1671,17 @@ void StagePresentationBackend::reset() noexcept
 
 void StagePresentationBackend::realize(const core::RuntimeClockUpdate& clock)
 {
+    if (m_fixed_sample)
+        return;
     m_clock = clock;
     // Aliased revisions of an unchanged Stage share one realized frame.
     std::set<RealizedStageFrame*> visited;
     // Retained revisions can share a decoder without sharing a frame. Sample
     // it once and propagate its exact displayed lease to every retained frame.
     std::map<SpriteVideoStream*, std::pair<StageSpriteResource*, bool>> sampled_streams;
-    for (auto& [_, frame] : m_frames) {
+    for (auto& [revision, frame] : m_frames) {
+        if (m_focused_replacement && revision != m_revision)
+            continue;
         if (!visited.insert(frame.get()).second)
             continue;
         for (auto& [key, highlight] : frame->highlights) {

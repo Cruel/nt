@@ -183,7 +183,11 @@ all candidate viewport outputs together. The Stage snapshot travels with the pre
 revision through the runtime port and mandatory asset collection. The Renderer submits the
 resulting affine quads in output order with per-output raster clipping and normal quad merging.
 The live Room renderer, pointer dispatch and Stage DevTools observations consume the Stage backend.
-The focused preview still uses the old world backend pending its migration. StageTransitionBackend samples retained revisions with gameplay
+Focused Room and authored Stage previews use an isolated StagePresentationBackend.
+The frozen Room adapter retains its resolved visibility acknowledgment while lowering
+the presentation to Stage occurrences. Candidate resource and surface admission
+precedes publication; a rejected candidate cannot replace the committed frame.
+StageTransitionBackend samples retained revisions with gameplay
 and unscaled clocks. Room and Scene transitions share a whole-stage target, while background,
 Character, and motion requests map to Stage Node addresses. Sprite tracks carry the lowered
 automatic and finite Character animation samples. Resolved material applications carry their
