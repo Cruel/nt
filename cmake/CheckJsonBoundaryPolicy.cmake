@@ -57,6 +57,8 @@ set(approved_source_paths
     "apps/benchmark/benchmark_report.cpp"
     "apps/benchmark/benchmark_report_tests.cpp"
     "apps/editor_preview/editor_preview_app.cpp"
+    # The viewport edit bridge exchanges JSON with the editor's JS host.
+    "apps/editor_preview/viewport_edit_bridge.cpp"
     "engine/src/assets/resource_aliases.cpp"
     "engine/src/core/compiled_package_codec.cpp"
     "engine/src/core/data_asset_codec.cpp"

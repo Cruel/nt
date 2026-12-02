@@ -1,5 +1,6 @@
 #include "viewport_edit_overlay.hpp"
 
+#include "noveltea/core/json_access.hpp"
 #include "noveltea/engine_tooling.hpp"
 #include "noveltea/stage_presentation.hpp"
 
@@ -47,16 +48,16 @@ std::optional<core::StageNodeAddress> parse_address(const char* json)
         return std::nullopt;
     core::StageNodeAddress address;
     for (const auto& part : path) {
-        if (!part.is_string())
+        const auto segment = core::json_access::get<std::string>(part);
+        if (!segment)
             return std::nullopt;
-        const auto segment = part.get<std::string>();
-        if (segment == "composition:") {
+        if (*segment == "composition:") {
             if (address.terminal.empty())
                 return std::nullopt;
             address.composition_instances.push_back(std::move(address.terminal));
             address.terminal.clear();
         } else {
-            auto id = core::StageNodeId::create(segment);
+            auto id = core::StageNodeId::create(*segment);
             if (!id)
                 return std::nullopt;
             address.terminal.push_back(std::move(id).value());
@@ -513,7 +514,8 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_camera(const char* action, float x, f
         else
             return 0;
         const auto camera = it->geometry.camera;
-        auto candidate = workspace_views.contains(camera) ? workspace_views.at(camera)
+        const auto existing = workspace_views.find(camera);
+        auto candidate = existing != workspace_views.end() ? existing->second
                          : it->world ? core::StageViewOverride{it->world->geometry.projection,
                                                                it->world->geometry.camera_world}
                                      : core::StageViewOverride{it->geometry.projection,
@@ -561,9 +563,10 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
         return 0;
     core::StageNodePath ids;
     for (const auto& segment : path) {
-        if (!segment.is_string())
+        const auto value = core::json_access::get<std::string>(segment);
+        if (!value)
             return 0;
-        auto id = core::StageNodeId::create(segment.get<std::string>());
+        auto id = core::StageNodeId::create(*value);
         if (!id)
             return 0;
         ids.push_back(std::move(id).value());

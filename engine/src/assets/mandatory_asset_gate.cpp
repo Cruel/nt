@@ -4,6 +4,7 @@
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/stage_motion.hpp"
 #include "noveltea/presentation/presentation_operation_requests.hpp"
 
 #include <algorithm>

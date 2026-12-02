@@ -50,6 +50,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/session_state.hpp
     engine/include/noveltea/core/spatial_math.hpp
     engine/include/noveltea/core/spatial_stage.hpp
+    engine/include/noveltea/core/stage_motion.hpp
     engine/include/noveltea/core/stage_node_key.hpp
     engine/include/noveltea/core/strong_id.hpp
     engine/include/noveltea/core/text_content.hpp

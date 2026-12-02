@@ -1,4 +1,5 @@
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/stage_motion.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -959,6 +960,108 @@ std::optional<SpatialHitResult> pick_world_output(const WorldStageOutputFrame& o
             candidates.push_back({std::nullopt, hit->distance, true});
     }
     return pick_world_hit(candidates);
+}
+
+StageNodeAddress stage_motion_address(const MotionOperationTarget& target)
+{
+    return std::visit(
+        [](const auto& value) -> StageNodeAddress {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, EnvironmentMotionOperationTarget>) {
+                return {{}, {stage_semantic_node("environment", value.environment)}};
+            } else if constexpr (std::is_same_v<T, ActorLayerMotionOperationTarget>) {
+                return stage_actor_layer_address(value.actor, value.layer);
+            } else {
+                if (!value.occurrence)
+                    return {{},
+                            {stage_semantic_node("interactable-placement", value.interactable,
+                                                 value.placement.placement_id)}};
+                return std::visit(
+                    [](const auto& occurrence) -> StageNodeAddress {
+                        using O = std::decay_t<decltype(occurrence)>;
+                        if constexpr (std::is_same_v<O, RoomInteractableEntryId>)
+                            return {{}, {stage_semantic_node("interactable-entry", occurrence)}};
+                        else if constexpr (std::is_same_v<O, DynamicInteractableMotionOccurrence>)
+                            return {{},
+                                    {stage_semantic_node("interactable-dynamic",
+                                                         occurrence.interactable)}};
+                        else
+                            return {{},
+                                    {stage_semantic_node("interactable-fallback",
+                                                         occurrence.interactable)}};
+                    },
+                    *value.occurrence);
+            }
+        },
+        target);
+}
+
+namespace {
+template<class Snapshot>
+auto mounted_motion_visual_impl(Snapshot& snapshot, const MotionOperationTarget& target)
+    -> std::conditional_t<std::is_const_v<Snapshot>, const compiled::AnimationVisual*,
+                          compiled::AnimationVisual*>
+{
+    using Result = std::conditional_t<std::is_const_v<Snapshot>, const compiled::AnimationVisual*,
+                                      compiled::AnimationVisual*>;
+    const auto address = stage_motion_address(target);
+    Result result = nullptr;
+    bool resolved = false;
+    for (auto& stage : snapshot.stages) {
+        if (!std::ranges::any_of(snapshot.outputs, [&](const auto& output) {
+                const auto* viewport = std::get_if<ViewportOutput>(&output.target);
+                return output.stage == stage.key && viewport && viewport->visible;
+            }))
+            continue;
+        StageNodeKey key{stage.key, address};
+        if (const auto alias = snapshot.operation_aliases.find(key);
+            alias != snapshot.operation_aliases.end())
+            key = alias->second;
+        const auto node = std::ranges::find(stage.nodes, key, &MountedStageNode::key);
+        if (node == stage.nodes.end())
+            continue;
+        if (resolved)
+            return nullptr;
+        resolved = true;
+        // As with evaluated output geometry, hidden ancestors suppress the
+        // occurrence even if the target's own visibility flag is true.
+        auto ancestor = node;
+        for (;;) {
+            if (!ancestor->visible)
+                return nullptr;
+            if (!ancestor->parent)
+                break;
+            ancestor =
+                std::ranges::find(stage.nodes, *ancestor->parent, &MountedStageNode::occurrence);
+            if (ancestor == stage.nodes.end())
+                return nullptr;
+        }
+        for (auto& attachment : node->attachments) {
+            auto* visual = std::get_if<Visual>(&attachment);
+            if (!visual || !visual->source)
+                continue;
+            auto* animation = std::get_if<compiled::AnimationVisual>(&*visual->source);
+            if (!animation)
+                continue;
+            if (result)
+                return nullptr;
+            result = animation;
+        }
+    }
+    return result;
+}
+} // namespace
+
+const compiled::AnimationVisual* mounted_motion_visual(const StageSnapshot& stages,
+                                                       const MotionOperationTarget& target)
+{
+    return mounted_motion_visual_impl(stages, target);
+}
+
+compiled::AnimationVisual* mounted_motion_visual(StageSnapshot& stages,
+                                                 const MotionOperationTarget& target)
+{
+    return mounted_motion_visual_impl(stages, target);
 }
 
 } // namespace noveltea::core
