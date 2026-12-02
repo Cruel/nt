@@ -26,14 +26,14 @@ trials with builds or other qualification workloads. Record exact source
 revision, exit codes, artifact identity and output locations for each run.
 Do not reuse an old distribution to certify a newly built player.
 
-| Gate | Status at start of #664 |
+| Gate | Status |
 | --- | --- |
-| Authoring/CLI (including `native_runtime_physical`, full dependency mutation and inherited narrative tests) | `native_runtime_physical` passed 1/1 in 41.13 s after fixture correction; full dependency mutation and inherited narrative tests pending |
-| Full editor check and tests | Pending final-candidate verification |
-| Pinned static/active 2D, all twelve trials and independent batching | Pending final-candidate verification; #663 focused smoke is not full timing certification |
-| Fixture A/B, all thirteen package/readback/capture variants | Pending final-candidate verification |
-| Unchanged Feature Lab, runtime/tooling and native viewport | Pending affected-gate verification |
-| Linux/Web builds and package smoke, policies, headless CLI closure and release viewport exclusion | Native production CLI relocation smoke, Linux Debug player/benchmark/harness targets, formatting and headless dynamic link closure passed; other gates pending |
+| Authoring/CLI (including `native_runtime_physical`, full dependency mutation and inherited narrative tests) | Both prior failures resolved; public contract and all five narrative suites passed. Historical 83 passes and conditional warm-cache skip are not new full-partition results. |
+| Full editor check and tests | Passed: 332 files, 2,587 tests; 12 files and 208 tests skipped (conditional native/qualification fixtures). |
+| Pinned static/active 2D, all twelve trials and independent batching | Passed on clean `e6f2190ad`; see results below. |
+| Fixture A/B, all thirteen package/readback/capture variants | Passed: 13 readbacks, 71 pixel assertions, three cursor assertions and three dynamic command schedules. |
+| Unchanged Feature Lab, runtime/tooling and native viewport | Cold Feature Lab 43/43 and six targeted native regressions passed. Prior 1,148-case runtime/tooling partition is historical evidence, not a fresh full run. |
+| Linux/Web builds and package smoke, policies, headless CLI closure and release viewport exclusion | Production CLI relocation, Linux Debug player/benchmark/harness, Linux C++/module policy, formatting and headless closure passed. Final affected Web/release builds, package smoke and release viewport exclusion still pending. |
 | Android | No SDK configured or installed at standard host paths; excluded, not a pass |
 | Manual editor/player acceptance | Outstanding; no manual pass claimed |
 
@@ -75,6 +75,86 @@ passed in isolation: `ctest --test-dir build/linux-debug --output-on-failure
 built CLI's pinned FFmpeg. See `build/reports/spatial-664/runtime-physical.log`.
 This was a certification-harness-only fix; no production source revision
 reader was changed.
+
+### Clean candidate verification — 2026-12-02
+
+The tested commit is `e6f2190ad0a831916659fa84dbdc4696d90eeb82`, whose only
+changes from `de34af70f` are certification code and documents. The clean
+production CLI and Linux Debug benchmark/player were rebuilt; the benchmark
+reports independently identify this revision, source fingerprint
+`96d87b5df75c71c0cd09738a9482999f3390e3da5fbb5d13a5ee65a6d3a74b7e`,
+and `tracked_source_dirty: false`. Logs are under
+`build/reports/spatial-664/`.
+
+* `spatial-reference-fixtures.py package/readback/capture/verify`, using the
+  freshly built CLI and Debug player under Xvfb: all thirteen variants and
+  77 total checks passed; packages and captures are under
+  `build/reports/spatial-664-fixtures/`.
+* `xvfb-run -a python3 scripts/spatial-2d-baseline.py --cli build/cli/linux/noveltea
+  --benchmark build/linux-debug/apps/benchmark/noveltea-benchmark-app
+  --revision e6f2190ad --output build/reports/spatial-664-pinned`:
+  all 12 trials, 300 measured frames per trial. Linux Debug GNU 12.2.0,
+  Xvfb, OpenGL 4.3, 1280x720, fixed-step, same software-rendered host and
+  pinned source fixture as the original baseline. Reported driver field is
+  null; no hardware-GPU certification is claimed.
+
+| Workload | Profile | Trial p50 frame wall time (ms) | Trial p95 (ms) |
+| --- | --- | --- | --- |
+| Static | Clean | 58.30 / 58.62 / 58.81 | 92.69 / 92.52 / 91.95 |
+| Active | Clean | 59.23 / 58.98 / 59.06 | 93.93 / 93.06 / 92.15 |
+| Static | Diagnostic | 58.40 / 58.50 / 58.60 | 91.80 / 91.50 / 91.45 |
+| Active | Diagnostic | 58.92 / 58.51 / 58.59 | 92.22 / 92.41 / 92.50 |
+
+The clean static median changed from 59.14/92.25 to 58.62/92.52 ms
+(p50/p95); active from 59.03/92.25 to 59.06/93.06 ms. Both meet the
+original +5%/+10% limits. Each of the 1,800 diagnostic samples had 116 draw
+calls, four spatial passes, one color allocation, zero depth allocations,
+zero merged quads and zero unchanged structure/batch rebuilds. Both separate
+native quad-batching tests passed (`batching.log`).
+
+The relocated CLI public contract and `narrative`, `narrative_metrics`,
+`narrative_routes`, `narrative_coverage`, and `narrative_git` Python suites
+passed against the optimized production executable. The direct contract
+invocation initially omitted `NOVELTEA_TEST_COMPILER_IDENTITY`, entering
+the unbound-compiler test branch; it passed when supplied the real built
+identity `1.0.0:git:e6f2190ad0a831916659fa84dbdc4696d90eeb82` as CTest
+would. No production narrative changes were needed. The full unreduced
+`dependency_mutation_certification.py` run against that CLI passed 795
+assertions with zero failures, including Room sizes 2, 101, 501 and the
+Feature Lab source mutation fixture (142.13 s). Logs: `optimized-*.log`
+and `dependency-mutation.log`.
+
+The requested `pnpm -C editor run check && pnpm -C editor run test` passed
+under pinned Node 24.18.0 without concurrent workloads. Check reported zero
+warnings/errors for lint, verified 8,326 authoring metadata fields and reused
+the valid typecheck cache. Test reported 332/344 files and 2,587/2,795 tests
+passed, 12 files / 208 tests skipped, no failures (98.49 s). Native parity,
+Save/recovery and IPC suites require explicit addon or certify executable
+environment variables; the thumbnail stress and transparent-video suites
+are opt-in. These skips are not newly certified passes. Logs:
+`editor-check.log`, `editor-full-test.log`.
+
+The cold relocated Feature Lab gate passed all 43 unchanged authored Tests,
+all Test entrypoint forms, independent cold ZIP readback, profile overrides,
+warm physical drift and prepared-media repair, and incumbent ZIP/output
+preservation. It used the exact production CLI identity, bundled FFmpeg
+9.0.1 and rebuilt Debug player (`feature-lab-cold.log`). The isolated
+targeted native CTest rerun passed 6/6: authoring Stage viewport edits,
+missed foreground output selection, inherited/canceled/superseded moves,
+late Canvas publication failure, exact committed pixels on binding failure,
+and painter order/clip/quad merging (`affected-regressions.log`). The
+production rendering source is unchanged from the #663-certified revision.
+The Linux `cxx-policy` target passed module/include boundaries, JSON
+ownership, schema policy, compiler flags/link inputs and exception/RTTI
+checks (`linux-cxx-policy.log`).
+
+The separate `native_cli_runtime_cache` test remains conditional on a
+supplied producer-identity-matched cache fixture; do not count the cold gate
+as a pass of that separate test. No final full native partition rerun or
+manual sign-off is claimed. The older Linux Release/Web Debug/Web preview
+build and package evidence remains in the #662 document with its original
+revision; the final affected platform gates and release symbol exclusion
+require completion before closure.
 
 ## Manual acceptance (user or authorized tester)
 
