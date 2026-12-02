@@ -67,17 +67,18 @@ accept a permission acknowledgement as proof of human approval.
 Narrative Events and predicates are not engine Scene Events or gameplay Conditions.
 No engine linkage, project schema, compiler or runtime behavior is changed.
 
-## Compact validation and readiness (`--summary`)
+## Compact validation and readiness (default; `--full` for detail)
 
 For a handoff, start with:
 
 ```sh
 noveltea --no-daemon --json narrative validate story --base HEAD --readiness \
-  --stage composition --view design --milestone milestone.warning --summary
+  --stage composition --view design --milestone milestone.warning
 ```
 
-`--summary` is a presentation option for `validate` (with or without `--readiness`) and
-standalone `readiness`. The protocol-1 envelope keeps the same `success`, `exitCode`, and
+Compact output is the default.
+Use `--full` to request the complete report for `validate` (with or without
+`--readiness`) or standalone `readiness`. The protocol-1 envelope keeps the same `success`, `exitCode`, and
 **all** top-level diagnostics, including their locations. Instead of `catalog` or `readiness`
 at the top level it returns `summary`, a projection of the same analysis. Read the process
 exit status even when piping JSON to another tool (e.g. `set -o pipefail` in Bash).
@@ -88,7 +89,7 @@ exit status even when piping JSON to another tool (e.g. `set -o pipefail` in Bas
   for `eventProgress`, `branchProgress`, `routes`, `solutions`, `clueAccess`, `narrativeState`
   (position reachability), and `predicates` (state classifications). Counts describe the
   declared evidence; an empty group does not mean the Story is complete.
-- With `validate --summary`, pass `--position <narrative-position-id>` up to 16 times
+- With compact `validate`, pass `--position <narrative-position-id>` up to 16 times
   with distinct IDs to add `summary.coverage.positions`. In request order, each selected
   entry contains `id`, reachability `status`, and its full `state[]` predicate classifications.
   The counts still describe the whole Story. Unknown, malformed, or ambiguous IDs produce
@@ -109,7 +110,7 @@ exit status even when piping JSON to another tool (e.g. `set -o pipefail` in Bas
   `impact.moved`) have `{total, truncated, items}`. They return the first eight entries at
   most, without witness arrays. This display truncation is independent of analysis bounds.
   Diagnostics and protection findings are intentionally uncapped, even for large broken Stories.
-- `summary.fullDetail` gives the drill-down: remove `--summary` and any `--position` selectors.
+- `summary.fullDetail` gives the drill-down: use `--full` and remove any `--position` selectors.
   Use `catalog.records`, `catalog.coverage.narrativeState[].state[]` (`predicate` and `status`),
   `catalog.protection.impact.affected[].witnesses`, and the full stage/cluster findings there.
   Human output prints the diagnostic count, protection verdict if requested, and separate
@@ -121,8 +122,8 @@ exit status even when piping JSON to another tool (e.g. `set -o pipefail` in Bas
 `planning-stages/04-composition` with two composed Milestones and two future partial ones,
 then adds 128 partial Milestones. It measures stdout bytes (including newline) from
 `noveltea --no-daemon --json narrative validate <root> --readiness --stage composition
---view design --milestone milestone.warning --milestone milestone.second`, changing only
-`--summary` within each pair:
+--view design --milestone milestone.warning --milestone milestone.second`, comparing
+its default output with `--full`:
 
 | Records | Full bytes | Summary bytes |
 | ---: | ---: | ---: |
@@ -201,7 +202,7 @@ permission; the current CLI cannot certify it.
 
 ## Read-only Story planning metrics
 
-`noveltea --json narrative metrics <catalog-root> [--summary]` validates the native canonical
+`noveltea --json narrative metrics <catalog-root> [--full]` validates the native canonical
 Story catalog and returns a read-only, `metricsVersion: 1` envelope, independent
 of an engine Project, Room/Asset inventory, runtime package, daemon, Node or a
 Git checkout. Unsupported fields, incompatible planning dimensions, negative
@@ -210,16 +211,16 @@ are errors. Source revision evidence includes the pinned upstream
 `contractRevision`, deterministic `catalogSourceRevision`, and per-record
 `sourceRevisions`. An unchanged source tree yields byte-equivalent JSON.
 
-Use `--summary` for planning and review callers with limited output budgets. The
+The default compact report is intended for planning and review. The
 `metrics` object keeps the same metadata, Foundation, Milestones, route estimates
 and bounds, coverage, Content footprint, and state divergences as the full report.
 It omits `routes` and `sourceRevisions`, and replaces the `budgetFindings` array
 with `budgetFindingsSummary` (`totalCount`, `bySeverity`, `byCode`, and
 `detailsOmitted`, true when findings were omitted). `metrics.fullDetail` directs
-callers to repeat the command without `--summary` for the full report. Summary
+callers to repeat the command with `--full` for the full report. Summary
 mode changes presentation only, not route analysis, and is not a fixed byte cap:
-retained Story-level evidence can still grow with the catalog. The default full
-report is unchanged.
+retained Story-level evidence can still grow with the catalog. The full
+report remains available explicitly.
 
 The `metrics.foundation` object carries Creative Direction pacing and production
 budgets, reusable illustration concepts (not counts of engine Rooms), and an
@@ -314,7 +315,7 @@ These findings diagnose planned production risk, **not** creative quality,
 permissions, a verified production asset inventory, or actual elapsed playtime.
 
 Malformed catalogs fail with exit code 1 and source-located diagnostics; they
-do not return partial route estimates. Usage errors (extra arguments, duplicate `--summary`, `--base`,
+do not return partial route estimates. Usage errors (extra arguments, duplicate `--full`, `--base`,
 `--project`) fail with exit code 2. This command observes the working filesystem,
 including dirty or uncommitted Story files, and reports a source fingerprint;
 it neither verifies human authorization nor changes Git protected-decision

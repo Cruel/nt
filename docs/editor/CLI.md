@@ -61,9 +61,9 @@ It emits source-located structural diagnostics and bounded narrative coverage;
 structural success does not prove completeness, engine behavior, or revision
 authorization. With an explicit verified `--base`, the native CLI additionally reports
 Git-backed protected-decision changes and conservative relationship impact;
-these findings cannot certify human permission. Add `--readiness --summary` for a compact
-report with both whole-Story views and any requested Milestone cluster minima. Omit
-`--summary` for full records and witnesses. See [Narrative CLI](NARRATIVE_CLI.md) for the command, report,
+these findings cannot certify human permission. Add `--readiness` for a compact
+report with both whole-Story views and any requested Milestone cluster minima. Use
+`--full` for full records and witnesses. See [Narrative CLI](NARRATIVE_CLI.md) for the command, report,
 upstream contract ownership, partial/unverified semantics and refresh procedure.
 
 `noveltea [--json] narrative context <catalog-root> --kind <task-kind>
@@ -78,11 +78,11 @@ and bounded Milestone handoff clusters. A `passed` minimum does not establish
 creative quality, VN production feasibility, asset availability, or engine
 playability. See [Narrative CLI](NARRATIVE_CLI.md#native-narrative-readiness-and-milestone-handoff).
 
-`noveltea [--json] narrative metrics <catalog-root> [--summary]` reports read-only,
+`noveltea [--json] narrative metrics <catalog-root> [--full]` reports read-only,
 source-revision-bound Creative Direction targets, per-Milestone Narrative and
 Exploration estimates, route-specific ranges, distinct Authored Content/artwork
 footprints, and production-budget findings without a Project or runtime package.
-Missing estimates remain unknown rather than zero. Use `--summary` for planning-sized JSON
+Missing estimates remain unknown rather than zero. The default is planning-sized JSON
 without route enumeration, per-file source revisions, or detailed budget findings.
 See [Narrative CLI](NARRATIVE_CLI.md#read-only-story-planning-metrics).
 
@@ -132,8 +132,8 @@ noveltea project export --output <bundle.ntproject>
 noveltea project import <bundle.ntproject> <destination-directory>
 noveltea validate
 noveltea narrative validate <catalog-root> [--base <verified-commit>]
-                           [--summary [--position <narrative-position-id>]...]
-noveltea narrative metrics <catalog-root> [--summary]
+                           [--full] [--position <narrative-position-id>]...
+noveltea narrative metrics <catalog-root> [--full]
 noveltea narrative context <catalog-root> --kind dialogue --id <event-id> [--position <position-id>]
 noveltea narrative readiness <catalog-root> [--stage interactive] [--view design|approved]
                            [--milestone <milestone-id>]...

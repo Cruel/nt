@@ -99,9 +99,9 @@ Json summarize_narrative_position(const Json& coverage, const std::string& id)
 void compact_narrative_result(Json& result, Json positions)
 {
     Json summary = {{"fullDetail", positions.is_null()
-                                       ? "Repeat the same command without --summary for records, "
+                                       ? "Repeat the same command with --full for records, "
                                          "witnesses, position state, impact and all findings."
-                                       : "Remove --summary and all --position selectors for "
+                                       : "Use --full and remove all --position selectors for "
                                          "records, witnesses, position state, impact and all "
                                          "findings."}};
     if (result.contains("catalog")) {
@@ -160,7 +160,7 @@ void compact_narrative_metrics(Json& metrics)
         metrics.erase("budgetFindings");
         metrics["budgetFindingsSummary"] = std::move(summary);
     }
-    metrics["fullDetail"] = "Repeat the same command without --summary for per-route details, "
+    metrics["fullDetail"] = "Repeat the same command with --full for per-route details, "
                             "source revisions and all budget findings.";
 }
 

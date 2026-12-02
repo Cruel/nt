@@ -39,7 +39,9 @@ with tempfile.TemporaryDirectory(prefix='nt-narrative-metrics-') as temporary:
         assert result['success'] == (code == 0)
         return result
 
-    def metrics(code=0, *args):
+    def metrics(code=0, *args, compact=False):
+        if not args and not compact:
+            args = ('--full',)
         return invoke('narrative', 'metrics', str(story), *args, code=code)
 
     def expect_invalid(path, old, new, pointer, diagnostic='schema'):
@@ -49,7 +51,7 @@ with tempfile.TemporaryDirectory(prefix='nt-narrative-metrics-') as temporary:
         assert any(item['code'] == diagnostic and item['pointer'].startswith(pointer)
                    for item in actual['diagnostics']), actual['diagnostics']
         assert 'milestones' not in actual['metrics']
-        compact = metrics(1, '--summary')
+        compact = metrics(1, compact=True)
         assert compact['diagnostics'] == actual['diagnostics']
         assert set(compact['metrics']) == {
             'metricsVersion', 'contractRevision', 'catalogSourceRevision', 'fullDetail',
@@ -66,13 +68,14 @@ with tempfile.TemporaryDirectory(prefix='nt-narrative-metrics-') as temporary:
     assert baseline['coverage']['unresolvedAlternatives'] == 2
     assert baseline['route']['totalMinutes'] is None
     assert baseline['foundation']['approvedFirstPlaythroughMinutes'] is None
-    summary = metrics(0, '--summary')['metrics']
+    summary = metrics(compact=True)['metrics']
+    assert invoke('narrative', 'metrics', str(story))['metrics'] == summary
     assert summary['budgetFindingsSummary'] == {
         'totalCount': 0, 'bySeverity': {}, 'byCode': {}, 'detailsOmitted': False,
     }
     for scope in ((), ('narrative',), ('narrative', 'metrics')):
         help_text = invoke(*scope, '--help')['help']
-        assert 'narrative metrics <catalog-root> [--summary]' in help_text
+        assert 'narrative metrics <catalog-root> [--full]' in help_text
 
     direction = story / 'creative-direction/last-bell.md'
     modify(direction, 'status: draft', 'status: approved')
@@ -154,11 +157,11 @@ duration_minutes:
     modify(direction, 'max: 3}', 'max: 3.0}')
     assert metrics()['metrics']['route']['totalMinutes'] == positive['route']['totalMinutes']
     direction.write_text(original_direction)
-    assert invoke('narrative', 'validate', str(story))['catalog']['diagnostics'] == []
+    assert invoke('narrative', 'validate', str(story), '--full')['catalog']['diagnostics'] == []
     assert not (root / 'forbidden-config').exists()
 
     positioned = subprocess.run(
-        [str(binary), 'narrative', 'metrics', str(story), '--json', '--no-daemon'],
+        [str(binary), 'narrative', 'metrics', str(story), '--json', '--no-daemon', '--full'],
         cwd=root, env=env, capture_output=True, encoding='utf-8')
     assert positioned.returncode == 0 and positioned.stderr == ''
     assert json.loads(positioned.stdout)['metrics'] == positive
@@ -201,8 +204,8 @@ duration_minutes:
     expect_invalid(direction, 'min_minutes: 20.5', 'min_minutes: .inf',
                    '', diagnostic='yaml')
 
-    for args in [(), ('--base', 'HEAD'), ('--unknown',), ('extra',), ('--summary', '--summary'),
-                 ('--summary', '--unknown'), ('--summary', 'true')]:
+    for args in [(), ('--base', 'HEAD'), ('--unknown',), ('extra',), ('--summary',), ('--full', '--full'),
+                 ('--full', '--unknown'), ('--full', 'true')]:
         result = metrics(2, *args) if args else invoke('narrative', 'metrics', code=2)
         assert result['diagnostics'][0]['code'] == 'CLI_USAGE'
     assert invoke('--project', str(root), 'narrative', 'metrics', str(story),

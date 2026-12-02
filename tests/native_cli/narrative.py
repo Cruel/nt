@@ -28,7 +28,9 @@ with tempfile.TemporaryDirectory(prefix='nt-narrative-') as temporary:
     shutil.copytree(source / 'tests/fixtures/narrative/reference-story', story)
     env = dict(os.environ, NOVELTEA_USER_CONFIG_ROOT=str(root / 'no-config'))
 
-    def validate(path=story, code=0, *extra):
+    def validate(path=story, code=0, *extra, compact=False):
+        if not compact and "--full" not in extra and "--position" not in extra:
+            extra = (*extra, "--full")
         result = subprocess.run([str(binary), '--json', 'narrative', 'validate', str(path), *extra],
                                 cwd=root, env=env, capture_output=True, encoding='utf-8')
         assert result.returncode == code, (result.returncode, result.stdout, result.stderr)
@@ -48,7 +50,7 @@ with tempfile.TemporaryDirectory(prefix='nt-narrative-') as temporary:
         ['--no-daemon', 'narrative', 'validate', str(story), '--json'],
         ['narrative', 'validate', '--json', str(story), '--no-daemon'],
     ]:
-        positioned = subprocess.run([str(binary), *arguments], cwd=root, env=env,
+        positioned = subprocess.run([str(binary), *arguments, '--full'], cwd=root, env=env,
                                     capture_output=True, encoding='utf-8')
         assert (positioned.returncode, positioned.stderr) == (0, ''), positioned
         assert json.loads(positioned.stdout)['catalog'] == report['catalog']
@@ -307,7 +309,9 @@ Independent fictional occurrence.
         assert context(maya, *args, code=2)['diagnostics'][0]['code'] == 'CLI_USAGE'
     print('Context Manifest selection, witnesses, bounded traversal, status, revisions and errors passed.')
 
-    def readiness(path, *options, code=0):
+    def readiness(path, *options, code=0, compact=False):
+        if not compact and '--full' not in options:
+            options = (*options, '--full')
         run = subprocess.run([str(binary), '--json', 'narrative', 'readiness', str(path),
                               *options], cwd=root, env=env, capture_output=True, encoding='utf-8')
         assert run.returncode == code, (run.returncode, run.stdout, run.stderr)
@@ -316,7 +320,9 @@ Independent fictional occurrence.
         assert value['protocolVersion'] == 1 and value['success'] == (code == 0)
         return value
 
-    def combined(path, *options, code=0):
+    def combined(path, *options, code=0, compact=False):
+        if not compact and '--full' not in options:
+            options = (*options, '--full')
         run = subprocess.run([str(binary), '--json', 'narrative', 'validate',
                               str(path), '--readiness', *options],
                              cwd=root, env=env, capture_output=True, encoding='utf-8')
@@ -352,11 +358,15 @@ Independent fictional occurrence.
 
     coverage = report['catalog']['coverage']
     position_ids = ('narrative-position.horn-ending', 'narrative-position.after-question')
-    compact_coverage = validate(story, 0, '--summary')['summary']['coverage']
+    compact_coverage = validate(story, compact=True)['summary']['coverage']
     assert 'positions' not in compact_coverage
+    assert 'positions' in validate(story, 0, '--position', position_ids[0])['summary']['coverage']
+    for flags in (('--summary',), ('--full', '--full')):
+        assert validate(story, 2, *flags)['diagnostics'][0]['code'] == 'CLI_USAGE'
+        assert readiness(story, *flags, code=2)['diagnostics'][0]['code'] == 'CLI_USAGE'
     for requested in (position_ids[:1], position_ids):
         selectors = [part for id in requested for part in ('--position', id)]
-        scoped = validate(story, 0, '--summary', *selectors)
+        scoped = validate(story, 0, *selectors)
         assert 'catalog' not in scoped
         expected = []
         for id in requested:
@@ -364,11 +374,11 @@ Independent fictional occurrence.
             expected.append({key: row[key] for key in ('id', 'status', 'state')})
         assert scoped['summary']['coverage'] == dict(compact_coverage, positions=expected)
     for invalid in ('narrative-position.missing', 'event.question-ivo', 'not an ID'):
-        scoped = validate(story, 1, '--summary', '--position', invalid, '--position', position_ids[0])
+        scoped = validate(story, 1, '--position', invalid, '--position', position_ids[0])
         assert scoped['diagnostics'][0]['code'] == 'invalid-position-id'
         assert [p['id'] for p in scoped['summary']['coverage']['positions']] == [position_ids[0]]
-    for options in (('--position', position_ids[0]), ('--summary', '--position'),
-                    ('--summary', '--position', position_ids[0], '--position', position_ids[0])):
+    for options in (('--full', '--position', position_ids[0]), ('--position',),
+                    ('--position', position_ids[0], '--position', position_ids[0])):
         assert validate(story, 2, *options)['diagnostics'][0]['code'] == 'CLI_USAGE'
     for command, expected in (('validate', '--position'), ('metrics', 'word counts')):
         help_text = subprocess.check_output([str(binary), 'narrative', command, '--help'],
@@ -442,14 +452,15 @@ Independent fictional occurrence.
     for extra in (0, 128):
         for i in range(extra):
             add_milestone(f'future-{i:03}', partial_plan)
-        full_bytes = subprocess.check_output(argv, env=env)
-        compact_bytes = subprocess.check_output([*argv, '--summary'], env=env)
+        full_bytes = subprocess.check_output([*argv, '--full'], env=env)
+        compact_bytes = subprocess.check_output(argv, env=env)
+        assert json.loads(subprocess.check_output([binary, '--json', 'narrative', 'readiness', scaled, *selectors], env=env))['summary']['readiness'] == json.loads(compact_bytes)['summary']['readiness']
         print(f'{8 + extra} records: full {len(full_bytes)}, summary {len(compact_bytes)} bytes')
         assert len(compact_bytes) < len(full_bytes) / 3 and len(compact_bytes) < 16000
         compact = json.loads(compact_bytes)
         assert compact['exitCode'] == 0 and compact['success'] and compact['protocolVersion'] == 1
         summary = compact['summary']
-        assert summary['recordCount'] == 8 + extra and '--summary' in summary['fullDetail']
+        assert summary['recordCount'] == 8 + extra and '--full' in summary['fullDetail']
         assert summary['coverage']['statusCounts']['eventProgress'] == {'reachable': 1}
         assert summary['coverage']['search'] == {'limit': 4096, 'truncated': False}
         assert summary['coverage']['unverified']
@@ -459,7 +470,7 @@ Independent fictional occurrence.
         assert gates['wholeStoryFocus']['blockingGaps']['items'][0]['path']
         assert [c['minimum'] for c in gates['clusters']] == ['passed', 'passed']
         assert gates['outstanding']['truncated'] == bool(extra)
-        assert gates == readiness(scaled, *selectors, '--summary')['summary']['readiness']
+        assert gates == readiness(scaled, *selectors, compact=True)['summary']['readiness']
     human = subprocess.check_output([binary, 'narrative', 'validate', scaled, '--readiness',
                                      *selectors], text=True)
     assert 'Diagnostics: 0' in human and 'whole Story: needs-work' in human
@@ -469,11 +480,11 @@ Independent fictional occurrence.
     assert [f['path'] for f in whole['files']] == sorted(
         p.relative_to(scaled).as_posix() for p in scaled.rglob('*.md'))[:128]
     add_milestone('second', partial_plan)
-    blocked = combined(scaled, *selectors, '--summary')['summary']['readiness']['clusters'][1]
+    blocked = combined(scaled, *selectors, compact=True)['summary']['readiness']['clusters'][1]
     assert blocked['minimum'] == 'needs-work' and any(
         f['subjectId'] == 'milestone.second' for f in blocked['blockingGaps']['items'])
     (scaled / 'bad.md').write_text('not a Story record')
-    invalid = combined(scaled, *selectors, '--summary', code=1)
+    invalid = combined(scaled, *selectors, compact=True, code=1)
     assert any(d['path'] == 'bad.md' and d['line'] == 1 for d in invalid['diagnostics'])
 
     # All-status structural success is not approved-canon readiness.
@@ -577,7 +588,7 @@ The first repair points to the replacement part.
         assert late['findings'] == [] and not late['bounded']['truncated']
         assert {'event.restore-bell', 'authored-content.bell', 'puzzle.repair'} <= set(late['recordIds'])
     options = ('--stage', 'composition', *final_selector)
-    compact_late = combined(deep, *options, '--summary')['summary']['readiness']['clusters'][0]
+    compact_late = combined(deep, *options, compact=True)['summary']['readiness']['clusters'][0]
     assert compact_late['minimum'] == 'passed'
     assert compact_late['blockingGaps'] == {'total': 0, 'truncated': False, 'items': []}
 
@@ -601,7 +612,7 @@ The first repair points to the replacement part.
     assert len(bound['recordIds']) == 128 and 'event.restore-bell' not in bound['recordIds']
     assert bound['findings'] == []
     assert bound['stages']['composition']['minimum'] == 'unverified'
-    compact_bound = combined(deep, *options, '--summary')['summary']['readiness']['clusters'][0]
+    compact_bound = combined(deep, *options, compact=True)['summary']['readiness']['clusters'][0]
     assert compact_bound['bounded']['truncated'] and compact_bound['minimum'] == 'unverified'
     assert compact_bound['blockingGaps']['total'] == 0
 

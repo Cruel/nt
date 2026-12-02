@@ -3209,10 +3209,11 @@ int run(const std::vector<std::string>& argv)
                               : "Narrative coverage has invalid source or report input.");
         }
         if (family == "narrative" && operation == "metrics") {
-            const bool summary = args.command.size() == 4 && args.command[3] == "--summary";
-            if (!args.project.empty() || (args.command.size() != 3 && !summary) ||
+            const bool full = args.command.size() == 4 && args.command[3] == "--full";
+            const bool summary = !full;
+            if (!args.project.empty() || (args.command.size() != 3 && !full) ||
                 args.command[2].empty() || args.command[2].starts_with("--"))
-                return usage(args.json, "Expected narrative metrics <catalog-root> [--summary]; "
+                return usage(args.json, "Expected narrative metrics <catalog-root> [--full]; "
                                         "--project is not supported.");
             auto metrics = narrative::metrics_report(native_path_from_utf8(args.command[2]));
             auto diagnostics = metrics.at("diagnostics");
@@ -3236,16 +3237,16 @@ int run(const std::vector<std::string>& argv)
                 args.command[2].starts_with("--"))
                 return usage(args.json, "Expected narrative readiness <catalog-root> "
                                         "[--stage <stage>] [--view <design|approved>] "
-                                        "[--milestone <milestone-id>]... [--summary]; "
+                                        "[--milestone <milestone-id>]... [--full]; "
                                         "--project is not supported.");
             std::string stage = "interactive", view = "design";
-            bool summary = false;
+            bool summary = true;
             bool selected_stage = false, selected_view = false;
             std::vector<std::string> milestones;
             for (std::size_t i = 3; i < args.command.size();) {
                 const auto& option = args.command[i++];
-                if (option == "--summary" && !summary) {
-                    summary = true;
+                if (option == "--full" && summary) {
+                    summary = false;
                     continue;
                 }
                 if (i == args.command.size() || args.command[i].starts_with("--"))
@@ -3358,21 +3359,20 @@ int run(const std::vector<std::string>& argv)
         if (family == "narrative" && operation == "validate") {
             if (!args.project.empty() || args.command.size() < 3 || args.command[2].empty() ||
                 args.command[2].starts_with("--"))
-                return usage(
-                    args.json,
-                    "Expected narrative validate <catalog-root> "
-                    "[--summary [--position <narrative-position-id>]...] [--base <commit>] "
-                    "[--readiness [--stage <stage>] [--view <design|approved>] "
-                    "[--milestone <milestone-id>]...]; --project is not supported.");
+                return usage(args.json,
+                             "Expected narrative validate <catalog-root> "
+                             "[--full] [--position <narrative-position-id>]... [--base <commit>] "
+                             "[--readiness [--stage <stage>] [--view <design|approved>] "
+                             "[--milestone <milestone-id>]...]; --project is not supported.");
             std::string base;
-            bool selected_base = false, with_readiness = false, summary = false;
+            bool selected_base = false, with_readiness = false, summary = true;
             bool selected_stage = false, selected_view = false;
             narrative::ReadinessRequest options;
             std::vector<std::string> position_ids;
             for (std::size_t i = 3; i < args.command.size();) {
                 const auto option = args.command[i++];
-                if (option == "--summary" && !summary) {
-                    summary = true;
+                if (option == "--full" && summary) {
+                    summary = false;
                     continue;
                 }
                 if (option == "--readiness" && !with_readiness) {
@@ -3414,7 +3414,8 @@ int run(const std::vector<std::string>& argv)
                 return usage(args.json, "Narrative validate readiness requires --readiness "
                                         "and a declared stage/status view.");
             if (!summary && !position_ids.empty())
-                return usage(args.json, "Narrative validate --position requires --summary.");
+                return usage(args.json,
+                             "Narrative validate --position is incompatible with --full.");
             auto catalog = narrative::validate(native_path_from_utf8(args.command[2]), base,
                                                with_readiness ? &options : nullptr);
             auto diagnostics = catalog.at("diagnostics");

@@ -17,7 +17,9 @@ def git(repo, *args):
     return run.stdout.strip()
 
 
-def invoke(repo, story, *args, code=0):
+def invoke(repo, story, *args, code=0, compact=False):
+    if not compact and "--full" not in args:
+        args = (*args, "--full")
     run = subprocess.run([str(binary), '--json', 'narrative', 'validate', str(story), *args],
                          cwd=repo, env={**os.environ, 'NOVELTEA_USER_CONFIG_ROOT': str(repo / 'no-config')},
                          capture_output=True, text=True)
@@ -63,7 +65,7 @@ with tempfile.TemporaryDirectory(prefix='nt-narrative-git-') as temporary:
         ['narrative', 'validate', str(story), '--base', base, '--json'],
         ['narrative', 'validate', str(story), '--base', '--json', base],
     ]:
-        positioned = subprocess.run([str(binary), *command], cwd=repo,
+        positioned = subprocess.run([str(binary), *command, '--full'], cwd=repo,
                                     capture_output=True, text=True)
         assert positioned.returncode == 0 and positioned.stderr == '', positioned
         assert json.loads(positioned.stdout) == untouched
@@ -129,7 +131,7 @@ with tempfile.TemporaryDirectory(prefix='nt-narrative-git-') as temporary:
     assert changed['diagnostics'] == []  # Authorization is distinct from structural failure.
     assert changed['catalog']['authorization']['status'] == 'approval-required'
     finding = changed['catalog']['protection']['findings'][0]
-    compact = invoke(repo, story, '--summary', '--base', base, '--readiness', code=1)
+    compact = invoke(repo, story, '--base', base, '--readiness', code=1, compact=True)
     assert compact['exitCode'] == 1 and not compact['diagnostics']
     assert compact['summary']['authorization']['status'] == 'approval-required'
     assert compact['summary']['protection']['findings'] == [finding]

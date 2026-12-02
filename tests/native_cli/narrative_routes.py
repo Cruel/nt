@@ -30,7 +30,9 @@ with tempfile.TemporaryDirectory(prefix='nt-narrative-routes-') as scratch:
     shutil.copytree(source / 'tests/fixtures/narrative/reference-story', story)
     env = dict(os.environ, NOVELTEA_USER_CONFIG_ROOT=str(root / 'no-config'))
 
-    def invoke(command='metrics', path=story, *, code=0, extra=()):
+    def invoke(command='metrics', path=story, *, code=0, extra=(), compact=False):
+        if command in ('metrics', 'validate', 'readiness') and not compact and '--full' not in extra:
+            extra = (*extra, '--full')
         run = subprocess.run([str(binary), '--no-daemon', '--json', 'narrative', command, str(path), *extra],
                              cwd=root, env=env, capture_output=True, text=True)
         assert (run.returncode, run.stderr) == (code, ''), (
@@ -167,7 +169,7 @@ One reusable ending scene after both branches converge.
         return len(json.dumps(response, separators=(',', ':'), ensure_ascii=False).encode('utf-8'))
 
     def check_summary(full):
-        response = invoke(extra=('--summary',))
+        response = invoke(compact=True)
         summary = response['metrics']
         assert set(response) == {'success', 'exitCode', 'diagnostics', 'metrics', 'protocolVersion'}
         assert not response['diagnostics']
@@ -182,8 +184,8 @@ One reusable ending scene after both branches converge.
             'byCode': dict(Counter(f['code'] for f in findings)),
             'detailsOmitted': bool(findings),
         }
-        assert '--summary' in summary['fullDetail']
-        assert invoke(extra=('--summary',)) == response
+        assert '--full' in summary['fullDetail']
+        assert invoke(compact=True) == response
         return json_size(response)
 
     compact_size = check_summary(data)
