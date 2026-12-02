@@ -1119,6 +1119,18 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                                                               "mounted Stage Visual", sample_alpha);
                             if (visual->material)
                                 append_application(*visual->material);
+                            // Stage lowering carries every Character choreography sample
+                            // as a Sprite track. Pin replacement resources before any
+                            // automatic or finite track can become active.
+                            for (const auto& track : visual->tracks)
+                                for (const auto& frame : track.frames) {
+                                    if (frame.source)
+                                        m_index.m_impl->append_visual(
+                                            current, *frame.source, current_diagnostics,
+                                            "mounted Stage Sprite track", sample_alpha);
+                                    if (frame.material)
+                                        append_application(*frame.material);
+                                }
                         } else if (const auto* region =
                                        std::get_if<core::InputRegion>(&attachment)) {
                             if (region->admits_input && region->alpha_mask &&
@@ -1150,7 +1162,7 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                                                          current_diagnostics);
             }
         }
-        if (snapshot->background) {
+        if (!snapshot->stages && snapshot->background) {
             core::compiled::BackgroundPresentation background{
                 .asset = snapshot->background->asset,
                 .color = snapshot->background->color,
@@ -1162,37 +1174,39 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
             m_index.m_impl->append_background(current, background, current_diagnostics,
                                               "current presentation background");
         }
-        for (const auto& actor : snapshot->actors) {
-            if (!actor.enabled || !actor.visible)
-                continue;
-            for (const auto& layer : actor.layers) {
-                if (!layer.visible)
+        if (!snapshot->stages)
+            for (const auto& actor : snapshot->actors) {
+                if (!actor.enabled || !actor.visible)
                     continue;
-                if (layer.visual)
-                    m_index.m_impl->append_visual(current, *layer.visual, current_diagnostics,
-                                                  "current actor layer");
-                if (layer.material)
-                    m_index.m_impl->append_material(current, *layer.material, current_diagnostics,
-                                                    "current actor layer");
+                for (const auto& layer : actor.layers) {
+                    if (!layer.visible)
+                        continue;
+                    if (layer.visual)
+                        m_index.m_impl->append_visual(current, *layer.visual, current_diagnostics,
+                                                      "current actor layer");
+                    if (layer.material)
+                        m_index.m_impl->append_material(current, *layer.material,
+                                                        current_diagnostics, "current actor layer");
+                }
+                // Clip resources must be pinned before automatic behavior or a Gesture can select
+                // them.
+                for (const auto& clip : actor.animation_clips)
+                    for (const auto& frame : clip.frames)
+                        for (const auto& layer : frame.layers) {
+                            if (layer.visual.value)
+                                m_index.m_impl->append_visual(current, *layer.visual.value,
+                                                              current_diagnostics,
+                                                              "current actor choreography");
+                            if (layer.material.value)
+                                m_index.m_impl->append_material(current, *layer.material.value,
+                                                                current_diagnostics,
+                                                                "current actor choreography");
+                            for (const auto& texture : layer.material_textures)
+                                m_index.m_impl->append_asset(
+                                    current, texture.source, core::compiled::AssetKind::Image,
+                                    current_diagnostics, "current actor choreography texture");
+                        }
             }
-            // Clip resources must be pinned before automatic behavior or a Gesture can select them.
-            for (const auto& clip : actor.animation_clips)
-                for (const auto& frame : clip.frames)
-                    for (const auto& layer : frame.layers) {
-                        if (layer.visual.value)
-                            m_index.m_impl->append_visual(current, *layer.visual.value,
-                                                          current_diagnostics,
-                                                          "current actor choreography");
-                        if (layer.material.value)
-                            m_index.m_impl->append_material(current, *layer.material.value,
-                                                            current_diagnostics,
-                                                            "current actor choreography");
-                        for (const auto& texture : layer.material_textures)
-                            m_index.m_impl->append_asset(
-                                current, texture.source, core::compiled::AssetKind::Image,
-                                current_diagnostics, "current actor choreography texture");
-                    }
-        }
         for (const auto& interactable : snapshot->interactables) {
             if (!interactable.enabled || !interactable.visible)
                 continue;
@@ -1201,10 +1215,10 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                 definition != m_index.m_impl->interactables.end() &&
                 std::holds_alternative<core::compiled::VisualAlphaHotspots>(
                     definition->second->presentation.hotspots);
-            if (interactable.visual)
+            if (!snapshot->stages && interactable.visual)
                 m_index.m_impl->append_visual(current, *interactable.visual, current_diagnostics,
                                               "current interactable", retain_alpha_coverage);
-            if (interactable.material)
+            if (!snapshot->stages && interactable.material)
                 m_index.m_impl->append_material(current, *interactable.material,
                                                 current_diagnostics, "current interactable");
             if (definition != m_index.m_impl->interactables.end()) {
@@ -1218,29 +1232,32 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                 m_index.m_impl->append_room_hotspots(current, *room->second, current_diagnostics);
             }
         }
-        for (const auto& prop : snapshot->props) {
-            if (!prop.visible)
-                continue;
-            if (prop.asset)
-                m_index.m_impl->append_asset(current, *prop.asset, core::compiled::AssetKind::Image,
-                                             current_diagnostics, "current prop");
-            if (prop.material)
-                m_index.m_impl->append_material(current, *prop.material, current_diagnostics,
-                                                "current prop");
-        }
-        for (const auto& environment : snapshot->environments) {
-            if (!environment.visible)
-                continue;
-            if (environment.visual)
-                m_index.m_impl->append_visual(current, *environment.visual, current_diagnostics,
-                                              "current environment");
-            else if (environment.asset)
-                m_index.m_impl->append_asset(current, *environment.asset,
-                                             core::compiled::AssetKind::Image, current_diagnostics,
-                                             "current environment");
-            m_index.m_impl->append_material(current, environment.material, current_diagnostics,
-                                            "current environment");
-        }
+        if (!snapshot->stages)
+            for (const auto& prop : snapshot->props) {
+                if (!prop.visible)
+                    continue;
+                if (prop.asset)
+                    m_index.m_impl->append_asset(current, *prop.asset,
+                                                 core::compiled::AssetKind::Image,
+                                                 current_diagnostics, "current prop");
+                if (prop.material)
+                    m_index.m_impl->append_material(current, *prop.material, current_diagnostics,
+                                                    "current prop");
+            }
+        if (!snapshot->stages)
+            for (const auto& environment : snapshot->environments) {
+                if (!environment.visible)
+                    continue;
+                if (environment.visual)
+                    m_index.m_impl->append_visual(current, *environment.visual, current_diagnostics,
+                                                  "current environment");
+                else if (environment.asset)
+                    m_index.m_impl->append_asset(current, *environment.asset,
+                                                 core::compiled::AssetKind::Image,
+                                                 current_diagnostics, "current environment");
+                m_index.m_impl->append_material(current, environment.material, current_diagnostics,
+                                                "current environment");
+            }
         for (const auto& layout : snapshot->layouts)
             m_index.m_impl->append_layout(current, layout.layout, current_diagnostics,
                                           "current mounted Layout");

@@ -668,10 +668,17 @@ TEST_CASE("Room Stage lowering retains a Current Room mount across a Scene invoc
     CHECK(projection.snapshot().outputs.front().camera == camera);
     CHECK_FALSE(projection.resolve(child_camera));
 
-    auto bridged = RoomStageProjection::legacy_snapshot(projection.snapshot().stages.front(),
-                                                        snapshot.value());
-    REQUIRE(bridged);
-    CHECK(bridged.value() == snapshot.value());
+    // Recomposition preserves the visible Room's node identities and attachments,
+    // not a reconstructed five-family projection.
+    const auto& restored = projection.snapshot().stages.front();
+    CHECK(restored.key.owner == PresentationOwner{*current_owner});
+    REQUIRE(projection.resolve(camera));
+    CHECK(std::ranges::any_of(restored.nodes, [](const auto& node) {
+        return node.key.address.terminal.size() == 2 &&
+               std::ranges::any_of(node.attachments, [](const auto& attachment) {
+                   return std::holds_alternative<Visual>(attachment);
+               });
+    }));
 
     SpatialDefinitions authored;
     const auto canvas_id = id<StageId>("authored-canvas");
@@ -1389,7 +1396,7 @@ TEST_CASE("runtime and focused Room hotspot projection preserve semantic eligibi
                       }));
 
     // The focused preview does not load a full CompiledProject or RuntimeWorld.
-    // Its bounded resource catalog must still lower and round-trip the same families.
+    // Its bounded resource catalog must still lower the same visible geometry and Regions.
     const auto* definition = project.find_room(id<RoomId>("start"));
     REQUIRE(definition);
     const RoomStageGeometry geometry{&definition->presentation_space, definition->anchors,
@@ -1417,10 +1424,19 @@ TEST_CASE("runtime and focused Room hotspot projection preserve semantic eligibi
     REQUIRE(stages);
     REQUIRE(stages.value().snapshot().stages.size() == 1);
     const auto& stage = stages.value().snapshot().stages.front();
-    auto adapted = RoomStageProjection::legacy_snapshot(stage, focused.value());
-    REQUIRE(adapted);
-    CHECK(adapted.value().hotspots == focused.value().hotspots);
-    CHECK(adapted.value().interactables == focused.value().interactables);
+    std::size_t regions = 0;
+    bool alpha_region = false;
+    for (const auto& node : stage.nodes) {
+        for (const auto& attachment : node.attachments) {
+            if (const auto* region = std::get_if<InputRegion>(&attachment)) {
+                ++regions;
+                alpha_region |= region->sample_visual_alpha;
+                CHECK_FALSE(region->admits_input);
+            }
+        }
+    }
+    CHECK(regions >= focused.value().hotspots.size());
+    CHECK(alpha_region);
     CHECK_FALSE(
         std::get<ViewportOutput>(stages.value().snapshot().outputs.front().target).admits_input);
 }

@@ -13,6 +13,7 @@
 #include "noveltea/core/player_bootstrap.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/jobs/inline_job_executor.hpp"
+#include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "noveltea/runtime/flow_prediction.hpp"
 #include "../support/json_test_utils.hpp"
 
@@ -1048,31 +1049,43 @@ TEST_CASE("mandatory collector builds typed publication closure without speculat
     }
 }
 
-TEST_CASE("mandatory Character choreography prepares Animation overrides before activation",
+TEST_CASE("mandatory Stage Sprite tracks prepare Animation overrides before activation",
           "[assets][structured-prefetch][animation]")
 {
     const auto package = animation_collector_package();
     const auto index = assets::StructuredAssetDependencyIndex::build(package, "glsl-330", {42});
     core::RuntimePresentationSnapshot snapshot;
-    snapshot.actors.push_back({
-        .key = core::CharacterActorKey{id<core::CharacterId>("hero")},
-        .character = id<core::CharacterId>("hero"),
-        .profile = id<core::CharacterPresentationProfileId>("stage"),
-        .pose = id<core::CharacterPoseId>("standing"),
-        .expression = id<core::CharacterExpressionId>("neutral"),
-        .animation_clips =
-            {{id<core::CharacterAnimationClipId>("blink"),
-              core::LayoutClockDomain::Gameplay,
-              {{100,
-                {{.layer_id = id<core::CharacterPresentationLayerId>("body"),
-                  .visual = {true,
-                             core::compiled::AnimationVisual{id<core::AnimationId>("rain-loop"),
-                                                             std::nullopt}}}}}}}},
-        .layers = {{.id = id<core::CharacterPresentationLayerId>("body"),
-                    .visual = core::compiled::ImageVisual{id<core::AssetId>("image-main")},
-                    .anchor = {0.5, 1.0}}},
-        .visible = true,
-    });
+    core::SpatialDefinitions definitions;
+    const auto stage_id = id<core::StageId>("stage");
+    core::StageNode camera{.id = id<core::StageNodeId>("camera")};
+    camera.attachments.emplace_back(core::Camera{core::Canvas2D{}});
+    core::StageNode sprite{.id = id<core::StageNodeId>("body")};
+    sprite.attachments.emplace_back(core::Visual{
+        .source = core::compiled::ImageVisual{id<core::AssetId>("image-main")},
+        .material = std::nullopt,
+        .color = std::nullopt,
+        .tracks = {
+            {"blink",
+             core::LayoutClockDomain::Gameplay,
+             {{100,
+               {0, 0, 1, 1},
+               true,
+               true,
+               false,
+               core::compiled::AnimationVisual{id<core::AnimationId>("rain-loop"), std::nullopt},
+               std::nullopt}}}}});
+    definitions.stages.emplace(stage_id,
+                               core::Stage{stage_id,
+                                           core::StageSpace::Canvas2D,
+                                           {camera, sprite},
+                                           {{{{}, {camera.id}}, core::ViewportOutput{}}}});
+    const core::StageMount mount{
+        {core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+         id<core::StageMountSlotId>("stage")},
+        stage_id};
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    snapshot.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
     assets::MandatoryAssetDependencyContext context;
     context.current_presentation = &snapshot;
     const auto collected = assets::MandatoryAssetDependencyCollector(index).collect(context);
@@ -1713,6 +1726,10 @@ TEST_CASE("mandatory readiness includes Stage-only Visual and Input Region depen
     REQUIRE(occurrences.recompose(definitions, {mount}));
     core::RuntimePresentationSnapshot snapshot;
     snapshot.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
+    // An explicit Stage mount replaces the Room's old visual declarations.
+    // Readiness must not depend on unused Room-resolution metadata.
+    snapshot.background = core::PresentationBackground{
+        .asset = id<core::AssetId>("image-alt"), .color = std::nullopt, .material = std::nullopt};
     assets::MandatoryAssetDependencyContext context;
     context.current_presentation = &snapshot;
     const auto collected = assets::MandatoryAssetDependencyCollector(index).collect(context);
@@ -1724,6 +1741,10 @@ TEST_CASE("mandatory readiness includes Stage-only Visual and Input Region depen
         return request.path == "project:/assets/images/current.png" &&
                request.retain_alpha_coverage;
     }));
+    CHECK_FALSE(
+        find_request<assets::TextureAssetRequest>(collected.requests, [](const auto& request) {
+            return request.path == "project:/assets/images/alt.png";
+        }));
 }
 
 TEST_CASE("Stage readiness and Room prefetch use mounted nested Composition dependencies",
@@ -6370,13 +6391,32 @@ TEST_CASE("mandatory gate prepares finite motion frames before operation deliver
 
     core::RuntimePresentationSnapshot snapshot;
     snapshot.revision = core::PresentationSnapshotRevision::from_number(9);
-    snapshot.interactables.push_back(
-        {id<core::InteractableInstanceId>("key"),
-         {id<core::RoomId>("hall"), id<core::RoomPlacementId>("key-placement")},
-         {0.0, 0.0, 1.0, 1.0},
-         core::compiled::AnimationVisual{id<core::AnimationId>("rain-loop"),
-                                         id<core::AnimationMotionId>("fall"), std::nullopt},
-         id<core::MaterialId>("sprite-material")});
+    const core::InteractableMotionOperationTarget motion_target{
+        id<core::InteractableInstanceId>("key"),
+        {id<core::RoomId>("hall"), id<core::RoomPlacementId>("key-placement")}};
+    core::SpatialDefinitions definitions;
+    const auto stage_id = id<core::StageId>("stage");
+    core::StageNode camera{.id = id<core::StageNodeId>("camera")};
+    camera.attachments.emplace_back(core::Camera{core::Canvas2D{}});
+    core::StageNode sprite{.id = core::stage_motion_address(motion_target).terminal.front()};
+    sprite.attachments.emplace_back(core::Visual{
+        .source =
+            core::compiled::AnimationVisual{id<core::AnimationId>("rain-loop"),
+                                            id<core::AnimationMotionId>("fall"), std::nullopt},
+        .material =
+            core::compiled::MaterialApplication{id<core::MaterialId>("sprite-material"), {}, {}},
+        .color = std::nullopt});
+    definitions.stages.emplace(stage_id,
+                               core::Stage{stage_id,
+                                           core::StageSpace::Canvas2D,
+                                           {camera, sprite},
+                                           {{{{}, {camera.id}}, core::ViewportOutput{}}}});
+    const core::StageMount mount{{core::RoomPresentationOwner{id<core::RoomId>("hall")},
+                                  id<core::StageMountSlotId>("stage")},
+                                 stage_id};
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    snapshot.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
     REQUIRE(gate.begin_on_owner(snapshot).disposition ==
             assets::MandatoryAssetGateDisposition::Pending);
     fixture.run_until_idle();
@@ -6406,9 +6446,7 @@ TEST_CASE("mandatory gate prepares finite motion frames before operation deliver
          .clock = core::LayoutClockDomain::Gameplay,
          .revisions = {snapshot.revision, core::PresentationSnapshotRevision::from_number(10)},
          .easing = core::PresentationEasing::Linear},
-        core::InteractableMotionOperationTarget{
-            id<core::InteractableInstanceId>("key"),
-            {id<core::RoomId>("hall"), id<core::RoomPlacementId>("key-placement")}},
+        motion_target,
         id<core::AnimationMotionId>("inspect"),
         playback,
         std::nullopt}};
@@ -6432,5 +6470,11 @@ TEST_CASE("mandatory gate prepares finite motion frames before operation deliver
     REQUIRE(fixture.manager.leased_texture_on_owner(extra) != nullptr);
     REQUIRE(prepared->commit_on_owner(false));
     REQUIRE(fixture.manager.leased_texture_on_owner(extra) != nullptr);
+    // The operation's temporary resource projection must not mutate the
+    // committed mounted source (the selected motion is still fall).
+    const auto& original =
+        std::get<core::Visual>(snapshot.stages->stages.front().nodes.back().attachments.front());
+    CHECK(std::get<core::compiled::AnimationVisual>(*original.source).motion ==
+          id<core::AnimationMotionId>("fall"));
     gate.clear_package_on_owner();
 }

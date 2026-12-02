@@ -3,6 +3,7 @@
 
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/presentation/presentation_operation_requests.hpp"
 
 #include <algorithm>
@@ -1670,8 +1671,18 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
     }
 
     auto operation_snapshot = *m_impl->latest_snapshot;
-    auto* visual = core::motion_target_visual(operation_snapshot, *target);
-    auto* animation = visual ? std::get_if<core::compiled::AnimationVisual>(visual) : nullptr;
+    // Resource demand for the finite operation is disposable. Modify a copy of
+    // the authoritative mounted graph, never the published snapshot or its
+    // legacy Room-resolution inputs.
+    core::compiled::AnimationVisual* animation = nullptr;
+    if (operation_snapshot.stages) {
+        auto stages = std::make_shared<core::StageSnapshot>(*operation_snapshot.stages);
+        animation = core::mounted_motion_visual(*stages, *target);
+        operation_snapshot.stages = std::move(stages);
+    } else {
+        auto* visual = core::motion_target_visual(operation_snapshot, *target);
+        animation = visual ? std::get_if<core::compiled::AnimationVisual>(visual) : nullptr;
+    }
     if (animation == nullptr) {
         return core::Result<void, core::Diagnostics>::failure(
             {group_diagnostic("assets.mandatory_motion_target_invalid",

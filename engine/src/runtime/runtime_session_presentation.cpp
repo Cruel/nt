@@ -1,5 +1,6 @@
 #include "noveltea/runtime/runtime_session.hpp"
 
+#include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "noveltea/runtime/runtime_executor.hpp"
 
 #include <cmath>
@@ -130,9 +131,23 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_motion(MotionReque
             return reject("Motion requires one unambiguous Interactable occurrence");
         selected = &entry;
     }
-    if (!selected || !selected->visible || !selected->visual)
+    if (!selected || !selected->visible)
         return reject("Motion requires a visible placed Interactable occurrence");
-    const auto* visual = std::get_if<core::compiled::AnimationVisual>(&*selected->visual);
+    core::InteractableMotionOperationTarget target{request.interactable, selected->placement};
+    if (selected->occurrence)
+        target.occurrence = std::visit(
+            [](const auto& value) -> core::InteractableMotionOperationOccurrence {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, core::RoomInteractableEntryId>)
+                    return value;
+                else if constexpr (std::is_same_v<T, core::DynamicRoomInteractableOccurrenceId>)
+                    return core::DynamicInteractableMotionOccurrence{value.interactable};
+                else
+                    return core::FallbackInteractableMotionOccurrence{value.interactable};
+            },
+            *selected->occurrence);
+    const auto* visual =
+        snapshot.stages ? core::mounted_motion_visual(*snapshot.stages, target) : nullptr;
     const auto* animation = visual ? m_project.find_animation(visual->animation) : nullptr;
     if (!animation || request.playback.repeat != core::MotionRepeat::Once ||
         request.playback.loop_range)
@@ -173,19 +188,6 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_motion(MotionReque
             return Result::failure(handle.error());
         completion = core::PresentationFlowCompletion{script->owner, *handle.value_if()};
     }
-    core::InteractableMotionOperationTarget target{request.interactable, selected->placement};
-    if (selected->occurrence)
-        target.occurrence = std::visit(
-            [](const auto& value) -> core::InteractableMotionOperationOccurrence {
-                using T = std::decay_t<decltype(value)>;
-                if constexpr (std::is_same_v<T, core::RoomInteractableEntryId>)
-                    return value;
-                else if constexpr (std::is_same_v<T, core::DynamicRoomInteractableOccurrenceId>)
-                    return core::DynamicInteractableMotionOccurrence{value.interactable};
-                else
-                    return core::FallbackInteractableMotionOccurrence{value.interactable};
-            },
-            *selected->occurrence);
     const auto source = m_kernel->state();
     std::optional<core::RoomPresentationResolution> source_room;
     if (m_kernel->room_presentation())

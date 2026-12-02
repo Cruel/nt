@@ -59,12 +59,6 @@ public:
     prepare(const StageOccurrences& previous, const RoomStageCatalog& catalog,
             const std::vector<RoomStageSource>& rooms, const SpatialDefinitions& authored = {});
 
-    // Temporary in-memory adapter: the old records supply semantic/operation metadata and
-    // exact legacy geometry, while mounted nodes supply membership, visibility and ordering.
-    [[nodiscard]] static Result<RuntimePresentationSnapshot, Diagnostics>
-    legacy_snapshot(const MountedStage& stage, RuntimePresentationSnapshot metadata,
-                    const RoomStageOrigins* origins = nullptr);
-
     // Resolve an admitted, live Region to the stable gameplay target. Disposable intersection
     // coordinates are deliberately not part of this boundary; replay uses the typed target.
     [[nodiscard]] static std::optional<compiled::ResolvedHotspotTarget>
