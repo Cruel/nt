@@ -36,6 +36,7 @@ FetchContent_MakeAvailable(noveltea_libfyaml)
 # upstream CLI tools, Python bindings, shared libraries or tests with NovelTea.
 function(noveltea_add_host_libfyaml)
     # Keep upstream's generic option names confined to this host-only dependency.
+    set(BUILD_SHARED_LIBS OFF)
     set(BUILD_TESTING OFF)
     set(ENABLE_PYTHON_BINDINGS OFF)
     set(ENABLE_REFLECTION OFF)
