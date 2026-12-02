@@ -1,4 +1,4 @@
-#include "../support/legacy_world_presentation.hpp"
+#include "noveltea/world_presentation.hpp"
 #include "noveltea/stage_transition.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -1023,7 +1023,8 @@ core::StageNode sprite_node(core::StageNodeId node_id, core::compiled::Visual so
 }
 
 void mount_asset_stage(core::RuntimePresentationSnapshot& snapshot,
-                       std::vector<core::StageNode> nodes)
+                       std::vector<core::StageNode> nodes,
+                       core::StageOccurrences* retained = nullptr)
 {
     const auto stage_id = id<core::StageId>("asset-stage");
     core::StageNode camera{.id = id<core::StageNodeId>("camera")};
@@ -1040,7 +1041,8 @@ void mount_asset_stage(core::RuntimePresentationSnapshot& snapshot,
         {core::RoomPresentationOwner{snapshot.current_room.value_or(id<core::RoomId>("hall"))},
          id<core::StageMountSlotId>("asset-stage")},
         stage_id};
-    core::StageOccurrences occurrences;
+    core::StageOccurrences local;
+    auto& occurrences = retained ? *retained : local;
     REQUIRE(occurrences.recompose(definitions, {mount}));
     snapshot.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
 }
@@ -1283,30 +1285,19 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
         assets::StructuredAssetDependencyIndex::build(package, "glsl-330", generation);
     CHECK_FALSE(has_code(index.diagnostics(), "assets.prefetch_missing_prepared_video_motion"));
 
-    core::LegacyWorldSnapshot snapshot;
+    core::RuntimePresentationSnapshot snapshot;
     const auto room = id<core::RoomId>("hall");
     snapshot.revision = core::PresentationSnapshotRevision::from_number(1);
     snapshot.current_room = room;
-    snapshot.environments.push_back(core::PresentationEnvironment{
-        .instance = id<core::PresentationEnvironmentInstanceId>("video"),
-        .owner = core::RoomPresentationOwner{room},
-        .material_property_owner = core::PropertyOwnerRef{room},
-        .stop_key = id<core::PresentationEnvironmentStopKey>("video-stop"),
-        .asset = std::nullopt,
-        .visual =
-            core::compiled::AnimationVisual{id<core::AnimationId>("video-loop"), std::nullopt},
-        .material = id<core::MaterialId>("sprite-material"),
-        .bounds = {0.0, 0.0, 1.0, 1.0},
-        .plane = core::PresentationPlane::WorldBackground,
-        .order = 0,
-        .clock = core::LayoutClockDomain::Gameplay,
-        .scroll_per_second = {0.0, 0.0},
-        .opacity = 1.0,
-        .visible = true,
-    });
-    mount_asset_stage(snapshot, {sprite_node(id<core::StageNodeId>("video"),
-                                             *snapshot.environments.front().visual,
-                                             id<core::MaterialId>("sprite-material"))});
+    core::compiled::AnimationVisual video_visual{id<core::AnimationId>("video-loop"), std::nullopt};
+    core::StageOccurrences occurrences;
+    const auto mount = [&](bool visible = true) {
+        auto sprite = sprite_node(id<core::StageNodeId>("video"), video_visual,
+                                  id<core::MaterialId>("sprite-material"));
+        sprite.visible = visible;
+        mount_asset_stage(snapshot, {std::move(sprite)}, &occurrences);
+    };
+    mount();
     assets::MandatoryAssetDependencyContext context;
     context.current_presentation = &snapshot;
     const auto collected = assets::MandatoryAssetDependencyCollector(index).collect(context);
@@ -1334,21 +1325,22 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
 
     AssetWorldPresentationResourceResolver resources(fixture.manager);
     resources.bind_package(package);
-    WorldPresentationBackend world(resources);
+    StagePresentationBackend world(resources);
+    StageTransitionBackend transitions(world);
     REQUIRE(world.reconcile(snapshot, {640.0f, 360.0f}));
-    REQUIRE(world.frame()->draws.size() == 1);
-    const auto& draw = world.frame()->draws.front();
-    REQUIRE(draw.raster_animation_frames.size() == 2);
-    REQUIRE(draw.raster_animation_frames[0].texture_lease.has_value());
-    CHECK_FALSE(draw.raster_animation_frames[1].texture_lease.has_value());
-    CHECK((*draw.raster_animation_frames[0].texture_lease)->path == frame_a);
+    REQUIRE(world.frame()->sprites.size() == 1);
+    const auto& draw = world.frame()->sprites.begin()->second.resource;
+    REQUIRE(draw.animation_frames.size() == 2);
+    REQUIRE(draw.animation_frames[0].texture_lease.has_value());
+    CHECK_FALSE(draw.animation_frames[1].texture_lease.has_value());
+    CHECK((*draw.animation_frames[0].texture_lease)->path == frame_a);
 
     core::RuntimeClockUpdate clock;
     world.realize(clock);
-    REQUIRE(world.frame()->base_world_composition_batch.commands().size() == 1);
-    CHECK(world.frame()->base_world_composition_batch.commands().front().texture.handle ==
-          draw.raster_animation_frames[0].texture.handle);
-    REQUIRE(world.frame()->draws.front().video_stream);
+    REQUIRE(world.frame()->outputs.front().batch.commands().size() == 1);
+    CHECK(world.frame()->outputs.front().batch.commands().front().texture.handle ==
+          draw.animation_frames[0].texture.handle);
+    REQUIRE(world.frame()->sprites.begin()->second.resource.video_stream);
     const auto video_decode_count = [&] {
         return std::ranges::count_if(fixture.textures.requests, [](const auto& request) {
             return request.path == frame_a && request.video_sample.has_value();
@@ -1360,7 +1352,7 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
     {
         clock.gameplay_time = std::chrono::milliseconds{75};
         world.realize(clock);
-        CHECK(world.frame()->draws.front().video_stream->state() ==
+        CHECK(world.frame()->sprites.begin()->second.resource.video_stream->state() ==
               assets::AssetRequestState::Pending);
         // A loop returning to the current image must not starve an unfinished browser seek.
         clock.gameplay_time = std::chrono::milliseconds{175};
@@ -1370,8 +1362,8 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
         world.realize(clock);
         fixture.run_until_idle();
         world.realize(clock);
-        REQUIRE(world.frame()->draws.front().texture_lease.has_value());
-        CHECK((*world.frame()->draws.front().texture_lease)->path == frame_a);
+        REQUIRE(world.frame()->sprites.begin()->second.displayed_lease.has_value());
+        CHECK((*world.frame()->sprites.begin()->second.displayed_lease)->path == frame_a);
         CHECK(std::ranges::any_of(fixture.textures.requests, [](const auto& request) {
             return request.video_sample && request.video_sample->time_ms == 100.0;
         }));
@@ -1379,22 +1371,18 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
         world.realize(clock);
         fixture.run_until_idle();
         world.realize(clock);
-        CHECK((*world.frame()->draws.front().texture_lease)->path == frame_a);
+        CHECK((*world.frame()->sprites.begin()->second.displayed_lease)->path == frame_a);
     }
     SECTION("video uses marker-bounded loops and prepared frame addressing")
     {
         snapshot.revision = core::PresentationSnapshotRevision::from_number(2);
-        auto* video_visual =
-            std::get_if<core::compiled::AnimationVisual>(&*snapshot.environments.front().visual);
-        REQUIRE(video_visual);
-        video_visual->playback =
+        video_visual.playback =
             core::MotionPlaybackPolicy{.repeat = core::MotionRepeat::Loop,
                                        .rate = 1.0,
                                        .clock = core::LayoutClockDomain::Gameplay,
                                        .initial_marker = "middle",
                                        .loop_range = core::MotionLoopRange{"middle", "end"}};
-        mount_asset_stage(snapshot, {sprite_node(id<core::StageNodeId>("video"), *video_visual,
-                                                 id<core::MaterialId>("sprite-material"))});
+        mount();
         REQUIRE(gate.begin_on_owner(snapshot).disposition ==
                 assets::MandatoryAssetGateDisposition::Pending);
         fixture.run_until_idle();
@@ -1403,8 +1391,7 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
         REQUIRE(marker_transaction);
         REQUIRE(marker_transaction->commit_on_owner(false));
         REQUIRE(world.reconcile(snapshot, {640.0f, 360.0f}));
-        const auto& entry = world.frame()->draws.front();
-        const WorldVisualOccurrence occurrence{entry.family, entry.stable_identity, entry.sublayer};
+        const auto occurrence = world.frame()->sprites.begin()->first;
         REQUIRE(world.motion_position(occurrence, clock));
         CHECK(world.motion_position(occurrence, clock).value().time_ms == 50);
         CHECK(world.motion_position(occurrence, clock).value().frame_count == 2);
@@ -1413,16 +1400,16 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
         clock.gameplay_time = std::chrono::milliseconds{140};
         world.realize(clock);
         CHECK(world.motion_position(occurrence, clock).value().time_ms == 70);
-        REQUIRE(world.control_motion(occurrence, SeekMotionFrame{0}, clock));
+        REQUIRE(transitions.control_motion(occurrence, StageMotionSeekFrame{0}, clock));
         CHECK(world.motion_position(occurrence, clock).value().time_ms == 0);
-        REQUIRE(world.control_motion(occurrence, SeekMotionTime{100}, clock));
+        REQUIRE(transitions.control_motion(occurrence, StageMotionSeekTime{100}, clock));
         CHECK(world.motion_position(occurrence, clock).value().frame_index == 1);
         CHECK(world.motion_position(occurrence, clock).value().time_ms == 100);
     }
     SECTION("hidden occurrences suspend decode and catch up without restarting their epoch")
     {
         snapshot.revision = core::PresentationSnapshotRevision::from_number(2);
-        snapshot.environments.front().visible = false;
+        mount(false);
         REQUIRE(world.reconcile(snapshot, {640.0f, 360.0f}));
         world.retain_only({});
         clock.gameplay_time = std::chrono::milliseconds{75};
@@ -1430,28 +1417,31 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
         fixture.run_until_idle();
         CHECK(video_decode_count() == 1);
         snapshot.revision = core::PresentationSnapshotRevision::from_number(3);
-        snapshot.environments.front().visible = true;
+        mount();
         REQUIRE(world.reconcile(snapshot, {640.0f, 360.0f}));
         world.retain_only({});
         clock.gameplay_time = std::chrono::milliseconds{125};
         world.realize(clock);
+        REQUIRE(world.frame()->sprites.size() == 1);
+        CHECK(world.motion_position(world.frame()->sprites.begin()->first, clock).value().time_ms ==
+              125);
         fixture.run_until_idle();
         world.realize(clock);
-        CHECK((*world.frame()->draws.front().texture_lease)->path == frame_a);
+        CHECK((*world.frame()->sprites.begin()->second.displayed_lease)->path == frame_a);
     }
     SECTION("hiding cancels an in-flight decode even when a tooling observer retains the stream")
     {
-        const auto stream = world.frame()->draws.front().video_stream;
+        const auto stream = world.frame()->sprites.begin()->second.resource.video_stream;
         clock.gameplay_time = std::chrono::milliseconds{75};
         world.realize(clock);
         REQUIRE(stream->state() == assets::AssetRequestState::Pending);
         snapshot.revision = core::PresentationSnapshotRevision::from_number(2);
-        snapshot.environments.front().visible = false;
+        mount(false);
         REQUIRE(world.reconcile(snapshot, {640.0f, 360.0f}));
         world.retain_only({});
         CHECK(stream->state() == assets::AssetRequestState::Ready);
         fixture.run_until_idle();
-        CHECK(world.take_media_diagnostics().empty());
+        CHECK(world.take_diagnostics().empty());
     }
     SECTION("reset reconstructs a fresh video stream and phase")
     {
@@ -1459,7 +1449,7 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
         REQUIRE(world.reconcile(snapshot, {640.0f, 360.0f}));
         clock.gameplay_time = std::chrono::milliseconds{175};
         world.realize(clock);
-        CHECK((*world.frame()->draws.front().texture_lease)->path == frame_a);
+        CHECK((*world.frame()->sprites.begin()->second.displayed_lease)->path == frame_a);
         CHECK(video_decode_count() == 1);
     }
     SECTION("frame failure is terminal and diagnosed once without repeated decode requests")
@@ -1469,13 +1459,13 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
         world.realize(clock);
         fixture.run_until_idle();
         world.realize(clock);
-        CHECK(world.frame()->draws.front().video_stream->state() ==
+        CHECK(world.frame()->sprites.begin()->second.resource.video_stream->state() ==
               assets::AssetRequestState::Failed);
-        CHECK_FALSE(world.take_media_diagnostics().empty());
+        CHECK_FALSE(world.take_diagnostics().empty());
         world.realize(clock);
-        CHECK(world.take_media_diagnostics().empty());
+        CHECK(world.take_diagnostics().empty());
         CHECK(video_decode_count() == 2);
-        CHECK((*world.frame()->draws.front().texture_lease)->path == frame_a);
+        CHECK((*world.frame()->sprites.begin()->second.displayed_lease)->path == frame_a);
     }
     gate.clear_package_on_owner();
 }

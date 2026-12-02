@@ -15,7 +15,7 @@ export function animationDuration(motion: AnimationMotion): number {
   return animationMotionDurationMs(motion) ?? 0;
 }
 
-// This is the authoring manipulation counterpart of WorldPresentationBackend's raster_phase.
+// This is the authoring manipulation counterpart of the Stage runtime's raster motion sampling.
 export function advanceAnimationTime(
   motion: AnimationMotion,
   policy: MotionPolicy,

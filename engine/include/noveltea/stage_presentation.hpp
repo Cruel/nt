@@ -139,6 +139,20 @@ struct RealizedStageFrame {
     std::map<core::StageOccurrenceId, StageSurfacePass> layout_surfaces;
     std::map<core::StageOccurrenceId, StageSurfacePass> layout_surface_materials;
     std::map<StageSpriteKey, StageSpriteResource> sprites;
+    // Hidden mounted Animation occurrences retain clock anchors, not media
+    // leases or decoders. A reappearance resumes its elapsed phase without keeping an
+    // invisible video decoder alive. Removing the node drops the anchor.
+    struct DormantMotion {
+        core::compiled::AnimationVisual source;
+        core::LayoutClockDomain clock;
+        std::optional<std::chrono::microseconds> started_at;
+        std::optional<long double> anchor_ms;
+        bool paused = false;
+        std::string resource_key;
+        std::uint64_t initial_ms = 0;
+        std::optional<std::pair<std::uint64_t, std::uint64_t>> loop_ms;
+    };
+    std::map<StageSpriteKey, DormantMotion> dormant_motions;
     std::map<core::AssetId, PreparedSpriteVisual> alpha_masks;
     struct HotspotHighlight {
         core::PresentationHotspot definition;

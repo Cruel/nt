@@ -224,8 +224,13 @@ WorldPointerEventResult StageInputController::handle(const WorldPointerEvent& ev
             }
         }
     }
-    if (!result.target && !touch)
+    if (!result.target && !touch) {
         refresh_hover();
+        if (capture.canceled) {
+            result.hit_test_performed = true;
+            result.hit = m_hovered ? m_hovered->ref : std::nullopt;
+        }
+    }
     return finish();
 }
 

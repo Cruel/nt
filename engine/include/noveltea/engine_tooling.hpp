@@ -131,6 +131,13 @@ public:
     // True only when the host explicitly requested quit (Escape/close), not
     // for arbitrary Engine tick or renderer failures. Read-only lifecycle probe.
     [[nodiscard]] static bool host_quit_requested(const Engine& engine) noexcept;
+#if !defined(NDEBUG)
+    // Debug player certification only: queue a desired transform through the
+    // same generation-qualified RuntimeCommandGateway as internal host probes.
+    // No mutation of realized frames, renderer state, or public Lua API.
+    [[nodiscard]] static bool queue_smoke_stage_position(Engine& engine, std::string_view stage,
+                                                         std::string_view root_node, Vec3 position);
+#endif
 #if NOVELTEA_ENABLE_DEVTOOLS
     [[nodiscard]] static std::span<const std::string_view> devtools_capabilities() noexcept;
     [[nodiscard]] static core::Result<devtools::DevtoolsSnapshot, core::Diagnostic>

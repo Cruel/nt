@@ -4688,6 +4688,38 @@ bool EngineTooling::host_quit_requested(const Engine& engine) noexcept
     return engine.m_impl->m_platform.should_quit();
 }
 
+#if !defined(NDEBUG)
+bool EngineTooling::queue_smoke_stage_position(Engine& engine, std::string_view stage_id,
+                                               std::string_view root_node, Vec3 position)
+{
+    auto& impl = *engine.m_impl;
+    auto* running = impl.m_game_host.running_game();
+    const auto* frame = impl.m_stage_presentation.frame();
+    if (!running || !frame || !frame->snapshot || !std::isfinite(position.x) ||
+        !std::isfinite(position.y) || !std::isfinite(position.z))
+        return false;
+    const core::MountedStageNode* selected = nullptr;
+    for (const auto& stage : frame->snapshot->stages) {
+        if (stage.stage.text() != stage_id || !core::stage_has_visible_viewport(stage))
+            continue;
+        for (const auto& node : stage.nodes) {
+            if (node.parent || node.key.address.terminal.size() != 1 ||
+                node.key.address.terminal.front().text() != root_node)
+                continue;
+            if (selected)
+                return false;
+            selected = &node;
+        }
+    }
+    if (!selected)
+        return false;
+    core::TransformOverride transform;
+    transform.position = position;
+    return static_cast<bool>(running->session().gateway().request_stage_node_transform(
+        selected->occurrence, selected->key, transform));
+}
+#endif
+
 bool EngineTooling::request_screenshot(Engine& engine, std::string path,
                                        ToolingScreenshotOptions options)
 {

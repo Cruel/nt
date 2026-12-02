@@ -36,10 +36,16 @@ with a per-channel tolerance of 12 and an attributable failure message.
   position and zoom; interior and vacated-edge samples witness parallax.
 * A-click: click the first Composition's Input Region to navigate to the Room
   with the alternate camera, then check the same panned and zoomed pixels.
+* A-dolly: queue twenty camera translations on the same mounted Stage; far and
+  near pixels separate by the expected parallax displacement.
 * B: textured primitive meshes, foreground Canvas, rear/front billboard depth
   ordering, and an angled RmlUi LayoutSurface with an engine-2d tint Material.
 * B-staged: the same hybrid Room staged by a Scene, with a Screen UI text
   background sample that distinguishes it from exploration.
+* B-cross and B-cross-staged: queue twenty translations of the same rear
+  billboard occurrence through the box depth, then check that the green
+  sprite replaces the previously occluding red box at the sampled pixel.
+  The second variant retains the staged Scene dialogue.
 * B-hover, B-click and B-leave: the angled panel changes color on hover,
   click and the authored `pointer_leave` event, respectively. The checks also
   require the SDL cursor to be hidden on hover/click and restored on leave.
@@ -53,10 +59,14 @@ The complete ten-variant Linux/Xvfb run passed all ten package readbacks,
 are in `build/reports/spatial-reference-662-interactive-final/`. The native
 quad-batching smoke and report tests also passed on the updated build.
 
-These rendered witnesses are not the completed #662 certification. A-click
-demonstrates navigation to a different authored camera, not a continuous
-finite camera operation on the same Stage. B uses two static billboard
-occurrences rather than one Character sprite moving through the geometry.
+The three dynamic variants also passed independent package readback, sixteen
+pixel regions and three complete command schedules on Linux/Xvfb. Reports
+are in `build/reports/spatial-662-dynamic/`. Their Debug-only driver queues
+the normal RuntimeCommandGateway desired Stage Node transform; it does not
+modify renderer state or add public authoring animation APIs. The zoom
+witness remains an alternate authored camera; the live pan and depth crossing
+use the same mounted occurrences.
+
 The reverse Stage-to-family projection and the family-based mandatory visual
 resource fallback have been deleted. Mounted Stage Visuals supply motion
 readiness and Sprite track dependencies; finite Sprite Material operations
@@ -69,8 +79,10 @@ Room lowering drafts. Mounted semantic bindings identify subjects for motion,
 gestures, checkpoint activity and hotspot resource preparation; camera effects
 sample the mounted Camera geometry. The historical transition suite now runs
 against the Stage backends, including finite motion endpoints and transient
-Sprite playback controls. The legacy transition backend has been deleted;
-remaining historical presentation witnesses still need Stage-native replacements. Run the complete
+Sprite playback controls. Both legacy backends and their test-only family snapshot and operation
+scaffolding have been deleted. Historical presentation tests now use Room
+lowering and real Stage realization, including same-revision resource
+replacement, hidden Animation clocks and visual-alpha input. Run the complete
 acceptance matrix and matched-host performance comparison before closing #662.
 
 ## Initial performance rerun

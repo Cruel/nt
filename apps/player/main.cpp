@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cctype>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -49,6 +50,39 @@ struct SmokePointerEvent {
     int x;
     int y;
 };
+
+struct SmokeStagePosition {
+    std::uint32_t frame;
+    std::string stage;
+    std::string node;
+    noveltea::Vec3 position;
+};
+
+std::optional<std::vector<SmokeStagePosition>> read_smoke_stage_positions(const char* path,
+                                                                          std::uint32_t limit)
+{
+    std::vector<SmokeStagePosition> events;
+    if (!path || !*path)
+        return events;
+    std::ifstream stream(path);
+    if (!stream)
+        return std::nullopt;
+    std::string line;
+    while (std::getline(stream, line)) {
+        SmokeStagePosition event{};
+        std::istringstream row(line);
+        std::string extra;
+        if (!(row >> event.frame >> event.stage >> event.node >> event.position.x >>
+              event.position.y >> event.position.z) ||
+            row >> extra || event.frame == 0 || event.frame >= limit ||
+            (!events.empty() && event.frame < events.back().frame) ||
+            !std::isfinite(event.position.x) || !std::isfinite(event.position.y) ||
+            !std::isfinite(event.position.z))
+            return std::nullopt;
+        events.push_back(std::move(event));
+    }
+    return stream.eof() ? std::optional{std::move(events)} : std::nullopt;
+}
 
 // Input witnesses traverse the normal SDL queue, host input routing and
 // runtime dispatch. They must not call the picking or layout internals.
@@ -583,8 +617,15 @@ int main(int argc, char** argv)
     const char* smoke_pointer_path = std::getenv("NOVELTEA_PLAYER_SMOKE_POINTERS");
     const auto smoke_pointers =
         read_smoke_pointer_events(smoke_pointer_path, player_tooling.frame_limit);
+    const char* smoke_stage_path = std::getenv("NOVELTEA_PLAYER_SMOKE_STAGE_POSITIONS");
+    const auto smoke_positions =
+        read_smoke_stage_positions(smoke_stage_path, player_tooling.frame_limit);
     if (!smoke_pointers || (smoke_pointer_path && (!smoke_screenshot || !*smoke_screenshot))) {
         std::fprintf(stderr, "[player] invalid smoke pointer schedule\n");
+        return 2;
+    }
+    if (!smoke_positions || (smoke_stage_path && (!smoke_screenshot || !*smoke_screenshot))) {
+        std::fprintf(stderr, "[player] invalid smoke Stage position schedule\n");
         return 2;
     }
     if (smoke_screenshot && *smoke_screenshot && player_tooling.frame_limit == 0) {
@@ -636,9 +677,21 @@ int main(int argc, char** argv)
     if (smoke_screenshot && *smoke_screenshot) {
         std::uint32_t frame = 0;
         std::size_t next_pointer = 0;
+        std::size_t next_position = 0;
         bool requested = false;
         while (engine->is_running()) {
             ++frame;
+            while (next_position < smoke_positions->size() &&
+                   (*smoke_positions)[next_position].frame == frame) {
+                const auto& sample = (*smoke_positions)[next_position++];
+                if (!noveltea::EngineTooling::queue_smoke_stage_position(
+                        *engine, sample.stage, sample.node, sample.position)) {
+                    std::fprintf(stderr, "[player] smoke Stage position rejected at frame %u\n",
+                                 frame);
+                    engine->shutdown();
+                    return 4;
+                }
+            }
             while (next_pointer < smoke_pointers->size() &&
                    (*smoke_pointers)[next_pointer].frame == frame) {
                 if (!push_smoke_pointer_event((*smoke_pointers)[next_pointer++])) {
@@ -659,6 +712,8 @@ int main(int argc, char** argv)
             if (smoke_pointer_path && frame == player_tooling.frame_limit)
                 std::fprintf(stderr, "NOVELTEA_SMOKE_CURSOR_VISIBLE=%d\n",
                              SDL_CursorVisible() ? 1 : 0);
+            if (smoke_stage_path && frame == player_tooling.frame_limit)
+                std::fprintf(stderr, "NOVELTEA_SMOKE_STAGE_POSITIONS_QUEUED=%zu\n", next_position);
         }
         engine->shutdown();
         if (!requested || !std::filesystem::is_regular_file(smoke_screenshot, error) || error) {

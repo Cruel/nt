@@ -92,11 +92,6 @@ private:
     std::optional<std::uint64_t> m_preview_sample_time_ms;
 };
 
-struct WorldFittedRect {
-    Rect rect{};
-    Rect uv{0.0f, 0.0f, 1.0f, 1.0f};
-};
-
 struct WorldProjectedRect {
     Rect rect{};
     float rotation_degrees = 0.0f;
@@ -110,8 +105,6 @@ public:
     [[nodiscard]] static WorldProjectedRect
     project_room_rect(const core::compiled::NormalizedRect& bounds,
                       const core::PresentationCamera& camera, Size viewport) noexcept;
-    [[nodiscard]] static WorldFittedRect fit_background(Size viewport, Size texture,
-                                                        core::compiled::BackgroundFit fit) noexcept;
 };
 
 struct OrderedWorldOverlayBatch {

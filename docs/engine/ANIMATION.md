@@ -82,7 +82,7 @@ within the motion; `start` and `end` are implicit markers. Markers never invoke 
 
 `StructuredPrefetch` expands sprite motions into ordinary Image Asset dependencies. Mandatory
 publication pins selected sprite frames and the Engine2D Material before realization.
-`AssetWorldPresentationResourceResolver` resolves those leases, and `WorldPresentationBackend`
+`AssetWorldPresentationResourceResolver` resolves those leases, and `StagePresentationBackend`
 samples the texture through the existing raster quad/Engine2D Material path. Source frame dimensions
 do not change occurrence placement.
 

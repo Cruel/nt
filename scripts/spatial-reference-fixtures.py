@@ -28,8 +28,16 @@ POINTERS = {
     "b-front": [(80, "move", 840, 360), (81, "down", 840, 360), (82, "up", 840, 360)],
     "b-occluded": [(80, "move", 490, 360), (81, "down", 490, 360), (82, "up", 490, 360)],
 }
-VARIANTS = ("a", "a-pan", "a-click", "b", "b-staged", "b-hover", "b-click", "b-leave",
-            "b-front", "b-occluded")
+# Debug-player input schedule: each position goes through the normal queued
+# Stage transform command, not a renderer-side override.
+POSITIONS = {
+    "a-dolly": [(80 + i, "layered", "camera", 6 * i, 0, 0) for i in range(1, 21)],
+    "b-cross": [(80 + i, "world", "billboard-behind", -1, 0, -1.5 + 0.15 * i)
+                for i in range(1, 21)],
+}
+POSITIONS["b-cross-staged"] = POSITIONS["b-cross"]
+VARIANTS = ("a", "a-pan", "a-click", "a-dolly", "b", "b-staged", "b-hover",
+            "b-click", "b-leave", "b-front", "b-occluded", "b-cross", "b-cross-staged")
 
 
 def package(output, cli, variant):
@@ -38,7 +46,7 @@ def package(output, cli, variant):
     source = directory / "source"
     family = variant.split("-")[0]
     shutil.copytree(ROOT / "tests/projects" / f"spatial-reference-{family}", source)
-    if variant in ("a-pan", "b-staged"):
+    if variant in ("a-pan", "b-staged", "b-cross-staged"):
         manifest_path = source / "project.yaml"
         manifest = manifest_path.read_text()
         entrypoint = "entrypoint:\n  kind: room\n  id: hall\n"
@@ -107,6 +115,12 @@ def capture(output, player, variant):
         schedule = directory / "pointer-events.txt"
         schedule.write_text("".join(" ".join(map(str, event)) + "\n" for event in POINTERS[variant]))
         env["NOVELTEA_PLAYER_SMOKE_POINTERS"] = str(schedule)
+    env.pop("NOVELTEA_PLAYER_SMOKE_STAGE_POSITIONS", None)
+    if variant in POSITIONS:
+        schedule = directory / "stage-positions.txt"
+        schedule.write_text("".join(" ".join(map(str, event)) + "\n"
+                                    for event in POSITIONS[variant]))
+        env["NOVELTEA_PLAYER_SMOKE_STAGE_POSITIONS"] = str(schedule)
     with (directory / "player-stderr.log").open("w") as log:
         subprocess.run(
             [player, "--player-config", directory / "player.json", "--smoke-run-runtime"],
@@ -140,6 +154,15 @@ def verify(output, variant):
             ("flattened shader output", 530, 390, (60, 120, 240)),
             ("flattened inset", 620, 425, (56, 16, 32)),
         ]
+    elif variant == "a-dolly":
+        samples = [
+            ("same-stage far layer retains right interior", 235, 190, COLORS["blue"]),
+            ("same-stage near layer vacates right interior", 235, 430, (32, 36, 44)),
+            ("same-stage near layer shifts left", 70, 430, COLORS["red"]),
+            ("same-stage far layer vacates right edge", 280, 190, (32, 36, 44)),
+            ("first composition instance", 485, 175, COLORS["green"]),
+            ("second composition instance", 800, 175, COLORS["green"]),
+        ]
     elif variant in ("a-pan", "a-click"):
         # Authored alternate camera: pan 120 reference units, zoom 1.1.
         # The far layer translates by half the camera pan, the near layer
@@ -157,11 +180,13 @@ def verify(output, variant):
                        "b-leave": (8, 16, 224)}.get(variant, (60, 120, 240))
         samples = [
             ("foreground canvas", 100, 100, COLORS["white"]),
-            ("opaque box occludes rear billboard", 490, 360, COLORS["red"]),
+            ("billboard depth crossing" if variant in ("b-cross", "b-cross-staged")
+             else "opaque box occludes rear billboard", 490, 360,
+             COLORS["green"] if variant in ("b-cross", "b-cross-staged") else COLORS["red"]),
             ("front billboard occludes plane", 840, 360, COLORS["green"]),
             ("angled LayoutSurface Material output", 870, 165, panel_color),
         ]
-        if variant == "b-staged":
+        if variant in ("b-staged", "b-cross-staged"):
             samples.append(("screen dialogue background", 1000, 675, (17, 20, 24)))
         else:
             samples.append(("exploration without dialogue", 1000, 675, (32, 36, 44)))
@@ -181,6 +206,11 @@ def verify(output, variant):
                         f"expected {expected} ±12, got {actual}"
                     )
         print(f"{variant}: {label}: pass")
+    if variant in POSITIONS:
+        log = (output / variant / "player-stderr.log").read_text()
+        if f"NOVELTEA_SMOKE_STAGE_POSITIONS_QUEUED={len(POSITIONS[variant])}" not in log:
+            raise RuntimeError(f"{variant}: incomplete Stage transform command schedule")
+        print(f"{variant}: complete Stage transform command schedule: pass")
     if variant in ("b-hover", "b-click", "b-leave"):
         visible = int(variant == "b-leave")
         log = (output / variant / "player-stderr.log").read_text()

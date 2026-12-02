@@ -478,7 +478,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             }
             if (old && old->visual.source == visual.source &&
                 old->visual.material == visual.material && old->visual.tracks == visual.tracks &&
-                !refresh_resources) {
+                old->visual.clock == visual.clock && !refresh_resources) {
                 auto reused = *old;
                 if (reused.visual.automatic_track != visual.automatic_track)
                     reused.automatic_started_at.reset();
@@ -577,6 +577,30 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     sprite.motion_phase_ms = phase;
                 }
             }
+            if (!old && previous && visual.source) {
+                const auto dormant = previous->dormant_motions.find(key);
+                const auto* animation =
+                    std::get_if<core::compiled::AnimationVisual>(&*visual.source);
+                if (dormant != previous->dormant_motions.end() && animation) {
+                    const auto& epoch = dormant->second;
+                    if (epoch.source == *animation && epoch.clock == motion_policy(sprite).clock &&
+                        (epoch.resource_key.empty() ||
+                         (epoch.resource_key == sprite.resource.animation_key &&
+                          epoch.initial_ms == sprite.resource.motion_initial_ms &&
+                          epoch.loop_ms == sprite.resource.motion_loop_ms))) {
+                        sprite.started_at = epoch.started_at;
+                        sprite.motion_anchor_ms = epoch.anchor_ms;
+                        sprite.motion_paused = epoch.paused;
+                        if (!sprite.resource.video_stream && m_clock &&
+                            !sprite.resource.animation_frames.empty()) {
+                            const auto phase = desired_motion_phase(sprite, *m_clock);
+                            const auto& selected = motion_frame(sprite.resource, phase);
+                            set_displayed(sprite, selected.texture, selected.texture_lease);
+                            sprite.motion_phase_ms = phase;
+                        }
+                    }
+                }
+            }
             if (old && old->visual.material == sprite.visual.material)
                 sprite.material_started_at = old->material_started_at;
             if (old && old->visual.material == sprite.visual.material)
@@ -630,6 +654,36 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 sprite.oscillation_started_at = old->oscillation_started_at;
             candidate->sprites.emplace(key, std::move(sprite));
         }
+        const auto validate_alpha =
+            [&](const auto& targets) -> core::Result<void, core::Diagnostics> {
+            for (const auto& target : targets) {
+                if (!target.region.admits_input || !target.region.sample_visual_alpha)
+                    continue;
+                const auto sprite = std::find_if(
+                    candidate->sprites.rbegin(), candidate->sprites.rend(), [&](const auto& entry) {
+                        return entry.first.node == target.node && entry.second.visual.source;
+                    });
+                if (sprite != candidate->sprites.rend()) {
+                    const auto& resource = sprite->second.resource;
+                    const bool covered =
+                        resource.video_stream ? resource.video_stream->has_alpha_mask()
+                        : resource.animation_frames.empty()
+                            ? resource.texture && resource.texture->alpha_coverage.has_value()
+                            : std::ranges::all_of(resource.animation_frames, [](const auto& frame) {
+                                  return frame.texture.alpha_coverage.has_value();
+                              });
+                    if (covered)
+                        continue;
+                }
+                return failure<void>(
+                    "presentation.visual_alpha_coverage_unavailable",
+                    "Input Region requires resident coverage for its owning Visual");
+            }
+            return core::Result<void, core::Diagnostics>::success();
+        };
+        auto alpha = world ? validate_alpha(world->regions) : validate_alpha(geometry.regions);
+        if (!alpha)
+            return Result::failure(std::move(alpha).error());
         for (const auto* input : regions) {
             const auto& region = *input;
             // When a region follows a visual's alpha, its current animation/video
@@ -848,6 +902,44 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             realized.surface = std::move(surface).value();
         }
         candidate->outputs.push_back(std::move(realized));
+    }
+    for (const auto& stage : candidate->snapshot->stages) {
+        for (const auto& node : stage.nodes) {
+            for (std::size_t index = 0; index < node.attachments.size(); ++index) {
+                const auto* visual = std::get_if<core::Visual>(&node.attachments[index]);
+                const StageSpriteKey key{node.occurrence, index};
+                if (!visual || !visual->source || candidate->sprites.contains(key))
+                    continue;
+                const auto* animation =
+                    std::get_if<core::compiled::AnimationVisual>(&*visual->source);
+                if (!animation)
+                    continue;
+                const auto domain =
+                    animation->playback ? animation->playback->clock : visual->clock;
+                RealizedStageFrame::DormantMotion epoch{*animation, domain, {}, {},
+                                                        false,      {},     0,  {}};
+                if (previous) {
+                    const auto live = previous->sprites.find(key);
+                    const auto hidden = previous->dormant_motions.find(key);
+                    if (live != previous->sprites.end() &&
+                        live->second.visual.source == visual->source &&
+                        motion_policy(live->second).clock == domain) {
+                        const auto& sprite = live->second;
+                        epoch.started_at = sprite.started_at;
+                        epoch.anchor_ms = sprite.motion_anchor_ms;
+                        epoch.paused = sprite.motion_paused;
+                        epoch.resource_key = sprite.resource.animation_key;
+                        epoch.initial_ms = sprite.resource.motion_initial_ms;
+                        epoch.loop_ms = sprite.resource.motion_loop_ms;
+                    } else if (hidden != previous->dormant_motions.end() &&
+                               hidden->second.source == *animation &&
+                               hidden->second.clock == domain) {
+                        epoch = hidden->second;
+                    }
+                }
+                candidate->dormant_motions.emplace(key, std::move(epoch));
+            }
+        }
     }
     if (metadata && !metadata->hotspots.empty()) {
         auto prepared =
@@ -1758,6 +1850,9 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& clock)
             continue;
         if (!visited.insert(frame.get()).second)
             continue;
+        for (auto& [_, epoch] : frame->dormant_motions)
+            if (!epoch.started_at)
+                epoch.started_at = clock_time(clock, epoch.clock);
         for (auto& [key, highlight] : frame->highlights) {
             if (!highlight.gameplay_start)
                 highlight.gameplay_start = clock.gameplay_time;

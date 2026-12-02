@@ -649,12 +649,4 @@ WorldPresentationLayoutPolicy::project_room_rect(const core::compiled::Normalize
     return {command.rect, command.rotation_degrees, command.rotation_origin};
 }
 
-WorldFittedRect
-WorldPresentationLayoutPolicy::fit_background(Size viewport, Size texture,
-                                              core::compiled::BackgroundFit fit) noexcept
-{
-    const auto fitted = core::fit_canvas_raster(viewport, texture, fit);
-    return {fitted.bounds, fitted.source_uv};
-}
-
 } // namespace noveltea

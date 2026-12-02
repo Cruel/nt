@@ -16,7 +16,7 @@ The public interpolation primitive is `noveltea::animation::TweenService` in
 `engine/include/noveltea/animation/tween_service.hpp`. It is an engine animation-layer utility, not a
 core-domain service and not an `Engine`-global broker.
 
-Each realization backend owns the service instances it needs. `WorldTransitionBackend` currently owns
+Each realization backend owns the service instances it needs. `StageTransitionBackend` currently owns
 one instance for the gameplay clock and one for the unscaled-presentation clock. This arrangement
 means gameplay-paused animation freezes without pausing menu/UI animation, while no string owner or
 global channel registry is required.
@@ -80,7 +80,7 @@ These are API/lifetime improvements, not blockers for the current backend-local 
 
 ## Current use
 
-`WorldTransitionBackend` uses linear `0..1` tracks for complete world transitions and targeted
+`StageTransitionBackend` uses linear `0..1` tracks for complete world transitions and targeted
 background, actor, and Layout operations. Rendering maps the sampled scalar to opacity, rectangle
 interpolation, and transition composite progress. The backend advances each track from the operation's
 declared gameplay or unscaled-presentation clock and reports completion through the existing typed
@@ -101,7 +101,7 @@ Room Environments, Interactables, and Character layers. These are the canonical 
 inputs; retired sprite/image compatibility fields are not dual-read. Realization reuses mandatory Asset publication, `AssetWorldPresentationResourceResolver`,
 retained texture/Material leases, and the raster quad/Engine2D Material path.
 
-`WorldPresentationBackend` owns occurrence-local epochs. A Visual's explicit playback policy selects
+`StagePresentationBackend` owns occurrence-local epochs. A Visual's explicit playback policy selects
 its clock/rate/repetition/initial marker; otherwise the Environment's clock or gameplay time applies.
 Character raster identity includes the actor occurrence and stable layer ID, unlike actor-wide idle
 and automatic-clip epochs. Explicit clip Visual overrides sample at frame-local choreography time;
