@@ -476,6 +476,48 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     rejected = envelope('--project', str(spatial), 'validate', code=4)
     assert any('cycle' in d['message'].lower() for d in rejected['diagnostics']), rejected
 
+    # Validate Material applications in their effective Stage space, not just in
+    # the Composition record where the application was authored.
+    inner.write_text(box)
+    materials = spatial / 'records/materials'
+    materials.mkdir(exist_ok=True)
+    (materials / 'stage-material.yaml').write_text(
+        'id: stage-material\nlabel: Stage Material\ndata:\n'
+        '  base: {kind: preset, preset: engine-2d}\n'
+        '  displayName: Stage Material\n  parameters: {}\n  textures: {}\n')
+    application = '{material: stage-material, parameters: {}, textures: {}}'
+    visual_node = ('    - id: material-visual\n'
+                   '      visual: {kind: image, image: stress-image-1}\n'
+                   f'      materialApplication: {application}\n')
+    world = stages / 'hall-world.yaml'
+    hud = stages / 'hud.yaml'
+    world_text, hud_text = world.read_text(), hud.read_text()
+    material_composition = compositions / 'material-visual.yaml'
+    material_composition.write_text(
+        'id: material-visual\nlabel: Material Visual\ndata:\n  nodes:\n' + visual_node)
+    hud.write_text(hud_text + '    - id: material-instance\n      composition: material-visual\n')
+    envelope('--project', str(spatial), 'validate')
+    world.write_text(world_text + visual_node)
+    rejected = envelope('--project', str(spatial), 'validate', code=4)
+    assert any('World Visual' in d['message'] for d in rejected['diagnostics']), rejected
+    world.write_text(world_text)
+    outer = compositions / 'outer.yaml'
+    outer_text = outer.read_text()
+    outer.write_text(outer_text + '    - id: material-instance\n      composition: material-visual\n')
+    rejected = envelope('--project', str(spatial), 'validate', code=4)
+    assert any('World Visual' in d['message'] for d in rejected['diagnostics']), rejected
+    outer.write_text(outer_text)
+    mesh_node = ('    - id: material-mesh\n      mesh:\n        primitive: box\n'
+                 f'        materialApplication: {application}\n')
+    world.write_text(world_text + mesh_node)
+    envelope('--project', str(spatial), 'validate', code=4)
+    world.write_text(world_text)
+    unused = compositions / 'material-mesh.yaml'
+    unused.write_text('id: material-mesh\nlabel: Material Mesh\ndata:\n  nodes:\n' + mesh_node)
+    envelope('--project', str(spatial), 'validate', code=4)
+    unused.unlink()
+    envelope('--project', str(spatial), 'validate')
+
     # Font coverage is a public validation contract, not only static YAML admission.
     coverage_root = root / 'font-coverage'
     envelope('project', 'create', str(coverage_root), '--name', 'Native Font Coverage')

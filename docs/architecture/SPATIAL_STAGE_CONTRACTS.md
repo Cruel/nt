@@ -86,6 +86,12 @@ input. Hit results carry the live node and region IDs, local/world point, distan
 3D, and optional UV and normal. Alpha-masked regions require an available sample meeting
 the threshold; opaque geometry can occlude a 3D hit without providing an input region.
 
+Editor viewport selection is distinct from gameplay input: visible viewport outputs are
+searched top-to-bottom until a visual is hit, including decorative/non-input-admitting
+visuals. Selection is clipped to the visible viewport and excludes render-surface outputs.
+World selection chooses the nearest intersecting visual; exact depth ties favor the later
+draw, matching LEQUAL depth testing. Nested Composition visuals remain read-only selections.
+
 World output evaluation derives the camera matrices, ordered draw geometry and Input
 Region transforms from one evaluated mount. A primitive box is centered on the local
 origin, with full extents from its size. A primitive plane lies in local XY at Z=0,
@@ -206,8 +212,12 @@ the output's declared stacking position. Render Surface outputs produce the same
 image without adding a viewport composite. Input selection walks that same ordered output list
 and ray-picks the topmost admitting World output. Stage frames pin the mesh texture leases
 through admission, composition and predecessor retirement. The built-in mesh pipeline currently
-supports raster textures and tint. Authored World Materials and separate video alpha masks
-report an admission error. A World camera pose transition samples the owning node in both
+supports raster textures and tint. Mesh Material applications are rejected during Stage and
+Composition validation, as are Visual Material applications in effective World3D space
+(including nested Compositions). Space-independent Visual Material applications remain valid
+in Compositions that are used by Canvas Stages. LayoutSurface Materials on World planes remain
+supported. Separate World video alpha masks report an admission error. A World camera pose
+transition samples the owning node in both
 retained revisions. It interpolates translation, pivot and scale linearly and orientation by
 quaternion SLERP, then reevaluates the projected geometry, billboard poses, transparent order
 and ray-picking camera together. Both endpoints require the same parent pose and scale signs.

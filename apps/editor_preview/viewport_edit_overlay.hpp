@@ -25,6 +25,17 @@ struct EditOperation {
 [[nodiscard]] Vec3 authored_euler(core::Quaternion rotation);
 [[nodiscard]] std::optional<Vec2> project_world_point(const core::WorldStageOutputFrame& output,
                                                       Vec3 world);
+
+struct ViewportPickOutput {
+    const core::CanvasStageOutputFrame& canvas;
+    const core::WorldStageOutputFrame* world = nullptr;
+    bool surface = false;
+};
+
+[[nodiscard]] const core::MountedStageNode*
+pick_viewport_node(const core::StageSnapshot& snapshot, std::span<const ViewportPickOutput> outputs,
+                   Rect visible_viewport, Vec2 point);
+
 enum class WorkspaceCameraAction {
     Pan,
     Zoom,

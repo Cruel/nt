@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 
 namespace noveltea::editor_preview {
@@ -71,6 +72,64 @@ std::optional<Vec2> project_world_point(const core::WorldStageOutputFrame& outpu
         return std::nullopt;
     return Vec2{output.viewport.x + (projected.x / w + 1) * output.viewport.width / 2,
                 output.viewport.y + (1 - projected.y / w) * output.viewport.height / 2};
+}
+
+const core::MountedStageNode* pick_viewport_node(const core::StageSnapshot& snapshot,
+                                                 std::span<const ViewportPickOutput> outputs,
+                                                 Rect visible_viewport, Vec2 point)
+{
+    if (!visible_viewport.contains(point))
+        return nullptr;
+    for (auto output = outputs.rbegin(); output != outputs.rend(); ++output) {
+        if (output->surface || !output->canvas.viewport.contains(point))
+            continue;
+        std::optional<core::StageOccurrenceId> hit;
+        if (output->world) {
+            const auto& geometry = *output->world;
+            const auto ray = core::camera_ray(geometry.projection, geometry.camera_world,
+                                              geometry.viewport, point);
+            float nearest = std::numeric_limits<float>::infinity();
+            if (ray)
+                for (const auto& draw : geometry.draws) {
+                    std::optional<core::SpatialIntersection> intersection;
+                    if (const auto* rect = std::get_if<Rect>(&draw.shape))
+                        intersection = core::intersect_rectangle(*ray, draw.world, *rect);
+                    else {
+                        const auto& box = std::get<core::InputBox>(draw.shape);
+                        intersection =
+                            core::intersect_box(*ray, draw.world, box.minimum, box.maximum);
+                    }
+                    // Match LEQUAL and sequential draw order: the later draw wins exact ties.
+                    if (intersection && intersection->distance <= nearest) {
+                        nearest = intersection->distance;
+                        hit = draw.node;
+                    }
+                }
+        } else {
+            for (auto draw = output->canvas.sprites.rbegin(); draw != output->canvas.sprites.rend();
+                 ++draw) {
+                if (!draw->visual.base_visible)
+                    continue;
+                const auto inverse = core::inverse_affine(draw->projected);
+                if (!inverse)
+                    continue;
+                const auto p = core::transform_point(*inverse, {point.x, point.y, 0});
+                if (draw->visual.bounds.contains({p.x, p.y})) {
+                    hit = draw->node;
+                    break;
+                }
+            }
+        }
+        if (!hit)
+            continue;
+        for (const auto& stage : snapshot.stages) {
+            const auto node = std::ranges::find_if(
+                stage.nodes, [&](const auto& n) { return n.occurrence == *hit; });
+            if (node != stage.nodes.end())
+                return &*node;
+        }
+    }
+    return nullptr;
 }
 
 bool navigate_workspace(core::StageViewOverride& view, Rect viewport, WorkspaceCameraAction action,

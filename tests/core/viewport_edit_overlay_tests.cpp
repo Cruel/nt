@@ -10,8 +10,10 @@ using noveltea::editor_preview::authored_euler;
 using noveltea::editor_preview::EditAxis;
 using noveltea::editor_preview::EditTool;
 using noveltea::editor_preview::navigate_workspace;
+using noveltea::editor_preview::pick_viewport_node;
 using noveltea::editor_preview::project_world_point;
 using noveltea::editor_preview::ViewportEditOverlay;
+using noveltea::editor_preview::ViewportPickOutput;
 using noveltea::editor_preview::WorkspaceCameraAction;
 
 namespace {
@@ -50,6 +52,121 @@ struct Fixture {
     }
 };
 } // namespace
+
+TEST_CASE("Native viewport selects visible visuals through missed foreground outputs",
+          "[viewport-edit]")
+{
+    SpatialDefinitions source;
+    const auto lower_id = id<StageId>("lower"), upper_id = id<StageId>("upper");
+    const auto composition = id<CompositionId>("shared");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    StageNode leaf{.id = id<StageNodeId>("leaf")};
+    leaf.attachments.emplace_back(Visual{.color = Color{1, 1, 1, 1}, .bounds = {0, 0, 20, 20}});
+    source.compositions.emplace(composition, Composition{composition, {leaf}});
+    StageNode instance{.id = id<StageNodeId>("instance")};
+    instance.composition = composition;
+    StageNode upper{.id = id<StageNodeId>("foreground")};
+    upper.attachments.emplace_back(Visual{.color = Color{1, 1, 1, 1}, .bounds = {30, 0, 20, 20}});
+    StageNode hidden = upper;
+    hidden.id = id<StageNodeId>("hidden");
+    hidden.visible = false;
+    std::get<Visual>(hidden.attachments.front()).bounds = {0, 0, 20, 20};
+    const StageNodeAddress lens{{}, {camera.id}};
+    source.stages.emplace(
+        lower_id,
+        Stage{lower_id, StageSpace::Canvas2D, {camera, instance}, {{lens, ViewportOutput{}}}});
+    source.stages.emplace(upper_id, Stage{upper_id,
+                                          StageSpace::Canvas2D,
+                                          {camera, upper, hidden},
+                                          {{lens, ViewportOutput{.admits_input = false}}}});
+    const auto owner = ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    StageMount lower{{owner, id<StageMountSlotId>("lower")}, lower_id};
+    StageMount foreground{{owner, id<StageMountSlotId>("upper")}, upper_id};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {lower, foreground}));
+    const auto& snapshot = occurrences.snapshot();
+    const Rect viewport{0, 0, 100, 100};
+    auto bottom = evaluate_canvas_output(snapshot.stages[0], snapshot.outputs[0], viewport, {});
+    auto top = evaluate_canvas_output(snapshot.stages[1], snapshot.outputs[1], viewport, {});
+    REQUIRE(bottom);
+    REQUIRE(top);
+    REQUIRE(bottom.value().sprites.size() == 1);
+    REQUIRE(top.value().sprites.size() == 1);
+    const auto& low_draw = bottom.value().sprites.front();
+    const auto& high_draw = top.value().sprites.front();
+    const auto center = [](const CanvasSpriteDraw& draw) {
+        return Vec2{(draw.corners[0].x + draw.corners[2].x) / 2,
+                    (draw.corners[0].y + draw.corners[2].y) / 2};
+    };
+    const auto low_point = center(low_draw), high_point = center(high_draw);
+    const std::array outputs{ViewportPickOutput{bottom.value()}, ViewportPickOutput{top.value()}};
+    const auto* selected = pick_viewport_node(snapshot, outputs, viewport, low_point);
+    REQUIRE(selected);
+    CHECK(selected->occurrence == low_draw.node);
+    CHECK(selected->key.address.composition_instances == std::vector<StageNodePath>{{instance.id}});
+    ViewportEditOverlay overlay;
+    CHECK_FALSE(overlay.begin_canvas_move(snapshot.stages[0], bottom.value(), selected->occurrence,
+                                          low_point, 1));
+    selected = pick_viewport_node(snapshot, outputs, viewport, high_point);
+    REQUIRE(selected);
+    CHECK(selected->occurrence == high_draw.node);
+    CHECK_FALSE(pick_canvas_output(top.value(), high_point));
+
+    // Overlapping foreground wins, but an offscreen producer or clipped viewport does not.
+    top.value().sprites.front().projected = low_draw.projected;
+    top.value().sprites.front().visual.bounds = low_draw.visual.bounds;
+    selected = pick_viewport_node(snapshot, outputs, viewport, low_point);
+    REQUIRE(selected);
+    CHECK(selected->occurrence == high_draw.node);
+    const std::array surface_outputs{ViewportPickOutput{bottom.value()},
+                                     ViewportPickOutput{top.value(), nullptr, true}};
+    selected = pick_viewport_node(snapshot, surface_outputs, viewport, low_point);
+    REQUIRE(selected);
+    CHECK(selected->occurrence == low_draw.node);
+    top.value().viewport = {0, 0, 1, 1};
+    selected = pick_viewport_node(snapshot, outputs, viewport, low_point);
+    REQUIRE(selected);
+    CHECK(selected->occurrence == low_draw.node);
+    CHECK_FALSE(pick_viewport_node(snapshot, outputs, {0, 0, 1, 1}, low_point));
+}
+
+TEST_CASE("Native viewport World selection favors the later exact depth tie", "[viewport-edit]")
+{
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("world");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.transform.position = {0, 0, 5};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, .1f, 100}});
+    StageNode first{.id = id<StageNodeId>("first")};
+    first.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Plane});
+    auto later = first;
+    later.id = id<StageNodeId>("later");
+    auto far = first;
+    far.id = id<StageNodeId>("far");
+    far.transform.position.z = -2;
+    source.stages.emplace(stage_id,
+                          Stage{stage_id,
+                                StageSpace::World3D,
+                                {camera, first, later, far},
+                                {{{{}, {camera.id}}, ViewportOutput{.admits_input = false}}}});
+    StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                      id<StageMountSlotId>("main")},
+                     stage_id};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mount}));
+    const auto& snapshot = occurrences.snapshot();
+    const Rect viewport{0, 0, 100, 100};
+    auto world =
+        evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(), viewport, {});
+    REQUIRE(world);
+    const CanvasStageOutputFrame canvas{mount.key, world.value().camera, viewport, false, {}, {}};
+    const std::array outputs{ViewportPickOutput{canvas, &world.value()}};
+    const auto* selected = pick_viewport_node(snapshot, outputs, viewport, {50, 50});
+    REQUIRE(selected);
+    CHECK(selected->key.address.terminal == StageNodePath{later.id});
+    CHECK_FALSE(pick_world_output(world.value(), {50, 50}));
+}
 
 TEST_CASE("Native viewport move is a disposable parent-local transform", "[viewport-edit]")
 {

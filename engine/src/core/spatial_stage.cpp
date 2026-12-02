@@ -241,6 +241,9 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 return fail<void>("spatial.invalid_input_region",
                                   "Duplicate or invalid Input Region");
         } else if (const auto* visual = std::get_if<Visual>(&attachment)) {
+            if (space == StageSpace::World3D && visual->material)
+                return fail<void>("spatial.world_material_unavailable",
+                                  "World Visual requires the built-in Material");
             if ((!visual->source && !visual->material && !visual->color) ||
                 !valid_rectangle(visual->bounds) || !valid_source_uv(visual->source_uv))
                 return fail<void>("spatial.invalid_visual",
@@ -248,6 +251,9 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
         } else if (const auto* mesh = std::get_if<Mesh>(&attachment)) {
             panel_mesh = mesh;
             ++mesh_count;
+            if (mesh->material)
+                return fail<void>("spatial.world_material_unavailable",
+                                  "Mesh requires the built-in Material");
             if (canvas)
                 return fail<void>("spatial.cross_space_mesh", "Mesh requires a 3D World Stage");
             if (!std::isfinite(mesh->size.x) || !std::isfinite(mesh->size.y) ||

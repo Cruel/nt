@@ -419,59 +419,21 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_pick(float x, float y)
     if (!view || view->generation != *configured_generation || !point || !frame)
         return "";
     nlohmann::json path = nlohmann::json::array();
-    for (auto output = frame->outputs.rbegin(); output != frame->outputs.rend(); ++output) {
-        if (output->surface || !output->geometry.viewport.contains(*point))
-            continue;
-        std::optional<core::StageOccurrenceId> hit;
-        if (output->world) {
-            const auto& geometry = output->world->geometry;
-            const auto ray = core::camera_ray(geometry.projection, geometry.camera_world,
-                                              geometry.viewport, *point);
-            float nearest = std::numeric_limits<float>::infinity();
-            if (ray)
-                for (const auto& draw : geometry.draws) {
-                    std::optional<core::SpatialIntersection> intersection;
-                    if (const auto* rect = std::get_if<Rect>(&draw.shape))
-                        intersection = core::intersect_rectangle(*ray, draw.world, *rect);
-                    else {
-                        const auto& box = std::get<core::InputBox>(draw.shape);
-                        intersection =
-                            core::intersect_box(*ray, draw.world, box.minimum, box.maximum);
-                    }
-                    if (intersection && intersection->distance <= nearest) {
-                        nearest = intersection->distance;
-                        hit = draw.node;
-                    }
-                }
-        } else {
-            for (auto draw = output->geometry.sprites.rbegin();
-                 draw != output->geometry.sprites.rend(); ++draw) {
-                const auto inverse = core::inverse_affine(draw->projected);
-                if (!inverse)
-                    continue;
-                const auto p = core::transform_point(*inverse, {point->x, point->y, 0});
-                if (draw->visual.bounds.contains({p.x, p.y})) {
-                    hit = draw->node;
-                    break;
-                }
-            }
+    std::vector<ViewportPickOutput> outputs;
+    outputs.reserve(frame->outputs.size());
+    for (const auto& output : frame->outputs)
+        outputs.push_back({output.geometry, output.world ? &output.world->geometry : nullptr,
+                           static_cast<bool>(output.surface)});
+    if (const auto* node =
+            pick_viewport_node(*frame->snapshot, outputs,
+                               {0, 0, frame->viewport.width, frame->viewport.height}, *point)) {
+        for (const auto& segment : node->key.address.composition_instances) {
+            for (const auto& id : segment)
+                path.push_back(id.text());
+            path.push_back("composition:");
         }
-        if (hit)
-            for (const auto& stage : frame->snapshot->stages) {
-                const auto node = std::ranges::find_if(
-                    stage.nodes, [&](const auto& n) { return n.occurrence == *hit; });
-                if (node == stage.nodes.end())
-                    continue;
-                for (const auto& segment : node->key.address.composition_instances) {
-                    for (const auto& id : segment)
-                        path.push_back(id.text());
-                    path.push_back("composition:");
-                }
-                for (const auto& id : node->key.address.terminal)
-                    path.push_back(id.text());
-                break;
-            }
-        break;
+        for (const auto& id : node->key.address.terminal)
+            path.push_back(id.text());
     }
     result_json = path.dump();
     return result_json.c_str();

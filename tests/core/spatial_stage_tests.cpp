@@ -615,6 +615,53 @@ TEST_CASE("Animation and Material application dependencies share the spatial gra
     CHECK(graph.value().package_inclusion().resources.contains(texture));
 }
 
+TEST_CASE("Phase 1 Material applications respect effective Stage space", "[spatial]")
+{
+    auto source = definitions();
+    const auto material = id<MaterialId>("material");
+    const auto layout = id<LayoutId>("panel");
+    const auto world = id<StageId>("world");
+    const FeatureResources resources{{material, {}}, {layout, {}}};
+    auto visual = node("visual");
+    visual.attachments.emplace_back(Visual{.material = compiled::MaterialApplication{material}});
+    auto mesh = node("mesh");
+    mesh.attachments.emplace_back(
+        Mesh{MeshPrimitive::Plane, std::nullopt, compiled::MaterialApplication{material}});
+    auto& inner = source.compositions.at(id<CompositionId>("inner")).nodes;
+    SECTION("Canvas Visual Material in a nested reusable Composition is valid")
+    {
+        inner.push_back(visual);
+        CHECK(FeatureContractGraph::compile(source, resources));
+    }
+    SECTION("World Visual Material is invalid directly and through nested Compositions")
+    {
+        source.stages.emplace(world, Stage{world, StageSpace::World3D, {visual}, {}});
+        CHECK_FALSE(FeatureContractGraph::compile(source, resources));
+        inner.push_back(visual);
+        auto instance = node("instance");
+        instance.composition = id<CompositionId>("outer");
+        source.stages.at(world).nodes = {instance};
+        CHECK_FALSE(FeatureContractGraph::compile(source, resources));
+    }
+    SECTION("Mesh Material is invalid even in an unused Composition")
+    {
+        source.stages.emplace(world, Stage{world, StageSpace::World3D, {mesh}, {}});
+        CHECK_FALSE(FeatureContractGraph::compile(source, resources));
+        source.stages.erase(world);
+        const auto unused = id<CompositionId>("unused");
+        source.compositions.emplace(unused, Composition{unused, {mesh}});
+        CHECK_FALSE(FeatureContractGraph::compile(source, resources));
+    }
+    SECTION("LayoutSurface Material remains valid on a primitive plane")
+    {
+        std::get<Mesh>(mesh.attachments.front()).material.reset();
+        mesh.attachments.emplace_back(LayoutSurface{layout, id<RenderSurfaceId>("surface"),
+                                                    compiled::MaterialApplication{material}});
+        source.stages.emplace(world, Stage{world, StageSpace::World3D, {mesh}, {}});
+        CHECK(FeatureContractGraph::compile(source, resources));
+    }
+}
+
 TEST_CASE("Canvas group flatten survives Composition mounting and shares resource closure",
           "[spatial]")
 {
