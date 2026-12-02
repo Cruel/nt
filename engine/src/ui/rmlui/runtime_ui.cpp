@@ -2614,12 +2614,18 @@ RuntimeUiEventResult RuntimeUI::process_layout_surface_pointer(const WorldPointe
     const bool had_capture = state.layout_surface_capture.has_value();
     if (state.action_gateway)
         state.action_gateway->begin_event_capture();
+    std::vector<std::string> routed_documents;
     const auto dispatch = [&](const std::string& id, const std::function<bool()>& callback) {
         const auto key = state.document_registry->context_key_or_default(id);
         state.host->set_context_clock(key);
         return state.with_active_layout_mount_document(id, [&] {
             return state.action_gateway &&
-                   state.action_gateway->dispatch_layout_event(key.owner, callback);
+                   state.action_gateway->dispatch_layout_event(key.owner, [&] {
+#if NOVELTEA_ENABLE_DEVTOOLS
+                       routed_documents.push_back(id);
+#endif
+                       return callback();
+                   });
         });
     };
     if (state.hovered_layout_surface != document) {
@@ -2665,6 +2671,7 @@ RuntimeUiEventResult RuntimeUI::process_layout_surface_pointer(const WorldPointe
     if (state.action_gateway)
         result = state.action_gateway->finish_event_capture();
     result.consumed = document.has_value() || had_capture;
+    result.routed_layout_surface_documents = std::move(routed_documents);
     if (state.cursor_authority) {
         constexpr auto source = host::CursorRequestSource::LayoutSurface;
         if (document) {

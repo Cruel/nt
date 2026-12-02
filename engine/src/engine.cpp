@@ -2960,6 +2960,7 @@ void Engine::Impl::handle_events()
         const bool focused_room_preview = focused_content_kind == host::FocusedContentKind::Room;
 #if NOVELTEA_ENABLE_DEVTOOLS
         std::optional<WorldPointerEventResult> world_trace_result;
+        devtools::TraceSpatialRouting spatial_trace;
 #endif
         if ((focused_preview_active && !focused_room_preview) || presentation_pointer_consumed) {
             // Focused editor previews are passive even when the same preview host also has a
@@ -3028,6 +3029,10 @@ void Engine::Impl::handle_events()
                 if (!focused_room_preview && pointer_event.admitted &&
                     pointer_event.kind != WorldPointerEventKind::Cancel) {
                     const auto hit = m_stage_presentation.pick(reference);
+#if NOVELTEA_ENABLE_DEVTOOLS
+                    spatial_trace.evaluated = true;
+                    spatial_trace.hit = hit;
+#endif
                     const auto revision = m_stage_presentation.revision();
                     if (hit && hit->uv && revision) {
                         panel_document =
@@ -3035,6 +3040,9 @@ void Engine::Impl::handle_events()
                         panel_uv = hit->uv;
                     }
                 }
+#if NOVELTEA_ENABLE_DEVTOOLS
+                spatial_trace.layout_surface_candidate = panel_document;
+#endif
                 auto panel = m_runtime_ui.process_layout_surface_pointer(
                     pointer_event, std::move(panel_document), panel_uv);
                 if (pointer_event.admitted)
@@ -3052,6 +3060,9 @@ void Engine::Impl::handle_events()
                 }
 #if NOVELTEA_ENABLE_DEVTOOLS
                 world_trace_result = world;
+                spatial_trace.layout_surface_documents =
+                    std::move(panel.routed_layout_surface_documents);
+                spatial_trace.layout_surface_consumed = panel.consumed;
 #endif
                 if (world.target && !focused_room_preview) {
                     core::Diagnostics rejection_diagnostics;
@@ -3171,7 +3182,7 @@ void Engine::Impl::handle_events()
             }
         }
 #if NOVELTEA_ENABLE_DEVTOOLS
-        append_input_trace(normalized, routed, world_trace_result);
+        append_input_trace(normalized, routed, world_trace_result, spatial_trace);
 #endif
         if (!routed.diagnostics.empty()) {
             m_game_host.report_runtime_diagnostics(host::HostFrameStage::RouteInput,
@@ -3356,7 +3367,7 @@ devtools::DevtoolsSnapshot Engine::Impl::devtools_snapshot() const
 
     const auto world_observation = using_live_stage() ? m_stage_hotspots.debug_observation()
                                                       : m_world_hotspots.debug_observation();
-    devtools::DevtoolsWorldSnapshot world{
+    devtools::DevtoolsStageSnapshot world{
         .reference_pointer = world_observation.last_mouse_reference,
         .pointer_valid = world_observation.last_mouse_valid,
         .capture_active = world_observation.capture_active,
@@ -3373,10 +3384,57 @@ devtools::DevtoolsSnapshot Engine::Impl::devtools_snapshot() const
                 ? std::optional<std::string>{world_hotspot_identity(*world_observation.pressed)}
                 : std::nullopt,
         .hotspots = {},
+        .nodes = {},
+        .outputs = {},
+        .hit = std::nullopt,
     };
     if (using_live_stage()) {
         const auto* frame = m_stage_presentation.frame();
         const auto* presentation = m_stage_presentation.snapshot(*m_stage_presentation.revision());
+        if (frame && frame->snapshot) {
+            for (const auto& stage : frame->snapshot->stages) {
+                for (const auto& node : stage.nodes) {
+                    std::vector<std::string> attachments;
+                    for (const auto& attachment : node.attachments) {
+                        attachments.push_back(std::visit(
+                            [](const auto& value) -> std::string {
+                                using T = std::decay_t<decltype(value)>;
+                                if constexpr (std::is_same_v<T, core::Visual>)
+                                    return "visual";
+                                else if constexpr (std::is_same_v<T, core::Mesh>)
+                                    return "mesh";
+                                else if constexpr (std::is_same_v<T, core::Camera>)
+                                    return "camera";
+                                else if constexpr (std::is_same_v<T, core::InputRegion>)
+                                    return "input-region";
+                                else
+                                    return "layout-surface";
+                            },
+                            attachment));
+                    }
+                    world.nodes.push_back({node.key, node.authored, node.occurrence, node.parent,
+                                           node.visible, std::move(attachments)});
+                }
+            }
+            for (const auto& output : m_stage_presentation.input_outputs()) {
+                if (output.world) {
+                    const auto& geometry = output.world->geometry;
+                    world.outputs.push_back(
+                        {geometry.camera, geometry.viewport, output.surface_id,
+                         std::holds_alternative<core::Perspective3D>(geometry.projection)
+                             ? "perspective"
+                             : "orthographic",
+                         geometry.admits_input, geometry.evaluated_nodes});
+                } else {
+                    const auto& geometry = output.geometry;
+                    world.outputs.push_back({geometry.camera, geometry.viewport, output.surface_id,
+                                             "canvas", geometry.admits_input,
+                                             geometry.evaluated_nodes});
+                }
+            }
+            if (m_pointer_valid)
+                world.hit = m_stage_presentation.pick(m_pointer_position);
+        }
         if (frame && presentation) {
             for (const auto& hotspot : presentation->hotspots) {
                 devtools::DevtoolsWorldHotspotSnapshot observation;
@@ -3562,7 +3620,7 @@ devtools::DevtoolsSnapshot Engine::Impl::devtools_snapshot() const
             .input = std::move(input),
             .rmlui = std::move(rmlui),
             .rmlui_debugger = m_runtime_ui.debugger_snapshot(),
-            .world = std::move(world),
+            .stage = std::move(world),
             .tooling = {.preview_running = m_preview_running,
                         .render_perf_logging = m_render_perf_logging,
                         .vsync = m_renderer.vsync_enabled(),
@@ -3633,7 +3691,8 @@ void Engine::Impl::append_candidate_script_debug_message(const script::ScriptDeb
 
 void Engine::Impl::append_input_trace(const host::NormalizedHostEvent& event,
                                       const host::HostInputRouteResult& routed,
-                                      const std::optional<WorldPointerEventResult>& world_result)
+                                      const std::optional<WorldPointerEventResult>& world_result,
+                                      const devtools::TraceSpatialRouting& spatial)
 {
     sync_devtools_generations();
     const auto& diagnostics = routed.route_diagnostics;
@@ -3687,6 +3746,7 @@ void Engine::Impl::append_input_trace(const host::NormalizedHostEvent& event,
         .world_hovered = std::nullopt,
         .world_pressed = std::nullopt,
         .world_target = std::nullopt,
+        .spatial = spatial,
     };
     if (event.has_host_position) {
         trace.host_x = event.host_position.x;

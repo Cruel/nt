@@ -116,6 +116,16 @@ bool TraceBuffer::try_coalesce_input(const TraceInputRouting& input, std::uint64
         input_semantic.host_y.reset();
         input_semantic.reference_x.reset();
         input_semantic.reference_y.reset();
+        // Preserve the latest complete hit but coalesce motion over the same occurrence/region.
+        for (auto* hit : {&previous_semantic.spatial.hit, &input_semantic.spatial.hit}) {
+            if (*hit) {
+                (*hit)->local_position = {};
+                (*hit)->world_position = {};
+                (*hit)->ray_distance.reset();
+                (*hit)->uv.reset();
+                (*hit)->surface_normal.reset();
+            }
+        }
     }
     if (previous_semantic != input_semantic)
         return false;

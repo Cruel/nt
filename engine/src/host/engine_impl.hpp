@@ -87,7 +87,8 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     void append_candidate_script_debug_message(const script::ScriptDebugMessage& message);
     void append_input_trace(const host::NormalizedHostEvent& event,
                             const host::HostInputRouteResult& routed,
-                            const std::optional<WorldPointerEventResult>& world_result);
+                            const std::optional<WorldPointerEventResult>& world_result,
+                            const devtools::TraceSpatialRouting& spatial);
 #endif
     [[nodiscard]] host::CheckpointThumbnailCaptureContext
     checkpoint_thumbnail_capture_context() const;

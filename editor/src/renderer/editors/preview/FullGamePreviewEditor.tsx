@@ -899,9 +899,9 @@ function DevtoolsRmlUiPanel({ snapshot }: { snapshot: DevtoolsSnapshot | null })
   );
 }
 
-function DevtoolsWorldPanel({ snapshot }: { snapshot: DevtoolsSnapshot | null }) {
+function DevtoolsStagePanel({ snapshot }: { snapshot: DevtoolsSnapshot | null }) {
   const { t } = useTranslation('workspace');
-  const world = snapshot?.world;
+  const world = snapshot?.stage;
   const hotspots = world?.hotspots ?? [];
   const active = hotspots.filter(
     (hotspot) => hotspot.hovered || hotspot.pressed || hotspot.underPointer,
@@ -978,6 +978,89 @@ function DevtoolsWorldPanel({ snapshot }: { snapshot: DevtoolsSnapshot | null })
         <InfoRow label={t('devtoolsInspector.world.hovered')} value={world?.hovered} />
         <InfoRow label={t('devtoolsInspector.world.pressed')} value={world?.pressed} />
       </div>
+      {world?.hit ? (
+        <div className="space-y-1 font-mono text-xs">
+          <InfoRow
+            label={t('devtoolsInspector.world.spatialHit')}
+            value={`${world.hit.node}/${world.hit.region}`}
+          />
+          <InfoRow
+            label={t('devtoolsInspector.world.localPosition')}
+            value={world.hit.localPosition.join(', ')}
+          />
+          <InfoRow
+            label={t('devtoolsInspector.world.worldPosition')}
+            value={world.hit.worldPosition.join(', ')}
+          />
+          <InfoRow label={t('devtoolsInspector.world.rayDistance')} value={world.hit.rayDistance} />
+          <InfoRow label="UV" value={world.hit.uv?.join(', ')} />
+          <InfoRow
+            label={t('devtoolsInspector.world.surfaceNormal')}
+            value={world.hit.surfaceNormal?.join(', ')}
+          />
+        </div>
+      ) : null}
+      {world && world.nodes.length > 0 ? (
+        <details open className="text-xs">
+          <summary className="cursor-pointer">
+            {t('devtoolsInspector.world.nodes', { count: world.nodes.length })}
+          </summary>
+          <div className="mt-1 space-y-1">
+            {world.nodes.map((node) => (
+              <details key={node.occurrence} className="rounded-md border p-2">
+                <summary className="cursor-pointer break-all">
+                  {node.authored.record}/{node.authored.path.join('/')} · #{node.occurrence}
+                  {node.parent ? ` ← #${node.parent}` : ''}
+                </summary>
+                <div className="mt-1 space-y-1 break-all">
+                  <InfoRow
+                    label={t('devtoolsInspector.world.identity')}
+                    value={JSON.stringify(node.key)}
+                  />
+                  <InfoRow
+                    label={t('devtoolsInspector.world.attachments')}
+                    value={node.attachments.join(', ')}
+                  />
+                  <InfoRow
+                    label={t('devtoolsInspector.world.visible')}
+                    value={String(node.visible)}
+                  />
+                </div>
+              </details>
+            ))}
+          </div>
+        </details>
+      ) : null}
+      {world && world.outputs.length > 0 ? (
+        <details open className="text-xs">
+          <summary className="cursor-pointer">
+            {t('devtoolsInspector.world.outputs', { count: world.outputs.length })}
+          </summary>
+          <div className="mt-1 space-y-1">
+            {world.outputs.map((output, index) => (
+              <details key={`${output.camera}:${index}`} className="rounded-md border p-2">
+                <summary className="cursor-pointer">
+                  #{output.camera} · {output.projection} · {output.viewport.join(', ')}
+                </summary>
+                <div className="mt-1 space-y-1 break-all">
+                  <InfoRow label={t('devtoolsInspector.world.surface')} value={output.surface} />
+                  <InfoRow
+                    label={t('devtoolsInspector.world.admitsInput')}
+                    value={String(output.admitsInput)}
+                  />
+                  {output.transforms.map((transform) => (
+                    <InfoRow
+                      key={transform.occurrence}
+                      label={`#${transform.occurrence}`}
+                      value={transform.world.map((entry) => Number(entry.toFixed(4))).join(', ')}
+                    />
+                  ))}
+                </div>
+              </details>
+            ))}
+          </div>
+        </details>
+      ) : null}
       {active.map(renderHotspot)}
       {inactive.length > 0 ? (
         <details className="rounded-md border p-2 text-xs">
@@ -2404,7 +2487,7 @@ function RuntimeInspector({
         />
         {mode === 'debug' ? <DevtoolsInputPanel snapshot={devtoolsSnapshot} /> : null}
         {mode === 'debug' ? <DevtoolsRmlUiPanel snapshot={devtoolsSnapshot} /> : null}
-        {mode === 'debug' ? <DevtoolsWorldPanel snapshot={devtoolsSnapshot} /> : null}
+        {mode === 'debug' ? <DevtoolsStagePanel snapshot={devtoolsSnapshot} /> : null}
         <RuntimeSummaryPanel snapshot={state.snapshot} />
         <InputAvailabilityPanel
           snapshot={state.snapshot}

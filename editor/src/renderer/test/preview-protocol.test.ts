@@ -1108,7 +1108,10 @@ describe('preview protocol validation', () => {
           focus: null,
         },
       ],
-      world: {
+      stage: {
+        nodes: [],
+        outputs: [],
+        hit: null,
         referenceX: 640,
         referenceY: 360,
         pointerValid: true,
@@ -1152,6 +1155,77 @@ describe('preview protocol validation', () => {
       runtime: snapshot,
     };
     expect(isDevtoolsSnapshot(devtoolsSnapshot)).toBe(true);
+    const cameraNode = {
+      key: {
+        owner: { kind: 'scene', id: 'foyer', instance: '1' },
+        slot: 'main',
+        compositionInstances: [],
+        terminal: ['camera'],
+      },
+      authored: { kind: 'stage', record: 'foyer-stage', path: ['camera'] },
+      occurrence: '18446744073709551614',
+      parent: null,
+      visible: true,
+      attachments: ['camera'],
+    };
+    const panelNode = {
+      ...cameraNode,
+      key: { ...cameraNode.key, terminal: ['camera', 'panel'] },
+      authored: { ...cameraNode.authored, path: ['camera', 'panel'] },
+      occurrence: '18446744073709551615',
+      parent: cameraNode.occurrence,
+      attachments: ['layout-surface', 'input-region'],
+    };
+    const spatialHit = {
+      node: panelNode.occurrence,
+      region: 'panel-input',
+      localPosition: [1, 2, 0],
+      worldPosition: [1, 2, 3],
+      rayDistance: 3,
+      uv: [0.25, 0.5],
+      surfaceNormal: [0, 0, 1],
+    };
+    const stage = {
+      ...devtoolsSnapshot.stage,
+      nodes: [cameraNode, panelNode],
+      outputs: [
+        {
+          camera: cameraNode.occurrence,
+          viewport: [0, 0, 1920, 1080],
+          surface: null,
+          projection: 'perspective',
+          admitsInput: true,
+          transforms: [
+            {
+              occurrence: panelNode.occurrence,
+              world: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+            },
+          ],
+        },
+      ],
+      hit: spatialHit,
+    };
+    expect(isDevtoolsSnapshot({ ...devtoolsSnapshot, stage })).toBe(true);
+    expect(
+      isDevtoolsSnapshot({
+        ...devtoolsSnapshot,
+        stage: { ...stage, nodes: [panelNode, cameraNode] },
+      }),
+    ).toBe(false);
+    expect(
+      isDevtoolsSnapshot({
+        ...devtoolsSnapshot,
+        stage: { ...stage, hit: { ...spatialHit, node: '123' } },
+      }),
+    ).toBe(false);
+    expect(
+      isDevtoolsSnapshot({
+        ...devtoolsSnapshot,
+        stage: { ...stage, hit: { ...spatialHit, uv: [Infinity, 0] } },
+      }),
+    ).toBe(false);
+    const { stage: oldWorld, ...withoutStage } = devtoolsSnapshot;
+    expect(isDevtoolsSnapshot({ ...withoutStage, world: oldWorld })).toBe(false);
     expect(isDevtoolsSnapshot({ ...devtoolsSnapshot, rmluiDebugger: undefined })).toBe(false);
     expect(
       isDevtoolsSnapshot({
@@ -1270,6 +1344,13 @@ describe('preview protocol validation', () => {
             worldHovered: 'room/foyer/hotspot/door',
             worldPressed: null,
             worldTarget: null,
+            spatial: {
+              evaluated: true,
+              hit: spatialHit,
+              layoutSurfaceCandidate: 'panel-document',
+              layoutSurfaceDocuments: ['panel-document'],
+              layoutSurfaceConsumed: true,
+            },
           },
           debuggerMutation: null,
           detail: '',

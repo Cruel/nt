@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/core/diagnostic.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/runtime/runtime_contracts.hpp"
 #include "noveltea/surface.hpp"
 #include "noveltea/render_diagnostics.hpp"
@@ -118,7 +119,25 @@ struct DevtoolsWorldHotspotSnapshot {
     bool pressed = false;
 };
 
-struct DevtoolsWorldSnapshot {
+struct DevtoolsStageNodeSnapshot {
+    core::StageNodeKey key;
+    core::AuthoredStageNodeId authored;
+    core::StageOccurrenceId occurrence;
+    std::optional<core::StageOccurrenceId> parent;
+    bool visible;
+    std::vector<std::string> attachments;
+};
+
+struct DevtoolsStageOutputSnapshot {
+    core::StageOccurrenceId camera;
+    Rect viewport;
+    std::optional<core::RenderSurfaceId> surface;
+    std::string projection;
+    bool admits_input;
+    std::vector<core::EvaluatedStageNode> transforms;
+};
+
+struct DevtoolsStageSnapshot {
     Vec2 reference_pointer{};
     bool pointer_valid = false;
     bool capture_active = false;
@@ -126,6 +145,9 @@ struct DevtoolsWorldSnapshot {
     std::optional<std::string> hovered;
     std::optional<std::string> pressed;
     std::vector<DevtoolsWorldHotspotSnapshot> hotspots;
+    std::vector<DevtoolsStageNodeSnapshot> nodes;
+    std::vector<DevtoolsStageOutputSnapshot> outputs;
+    std::optional<core::SpatialHitResult> hit;
 };
 
 struct DevtoolsToolingSnapshot {
@@ -141,7 +163,7 @@ struct DevtoolsSnapshot {
     DevtoolsInputSnapshot input;
     std::vector<DevtoolsRmlUiContextSnapshot> rmlui;
     RmlUiDebuggerSnapshot rmlui_debugger;
-    DevtoolsWorldSnapshot world;
+    DevtoolsStageSnapshot stage;
     DevtoolsToolingSnapshot tooling;
     std::optional<RuntimeDebugSnapshot> runtime;
 };

@@ -365,7 +365,10 @@ function devtoolsSnapshotFixture(): DevtoolsSnapshot {
       },
     ],
     rmluiDebugger: { available: true, visible: false, context: 'game-ui' },
-    world: {
+    stage: {
+      nodes: [],
+      outputs: [],
+      hit: null,
       referenceX: 640,
       referenceY: 360,
       pointerValid: true,

@@ -694,6 +694,7 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
     const auto& camera_world = evaluated.value()[camera_index].transform.world;
     if (!canvas_view_matrix(*projection, camera_world, target_viewport, 0, true))
         return fail<CanvasStageOutputFrame>("spatial.invalid_camera", "Invalid Canvas Camera pose");
+    frame.evaluated_nodes = evaluated.value();
 
     std::map<StageOccurrenceId, bool> visibility;
     std::vector<StageDrawItem> ordering;
@@ -834,6 +835,7 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                                 {}};
     if (!visible)
         return Result::success(std::move(frame));
+    frame.evaluated_nodes = evaluated.value();
     std::map<StageOccurrenceId, bool> visibility;
     std::vector<StageDrawItem> ordering;
     for (std::size_t index = 0; index < stage.nodes.size(); ++index) {
@@ -852,6 +854,7 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
         if (!world)
             return fail<WorldStageOutputFrame>("spatial.invalid_billboard",
                                                "Invalid evaluated World billboard");
+        frame.evaluated_nodes[index].transform.world = *world;
         const LayoutSurface* layout_surface = nullptr;
         std::optional<Rect> panel;
         for (const auto& attachment : node.attachments)

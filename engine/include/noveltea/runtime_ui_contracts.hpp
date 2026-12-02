@@ -44,6 +44,7 @@ struct RuntimeUiEventResult {
     bool wants_keyboard = false;
     std::vector<core::RuntimeInputMessage> runtime_inputs;
     std::vector<core::RuntimeShellCommand> shell_commands;
+    std::vector<std::string> routed_layout_surface_documents = {};
 };
 
 class RuntimeUiInputSink {

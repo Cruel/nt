@@ -40,7 +40,10 @@ export function devtoolsDebugReportFixture(): DevtoolsDebugReport {
     },
     rmlui: [],
     rmluiDebugger: { available: true, visible: false, context: 'runtime-ui' },
-    world: {
+    stage: {
+      nodes: [],
+      outputs: [],
+      hit: null,
       referenceX: 0,
       referenceY: 0,
       pointerValid: false,

@@ -379,7 +379,7 @@ the devtools layer is `devtools-snapshot-v1`, `rmlui-debugger-v1`, `devtools-con
 capabilities.
 
 `devtools-request-snapshot` calls the narrow `noveltea_devtools_snapshot()` export and emits
-`devtools-snapshot` with the same request ID. Alongside host/input/RmlUi/world/tooling/runtime state,
+`devtools-snapshot` with the same request ID. Alongside host/input/RmlUi/stage/tooling/runtime state,
 the payload includes `rmluiDebugger` with availability, visibility, and the exact currently selected
 RmlUi context name. RmlUi context observations include their NovelTea lifecycle identity,
 plane/clock/input/owner/scale-domain values, resolved context/raster metrics, recent input
@@ -387,7 +387,13 @@ processing/consumption, and hover/focus element identity with owning document ID
 not copied to the root or re-encoded into a second gameplay-debugger DTO. Existing consumers may
 continue using `runtime-debug-snapshot` directly. Play requests both contracts when supported: the
 narrow runtime snapshot remains authoritative for runtime-only tooling, while the broader snapshot
-drives the Input Routing, RmlUi State, and World Hotspots inspector sections.
+drives the Input Routing, RmlUi State, and Stage inspector sections. The current V1 Stage
+snapshot contains mounted node occurrences, authored record/path identities, restorable mount
+keys with their owners and composition-instance paths, parent occurrences, attachment kinds,
+active camera outputs with their viewport and Render Surface identities, and evaluated
+column-major world matrices per camera. The geometric pointer hit includes local and world
+positions, ray distance for World picking, UV and surface normal where available. The Room
+hotspot observations remain in the Stage payload for semantic target and cursor inspection.
 The canonical host payload also requires `gpu`, `videoHardware`, and `videoOccurrences`; they are
 preserved in debug reports and available to editor tooling without scraping native logs. Rendering
 acceleration is distinct from hardware video decoding; availability, confirmed current-world
@@ -456,6 +462,11 @@ that logical event through RmlUi, so an event consumed earlier by developer UI c
 previous event's `recentEventProcessed`/`recentEventConsumed` context. World evaluation similarly
 reports only geometry/hit work actually performed for that event; merely receiving an inadmissible or
 cancelled pointer event is not itself a hit-test.
+The spatial routing observation records the admitted Stage pick and the candidate LayoutSurface
+document before dispatch, the documents actually dispatched in event order, and whether the
+panel consumed the event. A candidate is not necessarily a dispatched document (for example,
+another pointer may own capture). Motion over
+the same occurrence and region coalesces while retaining the latest complete intersection.
 
 `noveltea_devtools_trace_delta(afterSequence)` returns newer retained records plus
 `earliestRetainedSequence`, `latestSequence`, `historyGap`, and `lostRecordCount`; sequence and

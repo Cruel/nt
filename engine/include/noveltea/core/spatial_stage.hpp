@@ -247,6 +247,7 @@ struct SpatialHitResult {
     std::optional<float> ray_distance; // Present for 3D, absent for canvas.
     std::optional<Vec2> uv;
     std::optional<Vec3> surface_normal;
+    bool operator==(const SpatialHitResult&) const = default;
 };
 
 struct StageOutputSnapshot {
@@ -297,6 +298,7 @@ struct CanvasStageOutputFrame {
     // Front to back, with region input priority within a single node.
     std::vector<CanvasInputTarget> regions;
     float camera_zoom = 1;
+    std::vector<EvaluatedStageNode> evaluated_nodes = {};
 };
 
 using CanvasAlphaSampler =
@@ -344,6 +346,7 @@ struct WorldStageOutputFrame {
     CameraMatrices matrices;
     std::vector<WorldDraw> draws;
     std::vector<WorldInputTarget> regions;
+    std::vector<EvaluatedStageNode> evaluated_nodes = {};
 };
 
 [[nodiscard]] Result<WorldStageOutputFrame, Diagnostics>

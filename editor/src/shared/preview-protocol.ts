@@ -529,7 +529,44 @@ export interface DevtoolsWorldHotspotSnapshot {
   pressed: boolean;
 }
 
-export interface DevtoolsWorldSnapshot {
+export interface DevtoolsStageNodeSnapshot {
+  key: {
+    owner: {
+      kind: 'scene' | 'dialogue' | 'current-room' | 'room' | 'session' | 'shell';
+      id: string | null;
+      instance: string | null;
+    };
+    slot: string;
+    compositionInstances: string[][];
+    terminal: string[];
+  };
+  authored: { kind: 'stage' | 'composition'; record: string; path: string[] };
+  occurrence: string;
+  parent: string | null;
+  visible: boolean;
+  attachments: ('visual' | 'mesh' | 'camera' | 'input-region' | 'layout-surface')[];
+}
+
+export interface DevtoolsStageOutputSnapshot {
+  camera: string;
+  viewport: number[];
+  surface: string | null;
+  projection: 'canvas' | 'orthographic' | 'perspective';
+  admitsInput: boolean;
+  transforms: { occurrence: string; world: number[] }[];
+}
+
+export interface DevtoolsSpatialHit {
+  node: string;
+  region: string;
+  localPosition: number[];
+  worldPosition: number[];
+  rayDistance: number | null;
+  uv: number[] | null;
+  surfaceNormal: number[] | null;
+}
+
+export interface DevtoolsStageSnapshot {
   referenceX: number;
   referenceY: number;
   pointerValid: boolean;
@@ -538,6 +575,9 @@ export interface DevtoolsWorldSnapshot {
   hovered: string | null;
   pressed: string | null;
   hotspots: DevtoolsWorldHotspotSnapshot[];
+  nodes: DevtoolsStageNodeSnapshot[];
+  outputs: DevtoolsStageOutputSnapshot[];
+  hit: DevtoolsSpatialHit | null;
 }
 
 export interface DevtoolsToolingSnapshot {
@@ -552,7 +592,7 @@ export interface DevtoolsSnapshot {
   input: DevtoolsInputSnapshot;
   rmlui: DevtoolsRmlUiContextSnapshot[];
   rmluiDebugger: { available: boolean; visible: boolean; context: string };
-  world: DevtoolsWorldSnapshot;
+  stage: DevtoolsStageSnapshot;
   tooling: DevtoolsToolingSnapshot;
   runtime: RuntimeDebugSnapshot | null;
 }
@@ -620,6 +660,13 @@ export interface DevtoolsTraceInputRouting {
   worldHovered: string | null;
   worldPressed: string | null;
   worldTarget: string | null;
+  spatial: {
+    evaluated: boolean;
+    hit: DevtoolsSpatialHit | null;
+    layoutSurfaceCandidate: string | null;
+    layoutSurfaceDocuments: string[];
+    layoutSurfaceConsumed: boolean;
+  };
 }
 
 export interface DevtoolsTraceRecord {
@@ -1587,13 +1634,13 @@ export function isDevtoolsSnapshot(value: unknown): value is DevtoolsSnapshot {
     !Object.keys(value.rmluiDebugger).every((key) =>
       ['available', 'visible', 'context'].includes(key),
     ) ||
-    !isRecord(value.world) ||
+    !isRecord(value.stage) ||
     !isRecord(value.tooling)
   )
     return false;
   if (
     !Object.keys(value).every((key) =>
-      ['host', 'input', 'rmlui', 'rmluiDebugger', 'world', 'tooling', 'runtime'].includes(key),
+      ['host', 'input', 'rmlui', 'rmluiDebugger', 'stage', 'tooling', 'runtime'].includes(key),
     )
   )
     return false;
@@ -1728,8 +1775,8 @@ export function isDevtoolsSnapshot(value: unknown): value is DevtoolsSnapshot {
       rmluiElement(context.focus),
   );
   const hotspotsValid =
-    Array.isArray(value.world.hotspots) &&
-    value.world.hotspots.every(
+    Array.isArray(value.stage.hotspots) &&
+    value.stage.hotspots.every(
       (hotspot) =>
         isRecord(hotspot) &&
         typeof hotspot.identity === 'string' &&
@@ -1755,6 +1802,134 @@ export function isDevtoolsSnapshot(value: unknown): value is DevtoolsSnapshot {
         typeof hotspot.hovered === 'boolean' &&
         typeof hotspot.pressed === 'boolean',
     );
+  const nonempty = (entry: unknown): entry is string =>
+    typeof entry === 'string' && entry.length > 0;
+  const sequence = (entry: unknown): entry is string =>
+    typeof entry === 'string' &&
+    /^[1-9][0-9]{0,19}$/.test(entry) &&
+    (entry.length < 20 || entry <= '18446744073709551615');
+  const path = (entry: unknown) =>
+    Array.isArray(entry) && entry.length > 0 && entry.every(nonempty);
+  const vector = (entry: unknown, size: number): entry is number[] =>
+    Array.isArray(entry) && entry.length === size && entry.every(finiteNumber);
+  const exact = (entry: Record<string, unknown>, keys: string[]) =>
+    Object.keys(entry).length === keys.length && keys.every((key) => Object.hasOwn(entry, key));
+  const stage = value.stage;
+  if (
+    !exact(stage, [
+      'referenceX',
+      'referenceY',
+      'pointerValid',
+      'captureActive',
+      'underPointer',
+      'hovered',
+      'pressed',
+      'hotspots',
+      'nodes',
+      'outputs',
+      'hit',
+    ])
+  )
+    return false;
+  const occurrences = new Set<string>();
+  if (!Array.isArray(stage.nodes)) return false;
+  for (const node of stage.nodes) {
+    if (
+      !isRecord(node) ||
+      !exact(node, ['key', 'authored', 'occurrence', 'parent', 'visible', 'attachments']) ||
+      !sequence(node.occurrence) ||
+      occurrences.has(node.occurrence) ||
+      !(node.parent === null || (sequence(node.parent) && occurrences.has(node.parent))) ||
+      typeof node.visible !== 'boolean' ||
+      !Array.isArray(node.attachments) ||
+      !node.attachments.every((attachment) =>
+        ['visual', 'mesh', 'camera', 'input-region', 'layout-surface'].includes(attachment),
+      ) ||
+      !isRecord(node.key) ||
+      !exact(node.key, ['owner', 'slot', 'compositionInstances', 'terminal']) ||
+      !nonempty(node.key.slot) ||
+      !Array.isArray(node.key.compositionInstances) ||
+      !node.key.compositionInstances.every(path) ||
+      !path(node.key.terminal) ||
+      !isRecord(node.key.owner) ||
+      !exact(node.key.owner, ['kind', 'id', 'instance']) ||
+      !['scene', 'dialogue', 'current-room', 'room', 'session', 'shell'].includes(
+        node.key.owner.kind as string,
+      ) ||
+      !(['session', 'shell'].includes(node.key.owner.kind as string)
+        ? node.key.owner.id === null
+        : nonempty(node.key.owner.id)) ||
+      !(node.key.owner.kind === 'room'
+        ? node.key.owner.instance === null
+        : sequence(node.key.owner.instance)) ||
+      !isRecord(node.authored) ||
+      !exact(node.authored, ['kind', 'record', 'path']) ||
+      !['stage', 'composition'].includes(node.authored.kind as string) ||
+      !nonempty(node.authored.record) ||
+      !path(node.authored.path)
+    )
+      return false;
+    occurrences.add(node.occurrence);
+  }
+  if (
+    !Array.isArray(stage.outputs) ||
+    !stage.outputs.every(
+      (output) =>
+        isRecord(output) &&
+        exact(output, [
+          'camera',
+          'viewport',
+          'surface',
+          'projection',
+          'admitsInput',
+          'transforms',
+        ]) &&
+        sequence(output.camera) &&
+        occurrences.has(output.camera) &&
+        vector(output.viewport, 4) &&
+        output.viewport[2] > 0 &&
+        output.viewport[3] > 0 &&
+        (output.surface === null || nonempty(output.surface)) &&
+        ['canvas', 'orthographic', 'perspective'].includes(output.projection as string) &&
+        typeof output.admitsInput === 'boolean' &&
+        Array.isArray(output.transforms) &&
+        output.transforms.every(
+          (transform) =>
+            isRecord(transform) &&
+            exact(transform, ['occurrence', 'world']) &&
+            sequence(transform.occurrence) &&
+            occurrences.has(transform.occurrence) &&
+            vector(transform.world, 16),
+        ),
+    )
+  )
+    return false;
+  const hit = stage.hit;
+  if (
+    hit !== null &&
+    !(
+      isRecord(hit) &&
+      exact(hit, [
+        'node',
+        'region',
+        'localPosition',
+        'worldPosition',
+        'rayDistance',
+        'uv',
+        'surfaceNormal',
+      ]) &&
+      sequence(hit.node) &&
+      occurrences.has(hit.node) &&
+      nonempty(hit.region) &&
+      vector(hit.localPosition, 3) &&
+      vector(hit.worldPosition, 3) &&
+      (hit.rayDistance === null ||
+        (finiteNumber(hit.rayDistance) && (hit.rayDistance as number) >= 0)) &&
+      (hit.uv === null || vector(hit.uv, 2)) &&
+      (hit.surfaceNormal === null || vector(hit.surfaceNormal, 3))
+    )
+  )
+    return false;
   return (
     typeof value.host.platform === 'string' &&
     value.host.platform.length > 0 &&
@@ -1782,19 +1957,42 @@ export function isDevtoolsSnapshot(value: unknown): value is DevtoolsSnapshot {
     nullableString(value.input.governingLayout) &&
     typeof value.input.governingLayoutMode === 'string' &&
     rmluiValid &&
-    finiteNumber(value.world.referenceX) &&
-    finiteNumber(value.world.referenceY) &&
-    typeof value.world.pointerValid === 'boolean' &&
-    typeof value.world.captureActive === 'boolean' &&
-    nullableString(value.world.underPointer) &&
-    nullableString(value.world.hovered) &&
-    nullableString(value.world.pressed) &&
+    finiteNumber(stage.referenceX) &&
+    finiteNumber(stage.referenceY) &&
+    typeof stage.pointerValid === 'boolean' &&
+    typeof stage.captureActive === 'boolean' &&
+    nullableString(stage.underPointer) &&
+    nullableString(stage.hovered) &&
+    nullableString(stage.pressed) &&
     hotspotsValid &&
     typeof value.tooling.previewRunning === 'boolean' &&
     typeof value.tooling.renderPerfLogging === 'boolean' &&
     typeof value.tooling.nativeDebugUiAvailable === 'boolean' &&
     typeof value.tooling.nativeDebugUiEnabled === 'boolean' &&
     (value.runtime === null || isRuntimeDebugSnapshot(value.runtime))
+  );
+}
+
+function isDevtoolsSpatialHit(value: unknown): value is DevtoolsSpatialHit {
+  const vector = (entry: unknown, size: number) =>
+    Array.isArray(entry) &&
+    entry.length === size &&
+    entry.every((component) => typeof component === 'number' && Number.isFinite(component));
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 7 &&
+    isCanonicalUnsignedDecimal(value.node) &&
+    value.node !== '0' &&
+    typeof value.region === 'string' &&
+    value.region.length > 0 &&
+    vector(value.localPosition, 3) &&
+    vector(value.worldPosition, 3) &&
+    (value.rayDistance === null ||
+      (typeof value.rayDistance === 'number' &&
+        Number.isFinite(value.rayDistance) &&
+        value.rayDistance >= 0)) &&
+    (value.uv === null || vector(value.uv, 2)) &&
+    (value.surfaceNormal === null || vector(value.surfaceNormal, 3))
   );
 }
 
@@ -1859,7 +2057,18 @@ export function isDevtoolsTraceDelta(value: unknown): value is DevtoolsTraceDelt
         nullableString(record.input.worldHit) &&
         nullableString(record.input.worldHovered) &&
         nullableString(record.input.worldPressed) &&
-        nullableString(record.input.worldTarget));
+        nullableString(record.input.worldTarget) &&
+        isRecord(record.input.spatial) &&
+        Object.keys(record.input.spatial).length === 5 &&
+        typeof record.input.spatial.evaluated === 'boolean' &&
+        (record.input.spatial.hit === null ||
+          (record.input.spatial.evaluated && isDevtoolsSpatialHit(record.input.spatial.hit))) &&
+        nullableString(record.input.spatial.layoutSurfaceCandidate) &&
+        Array.isArray(record.input.spatial.layoutSurfaceDocuments) &&
+        record.input.spatial.layoutSurfaceDocuments.every(
+          (document) => typeof document === 'string' && document.length > 0,
+        ) &&
+        typeof record.input.spatial.layoutSurfaceConsumed === 'boolean');
     const mutationValid =
       record.debuggerMutation === null ||
       (isRecord(record.debuggerMutation) &&

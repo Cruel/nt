@@ -173,6 +173,25 @@ void record_debugger_mutation_result(std::string_view mutation_result, std::stri
     }
 }
 
+nlohmann::json spatial_hit_json(const std::optional<noveltea::core::SpatialHitResult>& hit)
+{
+    if (!hit)
+        return nullptr;
+    const auto vec3 = [](const noveltea::Vec3& v) {
+        return nlohmann::json::array({v.x, v.y, v.z});
+    };
+    return {
+        {"node", std::to_string(hit->node.number())},
+        {"region", hit->region.text()},
+        {"localPosition", vec3(hit->local_position)},
+        {"worldPosition", vec3(hit->world_position)},
+        {"rayDistance",
+         hit->ray_distance ? nlohmann::json(*hit->ray_distance) : nlohmann::json(nullptr)},
+        {"uv", hit->uv ? nlohmann::json::array({hit->uv->x, hit->uv->y}) : nlohmann::json(nullptr)},
+        {"surfaceNormal",
+         hit->surface_normal ? vec3(*hit->surface_normal) : nlohmann::json(nullptr)}};
+}
+
 nlohmann::json devtools_snapshot_json(const noveltea::devtools::DevtoolsSnapshot& value)
 {
     const auto& surface = value.host.surface;
@@ -224,7 +243,7 @@ nlohmann::json devtools_snapshot_json(const noveltea::devtools::DevtoolsSnapshot
                          {"focus", encode_element(context.focus)}});
     }
     auto hotspots = nlohmann::json::array();
-    for (const auto& hotspot : value.world.hotspots) {
+    for (const auto& hotspot : value.stage.hotspots) {
         hotspots.push_back(
             {{"identity", hotspot.identity},
              {"label", hotspot.label},
@@ -259,6 +278,81 @@ nlohmann::json devtools_snapshot_json(const noveltea::devtools::DevtoolsSnapshot
              {"underPointer", hotspot.under_pointer},
              {"hovered", hotspot.hovered},
              {"pressed", hotspot.pressed}});
+    }
+    const auto path_json = [](const noveltea::core::StageNodePath& path) {
+        auto result = nlohmann::json::array();
+        for (const auto& id : path)
+            result.push_back(id.text());
+        return result;
+    };
+    const auto owner_json = [](const noveltea::core::PresentationOwner& owner) {
+        return std::visit(
+            [](const auto& value) -> nlohmann::json {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, noveltea::core::ScenePresentationOwner>)
+                    return {{"kind", "scene"},
+                            {"id", value.scene.text()},
+                            {"instance", std::to_string(value.invocation.number())}};
+                else if constexpr (std::is_same_v<T, noveltea::core::DialoguePresentationOwner>)
+                    return {{"kind", "dialogue"},
+                            {"id", value.dialogue.text()},
+                            {"instance", std::to_string(value.invocation.number())}};
+                else if constexpr (std::is_same_v<T, noveltea::core::CurrentRoomPresentationOwner>)
+                    return {{"kind", "current-room"},
+                            {"id", value.room.text()},
+                            {"instance", std::to_string(value.visit.number())}};
+                else if constexpr (std::is_same_v<T, noveltea::core::RoomPresentationOwner>)
+                    return {{"kind", "room"}, {"id", value.room.text()}, {"instance", nullptr}};
+                else if constexpr (std::is_same_v<T, noveltea::core::SessionPresentationOwner>)
+                    return {{"kind", "session"},
+                            {"id", nullptr},
+                            {"instance", std::to_string(value.session.number())}};
+                else
+                    return {{"kind", "shell"},
+                            {"id", nullptr},
+                            {"instance", std::to_string(value.scope.number())}};
+            },
+            owner);
+    };
+    auto nodes = nlohmann::json::array();
+    for (const auto& node : value.stage.nodes) {
+        auto instances = nlohmann::json::array();
+        for (const auto& path : node.key.address.composition_instances)
+            instances.push_back(path_json(path));
+        nodes.push_back(
+            {{"key",
+              {{"owner", owner_json(node.key.mount.owner)},
+               {"slot", node.key.mount.slot.text()},
+               {"compositionInstances", std::move(instances)},
+               {"terminal", path_json(node.key.address.terminal)}}},
+             {"authored",
+              {{"kind", std::holds_alternative<noveltea::core::StageId>(node.authored.record)
+                            ? "stage"
+                            : "composition"},
+               {"record",
+                std::visit([](const auto& id) { return id.text(); }, node.authored.record)},
+               {"path", path_json(node.authored.path)}}},
+             {"occurrence", std::to_string(node.occurrence.number())},
+             {"parent", node.parent ? nlohmann::json(std::to_string(node.parent->number()))
+                                    : nlohmann::json(nullptr)},
+             {"visible", node.visible},
+             {"attachments", node.attachments}});
+    }
+    auto outputs = nlohmann::json::array();
+    for (const auto& output : value.stage.outputs) {
+        auto transforms = nlohmann::json::array();
+        for (const auto& node : output.transforms)
+            transforms.push_back({{"occurrence", std::to_string(node.occurrence.number())},
+                                  {"world", node.transform.world}});
+        outputs.push_back({{"camera", std::to_string(output.camera.number())},
+                           {"viewport",
+                            {output.viewport.x, output.viewport.y, output.viewport.width,
+                             output.viewport.height}},
+                           {"surface", output.surface ? nlohmann::json(output.surface->text())
+                                                      : nlohmann::json(nullptr)},
+                           {"projection", output.projection},
+                           {"admitsInput", output.admits_input},
+                           {"transforms", std::move(transforms)}});
     }
     auto video_occurrences = nlohmann::json::array();
     for (const auto& occurrence : value.host.video_occurrences)
@@ -311,18 +405,21 @@ nlohmann::json devtools_snapshot_json(const noveltea::devtools::DevtoolsSnapshot
          {{"available", value.rmlui_debugger.available},
           {"visible", value.rmlui_debugger.visible},
           {"context", value.rmlui_debugger.context}}},
-        {"world",
-         {{"referenceX", value.world.reference_pointer.x},
-          {"referenceY", value.world.reference_pointer.y},
-          {"pointerValid", value.world.pointer_valid},
-          {"captureActive", value.world.capture_active},
-          {"underPointer", value.world.under_pointer ? nlohmann::json(*value.world.under_pointer)
+        {"stage",
+         {{"referenceX", value.stage.reference_pointer.x},
+          {"referenceY", value.stage.reference_pointer.y},
+          {"pointerValid", value.stage.pointer_valid},
+          {"captureActive", value.stage.capture_active},
+          {"underPointer", value.stage.under_pointer ? nlohmann::json(*value.stage.under_pointer)
                                                      : nlohmann::json(nullptr)},
           {"hovered",
-           value.world.hovered ? nlohmann::json(*value.world.hovered) : nlohmann::json(nullptr)},
+           value.stage.hovered ? nlohmann::json(*value.stage.hovered) : nlohmann::json(nullptr)},
           {"pressed",
-           value.world.pressed ? nlohmann::json(*value.world.pressed) : nlohmann::json(nullptr)},
-          {"hotspots", std::move(hotspots)}}},
+           value.stage.pressed ? nlohmann::json(*value.stage.pressed) : nlohmann::json(nullptr)},
+          {"hotspots", std::move(hotspots)},
+          {"nodes", std::move(nodes)},
+          {"outputs", std::move(outputs)},
+          {"hit", spatial_hit_json(value.stage.hit)}}},
         {"tooling",
          {{"previewRunning", value.tooling.preview_running},
           {"renderPerfLogging", value.tooling.render_perf_logging},
@@ -418,7 +515,16 @@ nlohmann::json devtools_trace_delta_json(const noveltea::devtools::TraceDelta& v
                 {"worldPressed", routed.world_pressed ? nlohmann::json(*routed.world_pressed)
                                                       : nlohmann::json(nullptr)},
                 {"worldTarget", routed.world_target ? nlohmann::json(*routed.world_target)
-                                                    : nlohmann::json(nullptr)}};
+                                                    : nlohmann::json(nullptr)},
+                {"spatial",
+                 {{"evaluated", routed.spatial.evaluated},
+                  {"hit", spatial_hit_json(routed.spatial.hit)},
+                  {"layoutSurfaceCandidate",
+                   routed.spatial.layout_surface_candidate
+                       ? nlohmann::json(*routed.spatial.layout_surface_candidate)
+                       : nlohmann::json(nullptr)},
+                  {"layoutSurfaceDocuments", routed.spatial.layout_surface_documents},
+                  {"layoutSurfaceConsumed", routed.spatial.layout_surface_consumed}}}};
         }
         nlohmann::json debugger_mutation = nullptr;
         if (record.debugger_mutation) {

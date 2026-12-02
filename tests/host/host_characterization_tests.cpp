@@ -401,12 +401,22 @@ TEST_CASE("Devtools Trace coalesces equivalent routing outcomes without hiding t
         .world_hit = "room/foyer/hotspot/door",
         .world_hovered = "room/foyer/hotspot/door",
     };
+    over_world.spatial.evaluated = true;
+    over_world.spatial.hit =
+        core::SpatialHitResult{.node = core::StageOccurrenceId::from_number(7),
+                               .region = core::InputRegionId::create("door").value(),
+                               .local_position = {1, 2, 0},
+                               .world_position = {1, 2, 3},
+                               .ray_distance = 3,
+                               .uv = Vec2{0.25f, 0.5f},
+                               .surface_normal = Vec3{0, 0, 1}};
     trace.append_input(over_world, 11);
     over_world.host_x = 321.0f;
     over_world.reference_x = 642.0f;
     trace.append_input(over_world, 12);
     over_world.host_x = 322.0f;
     over_world.reference_x = 644.0f;
+    over_world.spatial.hit->local_position.x = 4;
     trace.append_input(over_world, 13);
 
     REQUIRE(trace.records().size() == 2);
@@ -418,6 +428,8 @@ TEST_CASE("Devtools Trace coalesces equivalent routing outcomes without hiding t
     CHECK(repeated.global_sequence > repeated.first_global_sequence);
     CHECK(repeated.input->host_x == 322.0f);
     CHECK(repeated.input->reference_x == 644.0f);
+    REQUIRE(repeated.input->spatial.hit);
+    CHECK(repeated.input->spatial.hit->local_position.x == 4);
 
     auto blocked = over_world;
     blocked.gameplay_admitted = false;
@@ -432,6 +444,7 @@ TEST_CASE("Devtools Trace coalesces equivalent routing outcomes without hiding t
     blocked.world_evaluated = false;
     blocked.world_hit.reset();
     blocked.world_hovered.reset();
+    blocked.spatial = {};
     trace.append_input(blocked, 14);
     trace.append_input(over_world, 15);
 
@@ -443,6 +456,8 @@ TEST_CASE("Devtools Trace coalesces equivalent routing outcomes without hiding t
     CHECK(trace.records()[2].input->rmlui_hover->pointer_events == "auto");
     CHECK_FALSE(trace.records()[2].input->world_evaluated);
     CHECK_FALSE(trace.records()[2].input->world_hit);
+    CHECK_FALSE(trace.records()[2].input->spatial.evaluated);
+    CHECK_FALSE(trace.records()[2].input->spatial.hit);
     CHECK(trace.records()[3].input->gameplay_admitted);
     CHECK_FALSE(trace.records()[3].input->runtime_ui_consumed);
     REQUIRE(trace.records()[3].input->rmlui_hover);

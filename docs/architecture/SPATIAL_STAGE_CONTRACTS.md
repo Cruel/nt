@@ -182,8 +182,8 @@ and animation clocks across Camera outputs, retaining predecessor revisions, and
 all candidate viewport outputs together. The Stage snapshot travels with the presentation
 revision through the runtime port and mandatory asset collection. The Renderer submits the
 resulting affine quads in output order with per-output raster clipping and normal quad merging.
-The live Room renderer and pointer dispatch consume the Stage backend. The focused preview
-and devtools adapter use the old world backend. StageTransitionBackend samples retained revisions with gameplay
+The live Room renderer, pointer dispatch and Stage DevTools observations consume the Stage backend.
+The focused preview still uses the old world backend pending its migration. StageTransitionBackend samples retained revisions with gameplay
 and unscaled clocks. Room and Scene transitions share a whole-stage target, while background,
 Character, and motion requests map to Stage Node addresses. Sprite tracks carry the lowered
 automatic and finite Character animation samples. Resolved material applications carry their
