@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [master, main, fix-ci, ci/build-release-refactor-641]
+    branches: [master, main, 'ci/**']
   pull_request:
     branches: [master, main]
   workflow_dispatch:

@@ -2,7 +2,7 @@ name: Coverage
 
 on:
   push:
-    branches: [master, main, ci/build-release-refactor-641]
+    branches: [master, main, 'ci/**']
   pull_request:
     branches: [master, main]
 
