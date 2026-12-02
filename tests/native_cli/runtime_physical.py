@@ -109,7 +109,7 @@ def main():
         source_path = transparent.relative_to(root).as_posix()
         alpha_project["assets"]["opaque-colors"]["data"]["source"]["path"] = source_path
         alpha_revisions = dict(admitted["sourceRevisions"])
-        alpha_revisions[source_path] = "sha256:" + hashlib.sha256(transparent.read_bytes()).hexdigest()
+        alpha_revisions[source_path] = invoke(["--source-revision", str(transparent)])
         alpha = invoke(["--prepare-native-media-stdin"], {
             "project": alpha_project, "sourceRevisions": alpha_revisions,
             "projectRoot": str(root),
@@ -149,7 +149,7 @@ def main():
     asset_source = next(entry["source"] for entry in artifact["fileEntries"]
                         if entry["kind"] in ("image", "audio", "video"))
     relative = Path(asset_source).relative_to(root).as_posix()
-    attempted["sourceRevisions"][relative] = "sha256:" + "0" * 64
+    attempted["sourceRevisions"][relative] = "xxh3-128:" + "0" * 32
     drift = invoke(["--prepare-physical-stdin"], attempted)
     assert drift["status"] == "blocked" and "artifact" not in drift
     assert any(item["code"] == "runtime-artifact.physical-source.stale"
@@ -171,8 +171,7 @@ def main():
         notice_request["project"]["settings"]["distributionNotices"] = [
             {"path": relative, "displayName": "Native physical certification"},
         ]
-        notice_request["sourceRevisions"][relative] = "sha256:" + hashlib.sha256(
-            notice.read_bytes()).hexdigest()
+        notice_request["sourceRevisions"][relative] = invoke(["--source-revision", str(notice)])
         licensed = invoke(["--prepare-physical-stdin"], notice_request)
         assert licensed["status"] == "prepared", licensed.get("diagnostics", [])[:5]
         index = next(item for item in licensed["artifact"]["packageOptions"]["textEntries"]

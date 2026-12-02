@@ -146,3 +146,12 @@ cache fixture. The cold Feature Lab acceptance passed independently. The
 focused editor suite and package smoke passed; the broader editor suite
 was interrupted after timeouts during overlapping builds. These broader
 suites are not represented as fully certified.
+
+The subsequent completed log (`/tmp/nt662-authoring-ctest.log` on the original
+host) reports 83 passes, one skip and two failures out of 86. The skipped test
+was `native_cli_runtime_cache`; `native_cli_dependency_mutation_certification`
+timed out at 900 seconds after completing the 2-, 101- and 501-Room fixtures;
+`native_runtime_physical` failed when the synthetic transparent video source
+was supplied with an obsolete SHA-256 source revision. Do not treat the
+cutoff counts or these later results as final candidate certification. See
+[final certification and manual acceptance](spatial-final-certification.md).
