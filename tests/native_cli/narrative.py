@@ -62,8 +62,35 @@ with tempfile.TemporaryDirectory(prefix='nt-narrative-') as temporary:
         "Global option '--json' may be supplied only once.")
     assert len(report['catalog']['records']) == 36
     assert report['catalog']['coverage']['minimumProgress'] == 'declared-milestones-reachable'
+    coverage = report['catalog']['coverage']
+    event = 'event.present-evidence'
+    detail = validate(story, 0, '--detail', 'event', '--id', event, compact=True)['detail']
+    assert detail['items'] == [r for r in coverage['eventProgress'] if r['id'] == event]
+    assert detail['branchProgress'] == [r for r in coverage['branchProgress'] if r['event'] == event]
+    assert detail['unverifiedBranches'] == [r for r in coverage['unverifiedBranches'] if r['id'] == event]
+    assert detail['search'] == coverage['search']
+    for kind, group in (('milestone-routes', 'milestoneRoutes'), ('puzzle', 'puzzleSolutions')):
+        row = coverage[group][0]
+        selected = validate(story, 0, '--detail', kind, '--id', row['id'], compact=True)['detail']
+        assert selected['items'] == [row]
+    missing = validate(story, 1, '--detail', 'event', '--id', 'event.absent', compact=True)
+    assert missing['detail']['selection']['status'] == 'no-match'
+    assert any(d['code'] == 'invalid-detail-selection' for d in missing['diagnostics'])
+    for flags in (('--detail', 'event'), ('--detail', 'impact-index'),
+                  ('--detail', 'obligations'), ('--detail', 'event', '--id', event, '--full'),
+                  ('--detail', 'event', '--id', event, '--position', 'narrative-position.foo')):
+        validate(story, 2, *flags, compact=True)
     assert snapshot(root) == before
     assert not (root / 'no-config').exists()
+    duplicate = root / 'duplicate-event'
+    shutil.copytree(story, duplicate)
+    shutil.copyfile(duplicate / 'events/present-evidence.md', duplicate / 'events/copy.md')
+    duplicate_full = validate(duplicate, 1)
+    duplicate_detail = validate(duplicate, 1, '--detail', 'event', '--id', event,
+                                compact=True)
+    assert duplicate_detail['detail']['selection']['status'] == 'ambiguous'
+    assert duplicate_detail['detail']['items'] == []
+    assert [d for d in duplicate_detail['diagnostics'] if d['code'] != 'invalid-detail-selection'] == duplicate_full['diagnostics']
     print('Standalone narrative positive/read-only contract passed.')
 
     def digest(value):
@@ -345,6 +372,16 @@ Independent fictional occurrence.
         'milestone.accept-investigation')['readiness']
     invalid_focus = combined(story, '--milestone', 'event.question-ivo', code=1)
     assert any(d['code'] == 'invalid-milestone-id' for d in invalid_focus['diagnostics'])
+    invalid_detail = combined(story, '--milestone', 'event.question-ivo', '--detail',
+                              'obligations', code=1, compact=True)
+    assert invalid_detail['detail']['selection']['status'] == 'unavailable'
+    assert [d for d in invalid_detail['diagnostics'] if d['code'] != 'invalid-detail-selection'] == invalid_focus['diagnostics']
+    for flags in (('--detail', 'outstanding', '--milestone', 'milestone.accept-investigation'),
+                  ('--detail', 'obligations', '--milestone', 'milestone.accept-investigation',
+                   '--milestone', 'milestone.fleet-warned'),
+                  ('--detail', 'event', '--id', event)):
+        readiness(story, *flags, code=2, compact=True)
+        combined(story, *flags, code=2, compact=True)
     for options in [('--stage', 'review'), ('--view', 'design'),
                     ('--readiness', '--readiness'),
                     ('--readiness', '--stage', 'unknown'),
@@ -449,6 +486,7 @@ Independent fictional occurrence.
                  '--milestone', 'milestone.second')
     argv = [str(binary), '--no-daemon', '--json', 'narrative', 'validate', str(scaled),
             '--readiness', *selectors]
+    focused_sizes = []
     for extra in (0, 128):
         for i in range(extra):
             add_milestone(f'future-{i:03}', partial_plan)
@@ -460,17 +498,41 @@ Independent fictional occurrence.
         compact = json.loads(compact_bytes)
         assert compact['exitCode'] == 0 and compact['success'] and compact['protocolVersion'] == 1
         summary = compact['summary']
-        assert summary['recordCount'] == 8 + extra and '--full' in summary['fullDetail']
+        assert summary['recordCount'] == 8 + extra and '--detail' in summary['fullDetail'] and '--full' not in summary['fullDetail']
         assert summary['coverage']['statusCounts']['eventProgress'] == {'reachable': 1}
         assert summary['coverage']['search'] == {'limit': 4096, 'truncated': False}
         assert summary['coverage']['unverified']
         gates = summary['readiness']
+        # A fixed subject does not bring unrelated future Milestone obligations into context.
+        focused_args = ('--stage', 'composition', '--view', 'design', '--detail', 'obligations',
+                        '--id', 'milestone.later')
+        focused_argv = [binary, '--json', 'narrative', 'validate', scaled, '--readiness', *focused_args]
+        focused_bytes = subprocess.check_output(focused_argv, env=env)
+        focused_sizes.append(len(focused_bytes))
+        focused = json.loads(focused_bytes)['detail']
+        full_readiness = json.loads(full_bytes)['readiness']
+        assert focused['items'] == [r for r in full_readiness['focus']['blockingGaps']
+                                   if r['subjectId'] == 'milestone.later']
+        assert focused['wholeStoryMinimum'] == full_readiness['focus']['minimum']
+        assert focused['selection']['truncated'] is False
+        standalone = readiness(scaled, *focused_args, compact=True)['detail']
+        assert standalone['items'] == focused['items']
+        outstanding = readiness(scaled, '--detail', 'outstanding', '--id', 'milestone.later',
+                                compact=True)['detail']
+        assert outstanding['items'] == [r for r in full_readiness['outstanding']
+                                       if r['id'] == 'milestone.later']
+        cluster = readiness(scaled, '--stage', 'composition', '--milestone', 'milestone.warning',
+                            '--detail', 'obligations', compact=True)['detail']
+        assert cluster['items'] == full_readiness['clusters'][0]['findings']
+        assert cluster['bounded'] == full_readiness['clusters'][0]['bounded']
         assert gates['wholeStoryMinima']['design']['composition'] == 'needs-work'
         assert gates['wholeStoryMinima']['approved']['foundation'] == 'needs-work'
         assert gates['wholeStoryFocus']['blockingGaps']['items'][0]['path']
         assert [c['minimum'] for c in gates['clusters']] == ['passed', 'passed']
         assert gates['outstanding']['truncated'] == bool(extra)
         assert gates == readiness(scaled, *selectors, compact=True)['summary']['readiness']
+    assert focused_sizes[1] < focused_sizes[0] + 512, focused_sizes
+    print('Fixed subject detail bytes:', focused_sizes)
     human = subprocess.check_output([binary, 'narrative', 'validate', scaled, '--readiness',
                                      *selectors], text=True)
     assert 'Diagnostics: 0' in human and 'whole Story: needs-work' in human
@@ -486,6 +548,9 @@ Independent fictional occurrence.
     (scaled / 'bad.md').write_text('not a Story record')
     invalid = combined(scaled, *selectors, compact=True, code=1)
     assert any(d['path'] == 'bad.md' and d['line'] == 1 for d in invalid['diagnostics'])
+    focused_invalid = combined(scaled, '--stage', 'composition', '--detail', 'obligations',
+                               compact=True, code=1)
+    assert focused_invalid['diagnostics'] == invalid['diagnostics']
 
     # All-status structural success is not approved-canon readiness.
     full = readiness(story, '--stage', 'composition')['readiness']
@@ -849,6 +914,10 @@ Observation point {pid}.
     base_cov = validate(agg)['catalog']['coverage']
     # Duplicate-state branches quiet & steady must each preserve their own branch witness.
     by_branch = {(b['event'], b['step'], b['branch']): b for b in base_cov['branchProgress']}
+    branch_detail = validate(agg, 0, '--detail', 'event', '--id', 'event.restore-bell',
+                             compact=True)['detail']
+    assert branch_detail['branchProgress'] == [b for b in base_cov['branchProgress']
+                                               if b['event'] == 'event.restore-bell']
     assert by_branch[('event.restore-bell', 'decide', 'quiet')]['status'] == 'reachable'
     assert by_branch[('event.restore-bell', 'decide', 'steady')]['status'] == 'reachable'
     assert by_branch[('event.restore-bell', 'decide', 'quiet')]['branches'][-1] == 'event.restore-bell#decide/quiet'

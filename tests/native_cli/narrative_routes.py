@@ -184,7 +184,7 @@ One reusable ending scene after both branches converge.
             'byCode': dict(Counter(f['code'] for f in findings)),
             'detailsOmitted': bool(findings),
         }
-        assert '--full' in summary['fullDetail']
+        assert '--detail' in summary['fullDetail'] and '--full' not in summary['fullDetail']
         assert invoke(compact=True) == response
         return json_size(response)
 
@@ -206,6 +206,37 @@ One reusable ending scene after both branches converge.
     assert data['routeBounds']['status'] == 'declared-exhaustive'
     routes = data['routes']
     assert routes and all(r['status'] == 'structurally-reachable' for r in routes)
+    index = invoke(compact=True, extra=('--detail', 'route-index'))['detail']
+    assert index['items'] == [{k: r[k] for k in (
+        'id', 'status', 'wordCount', 'narrativeMinutes', 'explorationMinutes', 'totalMinutes')}
+        for r in routes]
+    assert index['routeCoverage'] == data['routeCoverage']
+    branch = next(b for r in routes for b in r['chosenBranches'])
+    for witness, field in (('event.bell-restored', 'completedEvents'), (branch, 'chosenBranches')):
+        selected = invoke(compact=True, extra=('--detail', 'route-index', '--id', witness))['detail']
+        assert [r['id'] for r in selected['items']] == [
+            r['id'] for r in routes if witness in r[field]]
+        assert selected['selection']['total'] == len(routes)
+    absent = invoke(compact=True, code=1, extra=('--detail', 'route-index', '--id', 'event.absent'))
+    assert absent['detail']['selection']['status'] == 'no-match'
+    for route in routes:
+        query = invoke(compact=True, extra=('--detail', 'route', '--id', route['id']))
+        detail = query['detail']
+        assert detail['items'] == [route]
+        assert detail['catalogSourceRevision'] == data['catalogSourceRevision']
+        assert detail['routeCoverage'] == data['routeCoverage']
+        assert detail['selection']['truncated'] is False
+        assert json_size(query) < full_size / 2
+    budget_query = invoke(compact=True, extra=('--detail', 'budget', '--id', 'character-artwork-main'))
+    assert budget_query['detail']['items'] == [
+        f for f in data['budgetFindings'] if f['dimension'] == 'character-artwork-main']
+    assert invoke(compact=True, extra=('--detail', 'budget'))['detail']['items'] == data['budgetFindings']
+    missing = invoke(compact=True, code=1, extra=('--detail', 'route', '--id', 'unknown'))
+    assert missing['detail']['selection']['status'] == 'no-match'
+    for flags in (('--detail', 'route'), ('--detail', 'route-index', '--id', ''),
+                  ('--detail', 'route-index', '--full'), ('--detail', 'invalid'),
+                  ('--detail', 'budget', '--detail', 'route-index'), ('--id', 'x')):
+        invoke(compact=True, code=2, extra=flags)
     assert len({r['id'] for r in routes}) == len(routes)
     assert all(len(r['milestones']) == 3 for r in routes)
     assert all('event.epilogue' in r['completedEvents'] for r in routes)
@@ -415,10 +446,22 @@ The player may witness optional discovery {index}.
             assert json_size(expanded_response) > 64 * 1024
             assert expanded_size < 64 * 1024
             assert expanded_size < compact_size * 2
+            route = expanded['routes'][0]
+            focused = invoke(compact=True, extra=('--detail', 'route', '--id', route['id']))
+            assert focused['detail']['items'] == [route]
+            assert json_size(focused) < json_size(expanded_response) / 4
     crowded = invoke()['metrics']
     check_summary(crowded)
     assert crowded['routeCoverage']['status'] == 'unverified', crowded['routeCoverage']
     assert crowded['routeCoverage']['truncated'] is True
+    crowded_index = invoke(compact=True, extra=('--detail', 'route-index'))['detail']
+    assert crowded_index['routeCoverage'] == crowded['routeCoverage']
+    assert crowded_index['routeBounds'] == crowded['routeBounds']
+    assert [r['id'] for r in crowded_index['items']] == [r['id'] for r in crowded['routes']]
+    assert crowded_index['selection']['truncated'] is False  # display vs solver bounds
+    missing = invoke(compact=True, code=1, extra=('--detail', 'route', '--id', 'unwitnessed'))
+    assert missing['detail']['routeCoverage']['truncated'] is True
+    assert missing['detail']['selection']['status'] == 'no-match'
     assert crowded['routeBounds']['guaranteedMinutes'] is None
     assert crowded['contentFootprint']['classificationCoverage'] == 'unverified'
     assert all(d['status'] == 'unverified' for d in crowded['budgetFindings']

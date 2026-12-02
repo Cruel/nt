@@ -110,11 +110,127 @@ exit status even when piping JSON to another tool (e.g. `set -o pipefail` in Bas
   `impact.moved`) have `{total, truncated, items}`. They return the first eight entries at
   most, without witness arrays. This display truncation is independent of analysis bounds.
   Diagnostics and protection findings are intentionally uncapped, even for large broken Stories.
-- `summary.fullDetail` gives the drill-down: use `--full` and remove any `--position` selectors.
-  Use `catalog.records`, `catalog.coverage.narrativeState[].state[]` (`predicate` and `status`),
-  `catalog.protection.impact.affected[].witnesses`, and the full stage/cluster findings there.
-  Human output prints the diagnostic count, protection verdict if requested, and separate
-  whole-Story and Milestone minima when readiness is requested.
+- `summary.fullDetail` gives command-scoped targeted query guidance (see below). Source
+  content is available through ordinary file reads; the native CLI remains the authority
+  for computed evidence. Human output prints the diagnostic count, protection verdict if
+  requested, and separate whole-Story and Milestone minima when readiness is requested.
+
+## Targeted native detail queries (#668)
+
+The compact report is the normal planning surface. To drill into canonical evidence
+without returning unrelated histories, use one `--detail <kind>` and, where specified,
+one exact, case-sensitive `--id <id>`. These queries require global `--json` and are
+incompatible with `--full` and `--position`. The existing compact `validate --position`
+selector remains the position-state query; `--milestone` remains the readiness cluster
+selector. No query modifies Story sources, changes the solver's bounds, or reimplements
+analysis in an agent-side evaluator. The full reports remain available to trusted
+CLI, editor, host and programmatic consumers.
+
+| Command | Detail flags | Selected evidence in `detail.items` |
+| --- | --- | --- |
+| `metrics` | `--detail route-index [--id <event-or-branch-id>]` | Witnessed route IDs and exact per-route `status`, `wordCount`, `narrativeMinutes`, `explorationMinutes`, `totalMinutes`. Optional ID filters by membership in `completedEvents` or `chosenBranches`. |
+| `metrics` | `--detail route --id <route-id>` | One complete `metrics.routes[]` row, including Event, branch, state, Milestone, authored-content and duration evidence. Use the opaque fingerprint from the route index, not a Milestone ID. |
+| `metrics` | `--detail budget [--id <dimension-or-route-id>]` | Exact `metrics.budgetFindings[]` rows; all findings if omitted, otherwise exact `dimension` or `routeId` matches. |
+| `validate` | `--detail event --id <event-id>` | One `catalog.coverage.eventProgress[]` row, plus separate full `detail.branchProgress` and `detail.unverifiedBranches` arrays for that Event. |
+| `validate` | `--detail milestone-routes --id <milestone-id>` | One `catalog.coverage.milestoneRoutes[]` row with every declared alternative and witness classification. |
+| `validate` | `--detail puzzle --id <puzzle-id>` | One `catalog.coverage.puzzleSolutions[]` row, including its solution and clue-access evidence. |
+| `validate --base <commit>` | `--detail impact-index` | All enumerated `impact.affected[]` identities as `{id, reason}`, plus exact `detail.changed` and `detail.moved` arrays. |
+| `validate --base <commit>` | `--detail impact --id <record-id>` | Exact affected row including witnesses, with `changed` and `moved` filtered to that ID; a move-only match is valid with no affected row. |
+| `readiness` or `validate --readiness` | `--detail obligations [--id <subject-id>]` | All cumulative `focus.blockingGaps` at the selected stage/view, or the selected Milestone's `clusters[].findings` if exactly one `--milestone` is supplied. Filter by exact `subjectId` (including `catalog` for catalog-wide findings). |
+| `readiness` or `validate --readiness` | `--detail outstanding [--id <record-id>]` | Exact whole-Story `outstanding[]` planning obligations, optionally filtered by `id`; does not accept `--milestone`. |
+
+For combined validation/readiness, use the two readiness detail kinds; issue
+progression/impact detail requests without `--readiness`. A combined readiness
+detail request may still supply `--base`. Example queries (use IDs from the
+current Story, and a valid Git baseline and declared budgets when applicable):
+
+```sh
+noveltea --json narrative metrics story --detail route-index --id event.present-evidence
+noveltea --json narrative metrics story --detail route --id '<fingerprint from index>'
+noveltea --json narrative metrics story --detail budget --id character-artwork-main
+noveltea --json narrative validate story --detail event --id event.present-evidence
+noveltea --json narrative validate story --position narrative-position.after-question
+noveltea --json narrative readiness story --stage composition --view design \
+  --detail obligations --milestone milestone.accept-investigation
+noveltea --json narrative validate story --base HEAD --detail impact --id event.present-evidence
+```
+
+### JSON contract and completeness
+
+The protocol-1 envelope is `{success, exitCode, diagnostics, detail, protocolVersion}`.
+The `detail` object replaces the normal `metrics`, `catalog`, `readiness` and
+`summary` objects for these queries. Every detail object has:
+
+- `selection: {kind, id, status, total, truncated, count}`: `id` is null when absent;
+  `total` counts source rows in the chosen array before the ID filter (null if
+  unavailable or ambiguous before resolving the array); `count` is the number of
+  returned `items`. For impact, these counts refer to affected rows, not the
+  separate changed/moved arrays. `truncated: false` means **no display sampling** of
+  matching rows, not complete analysis. Source row ordering is retained (e.g. sorted
+  fingerprint order for routes and canonical report order for findings).
+- `items: []`: the selected rows or documented index projection. Other named fields
+  are as specified above. No unrelated record bodies or source-revision arrays.
+- The original contract revision and all top-level diagnostics, including errors
+  outside the chosen scope. Metrics additionally retain `metricsVersion`,
+  `catalogSourceRevision`, `routeCoverage`, `routeBounds` and global
+  `budgetFindingsSummary` when analysis was available. The summary's
+  `detailsOmitted` describes whether the response contains all budget findings.
+  Validation retains `authorization`, `search`, `minimumProgress`,
+  `progressionUnverified`, and, when applicable, `protection` with **every**
+  protected-decision finding, original baseline SHA, completeness and authorization
+  evidence. Its `protection.impact` contains `changedCount`, `movedCount`,
+  `affectedCount`, `bounded` and `unverified` when available.
+- Readiness retains `stage`, `view`, `scope` (whole-story or Milestone ID),
+  `wholeStoryMinimum`, `wholeStoryBlockingCount`, `qualitative`, `unverified` and
+  `authorization`. Obligations additionally retain the selected `minimum` and, for a
+  cluster, its canonical `bounded` descriptor. The queue of outstanding obligations
+  is separate from the cumulative gate. A filtered pass or empty result is not a
+  whole-Story pass.
+
+`selection.status` is `matched` for resolved evidence (including an empty unfiltered
+list). An exact ID with no matching evidence returns `no-match`, duplicate exact
+record/route identities return `ambiguous` without selecting arbitrary rows, and
+an unavailable analysis or invalid cluster/baseline returns `unavailable`.
+These three statuses return exit 1 and an `invalid-detail-selection` diagnostic
+alongside the original diagnostics. A readiness/budget ID filters findings, not
+record existence; no-match does not mean a record is absent or a gate has passed.
+For route and impact queries, no-match means only that the requested evidence
+was not enumerated: consult `routeCoverage.truncated`, `search.truncated`,
+`protection.impact.bounded.truncated` and the original unverified classifications
+before drawing conclusions. Unknown kinds, extra/duplicate flags, absent required
+IDs and incompatible flag combinations are usage errors (exit 2). A matched
+selection retains the underlying full-report exit code, including Protected
+canon approval requirements and structural failures. No selection authorizes
+a change or upgrades the native analysis classification.
+
+### Story5 evidence and intentional exclusions
+
+Local Pi trace inspection (thread `b12cc454-8487-420d-bfce-b072c6a6e5e8`; final
+revision `6f3b066fc94eedc08e038725d5a516c17686297f`) confirmed repeated full calls
+around branch reachability, timing/pacing checks and Milestone review. In the
+trace inspection, 26 assistant messages contained a metrics call with a literal
+`--full` argument, 10 contained a readiness call, and 8 contained a validation
+call. These are message counts, not individual call counts; the original #668
+audit counts 26/49, 12/41 and 8/38 individual calls respectively.
+No private Story text or transcripts are published here.
+
+- To check branch-specific playtime/word estimates, filter the route index by
+  a completed Event or canonical branch key (`event.id#step/branch`), then
+  request only the route fingerprint of interest. Its complete witness and
+  authored-content IDs support the follow-up without unrelated routes.
+- For progression and state review, use the Event, Milestone alternatives or
+  Puzzle query and the existing `--position` selector. Gate blockers and
+  outstanding planning obligations use their respective readiness selectors.
+- For production budget findings, select the actual budget dimension or route;
+  global counts already exist in compact metrics. Git review uses the impact
+  index and exact affected IDs; Protected canon findings are always retained.
+- Do not add a raw-record/body selector: ordinary file reads and the existing
+  Context Manifest are the source surfaces. Do not add per-record source hash
+  selectors solely to reproduce a full report; the metrics source fingerprint
+  and ordinary file tools suffice for these demonstrated model-facing needs.
+  Full source revisions and full stage findings remain available to trusted
+  consumers. There is no arbitrary JSON-field projection or shell/filter
+  escape hatch.
 
 ### Reproducing the payload comparison
 
@@ -216,8 +332,7 @@ The default compact report is intended for planning and review. The
 and bounds, coverage, Content footprint, and state divergences as the full report.
 It omits `routes` and `sourceRevisions`, and replaces the `budgetFindings` array
 with `budgetFindingsSummary` (`totalCount`, `bySeverity`, `byCode`, and
-`detailsOmitted`, true when findings were omitted). `metrics.fullDetail` directs
-callers to repeat the command with `--full` for the full report. Summary
+`detailsOmitted`, true when findings were omitted). `metrics.fullDetail` advertises targeted route and budget queries. Summary
 mode changes presentation only, not route analysis, and is not a fixed byte cap:
 retained Story-level evidence can still grow with the catalog. The full
 report remains available explicitly.

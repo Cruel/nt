@@ -95,6 +95,11 @@ with tempfile.TemporaryDirectory(prefix='nt-narrative-git-') as temporary:
         'previousPath': 'milestones/accept-investigation.md',
         'path': 'other/renamed-milestone.md',
     }]
+    move_only = invoke(repo, story, '--base', base, '--detail', 'impact', '--id',
+                       'milestone.accept-investigation', compact=True)['detail']
+    assert move_only['selection']['status'] == 'matched'
+    assert move_only['items'] == [] and move_only['changed'] == []
+    assert move_only['moved'] == moved_report['impact']['moved']
     moved.rename(milestone)
     moved.parent.rmdir()
 
@@ -106,6 +111,18 @@ with tempfile.TemporaryDirectory(prefix='nt-narrative-git-') as temporary:
     assert prose['findings'] == []
     assert prose['impact']['changed'] == ['milestone.accept-investigation']
     by_id = {item['id']: item for item in prose['impact']['affected']}
+    index = invoke(repo, story, '--base', base, '--detail', 'impact-index', compact=True)['detail']
+    assert index['changed'] == prose['impact']['changed']
+    assert index['moved'] == prose['impact']['moved']
+    assert index['items'] == [{k: r[k] for k in ('id', 'reason')} for r in prose['impact']['affected']]
+    targeted = invoke(repo, story, '--base', base, '--detail', 'impact', '--id',
+                      'event.present-evidence', compact=True)['detail']
+    assert targeted['items'] == [by_id['event.present-evidence']]
+    assert targeted['protection']['base'] == base
+    assert targeted['protection']['impact']['bounded'] == prose['impact']['bounded']
+    missing = invoke(repo, story, '--base', base, '--detail', 'impact', '--id',
+                     'event.no-such-record', compact=True, code=1)
+    assert missing['detail']['selection']['status'] == 'no-match'
     for target in ('event.inspection-permitted', 'event.present-evidence',
                    'puzzle.tower-access', 'choice-point.question-ivo',
                    'authored-content.tower'):
@@ -135,6 +152,18 @@ with tempfile.TemporaryDirectory(prefix='nt-narrative-git-') as temporary:
     assert compact['exitCode'] == 1 and not compact['diagnostics']
     assert compact['summary']['authorization']['status'] == 'approval-required'
     assert compact['summary']['protection']['findings'] == [finding]
+    targeted = invoke(repo, story, '--base', base, '--detail', 'impact', '--id',
+                      'event.present-evidence', compact=True, code=1)
+    assert targeted['diagnostics'] == changed['diagnostics']
+    assert targeted['detail']['authorization'] == changed['catalog']['authorization']
+    assert targeted['detail']['protection']['findings'] == [finding]
+    assert targeted['detail']['protection']['base'] == base
+    combined_target = invoke(repo, story, '--base', base, '--readiness',
+                             '--detail', 'obligations', compact=True, code=1)
+    assert combined_target['diagnostics'] == combined_changed['diagnostics']
+    assert combined_target['detail']['authorization'] == changed['catalog']['authorization']
+    assert combined_target['detail']['protection']['findings'] == [finding]
+    assert combined_target['detail']['items'] == combined_changed['readiness']['focus']['blockingGaps']
     assert finding['code'] == 'protected-decision-change'
     assert finding['decisionId'] == 'milestone.accept-investigation#permission-threshold'
     assert finding['category'] == 'changed'
@@ -215,6 +244,11 @@ with tempfile.TemporaryDirectory(prefix='nt-narrative-git-') as temporary:
     milestone.write_bytes(original)
     invalid = invoke(repo, story, '--base', invalid_base, code=1)
     assert any(d['code'] == 'baseline-invalid' for d in invalid['diagnostics'])
+    invalid_detail = invoke(repo, story, '--base', invalid_base, '--detail', 'impact-index',
+                            compact=True, code=1)
+    assert invalid_detail['detail']['selection']['status'] == 'unavailable'
+    assert invalid_detail['detail']['protection']['status'] == 'unavailable'
+    assert [d for d in invalid_detail['diagnostics'] if d['code'] != 'invalid-detail-selection'] == invalid['diagnostics']
     assert invalid['catalog']['protection']['status'] == 'unavailable'
     assert not invalid['catalog']['protection']['findings']
 
