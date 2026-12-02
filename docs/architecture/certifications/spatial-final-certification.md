@@ -28,12 +28,12 @@ Do not reuse an old distribution to certify a newly built player.
 
 | Gate | Status |
 | --- | --- |
-| Authoring/CLI (including `native_runtime_physical`, full dependency mutation and inherited narrative tests) | Both prior failures resolved; public contract and all five narrative suites passed. Historical 83 passes and conditional warm-cache skip are not new full-partition results. |
-| Full editor check and tests | Passed: 332 files, 2,587 tests; 12 files and 208 tests skipped (conditional native/qualification fixtures). |
+| Authoring/CLI (including `native_runtime_physical`, full dependency mutation and inherited narrative tests) | Both prior failures resolved; public contract and all five narrative suites passed; freshly rebuilt host authoring partition 51/51. Historical 83 general CTest passes and conditional warm-cache skip are not new full-partition results. |
+| Full editor check and tests | Passed: final native-enabled run 342 files, 2,788 tests, zero failures; two files/seven tests conditionally skipped. |
 | Pinned static/active 2D, all twelve trials and independent batching | Passed on clean `e6f2190ad`; see results below. |
 | Fixture A/B, all thirteen package/readback/capture variants | Passed: 13 readbacks, 71 pixel assertions, three cursor assertions and three dynamic command schedules. |
 | Unchanged Feature Lab, runtime/tooling and native viewport | Cold Feature Lab 43/43 and six targeted native regressions passed. Prior 1,148-case runtime/tooling partition is historical evidence, not a fresh full run. |
-| Linux/Web builds and package smoke, policies, headless CLI closure and release viewport exclusion | Production CLI relocation, Linux Debug player/benchmark/harness, Linux C++/module policy, formatting and headless closure passed. Final affected Web/release builds, package smoke and release viewport exclusion still pending. |
+| Linux/Web builds and package smoke, policies, headless CLI closure and release viewport exclusion | Passed: production CLI relocation, Linux Debug and Release, Web Debug player and sandbox, Web editor preview, Linux/Web policies, Web Fixture B package/structural smoke, real packaged Electron smoke and release viewport exclusion. |
 | Android | No SDK configured or installed at standard host paths; excluded, not a pass |
 | Manual editor/player acceptance | Outstanding; no manual pass claimed |
 
@@ -150,11 +150,85 @@ checks (`linux-cxx-policy.log`).
 
 The separate `native_cli_runtime_cache` test remains conditional on a
 supplied producer-identity-matched cache fixture; do not count the cold gate
-as a pass of that separate test. No final full native partition rerun or
-manual sign-off is claimed. The older Linux Release/Web Debug/Web preview
-build and package evidence remains in the #662 document with its original
-revision; the final affected platform gates and release symbol exclusion
-require completion before closure.
+as a pass of that separate test. No new full runtime/tooling partition rerun
+or manual sign-off is claimed. The older #662 results are recorded with
+their original revision; the affected platform gates were rerun below.
+
+### Final platform and native editor verification — 2026-12-02
+
+At `f31cfe7eeeb5c9ceede3f82384676db2a72f0cc4` (documentation-only
+descendant of `e6f2190ad`), rebuilt the native authoring host with pinned Node
+24.18.0 (`node editor/scripts/build-native-authoring-addon.mjs`); all 61
+incremental steps succeeded. `ctest --test-dir build/native-authoring-host
+--output-on-failure -j 2` passed 51/51 (95.72 s). Rebuilt Linux Release
+`noveltea-player`, Web Debug `noveltea-player`/`noveltea-sandbox` and
+Web editor preview `noveltea-editor-preview`. Web `cxx-policy`,
+`public-header-probes` and `module-dependency-inventory` passed.
+Linux Release `NOVELTEA_ENABLE_EDITOR_VIEWPORT=OFF`, linked `nm -C` inspection
+found no `ViewportEditOverlay`, viewport-edit exports or Debug Stage position
+driver; `check-native-devtools-symbols.sh ... off` also passed.
+See `addon-final.log`, `host-ctest-final.log`, `linux-release-final.log`,
+`release-symbols-final.log`, `web-debug-final.log`, `web-preview-final.log`
+and `web-sandbox-final.log` in the report directory.
+
+The native-artifact-enabled full editor run (real addon, native CLI and
+schema/YAML/Room Map/Room session certify executables) exposed a stale
+SHA-256 assertion in `native-room-session-parity.test.ts`: 2,786 passes,
+one failure, eight conditional skips. The fix `92cb0a39a766c95e3a8a3413f9cae4e1020bd418`
+uses the native exact source revision of the actual before/after byte strings,
+asserts the current XXH3-128 format and verifies that the revision changed.
+It adds a test-only `--source-revision` mode to the Room session certify
+executable. No production source revision reader, renderer, schema or editor
+behavior changes. The corrected nine-case differential passed, and host
+source-hash/Room-session CTests passed 2/2. The real CLI candidate revalidation
+suite passed 6/6 with `NOVELTEA_CLI` configured. Linux formatting (769 files),
+C++/module policy and `pnpm -C editor run check` passed again after the fix.
+Logs: `editor-native-enabled.log`, `room-session-rebuild.log`,
+`room-session-retest.log`, `host-room-retest.log`,
+`candidate-revalidation-final.log`, `policy-after-test-fix.log`,
+`editor-check-final.log`.
+
+The Web Fixture B package smoke passed using the rebuilt Web Debug player
+and the exact 9,793-byte fixture package from the earlier clean candidate
+run. The structural Web smoke initially found the sandbox was not built;
+after building the existing target it passed its rendering, custom cursor
+and compiled world readback checks. The live Electron/WASM focused Stage
+test (`build/viewport-live-cert.cjs`) passed actual pointer move/release
+and Escape cancellation using the rebuilt editor preview. These automated
+tests are not a manual editor acceptance witness. Logs:
+`web-fixture-b-final.log`, `web-structural-final.log`, `live-viewport-final.log`.
+
+At `92cb0a39a`, refreshed the pinned production CLI identity and built the
+actual unpacked Linux x64 Electron distribution (`pnpm -C editor run package`,
+using `NOVELTEA_CLI_PATH` and `NOVELTEA_AUTHORING_NODE_ADDON` for the fresh
+artifacts). Package closure, relocation and fuse checks passed; the subsequent
+`pnpm -C editor run package:smoke` passed all reported checks, including
+preview protocol, CLI, media tools, native candidate repair and offline
+recovery. Logs: `cli-package-92cb.log`, `editor-package-final.log`,
+`editor-package-smoke-final.log`. Package pointer:
+`editor/out/electron-builder/latest-package.json`.
+
+The source changes after `e6f2190ad` are exclusively certification tests and
+documentation. The twelve pinned timing trials and thirteen real-player
+fixture variants therefore retain their recorded `e6f2190ad` identity; do
+not relabel them as tests of a later binary. The later platform binaries and
+Electron package have the separate identities above.
+
+The final complete editor suite at `92cb0a39a` (after correcting the Room
+session test, also enabling `NOVELTEA_CLI`) passed 342/344 files and
+2,788/2,795 tests, zero failures, seven conditional skips, in 157.32 s
+without concurrent builds (`editor-native-final.log`). The seven skips
+are the three platform-specific Windows/macOS template/runner cases,
+the optional copied user recovery checkpoint (not supplied), thumbnail
+stress, high-resolution alpha stress and transparent-video qualification
+(opt-in, not Phase 1 acceptance requirements). The actual native Save,
+recovery, worker, Room/schema/YAML differential, IPC and candidate tests
+are no longer skipped. The separate producer-matched warm cache fixture
+and Android SDK exclusions recorded above still apply. All required
+automated Phase 1 gates are satisfied with these explicit exclusions and
+the historical unaffected evidence; manual user/authorized tester
+acceptance is the outstanding closure gate. ADRs remain proposed and
+#661, #664 and #652 remain open until that acceptance is recorded.
 
 ## Manual acceptance (user or authorized tester)
 
@@ -193,6 +267,26 @@ For the editor, use disposable Project copies (not the tracked fixture
 trees), e.g. `build/reports/spatial-664-manual/a/source` and `b/source` above.
 Launch `scripts/run-editor.sh` from the repository root with the pinned
 toolchain configured. Open the copied Projects via the normal editor UI.
+
+On the certification host, the already-built fixture packages and unpacked
+Electron editor can instead be launched directly without rebuilding. Open
+the disposable Projects under `build/reports/spatial-664-fixtures/a/source`
+and `build/reports/spatial-664-fixtures/b/source` (copy again before making
+external YAML changes if preserving the archived evidence):
+
+```sh
+cd ~/dev/nt
+"$(jq -r .executable editor/out/electron-builder/latest-package.json)"
+# In separate terminals, close each player before launching the next:
+build/linux-debug/apps/player/noveltea-player \
+  --player-config build/reports/spatial-664-fixtures/a/player.json
+build/linux-debug/apps/player/noveltea-player \
+  --player-config build/reports/spatial-664-fixtures/b/player.json
+```
+
+Use the normal title-screen Start action in the player. The manual checklist
+below must be completed by the user or authorized tester; no automated smoke
+can certify their sign-off.
 
 - [ ] In B, open Stage `foreground` (`Foreground`), select the direct `marker`
   node in the viewport, switch to Edit and use G/R/T to Move/Rotate/Scale.
