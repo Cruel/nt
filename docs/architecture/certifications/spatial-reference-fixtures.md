@@ -79,13 +79,12 @@ Room lowering drafts. Mounted semantic bindings identify subjects for motion,
 gestures, checkpoint activity and hotspot resource preparation; camera effects
 sample the mounted Camera geometry. The historical transition suite now runs
 against the Stage backends, including finite motion endpoints and transient
-Sprite playback controls. Both legacy backends and their test-only family snapshot and operation
-scaffolding have been deleted. Historical presentation tests now use Room
-lowering and real Stage realization, including same-revision resource
-replacement, hidden Animation clocks and visual-alpha input. Run the complete
-acceptance matrix and matched-host performance comparison before closing #662.
+Sprite playback controls. Both legacy backends and their test-only family
+snapshot and operation scaffolding have been deleted. Historical presentation
+tests now use Room lowering and real Stage realization, including same-revision
+resource replacement, hidden Animation clocks and visual-alpha input.
 
-## Initial performance rerun
+## Performance reruns
 
 The pinned baseline script completed all twelve candidate trials on Linux/Xvfb
 using the pinned FFmpeg bundle. The candidate median of three clean trial
@@ -98,3 +97,52 @@ rebuilds in all three diagnostic trials of each workload. Reports are in
 build and some reference-fixture checks overlapped the run; repeat on the
 final committed candidate without concurrent workloads before certifying
 performance parity.
+
+The clean committed rerun at `066edac24834b91b8732038d4a9e4b0722d798ae`
+completed all twelve trials without concurrent build or test jobs, using the
+same Debug GNU 12.2.0 Linux/Xvfb host and pinned Feature Lab source tree.
+Reports, raw samples, package hashes and CLI identity are retained in
+`build/reports/spatial-662-candidate-final/`. Median clean frame-wall timings:
+
+| Workload | Pinned p50 / p95 (ms) | Candidate p50 / p95 (ms) |
+| --- | --- | --- |
+| Static | 59.14 / 92.25 | 58.81 / 92.74 |
+| Active | 59.03 / 92.25 | 58.94 / 92.54 |
+
+Both workloads meet the +5% p50 and +10% p95 limits. Every diagnostic
+sample has four spatial passes (baseline: fourteen), one color allocation,
+zero depth allocations, zero merged quads and zero unchanged structure or
+batch rebuilds. The independent native quad-batching smoke and report tests
+passed. Timing parity is certified for this software-rendered host only,
+not for a hardware GPU.
+
+## Verification evidence
+
+The full thirteen-variant reference run in
+`build/reports/spatial-reference-662-complete/` passed 13 archive readbacks,
+71 pixel-region assertions, three cursor assertions and three dynamic command
+schedules. The unchanged Feature Lab cold CLI gate, including 43 authored
+tests, passed at `4f441c75d`. The subsequent fixes preserve identifier and
+startup diagnostic encodings, correct duplicate-record ID lifetime and create
+the cold screenshot output directory. Linux Debug and Release, Web Debug and
+the Web editor preview built successfully. The runtime/tooling CTest partition
+passed all 1,148 tests across the initial run and the isolated-display retry
+of eight graphical smoke failures. The five cold visual smokes passed with
+the directory creation fix; the other three passed serially under Xvfb.
+
+The refreshed CLI/player/benchmark, Linux and Web C++ policies, module
+boundary policies, formatting, public header probes, headless CLI dynamic
+link closure and Web Fixture B package smoke passed. Native viewport edit
+certification, 77 focused editor tests, editor check, native addon and actual
+packaged Electron smoke passed. The release player was built with
+`NOVELTEA_ENABLE_EDITOR_VIEWPORT=OFF`; its symbols include neither the editor
+viewport overlay nor the Debug fixture driver. Android verification was not
+run because this host has no Android SDK.
+
+At the spatial certification cutoff, the additional general authoring/CLI
+partition had 76 passes, 1 skip(s), 0 failures and 9 results pending.
+The warm-cache test is conditional on a supplied producer-identity-matched
+cache fixture. The cold Feature Lab acceptance passed independently. The
+focused editor suite and package smoke passed; the broader editor suite
+was interrupted after timeouts during overlapping builds. These broader
+suites are not represented as fully certified.
