@@ -549,6 +549,12 @@ bool Native2DScenario::inspect(const Options& options, std::string& reason)
     const auto path = make_inspection_path(options, reason);
     if (path.empty())
         return false;
+    std::error_code directory_error;
+    std::filesystem::create_directories(path.parent_path(), directory_error);
+    if (directory_error) {
+        reason = "unable to create native 2D inspection directory: " + directory_error.message();
+        return false;
+    }
     std::ofstream output(path, std::ios::binary);
     output.write(reinterpret_cast<const char*>(encoded.data()),
                  static_cast<std::streamsize>(encoded.size()));
