@@ -1104,9 +1104,14 @@ std::string saved_material_occurrence_key(const SavedMaterialOccurrence& occurre
             else if constexpr (std::is_same_v<T, StageNodeMaterialOccurrence>) {
                 std::string key = "stage-node:" + value.slot.text();
                 const auto append = [&](const StageNodePath& path) {
-                    key += "/" + std::to_string(path.size());
-                    for (const auto& node : path)
-                        key += ":" + std::to_string(node.text().size()) + ":" + node.text();
+                    key.push_back('/');
+                    key += std::to_string(path.size());
+                    for (const auto& node : path) {
+                        key.push_back(':');
+                        key += std::to_string(node.text().size());
+                        key.push_back(':');
+                        key += node.text();
+                    }
                 };
                 for (const auto& path : value.address.composition_instances)
                     append(path);
