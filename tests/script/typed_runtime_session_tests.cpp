@@ -9,6 +9,7 @@
 #include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "fake_script_source.hpp"
 #include "runtime_test_services.hpp"
+#include "stage_lua_probe.hpp"
 
 #include <fstream>
 #include <algorithm>
@@ -1339,6 +1340,314 @@ TEST_CASE("Runtime publishes and rolls back a finite World Camera pose blend", "
     const auto& desired_state = fixture.session->presentation_state().stage_desired_state();
     REQUIRE(desired_state.contains(key));
     CHECK(desired_state.find(key)->second == target);
+}
+
+void probe_run(StageLuaProbe& probe, const char* script)
+{
+    auto* lua = probe.state();
+    const auto status = luaL_dostring(lua, script);
+    INFO((status == LUA_OK ? "" : lua_tostring(lua, -1)));
+    REQUIRE(status == LUA_OK);
+}
+
+void probe_handle(StageLuaProbe& probe, const char* name, core::StageOccurrenceId occurrence)
+{
+    lua_pushinteger(probe.state(), static_cast<lua_Integer>(occurrence.number()));
+    lua_setglobal(probe.state(), name);
+}
+
+const core::MountedStageNode& probe_node(const core::StageSnapshot& snapshot, std::string_view id)
+{
+    for (const auto& stage : snapshot.stages)
+        for (const auto& node : stage.nodes)
+            if (node.key.address.terminal.back().text() == id)
+                return node;
+    FAIL("Missing Stage Node " << id);
+    std::abort();
+}
+
+TEST_CASE("Lua Stage probe: disposable evaluation, children, hits and pause clocks",
+          "[spatial][stage-lua-probe]")
+{
+    Fixture fixture("interaction-program.json");
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto& snapshot = *started.publication->stages;
+    REQUIRE(snapshot.stages.size() == 1);
+    const auto& stage = snapshot.stages.front();
+    const auto& node = probe_node(snapshot, "background");
+    const auto initial = node.authored_transform;
+    StageLuaProbe probe;
+    probe.publish(snapshot, fixture.session->gateway());
+    probe_handle(probe, "parent", node.occurrence);
+    const auto original = fixture.session->presentation_state().stage_desired_state();
+
+    probe_run(probe, R"(
+        child = assert(probe.spawn(parent))
+        assert(probe.write(parent, 50, false))
+        assert(probe.write(child, 3, true))
+        assert(probe.read(parent).position.x == 50)
+        assert(probe.read(child).position.x == 3)
+        assert(probe.read(child).world_position.x == 53)
+        hits = 0
+        assert(probe.listen(parent, function(event)
+            assert(event.node == parent and event.region == "north-door")
+            assert(event.local_position.x ~= nil and event.world_position.x ~= nil)
+            assert(event.uv.x ~= nil and event.uv.y ~= nil)
+            assert(event.ray_distance == nil and event.surface_normal == nil)
+            hits = hits + 1
+        end))
+    )");
+    core::StageTransformSamples finite;
+    core::TransformOverride finite_sample{};
+    finite_sample.position = Vec3{20, 0, 0};
+    finite.emplace(node.occurrence, finite_sample);
+    probe.finite_samples(finite);
+    probe_run(probe, "assert(probe.read(parent).position.x == 50)");
+    CHECK(fixture.session->presentation_state().stage_desired_state() == original);
+    CHECK(node.authored_transform == initial);
+    CHECK(probe.frame(stage).nodes.size() == stage.nodes.size() + 1);
+
+    const auto region = std::ranges::find_if(node.attachments, [](const auto& attachment) {
+        const auto* input = std::get_if<core::InputRegion>(&attachment);
+        return input && input->id.text() == "north-door";
+    });
+    REQUIRE(region != node.attachments.end());
+    const auto& input = std::get<core::InputRegion>(*region);
+    const auto bounds = std::get<Rect>(input.shape);
+    const auto evaluated =
+        core::evaluate_stage(probe.frame(stage), snapshot.desired, finite, probe.samples());
+    REQUIRE(evaluated);
+    const auto evaluated_node = std::ranges::find_if(
+        evaluated.value(), [&](const auto& value) { return value.occurrence == node.occurrence; });
+    REQUIRE(evaluated_node != evaluated.value().end());
+    const auto world =
+        core::transform_point(evaluated_node->transform.world,
+                              {bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, 0});
+    const auto hit = core::pick_canvas_region(node.occurrence, input, {world.x, world.y},
+                                              evaluated_node->transform.world);
+    REQUIRE(hit);
+    REQUIRE(probe.deliver(*hit));
+    probe_run(probe, "assert(hits == 1)");
+
+    core::RuntimeClock clock;
+    const auto paused = clock.advance(0.1, true, false);
+    REQUIRE(paused);
+    probe.advance(paused.value());
+    probe_run(probe, R"(
+        assert(probe.read(parent).position.x == 50)
+        assert(math.abs(probe.read(child).position.x - 3.1) < 0.0001)
+    )");
+    const auto resumed = clock.advance(0.1, false, false);
+    REQUIRE(resumed);
+    probe.advance(resumed.value());
+    probe_run(probe, R"(
+        assert(math.abs(probe.read(parent).position.x - 50.1) < 0.0001)
+        assert(math.abs(probe.read(child).position.x - 3.2) < 0.0001)
+        assert(probe.remove(child))
+        local value, err = probe.read(child)
+        assert(value == nil and err.code == "spatial.stale_node")
+    )");
+    CHECK(probe.child_count() == 0);
+    CHECK(probe.frame(stage).nodes.size() == stage.nodes.size());
+}
+
+TEST_CASE("Lua Stage probe: owner unmount invalidates handles and callbacks",
+          "[spatial][stage-lua-probe]")
+{
+    Fixture fixture("interaction-program.json");
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto& node = probe_node(*started.publication->stages, "background");
+    StageLuaProbe probe;
+    probe.publish(*started.publication->stages, fixture.session->gateway());
+    probe_handle(probe, "old", node.occurrence);
+    probe_run(probe, R"(
+        child = assert(probe.spawn(old))
+        assert(probe.write(old, 50, false))
+        assert(probe.write(child, 2, true))
+        weak = setmetatable({}, {__mode = "v"})
+        do
+            local a = function() error("stale callback") end
+            local b = function() error("stale child callback") end
+            weak[1], weak[2] = a, b
+            assert(probe.listen(old, a))
+            assert(probe.listen(child, b))
+        end
+        collectgarbage()
+        assert(weak[1] and weak[2])
+    )");
+    const auto away = dispatch_settled(
+        *fixture.session, core::NavigateRoomInput{make_id<core::RoomExitIdTag>("north-exit")});
+    REQUIRE(away.diagnostics.empty());
+    REQUIRE(away.publication);
+    REQUIRE(away.publication->stages);
+    probe.publish(*away.publication->stages, fixture.session->gateway());
+    CHECK(probe.child_count() == 0);
+    CHECK(probe.sample_count() == 0);
+    CHECK(probe.callback_count() == 0);
+    probe_run(probe, "collectgarbage(); assert(not weak[1] and not weak[2])");
+
+    const auto back = dispatch_settled(
+        *fixture.session, core::NavigateRoomInput{make_id<core::RoomExitIdTag>("south-exit")});
+    REQUIRE(back.diagnostics.empty());
+    REQUIRE(back.publication);
+    REQUIRE(back.publication->stages);
+    const auto& remounted = probe_node(*back.publication->stages, "background");
+    CHECK(remounted.occurrence != node.occurrence);
+    probe.publish(*back.publication->stages, fixture.session->gateway());
+    probe_handle(probe, "current", remounted.occurrence);
+    probe_run(probe, R"(
+        local before = assert(probe.read(current)).position.x
+        for _, h in ipairs({old, child}) do
+            local v, err = probe.read(h)
+            assert(v == nil and err.code == "spatial.stale_node")
+            v, err = probe.write(h, 100, false)
+            assert(v == nil and err.code == "spatial.stale_node")
+            v, err = probe.permanent(h, 100)
+            assert(v == nil and err.code == "spatial.stale_node")
+        end
+        assert(probe.read(current).position.x == before)
+    )");
+    CHECK(fixture.session->pending_command_count() == 0);
+    const auto stale =
+        fixture.session->gateway().request_stage_node_transform(node.occurrence, remounted.key, {});
+    REQUIRE(stale);
+    const auto drained = fixture.session->dispatch(core::AdvanceTimeInput{});
+    REQUIRE_FALSE(drained.diagnostics.empty());
+    CHECK(drained.diagnostics.front().code == "runtime.stale_stage_node");
+    CHECK_FALSE(
+        fixture.session->presentation_state().stage_desired_state().contains(remounted.key));
+}
+
+TEST_CASE("Lua Stage probe: queued desired mutation persists but disposable state does not",
+          "[spatial][stage-lua-probe]")
+{
+    Fixture fixture("interaction-program.json");
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto& node = probe_node(*started.publication->stages, "background");
+    StageLuaProbe probe;
+    probe.publish(*started.publication->stages, fixture.session->gateway());
+    probe_handle(probe, "parent", node.occurrence);
+    probe_run(probe, R"(
+        child = assert(probe.spawn(parent))
+        assert(probe.write(parent, 50, false))
+        assert(probe.write(child, 3, true))
+        assert(probe.listen(parent, function() end))
+        assert(probe.permanent(parent, 12))
+        local v, err = probe.permanent(child, 99)
+        assert(v == nil and err.code == "spatial.stale_node")
+    )");
+    CHECK(fixture.session->pending_command_count() == 1);
+    CHECK_FALSE(fixture.session->presentation_state().stage_desired_state().contains(node.key));
+    const auto settled = fixture.session->dispatch(core::AdvanceTimeInput{});
+    REQUIRE(settled.diagnostics.empty());
+    REQUIRE(settled.publication);
+    REQUIRE(settled.publication->stages);
+    CHECK(fixture.session->pending_command_count() == 0);
+    const auto& desired = fixture.session->presentation_state().stage_desired_state();
+    REQUIRE(desired.size() == 1);
+    REQUIRE(desired.at(node.key).position);
+    CHECK(desired.at(node.key).position->x == 12);
+    probe.publish(*settled.publication->stages, fixture.session->gateway());
+    probe_run(probe, "assert(probe.read(parent).position.x == 50)");
+    const auto slot = core::TypedSaveSlotId::manual(37);
+    REQUIRE(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}).diagnostics.empty());
+    const auto encoded = fixture.saves.read_slot(slot);
+    REQUIRE(encoded);
+    const auto decoded = core::decode_save_state_text(fixture.project, encoded.value(), "probe");
+    REQUIRE(decoded);
+    REQUIRE(decoded.value().stage_desired.size() == 1);
+    REQUIRE(decoded.value().stage_desired.begin()->second.position);
+    CHECK(decoded.value().stage_desired.begin()->second.position->x == 12);
+    CHECK(encoded.value().find("probe-child-") == std::string::npos);
+
+    // Replacing the host session destroys the disposable frame before the new publication.
+    probe.discard();
+    commit_load_candidate(fixture, slot);
+    REQUIRE_FALSE(fixture.presentation.reconciled_snapshots.empty());
+    const auto restored = fixture.presentation.reconciled_snapshots.back().stages;
+    REQUIRE(restored);
+    const auto& restored_node = probe_node(*restored, "background");
+    CHECK(restored_node.occurrence != node.occurrence);
+    probe.publish(*restored, fixture.session->gateway());
+    probe_handle(probe, "restored", restored_node.occurrence);
+    probe_run(probe, R"(
+        assert(probe.read(restored).position.x == 12)
+        local v, err = probe.read(parent)
+        assert(v == nil and err.code == "spatial.stale_node")
+        v, err = probe.read(child)
+        assert(v == nil and err.code == "spatial.stale_node")
+    )");
+    CHECK(probe.child_count() == 0);
+    CHECK(probe.callback_count() == 0);
+    CHECK(probe.sample_count() == 0);
+}
+
+TEST_CASE("Lua Stage probe: rejected finite publication discards disposable frame",
+          "[spatial][stage-lua-probe]")
+{
+    Fixture fixture("minimal.json", {}, [](auto& project) {
+        project["resources"]["scripts"][0]["source"] = {{"kind", "inline-lua"},
+                                                        {"source", "return {}"}};
+        project["stages"] = nlohmann::json::parse(R"JSON([
+          {"id":"world","space":"world-3d","nodes":[
+            {"id":"camera","camera":{"projection":"perspective-3d","fovDeg":60,"near":1,"far":20}},
+            {"id":"box","transform":{"position":[0,0,-4]},
+             "mesh":{"primitive":"box","size":[2,2,2]}}
+          ]}
+        ])JSON");
+        project["roomStageMounts"] = nlohmann::json::parse(
+            R"({"start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]})");
+    });
+    const auto started = fixture.session->dispatch(core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto& source = *started.publication->stages;
+    const auto& camera = probe_node(source, "camera");
+    StageLuaProbe probe;
+    probe.publish(source, fixture.session->gateway());
+    probe_handle(probe, "camera", camera.occurrence);
+    fixture.presentation.defer_operation_publication = true;
+    core::TransformOverride target{};
+    target.position = Vec3{4, 0, 0};
+    const auto pending = fixture.session->dispatch(
+        core::BlendWorldCameraInput{camera.key, target, std::chrono::milliseconds{100}});
+    REQUIRE(pending.diagnostics.empty());
+    REQUIRE(pending.publication);
+    REQUIRE(pending.publication->stages);
+    probe.publish(*pending.publication->stages, fixture.session->gateway());
+    probe_run(probe, R"(
+        assert(probe.read(camera).position.x == 4)
+        child = assert(probe.spawn(camera))
+        assert(probe.write(camera, 50, false))
+        assert(probe.write(child, 3, true))
+        assert(probe.listen(camera, function() end))
+    )");
+    REQUIRE_FALSE(fixture.presentation.presentation_operations.empty());
+    const auto& operation = std::get<core::WorldCameraPoseOperation>(
+        fixture.presentation.presentation_operations.back());
+    REQUIRE(fixture.session->settle_presentation_publication(operation.common.id, false));
+    CHECK_FALSE(fixture.session->presentation_state().stage_desired_state().contains(camera.key));
+    // The test-only presentation owner discards its disposable candidate on rollback.
+    probe.discard();
+    probe.publish(source, fixture.session->gateway());
+    probe_run(probe, R"(
+        assert(probe.read(camera).position.x == 0)
+        local v, err = probe.read(child)
+        assert(v == nil and err.code == "spatial.stale_node")
+    )");
+    CHECK(probe.child_count() == 0);
+    CHECK(probe.callback_count() == 0);
+    CHECK(probe.sample_count() == 0);
 }
 
 TEST_CASE("Continue does not consume an active Scene choice blocker")

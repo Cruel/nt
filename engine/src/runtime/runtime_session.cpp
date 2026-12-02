@@ -1081,6 +1081,17 @@ core::Diagnostics RuntimeSession::execute_deferred_command(const DeferredRuntime
                                                             payload.layout);
                 if (!changed)
                     diagnostics = std::move(changed).error();
+            } else if constexpr (std::is_same_v<T, runtime::SetStageNodeTransformCommand>) {
+                const auto* node = m_stage_occurrences.resolve(payload.occurrence);
+                if (!node || node->key != payload.key) {
+                    diagnostics.push_back(diagnostic("runtime.stale_stage_node",
+                                                     "Stage Node occurrence is no longer mounted"));
+                    return;
+                }
+                auto changed = m_kernel->state().set_stage_node_transform(m_project, payload.key,
+                                                                          payload.transform);
+                if (!changed)
+                    diagnostics = std::move(changed).error();
             } else {
                 static_assert(always_false<T>, "Unhandled DeferredRuntimeCommandPayload");
             }

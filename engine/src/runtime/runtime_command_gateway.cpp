@@ -588,6 +588,15 @@ RuntimeCommandGateway::enqueue(DeferredRuntimeCommandPayload payload)
                   : core::Result<void, core::Diagnostics>::failure(std::move(queued).error());
 }
 
+core::Result<void, core::Diagnostics> RuntimeCommandGateway::request_stage_node_transform(
+    core::StageOccurrenceId occurrence, core::StageNodeKey key, core::TransformOverride transform)
+{
+    if (!m_active)
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("runtime.stale_stage_node", "Runtime command gateway is inactive"));
+    return enqueue(SetStageNodeTransformCommand{occurrence, std::move(key), std::move(transform)});
+}
+
 core::Result<void, core::Diagnostics>
 RuntimeCommandGateway::request_interactable_location(core::InteractableInstanceId interactable,
                                                      core::compiled::InteractableLocation target)

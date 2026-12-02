@@ -64,6 +64,11 @@ public:
     [[nodiscard]] CapabilityGeneration generation() const noexcept { return m_generation; }
     [[nodiscard]] RuntimeSourceContext current_source_context() const { return source_context(); }
 
+    // Internal native command seam; deliberately not exposed as a Lua capability.
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    request_stage_node_transform(core::StageOccurrenceId occurrence, core::StageNodeKey key,
+                                 core::TransformOverride transform);
+
     [[nodiscard]] core::Result<core::ProjectDefinitionSummary, core::Diagnostics>
     definition(core::ProjectDefinitionKind kind, std::string id) const override;
     [[nodiscard]] core::Result<core::RuntimeValue, core::Diagnostics>

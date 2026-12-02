@@ -6,6 +6,7 @@
 #include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/runtime_diagnostic_context.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/runtime/runtime_identity.hpp"
 
 #include <algorithm>
@@ -225,6 +226,13 @@ struct SetReservedLayoutCommand {
     bool operator==(const SetReservedLayoutCommand&) const = default;
 };
 
+struct SetStageNodeTransformCommand {
+    core::StageOccurrenceId occurrence;
+    core::StageNodeKey key;
+    core::TransformOverride transform;
+    bool operator==(const SetStageNodeTransformCommand&) const = default;
+};
+
 using DeferredRuntimeCommandPayload = std::variant<
     MoveInteractableCommand, SetInteractableWorldStateCommand, SetCharacterWorldStateCommand,
     NavigateRoomCommand, StartTransientSceneCommand, StartTransientDialogueCommand,
@@ -238,7 +246,7 @@ using DeferredRuntimeCommandPayload = std::variant<
     UpsertMaterialParameterCommand, RemoveMaterialParameterCommand, UpsertPostprocessEffectCommand,
     RemovePostprocessEffectCommand, UpsertDesiredAudioCommand, RemoveDesiredAudioCommand,
     RemoveDesiredAudioPurposeCommand, UpsertMountedLayoutCommand, RemoveMountedLayoutCommand,
-    SetReservedLayoutCommand>;
+    SetReservedLayoutCommand, SetStageNodeTransformCommand>;
 
 struct DeferredRuntimeCommand {
     RuntimeCommandSequence sequence;

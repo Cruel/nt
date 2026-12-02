@@ -39,6 +39,18 @@ finite-operation samples, disposable samples, and finally parent matrix composit
 Each override replaces only explicitly present fields. No per-frame operation sample or
 live handle is persisted by the foundation's save/restore helpers.
 
+The internal Lua ergonomics probe (#660) is compiled only into the script/runtime
+test executable. Its disposable adapter augments a copy of the mounted Stage for
+evaluation, owns transient child handles and Lua callback references, and discards
+them when the parent occurrence disappears or the test host replaces or rolls back
+its frame. The test host supplies the actual runtime clock deltas and structured
+picker results. It never passes the augmented graph into SessionState or save
+encoding. Permanent edits use the native deferred RuntimeCommandGateway command;
+execution rechecks the live occurrence against its durable address before updating
+desired state. This is not a public StageController, authoring API, or shipped Lua
+binding. Run the focused cases with
+`ctest --test-dir build/linux-debug --output-on-failure -R "Lua Stage probe"`.
+
 ## Spatial conventions
 
 Transforms use column-major matrices and column vectors. Authored Euler angles are in
