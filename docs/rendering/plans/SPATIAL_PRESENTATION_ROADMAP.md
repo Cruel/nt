@@ -1,7 +1,7 @@
 # Spatial Presentation Runtime & Authoring Roadmap (Phases 1–5 + 3D Track)
 
-**Status:** Active — **Phase 1 (`Cruel/nt#652`) in progress** (`#653`–`#655` landed; `#656`–`#662` remaining).  
-**Last updated:** 2026-12-01 (commit baseline `37159b35f` on `spec/652-spatial-presentation`).
+**Status:** Active — **Phase 1 (`Cruel/nt#652`) in progress** (`#653`–`#658` landed, `#659`–`#662` remaining).
+**Last updated:** 2026-12-01 (commit baseline `97f47bae6` on `spec/652-spatial-presentation`).
 
 ## Purpose & How to Use This Roadmap Across Sessions
 
@@ -108,14 +108,24 @@ flowchart LR
   - `#654`: Backend-neutral `Stage`, `Stage Node` (three-tier identity), `spatial_math` (Euler YXZ → quaternion SLERP, `Canvas2D`/`Orthographic3D`/`Perspective3D` cameras, ray/canvas picking), Phase 1 evaluation ceiling, minimum `Composition` (bounded depth/cycle checks), and shared `FeatureContractGraph` with automatic `spatial-3d` derivation.
   - `#655`: `RoomStageProjection` lowering all legacy Room/Scene families + programmatic Room `stages:` mounts into `StageSnapshot` with a tested one-way in-memory bridge, detached Scene lifecycle handling, and semantic hotspot replay decoupling.
   - Cross-wave hardening (`bdf8a761d`, `37159b35f`): `CanvasGridMesh` + `flatten` + `flatten_material` contract & `FeatureContractGraph` traversal, `projection_for_clip_depth` + `RenderPassContext::set_camera`, opt-in `RenderHost::create_color_depth_surface`, and centralized `RenderHost::surface_uv`.
-- **Remaining in Phase 1:**
   - `#656`: `StagePresentationBackend` (`2D Canvas`), `zpos`/`zzoom`/`flatten`, atomic publication & `AssetLease<T>` safety, `StageTransitionBackend`, authoritative collapsed operations, and V1 `save-file` codec + `sc1:` → `sc2:` Save Contract cutover.
   - `#657`: Canonical `records/stages/<id>.yaml`, `records/compositions/<id>.yaml`, Room `stages:` mounting, `spatial-3d` under `requiredFeatures`/`compiledFeatures`, and headless CLI link-closure verification *(merges compiled Save Contract changes after `#656`)*.
   - `#658`: `3D World` Feature Modules (`Mesh` box/plane, `Perspective3D`/`Orthographic3D`, billboards, depth-occluded ray picking), cross-space multi-Stage composition, diegetic RmlUi `LayoutSurface` (`Render Surface` → `Material`, UV input, hover `cursor: none`, `pointer_leave`), and player `spatial-3d` advertisement.
+- **Remaining in Phase 1:**
   - `#659`: Generalized `FocusedPreviewPresenter` (`Stage`, preserving frozen Room Edit `roomResolution` acknowledgments) and `DevtoolsStageSnapshot` + Trace routing, retiring preview/devtools bridges.
   - `#660`: Internal test-only Lua node-ergonomics probe validating handles, transient spawns, hit events, stale-handle rejection, queued `RuntimeCommandGateway` mutations, pause clocks, and teardown/persistence isolation.
   - `#661`: CMake-gated `ViewportEditOverlay` (`NOVELTEA_ENABLE_EDITOR_VIEWPORT`, `OFF` in release `noveltea-player`), same-frame 2D/3D gizmos on writable `records/stages/<id>.yaml` nodes (nested `Composition` children read-only), speculative drag → `CommandBus` commit, stale-revision rejection, mid-drag `Ctrl+Z` cancel-then-undo, and Edit-only iframe shortcut gating.
   - `#662`: Delete all remaining legacy 5-family runtime scaffolding (`WorldPresentationBackend`, `WorldTransitionBackend`), certify YAML-authored **Fixture A (Static Layered 2.5D Room)** and **Fixture B (Minimal Hybrid 3D Tracer Bullet + diegetic `LayoutSurface` witness)** with rendered-pixel assertions, pass all 12 regression outcomes + unchanged `feature-lab`, and verify 2D performance parity against `#653`.
+
+
+Before closing `#662`, extract feature-specific Sprite, World Mesh, and LayoutSurface submission
+from `bgfx_quad_batch.cpp` into focused drawers that consume `RenderHost` and `RenderPassContext`.
+Keep pass ordering, surface allocation and generation checks in the shared render infrastructure.
+Extract per-feature preparation from `StagePresentationBackend` while keeping atomic Stage
+publication and cross-output ordering in the backend. Verify the split with the hybrid fixture
+and the 2D benchmark and counters. After `#659` migrates focused preview and devtools, audit the
+remaining readers of the legacy snapshot members before removing the duplicate Room payloads and
+both legacy World backends in `#662`.
 
 ---
 

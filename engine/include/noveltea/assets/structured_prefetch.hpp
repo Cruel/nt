@@ -81,6 +81,10 @@ public:
     [[nodiscard]] MandatoryAssetDependencyClosure
     collect(const MandatoryAssetDependencyContext& context) const;
 
+    [[nodiscard]] MandatoryAssetDependencyClosure
+    collect_spatial_residency(const core::StageSnapshot* candidate,
+                              const core::StageSnapshot* predecessor) const;
+
 private:
     StructuredAssetDependencyIndex m_index;
 };

@@ -350,6 +350,12 @@ StructuredAssetLeaseSet::StructuredAssetLeaseSet(
 std::size_t StructuredAssetLeaseSet::size() const noexcept { return m_records.size(); }
 bool StructuredAssetLeaseSet::empty() const noexcept { return m_records.empty(); }
 
+bool StructuredAssetLeaseSet::contains(const AssetCacheKey& key) const noexcept
+{
+    return std::ranges::any_of(
+        m_records, [&](const auto& record) { return record.descriptor.cache_key == key; });
+}
+
 const AssetLease<FontAsset>*
 StructuredAssetLeaseSet::find_font(const AssetCacheKey& key) const noexcept
 {
@@ -844,6 +850,11 @@ RuntimeMandatoryPublicationTransaction::commit_on_owner(bool retain_predecessor)
             {.code = "assets.mandatory_runtime_transaction_inactive",
              .message = "Runtime mandatory publication transaction is no longer active"});
     }
+    auto residency = m_gate->validate_spatial_residency_on_owner(retain_predecessor);
+    if (!residency) {
+        rollback_on_owner();
+        return residency;
+    }
     auto committed = m_transaction->commit_on_owner(retain_predecessor);
     if (!committed) {
         m_gate->abandon_ready_transaction_on_owner();
@@ -885,6 +896,7 @@ struct MandatoryAssetGate::Impl {
 
         auto index = StructuredAssetDependencyIndex::build(*package, active_renderer_variant,
                                                            generation, active_locale);
+        published_stages.reset();
         dependency_generation = generation;
         dependency_index.emplace(index);
         collector.emplace(std::move(index));
@@ -1291,6 +1303,7 @@ struct MandatoryAssetGate::Impl {
     MandatoryAssetDependencyClosure dependencies;
     PrefetchPlan adjacent_prediction_plan;
     std::optional<core::PresentationSnapshotRevision> snapshot_revision;
+    std::shared_ptr<const core::StageSnapshot> published_stages;
     std::optional<core::RuntimePresentationSnapshot> pending_snapshot;
     std::optional<core::RuntimePresentationSnapshot> latest_snapshot;
     bool transaction_active = false;
@@ -1351,6 +1364,7 @@ core::DiagnosticResult<void> MandatoryAssetGate::bind_package_on_owner(
         m_impl->detached_predictions.clear();
         m_impl->detached_suspended_predictions.clear();
         m_impl->prediction_context = {};
+        m_impl->published_stages.reset();
         m_impl->latest_snapshot.reset();
         m_impl->runtime_prediction_observed = false;
         m_impl->package = nullptr;
@@ -1381,6 +1395,7 @@ core::DiagnosticResult<void> MandatoryAssetGate::bind_package_on_owner(
     m_impl->detached_predictions.clear();
     m_impl->detached_suspended_predictions.clear();
     m_impl->prediction_context = {};
+    m_impl->published_stages.reset();
     m_impl->latest_snapshot.reset();
     m_impl->runtime_prediction_observed = false;
     return core::DiagnosticResult<void>::success();
@@ -1450,6 +1465,7 @@ void MandatoryAssetGate::clear_package_on_owner() noexcept
     m_impl->detached_predictions.clear();
     m_impl->detached_suspended_predictions.clear();
     m_impl->prediction_context = {};
+    m_impl->published_stages.reset();
     m_impl->latest_snapshot.reset();
     m_impl->runtime_prediction_observed = false;
     m_impl->package = nullptr;
@@ -1949,11 +1965,36 @@ MandatoryAssetGate::take_ready_transaction_on_owner() noexcept
     return RuntimeMandatoryPublicationTransaction(*this, std::move(transaction));
 }
 
+core::DiagnosticResult<void>
+MandatoryAssetGate::validate_spatial_residency_on_owner(bool retain_predecessor) const
+{
+    using Result = core::DiagnosticResult<void>;
+    // The publication transaction checks source generation and reports stale candidates.
+    if (!m_impl->collector || !m_impl->pending_snapshot ||
+        m_impl->dependency_generation != m_impl->assets.source_generation_on_owner())
+        return Result::success();
+    const auto residency = m_impl->collector->collect_spatial_residency(
+        m_impl->pending_snapshot->stages.get(),
+        retain_predecessor ? m_impl->published_stages.get() : nullptr);
+    if (!residency.diagnostics.empty())
+        return Result::failure(residency.diagnostics.front());
+    for (const auto& request : residency.requests)
+        if (!m_impl->assets.covers_runtime_publication_lease_on_owner(request.cache_key,
+                                                                      retain_predecessor))
+            return Result::failure(
+                {.code = "assets.spatial_residency_missing",
+                 .message = "Stage publication is missing a prepared resource lease",
+                 .source_path = request.cache_key.stable_identity});
+    return Result::success();
+}
+
 void MandatoryAssetGate::commit_ready_transaction_on_owner() noexcept
 {
     if (!m_impl->transaction_active)
         return;
     m_impl->transaction_active = false;
+    m_impl->published_stages =
+        m_impl->pending_snapshot ? m_impl->pending_snapshot->stages : nullptr;
     auto speculative_plan = m_impl->speculative_plan();
 #if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
     const auto previous_generation = m_impl->prefetch.active_generation_on_owner();

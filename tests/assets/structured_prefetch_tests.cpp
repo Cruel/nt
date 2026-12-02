@@ -1786,6 +1786,42 @@ TEST_CASE("Stage readiness and Room prefetch use mounted nested Composition depe
                   return texture && matches(*texture);
               }) == expected);
     }
+
+    // Rotate two disjoint authored Stage closures. The outgoing Stage stays resident
+    // through the new publication and leaves lookup when the predecessor is released.
+    PlannerFixture fixture;
+    assets::MandatoryAssetGate gate(fixture.manager);
+    REQUIRE(gate.bind_package_on_owner(package, "glsl-330",
+                                       fixture.manager.source_generation_on_owner()));
+    snapshot.revision = core::PresentationSnapshotRevision::from_number(1);
+    snapshot.mode = core::PresentationRuntimeMode::Ended;
+    const auto publish = [&](const core::RuntimePresentationSnapshot& candidate,
+                             bool retain_predecessor) {
+        REQUIRE(gate.begin_on_owner(candidate).disposition !=
+                assets::MandatoryAssetGateDisposition::Failed);
+        fixture.run_until_idle();
+        REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
+        auto transaction = gate.take_ready_transaction_on_owner();
+        REQUIRE(transaction);
+        REQUIRE(transaction->commit_on_owner(retain_predecessor));
+    };
+    publish(snapshot, false);
+    auto next_mount = mount;
+    next_mount.stage = id<core::StageId>("unmounted");
+    REQUIRE(occurrences.recompose(*package.project().spatial(), {next_mount}));
+    snapshot.revision = core::PresentationSnapshotRevision::from_number(2);
+    snapshot.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
+    publish(snapshot, true);
+
+    const assets::TextureAssetRequest predecessor{.path = "project:/assets/images/nested.png",
+                                                  .sampler = MaterialTextureSampler::ClampNearest};
+    const assets::TextureAssetRequest current{.path = "project:/assets/images/unmounted.png",
+                                              .sampler = MaterialTextureSampler::ClampNearest};
+    CHECK(fixture.manager.leased_texture_on_owner(predecessor));
+    CHECK(fixture.manager.leased_texture_on_owner(current));
+    gate.release_previous_publication_on_owner();
+    CHECK_FALSE(fixture.manager.leased_texture_on_owner(predecessor));
+    CHECK(fixture.manager.leased_texture_on_owner(current));
 }
 
 TEST_CASE("structured texture dependencies carry alpha coverage into mandatory and prefetch work",

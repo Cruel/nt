@@ -6,22 +6,38 @@ Keep this result distinct from the diagnostic-instrumentation revision.
 
 ## Reproduction
 
-From the repository root on Linux, using the same driver and build configuration:
+Build or install a CLI distribution and benchmark app from each measured revision. The CLI
+distribution needs its pinned FFmpeg bundle (see [Private media-preparation tooling](../../editor/MEDIA_TOOLS.md)).
+From the repository root on Linux, using the same driver and build configuration in both worktrees:
 
 ```sh
+pnpm -C editor run noveltea:build
 cmake --preset linux-debug -DNOVELTEA_BUILD_BENCHMARK_APP=ON
 cmake --build --preset linux-debug --target noveltea-benchmark-app
+```
+
+Run the current copy of the script once per revision, using the CLI and benchmark from that same
+revision. The example names the candidate binaries. Use the baseline worktree paths and
+`--revision c1c7a9667812106ca9ae496bea812ad50d6c01b7` for a fresh baseline run.
+
+```sh
 xvfb-run -a python3 scripts/spatial-2d-baseline.py \
+  --cli build/cli/linux/noveltea \
   --benchmark build/linux-debug/apps/benchmark/noveltea-benchmark-app \
-  --packages-from build/reports/spatial-653-pre-refactor \
+  --revision HEAD \
   --output build/reports/spatial-662-candidate
 ```
 
-For initial package generation, omit `--packages-from`. Preserve the two packages
-and reports at `build/reports/spatial-653-pre-refactor/`. The script copies the
-Feature Lab project, adds an entrypoint scene staging the dialogue presentation
-room, and holds a single line of dialogue. The active variant adds a ten-minute
-camera shake cue with a fixed 12 Hz frequency. The original packages' SHA-256:
+The script extracts the same tracked Feature Lab tree from
+`c1c7a9667812106ca9ae496bea812ad50d6c01b7` (tree `1e711f70b141b366e5eee9907d249c366d02d8b9`),
+adds an entrypoint scene staging the dialogue presentation Room, and holds a single line.
+The active variant adds a ten-minute camera shake cue at 12 Hz. It compiles both source fixtures
+with the supplied CLI and records each new package hash and the CLI's SHA-256 in the run manifest.
+The current decoder requires the current `sc2:` Save Contract, so the original `sc1:` packages
+are archival evidence. For an admission smoke use `--frames 3 --repeats 1`.
+Use the default frames and repeat count for performance comparisons.
+
+The original packages' SHA-256:
 
 * Static: `0967608062251991b6efbab2995fba9829ae9f6aa4b3128c8ebef302c062262f`.
 * Active: `de4d94e877b9fdf436ca19b814304945af2ccea974deed48621c06d4a93ba714`.
@@ -100,7 +116,8 @@ diagnostic profile, separate from bgfx's asynchronous statistics:
   during clock realization. This measures work, including motion evaluation,
   not whether that work was avoidable.
 
-For #662 compare like-for-like package hashes, driver, build type and settings.
+For #662 compare the pinned source tree and the static/active fixture definitions, driver,
+build type and settings. Preserve the separate package digests for each compiler revision.
 Require zero added depth attachments, no increase in steady-state spatial
 pass or color-allocation counts, no loss of compatible quad merges, and no
 unchanged static structure/batch rebuilds once realized. Any change in workload

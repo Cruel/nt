@@ -101,8 +101,12 @@ closure, and `missing_compiled_features()` compares requirements with host suppo
 Ordinary 2D definitions require no optional feature. OS permissions use a separate
 contract. Native validation and package export use the declared closure. Mandatory asset
 readiness starts from the Stage occurrences in the candidate presentation. Structured
-prefetch starts from the declared Stage IDs of predicted Rooms. Render realization stays
-at the host boundary. The player and GameHost share the build's compiled feature list.
+prefetch starts from the declared Stage IDs of predicted Rooms. Mounted Material applications
+also supply explicit runtime demand roots for their Material and texture overrides. The mandatory
+publication gate checks the authored Stage residency union against the exact candidate leases and,
+when retained, the outgoing publication's leases before rotating the slots. Retained Stage frames
+own their realized resource leases for their own lifetimes. Render realization stays at the host
+boundary. The player and GameHost share the build's compiled feature list.
 The renderer will advertise `spatial-3d` when it can realize authored World Stages.
 
 ## Legacy Room lowering (#655)
@@ -269,3 +273,10 @@ visual offset. Stale occurrence hits cannot resolve to a new mount. Existing fin
 operations retain their checkpoint classification and causal barriers; any future stateful
 visual driver affecting gameplay must explicitly provide reconstructible state or a
 checkpoint boundary before it can affect gameplay.
+
+Authored Canvas Input Regions dispatch their compiled Feature or exit target from the picked
+occurrence, including nested Composition children. Only the admitting Current Room can dispatch
+Canvas gameplay targets. Scene-staged outputs are presentation-only. World Stage input and
+LayoutSurface UV routing use the existing World output path. Spatial reference validation checks
+the Asset kind and the qualified Feature or exit against compiled definitions for every declared
+Stage and Composition.

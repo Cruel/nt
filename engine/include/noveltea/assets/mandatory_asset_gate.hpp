@@ -40,6 +40,7 @@ public:
 
     [[nodiscard]] std::size_t size() const noexcept;
     [[nodiscard]] bool empty() const noexcept;
+    [[nodiscard]] bool contains(const AssetCacheKey& key) const noexcept;
 
     [[nodiscard]] const AssetLease<FontAsset>* find_font(const AssetCacheKey& key) const noexcept;
     [[nodiscard]] const AssetLease<FontAsset>*
@@ -266,6 +267,8 @@ public:
 
 private:
     friend class RuntimeMandatoryPublicationTransaction;
+    [[nodiscard]] core::DiagnosticResult<void>
+    validate_spatial_residency_on_owner(bool retain_predecessor) const;
     void commit_ready_transaction_on_owner() noexcept;
     void abandon_ready_transaction_on_owner() noexcept;
     struct Impl;

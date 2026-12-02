@@ -185,6 +185,10 @@ public:
 
 private:
     friend class MandatoryPublicationScope;
+    friend class MandatoryAssetGate;
+    [[nodiscard]] bool
+    covers_runtime_publication_lease_on_owner(const AssetCacheKey& key,
+                                              bool retain_predecessor) const noexcept;
     // Raw publication slots are an implementation detail of MandatoryPublicationScope. Production
     // consumers must use publication transactions instead of staging/committing these slots
     // directly.
@@ -197,7 +201,6 @@ private:
     void clear_published_leases_on_owner(AssetLeaseLookupScope scope) noexcept;
 #if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
     friend class core::EditorAssetProfilerService;
-    friend class MandatoryAssetGate;
     friend class MandatoryAssetRequestGroup;
 
     [[nodiscard]] std::vector<core::AssetProfilerEntry> asset_profiler_inventory_on_owner() const;

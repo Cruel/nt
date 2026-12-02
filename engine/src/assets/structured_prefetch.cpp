@@ -720,6 +720,17 @@ struct StructuredAssetDependencyIndex::Impl {
         }
     }
 
+    std::vector<core::StageMount> authored_mounts(const core::StageSnapshot* snapshot) const
+    {
+        std::vector<core::StageMount> mounts;
+        const auto* spatial = package->project().spatial();
+        if (snapshot && spatial)
+            for (const auto& stage : snapshot->stages)
+                if (spatial->stages.contains(stage.stage))
+                    mounts.push_back({stage.key, stage.stage});
+        return mounts;
+    }
+
     void append_spatial_resources(DescriptorAccumulator& output,
                                   core::Result<core::FeatureClosure, core::Diagnostics> closure,
                                   core::Diagnostics& diagnostics) const
@@ -1020,6 +1031,23 @@ MandatoryAssetDependencyCollector::MandatoryAssetDependencyCollector(
 {
 }
 
+MandatoryAssetDependencyClosure MandatoryAssetDependencyCollector::collect_spatial_residency(
+    const core::StageSnapshot* candidate, const core::StageSnapshot* predecessor) const
+{
+    MandatoryAssetDependencyClosure result;
+    const auto& impl = *m_index.m_impl;
+    if (const auto* graph = impl.package->project().feature_contract()) {
+        std::map<CacheIdentity, SeenDescriptorState> seen;
+        DescriptorAccumulator output(&seen);
+        impl.append_spatial_resources(output,
+                                      graph->residency({}, impl.authored_mounts(candidate),
+                                                       impl.authored_mounts(predecessor)),
+                                      result.diagnostics);
+        result.requests = output.take();
+    }
+    return result;
+}
+
 MandatoryAssetDependencyClosure
 MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext& context) const
 {
@@ -1032,18 +1060,24 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
     if (const auto* snapshot = context.current_presentation) {
         if (snapshot->stages) {
             const auto& project = m_index.m_impl->package->project();
-            if (const auto* graph = project.feature_contract()) {
-                std::vector<core::StageMount> mounted;
-                for (const auto& stage : snapshot->stages->stages)
-                    if (project.spatial()->stages.contains(stage.stage))
-                        mounted.push_back({stage.key, stage.stage});
+            const auto* graph = project.feature_contract();
+            if (graph)
                 m_index.m_impl->append_spatial_resources(
-                    current, graph->mandatory_readiness(mounted), current_diagnostics);
-            }
+                    current,
+                    graph->mandatory_readiness(
+                        m_index.m_impl->authored_mounts(snapshot->stages.get())),
+                    current_diagnostics);
+            std::set<core::FeatureDependency> demand;
             // The graph supplies resource closure. Occurrence attachments supply
             // realization details such as alpha coverage and owner visibility.
             const auto append_application =
                 [&](const core::compiled::MaterialApplication& material) {
+                    if (graph) {
+                        demand.insert(material.material);
+                        for (const auto& texture : material.textures)
+                            demand.insert(texture.source);
+                        return;
+                    }
                     m_index.m_impl->append_material(current, material.material, current_diagnostics,
                                                     "mounted Stage Material");
                     for (const auto& texture : material.textures)
@@ -1109,6 +1143,11 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                         }
                     }
                 }
+            }
+            if (!demand.empty()) {
+                const std::vector<core::FeatureDependency> roots(demand.begin(), demand.end());
+                m_index.m_impl->append_spatial_resources(current, graph->runtime_demand(roots),
+                                                         current_diagnostics);
             }
         }
         if (snapshot->background) {
