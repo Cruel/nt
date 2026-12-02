@@ -1,5 +1,13 @@
 # #607: Project-wide editor control audit and coverage gate
 
+The Stage editor introduced by #661 classifies Layers selection and
+Edit/Preview switching as local controls. Native viewport moves produce a
+disposable sample until release, then one manual-save CommandBus transform
+transaction attributed to the Stage record. Inherited Composition children
+are inspectable only. The coverage snapshot includes the Stage route and its
+lease/document callbacks; transaction and widget gesture tests exercise the
+release and cancellation boundaries.
+
 This is the closed-world inventory of the editor's visible control callbacks
 following the immediate-native-field migrations in #603–#606. Its machine-readable
 counterpart is `editor/scripts/editor-control-coverage.json`. Every `.tsx` module

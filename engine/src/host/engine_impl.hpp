@@ -182,6 +182,7 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     StageInputController m_stage_hotspots;
     StagePresentationBackend m_focused_stage;
     StageInputController m_focused_stage_input;
+    std::optional<std::pair<std::uint64_t, core::StageTransformSamples>> m_focused_stage_samples;
     StageTransitionBackend m_stage_transitions;
     AudioSystem m_audio;
     PresentationSettings m_presentation_settings{};

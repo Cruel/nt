@@ -641,8 +641,27 @@ authored node ID path at gesture start. A release submits a sparse local
 transform change as one manual-save CommandBus command. Admission rechecks
 the captured revisions inside the native command queue. Cancel and Undo/Redo
 invalidate unsubmitted gestures synchronously; acknowledged commands follow
-normal history and Save Unit rules. The native in-canvas gesture producer and
-its transport are separate from this transaction boundary.
+normal history and Save Unit rules.
+
+The first Edit-mode vertical slice moves a selected direct Canvas Sprite.
+The lease-scoped `set-stage-viewport-edit` configuration binds the native
+focused document revision and stable authored node path. The widget maps
+pointer coordinates through the native fitted viewport; `ViewportEditOverlay`
+inverts the evaluated Canvas view and parent transform. Each pointer update
+samples a disposable transform in the renderer using committed resource
+leases; the committed Stage snapshot and gameplay picking remain unchanged.
+The widget reports `stage-viewport-drag` begin, throttled update, release,
+and cancel events with the configuration, lease and drag identities. Only
+release requests a CommandBus transaction. `finish-stage-viewport-drag`
+retires the pending disposable sample after the command result; replacement,
+resize, focus loss, concealment and cancellation invalidate it.
+
+`NOVELTEA_ENABLE_EDITOR_VIEWPORT` links the overlay and its WASM exports
+into the editor-preview application, not the player target. The native
+backend exposes a general disposable focused Stage sampling seam. The
+Electron main process recognizes Edit using the focused preview frame's
+session origin/token and Edit marker before consuming shortcuts. Interactive
+preview frames retain keyboard input.
 
 Editor-authored preview content is sent over the MessageChannel protocol. It is
 not passed through startup arguments such as `--rmlui-document` and it is not

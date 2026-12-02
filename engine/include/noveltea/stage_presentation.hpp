@@ -178,6 +178,10 @@ public:
     [[nodiscard]] core::Diagnostics take_diagnostics() { return std::exchange(m_diagnostics, {}); }
 
     [[nodiscard]] const RealizedStageFrame* frame() const noexcept;
+    // Tooling samples use the committed resource leases but never replace the
+    // authoritative frame, revision, or gameplay input geometry.
+    [[nodiscard]] core::Result<RealizedStageFrame, core::Diagnostics>
+    sample_disposable(const core::StageTransformSamples& transforms);
     [[nodiscard]] const RealizedStageFrame*
     frame(core::PresentationSnapshotRevision revision) const noexcept;
     [[nodiscard]] std::optional<core::PresentationSnapshotRevision> revision() const noexcept

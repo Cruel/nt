@@ -109,6 +109,9 @@ add_custom_target(format
 option(NOVELTEA_BUILD_SANDBOX "Build the sandbox application" ON)
 option(NOVELTEA_BUILD_EDITOR_PREVIEW "Build the Web-only editor preview application" OFF)
 option(NOVELTEA_BUILD_PLAYER "Build the release-facing player application" ON)
+option(NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    "Build the application-owned native editor viewport overlay"
+    ${NOVELTEA_BUILD_EDITOR_PREVIEW})
 # The preview and player share a single engine target; combining them would link
 # the player-facing ImGui frontend into the editor preview when devtools are on.
 # Keep the editor preview a separate instrumentation-only build instead.

@@ -4,6 +4,7 @@
 #include "noveltea/core/asset_telemetry.hpp"
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/result.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/devtools_debug_report.hpp"
 #include "noveltea/devtools_snapshot.hpp"
 #include "noveltea/devtools_console.hpp"
@@ -22,6 +23,17 @@ namespace noveltea {
 
 class RuntimePreviewController;
 class Renderer;
+struct RealizedStageFrame;
+
+// Borrowed owner-thread view. The frame must not be retained across ticks or
+// focused document replacement.
+struct FocusedStageToolingView {
+    const RealizedStageFrame* frame;
+    std::uint64_t generation;
+    std::string project_instance_id;
+    std::string record_id;
+    std::string revision;
+};
 
 enum class RmlUiRasterSnapMode : std::uint8_t {
     None,
@@ -95,6 +107,13 @@ public:
     [[nodiscard]] static RuntimePreviewController& preview(Engine& engine) noexcept;
     [[nodiscard]] static const RuntimePreviewController& preview(const Engine& engine) noexcept;
     [[nodiscard]] static bool preview_running(const Engine& engine) noexcept;
+    [[nodiscard]] static std::optional<FocusedStageToolingView>
+    focused_stage_view(const Engine& engine);
+    [[nodiscard]] static std::optional<Vec2> focused_stage_reference_point(const Engine& engine,
+                                                                           Vec2 normalized_host);
+    [[nodiscard]] static bool set_focused_stage_samples(Engine& engine, std::uint64_t generation,
+                                                        core::StageTransformSamples samples);
+    static void clear_focused_stage_samples(Engine& engine) noexcept;
     // True only when the host explicitly requested quit (Escape/close), not
     // for arbitrary Engine tick or renderer failures. Read-only lifecycle probe.
     [[nodiscard]] static bool host_quit_requested(const Engine& engine) noexcept;

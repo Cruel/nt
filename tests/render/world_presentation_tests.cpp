@@ -432,6 +432,26 @@ TEST_CASE("Stage Canvas publication retains pixels, input and leases on late out
     REQUIRE(old_lease);
     CHECK_FALSE(backend.reconcile(source, first, {100, 100}).value());
     CHECK(resources.resolve_calls == 1);
+    // A viewport gesture produces a drawable frame from the existing leases,
+    // without replacing gameplay picking, publication, or history.
+    core::TransformOverride transient_move;
+    transient_move.position = Vec3{25, 15, 0};
+    auto sampled = backend.sample_disposable({{hit->node, transient_move}});
+    REQUIRE(sampled);
+    REQUIRE(sampled.value().outputs[0].batch.commands()[0].affine_corners);
+    REQUIRE(backend.frame()->outputs[0].batch.commands()[0].affine_corners);
+    const auto moved_corner =
+        sampled.value().outputs[0].batch.commands()[0].affine_corners->front();
+    const auto committed_corner =
+        backend.frame()->outputs[0].batch.commands()[0].affine_corners->front();
+    CHECK(moved_corner.x - committed_corner.x == Catch::Approx(25));
+    CHECK(moved_corner.y - committed_corner.y == Catch::Approx(15));
+    CHECK(sampled.value().outputs[0].batch.commands()[0].texture.handle == 7);
+    CHECK(resources.resolve_calls == 1);
+    CHECK(backend.generation() == generation);
+    CHECK(backend.revision() == first);
+    REQUIRE(backend.pick({30, 30}));
+    CHECK(backend.pick({30, 30})->node == hit->node);
     backend.realize(RuntimeClockUpdate{.gameplay_time = std::chrono::milliseconds{50}});
     CHECK(backend.rebuild_counts() == std::pair<std::uint32_t, std::uint32_t>{0, 0});
 

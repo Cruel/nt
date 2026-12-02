@@ -232,6 +232,13 @@ add_executable(noveltea_presentation_tests
     ui/runtime_layout_manager_tests.cpp
     ui/runtime_system_layouts_tests.cpp
 )
+if(NOVELTEA_ENABLE_EDITOR_VIEWPORT)
+    target_sources(noveltea_presentation_tests PRIVATE
+        core/viewport_edit_overlay_tests.cpp
+        "${CMAKE_SOURCE_DIR}/apps/editor_preview/viewport_edit_overlay.cpp")
+    target_include_directories(noveltea_presentation_tests PRIVATE
+        "${CMAKE_SOURCE_DIR}/apps/editor_preview")
+endif()
 target_include_directories(noveltea_presentation_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(noveltea_presentation_tests PRIVATE
     NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"

@@ -1215,6 +1215,54 @@ const RealizedStageFrame* StagePresentationBackend::frame() const noexcept
     return m_revision ? frame(*m_revision) : nullptr;
 }
 
+core::Result<RealizedStageFrame, core::Diagnostics>
+StagePresentationBackend::sample_disposable(const core::StageTransformSamples& transforms)
+{
+    using Result = core::Result<RealizedStageFrame, core::Diagnostics>;
+    const auto* committed = frame();
+    if (!committed || !committed->snapshot)
+        return failure<RealizedStageFrame>("stage.preview_sample_missing",
+                                           "No committed Stage frame to sample");
+    auto sampled = *committed;
+    const Rect viewport{0, 0, sampled.viewport.width, sampled.viewport.height};
+    for (auto& output : sampled.outputs) {
+        const auto& snapshot = *sampled.snapshot;
+        const auto stage = std::ranges::find_if(
+            snapshot.stages, [&](const auto& item) { return item.key == output.geometry.stage; });
+        const auto definition = std::ranges::find_if(snapshot.outputs, [&](const auto& item) {
+            if (item.stage != output.geometry.stage || item.camera != output.geometry.camera)
+                return false;
+            if (output.surface_id)
+                return item.target == std::variant<core::ViewportOutput, core::RenderSurfaceId>{
+                                          *output.surface_id};
+            const auto* target = std::get_if<core::ViewportOutput>(&item.target);
+            return target && target->visible &&
+                   output.geometry.viewport == Rect{target->bounds.x * viewport.width,
+                                                    target->bounds.y * viewport.height,
+                                                    target->bounds.width * viewport.width,
+                                                    target->bounds.height * viewport.height};
+        });
+        if (stage == snapshot.stages.end() || definition == snapshot.outputs.end())
+            return failure<RealizedStageFrame>("stage.preview_sample_missing",
+                                               "Committed output definition is missing");
+        if (output.world) {
+            auto geometry = core::evaluate_world_output(*stage, *definition, viewport,
+                                                        snapshot.desired, {}, transforms);
+            if (!geometry)
+                return Result::failure(std::move(geometry).error());
+            output.world->geometry = std::move(geometry).value();
+        } else {
+            auto geometry = core::evaluate_canvas_output(*stage, *definition, viewport,
+                                                         snapshot.desired, {}, transforms);
+            if (!geometry)
+                return Result::failure(std::move(geometry).error());
+            output.geometry = std::move(geometry).value();
+        }
+    }
+    rebuild_batches(sampled, false);
+    return Result::success(std::move(sampled));
+}
+
 core::Result<PreparedStageMotion, core::Diagnostics>
 StagePresentationBackend::prepare_motion(const RealizedStageFrame& current, StageSpriteKey key,
                                          const core::AnimationMotionId& motion,

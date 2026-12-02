@@ -18,6 +18,7 @@
                 "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/vcpkg-triplets",
                 "VCPKG_TARGET_TRIPLET": "x64-linux-noveltea",
                 "VCPKG_HOST_TRIPLET": "x64-linux",
+                "NOVELTEA_ENABLE_EDITOR_VIEWPORT": "ON",
                 "NOVELTEA_ENABLE_THREADS": "ON",
                 "NOVELTEA_JOB_WORKER_COUNT": "0"
             }
@@ -374,6 +375,7 @@
             "inherits": "web-release",
             "binaryDir": "${sourceDir}/build/web-editor-preview",
             "cacheVariables": {
+                "NOVELTEA_ENABLE_EDITOR_VIEWPORT": "ON",
                 "NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER": "ON",
                 "NOVELTEA_BUILD_SANDBOX": "OFF",
                 "NOVELTEA_BUILD_EDITOR_PREVIEW": "ON",

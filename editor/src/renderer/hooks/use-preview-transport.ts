@@ -7,6 +7,7 @@ import {
   type AuthoredPreviewEnvironment,
   type PreviewDocument,
   type PreviewMode,
+  type StageViewportEditConfig,
   type PreviewToEditorMessage,
   type DevtoolsDebugReport,
   type RuntimeFastForwardResult,
@@ -444,6 +445,10 @@ export function usePreviewTransport({
           },
         ),
       setPreviewMode: (mode: PreviewMode) => send({ type: 'set-preview-mode', mode }),
+      setStageViewportEdit: (configuration: StageViewportEditConfig | null) =>
+        send({ type: 'set-stage-viewport-edit', configuration }),
+      finishStageViewportDrag: (configurationId: string, dragId: string) =>
+        send({ type: 'finish-stage-viewport-drag', configurationId, dragId }),
       setEngineSettings: (settings: EnginePreviewSettings) =>
         send({ type: 'set-engine-settings', settings }),
       setPreviewActivity: (active: boolean, visible?: boolean) =>

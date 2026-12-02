@@ -806,6 +806,12 @@ function setWindowZoom(window: BrowserWindow, zoomFactor: number) {
 function installWindowShortcuts(window: BrowserWindow) {
   window.webContents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown' || input.alt) return;
+    const focusedFrame = window.webContents.focusedFrame;
+    const childFrame = focusedFrame && focusedFrame !== window.webContents.mainFrame;
+    const mode = childFrame ? enginePreviewServer.shortcutFrameMode(focusedFrame.url) : 'unrelated';
+    // Play and interactive Preview own their keyboard, including keys that
+    // would otherwise be interpreted as app zoom or editor commands.
+    if (mode === 'interactive') return;
 
     const key = input.key.toLowerCase();
     const code = input.code;
@@ -845,9 +851,8 @@ function installWindowShortcuts(window: BrowserWindow) {
     // The renderer document cannot observe key events after focus enters a
     // preview iframe. Intercept only child-frame shortcuts here so normal
     // renderer focus keeps its DOM-aware handling (notably text editing).
-    const focusedFrame = window.webContents.focusedFrame;
-    if (!focusedFrame || focusedFrame === window.webContents.mainFrame) return;
-    const editorCommand = resolveEditorShortcutCommand(input);
+    if (!childFrame) return;
+    const editorCommand = resolveEditorShortcutCommand(input, mode === 'stage-edit');
     if (editorCommand) {
       event.preventDefault();
       if (!input.isAutoRepeat) {

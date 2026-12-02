@@ -1,3 +1,4 @@
+import { classifyPreviewShortcutFrame } from '../shared/editor-shortcuts';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
@@ -103,6 +104,10 @@ export class EnginePreviewServer {
   async getSession(): Promise<EnginePreviewSession> {
     if (this.session) return this.session;
     return this.startPromise ?? this.start();
+  }
+
+  shortcutFrameMode(url: string) {
+    return classifyPreviewShortcutFrame(url, this.session);
   }
 
   async reload(): Promise<EnginePreviewSession> {

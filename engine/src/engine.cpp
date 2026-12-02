@@ -4095,6 +4095,20 @@ void Engine::Impl::render()
     auto& stage_backend = active_stage();
     auto& stage_input = active_stage_input();
     const auto* stage_frame = stage_visible ? stage_backend.frame() : nullptr;
+    std::optional<RealizedStageFrame> tooling_stage_frame;
+    if (m_focused_stage_samples) {
+        if (!stage_frame || &stage_backend != &m_focused_stage ||
+            m_focused_stage_samples->first != m_focused_stage.generation() ||
+            m_preview_host.focused_content_owner().room_adapter) {
+            m_focused_stage_samples.reset();
+        } else {
+            auto sampled = stage_backend.sample_disposable(m_focused_stage_samples->second);
+            if (sampled)
+                tooling_stage_frame = std::move(sampled).value();
+            else
+                m_focused_stage_samples.reset();
+        }
+    }
     const double camera_zoom = stage_frame && !stage_frame->outputs.empty()
                                    ? stage_frame->outputs.back().geometry.camera_zoom
                                    : 1.0;
@@ -4238,8 +4252,12 @@ void Engine::Impl::render()
     std::vector<RealizedStageOutput> input_sample;
     const auto prepare_stage_revision = [&](core::PresentationSnapshotRevision revision,
                                             bool sample_operations) {
+        const auto* committed_frame = stage_backend.frame(revision);
+        const auto* draw_frame = tooling_stage_frame && stage_backend.revision() == revision
+                                     ? &*tooling_stage_frame
+                                     : committed_frame;
         const auto append_panels = [&](StageDrawPlan plan) {
-            if (const auto* frame = stage_backend.frame(revision)) {
+            if (const auto* frame = draw_frame) {
                 std::vector<StageSurfacePass> panels;
                 for (const auto& [_, panel] : frame->layout_surfaces)
                     panels.push_back(panel);
@@ -4265,12 +4283,12 @@ void Engine::Impl::render()
                     m_stage_transitions.fail_operation(operation, diagnostic);
             append_runtime_diagnostics(std::move(sampled).error());
         }
-        if (const auto* frame = stage_backend.frame(revision)) {
+        if (const auto* frame = committed_frame) {
             if (!transition && stage_backend.revision() == revision &&
                 std::ranges::any_of(frame->outputs,
                                     [](const auto& output) { return output.world.has_value(); }))
                 input_sample = frame->outputs;
-            return append_panels(prepare_stage_outputs(frame->outputs, revision));
+            return append_panels(prepare_stage_outputs(draw_frame->outputs, revision));
         }
         return StageDrawPlan{};
     };
@@ -4751,6 +4769,43 @@ const RuntimePreviewController& EngineTooling::preview(const Engine& engine) noe
 bool EngineTooling::preview_running(const Engine& engine) noexcept
 {
     return engine.m_impl->m_preview_running;
+}
+
+std::optional<FocusedStageToolingView> EngineTooling::focused_stage_view(const Engine& engine)
+{
+    const auto& impl = *engine.m_impl;
+    const auto& owner = impl.m_preview_host.focused_content_owner();
+    if (!impl.m_preview_widget || owner.kind != host::FocusedContentKind::Stage ||
+        owner.room_adapter || !impl.m_focused_stage.frame())
+        return std::nullopt;
+    return FocusedStageToolingView{impl.m_focused_stage.frame(), impl.m_focused_stage.generation(),
+                                   owner.project_instance_id, owner.record_id, owner.revision};
+}
+
+std::optional<Vec2> EngineTooling::focused_stage_reference_point(const Engine& engine,
+                                                                 Vec2 normalized_host)
+{
+    const PresentationTransform transform(engine.m_impl->m_presentation);
+    const auto normalized_viewport = transform.host_logical_to_normalized_game_viewport(
+        transform.normalized_host_surface_to_host_logical(normalized_host));
+    if (!normalized_viewport)
+        return std::nullopt;
+    return transform.normalized_game_viewport_to_reference(*normalized_viewport);
+}
+
+bool EngineTooling::set_focused_stage_samples(Engine& engine, std::uint64_t generation,
+                                              core::StageTransformSamples samples)
+{
+    const auto view = focused_stage_view(engine);
+    if (!view || view->generation != generation)
+        return false;
+    engine.m_impl->m_focused_stage_samples.emplace(generation, std::move(samples));
+    return true;
+}
+
+void EngineTooling::clear_focused_stage_samples(Engine& engine) noexcept
+{
+    engine.m_impl->m_focused_stage_samples.reset();
 }
 
 #if NOVELTEA_ENABLE_DEVTOOLS

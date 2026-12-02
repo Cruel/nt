@@ -315,6 +315,8 @@ export class FocusedPreviewFreshnessCoordinator {
         else state.lease.reveal();
       };
       if (!replay && !this.impacted(state, inputRevision, activeShaderVariant)) {
+        if (state.root.kind === 'stage-preview' && this.lastApplied)
+          state.onApplied?.(this.lastApplied.result);
         reconcileVisibility();
         state.onLoadingChange?.(false);
         return;
@@ -366,6 +368,8 @@ export class FocusedPreviewFreshnessCoordinator {
         replay ||
         this.impacted(state, inputRevision, activeShaderVariant);
       if (!impactedResult) {
+        if (state.root.kind === 'stage-preview' && this.lastApplied)
+          state.onApplied?.(this.lastApplied.result);
         reconcileVisibility();
         state.onLoadingChange?.(false);
         return;
@@ -375,6 +379,7 @@ export class FocusedPreviewFreshnessCoordinator {
         this.lastApplied?.leaseId === state.lease.leaseId &&
         this.lastApplied.revision === document.revision
       ) {
+        if (state.root.kind === 'stage-preview') state.onApplied?.(this.lastApplied.result);
         reconcileVisibility();
         state.onLoadingChange?.(false);
         return;

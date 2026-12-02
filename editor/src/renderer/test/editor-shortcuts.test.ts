@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import {
   resolveEditorShortcutCommand,
+  classifyPreviewShortcutFrame,
   type EditorShortcutInput,
 } from '../../shared/editor-shortcuts';
 
@@ -18,6 +19,26 @@ function input(overrides: Partial<EditorShortcutInput>): EditorShortcutInput {
 }
 
 describe('editor shortcuts', () => {
+  it('resolves history shortcuts only for an authenticated Edit frame', () => {
+    const session = { origin: 'http://127.0.0.1:1234', sessionToken: 'session' };
+    const base = session.origin + '/?sessionToken=session';
+    expect(classifyPreviewShortcutFrame(base, session)).toBe('interactive');
+    expect(classifyPreviewShortcutFrame(base + '&stageViewport=edit', session)).toBe('stage-edit');
+    expect(classifyPreviewShortcutFrame(base + 'bad&stageViewport=edit', session)).toBe(
+      'unrelated',
+    );
+    expect(
+      classifyPreviewShortcutFrame(
+        'https://example.com/?sessionToken=session&stageViewport=edit',
+        session,
+      ),
+    ).toBe('unrelated');
+    expect(resolveEditorShortcutCommand(input({ key: 'z' }), true)).toBe('undo');
+    expect(resolveEditorShortcutCommand(input({ key: 'z', shift: true }), true)).toBe('redo');
+    expect(resolveEditorShortcutCommand(input({ key: 'y' }), true)).toBe('redo');
+    expect(resolveEditorShortcutCommand(input({ key: 'z' }))).toBeNull();
+    expect(resolveEditorShortcutCommand(input({ key: 'y' }))).toBeNull();
+  });
   it.each([
     ['n', false, 'new'],
     ['o', false, 'open-project'],

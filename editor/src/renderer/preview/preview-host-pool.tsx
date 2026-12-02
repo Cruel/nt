@@ -19,6 +19,7 @@ import {
   type PreviewWheelMessage,
 } from '@/preview/preview-wheel-routing';
 import type { PreviewMode, PreviewToEditorMessage } from '../../shared/preview-protocol';
+import { dispatchStageViewportEvent } from './stage-viewport-events';
 import type { AppliedPreviewDocumentResult } from '../../shared/focused-preview-contracts';
 import type { ShaderVariant } from '../../shared/shader-variants';
 import type { PreviewWheelPolicy } from '../../shared/preview-wheel-routing';
@@ -347,8 +348,14 @@ function PreviewHostSlot({
       }
       if (message.type === 'preview-interacted') activateOwningTab();
       if (message.type === 'preview-wheel') routeWheel(host.hostId, message);
+      if (
+        message.type === 'stage-viewport-drag' &&
+        host.lease?.mode === 'stage' &&
+        host.lease.visible
+      )
+        dispatchStageViewportEvent(host.lease.leaseId, message);
     },
-    [activateOwningTab, host.hostId, markHostReady, routeWheel],
+    [activateOwningTab, host.hostId, host.lease, markHostReady, routeWheel],
   );
   const handleHostWheel = useCallback(
     (event: React.WheelEvent<HTMLDivElement>) => {

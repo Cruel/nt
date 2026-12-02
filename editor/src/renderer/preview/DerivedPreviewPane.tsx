@@ -32,6 +32,7 @@ type FocusedProps = {
   hostPolicy?: PreviewPanePolicy;
   enabled?: boolean;
   onFocusedDocumentApplied?: (result: AppliedPreviewDocumentResult) => void;
+  onLease?: (lease: PreviewHostLease | null) => void;
   revealFocusedDocument?: boolean;
 };
 
@@ -150,6 +151,11 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
       return nextLease;
     });
   }, []);
+  const onLease = props.root ? props.onLease : undefined;
+  useEffect(() => {
+    onLease?.(lease);
+    return () => onLease?.(null);
+  }, [lease, onLease]);
 
   useLayoutEffect(() => {
     if (!lease || !root || revealFocusedDocument) return;

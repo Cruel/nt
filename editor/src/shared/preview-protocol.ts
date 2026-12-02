@@ -19,6 +19,39 @@ export interface PreviewPosition {
   y: number;
 }
 
+export interface StageViewportEditConfig {
+  configurationId: string;
+  routeId: string;
+  projectInstanceId: string;
+  recordId: string;
+  revision: string;
+  nodePath: string[];
+}
+
+export type StageViewportDragEvent = {
+  version: 1;
+  type: 'stage-viewport-drag';
+  configurationId: string;
+  routeId: string;
+  dragId: string;
+} & (
+  | { phase: 'begin' | 'cancel' }
+  | { phase: 'update' | 'release'; position: [number, number, number] }
+);
+
+function isStageViewportEditConfig(value: unknown): value is StageViewportEditConfig {
+  return (
+    isRecord(value) &&
+    ['configurationId', 'routeId', 'projectInstanceId', 'recordId', 'revision'].every(
+      (key) => typeof value[key] === 'string' && (value[key] as string).length > 0,
+    ) &&
+    /^sha256:[0-9a-f]{64}$/.test(String(value.revision)) &&
+    Array.isArray(value.nodePath) &&
+    value.nodePath.length <= 128 &&
+    value.nodePath.every((id) => typeof id === 'string' && /^[a-z][a-z0-9-]*$/.test(id))
+  );
+}
+
 export type PreviewConnectionState =
   | 'missing'
   | 'loading'
@@ -911,6 +944,19 @@ export type EditorToPreviewMessage =
       document: FocusedRecordPreviewDocument;
     }
   | { version: 1; type: 'set-preview-mode'; requestId: string; mode: PreviewMode }
+  | {
+      version: 1;
+      type: 'set-stage-viewport-edit';
+      requestId: string;
+      configuration: StageViewportEditConfig | null;
+    }
+  | {
+      version: 1;
+      type: 'finish-stage-viewport-drag';
+      requestId: string;
+      configurationId: string;
+      dragId: string;
+    }
   | { version: 1; type: 'request-preview-state'; requestId: string }
   | { version: 1; type: 'set-engine-settings'; requestId: string; settings: EnginePreviewSettings }
   | {
@@ -930,6 +976,7 @@ export type EditorToPreviewMessage =
   | { version: 1; type: 'request-preview-snapshot'; requestId: string; snapshotId: string };
 
 export type PreviewToEditorMessage =
+  | StageViewportDragEvent
   | {
       version: 1;
       type: 'ready';
@@ -2511,6 +2558,10 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
       );
     case 'set-preview-mode':
       return isPreviewMode(value.mode);
+    case 'set-stage-viewport-edit':
+      return value.configuration === null || isStageViewportEditConfig(value.configuration);
+    case 'finish-stage-viewport-drag':
+      return typeof value.configurationId === 'string' && typeof value.dragId === 'string';
     case 'set-engine-settings':
       return isEnginePreviewSettings(value.settings);
     case 'set-preview-activity':
@@ -2549,6 +2600,20 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
     return false;
   }
   switch (value.type) {
+    case 'stage-viewport-drag':
+      return (
+        typeof value.configurationId === 'string' &&
+        typeof value.routeId === 'string' &&
+        typeof value.dragId === 'string' &&
+        (value.phase === 'begin' ||
+          value.phase === 'cancel' ||
+          ((value.phase === 'update' || value.phase === 'release') &&
+            Array.isArray(value.position) &&
+            value.position.length === 3 &&
+            value.position.every(
+              (coordinate) => typeof coordinate === 'number' && Number.isFinite(coordinate),
+            )))
+      );
     case 'ready':
       return (
         Array.isArray(value.capabilities) &&

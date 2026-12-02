@@ -31,6 +31,7 @@
     "script-module-detail": "ScriptModuleEditor",
     "settings": "SettingsTabEditor",
     "source-file": "SourceFileEditor",
+    "stage-detail": "StageEditor",
     "test-detail": "TestsEditor",
     "test-suite": "TestSuiteEditor",
     "traits": "TraitsEditor",
@@ -121,6 +122,10 @@
     "source": {
       "disposition": "local file editor drafts; explicit source commit",
       "evidence": "src/renderer/test/engine-shader-source-editor.test.tsx"
+    },
+    "stages": {
+      "disposition": "local selection and mode; speculative native transform with explicit CommandBus release",
+      "evidence": "src/renderer/test/stage-editor.test.tsx"
     },
     "tests": {
       "disposition": "native test fields and semantic step edits",
@@ -481,6 +486,11 @@
     "source/SourceFileEditor.tsx": {
       "onChange": 1,
       "onClick": 9
+    },
+    "stages/StageEditor.tsx": {
+      "onClick": 3,
+      "onFocusedDocumentApplied": 1,
+      "onLease": 1
     },
     "tests/TestSuiteEditor.tsx": {
       "onClick": 4

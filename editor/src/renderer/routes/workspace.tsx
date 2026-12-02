@@ -1807,6 +1807,12 @@ export function WorkspacePage() {
         case 'toggle-terminal':
           toggleTerminalPanel();
           break;
+        case 'undo':
+          void undoProjectCommand();
+          break;
+        case 'redo':
+          void redoProjectCommand();
+          break;
         case 'toggle-sidebar':
           break;
       }

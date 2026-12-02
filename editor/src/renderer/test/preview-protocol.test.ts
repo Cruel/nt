@@ -11,6 +11,48 @@ import {
 } from '../../shared/preview-protocol';
 
 describe('preview protocol validation', () => {
+  it('admits only finite, correlated Stage viewport drag payloads', () => {
+    const command = {
+      version: 1,
+      type: 'set-stage-viewport-edit',
+      requestId: 'edit',
+      configuration: {
+        configurationId: 'config',
+        routeId: 'lease',
+        projectInstanceId: 'project',
+        recordId: 'hall',
+        revision: 'sha256:' + 'a'.repeat(64),
+        nodePath: ['parent', 'sprite'],
+      },
+    };
+    expect(isEditorToPreviewMessage(command)).toBe(true);
+    expect(isEditorToPreviewMessage({ ...command, configuration: null })).toBe(true);
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        configuration: { ...command.configuration, revision: 'stale' },
+      }),
+    ).toBe(false);
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        configuration: { ...command.configuration, nodePath: ['../sprite'] },
+      }),
+    ).toBe(false);
+    const event = {
+      version: 1,
+      type: 'stage-viewport-drag',
+      configurationId: 'config',
+      routeId: 'lease',
+      dragId: '1',
+      phase: 'release',
+      position: [3, 5, 0],
+    };
+    expect(isPreviewToEditorMessage(event)).toBe(true);
+    expect(isPreviewToEditorMessage({ ...event, position: [3, Infinity, 0] })).toBe(false);
+    expect(isPreviewToEditorMessage({ ...event, position: [3, 5] })).toBe(false);
+    expect(isPreviewToEditorMessage({ ...event, configurationId: undefined })).toBe(false);
+  });
   const authoredEnvironment = {
     profile: {
       name: 'project',

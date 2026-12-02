@@ -8,7 +8,9 @@ export type EditorShortcutCommand =
   | 'command-palette'
   | 'toggle-bottom-panel'
   | 'toggle-terminal'
-  | 'toggle-sidebar';
+  | 'toggle-sidebar'
+  | 'undo'
+  | 'redo';
 
 export interface EditorShortcutInput {
   type: string;
@@ -22,6 +24,7 @@ export interface EditorShortcutInput {
 
 export function resolveEditorShortcutCommand(
   input: EditorShortcutInput,
+  stageEdit = false,
 ): EditorShortcutCommand | null {
   if (
     input.type !== 'keyDown' ||
@@ -33,6 +36,10 @@ export function resolveEditorShortcutCommand(
   }
 
   switch (input.key.toLowerCase()) {
+    case 'z':
+      return stageEdit ? (input.shift ? 'redo' : 'undo') : null;
+    case 'y':
+      return stageEdit && !input.shift ? 'redo' : null;
     case 'n':
       return 'new';
     case 'o':
@@ -53,5 +60,26 @@ export function resolveEditorShortcutCommand(
       return 'toggle-sidebar';
     default:
       return null;
+  }
+}
+
+/** The main process must classify the actual focused frame before consuming
+ * keyboard input. Never infer Edit from the selected workbench tab. */
+export function classifyPreviewShortcutFrame(
+  frameUrl: string,
+  session: { origin: string; sessionToken: string } | null,
+): 'unrelated' | 'interactive' | 'stage-edit' {
+  if (!session) return 'unrelated';
+  try {
+    const url = new URL(frameUrl);
+    if (
+      url.origin !== session.origin ||
+      url.pathname !== '/' ||
+      url.searchParams.get('sessionToken') !== session.sessionToken
+    )
+      return 'unrelated';
+    return url.searchParams.get('stageViewport') === 'edit' ? 'stage-edit' : 'interactive';
+  } catch {
+    return 'unrelated';
   }
 }
