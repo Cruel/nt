@@ -40,6 +40,7 @@ import { CandidateRepairEditor } from '@/editors/source/CandidateRepairEditor';
 import { EngineShaderSourceEditor } from '@/editors/source/EngineShaderSourceEditor';
 import { VerbEditor } from '@/editors/verbs/VerbEditor';
 import { RoomEditor } from '@/editors/rooms/RoomEditor';
+import { StageEditor } from '@/editors/stages/StageEditor';
 import { SceneEditor } from '@/editors/scenes/SceneEditor';
 import { TestsEditor } from '@/editors/tests/TestsEditor';
 import { TestSuiteEditor } from '@/editors/tests/TestSuiteEditor';
@@ -134,6 +135,14 @@ export const defaultEditorRegistrations: WorkbenchEditorRegistration[] = [
     label: 'Room Detail',
     icon: DoorOpen,
     component: RoomEditor,
+    previewHostPolicy: 'dedicated-while-open',
+    previewPersistence: 'derived',
+  },
+  {
+    type: 'stage-detail',
+    label: 'Stage',
+    icon: Layers,
+    component: StageEditor,
     previewHostPolicy: 'dedicated-while-open',
     previewPersistence: 'derived',
   },

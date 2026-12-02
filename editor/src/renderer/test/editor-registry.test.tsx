@@ -72,6 +72,7 @@ describe('editor registry', () => {
       'layout-detail',
       'character-detail',
       'room-detail',
+      'stage-detail',
       'dialogue-detail',
       'scene-detail',
     ];
@@ -93,6 +94,28 @@ describe('editor registry', () => {
       title: 'Play',
       editorType: 'full-game-preview',
       resource: { stableId: 'preview:full-game' },
+    });
+  });
+
+  it('routes Stage records to a dedicated Stage editor and record Save Unit', () => {
+    const tab = buildDefaultRecordTab({
+      id: 'stage-hall',
+      label: 'Hall',
+      type: 'stage',
+      collection: 'stages',
+      entityId: 'hall',
+    } as AssetNode);
+    expect(tab).toMatchObject({
+      editorType: 'stage-detail',
+      resource: { stableId: 'record:stages:hall', collection: 'stages', entityId: 'hall' },
+    });
+    expect(defaultEditorRegistry.resolve(tab!.editorType)?.component).toBeDefined();
+    expect(resolveSaveUnitForTab(tab!, {})).toMatchObject({
+      status: 'savable',
+      descriptor: {
+        id: 'record:stages:hall',
+        ownedPaths: ['/editor/recordMetadata/stages/hall', '/stages/hall'],
+      },
     });
   });
 

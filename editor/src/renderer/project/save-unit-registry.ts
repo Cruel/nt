@@ -110,6 +110,7 @@ const RECORD_EDITOR_COLLECTIONS = {
   'archetype-detail': 'archetypes',
   'character-detail': 'characters',
   'room-detail': 'rooms',
+  'stage-detail': 'stages',
   'interactable-detail': 'interactables',
   'dialogue-detail': 'dialogues',
   'scene-detail': 'scenes',

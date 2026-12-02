@@ -490,6 +490,18 @@ export function buildDefaultRecordTab(node: AssetNode): WorkbenchTab | null {
     return buildCharacterDetailTabForRecord(node.entityId, title);
   if (node.collection === 'rooms' && node.entityId)
     return buildRoomDetailTabForRecord(node.entityId, title);
+  if (node.collection === 'stages' && node.entityId)
+    return {
+      id: `tab:stage-detail:stages:${node.entityId}`,
+      title: title ?? node.entityId,
+      editorType: 'stage-detail',
+      resource: {
+        kind: 'record',
+        stableId: `record:stages:${node.entityId}`,
+        collection: 'stages',
+        entityId: node.entityId,
+      },
+    };
   if (node.collection === 'interactables' && node.entityId)
     return buildInteractableDetailTabForRecord(node.entityId, title);
   if (node.collection === 'dialogues' && node.entityId)

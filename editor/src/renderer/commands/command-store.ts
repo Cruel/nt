@@ -5,6 +5,7 @@ import {
 } from '@/project/authoring-dependency-graph-runtime';
 import { applyJsonPatch, type JsonPatchOperation } from '@/project/json-patch';
 import { flushNativeFields } from './native-field-drafts';
+import { cancelSpeculativeGesture } from './speculative-gesture';
 import { measureProjectEdit } from './project-edit-timings';
 import { capturePendingInputCommit, usePendingInputStore } from '@/workbench/pending-input-store';
 import {
@@ -1483,6 +1484,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
     });
   },
   undoAsync: async () => {
+    cancelSpeculativeGesture();
     if (get().nativeWorkingRevision === null)
       return nativeOnlyResult('Native Project session is required.');
     // This starts at the renderer Undo command, *before* pending text drafts
@@ -1518,6 +1520,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
     return result;
   },
   redoAsync: async () => {
+    cancelSpeculativeGesture();
     if (get().nativeWorkingRevision === null)
       return nativeOnlyResult('Native Project session is required.');
     const { projectSessionId, projectInstanceId } = useProjectStore.getState();

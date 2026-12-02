@@ -81,6 +81,7 @@ export function visualForEditorType(
   if (editorType === 'archetype-detail') return collectionVisuals.archetypes;
   if (editorType === 'character-detail') return collectionVisuals.characters;
   if (editorType === 'room-detail') return collectionVisuals.rooms;
+  if (editorType === 'stage-detail') return collectionVisuals.stages;
   if (editorType === 'interactable-detail') return collectionVisuals.interactables;
   if (editorType === 'dialogue-detail') return collectionVisuals.dialogues;
   if (editorType === 'scene-detail') return collectionVisuals.scenes;

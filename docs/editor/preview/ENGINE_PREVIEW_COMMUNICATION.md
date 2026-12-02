@@ -630,6 +630,20 @@ snapshot. Backend validation or resource failures are forwarded through `runtime
 
 ## Editor-Managed Authoring Previews
 
+Stage record tabs use the focused `stage-preview` document route and a dedicated
+derived preview host, not the legacy Room WebGL renderer. The Layers tree
+distinguishes nodes authored directly in the Stage from Composition-owned
+descendants, which can be inspected but not written from the Stage tab.
+
+The Stage viewport transaction boundary captures the acknowledged project
+instance, session, project revision, native working revision, and direct
+authored node ID path at gesture start. A release submits a sparse local
+transform change as one manual-save CommandBus command. Admission rechecks
+the captured revisions inside the native command queue. Cancel and Undo/Redo
+invalidate unsubmitted gestures synchronously; acknowledged commands follow
+normal history and Save Unit rules. The native in-canvas gesture producer and
+its transport are separate from this transaction boundary.
+
 Editor-authored preview content is sent over the MessageChannel protocol. It is
 not passed through startup arguments such as `--rmlui-document` and it is not
 looked up from project assets unless the preview document explicitly references

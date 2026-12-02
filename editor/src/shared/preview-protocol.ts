@@ -45,6 +45,7 @@ export type PreviewMode =
   | 'material'
   | 'layout'
   | 'room'
+  | 'stage'
   | 'scene'
   | 'character'
   | 'dialogue'
@@ -1062,6 +1063,7 @@ function isPreviewMode(value: unknown): value is PreviewMode {
     'material',
     'layout',
     'room',
+    'stage',
     'scene',
     'character',
     'dialogue',

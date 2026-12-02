@@ -7,6 +7,7 @@ import { toJsonValue, type JsonValue } from '../project/json-value';
 import { applyJsonPatch } from '../project/json-patch';
 import { getJsonAtPointer, hasJsonAtPointer } from '../project/json-pointer';
 import { nativeLocalizationFragmentPatches, useCommandStore } from '../commands/command-store';
+import { beginStageViewportDrag } from '../preview/stage-viewport-transaction';
 import {
   confirmNativeCommand,
   nativeLocalizationTarget,
@@ -957,6 +958,79 @@ describe('native-backed renderer commands', () => {
     expect(projectName()).toBe('Concurrent');
     expect(useCommandStore.getState().history.cursor).toBe(1);
     expect(useCommandStore.getState().nativeWorkingRevision).toBe(4);
+  });
+
+  it('commits a direct Stage node move once, with native history and revision-checked Undo/Redo', async () => {
+    const project = createAuthoringProject({ id: 'native-command', name: 'Stage fixture' });
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: { kind: 'stage', space: 'canvas-2d', nodes: [{ id: 'sprite' }] },
+    };
+    let nativeDocument = toJsonValue(project);
+    expect(
+      useProjectStore.getState().loadProjectDocument({
+        document: nativeDocument,
+        savedDocument: nativeDocument,
+        projectPath: '/fixture/native-command',
+        projectFilePath: '/fixture/native-command/project.yaml',
+        projectSessionId: sessionId,
+        scriptSourcePaths: {},
+      }),
+    ).toBe(true);
+    useCommandStore.getState().resetCommandHistory();
+    useCommandStore.getState().enableNativeCommandMode(0);
+    const patch = vi
+      .spyOn(window.noveltea, 'nativeProjectPatch')
+      .mockImplementation(async (_session, revision, patches) => {
+        nativeDocument = applyJsonPatch(nativeDocument, patches).document;
+        const record = getJsonAtPointer(nativeDocument, '/stages/hall');
+        const ack = nativeAck('Stage fixture', revision + 1);
+        return {
+          ...ack,
+          affectedRecords: ['stages/hall'],
+          snapshot: {
+            ...ack.snapshot,
+            recordSnapshots: {
+              'stages/hall': { ...ack.snapshot, source: record, normalized: record },
+            },
+          },
+        };
+      });
+    const drag = beginStageViewportDrag('hall', ['sprite']);
+    expect(drag).not.toBeNull();
+    expect(useCommandStore.getState().history.entries).toHaveLength(0);
+    const moved = await drag!.commit({ position: [30, 40, 0] });
+    expect(moved.ok, JSON.stringify(moved.diagnostics)).toBe(true);
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(useCommandStore.getState().history.entries).toHaveLength(1);
+    expect(useCommandStore.getState().history.entries[0]?.originSaveUnitId).toBe(
+      'record:stages:hall',
+    );
+    expect(
+      getJsonAtPointer(useProjectStore.getState().document, '/stages/hall/data/nodes/0/transform'),
+    ).toEqual({ position: [30, 40, 0] });
+    const onCancel = vi.fn();
+    const stale = beginStageViewportDrag('hall', ['sprite'], onCancel)!;
+    expect(beginStageViewportDrag('hall', ['sprite'])).toBeNull();
+    const undo = useCommandStore.getState().undoAsync();
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect((await stale.commit({ position: [90, 90, 0] })).ok).toBe(false);
+    expect((await undo).ok).toBe(true);
+    expect(
+      hasJsonAtPointer(useProjectStore.getState().document, '/stages/hall/data/nodes/0/transform'),
+    ).toBe(false);
+    expect((await stale.commit({ position: [90, 90, 0] })).ok).toBe(false);
+    expect(patch).toHaveBeenCalledTimes(2);
+    expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    expect(
+      getJsonAtPointer(useProjectStore.getState().document, '/stages/hall/data/nodes/0/transform'),
+    ).toEqual({ position: [30, 40, 0] });
+    const canceled = beginStageViewportDrag('hall', ['sprite'])!;
+    canceled.cancel();
+    expect((await canceled.commit({ position: [99, 99, 0] })).ok).toBe(false);
+    expect(patch).toHaveBeenCalledTimes(3);
+    expect(useCommandStore.getState().history.entries).toHaveLength(1);
   });
 
   it('queues live working-file import behind editor typing and uses its acknowledged revision', async () => {
