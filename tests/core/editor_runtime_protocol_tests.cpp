@@ -928,6 +928,9 @@ TEST_CASE("focused Layout Shader and Stage envelopes preserve kind-specific nati
     auto duplicate = stage_data;
     duplicate["mounts"].push_back("fixture-record");
     CHECK_FALSE(decode_editor_stage_preview_document_text(duplicate.dump()));
+    auto duplicate_stage = stage_data;
+    duplicate_stage["stages"].push_back(stage_data["stages"].front());
+    CHECK_FALSE(decode_editor_stage_preview_document_text(duplicate_stage.dump()));
     auto foreign_schema = stage_data;
     foreign_schema["schema"] = "noveltea.room-preview";
     CHECK_FALSE(decode_editor_stage_preview_document_text(foreign_schema.dump()));
