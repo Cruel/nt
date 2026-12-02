@@ -1336,8 +1336,12 @@ StagePresentationBackend::reconcile(std::shared_ptr<const core::StageSnapshot> s
     m_frames.insert_or_assign(revision, std::move(candidate));
     m_revision = revision;
     m_resources_dirty = false;
-    if (changed && m_generation != std::numeric_limits<std::uint64_t>::max())
-        ++m_generation;
+    if (changed) {
+        m_input_sample.clear();
+        m_input_sample_resources.reset();
+        if (m_generation != std::numeric_limits<std::uint64_t>::max())
+            ++m_generation;
+    }
     retire_unreferenced_streams(retired);
     return Result::success(changed);
 }
@@ -1614,6 +1618,7 @@ void StagePresentationBackend::adopt_replacement(StagePresentationBackend& prepa
     m_clock = prepared.m_clock;
     m_resources_dirty = false;
     m_input_sample.clear();
+    m_input_sample_resources.reset();
     if (m_generation != std::numeric_limits<std::uint64_t>::max())
         ++m_generation;
     ++m_retained_structure_rebuilds;
@@ -1667,6 +1672,8 @@ core::Result<bool, core::Diagnostics> StagePresentationBackend::resize(Size view
         candidates.emplace(revision, std::move(candidate).value());
     }
     m_frames.swap(candidates);
+    m_input_sample.clear();
+    m_input_sample_resources.reset();
     if (m_generation != std::numeric_limits<std::uint64_t>::max())
         ++m_generation;
     return Result::success(true);
@@ -1801,8 +1808,12 @@ bool StagePresentationBackend::restore_revision(
 {
     if (!m_frames.contains(revision))
         return false;
-    if (m_revision != revision && m_generation != std::numeric_limits<std::uint64_t>::max())
-        ++m_generation;
+    if (m_revision != revision) {
+        if (m_generation != std::numeric_limits<std::uint64_t>::max())
+            ++m_generation;
+        m_input_sample.clear();
+        m_input_sample_resources.reset();
+    }
     m_revision = revision;
     return true;
 }
@@ -1854,6 +1865,7 @@ void StagePresentationBackend::reset() noexcept
     m_frames.clear();
     m_snapshots.clear();
     m_input_sample.clear();
+    m_input_sample_resources.reset();
     retire_unreferenced_streams(retired);
     m_revision.reset();
     m_clock.reset();
@@ -2176,9 +2188,11 @@ StagePresentationBackend::direct_canvas_binding_samples(const DirectCanvasDemand
     return Result::success(std::move(samples));
 }
 
-void StagePresentationBackend::set_input_sample(std::vector<RealizedStageOutput> outputs)
+void StagePresentationBackend::set_input_sample(std::vector<RealizedStageOutput> outputs,
+                                                std::shared_ptr<const RealizedStageFrame> resources)
 {
     m_input_sample = std::move(outputs);
+    m_input_sample_resources = std::move(resources);
     m_input_sample_generation = m_generation;
 }
 
@@ -2187,7 +2201,8 @@ std::span<const RealizedStageOutput> StagePresentationBackend::input_outputs() c
     if (!m_input_sample.empty() && m_input_sample_generation == m_generation)
         return m_input_sample;
     if (const auto* current = frame())
-        return current->outputs;
+        return current->direct_input_sample ? current->direct_input_sample->outputs
+                                            : current->outputs;
     return {};
 }
 
@@ -2195,7 +2210,11 @@ std::optional<core::SpatialHitResult>
 StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
                                bool screen_consumed) const
 {
-    const auto* current = frame();
+    const auto* live = frame();
+    const auto* current = m_input_sample_generation == m_generation && m_input_sample_resources
+                              ? m_input_sample_resources.get()
+                          : live && live->direct_input_sample ? live->direct_input_sample.get()
+                                                              : live;
     if (!current || screen_ui == core::LayoutInputMode::BlockGameplay ||
         screen_ui == core::LayoutInputMode::Modal ||
         (screen_ui == core::LayoutInputMode::Normal && screen_consumed))
@@ -2286,6 +2305,17 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
                          draw != it->geometry.sprites.rend(); ++draw) {
                         if (draw->node != node || !draw->visual.source)
                             continue;
+                        const auto index = static_cast<std::size_t>(
+                            draw.base() - it->geometry.sprites.begin() - 1);
+                        if (index < it->batch.commands().size()) {
+                            const auto& command = it->batch.commands()[index];
+                            if (command.video_alpha_mask) {
+                                const auto page = current->replay_video_alpha.find(
+                                    command.video_alpha_mask->handle);
+                                if (page != current->replay_video_alpha.end())
+                                    return page->second->alpha_at(uv.x, uv.y);
+                            }
+                        }
                         const StageSpriteKey key{node, draw->attachment_index};
                         const auto motion = it->motion_samples.find(key);
                         if (motion != it->motion_samples.end()) {

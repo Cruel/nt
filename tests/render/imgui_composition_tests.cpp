@@ -1,10 +1,16 @@
 #include "devtools/debug_ui.hpp"
+#include "host/stage_draw_plan.hpp"
+#include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/assets/mandatory_asset_gate.hpp"
 #include "noveltea/platform.hpp"
 #include "noveltea/renderer.hpp"
 #include "noveltea/stage_presentation.hpp"
+#include "noveltea/stage_transition.hpp"
+#include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "platform/sdl/sdl_platform.hpp"
 #include "render/bgfx/bgfx_renderer_internal.hpp"
+#include "render/bgfx/bgfx_shader_loader.hpp"
 
 #include <bgfx/bgfx.h>
 #include <catch2/catch_test_macros.hpp>
@@ -23,6 +29,7 @@ struct DebugCompositionFixture {
     bgfx::TextureHandle color = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle readback = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle sprite_texture = BGFX_INVALID_HANDLE;
+    bgfx::ProgramHandle replay_program = BGFX_INVALID_HANDLE;
     bgfx::FrameBufferHandle framebuffer = BGFX_INVALID_HANDLE;
     std::vector<std::array<std::uint8_t, 4>> pixels;
 
@@ -37,7 +44,29 @@ struct DebugCompositionFixture {
             bgfx::destroy(readback);
         if (bgfx::isValid(sprite_texture))
             bgfx::destroy(sprite_texture);
+        if (bgfx::isValid(replay_program))
+            bgfx::destroy(replay_program);
         renderer.shutdown();
+    }
+};
+
+template<class T> struct ReplayAssetPins final : noveltea::assets::AssetLeaseControl<T> {
+    T value;
+    noveltea::assets::AssetCacheKey key;
+    int pins = 0;
+    void assert_owner_thread() const noexcept override {}
+    void retain_pin_on_owner() noexcept override { ++pins; }
+    void release_pin_on_owner() noexcept override { --pins; }
+    void mark_used_on_owner() noexcept override {}
+    const T& asset_on_owner() const noexcept override { return value; }
+    const noveltea::assets::AssetCacheKey& cache_key_on_owner() const noexcept override
+    {
+        return key;
+    }
+    noveltea::assets::AssetLease<T> lease(const std::shared_ptr<ReplayAssetPins>& self)
+    {
+        retain_pin_on_owner();
+        return noveltea::assets::AssetLease<T>::adopt_existing_pin_on_owner(self);
     }
 };
 } // namespace
@@ -391,6 +420,311 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
         CHECK(pixel(8, 8) == std::array<std::uint8_t, 4>{0, 255, 0, 255});
         CHECK(pixel(size / 2, size / 2) == std::array<std::uint8_t, 4>{0, 0, 255, 255});
     }
+}
+
+TEST_CASE("Direct Canvas replays exact committed pixels after post-admission binding failure",
+          "[gpu][spatial]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    using namespace noveltea::bgfx_backend;
+    constexpr std::uint16_t size = 128;
+    constexpr Size viewport{size, size};
+    DebugCompositionFixture fixture;
+    REQUIRE(fixture.platform.initialize(
+        {.title = "Canvas replay", .width = size, .height = size, .vsync = false}));
+    fixture.assets.mount_directory("system",
+                                   std::string(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) + "/system");
+    const auto handles = fixture.platform.native_window_handles();
+    const auto presentation = make_presentation_metrics(fixture.platform.surface(),
+                                                        {.reference = {.size = {size, size}}});
+    REQUIRE(presentation);
+    REQUIRE(fixture.renderer.initialize({.native_display = handles.display,
+                                         .native_window = handles.window,
+                                         .native_window_type = handles.type,
+                                         .presentation = presentation.value(),
+                                         .vsync = false,
+                                         .assets = &fixture.assets}));
+    fixture.color =
+        bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_RT);
+    fixture.readback = bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8,
+                                             BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK);
+    REQUIRE(bgfx::isValid(fixture.color));
+    REQUIRE(bgfx::isValid(fixture.readback));
+    fixture.framebuffer = bgfx::createFrameBuffer(1, &fixture.color, false);
+    REQUIRE(bgfx::isValid(fixture.framebuffer));
+    const std::uint32_t white = 0xffffffff;
+    fixture.sprite_texture = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
+                                                   bgfx::copy(&white, sizeof(white)));
+    REQUIRE(bgfx::isValid(fixture.sprite_texture));
+    fixture.replay_program =
+        BgfxShaderLoader(fixture.assets).load_system_program(SystemShader::Quad);
+    REQUIRE(bgfx::isValid(fixture.replay_program));
+
+    ShaderMaterialProject materials;
+    const std::string variant = fixture.renderer.active_shader_variant();
+    const auto binary = [&](std::string_view suffix) {
+        return ShaderCompiledBinaryRef::trusted_system(
+            variant, "system:/shaders/bgfx/" + variant + "/quad." + std::string(suffix) + ".bin");
+    };
+    ShaderDefinition shader;
+    shader.id = ShaderId("replay-quad");
+    shader.roles = {ShaderRole::Engine2D};
+    ShaderStageDefinition vertex;
+    vertex.stage = noveltea::ShaderStage::Vertex;
+    vertex.compiled = {binary("vs")};
+    ShaderStageDefinition fragment;
+    fragment.stage = noveltea::ShaderStage::Fragment;
+    fragment.compiled = {binary("fs")};
+    shader.stages = {std::move(vertex), std::move(fragment)};
+    shader.samplers.push_back({.name = "s_texColor"});
+    shader.samplers.push_back({.name = "s_replayTexture", .stage = 2});
+    MaterialDefinition material;
+    material.id = noveltea::MaterialId("replay-material");
+    material.shader = shader.id;
+    material.textures.push_back({.sampler = "s_replayTexture", .source = "project:/replay.png"});
+    materials.shaders.push_back(std::move(shader));
+    materials.materials.push_back(std::move(material));
+    fixture.renderer.set_shader_material_project(&materials);
+    const auto resolution = resolve_material_shader_program(
+        materials, noveltea::MaterialId("replay-material"), variant);
+    REQUIRE(resolution.program);
+    const auto generation = fixture.assets.source_generation_on_owner();
+    const assets::MaterialAssetRequest material_request{.id = "replay-material"};
+    const assets::ShaderProgramAssetRequest program_request{.resolution = *resolution.program};
+    const assets::TextureAssetRequest texture_request{.path = "project:/replay.png"};
+    auto material_pin = std::make_shared<ReplayAssetPins<assets::MaterialAsset>>();
+    material_pin->value = {.definition = &materials.materials.front(), .id = "replay-material"};
+    material_pin->key = assets::make_material_cache_key(material_request, generation);
+    auto program_pin = std::make_shared<ReplayAssetPins<assets::ShaderProgramAsset>>();
+    program_pin->value.handle = fixture.replay_program.idx;
+    program_pin->key = assets::make_shader_program_cache_key(program_request, generation);
+    auto sampler_pin = std::make_shared<ReplayAssetPins<assets::TextureAsset>>();
+    sampler_pin->value = {.handle = fixture.sprite_texture.idx,
+                          .path = texture_request.path,
+                          .width = 1,
+                          .height = 1};
+    sampler_pin->key = assets::make_texture_cache_key(texture_request, generation);
+    const auto supply = [&](bool sampler, bool program) {
+        std::vector<assets::StructuredAssetLeaseRecord> records;
+        records.push_back(
+            {{material_request, material_pin->key}, material_pin->lease(material_pin)});
+        if (program)
+            records.push_back(
+                {{program_request, program_pin->key}, program_pin->lease(program_pin)});
+        if (sampler)
+            records.push_back(
+                {{texture_request, sampler_pin->key}, sampler_pin->lease(sampler_pin)});
+        fixture.assets.set_supplemental_leases_on_owner(
+            assets::StructuredAssetLeaseSet(std::move(records)));
+    };
+    supply(true, true);
+    struct Resources final : SpriteResourceResolver {
+        std::shared_ptr<ReplayAssetPins<assets::TextureAsset>> texture;
+        Result<PreparedSpriteVisual, Diagnostics> resolve(std::optional<AssetId> asset,
+                                                          std::optional<core::MaterialId> material,
+                                                          std::string_view) override
+        {
+            PreparedSpriteVisual visual;
+            if (material)
+                visual.material = noveltea::MaterialId(material->text());
+            if (asset) {
+                visual.texture_lease = texture->lease(texture);
+                visual.texture = texture->value;
+            }
+            return Result<PreparedSpriteVisual, Diagnostics>::success(std::move(visual));
+        }
+    } resources;
+    resources.texture = std::make_shared<ReplayAssetPins<assets::TextureAsset>>();
+    resources.texture->value = sampler_pin->value;
+
+    const auto make_stage = [&](const char* name, Color color, Rect viewport_bounds,
+                                bool authored) {
+        StageNode camera{.id = StageNodeId::create("camera").value()};
+        camera.attachments.emplace_back(Camera{Canvas2D{{size, size}, 1, 100}});
+        StageNode sprite{.id = StageNodeId::create("sprite").value()};
+        core::Visual visual{.source = std::nullopt,
+                            .material = std::nullopt,
+                            .color = color,
+                            .bounds = {0, 0, size / 4, size}};
+        if (authored) {
+            visual.material = compiled::MaterialApplication{
+                core::MaterialId::create("replay-material").value(), {}, {}};
+            visual.bounds = {0, 0, size, size};
+        } else {
+            visual.source = compiled::ImageVisual{AssetId::create("base-image").value()};
+            visual.oscillation = SpriteOscillation{SpriteOscillationKind::Horizontal, 0.5f, 1000,
+                                                   LayoutClockDomain::Gameplay};
+            sprite.attachments.emplace_back(
+                InputRegion{.id = InputRegionId::create("hit").value(), .shape = visual.bounds});
+        }
+        sprite.attachments.emplace_back(std::move(visual));
+        return Stage{StageId::create(name).value(),
+                     StageSpace::Canvas2D,
+                     {camera, sprite},
+                     {{{{}, {camera.id}}, ViewportOutput{.bounds = viewport_bounds}}}};
+    };
+    auto lower = make_stage("lower", {1, 0, 0, 1}, {0, 0, 1, 1}, false);
+    auto upper = make_stage("upper", {0, 0, 1, 1}, {0.5f, 0.25f, 0.5f, 0.5f}, true);
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(lower.id, lower);
+    definitions.stages.emplace(upper.id, upper);
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(
+        definitions, {{{owner, StageMountSlotId::create("lower").value()}, lower.id},
+                      {{owner, StageMountSlotId::create("upper").value()}, upper.id}}));
+    StagePresentationBackend backend(resources);
+    const auto revision = PresentationSnapshotRevision::from_number(1);
+    const auto admit = [&](const RealizedStageFrame& frame) -> Result<void, Diagnostics> {
+        DirectCanvasDemand demand;
+        demand.add_frame(frame);
+        auto admitted = fixture.renderer.admit_direct_canvas(demand.batches, demand.quads + 2);
+        if (!admitted)
+            return admitted;
+        auto replay = capture_admitted_stage_replay(fixture.renderer, frame);
+        if (!replay)
+            return Result<void, Diagnostics>::failure(std::move(replay).error());
+        install_stage_replay(frame, std::move(replay).value());
+        return Result<void, Diagnostics>::success();
+    };
+    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                              revision, viewport, admit));
+    const auto* frame = backend.frame();
+    REQUIRE(frame);
+    REQUIRE(frame->direct_replay);
+    const auto committed_generation = backend.generation();
+    const auto hit = backend.pick({8, 8});
+    REQUIRE(hit);
+    const auto allocations = fixture.renderer.spatial_render_counters();
+
+    const auto draw_and_read = [&](StageDrawPlan plan, bool expect_replay) {
+        fixture.renderer.begin_frame();
+        Diagnostics diagnostics;
+        auto prepared = prepare_stage_direct_or_replay(fixture.renderer, plan, frame, nullptr,
+                                                       nullptr, diagnostics);
+        REQUIRE(prepared);
+        CHECK(prepared.value() == expect_replay);
+        if (expect_replay) {
+            REQUIRE_FALSE(diagnostics.empty());
+            CHECK(diagnostics.front().code == "stage.canvas_material_unavailable");
+        } else {
+            CHECK(diagnostics.empty());
+            install_stage_replay(*frame, retain_stage_replay(plan));
+        }
+        REQUIRE(plan.input_frame);
+        backend.set_input_sample(plan.input_frame->outputs, plan.input_frame);
+        bgfx::setViewFrameBuffer(ViewWorldTargetContent, fixture.framebuffer);
+        bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
+        for (const auto& output : plan.outputs) {
+            REQUIRE(output.prepared_world);
+            fixture.renderer.draw_direct_canvas(*output.prepared_world, output.viewport,
+                                                WorldCompositionPass::Ordinary);
+        }
+        CHECK(fixture.renderer.spatial_render_counters().color_target_allocations ==
+              allocations.color_target_allocations);
+        CHECK(fixture.renderer.spatial_render_counters().depth_target_allocations ==
+              allocations.depth_target_allocations);
+        fixture.renderer.set_direct_canvas_next_budget(4);
+        fixture.renderer.end_frame();
+        bgfx::TextureRegion readback_region;
+        readback_region.init(fixture.readback, 0, 0, size, size);
+        bgfx::TextureRegion color_region;
+        color_region.init(fixture.color, 0, 0, size, size);
+        bgfx::blit(0, readback_region, color_region);
+        fixture.pixels.resize(size * size);
+        const auto ready = bgfx::read(readback_region, fixture.pixels.data());
+        for (int i = 0; i < 16 && fixture.renderer.last_submitted_bgfx_frame() < ready; ++i)
+            fixture.renderer.end_frame();
+        REQUIRE(fixture.renderer.last_submitted_bgfx_frame() >= ready);
+        return fixture.pixels;
+    };
+    const auto current_plan = [&] {
+        auto plan = make_stage_draw_plan(frame->outputs, viewport);
+        plan.input_frame = snapshot_stage_draw_resources(*frame, frame->outputs);
+        return plan;
+    };
+    // Even the first draw after successful publication must be replayable if
+    // the catalog has already changed. No successful draw is needed to seed it.
+    bool first_frame = false;
+    bool remove_program = false;
+    bool transition_sample = false;
+    SECTION("first frame after admission loses the Material program")
+    {
+        first_frame = true;
+        remove_program = true;
+    }
+    SECTION("clock sample loses a required custom sampler after a good frame") {}
+    SECTION("clock sample loses the entire Material catalog after a good frame")
+    {
+        remove_program = true;
+    }
+    SECTION("targeted transition loses a required sampler") { transition_sample = true; }
+    std::vector<std::array<std::uint8_t, 4>> baseline;
+    if (!first_frame)
+        baseline = draw_and_read(current_plan(), false);
+    RuntimeClockUpdate clock;
+    backend.realize(clock);
+    clock.gameplay_time = clock.unscaled_presentation_time = std::chrono::milliseconds(250);
+    backend.realize(clock);
+    REQUIRE(frame->outputs.front().batch.commands().front().rect.x > 32);
+    CHECK(backend.pick({8, 8}) == hit);
+    StageTransitionBackend transitions(backend);
+    if (transition_sample) {
+        const auto id = PresentationOperationId::from_number(42);
+        CameraFlashOperation flash{.common = {.id = id,
+                                              .duration = std::chrono::milliseconds{100},
+                                              .clock = LayoutClockDomain::Gameplay,
+                                              .revisions = {revision, revision}},
+                                   .target = {},
+                                   .color = "#ffffff",
+                                   .opacity = 0.8};
+        REQUIRE(transitions.realize({{id, PresentationOperationSequence::from_number(42),
+                                      PresentationOperationOwner::GameplayRuntime,
+                                      CheckpointClass::Disposable, NoPresentationCompletion{}},
+                                     lower_finite_operation(flash)}));
+        clock.gameplay_delta = std::chrono::milliseconds{50};
+        transitions.advance(clock);
+    }
+    supply(false, !remove_program);
+    if (remove_program && !first_frame)
+        fixture.renderer.set_shader_material_project(nullptr);
+    CHECK(program_pin->pins > 0);
+    CHECK(sampler_pin->pins > 0);
+    for (int i = 0; i < 2; ++i) {
+        auto plan = current_plan();
+        if (transition_sample) {
+            auto sampled = transitions.compose(revision);
+            REQUIRE(sampled);
+            REQUIRE(sampled.value().front().batch.commands().size() >
+                    frame->outputs.front().batch.commands().size());
+            plan = make_stage_draw_plan(sampled.value(), viewport);
+            plan.input_frame = snapshot_stage_draw_resources(*frame, sampled.value());
+        }
+        const auto pixels = draw_and_read(std::move(plan), true);
+        if (baseline.empty())
+            baseline = pixels;
+        CHECK(pixels == baseline);
+        CHECK(pixels[8 * size + 8] == std::array<std::uint8_t, 4>{255, 0, 0, 255});
+        CHECK(pixels[64 * size + 96] == std::array<std::uint8_t, 4>{0, 0, 255, 255});
+        CHECK(backend.pick({8, 8}) == hit);
+        CHECK(backend.revision() == revision);
+        CHECK(backend.generation() == committed_generation);
+        CHECK(program_pin->pins > 0);
+        CHECK(sampler_pin->pins > 0);
+    }
+    fixture.renderer.set_shader_material_project(&materials);
+    supply(true, true);
+    const auto recovered = draw_and_read(current_plan(), false);
+    CHECK(recovered != baseline);
+    CHECK(recovered[8 * size + 8] == std::array<std::uint8_t, 4>{0, 0, 0, 255});
+    CHECK_FALSE(backend.pick({8, 8}));
+    transitions.reset(PresentationCancellationReason::RuntimeReset);
+    backend.reset();
+    fixture.assets.clear_supplemental_leases_on_owner();
+    CHECK(program_pin->pins == 0);
+    CHECK(sampler_pin->pins == 0);
 }
 
 TEST_CASE("World Stage surfaces depth test indexed primitives and composite with Canvas",

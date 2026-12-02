@@ -49,6 +49,11 @@ struct PreparedMaterialBindings {
     };
     std::vector<Uniform> uniforms;
     std::vector<Sampler> samplers;
+    // Keep the exact resolved program and custom sampler resources resident
+    // even if the publication lookup scope changes before a replay.
+    std::optional<assets::AssetLease<assets::MaterialAsset>> material_lease;
+    std::optional<assets::AssetLease<assets::ShaderProgramAsset>> program_lease;
+    std::vector<assets::AssetLease<assets::TextureAsset>> texture_leases;
 
     void bind() const
     {
@@ -137,7 +142,8 @@ private:
     [[nodiscard]] bgfx::UniformHandle sampler_handle(std::string_view name);
     [[nodiscard]] bgfx::TextureHandle
     texture_for_source(std::string_view source, MaterialTextureSampler sampler,
-                       std::vector<ShaderProgramDiagnostic>* diagnostics, bool strict);
+                       std::vector<ShaderProgramDiagnostic>* diagnostics,
+                       PreparedMaterialBindings* prepared);
     [[nodiscard]] BgfxMaterialBindResult
     bind_resolved_material(const MaterialId& material_id, const MaterialDefinition& material,
                            const ShaderProgramResolution& resolution, bgfx::ProgramHandle program,

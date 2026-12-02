@@ -128,6 +128,8 @@ struct CanvasHighlight {
     QuadCommand command;
 };
 
+struct StageDirectReplay;
+
 [[nodiscard]] CanvasOutputComposition
 compose_canvas_groups(const RealizedStageOutput& output,
                       const CanvasHighlight* highlight = nullptr);
@@ -162,6 +164,14 @@ struct RealizedStageFrame {
     };
     std::map<StageHotspotSelection, HotspotHighlight> highlights;
     std::map<StageHotspotSelection, core::compiled::RectHotspotShape> animated_regions;
+    // Renderer-owned, immutable CPU sample; installed only by successful
+    // admission or complete frame preparation. Never stores transient slices.
+    mutable std::shared_ptr<const StageDirectReplay> direct_replay = nullptr;
+    mutable std::shared_ptr<const RealizedStageFrame> direct_input_sample = nullptr;
+    // Only immutable replay resource snapshots populate these. The normal
+    // realized frame continues to own the stream's speculative current page.
+    std::vector<std::shared_ptr<const assets::VideoTextureReplayPin>> replay_video_pages = {};
+    std::map<std::uint16_t, std::shared_ptr<const SpriteVideoAlphaSample>> replay_video_alpha = {};
 };
 
 // Direct Canvas uses ordinary quads, not a separately promoted render surface.
@@ -275,7 +285,8 @@ public:
     [[nodiscard]] std::optional<core::SpatialHitResult>
     pick(Vec2 logical_position, core::LayoutInputMode screen_ui = core::LayoutInputMode::Normal,
          bool screen_consumed = false) const;
-    void set_input_sample(std::vector<RealizedStageOutput> outputs);
+    void set_input_sample(std::vector<RealizedStageOutput> outputs,
+                          std::shared_ptr<const RealizedStageFrame> resources = {});
     [[nodiscard]] std::span<const RealizedStageOutput> input_outputs() const noexcept;
 
     [[nodiscard]] std::optional<CanvasHighlight>
@@ -316,6 +327,7 @@ private:
     std::optional<core::PresentationSnapshotRevision> m_revision;
     std::optional<core::RuntimeClockUpdate> m_clock;
     std::vector<RealizedStageOutput> m_input_sample;
+    std::shared_ptr<const RealizedStageFrame> m_input_sample_resources;
     std::uint64_t m_input_sample_generation = 0;
     core::Diagnostics m_diagnostics;
     std::uint64_t m_generation = 0;

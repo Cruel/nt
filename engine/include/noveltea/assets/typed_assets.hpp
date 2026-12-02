@@ -110,6 +110,10 @@ public:
     virtual ~VideoTextureResidencyPin() = default;
 };
 
+// A sample lease keeps the allocation alive; this separate pin prevents a
+// decoder from overwriting that exact page while a complete Stage may replay it.
+struct VideoTextureReplayPin {};
+
 class VideoTextureSession {
 public:
     virtual ~VideoTextureSession() = default;
@@ -119,6 +123,12 @@ public:
     [[nodiscard]] virtual std::uint64_t uploads_on_owner() const noexcept = 0;
     // Uploads must not overwrite the sample currently held by presentation.
     virtual void set_presented_texture_on_owner(std::uint16_t handle) noexcept = 0;
+    [[nodiscard]] virtual std::shared_ptr<const VideoTextureReplayPin>
+    retain_replay_page_on_owner(std::uint16_t)
+    {
+        return {};
+    }
+    [[nodiscard]] virtual bool replay_upload_available_on_owner() const noexcept { return true; }
     [[nodiscard]] virtual std::shared_ptr<VideoTextureResidencyPin>
     retain_residency(const AssetLease<TextureAsset>& lease) = 0;
     [[nodiscard]] virtual std::unique_ptr<AssetPreparationTask<TextureAsset>>

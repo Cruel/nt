@@ -14,6 +14,15 @@
 
 namespace noveltea {
 
+// The GPU alpha page and its CPU hit mask must remain paired for a retained
+// direct Canvas sample, even after the stream decodes a newer frame.
+class SpriteVideoAlphaSample {
+public:
+    virtual ~SpriteVideoAlphaSample() = default;
+    [[nodiscard]] virtual Texture texture() const noexcept = 0;
+    [[nodiscard]] virtual std::optional<float> alpha_at(float u, float v) const noexcept = 0;
+};
+
 class SpriteVideoStream {
 public:
     virtual ~SpriteVideoStream() = default;
@@ -31,6 +40,10 @@ public:
     [[nodiscard]] virtual std::optional<Texture> alpha_mask() const noexcept
     {
         return std::nullopt;
+    }
+    [[nodiscard]] virtual std::shared_ptr<const SpriteVideoAlphaSample> retain_alpha_sample() const
+    {
+        return {};
     }
     [[nodiscard]] bool alpha_hit(float u, float v) const noexcept
     {

@@ -23,7 +23,7 @@ namespace noveltea {
 
 using namespace bgfx_backend;
 
-class PreparedDirectCanvasBatch {
+class RetainedDirectCanvasBatch {
 public:
     struct Draw {
         std::uint32_t first = 0;
@@ -33,8 +33,18 @@ public:
         MaterialTextureSampler sampler = MaterialTextureSampler::ClampLinear;
         bgfx::TextureHandle mask = BGFX_INVALID_HANDLE;
         std::optional<PreparedMaterialBindings> material;
+    };
+    QuadBatch commands;
+    std::vector<Draw> draws;
+};
+
+class PreparedDirectCanvasBatch {
+public:
+    struct Draw {
+        const RetainedDirectCanvasBatch::Draw* binding = nullptr;
         DirectCanvasArena::Slice geometry{};
     };
+    RetainedDirectCanvasBatchLease retained;
     std::uint32_t frame = 0;
     std::vector<Draw> draws;
 };
@@ -439,25 +449,25 @@ void Renderer::draw_stage_canvas(const QuadBatch& batch, Rect viewport, WorldCom
         scissor, m_white_texture, m_sampler, m_quad_program);
 }
 
-core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>
-Renderer::prepare_direct_canvas_impl(std::span<const QuadBatch* const> batches, bool allocate)
+core::Result<std::vector<RetainedDirectCanvasBatchLease>, core::Diagnostics>
+Renderer::retain_direct_canvas(std::span<const QuadBatch* const> batches)
 {
-    using Result = core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>;
+    using Result = core::Result<std::vector<RetainedDirectCanvasBatchLease>, core::Diagnostics>;
     const auto reject = [](const char* code, const char* message) {
         return Result::failure({{.code = code, .message = message}});
     };
     if (!m_initialized)
         return reject("stage.canvas_renderer_unavailable", "Direct Canvas renderer unavailable");
     std::size_t total = 0;
-    std::vector<std::shared_ptr<PreparedDirectCanvasBatch>> packets;
+    std::vector<RetainedDirectCanvasBatchLease> packets;
     packets.reserve(batches.size());
     for (const auto* batch : batches) {
         const auto& commands = batch->commands();
         if (commands.size() > UINT32_MAX || commands.size() > SIZE_MAX - total)
             return reject("stage.transient_capacity", "Direct Canvas geometry budget exhausted");
         total += commands.size();
-        auto packet = std::make_shared<PreparedDirectCanvasBatch>();
-        packet->frame = m_render_host->last_submitted_bgfx_frame();
+        auto packet = std::make_shared<RetainedDirectCanvasBatch>();
+        packet->commands = *batch;
         for (std::uint32_t i = 0; i < commands.size(); ++i) {
             const auto& command = commands[i];
             if (command.surface_source || command.grid)
@@ -466,7 +476,7 @@ Renderer::prepare_direct_canvas_impl(std::span<const QuadBatch* const> batches, 
             if (command.video_alpha_required && !command.video_alpha_mask)
                 return reject("stage.canvas_material_unavailable",
                               "Direct Canvas video alpha binding unavailable");
-            PreparedDirectCanvasBatch::Draw draw;
+            RetainedDirectCanvasBatch::Draw draw;
             draw.first = i;
             if (command.video_alpha_mask) {
                 draw.mask = bgfx::TextureHandle{command.video_alpha_mask->handle};
@@ -508,43 +518,53 @@ Renderer::prepare_direct_canvas_impl(std::span<const QuadBatch* const> batches, 
         }
         packets.push_back(std::move(packet));
     }
-    if (allocate && total > m_render_host->direct_canvas.remaining())
+    return Result::success(std::move(packets));
+}
+
+core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>
+Renderer::prepare_direct_canvas(std::span<const RetainedDirectCanvasBatchLease> batches)
+{
+    using Result = core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>;
+    const auto reject = [](const char* code, const char* message) {
+        return Result::failure({{.code = code, .message = message}});
+    };
+    std::size_t total = 0;
+    for (const auto& batch : batches) {
+        if (!batch || batch->commands.commands().size() > SIZE_MAX - total)
+            return reject("stage.transient_capacity", "Invalid retained Canvas batch");
+        total += batch->commands.commands().size();
+    }
+    if (total > m_render_host->direct_canvas.remaining())
         return reject("stage.transient_capacity", "Direct Canvas reserved geometry exhausted");
     std::vector<DirectCanvasBatchLease> result;
-    result.reserve(packets.size());
-    for (std::size_t i = 0; i < packets.size(); ++i) {
-        auto& packet = packets[i];
-        if (allocate) {
-            const auto& commands = batches[i]->commands();
-            std::vector<PreparedDirectCanvasBatch::Draw> slices;
-            for (const auto& draw : packet->draws) {
-                auto first = draw.first;
-                auto remaining = draw.count;
-                while (remaining) {
-                    const auto slice = m_render_host->direct_canvas.take(remaining);
-                    if (!slice)
-                        return reject("stage.transient_capacity",
-                                      "Direct Canvas reserved geometry exhausted");
-                    auto prepared = draw;
-                    prepared.first = first;
-                    prepared.count = slice->quads;
-                    prepared.geometry = *slice;
-                    auto* vertices =
-                        reinterpret_cast<QuadVertex*>(slice->vertices.data) + slice->first_quad * 4;
-                    auto* indices = reinterpret_cast<std::uint16_t*>(slice->indices.data) +
-                                    slice->first_quad * 6;
-                    constexpr std::uint16_t pattern[]{0, 1, 2, 0, 2, 3};
-                    for (std::uint32_t j = 0; j < slice->quads; ++j) {
-                        write_quad_vertices(commands[first + j], 1, vertices + j * 4);
-                        for (std::uint32_t k = 0; k < 6; ++k)
-                            indices[j * 6 + k] = static_cast<std::uint16_t>(j * 4 + pattern[k]);
-                    }
-                    slices.push_back(std::move(prepared));
-                    first += slice->quads;
-                    remaining -= slice->quads;
+    result.reserve(batches.size());
+    for (const auto& retained : batches) {
+        auto packet = std::make_shared<PreparedDirectCanvasBatch>();
+        packet->retained = retained;
+        packet->frame = m_render_host->last_submitted_bgfx_frame();
+        const auto& commands = retained->commands.commands();
+        for (const auto& draw : retained->draws) {
+            auto first = draw.first;
+            auto remaining = draw.count;
+            while (remaining) {
+                const auto slice = m_render_host->direct_canvas.take(remaining);
+                if (!slice)
+                    return reject("stage.transient_capacity",
+                                  "Direct Canvas reserved geometry exhausted");
+                auto* vertices =
+                    reinterpret_cast<QuadVertex*>(slice->vertices.data) + slice->first_quad * 4;
+                auto* indices =
+                    reinterpret_cast<std::uint16_t*>(slice->indices.data) + slice->first_quad * 6;
+                constexpr std::uint16_t pattern[]{0, 1, 2, 0, 2, 3};
+                for (std::uint32_t j = 0; j < slice->quads; ++j) {
+                    write_quad_vertices(commands[first + j], 1, vertices + j * 4);
+                    for (std::uint32_t k = 0; k < 6; ++k)
+                        indices[j * 6 + k] = static_cast<std::uint16_t>(j * 4 + pattern[k]);
                 }
+                packet->draws.push_back({&draw, *slice});
+                first += slice->quads;
+                remaining -= slice->quads;
             }
-            packet->draws = std::move(slices);
         }
         result.push_back(std::move(packet));
     }
@@ -556,12 +576,12 @@ Renderer::admit_direct_canvas(std::span<const QuadBatch* const> batches, std::si
                               const QuadBatch* binding_samples)
 {
     using Result = core::Result<void, core::Diagnostics>;
-    auto prepared = prepare_direct_canvas_impl(batches, false);
+    auto prepared = retain_direct_canvas(batches);
     if (!prepared)
         return Result::failure(std::move(prepared).error());
     if (binding_samples && !binding_samples->empty()) {
         const QuadBatch* samples[] = {binding_samples};
-        auto bindings = prepare_direct_canvas_impl(samples, false);
+        auto bindings = retain_direct_canvas(samples);
         if (!bindings)
             return Result::failure(std::move(bindings).error());
     }
@@ -577,7 +597,11 @@ Renderer::admit_direct_canvas(std::span<const QuadBatch* const> batches, std::si
 core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>
 Renderer::prepare_direct_canvas(std::span<const QuadBatch* const> batches)
 {
-    return prepare_direct_canvas_impl(batches, true);
+    auto retained = retain_direct_canvas(batches);
+    if (!retained)
+        return core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>::failure(
+            std::move(retained).error());
+    return prepare_direct_canvas(retained.value());
 }
 
 void Renderer::renew_direct_canvas_reservation()
@@ -594,8 +618,9 @@ void Renderer::submit_direct_canvas(const PreparedDirectCanvasBatch& batch, std:
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Expired direct Canvas submission");
         return;
     }
-    for (const auto& draw : batch.draws) {
-        const auto& slice = draw.geometry;
+    for (const auto& submission : batch.draws) {
+        const auto& draw = *submission.binding;
+        const auto& slice = submission.geometry;
         bgfx::setVertexBuffer(0, &slice.vertices, slice.first_quad * 4, slice.quads * 4);
         bgfx::setIndexBuffer(&slice.indices, slice.first_quad * 6, slice.quads * 6);
         if (draw.material)
@@ -616,7 +641,7 @@ void Renderer::submit_direct_canvas(const PreparedDirectCanvasBatch& batch, std:
         else
             bgfx::setScissor(UINT16_MAX);
         record_spatial_view(view);
-        m_render_host->record_merge(draw.count - 1);
+        m_render_host->record_merge(slice.quads - 1);
         m_render_host->pass(view).submit(draw.program);
     }
 }

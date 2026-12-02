@@ -105,6 +105,8 @@ struct PreparedMaterialBindings;
 } // namespace bgfx_backend
 class PreparedDirectCanvasBatch;
 using DirectCanvasBatchLease = std::shared_ptr<const PreparedDirectCanvasBatch>;
+class RetainedDirectCanvasBatch;
+using RetainedDirectCanvasBatchLease = std::shared_ptr<const RetainedDirectCanvasBatch>;
 
 class Renderer {
 public:
@@ -148,6 +150,13 @@ public:
                         const QuadBatch* binding_samples = nullptr);
     [[nodiscard]] core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>
     prepare_direct_canvas(std::span<const QuadBatch* const> batches);
+    // CPU-only, replayable sample. Resolves bindings once and pins their assets.
+    [[nodiscard]] core::Result<std::vector<RetainedDirectCanvasBatchLease>, core::Diagnostics>
+    retain_direct_canvas(std::span<const QuadBatch* const> batches);
+    // Replays without consulting the current Material catalog. No transient
+    // storage belongs to a retained packet; it is materialized per frame.
+    [[nodiscard]] core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>
+    prepare_direct_canvas(std::span<const RetainedDirectCanvasBatchLease> batches);
     void draw_direct_canvas(const PreparedDirectCanvasBatch& batch, Rect logical_viewport,
                             WorldCompositionPass pass);
     void draw_direct_world_overlay(const PreparedDirectCanvasBatch& batch, std::uint16_t view);
@@ -311,8 +320,6 @@ private:
     [[nodiscard]] bool bind_material_quad(const QuadCommand& command, std::uint16_t view,
                                           std::uint16_t& program,
                                           bgfx_backend::PreparedMaterialBindings* prepared);
-    [[nodiscard]] core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>
-    prepare_direct_canvas_impl(std::span<const QuadBatch* const> batches, bool allocate);
     void submit_direct_canvas(const PreparedDirectCanvasBatch& batch, std::uint16_t view,
                               std::optional<RasterScissor> clip);
     void renew_direct_canvas_reservation();

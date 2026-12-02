@@ -122,7 +122,8 @@ public:
             if (pending_state == assets::AssetRequestState::Failed ||
                 pending_state == assets::AssetRequestState::Canceled)
                 return fail(m_pending.diagnostics());
-            if (pending_state == assets::AssetRequestState::Ready) {
+            if (pending_state == assets::AssetRequestState::Ready &&
+                (m_pending_obsolete || !m_alpha || m_alpha->can_advance())) {
                 auto ready = std::move(m_pending).take_ready();
                 if (!ready)
                     return fail({diagnostic("presentation.video_frame_unavailable",
@@ -138,7 +139,8 @@ public:
                                             m_representation.animation.text())});
             }
         }
-        if (m_session && index == m_seed_index) {
+        if (m_session && index == m_seed_index && index != m_current_index &&
+            (!m_alpha || m_alpha->can_advance())) {
             if (!present_sample(m_seed, m_seed_index))
                 return fail({diagnostic("presentation.video_alpha_sample_failed", m_alpha_error,
                                         m_representation.animation.text())});
@@ -150,6 +152,14 @@ public:
             return Sample::success(m_current);
         }
         // Let a slow decode finish instead of starving it as the requested playhead advances.
+        if (!m_pending && (!m_session->replay_upload_available_on_owner() ||
+                           (m_alpha && !m_alpha->can_advance()))) {
+            // Both color pages (or the alpha ring) are owned by a complete
+            // sample and the speculative stream page. Hold, then resume once
+            // a valid frame retires the previous sample; never overwrite it.
+            m_current.mark_used_on_owner();
+            return Sample::success(m_current);
+        }
         if (!m_pending) {
             auto request = assets::prepared_video_texture_request(m_representation, index);
             request.video_session = m_session;
@@ -171,7 +181,8 @@ public:
         if (m_state == assets::AssetRequestState::Failed ||
             m_state == assets::AssetRequestState::Canceled)
             return fail(m_pending.diagnostics());
-        if (m_state == assets::AssetRequestState::Ready) {
+        if (m_state == assets::AssetRequestState::Ready &&
+            (m_pending_obsolete || !m_alpha || m_alpha->can_advance())) {
             auto ready = std::move(m_pending).take_ready();
             if (!ready)
                 return fail({diagnostic("presentation.video_frame_unavailable",
@@ -229,6 +240,10 @@ public:
     {
         return m_alpha && m_alpha->ready() ? std::optional{m_alpha->texture()} : std::nullopt;
     }
+    std::shared_ptr<const SpriteVideoAlphaSample> retain_alpha_sample() const override
+    {
+        return m_alpha ? m_alpha->retain_sample() : nullptr;
+    }
     std::optional<float> alpha_at(float u, float v) const noexcept override
     {
         return m_alpha ? m_alpha->alpha_at(u, v) : std::nullopt;
@@ -279,7 +294,8 @@ private:
     {
         // Publish alpha first; the new color lease is never exposed with an old
         // alpha mask if decoding or upload fails. Both consumers see one pair.
-        if (m_alpha && !m_alpha->sample(m_frame_offsets[index], m_alpha_error))
+        if (m_alpha && index != m_current_index &&
+            !m_alpha->sample(m_frame_offsets[index], m_alpha_error))
             return false;
         m_current = std::move(sample);
         m_current_index = index;

@@ -284,10 +284,10 @@ bgfx::UniformHandle BgfxMaterialBinder::sampler_handle(std::string_view name)
 bgfx::TextureHandle
 BgfxMaterialBinder::texture_for_source(std::string_view source, MaterialTextureSampler sampler,
                                        std::vector<ShaderProgramDiagnostic>* diagnostics,
-                                       bool strict)
+                                       PreparedMaterialBindings* prepared)
 {
     const bgfx::TextureHandle fallback =
-        strict ? bgfx::TextureHandle{UINT16_MAX} : m_fallback_texture;
+        prepared ? bgfx::TextureHandle{UINT16_MAX} : m_fallback_texture;
     if (!starts_with(source, "project:/") && !starts_with(source, "system:/")) {
         add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::MissingCompiledVariant, {},
                        "unsupported material texture source '" + std::string(source) + "'");
@@ -311,6 +311,8 @@ BgfxMaterialBinder::texture_for_source(std::string_view source, MaterialTextureS
                            std::string(source) + "'");
         return fallback;
     }
+    if (prepared)
+        prepared->texture_leases.push_back(*lease);
     return handle;
 }
 
@@ -531,8 +533,7 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
                                 : std::string_view{assignment->source};
         const MaterialTextureSampler filtering =
             assignment != nullptr ? assignment->filtering : MaterialTextureSampler::ClampLinear;
-        const auto texture =
-            texture_for_source(source, filtering, diagnostics, inputs.prepared != nullptr);
+        const auto texture = texture_for_source(source, filtering, diagnostics, inputs.prepared);
         if (!bgfx::isValid(texture)) {
             if (inputs.prepared)
                 return {};
@@ -612,6 +613,10 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_material(
         return {};
     }
 
+    if (inputs.prepared) {
+        inputs.prepared->material_lease = *material_lease;
+        inputs.prepared->program_lease = *program_lease;
+    }
     return bind_resolved_material(material_id, *material, *resolved.program, program, inputs,
                                   diagnostics);
 }

@@ -350,6 +350,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/host/runtime_ui_host.hpp
     engine/src/host/screenshot_capture.cpp
     engine/src/host/screenshot_capture.hpp
+    engine/src/host/stage_draw_plan.hpp
     engine/src/jobs/cooperative_job_executor.cpp
     engine/src/jobs/inline_job_executor.cpp
     engine/src/jobs/sdl_thread_pool_job_executor.cpp
