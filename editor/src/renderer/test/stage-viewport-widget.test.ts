@@ -11,8 +11,9 @@ function harness() {
   expect(end).toBeGreaterThan(start);
   const send = vi.fn();
   const ccall = vi.fn((name: string) => {
-    if (name.endsWith('_begin')) return 1;
-    if (name.endsWith('_update') || name.endsWith('_release')) return '[30,40,0]';
+    if (name.endsWith('_begin') || name.endsWith('_configure') || name.endsWith('_camera'))
+      return 1;
+    if (name.endsWith('_update') || name.endsWith('_release')) return '{"position":[30,40,0]}';
     return undefined;
   });
   const capture = new Set<number>();
@@ -124,5 +125,15 @@ describe('Stage viewport widget gesture transport', () => {
     h.api.stagePointerUp(h.event());
     expect(h.send.mock.calls.map(([event]) => event.phase)).toEqual(['begin', 'cancel']);
     expect(h.ccall.mock.calls.filter(([name]) => name.endsWith('_release'))).toHaveLength(0);
+  });
+
+  it('navigates the workspace locally without creating a transform transaction', () => {
+    const h = harness();
+    h.configure();
+    h.api.stagePointerDown({ ...h.event(), button: 1 });
+    h.api.stagePointerMove({ ...h.event(), clientX: 70, clientY: 60 });
+    h.api.stagePointerUp({ ...h.event(), button: 1 });
+    expect(h.ccall.mock.calls.some(([name]) => name.endsWith('_camera'))).toBe(true);
+    expect(h.send).not.toHaveBeenCalled();
   });
 });

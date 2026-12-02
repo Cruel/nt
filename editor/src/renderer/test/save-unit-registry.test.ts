@@ -34,6 +34,7 @@ const representativeResources: Record<string, WorkbenchResource> = {
   'archetype-detail': recordResource('archetypes', 'room-base'),
   'character-detail': recordResource('characters', 'hero'),
   'room-detail': recordResource('rooms', 'foyer'),
+  'stage-detail': recordResource('stages', 'hall'),
   'interactable-detail': recordResource('interactables', 'door'),
   'dialogue-detail': recordResource('dialogues', 'intro'),
   'scene-detail': recordResource('scenes', 'opening'),

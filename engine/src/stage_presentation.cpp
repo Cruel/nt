@@ -1216,7 +1216,8 @@ const RealizedStageFrame* StagePresentationBackend::frame() const noexcept
 }
 
 core::Result<RealizedStageFrame, core::Diagnostics>
-StagePresentationBackend::sample_disposable(const core::StageTransformSamples& transforms)
+StagePresentationBackend::sample_disposable(const core::StageTransformSamples& transforms,
+                                            const core::StageViewOverrides& views)
 {
     using Result = core::Result<RealizedStageFrame, core::Diagnostics>;
     const auto* committed = frame();
@@ -1245,15 +1246,23 @@ StagePresentationBackend::sample_disposable(const core::StageTransformSamples& t
         if (stage == snapshot.stages.end() || definition == snapshot.outputs.end())
             return failure<RealizedStageFrame>("stage.preview_sample_missing",
                                                "Committed output definition is missing");
+        // Workspace views affect viewport outputs only. Authored offscreen
+        // RenderSurface camera producers retain their own projection.
+        const auto view = views.find(output.geometry.camera);
+        const auto* override_view =
+            !output.surface && view != views.end() ? &view->second : nullptr;
+        const Rect target = output.surface ? output.geometry.viewport : viewport;
         if (output.world) {
-            auto geometry = core::evaluate_world_output(*stage, *definition, viewport,
-                                                        snapshot.desired, {}, transforms);
+            auto geometry = core::evaluate_world_output(
+                *stage, *definition, target, snapshot.desired, {}, transforms, override_view);
             if (!geometry)
                 return Result::failure(std::move(geometry).error());
             output.world->geometry = std::move(geometry).value();
+            std::get<WorldMeshBatch>(output.world->pass.content).camera =
+                output.world->geometry.matrices;
         } else {
-            auto geometry = core::evaluate_canvas_output(*stage, *definition, viewport,
-                                                         snapshot.desired, {}, transforms);
+            auto geometry = core::evaluate_canvas_output(
+                *stage, *definition, target, snapshot.desired, {}, transforms, override_view);
             if (!geometry)
                 return Result::failure(std::move(geometry).error());
             output.geometry = std::move(geometry).value();

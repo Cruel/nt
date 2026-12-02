@@ -73,6 +73,60 @@ struct TemporaryProject {
     }
 };
 
+void stage_viewport_edit_roundtrip(const std::filesystem::path& fixture)
+{
+    TemporaryProject temp(fixture);
+    const auto path = temp.root / "records/stages/viewport-cert.yaml";
+    std::filesystem::create_directories(path.parent_path());
+    const std::string original = R"(id: viewport-cert
+label: Viewport certification
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      camera:
+        projection: perspective-3d
+    - id: box
+      transform:
+        position: [0, 0, 0]
+      mesh:
+        primitive: box
+)";
+    write(path, original);
+    std::string error;
+    auto project = ProjectSession::open(temp.root, error);
+    require(project != nullptr, "Stage viewport fixture opens: " + error);
+    require(project->inspect_record("stages/viewport-cert").accepted,
+            "Native Project admits Stage record");
+    const std::string position = "/stages/viewport-cert/data/nodes/1/transform/position";
+    const auto revision = project->working_revision();
+    const auto moved = project->patch(revision, {{RoomPatch::Operation::Replace, position,
+                                                "[1,2,3]"}});
+    require(moved.accepted && moved.snapshot.working_revision == revision + 1,
+            "Stage move accepted as one native revision: " + moved.error);
+    require(read(path) == original, "Stage drag release does not write source before Save");
+    const auto stale = project->patch(revision, {{RoomPatch::Operation::Replace, position,
+                                                "[9,9,9]"}});
+    require(!stale.accepted && project->working_revision() == revision + 1,
+            "Stale Stage drag is rejected without advancing revision");
+    const auto undone = project->patch(project->working_revision(),
+                                       {{RoomPatch::Operation::Replace, position, "[0,0,0]"}});
+    require(undone.accepted, "Inverse Stage move accepted: " + undone.error);
+    const auto redone = project->patch(project->working_revision(),
+                                       {{RoomPatch::Operation::Replace, position, "[1,2,3]"}});
+    require(redone.accepted, "Redo Stage move accepted: " + redone.error);
+    const auto saved = project->save_owners(project->working_revision(), {"stages/viewport-cert"},
+                                            false, TransactionDecision::KeepComments, {});
+    require(saved.accepted && read(path) != original, "Stage owner saves: " + saved.error);
+    auto reopened = ProjectSession::open(temp.root, error);
+    require(reopened && reopened->inspect_record("stages/viewport-cert").accepted,
+            "Saved Stage is admitted after reopening: " + error);
+    const auto document = Json::parse(reopened->record_snapshots().at("stages/viewport-cert").normalized_json);
+    require(document.at("data").at("nodes").at(1)
+                .at("transform").at("position") == Json::parse("[1,2,3]"),
+            "Reopened Stage retains committed transform");
+}
+
 void settings_fallback_scoped_save(const std::filesystem::path& fixture)
 {
     TemporaryProject temp(fixture);
@@ -4577,6 +4631,10 @@ int main(int argc, char** argv)
         if (argc == 3 && std::string_view(argv[1]) == "--patch-publication") {
             patch_publication_differential(argv[2]);
             std::cout << "Source-proven Patch publication differential passed.\n";
+            return 0;
+        }
+        if (argc == 3 && std::string_view(argv[1]) == "--stage-viewport-edit") {
+            stage_viewport_edit_roundtrip(argv[2]);
             return 0;
         }
         if (argc == 3 && std::string_view(argv[1]) == "--path-precise-room") {

@@ -2830,6 +2830,26 @@ void Engine::Impl::handle_events()
 #endif
         const auto layout_input = m_game_host.runtime_layouts().evaluate_input_policy();
         const auto normalized = host::normalize_host_event(event, m_platform.surface());
+        if (focused_stage_edit_active()) {
+            using Kind = host::NormalizedHostEventKind;
+            switch (normalized.kind) {
+            case Kind::MouseButtonDown:
+            case Kind::MouseButtonUp:
+            case Kind::MouseMotion:
+            case Kind::MouseWheel:
+            case Kind::KeyDown:
+            case Kind::KeyUp:
+            case Kind::TextInput:
+            case Kind::TouchDown:
+            case Kind::TouchUp:
+            case Kind::TouchMotion:
+            case Kind::TouchCanceled:
+                // The application overlay owns Edit input, including SDL compatibility events.
+                continue;
+            default:
+                break;
+            }
+        }
         switch (normalized.kind) {
         case host::NormalizedHostEventKind::MouseMotion:
         case host::NormalizedHostEventKind::MouseButtonDown:
@@ -3919,6 +3939,10 @@ void Engine::Impl::resize_stage_presentation()
 
 void Engine::Impl::settle_layout_surface_pointer()
 {
+    if (focused_stage_edit_active()) {
+        m_runtime_ui.cancel_layout_surface_pointer();
+        return;
+    }
     const auto* frame = using_stage() ? active_stage().frame() : nullptr;
     if (!frame || frame->layout_surfaces.empty() || !m_preview_running) {
         m_runtime_ui.cancel_layout_surface_pointer();
@@ -4095,14 +4119,16 @@ void Engine::Impl::render()
     auto& stage_backend = active_stage();
     auto& stage_input = active_stage_input();
     const auto* stage_frame = stage_visible ? stage_backend.frame() : nullptr;
-    std::optional<RealizedStageFrame> tooling_stage_frame;
+    auto& tooling_stage_frame = m_focused_stage_sampled_frame;
+    tooling_stage_frame.reset();
     if (m_focused_stage_samples) {
         if (!stage_frame || &stage_backend != &m_focused_stage ||
-            m_focused_stage_samples->first != m_focused_stage.generation() ||
+            m_focused_stage_samples->generation != m_focused_stage.generation() ||
             m_preview_host.focused_content_owner().room_adapter) {
             m_focused_stage_samples.reset();
         } else {
-            auto sampled = stage_backend.sample_disposable(m_focused_stage_samples->second);
+            auto sampled = stage_backend.sample_disposable(m_focused_stage_samples->transforms,
+                                                           m_focused_stage_samples->views);
             if (sampled)
                 tooling_stage_frame = std::move(sampled).value();
             else
@@ -4394,6 +4420,17 @@ void Engine::Impl::render()
         for (const auto& output : current_stage_plan.outputs)
             m_renderer.draw_stage_canvas(output.underlay, output.viewport,
                                          WorldCompositionPass::GameUiUnderlay);
+        if (m_focused_stage_overlay && &stage_backend == &m_focused_stage &&
+            !m_preview_host.focused_content_owner().room_adapter &&
+            m_focused_stage_overlay->first == m_focused_stage.generation()) {
+            const auto* frame = tooling_stage_frame ? &*tooling_stage_frame : stage_frame;
+            if (frame) {
+                const auto batch = m_focused_stage_overlay->second(*frame);
+                m_renderer.draw_stage_canvas(batch,
+                                             {0, 0, frame->viewport.width, frame->viewport.height},
+                                             WorldCompositionPass::GameUiUnderlay);
+            }
+        }
     }
     const bool screenshot_capture_frame = m_renderer.screenshot_capture_frame_active();
     m_runtime_ui.end_frame(!screenshot_capture_frame);
@@ -4794,18 +4831,58 @@ std::optional<Vec2> EngineTooling::focused_stage_reference_point(const Engine& e
 }
 
 bool EngineTooling::set_focused_stage_samples(Engine& engine, std::uint64_t generation,
-                                              core::StageTransformSamples samples)
+                                              core::StageTransformSamples samples,
+                                              core::StageViewOverrides views)
 {
     const auto view = focused_stage_view(engine);
     if (!view || view->generation != generation)
         return false;
-    engine.m_impl->m_focused_stage_samples.emplace(generation, std::move(samples));
+    engine.m_impl->m_focused_stage_samples =
+        FocusedStageToolingSample{generation, std::move(samples), std::move(views)};
     return true;
 }
 
 void EngineTooling::clear_focused_stage_samples(Engine& engine) noexcept
 {
     engine.m_impl->m_focused_stage_samples.reset();
+    engine.m_impl->m_focused_stage_sampled_frame.reset();
+}
+
+bool EngineTooling::set_focused_stage_overlay(Engine& engine, std::uint64_t generation,
+                                              FocusedStageOverlayDraw draw)
+{
+    const auto view = focused_stage_view(engine);
+    if (!view || view->generation != generation || !draw)
+        return false;
+    engine.m_impl->m_focused_stage_overlay.emplace(generation, std::move(draw));
+    engine.m_impl->m_focused_stage_input.cancel();
+    engine.m_impl->m_runtime_ui.cancel_layout_surface_pointer();
+    engine.m_impl->m_runtime_ui.cancel_mouse_input();
+    return true;
+}
+
+bool Engine::Impl::focused_stage_edit_active() const noexcept
+{
+    return m_preview_widget && m_focused_stage_overlay &&
+           m_focused_stage_overlay->first == m_focused_stage.generation() &&
+           m_preview_host.focused_content_owner().kind == host::FocusedContentKind::Stage &&
+           !m_preview_host.focused_content_owner().room_adapter;
+}
+
+void EngineTooling::clear_focused_stage_overlay(Engine& engine) noexcept
+{
+    engine.m_impl->m_focused_stage_overlay.reset();
+}
+
+const RealizedStageFrame* EngineTooling::focused_stage_sampled_frame(const Engine& engine)
+{
+    const auto& impl = *engine.m_impl;
+    const auto view = focused_stage_view(engine);
+    if (!view || !impl.m_focused_stage_samples ||
+        impl.m_focused_stage_samples->generation != view->generation ||
+        !impl.m_focused_stage_sampled_frame)
+        return view ? view->frame : nullptr;
+    return &*impl.m_focused_stage_sampled_frame;
 }
 
 #if NOVELTEA_ENABLE_DEVTOOLS

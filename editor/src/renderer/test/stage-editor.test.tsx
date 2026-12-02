@@ -12,6 +12,7 @@ import { createAuthoringProject } from '../../shared/project-schema/authoring-pr
 import type {
   StageViewportEditConfig,
   StageViewportDragEvent,
+  ViewportTransform,
 } from '../../shared/preview-protocol';
 import type { AppliedPreviewDocumentResult } from '../../shared/focused-preview-contracts';
 import type { PreviewHostLease } from '@/preview/preview-host-pool';
@@ -149,7 +150,8 @@ describe('Stage editor viewport command boundary', () => {
     dragId: string,
     event:
       | Pick<Extract<StageViewportDragEvent, { phase: 'begin' | 'cancel' }>, 'phase'>
-      | { phase: 'update' | 'release'; position: [number, number, number] },
+      | { phase: 'update' | 'release'; position: [number, number, number] }
+      | { phase: 'update' | 'release'; transform: ViewportTransform },
   ) {
     dispatchStageViewportEvent(config.routeId, {
       version: 1,
@@ -207,5 +209,47 @@ describe('Stage editor viewport command boundary', () => {
     expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([0, 0, 0]);
     expect(window.noveltea.nativeProjectPatch).not.toHaveBeenCalled();
     expect(useCommandStore.getState().history.entries).toHaveLength(0);
+  });
+
+  it('commits rotation and scale as independent undoable local transform changes', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'rotate' }));
+    await waitFor(() => expect(host.configure.mock.calls.at(-1)?.[0]?.tool).toBe('rotate'));
+    const rotation = await editConfiguration();
+    act(() => emit(rotation, 'rotate', { phase: 'begin' }));
+    await act(async () =>
+      emit(rotation, 'rotate', { phase: 'release', transform: { rotationDeg: [0, 0, 45] } }),
+    );
+    const transform = '/stages/hall/data/nodes/0/transform';
+    await waitFor(() =>
+      expect(getJsonAtPointer(useProjectStore.getState().document, transform)).toEqual({
+        position: [0, 0, 0],
+        rotationDeg: [0, 0, 45],
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'scale' }));
+    await waitFor(() => expect(host.configure.mock.calls.at(-1)?.[0]?.tool).toBe('scale'));
+    const scale = await editConfiguration();
+    act(() => emit(scale, 'scale', { phase: 'begin' }));
+    await act(async () =>
+      emit(scale, 'scale', { phase: 'release', transform: { scale: [2, 3, 1] } }),
+    );
+    await waitFor(() =>
+      expect(getJsonAtPointer(useProjectStore.getState().document, transform)).toEqual({
+        position: [0, 0, 0],
+        rotationDeg: [0, 0, 45],
+        scale: [2, 3, 1],
+      }),
+    );
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(getJsonAtPointer(useProjectStore.getState().document, transform)).toEqual({
+      position: [0, 0, 0],
+      rotationDeg: [0, 0, 45],
+    });
   });
 });

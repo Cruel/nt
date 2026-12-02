@@ -447,6 +447,7 @@ export function usePreviewTransport({
       setPreviewMode: (mode: PreviewMode) => send({ type: 'set-preview-mode', mode }),
       setStageViewportEdit: (configuration: StageViewportEditConfig | null) =>
         send({ type: 'set-stage-viewport-edit', configuration }),
+      resetStageWorkspaceCamera: () => send({ type: 'reset-stage-workspace-camera' }),
       finishStageViewportDrag: (configurationId: string, dragId: string) =>
         send({ type: 'finish-stage-viewport-drag', configurationId, dragId }),
       setEngineSettings: (settings: EnginePreviewSettings) =>

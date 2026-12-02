@@ -34,19 +34,27 @@
     let stageEditConfiguration = null;
     let stageDrag = null;
     let stageDragSequence = 0;
+    let stageNavigation = null;
+    let stageLastPointer = [.5,.5];
 
-    function sendStageDrag(phase, drag, position) {
+    function sendStageDrag(phase, drag, transform) {
       send({
         version: protocolVersion, type: 'stage-viewport-drag',
         configurationId: drag.configurationId, routeId: drag.routeId,
         dragId: drag.dragId, phase,
-        ...(position ? { position } : {}),
+        ...(transform ? (Array.isArray(transform) ? { position: transform } : { transform }) : {}),
       });
     }
 
     function cancelStageDrag(notify = true) {
       const drag = stageDrag;
       stageDrag = null;
+      const navigation=stageNavigation;
+      stageNavigation=null;
+      if (navigation) {
+        const canvas=document.getElementById('canvas');
+        if (canvas.hasPointerCapture(navigation.pointerId)) canvas.releasePointerCapture(navigation.pointerId);
+      }
       if (runtimeReady && nativeExportAvailable('noveltea_viewport_edit_cancel'))
         Module.ccall('noveltea_viewport_edit_cancel', null, [], []);
       if (!drag) return;
@@ -57,13 +65,30 @@
 
     function setStageEditConfiguration(configuration) {
       cancelStageDrag();
-      if (configuration && !nativeExportAvailable('noveltea_viewport_edit_begin'))
-        throw new Error('Native Stage viewport editing is not compiled into this preview.');
-      stageEditConfiguration = configuration;
+      stageEditConfiguration=null;
       const url = new URL(window.location.href);
+      url.searchParams.delete('stageViewport');
+      window.history.replaceState(null, '', url);
+      if (configuration && (!nativeExportAvailable('noveltea_viewport_edit_begin') ||
+          !nativeExportAvailable('noveltea_viewport_edit_configure')))
+        throw new Error('Native Stage viewport editing is not compiled into this preview.');
+      if (runtimeReady && nativeExportAvailable('noveltea_viewport_edit_configure')) {
+        const config=configuration;
+        const ok=Module.ccall('noveltea_viewport_edit_configure','number',
+          ['string','string','string','string','string','string'],
+          config ? [config.projectInstanceId,config.recordId,config.revision,JSON.stringify(config.selectionPath || config.nodePath),config.tool||'move',config.axis||'free'] : ['','','','[]','move','free']);
+        if (!ok && config) throw new Error('Native Stage revision no longer matches the Edit configuration.');
+      }
+      stageEditConfiguration = configuration;
       if (configuration) url.searchParams.set('stageViewport', 'edit');
       else url.searchParams.delete('stageViewport');
       window.history.replaceState(null, '', url);
+    }
+
+    function navigateStageCamera(action, point, dx=0,dy=0,dz=0) {
+      if (!stageEditConfiguration || !runtimeReady || !nativeExportAvailable('noveltea_viewport_camera')) return false;
+      return Boolean(Module.ccall('noveltea_viewport_camera','number',
+        ['string','number','number','number','number','number'],[action,...point,dx,dy,dz]));
     }
 
     function stagePointer(event) {
@@ -77,14 +102,27 @@
       document.getElementById('canvas').focus({ preventScroll: true });
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (stageDrag || event.button !== 0 || !event.isPrimary ||
-          !stageEditConfiguration.nodePath.length) return;
+      stageLastPointer=stagePointer(event);
+      if (!stageDrag && !stageNavigation && event.isPrimary && (event.button===1||event.button===2)) {
+        stageNavigation={pointerId:event.pointerId,point:stageLastPointer,
+          mode:event.button===1?'pan':event.shiftKey?'look':'orbit'};
+        document.getElementById('canvas').setPointerCapture(event.pointerId);
+        return;
+      }
+      if (stageDrag || stageNavigation || event.button !== 0 || !event.isPrimary) return;
       const config = stageEditConfiguration;
       const [x, y] = stagePointer(event);
-      const started = Module.ccall('noveltea_viewport_edit_begin', 'number',
-        ['string', 'string', 'string', 'string', 'number', 'number'],
-        [config.projectInstanceId, config.recordId, config.revision, JSON.stringify(config.nodePath), x, y]);
-      if (!started) return;
+      const started = config.nodePath.length && Module.ccall('noveltea_viewport_edit_begin', 'number',
+        ['string', 'string', 'string', 'string', 'number', 'number', 'string', 'string'],
+        [config.projectInstanceId, config.recordId, config.revision, JSON.stringify(config.nodePath), x, y, config.tool || 'move', config.axis || 'free']);
+      if (!started) {
+        if (nativeExportAvailable('noveltea_viewport_edit_pick')) {
+          const picked=Module.ccall('noveltea_viewport_edit_pick','string',['number','number'],[x,y]);
+          if (picked) send({version:protocolVersion,type:'stage-viewport-selection',
+            configurationId:config.configurationId,routeId:config.routeId,selectionPath:JSON.parse(picked)});
+        }
+        return;
+      }
       stageDrag = {
         configurationId: config.configurationId, routeId: config.routeId,
         dragId: String(++stageDragSequence), pointerId: event.pointerId,
@@ -98,6 +136,14 @@
       if (!stageEditConfiguration) return;
       event.preventDefault();
       event.stopImmediatePropagation();
+      stageLastPointer=stagePointer(event);
+      if (stageNavigation?.pointerId===event.pointerId) {
+        const [x,y]=stageLastPointer;
+        const [oldX,oldY]=stageNavigation.point;
+        navigateStageCamera(stageNavigation.mode,stageNavigation.point,x-oldX,y-oldY);
+        stageNavigation.point=stageLastPointer;
+        return;
+      }
       const drag = stageDrag;
       if (!drag || drag.released || drag.pointerId !== event.pointerId) return;
       const json = Module.ccall('noveltea_viewport_edit_update', 'string', ['number', 'number'], stagePointer(event));
@@ -113,6 +159,12 @@
       if (!stageEditConfiguration) return;
       event.preventDefault();
       event.stopImmediatePropagation();
+      if (stageNavigation?.pointerId===event.pointerId) {
+        const canvas=document.getElementById('canvas');
+        stageNavigation=null;
+        if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+        return;
+      }
       const drag = stageDrag;
       if (!drag || drag.released || drag.pointerId !== event.pointerId) return;
       const json = Module.ccall('noveltea_viewport_edit_release', 'string', ['number', 'number'], stagePointer(event));
@@ -459,6 +511,7 @@ thead, tbody, tfoot {
     }
 
     window.addEventListener('wheel', (event) => {
+      if (typeof stageEditConfiguration !== 'undefined' && stageEditConfiguration) return;
       if (previewWheelPolicy !== 'editor-scroll') return;
       if (event.ctrlKey || event.metaKey) return;
       event.preventDefault();
@@ -1797,10 +1850,14 @@ thead, tbody, tfoot {
           currentRunning = false;
         } else if (message.type === 'set-preview-mode') {
           previewMode = message.mode || 'runtime';
+          if (previewMode !== 'stage' && stageEditConfiguration) setStageEditConfiguration(null);
           send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
         } else if (message.type === 'set-stage-viewport-edit') {
           setStageEditConfiguration(message.configuration);
           send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
+        } else if (message.type === 'reset-stage-workspace-camera') {
+          const ok=navigateStageCamera('reset',stageLastPointer);
+          send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok });
         } else if (message.type === 'finish-stage-viewport-drag') {
           if (stageDrag && stageDrag.configurationId === message.configurationId &&
               stageDrag.dragId === message.dragId) cancelStageDrag(false);
@@ -1809,6 +1866,7 @@ thead, tbody, tfoot {
           await applyPreviewDocument(message);
         } else if (message.type === 'apply-focused-editor-document') {
           cancelStageDrag();
+          if (stageEditConfiguration && message.document.kind !== 'stage-preview') setStageEditConfiguration(null);
           await applyFocusedEditorDocument(message);
         } else if (message.type === 'request-preview-state') {
           send({ version: protocolVersion, type: 'preview-state', state: { mode: previewMode, ready: engineReady && runtimeReady } });
@@ -1851,7 +1909,7 @@ thead, tbody, tfoot {
     window.addEventListener('pointerup', stagePointerUp, { capture: true });
     window.addEventListener('pointercancel', () => cancelStageDrag(), { capture: true });
     window.addEventListener('lostpointercapture', () => {
-      if (stageDrag && !stageDrag.released) cancelStageDrag();
+      if (stageNavigation || (stageDrag && !stageDrag.released)) cancelStageDrag();
     }, { capture: true });
     window.addEventListener('blur', () => cancelStageDrag());
     window.addEventListener('keydown', (event) => {
@@ -1860,7 +1918,27 @@ thead, tbody, tfoot {
         event.stopImmediatePropagation();
         cancelStageDrag();
       }
+      if (stageEditConfiguration && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing) {
+        const steps={w:[0,0,-1],a:[-1,0,0],s:[0,0,1],d:[1,0,0],q:[0,-1,0],e:[0,1,0]};
+        // Fly only while holding the right-button look gesture, leaving
+        // ordinary Edit tool hotkeys to Electron.
+        const step=steps[event.key.toLowerCase()];
+        if (stageNavigation?.mode==='look' && step) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          navigateStageCamera('fly',stageNavigation.point,...step);
+        }
+      }
     }, { capture: true });
+    window.addEventListener('wheel',(event)=>{
+      if (!stageEditConfiguration) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      navigateStageCamera('zoom',stagePointer(event),0,0,-Math.max(-300,Math.min(300,event.deltaY))*.002);
+    },{capture:true,passive:false});
+    window.addEventListener('contextmenu',(event)=>{
+      if (stageEditConfiguration) event.preventDefault();
+    },{capture:true});
     window.addEventListener('focus', () => sendPreviewInteraction('focus'), { capture: true });
 
     function sendReadySnapshot() {
@@ -2086,6 +2164,7 @@ thead, tbody, tfoot {
         applyCanvasPresentation(resize);
         return;
       }
+      if (typeof stageEditConfiguration !== 'undefined' && stageEditConfiguration) cancelStageDrag();
       const applied = Module._noveltea_preview_resize(resize.logicalWidth, resize.logicalHeight, resize.framebufferWidth, resize.framebufferHeight, resize.scaleX, resize.scaleY);
       if (applied !== 1) {
         scheduleResizeApply();
@@ -2093,6 +2172,10 @@ thead, tbody, tfoot {
       }
       appliedResizeKey = key;
       forcePendingResize = false;
+      if (typeof stageEditConfiguration !== 'undefined' && stageEditConfiguration) {
+        try { setStageEditConfiguration(stageEditConfiguration); }
+        catch (_) { setStageEditConfiguration(null); }
+      }
       applyCanvasPresentation(resize);
       requestAnimationFrame(() => {
         if (pendingResize) applyCanvasPresentation(pendingResize);

@@ -181,7 +181,8 @@ public:
     // Tooling samples use the committed resource leases but never replace the
     // authoritative frame, revision, or gameplay input geometry.
     [[nodiscard]] core::Result<RealizedStageFrame, core::Diagnostics>
-    sample_disposable(const core::StageTransformSamples& transforms);
+    sample_disposable(const core::StageTransformSamples& transforms,
+                      const core::StageViewOverrides& views = {});
     [[nodiscard]] const RealizedStageFrame*
     frame(core::PresentationSnapshotRevision revision) const noexcept;
     [[nodiscard]] std::optional<core::PresentationSnapshotRevision> revision() const noexcept

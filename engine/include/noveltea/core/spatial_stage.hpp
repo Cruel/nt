@@ -299,7 +299,16 @@ struct CanvasStageOutputFrame {
     std::vector<CanvasInputTarget> regions;
     float camera_zoom = 1;
     std::vector<EvaluatedStageNode> evaluated_nodes = {};
+    // Evaluated view, including an optional workspace camera, for tooling.
+    Canvas2D projection = {};
+    Mat4 camera_world = identity_matrix;
 };
+
+struct StageViewOverride {
+    CameraProjection projection;
+    Mat4 world;
+};
+using StageViewOverrides = std::map<StageOccurrenceId, StageViewOverride>;
 
 using CanvasAlphaSampler =
     std::function<std::optional<float>(StageOccurrenceId, const InputRegion&, Vec2)>;
@@ -310,7 +319,8 @@ using CanvasAlphaSampler =
 evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& output,
                        Rect target_viewport, const StageDesiredState& desired,
                        const std::map<StageOccurrenceId, TransformOverride>& finite = {},
-                       const std::map<StageOccurrenceId, TransformOverride>& disposable = {});
+                       const std::map<StageOccurrenceId, TransformOverride>& disposable = {},
+                       const StageViewOverride* workspace_view = nullptr);
 
 [[nodiscard]] std::optional<SpatialHitResult>
 pick_canvas_output(const CanvasStageOutputFrame& output, Vec2 pointer,
@@ -353,7 +363,8 @@ struct WorldStageOutputFrame {
 evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,
                       Rect target_viewport, const StageDesiredState& desired,
                       const std::map<StageOccurrenceId, TransformOverride>& finite = {},
-                      const std::map<StageOccurrenceId, TransformOverride>& disposable = {});
+                      const std::map<StageOccurrenceId, TransformOverride>& disposable = {},
+                      const StageViewOverride* workspace_view = nullptr);
 
 [[nodiscard]] std::optional<SpatialHitResult>
 pick_world_output(const WorldStageOutputFrame& output, Vec2 pointer,

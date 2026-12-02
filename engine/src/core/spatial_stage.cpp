@@ -652,7 +652,8 @@ evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
 Result<CanvasStageOutputFrame, Diagnostics>
 evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& output,
                        Rect target_viewport, const StageDesiredState& desired,
-                       const StageTransformSamples& finite, const StageTransformSamples& disposable)
+                       const StageTransformSamples& finite, const StageTransformSamples& disposable,
+                       const StageViewOverride* workspace_view)
 {
     if (stage.space != StageSpace::Canvas2D || stage.key != output.stage ||
         !valid_rectangle(target_viewport))
@@ -687,11 +688,16 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
     for (const auto& attachment : camera->attachments)
         if (const auto* lens = std::get_if<Camera>(&attachment))
             projection = std::get_if<Canvas2D>(&lens->projection);
+    if (workspace_view)
+        projection = std::get_if<Canvas2D>(&workspace_view->projection);
     if (!projection)
         return fail<CanvasStageOutputFrame>("spatial.invalid_camera", "Canvas Camera is missing");
     frame.camera_zoom = projection->zoom;
     const auto camera_index = static_cast<std::size_t>(camera - stage.nodes.begin());
-    const auto& camera_world = evaluated.value()[camera_index].transform.world;
+    const auto& camera_world =
+        workspace_view ? workspace_view->world : evaluated.value()[camera_index].transform.world;
+    frame.projection = *projection;
+    frame.camera_world = camera_world;
     if (!canvas_view_matrix(*projection, camera_world, target_viewport, 0, true))
         return fail<CanvasStageOutputFrame>("spatial.invalid_camera", "Invalid Canvas Camera pose");
     frame.evaluated_nodes = evaluated.value();
@@ -786,7 +792,8 @@ std::optional<SpatialHitResult> pick_canvas_output(const CanvasStageOutputFrame&
 Result<WorldStageOutputFrame, Diagnostics>
 evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,
                       Rect target_viewport, const StageDesiredState& desired,
-                      const StageTransformSamples& finite, const StageTransformSamples& disposable)
+                      const StageTransformSamples& finite, const StageTransformSamples& disposable,
+                      const StageViewOverride* workspace_view)
 {
     using Result = core::Result<WorldStageOutputFrame, Diagnostics>;
     if (stage.space != StageSpace::World3D || stage.key != output.stage ||
@@ -819,19 +826,16 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
             lens = value;
     if (!lens || std::holds_alternative<Canvas2D>(lens->projection))
         return fail<WorldStageOutputFrame>("spatial.invalid_camera", "Missing World Camera");
+    const auto& projection = workspace_view ? workspace_view->projection : lens->projection;
     const auto& camera_world =
-        evaluated.value()[static_cast<std::size_t>(camera - stage.nodes.begin())].transform.world;
-    const auto matrices = camera_matrices(lens->projection, camera_world, target_viewport);
+        workspace_view ? workspace_view->world
+                       : evaluated.value()[static_cast<std::size_t>(camera - stage.nodes.begin())]
+                             .transform.world;
+    const auto matrices = camera_matrices(projection, camera_world, target_viewport);
     if (!matrices)
         return fail<WorldStageOutputFrame>("spatial.invalid_camera", "Invalid World Camera pose");
-    WorldStageOutputFrame frame{stage.key,
-                                output.camera,
-                                target_viewport,
-                                admits_input,
-                                lens->projection,
-                                camera_world,
-                                *matrices,
-                                {},
+    WorldStageOutputFrame frame{stage.key,  output.camera, target_viewport, admits_input,
+                                projection, camera_world,  *matrices,       {},
                                 {}};
     if (!visible)
         return Result::success(std::move(frame));
@@ -850,7 +854,7 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
             continue;
         const auto& transform = evaluated.value()[index].transform;
         const auto world = billboard_matrix(transform.world, transform.local.billboard,
-                                            camera_world, lens->projection, transform.local.pivot);
+                                            camera_world, projection, transform.local.pivot);
         if (!world)
             return fail<WorldStageOutputFrame>("spatial.invalid_billboard",
                                                "Invalid evaluated World billboard");

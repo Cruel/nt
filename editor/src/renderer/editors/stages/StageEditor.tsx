@@ -8,7 +8,7 @@ import {
 } from '@/preview/stage-viewport-transaction';
 import { useCommandStore } from '@/commands/command-store';
 import type { AppliedPreviewDocumentResult } from '../../../shared/focused-preview-contracts';
-import type { StageViewportEditConfig } from '../../../shared/preview-protocol';
+import type { StageViewportEditConfig, ViewportTransform } from '../../../shared/preview-protocol';
 import { useProjectStore } from '@/project/project-store';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
 import type { StageNodeData } from '../../../shared/project-schema/authoring-spatial';
@@ -31,7 +31,25 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
     result: AppliedPreviewDocumentResult;
     projectRevision: number;
   } | null>(null);
-  const [readout, setReadout] = useState<[number, number, number] | null>(null);
+  const [readout, setReadout] = useState<ViewportTransform | null>(null);
+  const [tool, setTool] = useState<NonNullable<StageViewportEditConfig['tool']>>('move');
+  const [axis, setAxis] = useState<NonNullable<StageViewportEditConfig['axis']>>('free');
+  useEffect(() => {
+    if (!edit) return;
+    const handle = (event: Event) => {
+      const { tabId, tool: requested } = (event as CustomEvent<{ tabId: string; tool: unknown }>)
+        .detail;
+      if (
+        tabId !== tab.id ||
+        (requested !== 'move' && requested !== 'rotate' && requested !== 'scale')
+      )
+        return;
+      setTool(requested);
+      setAxis('free');
+    };
+    window.addEventListener('noveltea:stage-tool', handle);
+    return () => window.removeEventListener('noveltea:stage-tool', handle);
+  }, [edit, tab.id]);
   const [error, setError] = useState<string | null>(null);
   const projectRevision = useProjectStore((state) => state.projectRevision);
   const projectInstanceId = useProjectStore((state) => state.projectInstanceId);
@@ -62,7 +80,7 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
         if (!compositionId || stack.includes(compositionId)) continue;
         const composition = project?.compositions[compositionId];
         if (composition)
-          visit(composition.data.nodes, [...nextPath, `composition:${compositionId}`], depth + 1, [
+          visit(composition.data.nodes, [...nextPath, 'composition:'], depth + 1, [
             ...stack,
             compositionId,
           ]);
@@ -92,6 +110,9 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
       projectInstanceId,
       recordId: stageId,
       revision: proof.result.revision,
+      tool,
+      axis,
+      selectionPath: selection ? (JSON.parse(selection.key) as string[]) : [],
       nodePath:
         selection && !selection.compositionId ? (JSON.parse(selection.key) as string[]) : [],
     };
@@ -104,6 +125,14 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
     };
     const unsubscribe = subscribeStageViewportEvents(lease.leaseId, (event) => {
       if (disposed || event.configurationId !== configuration.configurationId) return;
+      if (event.type === 'stage-viewport-selection') {
+        if (active) return;
+        const key = JSON.stringify(event.selectionPath);
+        setSelectedKey(
+          event.selectionPath.length && layers.some((layer) => layer.key === key) ? key : undefined,
+        );
+        return;
+      }
       if (event.phase === 'begin') {
         if (
           active ||
@@ -130,12 +159,13 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
           active = null;
           setReadout(null);
         } else if (event.phase === 'update') {
-          setReadout(event.position);
+          setReadout(event.transform ?? { position: event.position! });
         } else if (event.phase === 'release') {
           const transaction = active.transaction;
-          setReadout(event.position);
+          const transform = event.transform ?? { position: event.position! };
+          setReadout(transform);
           void transaction
-            .commit({ position: event.position })
+            .commit(transform)
             .then((result) => {
               if (!disposed) {
                 if (!result.ok) setError(result.diagnostics[0]?.message ?? 'Stage move rejected.');
@@ -163,7 +193,19 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
       setReadout(null);
       void lease.send((controller) => controller.setStageViewportEdit(null)).catch(() => undefined);
     };
-  }, [edit, lease, proof, projectInstanceId, projectRevision, selection, stageId, workingRevision]);
+  }, [
+    edit,
+    lease,
+    proof,
+    projectInstanceId,
+    projectRevision,
+    selection,
+    layers,
+    stageId,
+    workingRevision,
+    tool,
+    axis,
+  ]);
   if (!stage) return <div className="p-4 text-sm text-muted-foreground">Stage not found.</div>;
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -171,6 +213,56 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
         <span className="font-medium">{stage.label}</span>
         <div className="flex items-center gap-2">
           <span className="text-xs text-muted-foreground">{stage.data.space}</span>
+          {edit && (
+            <>
+              {(['move', 'rotate', 'scale'] as const).map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={tool === value}
+                  onClick={() => {
+                    setTool(value);
+                    setAxis('free');
+                  }}
+                  className="rounded px-2 py-1 capitalize aria-pressed:bg-accent"
+                >
+                  {value}
+                </button>
+              ))}
+              <select
+                aria-label="Manipulation axis"
+                value={axis}
+                onChange={(event) => setAxis(event.target.value as typeof axis)}
+                className="rounded bg-background px-1 py-1"
+              >
+                <option value="free">{tool === 'rotate' ? 'Z' : 'Free'}</option>
+                {(['x', 'y', 'z'] as const)
+                  .filter(
+                    (value) =>
+                      stage.data.space === 'world-3d' ||
+                      (tool === 'rotate' ? value === 'z' : value !== 'z'),
+                  )
+                  .map((value) => (
+                    <option key={value} value={value}>
+                      {value.toUpperCase()}
+                    </option>
+                  ))}
+              </select>
+              <button
+                type="button"
+                className="rounded px-2 py-1"
+                title="Reset workspace camera"
+                onClick={() => {
+                  if (lease)
+                    void lease
+                      .send((controller) => controller.resetStageWorkspaceCamera())
+                      .catch(() => undefined);
+                }}
+              >
+                Reset view
+              </button>
+            </>
+          )}
           <button
             type="button"
             aria-pressed={edit}
@@ -215,6 +307,14 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
             onLease={setLease}
             onFocusedDocumentApplied={handleApplied}
           />
+          {edit && (
+            <div className="px-2 py-1 text-xs text-muted-foreground">
+              G / R / T: tools · Middle-drag: pan · Wheel: zoom
+              {stage.data.space === 'world-3d'
+                ? ' · Right-drag: orbit · Shift+right-drag: look · WASD/QE: fly'
+                : ''}
+            </div>
+          )}
         </main>
         <aside className="w-56 shrink-0 overflow-auto border-l p-3 text-xs">
           <h2 className="mb-2 font-medium">Inspector</h2>
@@ -234,14 +334,22 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
               <dl className="grid grid-cols-[auto_1fr] gap-2">
                 <dt>Position</dt>
                 <dd>
-                  {(readout ?? selection.node.transform?.position ?? [0, 0, 0])
+                  {(readout?.position ?? selection.node.transform?.position ?? [0, 0, 0])
                     .map((value) => Number(value.toFixed(3)))
                     .join(', ')}
                 </dd>
                 <dt>Rotation</dt>
-                <dd>{(selection.node.transform?.rotationDeg ?? [0, 0, 0]).join(', ')}</dd>
+                <dd>
+                  {(readout?.rotationDeg ?? selection.node.transform?.rotationDeg ?? [0, 0, 0])
+                    .map((value) => Number(value.toFixed(3)))
+                    .join(', ')}
+                </dd>
                 <dt>Scale</dt>
-                <dd>{(selection.node.transform?.scale ?? [1, 1, 1]).join(', ')}</dd>
+                <dd>
+                  {(readout?.scale ?? selection.node.transform?.scale ?? [1, 1, 1])
+                    .map((value) => Number(value.toFixed(3)))
+                    .join(', ')}
+                </dd>
               </dl>
             </>
           ) : (

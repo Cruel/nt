@@ -12,6 +12,7 @@
 #include "noveltea/engine.hpp"
 #include "noveltea/ui_render_configuration.hpp"
 #include "noveltea/render/material.hpp"
+#include "noveltea/render/quad_batch.hpp"
 
 #include <cstdint>
 #include <span>
@@ -34,6 +35,13 @@ struct FocusedStageToolingView {
     std::string record_id;
     std::string revision;
 };
+
+struct FocusedStageToolingSample {
+    std::uint64_t generation;
+    core::StageTransformSamples transforms;
+    core::StageViewOverrides views;
+};
+using FocusedStageOverlayDraw = std::function<QuadBatch(const RealizedStageFrame&)>;
 
 enum class RmlUiRasterSnapMode : std::uint8_t {
     None,
@@ -112,7 +120,13 @@ public:
     [[nodiscard]] static std::optional<Vec2> focused_stage_reference_point(const Engine& engine,
                                                                            Vec2 normalized_host);
     [[nodiscard]] static bool set_focused_stage_samples(Engine& engine, std::uint64_t generation,
-                                                        core::StageTransformSamples samples);
+                                                        core::StageTransformSamples samples,
+                                                        core::StageViewOverrides views = {});
+    [[nodiscard]] static bool set_focused_stage_overlay(Engine& engine, std::uint64_t generation,
+                                                        FocusedStageOverlayDraw draw);
+    static void clear_focused_stage_overlay(Engine& engine) noexcept;
+    [[nodiscard]] static const RealizedStageFrame*
+    focused_stage_sampled_frame(const Engine& engine);
     static void clear_focused_stage_samples(Engine& engine) noexcept;
     // True only when the host explicitly requested quit (Escape/close), not
     // for arbitrary Engine tick or renderer failures. Read-only lifecycle probe.

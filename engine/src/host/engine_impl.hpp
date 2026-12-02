@@ -80,6 +80,7 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     void realize_layouts_and_bind_ui();
     [[nodiscard]] bool using_live_stage() const noexcept;
     [[nodiscard]] bool using_stage() const noexcept;
+    [[nodiscard]] bool focused_stage_edit_active() const noexcept;
     [[nodiscard]] StagePresentationBackend& active_stage() noexcept;
     [[nodiscard]] const StagePresentationBackend& active_stage() const noexcept;
     [[nodiscard]] StageInputController& active_stage_input() noexcept;
@@ -182,7 +183,9 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     StageInputController m_stage_hotspots;
     StagePresentationBackend m_focused_stage;
     StageInputController m_focused_stage_input;
-    std::optional<std::pair<std::uint64_t, core::StageTransformSamples>> m_focused_stage_samples;
+    std::optional<FocusedStageToolingSample> m_focused_stage_samples;
+    std::optional<RealizedStageFrame> m_focused_stage_sampled_frame;
+    std::optional<std::pair<std::uint64_t, FocusedStageOverlayDraw>> m_focused_stage_overlay;
     StageTransitionBackend m_stage_transitions;
     AudioSystem m_audio;
     PresentationSettings m_presentation_settings{};

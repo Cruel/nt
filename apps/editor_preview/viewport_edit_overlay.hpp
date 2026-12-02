@@ -4,6 +4,38 @@
 
 namespace noveltea::editor_preview {
 
+enum class EditTool {
+    Move,
+    Rotate,
+    Scale
+};
+enum class EditAxis {
+    Free,
+    X,
+    Y,
+    Z
+};
+struct EditOperation {
+    EditTool tool = EditTool::Move;
+    EditAxis axis = EditAxis::Free;
+};
+
+// Canonical authored YXZ angles for a native quaternion. Rotation gestures
+// compose in node-local space, never decompose a sheared world matrix.
+[[nodiscard]] Vec3 authored_euler(core::Quaternion rotation);
+[[nodiscard]] std::optional<Vec2> project_world_point(const core::WorldStageOutputFrame& output,
+                                                      Vec3 world);
+enum class WorkspaceCameraAction {
+    Pan,
+    Zoom,
+    Orbit,
+    Look,
+    Fly
+};
+[[nodiscard]] bool navigate_workspace(core::StageViewOverride& view, Rect viewport,
+                                      WorkspaceCameraAction action, Vec3 delta,
+                                      std::optional<Vec3> orbit_target = std::nullopt);
+
 // No authoring service or persisted state is owned by this layer. A gesture
 // is tied to the currently published focused document and its mounted node.
 class ViewportEditOverlay {
@@ -12,12 +44,18 @@ public:
         core::AuthoredStageNodeId source;
         core::StageOccurrenceId occurrence;
         Vec3 position;
+        std::optional<Vec3> rotation_degrees;
+        std::optional<Vec3> scale;
     };
 
     [[nodiscard]] bool begin_canvas_move(const core::MountedStage& stage,
                                          const core::CanvasStageOutputFrame& output,
                                          core::StageOccurrenceId occurrence, Vec2 pointer,
-                                         std::uint64_t generation);
+                                         std::uint64_t generation, EditOperation operation = {});
+    [[nodiscard]] bool begin_world_move(const core::MountedStage& stage,
+                                        const core::WorldStageOutputFrame& output,
+                                        core::StageOccurrenceId occurrence, Vec2 pointer,
+                                        std::uint64_t generation, EditOperation operation = {});
     [[nodiscard]] bool update(Vec2 pointer, std::uint64_t generation);
     [[nodiscard]] core::StageTransformSamples samples(std::uint64_t generation) const;
     [[nodiscard]] std::optional<Move> release(std::uint64_t generation);
@@ -28,9 +66,19 @@ private:
     struct Drag {
         Move move;
         Vec3 original;
+        core::Transform original_transform;
         Vec2 start;
         core::Mat4 reference_to_parent;
         std::uint64_t generation;
+        EditOperation operation;
+        float viewport_height;
+        std::optional<core::WorldStageOutputFrame> world;
+        Vec3 world_anchor;
+        Vec3 world_normal;
+        Vec3 initial_hit;
+        core::Mat4 parent_world = core::identity_matrix;
+        core::Mat4 reference_to_world = core::identity_matrix;
+        std::optional<core::Quaternion> rotation;
     };
     std::optional<Drag> m_drag;
 };

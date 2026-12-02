@@ -643,7 +643,14 @@ the captured revisions inside the native command queue. Cancel and Undo/Redo
 invalidate unsubmitted gestures synchronously; acknowledged commands follow
 normal history and Save Unit rules.
 
-The first Edit-mode vertical slice moves a selected direct Canvas Sprite.
+The Edit mode supports native Canvas and World node manipulation. G/R/T
+select Move/Rotate/Scale; colored axis handles constrain the gesture and the
+Inspector receives sparse position, authored YXZ rotation, or scale values.
+Translation is world-space with inverse-parent conversion, while rotation
+composes quaternions and scale changes the authored local axes. The native
+selection outline uses the sampled output geometry; picking reports stable
+occurrence paths (including explicit Composition boundaries), with inherited
+nodes remaining read-only.
 The lease-scoped `set-stage-viewport-edit` configuration binds the native
 focused document revision and stable authored node path. The widget maps
 pointer coordinates through the native fitted viewport; `ViewportEditOverlay`
@@ -655,6 +662,14 @@ and cancel events with the configuration, lease and drag identities. Only
 release requests a CommandBus transaction. `finish-stage-viewport-drag`
 retires the pending disposable sample after the command result; replacement,
 resize, focus loss, concealment and cancellation invalidate it.
+
+Workspace navigation uses view-only camera overrides: middle-drag pans,
+wheel zooms, right-drag orbits a World selection, and Shift+right-drag looks
+around with WASD/QE fly movement. Reset view clears the disposable workspace
+camera. The renderer evaluates the camera with the same scene geometry and
+resources, without changing authored camera nodes, offscreen RenderSurface
+producers, gameplay picking, or Command History. Preview mode clears the
+overlay and restores authored cameras and interactive keyboard/pointer input.
 
 `NOVELTEA_ENABLE_EDITOR_VIEWPORT` links the overlay and its WASM exports
 into the editor-preview application, not the player target. The native

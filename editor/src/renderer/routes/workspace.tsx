@@ -1813,6 +1813,20 @@ export function WorkspacePage() {
         case 'redo':
           void redoProjectCommand();
           break;
+        case 'stage-move':
+        case 'stage-rotate':
+        case 'stage-scale': {
+          const workbench = useWorkbenchStore.getState();
+          const tabId = workbench.groupsById[workbench.activeGroupId]?.activeTabId;
+          if (tabId && workbench.tabsById[tabId]?.editorType === 'stage-detail') {
+            window.dispatchEvent(
+              new CustomEvent('noveltea:stage-tool', {
+                detail: { tabId, tool: command.slice('stage-'.length) },
+              }),
+            );
+          }
+          break;
+        }
         case 'toggle-sidebar':
           break;
       }

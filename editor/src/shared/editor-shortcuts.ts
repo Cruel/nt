@@ -10,7 +10,10 @@ export type EditorShortcutCommand =
   | 'toggle-terminal'
   | 'toggle-sidebar'
   | 'undo'
-  | 'redo';
+  | 'redo'
+  | 'stage-move'
+  | 'stage-rotate'
+  | 'stage-scale';
 
 export interface EditorShortcutInput {
   type: string;
@@ -26,13 +29,21 @@ export function resolveEditorShortcutCommand(
   input: EditorShortcutInput,
   stageEdit = false,
 ): EditorShortcutCommand | null {
-  if (
-    input.type !== 'keyDown' ||
-    input.alt ||
-    input.isComposing ||
-    !(input.control || input.meta)
-  ) {
+  if (input.type !== 'keyDown' || input.alt || input.isComposing) {
     return null;
+  }
+  if (!(input.control || input.meta)) {
+    if (!stageEdit || input.shift) return null;
+    switch (input.key.toLowerCase()) {
+      case 'g':
+        return 'stage-move';
+      case 'r':
+        return 'stage-rotate';
+      case 't':
+        return 'stage-scale';
+      default:
+        return null;
+    }
   }
 
   switch (input.key.toLowerCase()) {

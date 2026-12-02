@@ -26,7 +26,16 @@ export interface StageViewportEditConfig {
   recordId: string;
   revision: string;
   nodePath: string[];
+  selectionPath?: string[];
+  tool?: 'move' | 'rotate' | 'scale';
+  axis?: 'free' | 'x' | 'y' | 'z';
 }
+
+export type ViewportTransform = {
+  position?: [number, number, number];
+  rotationDeg?: [number, number, number];
+  scale?: [number, number, number];
+};
 
 export type StageViewportDragEvent = {
   version: 1;
@@ -36,8 +45,18 @@ export type StageViewportDragEvent = {
   dragId: string;
 } & (
   | { phase: 'begin' | 'cancel' }
-  | { phase: 'update' | 'release'; position: [number, number, number] }
+  | { phase: 'update' | 'release'; position: [number, number, number]; transform?: never }
+  | { phase: 'update' | 'release'; transform: ViewportTransform; position?: never }
 );
+
+export type StageViewportSelectionEvent = {
+  version: 1;
+  type: 'stage-viewport-selection';
+  configurationId: string;
+  routeId: string;
+  selectionPath: string[];
+};
+export type StageViewportEvent = StageViewportDragEvent | StageViewportSelectionEvent;
 
 function isStageViewportEditConfig(value: unknown): value is StageViewportEditConfig {
   return (
@@ -48,7 +67,35 @@ function isStageViewportEditConfig(value: unknown): value is StageViewportEditCo
     /^sha256:[0-9a-f]{64}$/.test(String(value.revision)) &&
     Array.isArray(value.nodePath) &&
     value.nodePath.length <= 128 &&
-    value.nodePath.every((id) => typeof id === 'string' && /^[a-z][a-z0-9-]*$/.test(id))
+    value.nodePath.every((id) => typeof id === 'string' && /^[a-z][a-z0-9-]*$/.test(id)) &&
+    (value.selectionPath === undefined ||
+      (Array.isArray(value.selectionPath) &&
+        value.selectionPath.length <= 128 &&
+        value.selectionPath.every(
+          (id) => typeof id === 'string' && (id === 'composition:' || /^[a-z][a-z0-9-]*$/.test(id)),
+        ))) &&
+    (value.tool === undefined ||
+      (typeof value.tool === 'string' && ['move', 'rotate', 'scale'].includes(value.tool))) &&
+    (value.axis === undefined ||
+      (typeof value.axis === 'string' && ['free', 'x', 'y', 'z'].includes(value.axis)))
+  );
+}
+
+function isFiniteVec3(value: unknown): value is [number, number, number] {
+  return (
+    Array.isArray(value) &&
+    value.length === 3 &&
+    value.every((v) => typeof v === 'number' && Number.isFinite(v))
+  );
+}
+
+function isViewportTransform(value: unknown): value is ViewportTransform {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 1 &&
+    Object.entries(value).every(
+      ([key, v]) => ['position', 'rotationDeg', 'scale'].includes(key) && isFiniteVec3(v),
+    )
   );
 }
 
@@ -944,6 +991,7 @@ export type EditorToPreviewMessage =
       document: FocusedRecordPreviewDocument;
     }
   | { version: 1; type: 'set-preview-mode'; requestId: string; mode: PreviewMode }
+  | { version: 1; type: 'reset-stage-workspace-camera'; requestId: string }
   | {
       version: 1;
       type: 'set-stage-viewport-edit';
@@ -976,7 +1024,7 @@ export type EditorToPreviewMessage =
   | { version: 1; type: 'request-preview-snapshot'; requestId: string; snapshotId: string };
 
 export type PreviewToEditorMessage =
-  | StageViewportDragEvent
+  | StageViewportEvent
   | {
       version: 1;
       type: 'ready';
@@ -2558,6 +2606,8 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
       );
     case 'set-preview-mode':
       return isPreviewMode(value.mode);
+    case 'reset-stage-workspace-camera':
+      return true;
     case 'set-stage-viewport-edit':
       return value.configuration === null || isStageViewportEditConfig(value.configuration);
     case 'finish-stage-viewport-drag':
@@ -2600,6 +2650,16 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
     return false;
   }
   switch (value.type) {
+    case 'stage-viewport-selection':
+      return (
+        typeof value.configurationId === 'string' &&
+        typeof value.routeId === 'string' &&
+        Array.isArray(value.selectionPath) &&
+        value.selectionPath.length <= 128 &&
+        value.selectionPath.every(
+          (id) => typeof id === 'string' && (id === 'composition:' || /^[a-z][a-z0-9-]*$/.test(id)),
+        )
+      );
     case 'stage-viewport-drag':
       return (
         typeof value.configurationId === 'string' &&
@@ -2608,11 +2668,8 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
         (value.phase === 'begin' ||
           value.phase === 'cancel' ||
           ((value.phase === 'update' || value.phase === 'release') &&
-            Array.isArray(value.position) &&
-            value.position.length === 3 &&
-            value.position.every(
-              (coordinate) => typeof coordinate === 'number' && Number.isFinite(coordinate),
-            )))
+            ((value.transform === undefined && isFiniteVec3(value.position)) ||
+              (value.position === undefined && isViewportTransform(value.transform)))))
       );
     case 'ready':
       return (

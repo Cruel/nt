@@ -488,7 +488,8 @@
       "onClick": 9
     },
     "stages/StageEditor.tsx": {
-      "onClick": 3,
+      "onChange": 1,
+      "onClick": 5,
       "onFocusedDocumentApplied": 1,
       "onLease": 1
     },

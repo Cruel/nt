@@ -1,10 +1,10 @@
-import type { StageViewportDragEvent } from '../../shared/preview-protocol';
+import type { StageViewportEvent } from '../../shared/preview-protocol';
 
-const listeners = new Map<string, (event: StageViewportDragEvent) => void>();
+const listeners = new Map<string, (event: StageViewportEvent) => void>();
 
 export function subscribeStageViewportEvents(
   routeId: string,
-  listener: (event: StageViewportDragEvent) => void,
+  listener: (event: StageViewportEvent) => void,
 ) {
   listeners.set(routeId, listener);
   return () => {
@@ -12,6 +12,6 @@ export function subscribeStageViewportEvents(
   };
 }
 
-export function dispatchStageViewportEvent(routeId: string, event: StageViewportDragEvent): void {
+export function dispatchStageViewportEvent(routeId: string, event: StageViewportEvent): void {
   if (event.routeId === routeId) listeners.get(routeId)?.(event);
 }

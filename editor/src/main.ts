@@ -827,7 +827,16 @@ function installWindowShortcuts(window: BrowserWindow) {
       return;
     }
 
-    if (!(input.control || input.meta)) return;
+    if (!(input.control || input.meta)) {
+      if (mode === 'stage-edit') {
+        const command = resolveEditorShortcutCommand(input, true);
+        if (command) {
+          event.preventDefault();
+          if (!input.isAutoRepeat) window.webContents.send(IPC_CHANNELS.EDITOR_SHORTCUT, command);
+        }
+      }
+      return;
+    }
     const zoomFactor = window.webContents.getZoomFactor();
 
     if (key === '+' || key === '=' || code === 'NumpadAdd') {
