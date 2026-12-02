@@ -100,3 +100,36 @@ TEST_CASE("TweenService exposes Twink easing without exposing Twink types")
     CHECK(sample->value == Catch::Approx(0.25f));
     CHECK(sample->normalized_time == Catch::Approx(0.5f));
 }
+
+TEST_CASE("TweenService samples independent of clock partition")
+{
+    TweenService single;
+    TweenService partitioned;
+    const ScalarTweenSpec spec{.from = 2.0f,
+                               .to = 10.0f,
+                               .duration = std::chrono::milliseconds{100},
+                               .easing = TweenEasing::QuadraticIn};
+    const auto a = single.start_scalar(spec);
+    const auto b = partitioned.start_scalar(spec);
+    REQUIRE(a);
+    REQUIRE(b);
+    single.advance(std::chrono::milliseconds{25});
+    partitioned.advance(std::chrono::milliseconds{10});
+    partitioned.advance(std::chrono::milliseconds{15});
+    const auto first = single.sample(*a.value_if());
+    const auto second = partitioned.sample(*b.value_if());
+    REQUIRE(first);
+    REQUIRE(second);
+    CHECK(first->value == second->value);
+    CHECK(first->normalized_time == second->normalized_time);
+    single.advance(std::chrono::microseconds{74999});
+    partitioned.advance(std::chrono::microseconds{74999});
+    CHECK_FALSE(single.sample(*a.value_if())->completed);
+    CHECK_FALSE(partitioned.sample(*b.value_if())->completed);
+    single.advance(std::chrono::microseconds{1});
+    partitioned.advance(std::chrono::microseconds{1});
+    CHECK(single.sample(*a.value_if())->completed);
+    CHECK(partitioned.sample(*b.value_if())->completed);
+    CHECK(single.sample(*a.value_if())->value == spec.to);
+    CHECK(partitioned.sample(*b.value_if())->value == spec.to);
+}
