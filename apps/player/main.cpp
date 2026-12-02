@@ -18,8 +18,10 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -39,6 +41,60 @@ extern "C" void noveltea_web_report_loading_progress(std::uint32_t operation, st
 #endif
 
 namespace {
+
+#if !defined(NDEBUG) && !defined(__EMSCRIPTEN__) && !defined(SDL_PLATFORM_ANDROID)
+struct SmokePointerEvent {
+    std::uint32_t frame;
+    std::string action;
+    int x;
+    int y;
+};
+
+// Input witnesses traverse the normal SDL queue, host input routing and
+// runtime dispatch. They must not call the picking or layout internals.
+std::optional<std::vector<SmokePointerEvent>> read_smoke_pointer_events(const char* path,
+                                                                        std::uint32_t limit)
+{
+    std::vector<SmokePointerEvent> events;
+    if (!path || !*path)
+        return events;
+    std::ifstream stream(path);
+    if (!stream)
+        return std::nullopt;
+    std::string line;
+    while (std::getline(stream, line)) {
+        SmokePointerEvent event{};
+        std::istringstream row(line);
+        std::string extra;
+        if (!(row >> event.frame >> event.action >> event.x >> event.y) || row >> extra ||
+            event.frame == 0 || event.frame >= limit ||
+            (!events.empty() && event.frame < events.back().frame) || event.x < 0 || event.y < 0 ||
+            (event.action != "move" && event.action != "down" && event.action != "up"))
+            return std::nullopt;
+        events.push_back(std::move(event));
+    }
+    return stream.eof() ? std::optional{std::move(events)} : std::nullopt;
+}
+
+bool push_smoke_pointer_event(const SmokePointerEvent& event)
+{
+    SDL_Event input{};
+    if (event.action == "move") {
+        input.type = SDL_EVENT_MOUSE_MOTION;
+        input.motion.x = static_cast<float>(event.x);
+        input.motion.y = static_cast<float>(event.y);
+    } else {
+        input.type =
+            event.action == "down" ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        input.button.button = SDL_BUTTON_LEFT;
+        input.button.down = event.action == "down";
+        input.button.clicks = 1;
+        input.button.x = static_cast<float>(event.x);
+        input.button.y = static_cast<float>(event.y);
+    }
+    return SDL_PushEvent(&input);
+}
+#endif
 
 #if !defined(SDL_PLATFORM_ANDROID)
 // Reachability depends on platform and NDEBUG; web release builds compile none of its call sites.
@@ -524,6 +580,13 @@ int main(int argc, char** argv)
     }
 #if !defined(__EMSCRIPTEN__) && !defined(SDL_PLATFORM_ANDROID)
     const char* smoke_screenshot = std::getenv("NOVELTEA_PLAYER_SMOKE_SCREENSHOT");
+    const char* smoke_pointer_path = std::getenv("NOVELTEA_PLAYER_SMOKE_POINTERS");
+    const auto smoke_pointers =
+        read_smoke_pointer_events(smoke_pointer_path, player_tooling.frame_limit);
+    if (!smoke_pointers || (smoke_pointer_path && (!smoke_screenshot || !*smoke_screenshot))) {
+        std::fprintf(stderr, "[player] invalid smoke pointer schedule\n");
+        return 2;
+    }
     if (smoke_screenshot && *smoke_screenshot && player_tooling.frame_limit == 0) {
         std::fprintf(stderr, "[player] smoke screenshot requires a nonzero frame limit\n");
         return 2;
@@ -572,9 +635,19 @@ int main(int argc, char** argv)
 #if !defined(NDEBUG) && !defined(SDL_PLATFORM_ANDROID)
     if (smoke_screenshot && *smoke_screenshot) {
         std::uint32_t frame = 0;
+        std::size_t next_pointer = 0;
         bool requested = false;
         while (engine->is_running()) {
-            if (!requested && ++frame >= player_tooling.frame_limit) {
+            ++frame;
+            while (next_pointer < smoke_pointers->size() &&
+                   (*smoke_pointers)[next_pointer].frame == frame) {
+                if (!push_smoke_pointer_event((*smoke_pointers)[next_pointer++])) {
+                    std::fprintf(stderr, "[player] smoke pointer injection failed\n");
+                    engine->shutdown();
+                    return 4;
+                }
+            }
+            if (!requested && frame >= player_tooling.frame_limit) {
                 requested = noveltea::EngineTooling::request_screenshot(*engine, smoke_screenshot);
                 if (!requested) {
                     std::fprintf(stderr, "[player] smoke screenshot request was rejected\n");
@@ -583,6 +656,9 @@ int main(int argc, char** argv)
                 }
             }
             engine->tick();
+            if (smoke_pointer_path && frame == player_tooling.frame_limit)
+                std::fprintf(stderr, "NOVELTEA_SMOKE_CURSOR_VISIBLE=%d\n",
+                             SDL_CursorVisible() ? 1 : 0);
         }
         engine->shutdown();
         if (!requested || !std::filesystem::is_regular_file(smoke_screenshot, error) || error) {

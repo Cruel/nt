@@ -16,3 +16,8 @@ data:
         "y": 540
   stages:
     - {slotId: canvas, stage: layered}
+  exits:
+    - id: pan
+      label: Pan and zoom
+      direction: east
+      target: hall-pan

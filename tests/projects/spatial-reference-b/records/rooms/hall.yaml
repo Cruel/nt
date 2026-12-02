@@ -17,3 +17,6 @@ data:
   stages:
     - {slotId: world, stage: world}
     - {slotId: foreground, stage: foreground}
+  features:
+    - {id: rear, label: Rear billboard, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: front, label: Front billboard, traits: [], localProperties: [], defaultProperties: [], inventories: []}

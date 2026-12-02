@@ -7,10 +7,8 @@ import json
 import os
 from pathlib import Path
 import shutil
-import struct
 import subprocess
 import zipfile
-import zlib
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,21 +19,17 @@ COLORS = {
     "white": (240, 240, 240),
 }
 
-
-def write_png(path, rgb):
-    # Deterministic, opaque 8x8 RGB fixtures; no external image tools.
-    def chunk(kind, payload):
-        return (struct.pack(">I", len(payload)) + kind + payload
-                + struct.pack(">I", zlib.crc32(kind + payload)))
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    raw = (b"\0" + bytes(rgb) * 8) * 8
-    path.write_bytes(
-        b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 2, 0, 0, 0))
-        + chunk(b"IDAT", zlib.compress(raw))
-        + chunk(b"IEND", b"")
-    )
+POINTERS = {
+    "a-click": [(80, "move", 565, 175), (81, "down", 565, 175), (82, "up", 565, 175)],
+    "b-hover": [(80, "move", 870, 165)],
+    "b-click": [(80, "move", 870, 165), (81, "down", 870, 165), (82, "up", 870, 165)],
+    "b-leave": [(80, "move", 870, 165), (81, "down", 870, 165), (82, "up", 870, 165),
+                (100, "move", 640, 600)],
+    "b-front": [(80, "move", 840, 360), (81, "down", 840, 360), (82, "up", 840, 360)],
+    "b-occluded": [(80, "move", 490, 360), (81, "down", 490, 360), (82, "up", 490, 360)],
+}
+VARIANTS = ("a", "a-pan", "a-click", "b", "b-staged", "b-hover", "b-click", "b-leave",
+            "b-front", "b-occluded")
 
 
 def package(output, cli, variant):
@@ -44,7 +38,7 @@ def package(output, cli, variant):
     source = directory / "source"
     family = variant.split("-")[0]
     shutil.copytree(ROOT / "tests/projects" / f"spatial-reference-{family}", source)
-    if variant != family:
+    if variant in ("a-pan", "b-staged"):
         manifest_path = source / "project.yaml"
         manifest = manifest_path.read_text()
         entrypoint = "entrypoint:\n  kind: room\n  id: hall\n"
@@ -54,11 +48,9 @@ def package(output, cli, variant):
                      if variant == "a-pan" else
                      "entrypoint:\n  kind: scene\n  id: staged\n")
         manifest_path.write_text(manifest.replace(entrypoint, alternate))
-    for name, rgb in COLORS.items():
-        write_png(source / "assets/images" / f"{name}.png", rgb)
     package_path = directory / "fixture.ntpkg"
-    subprocess.run([cli, "--project", source, "validate"], check=True)
-    subprocess.run([cli, "--project", source, "package", "export",
+    subprocess.run([cli, "--no-daemon", "--project", source, "validate"], check=True)
+    subprocess.run([cli, "--no-daemon", "--project", source, "package", "export",
                     "--output", package_path], check=True)
     config = {
         "format": "noveltea.player-config", "formatVersion": 1,
@@ -107,13 +99,19 @@ def capture(output, player, variant):
     directory = output / variant
     screenshot = directory / "frame.ppm"
     screenshot.unlink(missing_ok=True)
-    subprocess.run(
-        [player, "--player-config", directory / "player.json", "--smoke-run-runtime"],
-        env={**os.environ, "XDG_DATA_HOME": str(directory / "data"),
-             "NOVELTEA_PLAYER_SMOKE_FRAMES": "120",
-             "NOVELTEA_PLAYER_SMOKE_SCREENSHOT": str(screenshot)},
-        check=True, timeout=90,
-    )
+    env = {**os.environ, "XDG_DATA_HOME": str(directory / "data"),
+           "NOVELTEA_PLAYER_SMOKE_FRAMES": "120",
+           "NOVELTEA_PLAYER_SMOKE_SCREENSHOT": str(screenshot)}
+    env.pop("NOVELTEA_PLAYER_SMOKE_POINTERS", None)
+    if variant in POINTERS:
+        schedule = directory / "pointer-events.txt"
+        schedule.write_text("".join(" ".join(map(str, event)) + "\n" for event in POINTERS[variant]))
+        env["NOVELTEA_PLAYER_SMOKE_POINTERS"] = str(schedule)
+    with (directory / "player-stderr.log").open("w") as log:
+        subprocess.run(
+            [player, "--player-config", directory / "player.json", "--smoke-run-runtime"],
+            env=env, stderr=log, check=True, timeout=90,
+        )
     if not screenshot.is_file():
         raise RuntimeError(f"{variant}: no player readback")
 
@@ -142,7 +140,7 @@ def verify(output, variant):
             ("flattened shader output", 530, 390, (60, 120, 240)),
             ("flattened inset", 620, 425, (56, 16, 32)),
         ]
-    elif variant == "a-pan":
+    elif variant in ("a-pan", "a-click"):
         # Authored alternate camera: pan 120 reference units, zoom 1.1.
         # The far layer translates by half the camera pan, the near layer
         # by the full pan. Both retain the same authored zoom factor.
@@ -155,16 +153,21 @@ def verify(output, variant):
             ("near layer vacated right edge", 287, 430, (32, 36, 44)),
         ]
     else:
+        panel_color = {"b-hover": (56, 16, 32), "b-click": (8, 112, 32),
+                       "b-leave": (8, 16, 224)}.get(variant, (60, 120, 240))
         samples = [
             ("foreground canvas", 100, 100, COLORS["white"]),
             ("opaque box occludes rear billboard", 490, 360, COLORS["red"]),
             ("front billboard occludes plane", 840, 360, COLORS["green"]),
-            ("angled LayoutSurface Material output", 870, 165, (60, 120, 240)),
+            ("angled LayoutSurface Material output", 870, 165, panel_color),
         ]
         if variant == "b-staged":
             samples.append(("screen dialogue background", 1000, 675, (17, 20, 24)))
         else:
             samples.append(("exploration without dialogue", 1000, 675, (32, 36, 44)))
+        if variant in ("b-front", "b-occluded"):
+            samples.append(("authored interaction marker", 1150, 85,
+                            (224, 32, 224) if variant == "b-front" else (32, 36, 44)))
     for label, x, y, expected in samples:
         # Interior 5x5 pixel regions avoid edge coverage and allow small
         # cross-driver color differences without accepting the wrong layer.
@@ -178,13 +181,19 @@ def verify(output, variant):
                         f"expected {expected} ±12, got {actual}"
                     )
         print(f"{variant}: {label}: pass")
+    if variant in ("b-hover", "b-click", "b-leave"):
+        visible = int(variant == "b-leave")
+        log = (output / variant / "player-stderr.log").read_text()
+        if f"NOVELTEA_SMOKE_CURSOR_VISIBLE={visible}" not in log:
+            raise RuntimeError(f"{variant}: expected cursor visibility {visible}")
+        print(f"{variant}: SDL cursor visibility: pass")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=["package", "readback", "capture", "verify"])
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--fixture", choices=["a", "a-pan", "b", "b-staged", "both"],
+    parser.add_argument("--fixture", choices=[*VARIANTS, "both"],
                         default="both")
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--player", type=Path)
@@ -193,7 +202,7 @@ def main():
         parser.error("--cli is required for package")
     if args.phase == "capture" and args.player is None:
         parser.error("--player is required for capture")
-    variants = ("a", "a-pan", "b", "b-staged") if args.fixture == "both" else (args.fixture,)
+    variants = VARIANTS if args.fixture == "both" else (args.fixture,)
     for variant in variants:
         if args.phase == "package":
             package(args.output.resolve(), args.cli.resolve(strict=True), variant)

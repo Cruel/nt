@@ -149,17 +149,16 @@ Room visuals use the same authored node keys even when legacy actor/prop/environ
 records require invocation-qualified identities. Runtime publication prepares a separate
 occurrence registry and commits it only after legacy presentation acceptance.
 
-The temporary adapter retains exact legacy metadata (including double-precision geometry,
+Room resolution retains semantic metadata (including double-precision geometry,
 material-wide and Interactable-Definition-wide overrides, Layout and Postprocess scopes,
-sequencing and completion). It checks the mounted family/layer membership and reads
-visibility, painter ordering and raster/material identities from mounted nodes. Raster
-fit, crop UVs and camera clamping use common helpers in the Stage lowering and legacy
-renderer; authored hotspot edges are mapped into the visible source UV interval. Focused
-Room preview supplies its bounded geometry and resource catalog to the same lowering
-and consumes the temporary adapter.
-The live Canvas and save cutover belongs to #656, focused preview migration to #659, and
-the remaining legacy API removal to #662. At this intermediate point the adapter is not a
-general renderer for authored Stage definitions. Detached Scene invocations retain
+sequencing and completion). The reverse Stage-to-family adapter was removed in #662;
+mounted Stage Visuals and Sprite tracks supply rendering and motion resource demand.
+Raster fit, crop UVs and camera clamping use common helpers in the Stage lowering;
+authored hotspot edges are mapped into the visible source UV interval. Focused Room
+preview supplies its bounded geometry and resource catalog to the same lowering.
+The live Canvas and save cutover was implemented in #656, focused preview migration in
+#659, and retirement of remaining legacy semantic structures is in progress in #662.
+Detached Scene invocations retain
 dormant Stage mounts while the foreground output stays visible; the mounts disappear
 when the invocation completes or is cancelled. Changes to the Stage registry participate
 in runtime publication independently of changes to the legacy snapshot.

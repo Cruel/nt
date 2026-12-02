@@ -8,3 +8,6 @@ data:
     - id: marker
       bounds: {x: 80, "y": 80, width: 160, height: 160}
       visual: {kind: image, image: white}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport, admitsInput: false}

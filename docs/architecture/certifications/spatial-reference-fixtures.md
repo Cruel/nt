@@ -1,9 +1,10 @@
 # Spatial reference fixtures (#662)
 
-The tracked ordinary Project YAML trees are `tests/projects/spatial-reference-a`
-and `tests/projects/spatial-reference-b`. The reproduction script materializes
-deterministic 8×8 RGB texture assets in isolated copies; it does not modify
-the tracked Project trees. A second entrypoint in each Project exercises the
+The tracked ordinary Project trees are `tests/projects/spatial-reference-a`
+and `tests/projects/spatial-reference-b`, including deterministic 8×8 RGB
+texture assets. The reproduction script operates on isolated copies using the
+headless native CLI without daemon reuse; it does not modify the tracked
+Project trees. A second entrypoint in each Project exercises the
 alternate authored camera or presentation-only staged Scene.
 
 Build the native CLI with an exact compiler identity and build a Debug player.
@@ -24,25 +25,43 @@ python3 scripts/spatial-reference-fixtures.py verify \
 The four phases independently export packages, inspect archive contents and
 hashes, run the real player, and check its 1280×720 PPM readbacks. The Debug
 player smoke capture uses a fixed 1/60-second clock and requests a screenshot
-at frame 120. Each visual witness checks every pixel in a 5×5 interior region,
+at frame 120. Interactive variants inject scheduled SDL mouse events through
+the ordinary input routing path and record the actual SDL cursor visibility.
+Each visual witness checks every pixel in a 5×5 interior region,
 with a per-channel tolerance of 12 and an attributable failure message.
 
 * A: near/far Canvas layers, two nested Composition instances, and a flattened
   grid group with an engine-2d tint Material.
 * A-pan: the same Composition content mounted with a different authored camera
   position and zoom; interior and vacated-edge samples witness parallax.
+* A-click: click the first Composition's Input Region to navigate to the Room
+  with the alternate camera, then check the same panned and zoomed pixels.
 * B: textured primitive meshes, foreground Canvas, rear/front billboard depth
   ordering, and an angled RmlUi LayoutSurface with an engine-2d tint Material.
 * B-staged: the same hybrid Room staged by a Scene, with a Screen UI text
   background sample that distinguishes it from exploration.
+* B-hover, B-click and B-leave: the angled panel changes color on hover,
+  click and the authored `pointer_leave` event, respectively. The checks also
+  require the SDL cursor to be hidden on hover/click and restored on leave.
+* B-front and B-occluded: both billboard Input Regions offer the same authored
+  Interaction; only clicking the visible billboard mounts the magenta Screen
+  UI marker. The opaque box has no Input Region. The foreground Canvas output
+  is explicitly non-interactive so its full viewport does not block World input.
 
-These are initial rendered witnesses, not the completed #662 certification.
-Live camera operations, semantic picking, pointer hover/click/leave and
-cursor arbitration through the authored fixture still need independent
-end-to-end checks. The legacy semantic snapshot/operation compatibility
-projection and test-only legacy renderer implementations also remain to be
-retired. Run the complete acceptance matrix and matched-host performance
-comparison separately before closing #662.
+The complete ten-variant Linux/Xvfb run passed all ten package readbacks,
+55 pixel-region witnesses and three SDL cursor-visibility assertions. Reports
+are in `build/reports/spatial-reference-662-interactive-final/`. The native
+quad-batching smoke and report tests also passed on the updated build.
+
+These rendered witnesses are not the completed #662 certification. A-click
+demonstrates navigation to a different authored camera, not a continuous
+finite camera operation on the same Stage. B uses two static billboard
+occurrences rather than one Character sprite moving through the geometry.
+The reverse Stage-to-family projection has been deleted and mounted Stage
+Visuals supply motion readiness and Sprite track dependencies. Remaining
+legacy semantic snapshot/operation structures, compatibility fallbacks and
+test-only legacy renderers still need retirement. Run the complete acceptance
+matrix and matched-host performance comparison before closing #662.
 
 ## Initial performance rerun
 

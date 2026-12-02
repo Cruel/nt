@@ -9,12 +9,13 @@ data:
     - id: box
       transform: {position: [-1, 0, 0]}
       mesh: {primitive: box, size: [1.5, 1.5, 1.5], texture: red}
-      inputRegion: {shape: bounds}
     - id: billboard-behind
       transform: {position: [-1, 0, -1.5], billboard: y-axis}
       bounds: {x: -0.5, "y": -0.5, width: 1, height: 1}
       visual: {kind: image, image: green}
-      inputRegion: {shape: bounds}
+      inputRegion:
+        shape: bounds
+        target: {kind: feature, room: hall, feature: rear}
     - id: plane
       transform: {position: [1.3, 0, 0]}
       mesh: {primitive: plane, size: [1.5, 1.5, 1], texture: blue}
@@ -22,7 +23,9 @@ data:
       transform: {position: [1.3, 0, 1], billboard: y-axis}
       bounds: {x: -0.4, "y": -0.4, width: 0.8, height: 0.8}
       visual: {kind: image, image: green}
-      inputRegion: {shape: bounds}
+      inputRegion:
+        shape: bounds
+        target: {kind: feature, room: hall, feature: front}
     - id: monitor
       transform: {position: [1.8, 1.5, 0], rotationDeg: [0, 20, 0]}
       mesh: {primitive: plane, size: [1.4, 0.8, 1]}

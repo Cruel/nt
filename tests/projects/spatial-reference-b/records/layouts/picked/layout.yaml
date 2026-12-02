@@ -1,0 +1,9 @@
+id: picked
+label: Billboard interaction witness
+data:
+  displayName: Billboard interaction witness
+  contract: {}
+  dependencies: {data: [], fonts: [], images: [], scripts: [], stylesheets: []}
+  rml: {sourceMode: file}
+  rcss: {sourceMode: file}
+  lua: {sourceMode: file}
