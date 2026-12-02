@@ -1,7 +1,7 @@
 # Spatial Presentation Runtime & Authoring Roadmap (Phases 1–5 + 3D Track)
 
-**Status:** Active — **Phase 1 (`Cruel/nt#652`) in progress** (`#653`–`#658` landed, `#659`–`#662` remaining).
-**Last updated:** 2026-12-01 (commit baseline `97f47bae6` on `spec/652-spatial-presentation`).
+**Status:** Active — Phase 1 (`Cruel/nt#652`) implementation landed (`#653`–`#662` on `spec/652-spatial-presentation`); final correctness and certification gates `#663`–`#664` remain open. Required post-Phase-1 cleanup `#665`–`#666` precedes Phase 2 implementation.
+**Last updated:** 2026-12-02 (rebased implementation baseline `336783e90` on `spec/652-spatial-presentation`; historical certification at `5306ebeec`).
 
 ## Purpose & How to Use This Roadmap Across Sessions
 
@@ -67,33 +67,37 @@ These constraints are non-negotiable across Phases 1–5 and the 3D Track (unles
 
 ```mermaid
 flowchart LR
+    classDef done fill:#1b4332,stroke:#52b788,stroke-width:2px,color:#ffffff
     classDef active fill:#1d3557,stroke:#457b9d,stroke-width:2px,color:#ffffff
     classDef next fill:#2b2d42,stroke:#8d99ae,stroke-dasharray: 5 5,color:#edf2f4
 
-    P1["<b>Phase 1 — IN PROGRESS (#652)</b><br/>Unified Stage / Stage Node Runtime<br/>RenderHost · 2D Canvas + 3D Tracer Bullet<br/>Native Editor Viewport (#653–#662)"]:::active
+    P1["<b>Phase 1 — FINAL GATES (#652)</b><br/>Unified Stage / Stage Node Runtime<br/>Native Editor Viewport (#653–#662)<br/>Correctness + certification (#663–#664)"]:::active
 
-    P2["<b>Phase 2 — NEXT</b><br/>MotionTrack (ATL/Timelines) · ReactiveDrivers<br/>Rich Composition Contracts & Editor UI<br/>Full Legacy Room WebGL2 Deletion"]:::next
+    CLEANUP["<b>Post-Phase-1 Cleanup (#665–#666)</b><br/>bgfx submission / surface execution<br/>Stage feature realization"]:::next
+
+    P2["<b>Phase 2 — NEXT</b><br/>MotionTrack (ATL/Timelines) · ReactiveDrivers<br/>Rich Composition Contracts & Editor UI<br/>Full Legacy Room WebGL2 Deletion"]:::active
 
     P3["<b>Phase 3 — PLANNED</b><br/>TextEngine SDF Outlines/Shadows/Glows<br/>Per-Glyph Shaders · Modern BBCode<br/>TextNode & TextStyle"]:::next
 
     P4["<b>Phase 4 — PLANNED</b><br/>Public Lua StageController API<br/>Minigame Contracts<br/>Headless Mock-Outcome Tests"]:::next
 
-    T3D["<b>3D & Rich-Media Track — PARALLEL AFTER P1</b><br/>.glb/.gltf Models · Skeletal/3D Profiles<br/>2.5D/3D Lights & Shadows · Particles<br/>Spine / Live2D Modules"]:::next
+    T3D["<b>3D & Rich-Media Track — PARALLEL AFTER CLEANUP</b><br/>.glb/.gltf Models · Skeletal/3D Profiles<br/>2.5D/3D Lights & Shadows · Particles<br/>Spine / Live2D Modules"]:::next
 
     P5["<b>Phase 5 — PLANNED</b><br/>PlayerProfileState · Rollback UI<br/>Auto/Skip/Hide · Audio DSP<br/>Ergonomic YAML Shorthands"]:::next
 
-    P1 --> P2 --> P3 --> P4 --> P5
-    P1 -.-> T3D
+    P1 --> CLEANUP --> P2 --> P3 --> P4 --> P5
+    CLEANUP -.-> T3D
     T3D -.-> P5
 ```
 
 | Phase | Tracking | Prerequisite | Core Focus | Primary Exit Proof |
 |---|---|---|---|---|
-| **Phase 1** | `Cruel/nt#652` (`#653`–`#662`) | None *(Active)* | Unified `Stage`/`Stage Node` runtime, `RenderHost`, `2D Canvas` (`zpos`/`zzoom`/`flatten`), `3D World` tracer bullet + diegetic `LayoutSurface`, `sc2:` save cutover, `ViewportEditOverlay`, internal Lua probe, zero legacy 5-family runtime. | Unchanged `feature-lab` 100% green, YAML-authored Fixtures A & B with rendered-pixel assertions, 2D perf parity vs. `#653` baseline, legacy 5-family runtime deleted. |
-| **Phase 2** | TBD *(grill after `#662`)* | Phase 1 (`#662`) | Seekable `MotionTrack` (ATL/timelines/stagger/presets), non-seekable `ReactiveDriver`s, rich `Composition` contracts (`inputs`/`signals`/bindings/overrides/scrubbable preview/editor UI), port legacy Room Edit onto `ViewportEditOverlay` & delete Room WebGL2 mirror. | Scrubbable multi-layer animated Composition & Room fixtures, zero Room WebGL2 renderer code, deterministic save/rollback/scrub/replay across motion & drivers. |
+| **Phase 1** | `Cruel/nt#652` (`#653`–`#664`) | None *(final gates #663–#664 open)* | Unified `Stage`/`Stage Node` runtime, `RenderHost`, `2D Canvas` (`zpos`/`zzoom`/`flatten`), `3D World` tracer bullet + diegetic `LayoutSurface`, `sc2:` save cutover, `ViewportEditOverlay`, internal Lua probe, zero legacy 5-family runtime. | Unchanged `feature-lab` 100% green, YAML-authored Fixtures A & B with rendered-pixel assertions, 2D perf parity vs. `#653` baseline (`docs/architecture/certifications/spatial-reference-fixtures.md`), legacy 5-family runtime deleted; final review fixes and certification complete. |
+| **Post-Phase-1 cleanup** | `#665` → `#666` | Phase 1 merged and closed (`#652`) | Deepen bgfx geometry submission/surface execution/composition, then Stage feature realization with one publication authority. | Reduced coupling, preserved ownership and interfaces, pixel/performance parity and six-library policy. |
+| **Phase 2** | TBD *(design may overlap cleanup)* | Phase 1 (`#652`); implementation after `#665`–`#666` | Seekable `MotionTrack` (ATL/timelines/stagger/presets), non-seekable `ReactiveDriver`s, rich `Composition` contracts (`inputs`/`signals`/bindings/overrides/scrubbable preview/editor UI), port legacy Room Edit onto `ViewportEditOverlay` & delete Room WebGL2 mirror. | Scrubbable multi-layer animated Composition & Room fixtures, zero Room WebGL2 renderer code, deterministic save/rollback/scrub/replay across motion & drivers. |
 | **Phase 3** | TBD *(grill after Phase 2)* | Phase 1 (recommended after Phase 2) | `TextEngine` real font families, physical-DPI subpixel X, FreeType SDF outlines/shadows/glows, per-glyph shader attributes, modernized BBCode `ActiveText`, `TextNode` & `TextStyle`. | Rendered-pixel typography & per-glyph shader fixtures across Latin/CJK/RTL/emoji, `TextNode` in `2D Canvas` and `3D World`, zero regression on font-coverage CLI validation. |
 | **Phase 4** | TBD *(grill after Phase 2/3)* | Phase 1 (recommended after Phase 2) | Public mount-owned Lua `StageController` authoring API, typed minigame contracts with `CheckpointBoundary` rules, headless mock-outcome injection for `noveltea test`. | Authored interactive minigame fixture running in player + passing headless `noveltea test` via mock-outcome injection + Save/Rollback/stale-handle safety. |
-| **3D & Rich-Media Track** | TBD *(can split into focused specs after `#662`)* | Phase 1 (`#662`) | `.glb`/`.gltf` model importer & `Model` module, `model-3d`/Spine/Live2D `CharacterPresentationProfile`s, 2.5D/3D `Light` attachments & shadow passes, bgfx particles, 3D group `flatten` & richer 3D editor tooling. | Modular Feature Modules plugging into `RenderHost` + `FeatureContractGraph` with zero core runtime rewrites and zero impact on 2D-only packages. |
+| **3D & Rich-Media Track** | TBD *(focused specs)* | Phase 1 (`#652`); implementation after `#665`–`#666` | `.glb`/`.gltf` model importer & `Model` module, `model-3d`/Spine/Live2D `CharacterPresentationProfile`s, 2.5D/3D `Light` attachments & shadow passes, bgfx particles, 3D group `flatten` & richer 3D editor tooling. | Modular Feature Modules plugging into `RenderHost` + `FeatureContractGraph` with zero core runtime rewrites and zero impact on 2D-only packages. |
 | **Phase 5** | TBD *(grill after Phases 2–4)* | Phases 2–4 | Cross-save `PlayerProfileState`, Rollback ring-buffer UI, Auto-Advance / Skip Seen / Hide UI, `miniaudio` DSP filters, ergonomic Dialogue/Scene YAML shorthands, optional retirement of legacy Room `props`/`environments` YAML. | Full VN player loop fixture covering Rollback UI, Skip Seen across saves, audio DSP load/rollback reconstruction, and shorthand YAML compilation. |
 
 ---
@@ -102,30 +106,35 @@ flowchart LR
 
 ### Phase 1 — Unified Spatial Stage Foundation & Native Editor Viewport (`Cruel/nt#652`)
 
-**Status:** In progress on `spec/652-spatial-presentation`.
-- **Completed:**
+**Status:** Main implementation landed on `spec/652-spatial-presentation` (rebased to `336783e90` onto master `c4c4c3b6d`); `#663` and `#664` gate final acceptance, merge and closure of `#652`. `#661` is implemented but remains open pending final certification. The rebased tree matches the clean three-way merge of the original implementation and updated master; prior certification still refers to its original tested revisions.
+- **Completed (`#653`–`#662`):**
   - `#653`: Pinned pre-refactor 2D baseline (`docs/architecture/certifications/spatial-2d-baseline.md`, `scripts/spatial-2d-baseline.py`) and extracted `RenderHost`, `RenderPassContext`, and generational `RenderSurfacePool` with acyclic pass scheduling.
   - `#654`: Backend-neutral `Stage`, `Stage Node` (three-tier identity), `spatial_math` (Euler YXZ → quaternion SLERP, `Canvas2D`/`Orthographic3D`/`Perspective3D` cameras, ray/canvas picking), Phase 1 evaluation ceiling, minimum `Composition` (bounded depth/cycle checks), and shared `FeatureContractGraph` with automatic `spatial-3d` derivation.
   - `#655`: `RoomStageProjection` lowering all legacy Room/Scene families + programmatic Room `stages:` mounts into `StageSnapshot` with a tested one-way in-memory bridge, detached Scene lifecycle handling, and semantic hotspot replay decoupling.
-  - Cross-wave hardening (`bdf8a761d`, `37159b35f`): `CanvasGridMesh` + `flatten` + `flatten_material` contract & `FeatureContractGraph` traversal, `projection_for_clip_depth` + `RenderPassContext::set_camera`, opt-in `RenderHost::create_color_depth_surface`, and centralized `RenderHost::surface_uv`.
+  - Cross-wave hardening (`bdf8a761d`, `37159b35f`, `f8d9e9c57`, `8dee0b6f2`, `e0bdcb777`, `f5e144c84`): `CanvasGridMesh` + `flatten` + `flatten_material` contract & `FeatureContractGraph` traversal, `projection_for_clip_depth` + `RenderPassContext::set_camera`, opt-in `RenderHost::create_color_depth_surface`, centralized `RenderHost::surface_uv`, atomic `LayoutRealizer` admission, Canvas2D `InputRegion` dispatch, spatial-reference validation, `FeatureContractGraph` runtime-demand/residency wiring, and commit-critical Canvas flatten failure propagation.
   - `#656`: `StagePresentationBackend` (`2D Canvas`), `zpos`/`zzoom`/`flatten`, atomic publication & `AssetLease<T>` safety, `StageTransitionBackend`, authoritative collapsed operations, and V1 `save-file` codec + `sc1:` → `sc2:` Save Contract cutover.
-  - `#657`: Canonical `records/stages/<id>.yaml`, `records/compositions/<id>.yaml`, Room `stages:` mounting, `spatial-3d` under `requiredFeatures`/`compiledFeatures`, and headless CLI link-closure verification *(merges compiled Save Contract changes after `#656`)*.
+  - `#657`: Canonical `records/stages/<id>.yaml`, `records/compositions/<id>.yaml`, Room `stages:` mounting, `spatial-3d` under `requiredFeatures`/`compiledFeatures`, native `compiled-project-features` export admission, and headless CLI link-closure verification.
   - `#658`: `3D World` Feature Modules (`Mesh` box/plane, `Perspective3D`/`Orthographic3D`, billboards, depth-occluded ray picking), cross-space multi-Stage composition, diegetic RmlUi `LayoutSurface` (`Render Surface` → `Material`, UV input, hover `cursor: none`, `pointer_leave`), and player `spatial-3d` advertisement.
-- **Remaining in Phase 1:**
-  - `#659`: Generalized `FocusedPreviewPresenter` (`Stage`, preserving frozen Room Edit `roomResolution` acknowledgments) and `DevtoolsStageSnapshot` + Trace routing, retiring preview/devtools bridges.
-  - `#660`: Internal test-only Lua node-ergonomics probe validating handles, transient spawns, hit events, stale-handle rejection, queued `RuntimeCommandGateway` mutations, pause clocks, and teardown/persistence isolation.
-  - `#661`: CMake-gated `ViewportEditOverlay` (`NOVELTEA_ENABLE_EDITOR_VIEWPORT`, `OFF` in release `noveltea-player`), same-frame 2D/3D gizmos on writable `records/stages/<id>.yaml` nodes (nested `Composition` children read-only), speculative drag → `CommandBus` commit, stale-revision rejection, mid-drag `Ctrl+Z` cancel-then-undo, and Edit-only iframe shortcut gating.
-  - `#662`: Delete all remaining legacy 5-family runtime scaffolding (`WorldPresentationBackend`, `WorldTransitionBackend`), certify YAML-authored **Fixture A (Static Layered 2.5D Room)** and **Fixture B (Minimal Hybrid 3D Tracer Bullet + diegetic `LayoutSurface` witness)** with rendered-pixel assertions, pass all 12 regression outcomes + unchanged `feature-lab`, and verify 2D performance parity against `#653`.
+  - `#659`: Generalized `FocusedPreviewPresenter` (`Stage`, preserving frozen Room Edit `roomResolution` acknowledgments), exact elapsed-time tween sampling in `TweenService`, and `DevtoolsStageSnapshot` + Trace routing, retiring preview/devtools bridges (`561aa117f`, `bd4c7a89d`, `8f304fd89`).
+  - `#660`: Internal test-only Lua node-ergonomics probe (`tests/script/stage_lua_probe.hpp`) validating handles, transient spawns, hit events, stale-handle rejection, queued `RuntimeCommandGateway` mutations, pause clocks, and teardown/persistence isolation (`e33c811eb`).
+  - `#661`: CMake-gated `ViewportEditOverlay` (`NOVELTEA_ENABLE_EDITOR_VIEWPORT`, verified `OFF` and absent from release `noveltea-player` symbols), same-frame 2D/3D local gizmos + workspace cameras (`apps/editor_preview/viewport_edit_overlay.{hpp,cpp}`, `viewport_edit_bridge.cpp`) on writable `records/stages/<id>.yaml` nodes (nested `Composition` children read-only), speculative drag → `CommandBus` commit (`editor/src/renderer/preview/stage-viewport-transaction.ts`, `StageEditor.tsx`), stale-revision rejection, mid-drag `Ctrl+Z` cancel-then-undo, and Edit-only iframe shortcut gating (`editor/src/shared/editor-shortcuts.ts`) (`a1c241afc`, `d76401a54`, `06fd2da9e`).
+  - `#662`: Deleted the legacy 5-family `RuntimePresentationSnapshot` vectors and both legacy world/transition backends; certified all 13 variants of YAML-authored **Fixture A (`tests/projects/spatial-reference-a`)** and **Fixture B (`tests/projects/spatial-reference-b`)** with 71 rendered-pixel assertions, cursor checks, dynamic command schedules, unchanged `feature-lab` (43 authored tests), and verified 2D performance parity against `#653` (spatial passes dropped 14 → 4; 0 depth allocations; 0 unchanged rebuilds; `docs/architecture/certifications/spatial-reference-fixtures.md`, `5306ebeec`).
 
+**Final Phase 1 gates (before merge and closure):**
+- `#663`: Repair direct Canvas atomic admission/submission without extra happy-path 2D passes or targets; reject unsupported World3D Materials during backend-neutral validation without excluding reusable Canvas Compositions; fix native editor multi-output picking on misses without applying gameplay input eligibility. Require regressions proving prior pixels, revision, interaction state and leases survive rejection. The reservation mechanism is an implementation decision, not just a capacity check.
+- `#664`: Complete outstanding authoring/CLI and full editor verification, rerun affected Fixture A/B and pinned 2D parity witnesses, record manual acceptance separately, document legitimate exclusions and exact tested SHA, accept ADRs 0003/0004, close #661 and integrate/close #652. Local build-cache changes originally in `531a846b5`, `7d1d6e66e` and `cfd85e5eb` have already landed separately on master as `ef48d3745`, `d5e89d008` and `c4c4c3b6d`; the spatial branch inherits them without duplicate commits. Preserve the new narrative CLI commits inherited from master during final verification.
 
-Before closing `#662`, extract feature-specific Sprite, World Mesh, and LayoutSurface submission
-from `bgfx_quad_batch.cpp` into focused drawers that consume `RenderHost` and `RenderPassContext`.
-Keep pass ordering, surface allocation and generation checks in the shared render infrastructure.
-Extract per-feature preparation from `StagePresentationBackend` while keeping atomic Stage
-publication and cross-output ordering in the backend. Verify the split with the hybrid fixture
-and the 2D benchmark and counters. After `#659` migrates focused preview and devtools, audit the
-remaining readers of the legacy snapshot members before removing the duplicate Room payloads and
-both legacy World backends in `#662`.
+**Required post-Phase-1 cleanup (after #652 closes, before Phase 2 implementation or new 3D attachment realization):**
+- `#665`: Deepen `bgfx_quad_batch.cpp` into cohesive quad geometry/submission, world mesh submission, Stage surface execution and world/transition composition over the existing `RenderHost`. Preserve atomic admission, pass ordering, allocation and batching parity.
+- `#666`: Deepen `stage_presentation.cpp` into centralized `StagePresentationBackend` publication/lifecycle plus Canvas, World, shared Sprite and LayoutSurface realizers. Keep one resource/playback owner per occurrence/attachment across outputs and one atomic publication authority. Preserve the separate backend-neutral Feature Contract graph.
+- Judge both tickets by interface depth, locality, explicit state ownership, tests, pixels and performance, not file count. Preserve the six production libraries, existing dependency policy and authored/save/protocol contracts. Avoid speculative generic registration frameworks and duplicate evaluation/resource ownership.
+- **Incremental host debt:** Extract cohesive stateful owners from `engine.cpp` (e.g. StageFramePresenter, SpatialInputRouter, LocaleChangeCoordinator, GameResourceBinding) only where a narrow interface and state ownership genuinely reduce coupling. A narrow extraction needed for correctness is allowed in #663; no separate mandatory host ticket or mechanical Impl fragmentation. Defer `spatial_stage.cpp` and `stage_transition.cpp` decomposition until Phase 2 MotionTrack, ReactiveDriver and Composition design establishes the appropriate seams. Phase 2 grilling/specification may overlap cleanup, but implementation waits for #666.
+
+**Realized Phase 1 Seams & Carry-Forward Notes (Input for Phase 2 / 3D Track):**
+- **Residual shared helper filenames:** Legacy 5-family runtime fields and backends are removed; `engine/include/noveltea/world_presentation.hpp` / `world_transition.hpp` remain only as thin shared resource-resolver and transition-plan helper types (`AssetWorldPresentationResourceResolver`, `WorldTransitionScenePlan`).
+- **Lowered legacy Sprite motion on `core::Visual`:** `core::Visual` (`engine/include/noveltea/core/spatial_stage.hpp`) carries `SpriteTrack`, `SpriteOscillation`, and `scroll_per_second` for legacy Character/Environment lowering — Phase 2 should decide explicitly whether `MotionTrack` subsumes and retires these or coexists with them.
+- **Built-in `Mesh::material` & `LayoutSurface` resolution:** `core::Mesh::material` is reserved in the data model, while the built-in primitive mesh path currently supports raster `texture` + tint and fails closed on authored World Materials (diegetic panel shaders run via `LayoutSurface::material` in panel UV space). `LayoutSurface` currently allocates offscreen `RenderSurface`s at `full_viewport` (`engine/src/stage_presentation.cpp`) rather than an authored logical size/aspect ratio.
+- **ADR acceptance:** Flip `Status: proposed` → `accepted` in `docs/adr/0003-spatial-presentation-runtime.md` and `docs/adr/0004-native-editor-viewport-authority.md` when `#652` merges and closes.
 
 ---
 
@@ -153,18 +162,19 @@ both legacy World backends in `#662`.
   - Delete `AUTHORING_WEBGL_RENDERER`'s Room presentation mirror (retaining minimal WebGL2 only for isolated Material preview swatches if still justified) and remove legacy `roomResolution` bridge metadata once no consumer depends on it.
 
 **Phase 1 Seams & Existing Docs to Read Before Grilling:**
-- `engine/include/noveltea/core/spatial_math.hpp` (`evaluate_transform` layered precedence) and `spatial_stage.hpp` (`Composition`, `StageDesiredState`).
-- `docs/rendering/ANIMATION_AND_TWEENING.md` (`TweenService` and Twink handle/timeline notes).
-- `docs/adr/0004-native-editor-viewport-authority.md` and `#661`'s realized `ViewportEditOverlay` / `CommandBus` protocol.
+- `engine/include/noveltea/core/spatial_math.hpp` (`evaluate_transform` layered precedence) and `engine/include/noveltea/core/spatial_stage.hpp` (`Composition`, `StageDesiredState`, `Visual` with `SpriteTrack` / `SpriteOscillation`).
+- `docs/rendering/ANIMATION_AND_TWEENING.md` (`TweenService` exact elapsed-time sampling from `#659` and Twink handle/timeline notes).
+- `docs/adr/0004-native-editor-viewport-authority.md`, `apps/editor_preview/viewport_edit_overlay.{hpp,cpp}`, `apps/editor_preview/viewport_edit_bridge.cpp`, `editor/src/renderer/preview/stage-viewport-transaction.ts`, `editor/src/renderer/editors/stages/StageEditor.tsx`, and `editor/src/shared/editor-shortcuts.ts`.
 
 **Pre-Grilling Decision Frontier for Phase 2:**
 1. **`MotionTrack` authoring & storage model:** Standalone `records/motions/` reusable records vs. inline tracks on `Stage`/`Composition` vs. both? How should presets and stagger be expressed cleanly for AI agents?
 2. **Evaluation precedence & interaction with `FinitePresentationOperation`s:** Exact ordering and blend math (especially additive rotation via quaternion multiplication vs. Euler deltas, and whether a finite Scene move replaces or composes with a looping `MotionTrack`).
 3. **Save/Rollback classification of playing `MotionTrack`s:** Which `MotionTrack`s are reconstructible from `Desired Presentation State` (e.g., active looping ambient track identity, discarding elapsed phase as `Disposable`) vs. finite one-shot operations managed by `PresentationCoordinator`?
-4. **`ReactiveDriver` vocabulary & replay guardrails:** Exact v1 driver set (e.g., `pointer-parallax`, `spring`, `smooth-damp`) and strict static check preventing reactive drivers from directly gating gameplay state without semantic replay decoupling.
-5. **`Composition` `inputs`/`signals` type system & instance overrides:** Reuse NovelTea's `State Shape` / `PersistableValue` types? Can a Stage mount override arbitrary child paths or only declared `inputs` + explicit instance transform?
-6. **`Twink` / `TweenService` upgrade boundary:** Does `MotionTrack` evaluate pure `f(t)` directly using Twink's easing curves (making scrubbing trivial), or does it need the Twink handle improvements noted in `docs/rendering/ANIMATION_AND_TWEENING.md`?
-7. **Legacy Room Edit parity bar:** Exact checklist of flat-2D Room editing tools (placement bounds, anchor handles, hotspot rect/alpha preview, marquee select) required before deleting `AUTHORING_WEBGL_RENDERER`'s Room adapter.
+4. **Disposition of lowered `core::Visual` motion fields:** Should `MotionTrack` subsume and retire `SpriteTrack`, `SpriteOscillation`, and `scroll_per_second` on `core::Visual`, or should legacy Character/Environment lowering continue using them alongside `MotionTrack`?
+5. **`ReactiveDriver` vocabulary & replay guardrails:** Exact v1 driver set (e.g., `pointer-parallax`, `spring`, `smooth-damp`) and strict static check preventing reactive drivers from directly gating gameplay state without semantic replay decoupling.
+6. **`Composition` `inputs`/`signals` type system & instance overrides:** Reuse NovelTea's `State Shape` / `PersistableValue` types? Can a Stage mount override arbitrary child paths or only declared `inputs` + explicit instance transform?
+7. **`Twink` / `TweenService` upgrade boundary:** Does `MotionTrack` evaluate pure `f(t)` directly using Twink's easing curves (making scrubbing trivial), or does it need the Twink handle improvements noted in `docs/rendering/ANIMATION_AND_TWEENING.md`?
+8. **Legacy Room Edit parity bar:** Exact checklist of flat-2D Room editing tools (placement bounds, anchor handles, hotspot rect/alpha preview, marquee select) required before deleting `AUTHORING_WEBGL_RENDERER`'s Room adapter.
 
 ---
 
@@ -220,7 +230,7 @@ both legacy World backends in `#662`.
   - Native CLI / runtime test hook allowing authored flow tests and automated narrative/route verification to supply deterministic mock outcomes for interactive minigames headlessly without a GPU or human player input.
 
 **Phase 1–3 Seams & Existing Docs to Read Before Grilling:**
-- `#660` internal test-only Lua ergonomics probe (actual handle ergonomics, failure modes, and lessons learned).
+- `#660` internal test-only Lua ergonomics probe (`tests/script/stage_lua_probe.hpp`, `tests/script/typed_runtime_session_tests.cpp`, and `engine/include/noveltea/runtime/runtime_command_gateway.hpp` — actual handle ergonomics, failure modes, and queued mutation seams).
 - `docs/architecture/RUNTIME_EXECUTION_AND_CAPABILITY_SPEC.md`, `docs/runtime/LUA_RUNTIME.md`, and `engine/include/noveltea/runtime/runtime_capabilities.hpp`.
 
 **Pre-Grilling Decision Frontier for Phase 4:**
@@ -232,7 +242,7 @@ both legacy World backends in `#662`.
 
 ---
 
-### Parallel 3D & Rich-Media Track (Can Proceed Independently After Phase 1 `#662`)
+### Parallel 3D & Rich-Media Track (Can Proceed Independently After Phase 1 Closure and Cleanup `#665`–`#666`)
 
 **Primary Goals:**
 Expand NovelTea's hybrid 2.5D/3D and animated-character expressiveness cleanly through Phase 1's `RenderHost`, `FeatureContractGraph`, and `compiledFeatures` seams — without ever bloating core presentation or 2D-only projects.
@@ -252,15 +262,15 @@ Expand NovelTea's hybrid 2.5D/3D and animated-character expressiveness cleanly t
   - Optional 3D group `flatten` (if real authoring demand emerges), 3D camera framing shortcuts, light/frustum debug gizmos in `ViewportEditOverlay`, and `.glb` drag-and-drop asset placement.
 
 **Phase 1 Seams to Read Before Grilling:**
-- `RenderHost` (`create_color_depth_surface`, `RenderPassContext::submit_static` / `submit_transient` / `set_camera`, `RenderSurfacePool`).
-- `FeatureContractGraph` and `compiledFeatures` template/package admission (`#654`, `#657`, `#658`).
-- `ViewportEditOverlay` (`#661`).
+- `RenderHost` (`create_color_depth_surface`, `RenderPassContext::submit_static` / `submit_transient` / `set_camera`, `RenderSurfacePool`) and the Feature Module seams tracked in `#665`–`#666`.
+- `FeatureContractGraph`, `core::Mesh` (`material` reserved for `engine-3d` shading), `core::LayoutSurface` (authored logical surface extent vs. current `full_viewport` allocation), and `compiledFeatures` template/package admission (`#654`, `#657`, `#658`).
+- `apps/editor_preview/viewport_edit_overlay.{hpp,cpp}` and `viewport_edit_bridge.cpp` (`#661`).
 
 **Pre-Grilling Decision Frontier for the 3D Track:**
-1. **Priority order:** Which slice delivers the highest immediate VN diorama value first — static `.glb` room props/environments, stylized `Light`s + shadows, bgfx particles, or skeletal `model-3d` / Spine / Live2D characters?
-2. **Shading model:** Unlit + stylized cel/rim lighting vs. a bounded glTF metallic-roughness PBR subset (and shader variant/compile-time budget across Linux, Web/GLES, and Android).
+1. **Priority order:** Which slice delivers the highest immediate VN diorama value first — static `.glb` room props/environments, stylized `Light`s + shadows, bgfx particles, or skeletal `model-3d` / Spine / Live2D characters? The required Feature Module cleanup is tracked separately by `#665`–`#666`.
+2. **Shading model & `Mesh::material`:** Unlit + stylized cel/rim lighting vs. a bounded glTF metallic-roughness PBR subset (activating `core::Mesh::material` / `engine-3d` Material role and managing shader variant/compile-time budget across Linux, Web/GLES, and Android).
 3. **Feature gating granularity:** Keep everything under `spatial-3d` or split heavier optional runtimes (`spine`, `live2d`, `model-3d-skeletal`) into separate `compiledFeatures` flags so player templates stay lean?
-4. **Asset size & mobile/Web budgets:** Texture/mesh compression, glTF subset validation (rejected extensions), and memory-residency budgets on Web and Android.
+4. **Asset size, diegetic surfaces & mobile/Web budgets:** Texture/mesh compression, glTF subset validation (rejected extensions), authored logical dimensions for diegetic `LayoutSurface`s, and memory-residency budgets on Web and Android.
 
 ---
 
@@ -304,7 +314,7 @@ To protect NovelTea's clarity, performance, and AI-first ergonomics, the followi
 
 ## Phase Transition Checklist
 
-At the end of every phase (starting with Phase 1 `#662`):
+At the end of every phase (starting with Phase 1 final certification `#664`):
 
 1. **Audit against the phase's parent spec:** Verify all permanent reference fixtures, pixel/smoke assertions, policy checks (`module-boundary-policy`, `cxx-policy`, `noveltea-schema-version-policy`, CLI link-closure), and 2D performance parity.
 2. **Update this roadmap:** Mark the completed phase done, record any concrete seams or lessons learned that shifted, and tighten the next phase's pre-grilling frontier to match the actual implemented code.
