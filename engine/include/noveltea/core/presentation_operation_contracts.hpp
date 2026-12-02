@@ -299,6 +299,9 @@ struct SpriteTrackPlayback {
 struct RasterMotionPlayback {
     AnimationMotionId motion;
     MotionPlaybackPolicy playback;
+    // Transition Motion requires this durable motion in the target revision.
+    // Play Motion instead requires the underlying Visual to be unchanged.
+    std::optional<AnimationMotionId> target_motion = std::nullopt;
     bool operator==(const RasterMotionPlayback&) const = default;
 };
 // Both endpoints come from the owning Camera Stage Node in the named revisions.

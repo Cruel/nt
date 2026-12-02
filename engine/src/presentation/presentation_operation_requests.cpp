@@ -46,12 +46,17 @@ FinitePresentationOperation lower_finite_operation(const AuthoredPresentationOpe
                         StageNodeFiniteEffect{
                             StageNodeOperationTarget{stage_actor_address(value.target.actor)},
                             SpriteTrackPlayback{value.clip, value.cues}}};
-            else if constexpr (std::is_same_v<T, PlayMotionOperation> ||
-                               std::is_same_v<T, TransitionMotionOperation>)
+            else if constexpr (std::is_same_v<T, PlayMotionOperation>)
                 return {value.common,
                         StageNodeFiniteEffect{
                             StageNodeOperationTarget{stage_motion_address(value.target)},
                             RasterMotionPlayback{value.motion, value.playback}}};
+            else if constexpr (std::is_same_v<T, TransitionMotionOperation>)
+                return {
+                    value.common,
+                    StageNodeFiniteEffect{
+                        StageNodeOperationTarget{stage_motion_address(value.target)},
+                        RasterMotionPlayback{value.motion, value.playback, value.target_motion}}};
             else if constexpr (std::is_same_v<T, WorldCameraPoseOperation>)
                 return {value.common, StageNodeFiniteEffect{value.target, WorldCameraPoseBlend{}}};
             else if constexpr (std::is_same_v<T, CameraPanOperation> ||

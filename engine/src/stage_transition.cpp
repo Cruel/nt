@@ -133,6 +133,37 @@ bool descendant(const core::MountedStage& stage, core::StageOccurrenceId id,
     return false;
 }
 
+// A slide changes the root placement/visibility only. Compare the mounted
+// subtree even when one endpoint is hidden, before admitting any operation.
+bool slide_compatible(const core::MountedStage& source, const core::MountedStageNode& from,
+                      const core::MountedStage& target, const core::MountedStageNode& to)
+{
+    std::size_t matched = 0;
+    for (const auto& before : source.nodes) {
+        if (!descendant(source, before.occurrence, &from))
+            continue;
+        const auto after = std::ranges::find_if(target.nodes, [&](const auto& candidate) {
+            return candidate.key.address == before.key.address &&
+                   descendant(target, candidate.occurrence, &to);
+        });
+        if (after == target.nodes.end())
+            return false;
+        const bool root = before.occurrence == from.occurrence;
+        if (before.canvas != after->canvas || before.attachments != after->attachments ||
+            before.canvas_bounds != after->canvas_bounds || before.flatten != after->flatten ||
+            before.grid_mesh != after->grid_mesh ||
+            before.flatten_material != after->flatten_material ||
+            (!root && (before.authored_transform != after->authored_transform ||
+                       before.visible != after->visible)))
+            return false;
+        ++matched;
+    }
+    return matched ==
+           static_cast<std::size_t>(std::ranges::count_if(target.nodes, [&](const auto& candidate) {
+               return descendant(target, candidate.occurrence, &to);
+           }));
+}
+
 const RealizedStageOutput* matching_output(const RealizedStageFrame& frame,
                                            const RealizedStageOutput& output)
 {
@@ -528,6 +559,36 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
                         !std::holds_alternative<core::compiled::AnimationVisual>(
                             *sprite.visual.source))
                         continue;
+                    const auto* before_stage = mounted(*source, output.geometry.stage);
+                    const auto* before_node =
+                        before_stage ? operation_node(*source, *before_stage, *selected) : nullptr;
+                    const auto before = before_node
+                                            ? source->sprites.find({before_node->occurrence,
+                                                                    sprite.attachment_index})
+                                            : source->sprites.end();
+                    const auto* before_animation =
+                        before != source->sprites.end() && before->second.visual.source
+                            ? std::get_if<core::compiled::AnimationVisual>(
+                                  &*before->second.visual.source)
+                            : nullptr;
+                    const auto& after_animation =
+                        std::get<core::compiled::AnimationVisual>(*sprite.visual.source);
+                    if (value.target_motion) {
+                        if (!before_animation ||
+                            before_animation->animation != after_animation.animation ||
+                            after_animation.motion != value.target_motion) {
+                            preparation_failure = core::Diagnostics{diagnostic(
+                                "presentation.transition_motion_target_mismatch",
+                                "Transition Motion requires its durable target motion in the "
+                                "exact target revision")};
+                            return std::nullopt;
+                        }
+                    } else if (!before_animation || *before_animation != after_animation) {
+                        preparation_failure = core::Diagnostics{diagnostic(
+                            "presentation.play_motion_desired_state_changed",
+                            "Play Motion requires unchanged underlying desired Animation Visual")};
+                        return std::nullopt;
+                    }
                     auto motion =
                         m_stages.prepare_motion(*target, {sprite.node, sprite.attachment_index},
                                                 value.motion, value.playback);
@@ -574,6 +635,18 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
         if (!exists(*source) && !exists(*target))
             return reject("stage.transition_node_missing",
                           "Finite operation target has no mounted Stage Node");
+        if (blend->slide) {
+            for (const auto& from_stage : source->snapshot->stages) {
+                const auto* from = operation_node(*source, from_stage, blend->target);
+                const auto* to_stage = mounted(*target, from_stage.key);
+                const auto* to =
+                    to_stage ? operation_node(*target, *to_stage, blend->target) : nullptr;
+                if (from && to && !slide_compatible(from_stage, *from, *to_stage, *to))
+                    return reject("stage.transition_slide_semantics_invalid",
+                                  "Node slide may change root placement or visibility, not "
+                                  "subtree geometry, Visuals, Materials, or painter order");
+            }
+        }
     }
     const auto started =
         clock(common.clock)
@@ -766,6 +839,18 @@ bool StageTransitionBackend::has_targeted_operations() const noexcept
     return std::ranges::any_of(m_active, [](const auto& active) {
         return !std::holds_alternative<WholeStage>(active.effect);
     });
+}
+core::Result<bool, StageMotionControlError>
+StageTransitionBackend::control_motion(StageSpriteKey key, const StageMotionControl& control,
+                                       const core::RuntimeClockUpdate& clock)
+{
+    if (std::ranges::any_of(m_active, [&](const auto& active) {
+            const auto* motion = std::get_if<PreparedStageMotion>(&active.effect);
+            return motion && motion->key == key;
+        }))
+        return core::Result<bool, StageMotionControlError>::failure(
+            StageMotionControlError::FiniteOperationActive);
+    return m_stages.control_motion(key, control, clock);
 }
 std::vector<core::PresentationOperationRef>
 StageTransitionBackend::active_targeted_operations() const

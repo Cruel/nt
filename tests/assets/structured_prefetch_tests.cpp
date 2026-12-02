@@ -1,5 +1,5 @@
 #include "../support/legacy_world_presentation.hpp"
-#include "../support/legacy_world_transition.hpp"
+#include "noveltea/stage_transition.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -1159,43 +1159,25 @@ TEST_CASE("mandatory collector retains every frame of a selected raster Animatio
         assets::StructuredAssetDependencyIndex::build(package, "glsl-330", generation);
     CHECK_FALSE(has_code(index.diagnostics(), "assets.prefetch_missing_animation"));
 
-    core::LegacyWorldSnapshot snapshot;
+    core::RuntimePresentationSnapshot snapshot;
     const auto room = id<core::RoomId>("hall");
     snapshot.revision = core::PresentationSnapshotRevision::from_number(1);
     snapshot.current_room = room;
-    snapshot.environments.push_back(core::PresentationEnvironment{
-        .instance = id<core::PresentationEnvironmentInstanceId>("rain"),
-        .owner = core::RoomPresentationOwner{room},
-        .material_property_owner = core::PropertyOwnerRef{room},
-        .stop_key = id<core::PresentationEnvironmentStopKey>("rain-stop"),
-        .asset = std::nullopt,
-        .visual = core::compiled::AnimationVisual{id<core::AnimationId>("rain-loop"), std::nullopt},
-        .material = id<core::MaterialId>("sprite-material"),
-        .bounds = {0.0, 0.0, 1.0, 1.0},
-        .plane = core::PresentationPlane::WorldBackground,
-        .order = 0,
-        .clock = core::LayoutClockDomain::Gameplay,
-        .scroll_per_second = {0.0, 0.0},
-        .opacity = 1.0,
-        .visible = true,
-    });
-    snapshot.interactables.push_back(
-        {id<core::InteractableInstanceId>("key"),
-         {room, id<core::RoomPlacementId>("key-placement")},
-         {0, 0, 1, 1},
-         core::compiled::AnimationVisual{id<core::AnimationId>("rain-loop"), std::nullopt},
-         id<core::MaterialId>("sprite-material")});
+    const core::compiled::AnimationVisual rain{id<core::AnimationId>("rain-loop"), std::nullopt};
+    auto visual = rain;
+    const auto mount = [&] {
+        mount_asset_stage(snapshot, {sprite_node(id<core::StageNodeId>("rain"), rain,
+                                                 id<core::MaterialId>("sprite-material")),
+                                     sprite_node(id<core::StageNodeId>("key"), visual,
+                                                 id<core::MaterialId>("sprite-material"), true)});
+    };
     snapshot.hotspots.push_back(
         {core::compiled::InteractableHotspotRef{id<core::InteractableInstanceId>("key"),
                                                 id<core::HotspotId>("alpha")},
          "Key", true, true,
          core::compiled::InteractableInteractionSubject{id<core::InteractableInstanceId>("key")},
          core::AlphaHotspotShape{}, 0, core::compiled::NoHotspotHighlight{}, std::nullopt, 64, 32});
-    mount_asset_stage(
-        snapshot, {sprite_node(id<core::StageNodeId>("rain"), *snapshot.environments.front().visual,
-                               id<core::MaterialId>("sprite-material")),
-                   sprite_node(id<core::StageNodeId>("key"), *snapshot.interactables.front().visual,
-                               id<core::MaterialId>("sprite-material"), true)});
+    mount();
     assets::MandatoryAssetDependencyContext context;
     context.current_presentation = &snapshot;
 
@@ -1222,63 +1204,69 @@ TEST_CASE("mandatory collector retains every frame of a selected raster Animatio
 
     AssetWorldPresentationResourceResolver resources(fixture.manager);
     resources.bind_project(package.project());
-    WorldPresentationBackend world(resources);
+    StagePresentationBackend world(resources);
     REQUIRE(world.reconcile(snapshot, {640.0f, 360.0f}));
-    REQUIRE(world.frame()->draws.size() == 2);
-    const auto& draw = world.frame()->draws.back();
-    REQUIRE(draw.raster_animation_frames.size() == 2);
+    REQUIRE(world.frame()->sprites.size() == 2);
+    const auto& draw = world.frame()->sprites.rbegin()->second.resource;
+    REQUIRE(draw.animation_frames.size() == 2);
     CHECK(draw.material_lease.has_value());
-    CHECK(draw.raster_animation_frames[0].texture_lease.has_value());
-    CHECK(draw.raster_animation_frames[1].texture_lease.has_value());
-    CHECK((*draw.raster_animation_frames[0].texture_lease)->alpha_coverage.has_value());
-    CHECK((*draw.raster_animation_frames[1].texture_lease)->alpha_coverage.has_value());
+    REQUIRE(draw.animation_frames[0].texture_lease.has_value());
+    REQUIRE(draw.animation_frames[1].texture_lease.has_value());
+    CHECK((*draw.animation_frames[0].texture_lease)->alpha_coverage.has_value());
+    CHECK((*draw.animation_frames[1].texture_lease)->alpha_coverage.has_value());
+    const auto handle = [&](bool key) {
+        const auto& sprites = world.frame()->sprites;
+        const auto& sprite = key ? sprites.rbegin()->second : sprites.begin()->second;
+        REQUIRE(sprite.displayed_lease);
+        return sprite.displayed_lease->asset().handle;
+    };
     core::RuntimeClockUpdate clock;
     world.realize(clock);
-    CHECK(world.frame()->base_world_composition_batch.commands().front().texture.handle == 1);
+    CHECK(handle(false) == 1);
     clock.gameplay_time = std::chrono::milliseconds{75};
     world.realize(clock);
-    CHECK(world.frame()->base_world_composition_batch.commands().front().texture.handle == 2);
-    std::get<core::compiled::AnimationVisual>(*snapshot.interactables.front().visual).playback =
-        core::MotionPlaybackPolicy{core::MotionRepeat::Once, 2.0,
-                                   core::LayoutClockDomain::UnscaledPresentation, "quarter"};
+    CHECK(handle(false) == 2);
+    visual.playback = core::MotionPlaybackPolicy{
+        core::MotionRepeat::Once, 2.0, core::LayoutClockDomain::UnscaledPresentation, "quarter"};
     snapshot.revision = core::PresentationSnapshotRevision::from_number(2);
+    mount();
     REQUIRE(world.reconcile(snapshot, {640.0f, 360.0f}));
     world.realize(clock);
-    CHECK(world.frame()->base_world_composition_batch.commands().back().texture.handle == 1);
+    CHECK(handle(true) == 1);
     clock.unscaled_presentation_time += std::chrono::milliseconds{13};
     world.realize(clock);
-    CHECK(world.frame()->base_world_composition_batch.commands().back().texture.handle == 2);
+    CHECK(handle(true) == 2);
     clock.unscaled_presentation_time += std::chrono::milliseconds{200};
     world.realize(clock);
     snapshot.revision = core::PresentationSnapshotRevision::from_number(3);
     REQUIRE(world.reconcile(snapshot, {640.0f, 360.0f}));
     world.realize(clock);
-    CHECK(world.frame()->base_world_composition_batch.commands().back().texture.handle == 2);
+    CHECK(handle(true) == 2);
     world.reset();
     REQUIRE(world.reconcile(snapshot, {640.0f, 360.0f}));
     world.realize(clock);
-    CHECK(world.frame()->base_world_composition_batch.commands().back().texture.handle == 1);
-    auto& visual =
-        std::get<core::compiled::AnimationVisual>(*snapshot.interactables.front().visual);
+    CHECK(handle(true) == 1);
     visual.playback = core::MotionPlaybackPolicy{
         core::MotionRepeat::Loop, 1.0, core::LayoutClockDomain::UnscaledPresentation, std::nullopt,
         core::MotionLoopRange{"quarter", "end"}};
     snapshot.revision = core::PresentationSnapshotRevision::from_number(4);
+    mount();
     REQUIRE(world.reconcile(snapshot, {640.0f, 360.0f}));
     world.realize(clock);
     clock.unscaled_presentation_time += std::chrono::milliseconds{150};
     world.realize(clock);
-    CHECK(world.frame()->base_world_composition_batch.commands().back().texture.handle == 1);
+    CHECK(handle(true) == 1);
     clock.unscaled_presentation_time += std::chrono::milliseconds{25};
     world.realize(clock);
-    CHECK(world.frame()->base_world_composition_batch.commands().back().texture.handle == 2);
+    CHECK(handle(true) == 2);
     clock.unscaled_presentation_time += std::chrono::milliseconds{100};
     world.realize(clock);
-    CHECK(world.frame()->base_world_composition_batch.commands().back().texture.handle == 1);
+    CHECK(handle(true) == 1);
     visual.playback->loop_range = core::MotionLoopRange{"end", "quarter"};
     snapshot.revision = core::PresentationSnapshotRevision::from_number(5);
+    mount();
     REQUIRE_FALSE(world.reconcile(snapshot, {640.0f, 360.0f}));
-    CHECK(world.frame()->revision.number() == 4);
+    CHECK(world.revision()->number() == 4);
     gate.clear_package_on_owner();
 }
 
@@ -1605,25 +1593,20 @@ TEST_CASE("native finite video play and transition realize prepared endpoints",
     REQUIRE(gate.bind_package_on_owner(package, "glsl-330",
                                        fixture.manager.source_generation_on_owner()));
 
-    core::LegacyWorldSnapshot source;
+    core::RuntimePresentationSnapshot source;
     source.revision = core::PresentationSnapshotRevision::from_number(1);
     const core::MotionPlaybackPolicy desired_policy{.repeat = core::MotionRepeat::Loop,
                                                     .rate = 1.0,
                                                     .clock = core::LayoutClockDomain::Gameplay};
-    source.interactables.push_back(
-        {id<core::InteractableInstanceId>("key"),
-         {id<core::RoomId>("hall"), id<core::RoomPlacementId>("placement")},
-         {0.0, 0.0, 1.0, 1.0},
-         core::compiled::AnimationVisual{id<core::AnimationId>("video-loop"),
-                                         id<core::AnimationMotionId>("idle"), desired_policy},
-         id<core::MaterialId>("sprite-material")});
     const core::InteractableMotionOperationTarget motion_target{
         id<core::InteractableInstanceId>("key"),
         {id<core::RoomId>("hall"), id<core::RoomPlacementId>("placement")}};
-    mount_asset_stage(source,
-                      {sprite_node(core::stage_motion_address(motion_target).terminal.front(),
-                                   *source.interactables.front().visual,
-                                   id<core::MaterialId>("sprite-material"))});
+    mount_asset_stage(
+        source, {sprite_node(core::stage_motion_address(motion_target).terminal.front(),
+                             core::compiled::AnimationVisual{id<core::AnimationId>("video-loop"),
+                                                             id<core::AnimationMotionId>("idle"),
+                                                             desired_policy},
+                             id<core::MaterialId>("sprite-material"))});
     REQUIRE(gate.begin_on_owner(source).disposition ==
             assets::MandatoryAssetGateDisposition::Pending);
     fixture.run_until_idle();
@@ -1668,21 +1651,23 @@ TEST_CASE("native finite video play and transition realize prepared endpoints",
 
         AssetWorldPresentationResourceResolver resources(fixture.manager);
         resources.bind_package(package);
-        WorldPresentationBackend world(resources);
+        StagePresentationBackend world(resources);
         REQUIRE(world.reconcile(source, {640.0f, 360.0f}));
         REQUIRE(world.reconcile(target, {640.0f, 360.0f}));
-        WorldTransitionBackend transitions(world);
-        const LegacyWorldOperationDelivery delivery{
+        StageTransitionBackend transitions(world);
+        const core::CoordinatedOperationDelivery delivery{
             {common.id, core::PresentationOperationSequence::from_number(100),
              core::PresentationOperationOwner::GameplayRuntime, core::CheckpointClass::Disposable,
              core::NoPresentationCompletion{}},
-            operation};
+            core::lower_finite_operation(operation)};
         REQUIRE(transitions.realize(delivery));
-        auto composed = transitions.compose_targeted_world_batch();
+        auto composed = transitions.compose(target.revision);
         REQUIRE(composed);
-        REQUIRE(composed.value().world_composition_batch.commands().size() == 1);
-        REQUIRE(world.frame()->draws.front().texture_lease);
-        const auto first_path = (*world.frame()->draws.front().texture_lease)->path;
+        REQUIRE(composed.value().front().batch.commands().size() == 1);
+        REQUIRE(composed.value().front().motion_samples.size() == 1);
+        const auto& first_sample = composed.value().front().motion_samples.begin()->second;
+        REQUIRE(first_sample.texture);
+        const auto first_path = first_sample.texture->asset().path;
         CHECK(first_path.ends_with("opaque.webm"));
 
         core::RuntimeClockUpdate clocks;
@@ -1695,26 +1680,35 @@ TEST_CASE("native finite video play and transition realize prepared endpoints",
         transitions.advance(clocks);
         if (terminal_failure) {
             acknowledged = transitions.take_acknowledgements();
+            if (acknowledged.empty()) {
+                fixture.run_until_idle();
+                clocks.gameplay_delta = std::chrono::milliseconds{0};
+                transitions.advance(clocks);
+                acknowledged = transitions.take_acknowledgements();
+            }
             REQUIRE(acknowledged.size() == 1);
             const auto* failed =
                 std::get_if<core::BackendOperationFailed>(&acknowledged.front().fact);
             REQUIRE(failed);
             CHECK(failed->diagnostic.code == "presentation.finite_motion_media_failed");
-            CHECK(transitions.targeted_render_states().empty());
+            CHECK_FALSE(transitions.has_targeted_operations());
             gate.clear_package_on_owner();
             return;
         }
-        composed = transitions.compose_targeted_world_batch();
+        composed = transitions.compose(target.revision);
         REQUIRE(composed);
         CHECK(transitions.take_acknowledgements().empty());
-        CHECK((*world.frame()->draws.front().texture_lease)->path == first_path);
+        REQUIRE(composed.value().front().motion_samples.begin()->second.texture);
+        CHECK(composed.value().front().motion_samples.begin()->second.texture->asset().path ==
+              first_path);
         fixture.run_until_idle();
         clocks.gameplay_delta = std::chrono::milliseconds{0};
         transitions.advance(clocks);
-        composed = transitions.compose_targeted_world_batch();
+        composed = transitions.compose(target.revision);
         REQUIRE(composed);
-        REQUIRE(world.frame()->draws.front().texture_lease);
-        const auto final_path = (*world.frame()->draws.front().texture_lease)->path;
+        REQUIRE(composed.value().front().motion_samples.begin()->second.texture);
+        const auto final_path =
+            composed.value().front().motion_samples.begin()->second.texture->asset().path;
         CHECK(final_path == first_path);
         CHECK(std::ranges::any_of(fixture.textures.requests, [](const auto& request) {
             return request.video_sample && request.video_sample->time_ms == 100.0;
@@ -1723,8 +1717,8 @@ TEST_CASE("native finite video play and transition realize prepared endpoints",
         acknowledged = transitions.take_acknowledgements();
         REQUIRE(acknowledged.size() == 1);
         CHECK(std::holds_alternative<core::BackendOperationCompleted>(acknowledged.back().fact));
-        REQUIRE(world.frame()->draws.front().texture_lease);
-        CHECK((*world.frame()->draws.front().texture_lease)->path == final_path);
+        REQUIRE(world.frame()->sprites.begin()->second.displayed_lease);
+        CHECK(world.frame()->sprites.begin()->second.displayed_lease->asset().path == final_path);
     }
     gate.clear_package_on_owner();
 }

@@ -1730,6 +1730,14 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         true};
                     if (current != nullptr && *current == actor)
                         return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
+                    if (value.transition == core::compiled::ActorTransition::Slide && current &&
+                        (current->character != actor.character ||
+                         current->profile != actor.profile || current->pose != actor.pose ||
+                         current->expression != actor.expression ||
+                         current->appearance != actor.appearance))
+                        return fault(execution_error("presentation.actor_slide_semantics_invalid",
+                                                     "Actor slide cannot change Character, "
+                                                     "Profile, Pose, Expression or Appearance"));
                     const core::SessionState source_state = m_state;
                     const auto source_room = m_room_presentation;
                     auto changed = m_state.set_actor(m_project, std::move(actor));

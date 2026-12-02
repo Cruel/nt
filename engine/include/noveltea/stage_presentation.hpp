@@ -18,6 +18,30 @@ struct StageSpriteKey {
     auto operator<=>(const StageSpriteKey&) const = default;
 };
 
+struct StageMotionPause {};
+struct StageMotionResume {};
+struct StageMotionRestart {};
+struct StageMotionSeekTime {
+    double time_ms;
+};
+struct StageMotionSeekFrame {
+    std::size_t frame_index;
+};
+using StageMotionControl = std::variant<StageMotionPause, StageMotionResume, StageMotionRestart,
+                                        StageMotionSeekTime, StageMotionSeekFrame>;
+enum class StageMotionControlError {
+    MissingOccurrence,
+    Unsupported,
+    InvalidPosition,
+    FiniteOperationActive
+};
+struct StageMotionPosition {
+    double time_ms = 0;
+    std::size_t frame_index = 0;
+    std::size_t frame_count = 0;
+    bool paused = false;
+};
+
 struct PreparedSpriteTrackFrame {
     core::SpriteTrackFrame pose;
     std::optional<PreparedSpriteVisual> replacement;
@@ -48,6 +72,8 @@ struct StageSpriteResource {
     std::optional<std::chrono::microseconds> automatic_started_at = std::nullopt;
     std::optional<std::chrono::microseconds> oscillation_started_at = std::nullopt;
     long double motion_phase_ms = 0;
+    std::optional<long double> motion_anchor_ms = std::nullopt;
+    bool motion_paused = false;
 };
 
 struct RealizedStageOutput {
@@ -197,6 +223,8 @@ public:
     [[nodiscard]] bool restore_revision(core::PresentationSnapshotRevision revision) noexcept;
     void retain_only(std::span<const core::PresentationSnapshotRevision> revisions);
     void reset() noexcept;
+    [[nodiscard]] core::Result<StageMotionPosition, StageMotionControlError>
+    motion_position(StageSpriteKey key, const core::RuntimeClockUpdate& clock) const;
 
     // A finite Sprite motion owns an independent decoder and its leases until
     // its operation is retired. Preparation does not change the published frame.
@@ -224,6 +252,10 @@ public:
               const StageHotspotSelection& selection, bool pressed) const;
 
 private:
+    friend class StageTransitionBackend;
+    [[nodiscard]] core::Result<bool, StageMotionControlError>
+    control_motion(StageSpriteKey key, const StageMotionControl& control,
+                   const core::RuntimeClockUpdate& clock);
     [[nodiscard]] core::Result<bool, core::Diagnostics>
     reconcile(std::shared_ptr<const core::StageSnapshot> snapshot,
               core::PresentationSnapshotRevision revision, Size viewport, const Admission& admit,

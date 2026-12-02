@@ -67,8 +67,10 @@ publication contract now excludes Background, Camera, Actor, Interactable, Prop
 and Environment family fields. These authoring inputs are confined to transient
 Room lowering drafts. Mounted semantic bindings identify subjects for motion,
 gestures, checkpoint activity and hotspot resource preparation; camera effects
-sample the mounted Camera geometry. Historical renderer witnesses still use
-test-only legacy renderers and need Stage-native replacements. Run the complete
+sample the mounted Camera geometry. The historical transition suite now runs
+against the Stage backends, including finite motion endpoints and transient
+Sprite playback controls. The legacy transition backend has been deleted;
+remaining historical presentation witnesses still need Stage-native replacements. Run the complete
 acceptance matrix and matched-host performance comparison before closing #662.
 
 ## Initial performance rerun

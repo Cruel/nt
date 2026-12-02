@@ -93,6 +93,23 @@ bool motion_compatible(const StageSpriteResource& previous, const StageSpriteRes
            previous.resource.motion_loop_ms == candidate.resource.motion_loop_ms;
 }
 
+core::MotionPlaybackPolicy motion_policy(const StageSpriteResource& sprite)
+{
+    return sprite.resource.motion_policy.value_or(
+        core::MotionPlaybackPolicy{.clock = sprite.visual.clock, .initial_marker = std::nullopt});
+}
+
+long double desired_motion_phase(const StageSpriteResource& sprite,
+                                 const core::RuntimeClockUpdate& clock)
+{
+    const auto policy = motion_policy(sprite);
+    return core::raster_motion_phase(
+        policy, motion_duration(sprite.resource), sprite.resource.motion_loop_ms,
+        sprite.motion_anchor_ms.value_or(sprite.resource.motion_initial_ms),
+        sprite.motion_paused ? std::chrono::microseconds{0}
+                             : elapsed_since(clock_time(clock, policy.clock), sprite.started_at));
+}
+
 bool sample_material_clock(StageSpriteResource& sprite, const core::RuntimeClockUpdate& clock)
 {
     if (!sprite.material_started_at)
@@ -139,14 +156,11 @@ bool sample_sprite(StageSpriteResource& sprite, const core::RuntimeClockUpdate& 
     bool changed = sample_material_clock(sprite, clock);
     if (resource.animation_frames.empty())
         return changed;
-    const auto policy = resource.motion_policy.value_or(
-        core::MotionPlaybackPolicy{.clock = sprite.visual.clock, .initial_marker = std::nullopt});
+    const auto policy = motion_policy(sprite);
     const auto now = clock_time(clock, policy.clock);
     if (!sprite.started_at)
         sprite.started_at = now;
-    const auto phase = core::raster_motion_phase(
-        policy, motion_duration(resource), resource.motion_loop_ms, resource.motion_initial_ms,
-        elapsed_since(now, sprite.started_at));
+    const auto phase = desired_motion_phase(sprite, clock);
     const auto* before = displayed_texture(sprite);
     const auto handle = before ? before->handle : UINT16_MAX;
     if (resource.video_stream) {
@@ -546,6 +560,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             }
             if (old && motion_compatible(*old, sprite)) {
                 sprite.started_at = old->started_at;
+                sprite.motion_anchor_ms = old->motion_anchor_ms;
+                sprite.motion_paused = old->motion_paused;
                 // Keep the displayed frame and decoder only when the resource generation
                 // was not invalidated. Candidate preparation must never advance that stream.
                 if (!refresh_resources && old->resource.video_stream) {
@@ -555,13 +571,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     sprite.motion_phase_ms = old->motion_phase_ms;
                 } else if (!sprite.resource.video_stream && m_clock && sprite.started_at &&
                            !sprite.resource.animation_frames.empty()) {
-                    const auto policy =
-                        sprite.resource.motion_policy.value_or(core::MotionPlaybackPolicy{
-                            .clock = sprite.visual.clock, .initial_marker = std::nullopt});
-                    const auto phase = core::raster_motion_phase(
-                        policy, motion_duration(sprite.resource), sprite.resource.motion_loop_ms,
-                        sprite.resource.motion_initial_ms,
-                        elapsed_since(clock_time(*m_clock, policy.clock), sprite.started_at));
+                    const auto phase = desired_motion_phase(sprite, *m_clock);
                     const auto& selected = motion_frame(sprite.resource, phase);
                     set_displayed(sprite, selected.texture, selected.texture_lease);
                     sprite.motion_phase_ms = phase;
@@ -1332,13 +1342,20 @@ StagePresentationBackend::sample_motion(PreparedStageMotion& motion,
     if (total == 0)
         return failure<bool>("stage.motion_frames_missing", "Finite motion has no raster samples");
     const auto phase =
-        std::min(static_cast<long double>(total - 1),
+        std::min(static_cast<long double>(total),
                  static_cast<long double>(resource.motion_initial_ms) +
                      static_cast<long double>(elapsed.count()) * policy.rate / 1000.0L);
     if (resource.video_stream) {
         auto sampled = resource.video_stream->sample(static_cast<std::uint64_t>(phase));
         if (!sampled)
-            return Result::failure(std::move(sampled).error());
+            return Result::failure(
+                {{.code = "presentation.finite_motion_media_failed",
+                  .message = "Finite Sprite motion could not realize its media sample",
+                  .causes = std::move(sampled).error()}});
+        if (resource.video_stream->state() == assets::AssetRequestState::Failed ||
+            resource.video_stream->state() == assets::AssetRequestState::Canceled)
+            return failure<bool>("presentation.finite_motion_media_failed",
+                                 "Finite Sprite motion could not realize its media sample");
         if (*sampled.value_if()) {
             sprite.displayed_lease = std::move(**sampled.value_if());
             sprite.displayed_texture.reset();
@@ -1784,6 +1801,8 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& clock)
                     sprite.displayed_texture = previous->displayed_texture;
                     sprite.motion_phase_ms = previous->motion_phase_ms;
                     sprite.started_at = previous->started_at;
+                    sprite.motion_anchor_ms = previous->motion_anchor_ms;
+                    sprite.motion_paused = previous->motion_paused;
                     changed |= sample_material_clock(sprite, clock);
                     continue;
                 }
@@ -1799,6 +1818,80 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& clock)
             ++m_clock_batch_rebuilds;
         }
     }
+}
+
+core::Result<StageMotionPosition, StageMotionControlError>
+StagePresentationBackend::motion_position(StageSpriteKey key,
+                                          const core::RuntimeClockUpdate& clock) const
+{
+    using Result = core::Result<StageMotionPosition, StageMotionControlError>;
+    const auto* current = frame();
+    if (!current)
+        return Result::failure(StageMotionControlError::MissingOccurrence);
+    const auto found = current->sprites.find(key);
+    if (found == current->sprites.end())
+        return Result::failure(StageMotionControlError::MissingOccurrence);
+    const auto& sprite = found->second;
+    const auto& resource = sprite.resource;
+    if (resource.animation_frames.empty() || motion_duration(resource) == 0)
+        return Result::failure(StageMotionControlError::Unsupported);
+    const auto phase = desired_motion_phase(sprite, clock);
+    const bool indexed = !resource.video_stream || resource.video_stream->frame_addressable();
+    const auto index = indexed ? static_cast<std::size_t>(&motion_frame(resource, phase) -
+                                                          resource.animation_frames.data())
+                               : 0;
+    return Result::success({static_cast<double>(phase), index,
+                            indexed ? resource.animation_frames.size() : 0, sprite.motion_paused});
+}
+
+core::Result<bool, StageMotionControlError>
+StagePresentationBackend::control_motion(StageSpriteKey key, const StageMotionControl& control,
+                                         const core::RuntimeClockUpdate& clock)
+{
+    using Result = core::Result<bool, StageMotionControlError>;
+    const auto position = motion_position(key, clock);
+    if (!position)
+        return Result::failure(position.error());
+    if (m_fixed_sample)
+        return Result::failure(StageMotionControlError::Unsupported);
+    const auto& current = frame()->sprites.find(key)->second;
+    const auto& resource = current.resource;
+    long double anchor = position.value().time_ms;
+    bool paused = position.value().paused;
+    if (std::holds_alternative<StageMotionPause>(control))
+        paused = true;
+    else if (std::holds_alternative<StageMotionResume>(control))
+        paused = false;
+    else if (std::holds_alternative<StageMotionRestart>(control))
+        anchor = resource.motion_initial_ms;
+    else if (const auto* seek = std::get_if<StageMotionSeekTime>(&control)) {
+        if (!std::isfinite(seek->time_ms) || seek->time_ms < 0 ||
+            seek->time_ms > motion_duration(resource))
+            return Result::failure(StageMotionControlError::InvalidPosition);
+        anchor = seek->time_ms;
+    } else if (const auto* seek = std::get_if<StageMotionSeekFrame>(&control)) {
+        if (!position.value().frame_count)
+            return Result::failure(StageMotionControlError::Unsupported);
+        if (seek->frame_index >= position.value().frame_count)
+            return Result::failure(StageMotionControlError::InvalidPosition);
+        anchor = 0;
+        for (std::size_t index = 0; index < seek->frame_index; ++index)
+            anchor += resource.animation_frames[index].duration_ms;
+    }
+    // Retained compatible revisions share occurrence playback, including
+    // decoder ownership. Updating them together prevents a stale revision
+    // from resampling a shared decoder at a different phase.
+    const auto now = clock_time(clock, motion_policy(current).clock);
+    for (auto& [_, retained] : m_frames) {
+        const auto found = retained->sprites.find(key);
+        if (found == retained->sprites.end() || !motion_compatible(current, found->second))
+            continue;
+        found->second.motion_anchor_ms = anchor;
+        found->second.started_at = now;
+        found->second.motion_paused = paused;
+    }
+    realize(clock);
+    return Result::success(true);
 }
 
 std::optional<CanvasHighlight>

@@ -292,8 +292,6 @@ public:
     }
 
 private:
-    friend class WorldTransitionBackend;
-
     struct LoopEpoch {
         core::LayoutClockDomain clock = core::LayoutClockDomain::Gameplay;
         std::chrono::microseconds started_at{0};

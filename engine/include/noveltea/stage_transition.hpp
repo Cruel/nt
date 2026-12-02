@@ -42,6 +42,10 @@ public:
     [[nodiscard]] std::vector<LayoutTransitionRenderState> layout_render_states() const override;
     [[nodiscard]] std::vector<core::PresentationSnapshotRevision> active_revisions() const override;
     [[nodiscard]] bool has_targeted_operations() const noexcept;
+    // Host controls cannot modify a Sprite while a finite operation owns it.
+    [[nodiscard]] core::Result<bool, StageMotionControlError>
+    control_motion(StageSpriteKey key, const StageMotionControl& control,
+                   const core::RuntimeClockUpdate& clock);
     [[nodiscard]] std::vector<core::PresentationOperationRef> active_targeted_operations() const;
     [[nodiscard]] core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>
     compose(core::PresentationSnapshotRevision revision) const;
