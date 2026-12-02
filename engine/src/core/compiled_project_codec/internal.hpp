@@ -51,7 +51,8 @@ public:
     {
         std::unordered_set<std::string> ids;
         for (std::size_t index = 0; index < records.size(); ++index) {
-            const auto& text = get_id(records[index]).text();
+            const auto& id = get_id(records[index]);
+            const auto& text = id.text();
             if (!ids.insert(text).second)
                 error(k_code_duplicate, "Duplicate ID '" + text + "'.",
                       pointer_child(pointer_index(pointer, index), "id"));
