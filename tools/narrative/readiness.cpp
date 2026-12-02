@@ -1,6 +1,5 @@
 #include "catalog.hpp"
 #include "catalog_internal.hpp"
-#include "generated/contract.hpp"
 
 #include <algorithm>
 #include <array>
@@ -176,7 +175,7 @@ Json evidence_witness(const Json& item)
             witnesses.push_back({{"sourceId", branch}, {"code", "event-branch"}});
     return witnesses;
 }
-Gate assess(const Catalog& source, bool approved)
+Gate assess(const Catalog& source, bool approved, const Json* analyzed_coverage = nullptr)
 {
     Gate out;
     for (const auto& r : source.records)
@@ -215,7 +214,13 @@ Gate assess(const Catalog& source, bool approved)
                 out.source.diagnostics.push_back(std::move(d));
             }
         }
-    out.evidence = analyze(out.source);
+    // Reuse the full-catalog analysis only when this status scope retains every
+    // record in the same order and both source and scoped diagnostics are empty.
+    if (analyzed_coverage && out.source.records.size() == source.records.size() &&
+        source.diagnostics.empty() && out.source.diagnostics.empty())
+        out.evidence = *analyzed_coverage;
+    else
+        out.evidence = analyze(out.source);
     out.obligations = outstanding(out.source);
     std::map<std::string, const Record*> by_id;
     for (const auto& r : out.source.records)
@@ -323,34 +328,45 @@ Gate assess(const Catalog& source, bool approved)
                 message_for(state_status(access)), r, "/clues", refs, id(*r) + "#" + target);
         }
     }
+    const auto events = records_of_type("event");
+    std::map<std::tuple<std::string, std::string, std::string>, std::size_t> reachable_branches;
+    for (const auto& evidence : out.evidence["branchProgress"])
+        if (evidence["status"] == "reachable")
+            ++reachable_branches[{evidence["event"].get<std::string>(),
+                                  evidence["step"].get<std::string>(),
+                                  evidence["branch"].get<std::string>()}];
     for (const auto* choice : records_of_type("choice-point")) {
+        const auto choice_id = id(*choice);
         for (const auto& outcome : choice->metadata["outcomes"]) {
             bool found = false;
             Json witnesses = Json::array();
-            for (const auto* event : records_of_type("event"))
-                for (const auto& step : event->metadata["steps"])
-                    for (const auto& branch : step["branches"])
+            for (const auto* event : events) {
+                const auto event_id = id(*event);
+                for (const auto& step : event->metadata["steps"]) {
+                    const auto& step_id = step["id"].get_ref<const std::string&>();
+                    for (const auto& branch : step["branches"]) {
+                        const auto& branch_id = branch["id"].get_ref<const std::string&>();
                         for (const auto& effect : branch["effects"])
                             if (effect["kind"] == "outcome" &&
-                                effect["choice_point"] == id(*choice) &&
-                                effect["value"] == outcome) {
-                                for (const auto& evidence : out.evidence["branchProgress"])
-                                    if (evidence["event"] == id(*event) &&
-                                        evidence["step"] == step["id"] &&
-                                        evidence["branch"] == branch["id"] &&
-                                        evidence["status"] == "reachable") {
-                                        found = true;
-                                        witnesses.push_back(
-                                            witness(id(*event), id(*choice), "/steps"));
-                                    }
+                                effect["choice_point"] == choice_id && effect["value"] == outcome) {
+                                const auto it =
+                                    reachable_branches.find({event_id, step_id, branch_id});
+                                if (it != reachable_branches.end()) {
+                                    found = true;
+                                    for (std::size_t n = 0; n < it->second; ++n)
+                                        witnesses.push_back(witness(event_id, choice_id, "/steps"));
+                                }
                             }
+                    }
+                }
+            }
             add("interactive", "choice-outcome",
                 found                            ? "satisfied"
                 : out.source.diagnostics.empty() ? "missing"
                                                  : "unverified",
                 found ? "A reachable Event branch assigns this outcome."
                       : "Realize this Choice Point outcome in a reachable Event branch.",
-                choice, "/outcomes", witnesses, id(*choice) + "#" + outcome.get<std::string>());
+                choice, "/outcomes", witnesses, choice_id + "#" + outcome.get<std::string>());
         }
     }
     for (const auto& position : out.evidence["narrativeState"]) {
@@ -522,11 +538,12 @@ Json project_truncated_stages(Json stages, const Catalog& source, const Cluster&
 } // namespace
 
 Json readiness_from_catalog(const Catalog& source, const std::string& stage,
-                            const std::string& view, const std::vector<std::string>& milestones)
+                            const std::string& view, const std::vector<std::string>& milestones,
+                            const Json* analyzed_coverage)
 {
-    const auto contract = Json::parse(contract_source);
-    auto design = assess(source, false);
-    auto approved = assess(source, true);
+    const auto& contract = parsed_contract();
+    auto design = assess(source, false, analyzed_coverage);
+    auto approved = assess(source, true, analyzed_coverage);
     const auto& focus = view == "approved" ? approved : design;
     Json results = Json::array();
     std::set<std::string> selected;
@@ -564,7 +581,12 @@ Json readiness_from_catalog(const Catalog& source, const std::string& stage,
                         return r.path == d["path"].get<std::string>();
                     }))
                     scoped.diagnostics.push_back(d);
-            stages = assess(scoped, view == "approved").stages;
+            const Json* scoped_coverage =
+                (analyzed_coverage && scoped.records.size() == source.records.size() &&
+                 source.diagnostics.empty() && scoped.diagnostics.empty())
+                    ? analyzed_coverage
+                    : nullptr;
+            stages = assess(scoped, view == "approved", scoped_coverage).stages;
         }
         Json ids = Json::array();
         for (const auto& value : bounds.ids)
@@ -601,7 +623,7 @@ Json readiness_report(const std::filesystem::path& root, const std::string& stag
 {
     auto source = read_catalog(root);
     // One full-catalog analysis precedes each independently scoped readiness view.
-    static_cast<void>(analyze(source));
-    return readiness_from_catalog(source, stage, view, milestones);
+    const auto coverage = analyze(source);
+    return readiness_from_catalog(source, stage, view, milestones, &coverage);
 }
 } // namespace noveltea::narrative

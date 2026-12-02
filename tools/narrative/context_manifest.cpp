@@ -1,6 +1,5 @@
 #include "catalog.hpp"
 #include "catalog_internal.hpp"
-#include "generated/contract.hpp"
 
 #include <algorithm>
 #include <map>
@@ -99,7 +98,7 @@ Json context_manifest(const std::filesystem::path& root, const std::string& kind
 {
     auto catalog = read_catalog(root);
     const auto coverage = analyze(catalog);
-    const auto contract = Json::parse(contract_source);
+    const auto& contract = parsed_contract();
     std::map<std::string, const Record*> records;
     std::set<std::string> ambiguous;
     for (const auto& record : catalog.records) {

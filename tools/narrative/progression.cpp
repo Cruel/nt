@@ -1,34 +1,49 @@
 #include "catalog_internal.hpp"
-#include "generated/contract.hpp"
 
 #include <algorithm>
-#include <functional>
+#include <array>
+#include <cstdint>
 #include <optional>
 #include <set>
+#include <string>
+#include <string_view>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace noveltea::narrative {
 namespace {
-using Values = std::map<std::string, Json>;
 using Graph = std::map<std::string, std::vector<std::string>>;
+using ValueId = std::uint32_t;
+constexpr ValueId kAbsentValue = 0;
 const Json empty = Json::array();
+
+const Json& state_domains()
+{
+    static const Json domains = parsed_contract()["record"]["x-stateDomains"];
+    return domains;
+}
+
 bool contains(const Json& list, const Json& value)
 {
     return std::find(list.begin(), list.end(), value) != list.end();
 }
+
 bool partial(const Json& m) { return m.value("completeness", "complete") == "partial"; }
+
 std::string slot(const Json& predicate)
 {
     nlohmann::json sorted = predicate;
     sorted.erase("value");
     return sorted.dump();
 }
+
 bool reaches(const Graph& graph, const std::string& from, const std::string& target)
 {
     std::set<std::string> seen;
     std::vector<std::string> pending{from};
     while (!pending.empty()) {
-        auto id = pending.back();
+        auto id = std::move(pending.back());
         pending.pop_back();
         if (id == target)
             return true;
@@ -40,24 +55,143 @@ bool reaches(const Graph& graph, const std::string& from, const std::string& tar
     }
     return false;
 }
+
+// Compact runtime-sized bitset with inline storage for <= 256 bits (zero heap allocations for
+// ordinary Stories while remaining unbounded for larger catalogs).
+struct Bitset {
+    static constexpr std::uint32_t kInlineWords = 4;
+    std::uint32_t words = 0;
+    std::array<std::uint64_t, kInlineWords> inline_data{};
+    std::vector<std::uint64_t> heap_data;
+
+    explicit Bitset(std::size_t bit_count = 0)
+    {
+        words = static_cast<std::uint32_t>((bit_count + 63) / 64);
+        if (words > kInlineWords)
+            heap_data.assign(words, 0);
+    }
+
+    std::uint64_t* data() noexcept
+    {
+        return words <= kInlineWords ? inline_data.data() : heap_data.data();
+    }
+    const std::uint64_t* data() const noexcept
+    {
+        return words <= kInlineWords ? inline_data.data() : heap_data.data();
+    }
+
+    void set(std::size_t bit) noexcept { data()[bit >> 6] |= (std::uint64_t{1} << (bit & 63)); }
+    void clear(std::size_t bit) noexcept { data()[bit >> 6] &= ~(std::uint64_t{1} << (bit & 63)); }
+    bool test(std::size_t bit) const noexcept
+    {
+        return (data()[bit >> 6] & (std::uint64_t{1} << (bit & 63))) != 0;
+    }
+
+    void clear_all() noexcept { std::fill_n(data(), words, std::uint64_t{0}); }
+
+    bool any() const noexcept
+    {
+        const auto* ptr = data();
+        for (std::uint32_t i = 0; i < words; ++i)
+            if (ptr[i] != 0)
+                return true;
+        return false;
+    }
+
+    bool intersects(const Bitset& other) const noexcept
+    {
+        const auto* a = data();
+        const auto* b = other.data();
+        for (std::uint32_t i = 0; i < words; ++i)
+            if ((a[i] & b[i]) != 0)
+                return true;
+        return false;
+    }
+
+    bool contains_all(const Bitset& required) const noexcept
+    {
+        const auto* a = data();
+        const auto* r = required.data();
+        for (std::uint32_t i = 0; i < words; ++i)
+            if ((a[i] & r[i]) != r[i])
+                return false;
+        return true;
+    }
+
+    bool operator==(const Bitset& other) const noexcept
+    {
+        if (words != other.words)
+            return false;
+        const auto* a = data();
+        const auto* b = other.data();
+        for (std::uint32_t i = 0; i < words; ++i)
+            if (a[i] != b[i])
+                return false;
+        return true;
+    }
+};
+
+std::size_t hash_combine(std::size_t seed, std::uint64_t value) noexcept
+{
+    value += 0x9e3779b97f4a7c15ULL;
+    value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    value = (value ^ (value >> 27)) * 0x94d049bb133111ebULL;
+    value ^= (value >> 31);
+    return seed ^
+           static_cast<std::size_t>(value + 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2));
+}
+
+struct StringInterner {
+    std::unordered_map<std::string, std::uint32_t> by_text;
+    std::vector<std::string> texts;
+
+    std::uint32_t intern(const std::string& text)
+    {
+        const auto [it, inserted] =
+            by_text.try_emplace(text, static_cast<std::uint32_t>(texts.size()));
+        if (inserted)
+            texts.push_back(text);
+        return it->second;
+    }
+
+    std::int32_t find(const std::string& text) const
+    {
+        const auto it = by_text.find(text);
+        return it == by_text.end() ? -1 : static_cast<std::int32_t>(it->second);
+    }
+};
+
 void validate_state(Catalog& catalog)
 {
+    std::unordered_map<std::string_view, const Record*> by_id;
+    by_id.reserve(catalog.records.size());
+    for (const auto& record : catalog.records)
+        by_id.try_emplace(record.metadata["id"].get_ref<const std::string&>(), &record);
+    auto find_record = [&](const Json& id_json) -> const Record* {
+        if (!id_json.is_string())
+            return nullptr;
+        const auto it = by_id.find(id_json.get_ref<const std::string&>());
+        return it == by_id.end() ? nullptr : it->second;
+    };
+
     for (const auto& record : catalog.records) {
         const auto& m = record.metadata;
         auto check = [&](const Json& predicates, const std::string& path) {
-            Values seen;
+            std::unordered_map<std::string, const Json*> seen;
+            seen.reserve(predicates.size());
             for (std::size_t i = 0; i < predicates.size(); ++i) {
                 const auto& p = predicates[i];
                 const auto key = slot(p);
                 const auto location = path + "/" + std::to_string(i);
-                if (seen.contains(key) && seen[key] != p["value"])
+                const auto it = seen.find(key);
+                if (it != seen.end() && *it->second != p["value"])
                     catalog.report(record, "contradictory-state",
                                    "Simultaneous conditions/effects conflict on one slot; split "
                                    "them into ordered steps or alternatives.",
                                    location);
-                seen[key] = p["value"];
+                seen[key] = &p["value"];
                 if (p["kind"] == "outcome") {
-                    const auto* choice = catalog.find(p["choice_point"]);
+                    const auto* choice = find_record(p["choice_point"]);
                     if (choice && choice->metadata["type"] == "choice-point" &&
                         p["value"] != "undecided" &&
                         !contains(choice->metadata["outcomes"], p["value"]))
@@ -90,7 +224,7 @@ void validate_state(Catalog& catalog)
             }
         }
         if (m["type"] == "narrative-position") {
-            const auto* event = catalog.find(m["event"]);
+            const auto* event = find_record(m["event"]);
             const Json* step = nullptr;
             if (event && event->metadata["type"] == "event")
                 for (const auto& s : event->metadata["steps"])
@@ -109,239 +243,687 @@ void validate_state(Catalog& catalog)
         }
     }
 }
-struct Node {
-    std::vector<std::string> completed;
-    Values values;
-    std::set<std::string> unknown;
-    std::string active;
-    std::size_t step = 0;
-    std::vector<std::string> branches;
+
+struct DomainPredicate {
+    Json predicate;
+    std::uint32_t slot_id = 0;
+    ValueId value_id = kAbsentValue;
 };
-struct Observation {
-    std::string event;
-    std::string at;
-    std::string step;
-    std::string branch;
-    Node node;
+
+struct SlotValue {
+    std::uint32_t slot_id = 0;
+    ValueId value_id = kAbsentValue;
+    bool is_outcome_pred = false;
 };
-struct Search {
-    std::vector<Node> histories;
-    std::vector<Observation> observations;
-    bool truncated = false;
+
+struct CompiledRoute {
+    bool unverified = false;
+    bool impossible = false;
+    Bitset req_completed;
+    Bitset forbid_completed;
+    std::vector<SlotValue> conditions;
 };
-struct Baseline {
-    Values values;
-    Json domain = Json::array();
-    std::set<std::string> outcomes;
+
+struct CompiledBranch {
+    std::uint32_t branch_name = 0;
+    std::uint32_t full_branch_id = 0;
+    bool unverified = false;
+    std::vector<SlotValue> conditions;
+    std::vector<SlotValue> effects;
 };
-Baseline baseline(const Catalog& catalog)
+
+struct CompiledStep {
+    std::uint32_t step_name = 0;
+    std::vector<CompiledBranch> branches;
+};
+
+struct CompiledEvent {
+    const Record* record = nullptr;
+    std::uint32_t event_id = 0;
+    bool is_partial = false;
+    bool in_chronology_cycle = false;
+    std::vector<CompiledRoute> prerequisites;
+    std::vector<CompiledStep> steps;
+};
+
+struct PreparedModel {
+    std::unordered_map<std::string, std::uint32_t> slot_index;
+    std::vector<std::string> slot_keys;
+    std::vector<ValueId> initial_values;
+    std::vector<bool> initial_outcomes;
+    std::uint32_t domain_slot_count = 0;
+    std::vector<DomainPredicate> domain;
+
+    std::unordered_map<std::string, ValueId> value_by_dump;
+    std::vector<Json> value_json;
+    ValueId undecided_value_id = kAbsentValue;
+
+    StringInterner event_ids;
+    StringInterner step_names;
+    StringInterner branch_names;
+    StringInterner full_branch_names;
+
+    std::vector<CompiledEvent> events;
+    // Maps each unique EventId to the first CompiledEvent with that ID, matching std::find_if.
+    std::vector<std::size_t> first_event_for_id;
+    // blocked_by_completed[v] contains every event u such that reaches(chronology, u, v).
+    std::vector<Bitset> blocked_by_completed;
+
+    bool has_unverified = false;
+    bool has_partial = false;
+
+    PreparedModel()
+    {
+        // Reserve index 0 for kAbsentValue.
+        value_json.emplace_back(nullptr);
+        undecided_value_id = intern_value(Json("undecided"));
+    }
+
+    ValueId intern_value(const Json& val)
+    {
+        const auto dumped = val.dump();
+        const auto [it, inserted] =
+            value_by_dump.try_emplace(dumped, static_cast<ValueId>(value_json.size()));
+        if (inserted)
+            value_json.push_back(val);
+        return it->second;
+    }
+
+    std::uint32_t intern_slot(const Json& predicate)
+    {
+        const auto key = slot(predicate);
+        const auto [it, inserted] =
+            slot_index.try_emplace(key, static_cast<std::uint32_t>(slot_keys.size()));
+        if (inserted) {
+            slot_keys.push_back(key);
+            initial_values.push_back(kAbsentValue);
+            initial_outcomes.push_back(false);
+        }
+        return it->second;
+    }
+};
+
+PreparedModel prepare_model(const Catalog& catalog, const std::vector<const Record*>& event_records,
+                            const Graph& chronology)
 {
-    Baseline result;
-    const auto domains = Json::parse(contract_source)["record"]["x-stateDomains"];
-    auto add = [&](Json p, const Json& domain) {
-        const auto key = slot(p);
-        result.values[key] = p["value"];
+    PreparedModel model;
+    const auto& domains = state_domains();
+
+    auto add_baseline = [&](Json p, const Json& dom) {
+        const auto s = model.intern_slot(p);
+        model.initial_values[s] = model.intern_value(p["value"]);
         if (p["kind"] == "outcome")
-            result.outcomes.insert(key);
-        for (const auto& value : domain) {
+            model.initial_outcomes[s] = true;
+        for (const auto& value : dom) {
             p["value"] = value;
-            result.domain.push_back(p);
+            const auto vid = model.intern_value(value);
+            model.domain.push_back({p, s, vid});
         }
     };
+
+    std::vector<const Record*> facts;
+    for (const auto& r : catalog.records)
+        if (r.metadata["type"] == "fact")
+            facts.push_back(&r);
+
     for (const auto& r : catalog.records) {
         const auto& m = r.metadata;
         const auto& id = m["id"];
-        if (m["type"] == "fact")
-            add({{"kind", "truth"}, {"fact", id}, {"value", m["initial"]}}, {true, false});
-        if (m["type"] == "relationship")
-            add({{"kind", "relationship"}, {"relationship", id}, {"value", m["initial"]}},
-                domains["relationship"]);
-        if (m["type"] == "revelation")
-            add({{"kind", "revealed"}, {"revelation", id}, {"value", false}}, {true, false});
-        if (m["type"] == "choice-point") {
-            Json domain = {"undecided"};
+        const auto& type = m["type"].get_ref<const std::string&>();
+        if (type == "fact")
+            add_baseline({{"kind", "truth"}, {"fact", id}, {"value", m["initial"]}}, {true, false});
+        else if (type == "relationship")
+            add_baseline({{"kind", "relationship"}, {"relationship", id}, {"value", m["initial"]}},
+                         domains["relationship"]);
+        else if (type == "revelation")
+            add_baseline({{"kind", "revealed"}, {"revelation", id}, {"value", false}},
+                         {true, false});
+        else if (type == "choice-point") {
+            Json dom = {"undecided"};
             for (const auto& value : m["outcomes"])
-                domain.push_back(value);
-            add({{"kind", "outcome"}, {"choice_point", id}, {"value", "undecided"}}, domain);
-        }
-        if (m["type"] == "character")
-            for (const auto& fact : catalog.records) {
-                if (fact.metadata["type"] != "fact")
-                    continue;
-                Json value = "unknown";
-                for (const auto& k : m.value("initial_knowledge", empty))
-                    if (k["fact"] == fact.metadata["id"])
-                        value = k["value"];
-                add({{"kind", "knowledge"},
-                     {"character", id},
-                     {"fact", fact.metadata["id"]},
-                     {"value", value}},
+                dom.push_back(value);
+            add_baseline({{"kind", "outcome"}, {"choice_point", id}, {"value", "undecided"}}, dom);
+        } else if (type == "character") {
+            std::unordered_map<std::string_view, const Json*> initial_knowledge;
+            if (m.contains("initial_knowledge"))
+                for (const auto& k : m["initial_knowledge"])
+                    initial_knowledge[k["fact"].get_ref<const std::string&>()] = &k["value"];
+            for (const auto* fact : facts) {
+                const auto& fact_id = fact->metadata["id"];
+                const auto it = initial_knowledge.find(fact_id.get_ref<const std::string&>());
+                const Json value = it != initial_knowledge.end() ? *it->second : Json("unknown");
+                add_baseline(
+                    {{"kind", "knowledge"}, {"character", id}, {"fact", fact_id}, {"value", value}},
                     domains["knowledge"]);
             }
+        }
     }
-    return result;
+    model.domain_slot_count = static_cast<std::uint32_t>(model.slot_keys.size());
+
+    // Intern event IDs and record first event record index per unique ID.
+    model.events.reserve(event_records.size());
+    for (std::size_t idx = 0; idx < event_records.size(); ++idx) {
+        const auto* r = event_records[idx];
+        const auto& id_str = r->metadata["id"].get_ref<const std::string&>();
+        const auto existing = model.event_ids.find(id_str);
+        const auto eid = model.event_ids.intern(id_str);
+        if (existing < 0)
+            model.first_event_for_id.push_back(idx);
+        CompiledEvent ce;
+        ce.record = r;
+        ce.event_id = eid;
+        ce.is_partial = partial(r->metadata);
+        model.has_partial = model.has_partial || ce.is_partial;
+        model.events.push_back(std::move(ce));
+    }
+
+    const std::size_t num_event_ids = model.event_ids.texts.size();
+
+    // Precompute transitive chronology reachability across all event IDs.
+    std::vector<std::vector<std::uint32_t>> chron_adj(num_event_ids);
+    for (std::size_t u = 0; u < num_event_ids; ++u) {
+        const auto it = chronology.find(model.event_ids.texts[u]);
+        if (it == chronology.end())
+            continue;
+        for (const auto& nxt : it->second) {
+            const auto v = model.event_ids.find(nxt);
+            if (v >= 0)
+                chron_adj[u].push_back(static_cast<std::uint32_t>(v));
+        }
+    }
+    model.blocked_by_completed.assign(num_event_ids, Bitset(num_event_ids));
+    std::vector<std::uint32_t> stack;
+    for (std::size_t start = 0; start < num_event_ids; ++start) {
+        Bitset visited(num_event_ids);
+        stack.clear();
+        stack.push_back(static_cast<std::uint32_t>(start));
+        while (!stack.empty()) {
+            const auto cur = stack.back();
+            stack.pop_back();
+            if (visited.test(cur))
+                continue;
+            visited.set(cur);
+            model.blocked_by_completed[cur].set(start);
+            for (const auto nxt : chron_adj[cur])
+                if (!visited.test(nxt))
+                    stack.push_back(nxt);
+        }
+    }
+
+    auto compile_predicates = [&](const Json& list) {
+        std::vector<SlotValue> out;
+        out.reserve(list.size());
+        for (const auto& p : list) {
+            const auto sid = model.intern_slot(p);
+            const auto vid = model.intern_value(p["value"]);
+            const bool is_outcome = p["kind"] == "outcome";
+            out.push_back({sid, vid, is_outcome});
+        }
+        return out;
+    };
+
+    for (auto& ce : model.events) {
+        const auto& e = ce.record->metadata;
+        const auto& id_str = model.event_ids.texts[ce.event_id];
+        for (const auto& earlier : e["after"]) {
+            const auto u = model.event_ids.find(earlier.get_ref<const std::string&>());
+            if (u >= 0 &&
+                model.blocked_by_completed[ce.event_id].test(static_cast<std::size_t>(u))) {
+                ce.in_chronology_cycle = true;
+                break;
+            }
+        }
+        const auto& routes = e["prerequisites"]["any_of"];
+        ce.prerequisites.reserve(routes.size());
+        for (const auto& route : routes) {
+            CompiledRoute cr;
+            cr.unverified = route.contains("unverified");
+            model.has_unverified = model.has_unverified || cr.unverified;
+            cr.req_completed = Bitset(num_event_ids);
+            cr.forbid_completed = Bitset(num_event_ids);
+            for (const auto& req : route["completed"]) {
+                const auto eid = model.event_ids.find(req.get_ref<const std::string&>());
+                if (eid < 0)
+                    cr.impossible = true;
+                else
+                    cr.req_completed.set(static_cast<std::size_t>(eid));
+            }
+            for (const auto& forbid : route["not_completed"]) {
+                const auto eid = model.event_ids.find(forbid.get_ref<const std::string&>());
+                if (eid >= 0)
+                    cr.forbid_completed.set(static_cast<std::size_t>(eid));
+            }
+            if (route.contains("conditions"))
+                cr.conditions = compile_predicates(route["conditions"]);
+            ce.prerequisites.push_back(std::move(cr));
+        }
+
+        const auto& steps = e["steps"];
+        ce.steps.reserve(steps.size());
+        for (const auto& s : steps) {
+            CompiledStep cs;
+            const auto& step_id = s["id"].get_ref<const std::string&>();
+            cs.step_name = model.step_names.intern(step_id);
+            const auto& branches = s["branches"];
+            cs.branches.reserve(branches.size());
+            for (const auto& b : branches) {
+                CompiledBranch cb;
+                const auto& branch_id = b["id"].get_ref<const std::string&>();
+                cb.branch_name = model.branch_names.intern(branch_id);
+                cb.full_branch_id =
+                    model.full_branch_names.intern(id_str + "#" + step_id + "/" + branch_id);
+                cb.unverified = b.contains("unverified");
+                model.has_unverified = model.has_unverified || cb.unverified;
+                cb.conditions = compile_predicates(b["conditions"]);
+                cb.effects = compile_predicates(b["effects"]);
+                cs.branches.push_back(std::move(cb));
+            }
+            ce.steps.push_back(std::move(cs));
+        }
+    }
+
+    return model;
 }
-bool constrain(Node& node, const Json& conditions)
+
+enum class At : std::uint8_t {
+    None = 0,
+    Entry = 1,
+    Exit = 2,
+    Step = 3
+};
+
+struct CompactNode {
+    Bitset completed_mask;
+    std::vector<std::uint32_t> completed_order;
+    std::vector<ValueId> values;
+    Bitset unknown_mask;
+    std::int32_t active = -1;
+    std::size_t step = 0;
+    std::vector<std::uint32_t> branches;
+};
+
+struct NodeKey {
+    Bitset completed_mask;
+    std::vector<ValueId> values;
+    Bitset unknown_mask;
+    std::int32_t active = -1;
+    std::size_t step = 0;
+    std::vector<std::uint32_t> sorted_branches;
+
+    bool operator==(const NodeKey& other) const noexcept
+    {
+        return active == other.active && step == other.step &&
+               completed_mask == other.completed_mask && unknown_mask == other.unknown_mask &&
+               values == other.values && sorted_branches == other.sorted_branches;
+    }
+};
+
+struct NodeKeyHash {
+    std::size_t operator()(const NodeKey& k) const noexcept
+    {
+        std::size_t h = hash_combine(0, static_cast<std::uint64_t>(k.active));
+        h = hash_combine(h, static_cast<std::uint64_t>(k.step));
+        const auto* cm = k.completed_mask.data();
+        for (std::uint32_t i = 0; i < k.completed_mask.words; ++i)
+            h = hash_combine(h, cm[i]);
+        const auto* um = k.unknown_mask.data();
+        for (std::uint32_t i = 0; i < k.unknown_mask.words; ++i)
+            h = hash_combine(h, um[i]);
+        for (ValueId v : k.values)
+            h = hash_combine(h, v);
+        for (std::uint32_t b : k.sorted_branches)
+            h = hash_combine(h, b);
+        return h;
+    }
+};
+
+struct StepKey {
+    std::uint32_t event_id = 0;
+    std::uint32_t step_name = 0;
+    bool operator==(const StepKey& other) const noexcept = default;
+};
+
+struct StepKeyHash {
+    std::size_t operator()(const StepKey& k) const noexcept
+    {
+        return hash_combine(static_cast<std::size_t>(k.event_id), k.step_name);
+    }
+};
+
+struct StepBranchKey {
+    std::uint32_t event_id = 0;
+    std::uint32_t step_name = 0;
+    std::uint32_t branch_name = 0;
+    bool operator==(const StepBranchKey& other) const noexcept = default;
+};
+
+struct StepBranchKeyHash {
+    std::size_t operator()(const StepBranchKey& k) const noexcept
+    {
+        return hash_combine(hash_combine(static_cast<std::size_t>(k.event_id), k.step_name),
+                            k.branch_name);
+    }
+};
+
+struct Observation {
+    std::uint32_t node_idx = 0;
+    std::vector<std::uint32_t> completed_order;
+    std::vector<std::uint32_t> branches;
+};
+
+struct Search {
+    std::vector<CompactNode> nodes;
+    std::vector<std::uint32_t> histories;
+    std::vector<Observation> observations;
+    std::vector<std::vector<std::uint32_t>> entry_obs;
+    std::vector<std::vector<std::uint32_t>> exit_obs;
+    std::unordered_map<StepKey, std::vector<std::uint32_t>, StepKeyHash> step_obs;
+    std::unordered_map<StepBranchKey, std::vector<std::uint32_t>, StepBranchKeyHash>
+        step_branch_obs;
+    bool truncated = false;
+};
+
+bool constrain(CompactNode& node, const std::vector<SlotValue>& conditions)
 {
-    for (const auto& p : conditions) {
-        const auto key = slot(p);
-        if (node.unknown.erase(key))
-            node.values[key] = p["value"];
-        else if (!node.values.contains(key) || node.values.at(key) != p["value"])
+    for (const auto& c : conditions) {
+        if (node.unknown_mask.test(c.slot_id)) {
+            node.unknown_mask.clear(c.slot_id);
+            node.values[c.slot_id] = c.value_id;
+        } else if (node.values[c.slot_id] != c.value_id) {
             return false;
+        }
     }
     return true;
 }
-Search explore(const std::vector<const Record*>& events, const Graph& chronology,
-               const Baseline& initial, bool allow_unknown, bool allow_incomplete,
-               bool preserve_branches = false)
+
+Search explore(const PreparedModel& model, bool allow_unknown, bool allow_incomplete,
+               bool preserve_branches, bool capture_witness, bool record_observations)
 {
     constexpr std::size_t limit = 4096;
+    const std::size_t num_event_ids = model.event_ids.texts.size();
+    const std::size_t num_slots = model.slot_keys.size();
+    const bool keep_path_vectors = capture_witness || preserve_branches;
+
     Search result;
-    std::vector<Node> nodes{Node{{}, initial.values, {}, {}, 0, {}}};
-    auto key = [preserve_branches](const Node& n) {
-        auto completed = n.completed;
-        std::sort(completed.begin(), completed.end());
-        if (!preserve_branches)
-            return Json::array({completed, n.values, n.unknown, n.active, n.step}).dump();
-        auto branches = n.branches;
-        std::sort(branches.begin(), branches.end());
-        return Json::array({completed, n.values, n.unknown, n.active, n.step, branches}).dump();
+    result.nodes.reserve(256);
+    if (record_observations) {
+        result.entry_obs.resize(num_event_ids);
+        result.exit_obs.resize(num_event_ids);
+    }
+
+    CompactNode root;
+    root.completed_mask = Bitset(num_event_ids);
+    root.values = model.initial_values;
+    root.unknown_mask = Bitset(num_slots);
+    result.nodes.push_back(std::move(root));
+
+    auto make_key = [preserve_branches](const CompactNode& n) {
+        NodeKey k;
+        k.completed_mask = n.completed_mask;
+        k.values = n.values;
+        k.unknown_mask = n.unknown_mask;
+        k.active = n.active;
+        k.step = n.step;
+        if (preserve_branches) {
+            k.sorted_branches = n.branches;
+            std::sort(k.sorted_branches.begin(), k.sorted_branches.end());
+        }
+        return k;
     };
-    std::set<std::string> seen{key(nodes.front())};
-    auto enqueue = [&](Node node, std::string event, std::string at, std::string step = "",
-                       std::string branch = "") {
-        const auto identity = key(node);
-        if (!seen.contains(identity)) {
-            if (nodes.size() >= limit) {
+
+    std::unordered_map<NodeKey, std::uint32_t, NodeKeyHash> seen;
+    seen.reserve(512);
+    seen.emplace(make_key(result.nodes.front()), 0);
+
+    auto enqueue = [&](CompactNode node, std::uint32_t event_id, At at, std::uint32_t step_name = 0,
+                       std::uint32_t branch_name = 0) {
+        auto identity = make_key(node);
+        const auto it = seen.find(identity);
+        std::uint32_t node_idx = 0;
+        if (it == seen.end()) {
+            if (result.nodes.size() >= limit) {
                 result.truncated = true;
                 return;
             }
-            seen.insert(identity);
-            nodes.push_back(node);
+            node_idx = static_cast<std::uint32_t>(result.nodes.size());
+            seen.emplace(std::move(identity), node_idx);
+            if (record_observations && at != At::None && capture_witness)
+                result.nodes.push_back(node);
+            else
+                result.nodes.push_back(std::move(node));
+        } else {
+            node_idx = it->second;
         }
-        if (!at.empty())
-            result.observations.push_back({event, at, step, branch, std::move(node)});
+        if (record_observations && at != At::None) {
+            Observation obs;
+            obs.node_idx = node_idx;
+            if (capture_witness) {
+                obs.completed_order = std::move(node.completed_order);
+                obs.branches = std::move(node.branches);
+            }
+            const auto obs_idx = static_cast<std::uint32_t>(result.observations.size());
+            result.observations.push_back(std::move(obs));
+            if (at == At::Entry) {
+                result.entry_obs[event_id].push_back(obs_idx);
+            } else if (at == At::Exit) {
+                result.exit_obs[event_id].push_back(obs_idx);
+            } else if (at == At::Step) {
+                result.step_obs[{event_id, step_name}].push_back(obs_idx);
+                result.step_branch_obs[{event_id, step_name, branch_name}].push_back(obs_idx);
+            }
+        }
     };
-    auto defer = [&](Node& node) {
-        const auto previous = node.unknown;
-        node.unknown.clear();
-        for (const auto& [key, value] : node.values)
-            if (!initial.outcomes.contains(key) || previous.contains(key) || value == "undecided")
-                node.unknown.insert(key);
+
+    auto defer = [&](CompactNode& node) {
+        const Bitset previous = node.unknown_mask;
+        node.unknown_mask.clear_all();
+        for (std::size_t s = 0; s < num_slots; ++s) {
+            const ValueId v = node.values[s];
+            if (v == kAbsentValue)
+                continue;
+            if (!model.initial_outcomes[s] || previous.test(s) || v == model.undecided_value_id)
+                node.unknown_mask.set(s);
+        }
     };
-    for (std::size_t cursor = 0; cursor < nodes.size(); ++cursor) {
-        // Enqueue may reallocate nodes; this copy is the current transition source.
-        const auto n = nodes[cursor];
-        if (n.active.empty()) {
-            result.histories.push_back(n);
-            for (const auto* record : events) {
-                const auto& e = record->metadata;
-                const auto id = e["id"].get<std::string>();
-                if (std::find(n.completed.begin(), n.completed.end(), id) != n.completed.end() ||
-                    std::any_of(
-                        n.completed.begin(), n.completed.end(),
-                        [&](const auto& later) { return reaches(chronology, later, id); }) ||
-                    std::any_of(e["after"].begin(), e["after"].end(), [&](const Json& earlier) {
-                        return reaches(chronology, earlier.get<std::string>(), id);
-                    }))
+
+    for (std::size_t cursor = 0; cursor < result.nodes.size(); ++cursor) {
+        // Enqueue may reallocate result.nodes; this copy is the current transition source.
+        const CompactNode n = result.nodes[cursor];
+        if (n.active < 0) {
+            result.histories.push_back(static_cast<std::uint32_t>(cursor));
+            for (const auto& ev : model.events) {
+                if (ev.in_chronology_cycle ||
+                    n.completed_mask.intersects(model.blocked_by_completed[ev.event_id]))
                     continue;
-                const auto& alternatives = e["prerequisites"]["any_of"];
-                if (allow_incomplete && partial(e) && alternatives.empty()) {
-                    auto next = n;
-                    next.active = id;
+                if (allow_incomplete && ev.is_partial && ev.prerequisites.empty()) {
+                    CompactNode next = n;
+                    next.active = static_cast<std::int32_t>(ev.event_id);
                     next.step = 0;
-                    enqueue(std::move(next), id, "entry");
+                    enqueue(std::move(next), ev.event_id, At::Entry);
                     continue;
                 }
-                for (const auto& route : alternatives) {
-                    auto completed = [&](const Json& event) {
-                        return std::find(n.completed.begin(), n.completed.end(),
-                                         event.get<std::string>()) != n.completed.end();
-                    };
-                    if ((!allow_unknown && route.contains("unverified")) ||
-                        !std::all_of(route["completed"].begin(), route["completed"].end(),
-                                     completed) ||
-                        std::any_of(route["not_completed"].begin(), route["not_completed"].end(),
-                                    completed))
+                for (const auto& route : ev.prerequisites) {
+                    if (route.impossible || (!allow_unknown && route.unverified) ||
+                        !n.completed_mask.contains_all(route.req_completed) ||
+                        n.completed_mask.intersects(route.forbid_completed))
                         continue;
-                    auto next = n;
-                    if (!constrain(next, route.value("conditions", empty)))
+                    CompactNode next = n;
+                    if (!constrain(next, route.conditions))
                         continue;
-                    next.active = id;
+                    next.active = static_cast<std::int32_t>(ev.event_id);
                     next.step = 0;
-                    enqueue(std::move(next), id, "entry");
+                    enqueue(std::move(next), ev.event_id, At::Entry);
                 }
             }
             continue;
         }
-        const auto found = std::find_if(events.begin(), events.end(), [&](const Record* r) {
-            return r->metadata["id"] == n.active;
-        });
-        const auto& e = (*found)->metadata;
-        if (n.step >= e["steps"].size()) {
-            auto next = n;
-            if (allow_incomplete && partial(e))
+
+        const auto active_id = static_cast<std::uint32_t>(n.active);
+        const auto& ev = model.events[model.first_event_for_id[active_id]];
+        if (n.step >= ev.steps.size()) {
+            CompactNode next = n;
+            if (allow_incomplete && ev.is_partial)
                 defer(next);
-            next.active.clear();
+            next.active = -1;
             next.step = 0;
-            next.completed.push_back(n.active);
-            enqueue(std::move(next), n.active, "exit");
+            next.completed_mask.set(active_id);
+            if (keep_path_vectors)
+                next.completed_order.push_back(active_id);
+            enqueue(std::move(next), active_id, At::Exit);
             continue;
         }
-        const auto& step = e["steps"][n.step];
-        if (allow_incomplete && partial(e) && step["branches"].empty()) {
-            auto next = n;
+
+        const auto& step = ev.steps[n.step];
+        if (allow_incomplete && ev.is_partial && step.branches.empty()) {
+            CompactNode next = n;
             defer(next);
             ++next.step;
-            enqueue(std::move(next), "", "");
+            enqueue(std::move(next), active_id, At::None);
             continue;
         }
-        for (const auto& branch : step["branches"]) {
-            if (!allow_unknown && branch.contains("unverified"))
+
+        for (const auto& branch : step.branches) {
+            if (!allow_unknown && branch.unverified)
                 continue;
-            auto next = n;
-            if (!constrain(next, branch["conditions"]))
+            CompactNode next = n;
+            if (!constrain(next, branch.conditions))
                 continue;
             bool conflict = false;
-            for (const auto& p : branch["effects"]) {
-                const auto k = slot(p);
-                if (p["kind"] == "outcome" && !next.unknown.contains(k) &&
-                    next.values[k] != "undecided" && next.values[k] != p["value"])
+            for (const auto& eff : branch.effects) {
+                if (eff.is_outcome_pred && !next.unknown_mask.test(eff.slot_id) &&
+                    next.values[eff.slot_id] != model.undecided_value_id &&
+                    next.values[eff.slot_id] != eff.value_id) {
                     conflict = true;
+                    break;
+                }
             }
             if (conflict)
                 continue;
-            for (const auto& p : branch["effects"]) {
-                const auto k = slot(p);
-                next.values[k] = p["value"];
-                next.unknown.erase(k);
+            for (const auto& eff : branch.effects) {
+                next.values[eff.slot_id] = eff.value_id;
+                next.unknown_mask.clear(eff.slot_id);
             }
             ++next.step;
-            next.branches.push_back(n.active + "#" + step["id"].get<std::string>() + "/" +
-                                    branch["id"].get<std::string>());
-            enqueue(std::move(next), n.active, "step", step["id"], branch["id"]);
+            if (keep_path_vectors)
+                next.branches.push_back(branch.full_branch_id);
+            enqueue(std::move(next), active_id, At::Step, step.step_name, branch.branch_name);
         }
     }
     return result;
 }
-const Node* witness(const Search& search, const Json& ids)
+
+const CompactNode* witness(const Search& search, const PreparedModel& model, const Json& ids)
 {
-    for (const auto& n : search.histories)
-        if (std::all_of(ids.begin(), ids.end(), [&](const Json& id) {
-                return std::find(n.completed.begin(), n.completed.end(), id.get<std::string>()) !=
-                       n.completed.end();
-            }))
+    Bitset required(model.event_ids.texts.size());
+    for (const auto& id : ids) {
+        const auto eid = model.event_ids.find(id.get_ref<const std::string&>());
+        if (eid < 0)
+            return nullptr;
+        required.set(static_cast<std::size_t>(eid));
+    }
+    for (const auto node_idx : search.histories) {
+        const auto& n = search.nodes[node_idx];
+        if (n.completed_mask.contains_all(required))
             return &n;
+    }
     return nullptr;
 }
-const Observation* observe(const Search& search,
-                           const std::function<bool(const Observation&)>& select)
+
+struct ObservedSlotValues {
+    std::uint32_t count = 0;
+    std::array<ValueId, 4> small{};
+    std::vector<ValueId> extra;
+
+    void reset()
+    {
+        count = 0;
+        extra.clear();
+    }
+
+    void insert(ValueId v)
+    {
+        const std::uint32_t n = count < 4 ? count : 4;
+        for (std::uint32_t i = 0; i < n; ++i)
+            if (small[i] == v)
+                return;
+        if (count < 4) {
+            small[count++] = v;
+            return;
+        }
+        for (ValueId e : extra)
+            if (e == v)
+                return;
+        extra.push_back(v);
+        ++count;
+    }
+
+    bool has_match(ValueId v) const noexcept
+    {
+        const std::uint32_t n = count < 4 ? count : 4;
+        for (std::uint32_t i = 0; i < n; ++i)
+            if (small[i] == v)
+                return true;
+        for (ValueId e : extra)
+            if (e == v)
+                return true;
+        return false;
+    }
+
+    bool has_mismatch(ValueId v) const noexcept
+    {
+        if (count == 0)
+            return false;
+        return count > 1 || small[0] != v;
+    }
+};
+
+const std::vector<std::uint32_t>&
+matching_observations(const Search& search, const PreparedModel& model, const Json& metadata)
 {
-    const auto it = std::find_if(search.observations.begin(), search.observations.end(), select);
-    return it == search.observations.end() ? nullptr : &*it;
+    static const std::vector<std::uint32_t> none;
+    const auto eid = model.event_ids.find(metadata["event"].get_ref<const std::string&>());
+    if (eid < 0)
+        return none;
+    const auto& at = metadata["at"].get_ref<const std::string&>();
+    if (at == "entry" || at == "exit") {
+        // Non-step observations always have an empty branch string.
+        if (metadata.contains("branch") &&
+            !metadata["branch"].get_ref<const std::string&>().empty())
+            return none;
+        return at == "entry" ? search.entry_obs[static_cast<std::size_t>(eid)]
+                             : search.exit_obs[static_cast<std::size_t>(eid)];
+    }
+    if (at == "step") {
+        const auto step_str = metadata.value("step", "");
+        const auto sid = model.step_names.find(step_str);
+        if (sid < 0)
+            return none;
+        if (metadata.contains("branch")) {
+            const auto bid =
+                model.branch_names.find(metadata["branch"].get_ref<const std::string&>());
+            if (bid < 0)
+                return none;
+            const auto it = search.step_branch_obs.find({static_cast<std::uint32_t>(eid),
+                                                         static_cast<std::uint32_t>(sid),
+                                                         static_cast<std::uint32_t>(bid)});
+            return it == search.step_branch_obs.end() ? none : it->second;
+        }
+        const auto it = search.step_obs.find(
+            {static_cast<std::uint32_t>(eid), static_cast<std::uint32_t>(sid)});
+        return it == search.step_obs.end() ? none : it->second;
+    }
+    return none;
+}
+
+Json to_id_array(const std::vector<std::uint32_t>& ids, const StringInterner& interner)
+{
+    Json out = Json::array();
+    for (const auto id : ids)
+        out.push_back(interner.texts[id]);
+    return out;
 }
 } // namespace
+
 Json trace_story_routes(const Catalog& catalog)
 {
     std::vector<const Record*> events;
@@ -356,40 +938,96 @@ Json trace_story_routes(const Catalog& catalog)
                    record.metadata["status"] != "superseded") {
             milestones.push_back(&record);
         }
+
+    const auto model = prepare_model(catalog, events, chronology);
+    const std::size_t num_event_ids = model.event_ids.texts.size();
+
+    struct MilestoneAlts {
+        std::vector<Bitset> alternatives;
+    };
+    std::vector<MilestoneAlts> compiled_milestones;
+    compiled_milestones.reserve(milestones.size());
+    for (const auto* record : milestones) {
+        MilestoneAlts ma;
+        for (const auto& alt : record->metadata["fulfillment"]["any_of"]) {
+            Bitset mask(num_event_ids);
+            bool valid = true;
+            for (const auto& id : alt) {
+                const auto eid = model.event_ids.find(id.get_ref<const std::string&>());
+                if (eid < 0) {
+                    valid = false;
+                    break;
+                }
+                mask.set(static_cast<std::size_t>(eid));
+            }
+            if (valid)
+                ma.alternatives.push_back(std::move(mask));
+        }
+        compiled_milestones.push_back(std::move(ma));
+    }
+
     // Trace only declared/known paths; prose-dependent and partial paths are
     // reported as unknown by the existing broader coverage analysis.
-    const auto search = explore(events, chronology, baseline(catalog), false, false, true);
+    const auto search = explore(model, false, false, true, false, false);
+
+    // Emit state slots in lexicographical slot-key order, matching std::map<std::string, Json>.
+    std::vector<std::uint32_t> sorted_slots(model.slot_keys.size());
+    for (std::size_t i = 0; i < sorted_slots.size(); ++i)
+        sorted_slots[i] = static_cast<std::uint32_t>(i);
+    std::sort(sorted_slots.begin(), sorted_slots.end(), [&](std::uint32_t a, std::uint32_t b) {
+        return model.slot_keys[a] < model.slot_keys[b];
+    });
+    std::vector<Json> slot_predicates(model.slot_keys.size());
+    for (const auto s : sorted_slots)
+        slot_predicates[s] = Json::parse(model.slot_keys[s]);
+
     Json paths = Json::array();
-    std::set<std::string> seen;
+    std::unordered_map<NodeKey, bool, NodeKeyHash> seen_routes;
+    seen_routes.reserve(search.histories.size());
     constexpr std::size_t output_limit = 128;
     bool output_truncated = false;
-    for (const auto& history : search.histories) {
-        const auto contains_all = [&](const Json& ids) {
-            return std::all_of(ids.begin(), ids.end(), [&](const Json& id) {
-                return std::find(history.completed.begin(), history.completed.end(),
-                                 id.get<std::string>()) != history.completed.end();
-            });
-        };
-        if (milestones.empty() ||
-            !std::all_of(milestones.begin(), milestones.end(), [&](const Record* record) {
-                const auto& alternatives = record->metadata["fulfillment"]["any_of"];
-                return std::any_of(alternatives.begin(), alternatives.end(), contains_all);
-            }))
+    for (const auto node_idx : search.histories) {
+        const auto& history = search.nodes[node_idx];
+        if (compiled_milestones.empty() ||
+            !std::all_of(compiled_milestones.begin(), compiled_milestones.end(),
+                         [&](const MilestoneAlts& ma) {
+                             return std::any_of(ma.alternatives.begin(), ma.alternatives.end(),
+                                                [&](const Bitset& mask) {
+                                                    return history.completed_mask.contains_all(
+                                                        mask);
+                                                });
+                         }))
             continue;
-        auto completed = history.completed;
-        auto branches = history.branches;
-        std::sort(completed.begin(), completed.end());
-        std::sort(branches.begin(), branches.end());
-        const auto signature = Json::array({completed, branches, history.values}).dump();
-        if (!seen.insert(signature).second)
+
+        NodeKey route_key;
+        route_key.completed_mask = history.completed_mask;
+        route_key.values = history.values;
+        route_key.sorted_branches = history.branches;
+        std::sort(route_key.sorted_branches.begin(), route_key.sorted_branches.end());
+        if (!seen_routes.emplace(std::move(route_key), true).second)
             continue;
         if (paths.size() == output_limit) {
             output_truncated = true;
             break;
         }
+
+        std::vector<std::string> completed;
+        completed.reserve(history.completed_order.size());
+        for (const auto eid : history.completed_order)
+            completed.push_back(model.event_ids.texts[eid]);
+        std::sort(completed.begin(), completed.end());
+
+        std::vector<std::string> branches;
+        branches.reserve(history.branches.size());
+        for (const auto bid : history.branches)
+            branches.push_back(model.full_branch_names.texts[bid]);
+        std::sort(branches.begin(), branches.end());
+
         Json state = Json::array();
-        for (const auto& [slot, value] : history.values)
-            state.push_back({{"predicate", Json::parse(slot)}, {"value", value}});
+        for (const auto s : sorted_slots)
+            if (history.values[s] != kAbsentValue)
+                state.push_back({{"predicate", slot_predicates[s]},
+                                 {"value", model.value_json[history.values[s]]}});
         paths.push_back({{"events", completed}, {"branches", branches}, {"state", state}});
     }
     return {{"histories", paths},
@@ -397,26 +1035,32 @@ Json trace_story_routes(const Catalog& catalog)
             {"stateLimit", 4096},
             {"outputLimit", output_limit}};
 }
-Json analyze(Catalog& catalog)
+
+Json analyze(Catalog& catalog, bool include_narrative_state)
 {
     validate_state(catalog);
     const bool invalid = !catalog.diagnostics.empty();
     std::vector<const Record*> events;
     Graph chronology, required;
+    std::unordered_map<std::string_view, const Record*> by_id;
+    std::unordered_map<std::string_view, std::size_t> event_id_counts;
+    by_id.reserve(catalog.records.size());
     for (const auto& r : catalog.records) {
         const auto& e = r.metadata;
+        const auto& id_str = e["id"].get_ref<const std::string&>();
+        by_id.try_emplace(id_str, &r);
         if (e["type"] != "event")
             continue;
         events.push_back(&r);
-        const auto id = e["id"].get<std::string>();
-        chronology[id] = e["after"].get<std::vector<std::string>>();
+        ++event_id_counts[id_str];
+        chronology[id_str] = e["after"].get<std::vector<std::string>>();
         const auto& routes = e["prerequisites"]["any_of"];
         if (!routes.empty())
             for (const auto& predecessor : routes[0]["completed"])
                 if (std::all_of(routes.begin(), routes.end(), [&](const Json& route) {
                         return contains(route["completed"], predecessor);
                     }))
-                    required[id].push_back(predecessor);
+                    required[id_str].push_back(predecessor);
     }
     for (const auto* r : events) {
         const auto id = r->metadata["id"].get<std::string>();
@@ -430,15 +1074,29 @@ Json analyze(Catalog& catalog)
                                        " form a cycle; revise the cyclic edge.",
                                    "/" + std::string(field));
     }
-    const auto initial = baseline(catalog);
-    const auto definite = explore(events, chronology, initial, false, false);
-    const auto possible = explore(events, chronology, initial, true, false);
-    const bool unfinished = std::any_of(events.begin(), events.end(),
-                                        [](const Record* r) { return partial(r->metadata); });
-    const auto optimistic =
-        unfinished ? explore(events, chronology, initial, true, true) : possible;
+
+    const auto model = prepare_model(catalog, events, chronology);
+    const auto definite = explore(model, false, false, false, true, true);
+    std::optional<Search> possible_storage;
+    if (model.has_unverified)
+        possible_storage = explore(model, true, false, false, false, true);
+    const Search& possible = possible_storage ? *possible_storage : definite;
+    std::optional<Search> optimistic_storage;
+    if (model.has_partial)
+        optimistic_storage = explore(model, true, true, false, false, true);
+    const Search& optimistic = optimistic_storage ? *optimistic_storage : possible;
     const bool truncated = definite.truncated || possible.truncated || optimistic.truncated;
-    auto finding = [&](std::string status, const Node* proof = nullptr) {
+
+    auto find_record = [&](const Json& id_json) -> const Record* {
+        if (!id_json.is_string())
+            return nullptr;
+        const auto it = by_id.find(id_json.get_ref<const std::string&>());
+        return it == by_id.end() ? nullptr : it->second;
+    };
+
+    auto finding_from_vectors = [&](std::string status,
+                                    const std::vector<std::uint32_t>* completed_order,
+                                    const std::vector<std::uint32_t>* branch_order) {
         Json value = {
             {"status", status},
             {"action", status == "reachable" ? "Review this structural witness against prose "
@@ -450,28 +1108,38 @@ Json analyze(Catalog& catalog)
                            ? "Complete the partial Event dependencies before claiming coverage."
                            : "Repair invalid input, resolve unverified conditions, or reduce the "
                              "cluster below the 4096-state budget."}};
-        if (proof && !invalid) {
-            value["witness"] = proof->completed;
-            value["branches"] = proof->branches;
+        if (completed_order && !invalid) {
+            value["witness"] = to_id_array(*completed_order, model.event_ids);
+            value["branches"] = to_id_array(*branch_order, model.full_branch_names);
         }
         return value;
     };
+    auto finding = [&](std::string status, const CompactNode* proof = nullptr) {
+        return finding_from_vectors(std::move(status), proof ? &proof->completed_order : nullptr,
+                                    proof ? &proof->branches : nullptr);
+    };
+    auto finding_obs = [&](std::string status, const Observation* proof) {
+        return finding_from_vectors(std::move(status), proof ? &proof->completed_order : nullptr,
+                                    proof ? &proof->branches : nullptr);
+    };
+
     auto assess = [&](const Json& ids) {
         if (invalid)
             return finding("unverified");
-        if (const auto* proof = witness(definite, ids)) {
+        if (const auto* proof = witness(definite, model, ids)) {
             const bool pending = std::any_of(ids.begin(), ids.end(), [&](const Json& id) {
-                const auto* r = catalog.find(id);
+                const auto* r = find_record(id);
                 return r && partial(r->metadata);
             });
             return finding(pending ? "incomplete" : "reachable", proof);
         }
-        if (witness(possible, ids))
+        if (&possible != &definite && witness(possible, model, ids))
             return finding("unverified");
-        if (witness(optimistic, ids))
+        if (&optimistic != &possible && witness(optimistic, model, ids))
             return finding("incomplete");
         return finding(truncated ? "unverified" : "impossible");
     };
+
     Json result = {
         {"level", "event-progression"},
         {"eventProgress", empty},
@@ -483,6 +1151,7 @@ Json analyze(Catalog& catalog)
         {"search", {{"limit", 4096}, {"truncated", truncated}}},
         {"unverified",
          {"prose-only-conditions", "narrative-quality", "story-completeness", "engine-behavior"}}};
+
     auto publish = [&](const Record& r, const std::string& pointer, Json value,
                        const std::string& code) {
         if (value["status"] == "impossible")
@@ -492,7 +1161,18 @@ Json analyze(Catalog& catalog)
                            pointer);
         return catalog.located(r, pointer, std::move(value));
     };
-    for (const auto* r : events) {
+
+    auto first_branch_obs = [&](const Search& search,
+                                const StepBranchKey& key) -> const Observation* {
+        const auto it = search.step_branch_obs.find(key);
+        if (it == search.step_branch_obs.end() || it->second.empty())
+            return nullptr;
+        return &search.observations[it->second.front()];
+    };
+
+    for (std::size_t ev_idx = 0; ev_idx < events.size(); ++ev_idx) {
+        const auto* r = events[ev_idx];
+        const auto& ce = model.events[ev_idx];
         const auto& e = r->metadata;
         auto event = assess(Json::array({e["id"]}));
         event["id"] = e["id"];
@@ -511,23 +1191,22 @@ Json analyze(Catalog& catalog)
             unknown(e["prerequisites"]["any_of"][i], "/prerequisites/any_of/" + std::to_string(i));
         for (std::size_t i = 0; i < e["steps"].size(); ++i) {
             const auto& s = e["steps"][i];
+            const auto& cs = ce.steps[i];
             for (std::size_t j = 0; j < s["branches"].size(); ++j) {
                 const auto& b = s["branches"][j];
+                const auto& cb = cs.branches[j];
                 const auto path = "/steps/" + std::to_string(i) + "/branches/" + std::to_string(j);
                 unknown(b, path);
-                auto select = [&](const Observation& o) {
-                    return o.event == e["id"].get<std::string>() &&
-                           o.step == s["id"].get<std::string>() &&
-                           o.branch == b["id"].get<std::string>();
-                };
-                const auto* proof = observe(definite, select);
-                const auto status = invalid ? "unverified"
-                                    : proof ? partial(e) ? "incomplete" : "reachable"
-                                    : observe(possible, select)   ? "unverified"
-                                    : observe(optimistic, select) ? "incomplete"
-                                    : truncated                   ? "unverified"
-                                                                  : "impossible";
-                auto branch = finding(status, proof ? &proof->node : nullptr);
+                const StepBranchKey key{ce.event_id, cs.step_name, cb.branch_name};
+                const auto* proof = first_branch_obs(definite, key);
+                const auto status =
+                    invalid ? "unverified"
+                    : proof ? ce.is_partial ? "incomplete" : "reachable"
+                    : (&possible != &definite && first_branch_obs(possible, key))     ? "unverified"
+                    : (&optimistic != &possible && first_branch_obs(optimistic, key)) ? "incomplete"
+                    : truncated                                                       ? "unverified"
+                                : "impossible";
+                auto branch = finding_obs(status, proof);
                 branch["event"] = e["id"];
                 branch["step"] = s["id"];
                 branch["branch"] = b["id"];
@@ -535,20 +1214,42 @@ Json analyze(Catalog& catalog)
             }
         }
     }
+
+    // Reusable buffers for narrative-position value aggregation.
+    std::vector<ObservedSlotValues> def_agg(model.domain_slot_count);
+    std::vector<ObservedSlotValues> pos_agg(model.domain_slot_count);
+    std::vector<std::uint32_t> def_seen_node(definite.nodes.size(), 0);
+    std::vector<std::uint32_t> pos_seen_node(possible.nodes.size(), 0);
+    std::uint32_t agg_generation = 0;
+
+    auto aggregate_values = [&](const Search& search, const std::vector<std::uint32_t>& obs_list,
+                                std::vector<ObservedSlotValues>& agg,
+                                std::vector<std::uint32_t>& seen_node, std::uint32_t gen) {
+        for (auto& slot_vals : agg)
+            slot_vals.reset();
+        for (const auto obs_idx : obs_list) {
+            const auto node_idx = search.observations[obs_idx].node_idx;
+            if (seen_node[node_idx] == gen)
+                continue;
+            seen_node[node_idx] = gen;
+            const auto& values = search.nodes[node_idx].values;
+            for (std::uint32_t s = 0; s < model.domain_slot_count; ++s)
+                agg[s].insert(values[s]);
+        }
+    };
+
     for (const auto& r : catalog.records) {
         const auto& m = r.metadata;
-        if (m["type"] == "milestone") {
+        const auto& type = m["type"].get_ref<const std::string&>();
+        if (type == "milestone") {
             Json routes = empty;
             bool resolved = true;
             for (std::size_t i = 0; i < m["fulfillment"]["any_of"].size(); ++i) {
                 const auto& ids = m["fulfillment"]["any_of"][i];
-                for (const auto& id : ids)
-                    resolved =
-                        resolved && std::count_if(catalog.records.begin(), catalog.records.end(),
-                                                  [&](const Record& item) {
-                                                      return item.metadata["id"] == id &&
-                                                             item.metadata["type"] == "event";
-                                                  }) == 1;
+                for (const auto& id : ids) {
+                    const auto it = event_id_counts.find(id.get_ref<const std::string&>());
+                    resolved = resolved && it != event_id_counts.end() && it->second == 1;
+                }
                 auto route = assess(ids);
                 route["alternative"] = i;
                 routes.push_back(publish(r, "/fulfillment/any_of/" + std::to_string(i), route,
@@ -558,52 +1259,71 @@ Json analyze(Catalog& catalog)
                                                  {"alternatives", routes.size()},
                                                  {"referencesResolved", resolved},
                                                  {"routes", routes}});
-        }
-        if (m["type"] == "puzzle") {
+        } else if (type == "puzzle") {
             Json solutions = empty;
             std::vector<std::pair<std::string, std::string>> sources;
+            Bitset source_events_mask(model.event_ids.texts.size());
             bool pending_clues = false;
             for (const auto& clue : m["clues"]) {
-                const auto* content = catalog.find(clue);
+                const auto* content = find_record(clue);
                 if (!content || content->metadata["type"] != "authored-content")
                     continue;
                 pending_clues = pending_clues ||
                                 (partial(content->metadata) && content->metadata["events"].empty());
-                for (const auto& event : content->metadata["events"])
-                    sources.emplace_back(clue, event);
+                for (const auto& event : content->metadata["events"]) {
+                    const auto& event_str = event.get_ref<const std::string&>();
+                    sources.emplace_back(clue.get<std::string>(), event_str);
+                    const auto eid = model.event_ids.find(event_str);
+                    if (eid >= 0)
+                        source_events_mask.set(static_cast<std::size_t>(eid));
+                }
             }
+            auto find_prior_obs = [&](const Search& search,
+                                      std::int32_t solution_eid) -> const Observation* {
+                if (solution_eid < 0)
+                    return nullptr;
+                for (const auto obs_idx :
+                     search.entry_obs[static_cast<std::size_t>(solution_eid)]) {
+                    const auto& obs = search.observations[obs_idx];
+                    if (search.nodes[obs.node_idx].completed_mask.intersects(source_events_mask))
+                        return &obs;
+                }
+                return nullptr;
+            };
             for (std::size_t i = 0; i < m["solutions"].size(); ++i) {
                 const auto id = m["solutions"][i].get<std::string>();
                 auto solution = assess(Json::array({id}));
                 solution["event"] = id;
                 solution = publish(r, "/solutions/" + std::to_string(i), solution,
                                    "unobtainable-puzzle-solution");
-                auto prior = [&](const Observation& o) {
-                    return o.event == id && o.at == "entry" &&
-                           std::any_of(sources.begin(), sources.end(), [&](const auto& source) {
-                               return std::find(o.node.completed.begin(), o.node.completed.end(),
-                                                source.second) != o.node.completed.end();
-                           });
-                };
-                const auto* proof = observe(definite, prior);
+                const auto solution_eid = model.event_ids.find(id);
+                const auto* proof = find_prior_obs(definite, solution_eid);
                 const bool in_solution =
                     std::any_of(sources.begin(), sources.end(),
                                 [&](const auto& source) { return source.second == id; });
-                const auto status = invalid                                        ? "unverified"
-                                    : m["clues"].empty() || m["solutions"].empty() ? "incomplete"
-                                    : proof                                        ? "reachable"
-                                    : observe(possible, prior) || in_solution      ? "unverified"
-                                    : observe(optimistic, prior) || pending_clues  ? "incomplete"
-                                    : truncated                                    ? "unverified"
-                                                                                   : "impossible";
-                auto access = finding(status, proof ? &proof->node : nullptr);
+                const auto status =
+                    invalid                                        ? "unverified"
+                    : m["clues"].empty() || m["solutions"].empty() ? "incomplete"
+                    : proof                                        ? "reachable"
+                    : ((&possible != &definite && find_prior_obs(possible, solution_eid)) ||
+                       in_solution)
+                        ? "unverified"
+                    : ((&optimistic != &possible && find_prior_obs(optimistic, solution_eid)) ||
+                       pending_clues)
+                        ? "incomplete"
+                    : truncated ? "unverified"
+                                : "impossible";
+                auto access = finding_obs(status, proof);
                 access["availableClues"] = empty;
-                if (proof)
-                    for (const auto& [clue, event] : sources)
-                        if (std::find(proof->node.completed.begin(), proof->node.completed.end(),
-                                      event) != proof->node.completed.end() &&
+                if (proof) {
+                    const auto& completed_mask = definite.nodes[proof->node_idx].completed_mask;
+                    for (const auto& [clue, event] : sources) {
+                        const auto eid = model.event_ids.find(event);
+                        if (eid >= 0 && completed_mask.test(static_cast<std::size_t>(eid)) &&
                             !contains(access["availableClues"], clue))
                             access["availableClues"].push_back(clue);
+                    }
+                }
                 if (access["status"] == "impossible")
                     catalog.report(r, "unobtainable-puzzle-clue",
                                    m["id"].get<std::string>() +
@@ -614,53 +1334,66 @@ Json analyze(Catalog& catalog)
                 solutions.push_back(solution);
             }
             result["puzzleSolutions"].push_back({{"id", m["id"]}, {"solutions", solutions}});
-        }
-        if (m["type"] == "narrative-position") {
-            auto selects = [&](const Observation& o) {
-                return o.event == m["event"].get<std::string>() &&
-                       o.at == m["at"].get<std::string>() &&
-                       (m["at"] != "step" || o.step == m.value("step", "")) &&
-                       (!m.contains("branch") || o.branch == m["branch"].get<std::string>());
-            };
-            const auto* target = catalog.find(m["event"]);
+        } else if (type == "narrative-position" && include_narrative_state) {
+            const auto& def_obs = matching_observations(definite, model, m);
+            const auto& pos_obs =
+                (&possible == &definite) ? def_obs : matching_observations(possible, model, m);
+            const auto& opt_obs =
+                (&optimistic == &possible) ? pos_obs : matching_observations(optimistic, model, m);
+
+            const auto* target = find_record(m["event"]);
             const bool incomplete = partial(m) || (target && partial(target->metadata));
-            const auto count = [&](const Search& search) {
-                return std::count_if(search.observations.begin(), search.observations.end(),
-                                     selects);
-            };
-            const bool incomplete_path = count(optimistic) > count(possible) ||
-                                         observe(optimistic, [&](const Observation& o) {
-                                             return selects(o) && !o.node.unknown.empty();
-                                         });
-            const bool known = observe(definite, selects);
+            bool incomplete_path = opt_obs.size() > pos_obs.size();
+            if (!incomplete_path && (&optimistic != &possible || model.has_partial)) {
+                for (const auto obs_idx : opt_obs) {
+                    if (optimistic.nodes[optimistic.observations[obs_idx].node_idx]
+                            .unknown_mask.any()) {
+                        incomplete_path = true;
+                        break;
+                    }
+                }
+            }
+            const bool known = !def_obs.empty();
             const auto status = invalid                                     ? "unverified"
                                 : incomplete || (!known && incomplete_path) ? "incomplete"
                                 : known                                     ? "reachable"
-                                : observe(possible, selects) || truncated   ? "unverified"
+                                : !pos_obs.empty() || truncated             ? "unverified"
                                                                             : "impossible";
             Json state = empty;
-            for (const auto& predicate : initial.domain) {
-                const auto key = slot(predicate);
-                auto has = [&](const Search& search, bool match) {
-                    return observe(search, [&](const Observation& o) {
-                               const auto it = o.node.values.find(key);
-                               return selects(o) && ((it != o.node.values.end() &&
-                                                      it->second == predicate["value"]) == match);
-                           }) != nullptr;
-                };
-                const bool yes = has(definite, true), no = has(definite, false);
-                const auto classification = invalid || incomplete || incomplete_path ? "unverified"
-                                            : yes && no                              ? "conditional"
-                                            : truncated || !known || has(possible, !yes)
-                                                ? "unverified"
-                                            : yes ? "guaranteed"
-                                                  : "unavailable";
-                state.push_back({{"predicate", predicate}, {"status", classification}});
+            const bool all_unverified = invalid || incomplete || incomplete_path || !known;
+            if (all_unverified) {
+                for (const auto& dp : model.domain)
+                    state.push_back({{"predicate", dp.predicate}, {"status", "unverified"}});
+            } else {
+                ++agg_generation;
+                aggregate_values(definite, def_obs, def_agg, def_seen_node, agg_generation);
+                const bool need_possible = !truncated && (&possible != &definite);
+                if (need_possible)
+                    aggregate_values(possible, pos_obs, pos_agg, pos_seen_node, agg_generation);
+                for (const auto& dp : model.domain) {
+                    const auto& def_slot = def_agg[dp.slot_id];
+                    const bool yes = def_slot.has_match(dp.value_id);
+                    const bool no = def_slot.has_mismatch(dp.value_id);
+                    const char* classification = nullptr;
+                    if (yes && no) {
+                        classification = "conditional";
+                    } else if (truncated) {
+                        classification = "unverified";
+                    } else if (need_possible &&
+                               (yes ? pos_agg[dp.slot_id].has_mismatch(dp.value_id)
+                                    : pos_agg[dp.slot_id].has_match(dp.value_id))) {
+                        classification = "unverified";
+                    } else {
+                        classification = yes ? "guaranteed" : "unavailable";
+                    }
+                    state.push_back({{"predicate", dp.predicate}, {"status", classification}});
+                }
             }
             result["narrativeState"].push_back(
                 catalog.located(r, "/at", {{"id", m["id"]}, {"status", status}, {"state", state}}));
         }
     }
+
     bool minimum = !result["milestoneRoutes"].empty();
     for (const auto& milestone : result["milestoneRoutes"])
         minimum = minimum && std::any_of(milestone["routes"].begin(), milestone["routes"].end(),

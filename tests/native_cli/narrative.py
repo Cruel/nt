@@ -755,3 +755,203 @@ The repair supplies are ready.
         assert readiness(story, *args, code=2)['diagnostics'][0]['code'] == 'CLI_USAGE'
     assert readiness(story, '--project', str(root), code=2)['diagnostics'][0]['code'] == 'CLI_USAGE'
     print('Native readiness: staged minimums, status scopes, focused cluster, changed prerequisite, and errors passed.')
+
+    # Regression coverage for indexed progression aggregation semantics:
+    # definite/possible/optimistic classification, branch-specific vs step-wide
+    # positions, duplicate-state branch witnesses, truncated conditional states,
+    # and status-scoped readiness non-reuse with superseded records.
+    agg = root / 'aggregation-semantics'
+    shutil.copytree(planning / '04-composition', agg)
+    (agg / 'facts').mkdir()
+    for fname in ('signal', 'ambient'):
+        (agg / f'facts/{fname}.md').write_text(f'''---
+schema: '0.1'
+type: fact
+id: fact.{fname}
+title: Fact {fname}
+status: draft
+decisions: []
+initial: false
+---
+Declared boolean fact {fname}.
+''', encoding='utf-8')
+    (agg / 'events/restore-bell.md').write_text('''---
+schema: '0.1'
+type: event
+id: event.restore-bell
+title: Branching bell restoration
+status: draft
+decisions: []
+participants: []
+arcs: [arc.warning]
+consequences: [The bell state branches]
+after: []
+prerequisites:
+  any_of:
+    - completed: []
+      not_completed: []
+steps:
+  - id: decide
+    branches:
+      - id: quiet
+        conditions: []
+        effects: []
+      - id: steady
+        conditions: []
+        effects: []
+      - id: loud
+        conditions: []
+        effects:
+          - kind: truth
+            fact: fact.signal
+            value: true
+---
+Three definite branches where quiet and steady produce identical state.
+''', encoding='utf-8')
+    (agg / 'narrative-positions').mkdir()
+    for pid, extra_fields in [
+        ('step-all', 'at: step\nstep: decide'),
+        ('step-quiet', 'at: step\nstep: decide\nbranch: quiet'),
+        ('step-loud', 'at: step\nstep: decide\nbranch: loud'),
+        ('at-exit', 'at: exit'),
+    ]:
+        (agg / f'narrative-positions/{pid}.md').write_text(f'''---
+schema: '0.1'
+type: narrative-position
+id: narrative-position.{pid}
+title: Position {pid}
+status: draft
+decisions: []
+event: event.restore-bell
+{extra_fields}
+---
+Observation point {pid}.
+''', encoding='utf-8')
+
+    def truth_statuses(cov, pos_id):
+        row = next(p for p in cov['narrativeState'] if p['id'] == pos_id)
+        return row['status'], {
+            (s['predicate']['fact'], s['predicate']['value']): s['status']
+            for s in row['state'] if s['predicate']['kind'] == 'truth'
+        }
+
+    base_cov = validate(agg)['catalog']['coverage']
+    # Duplicate-state branches quiet & steady must each preserve their own branch witness.
+    by_branch = {(b['event'], b['step'], b['branch']): b for b in base_cov['branchProgress']}
+    assert by_branch[('event.restore-bell', 'decide', 'quiet')]['status'] == 'reachable'
+    assert by_branch[('event.restore-bell', 'decide', 'steady')]['status'] == 'reachable'
+    assert by_branch[('event.restore-bell', 'decide', 'quiet')]['branches'][-1] == 'event.restore-bell#decide/quiet'
+    assert by_branch[('event.restore-bell', 'decide', 'steady')]['branches'][-1] == 'event.restore-bell#decide/steady'
+    # Step-wide position sees both false and true for fact.signal -> conditional;
+    # branch-specific positions isolate each branch's exact state.
+    assert truth_statuses(base_cov, 'narrative-position.step-all') == ('reachable', {
+        ('fact.signal', True): 'conditional', ('fact.signal', False): 'conditional',
+        ('fact.ambient', True): 'unavailable', ('fact.ambient', False): 'guaranteed',
+    })
+    assert truth_statuses(base_cov, 'narrative-position.step-quiet') == ('reachable', {
+        ('fact.signal', True): 'unavailable', ('fact.signal', False): 'guaranteed',
+        ('fact.ambient', True): 'unavailable', ('fact.ambient', False): 'guaranteed',
+    })
+    assert truth_statuses(base_cov, 'narrative-position.step-loud') == ('reachable', {
+        ('fact.signal', True): 'guaranteed', ('fact.signal', False): 'unavailable',
+        ('fact.ambient', True): 'unavailable', ('fact.ambient', False): 'guaranteed',
+    })
+
+    # An unverified branch diverges possible from definite: fact.signal becomes
+    # unverified at exit while invariant fact.ambient remains guaranteed/unavailable.
+    event_file = agg / 'events/restore-bell.md'
+    orig_event = event_file.read_text(encoding='utf-8')
+    event_file.write_text(orig_event.replace(
+        '      - id: loud\n        conditions: []\n',
+        '      - id: loud\n        unverified: Depends on weather prose.\n        conditions: []\n'
+    ), encoding='utf-8')
+    unv_cov = validate(agg)['catalog']['coverage']
+    assert truth_statuses(unv_cov, 'narrative-position.at-exit') == ('reachable', {
+        ('fact.signal', True): 'unverified', ('fact.signal', False): 'unverified',
+        ('fact.ambient', True): 'unavailable', ('fact.ambient', False): 'guaranteed',
+    })
+    assert truth_statuses(unv_cov, 'narrative-position.step-loud')[0] == 'unverified'
+    assert all(v == 'unverified' for v in truth_statuses(unv_cov, 'narrative-position.step-loud')[1].values())
+    event_file.write_text(orig_event, encoding='utf-8')
+
+    # A partial predecessor injects unknown slots on optimistic paths -> all predicates unverified.
+    (agg / 'events/partial-pre.md').write_text('''---
+schema: '0.1'
+type: event
+id: event.partial-pre
+title: Unfinished preparation
+status: draft
+completeness: partial
+decisions: []
+participants: []
+arcs: [arc.warning]
+consequences: [Unfinished prep]
+after: []
+prerequisites:
+  any_of:
+    - completed: []
+      not_completed: []
+steps: []
+---
+Partial predecessor event.
+''', encoding='utf-8')
+    opt_cov = validate(agg)['catalog']['coverage']
+    assert truth_statuses(opt_cov, 'narrative-position.at-exit')[0] == 'reachable'
+    assert all(v == 'unverified' for v in truth_statuses(opt_cov, 'narrative-position.at-exit')[1].values())
+    (agg / 'events/partial-pre.md').unlink()
+
+    # Superseded record must not leak full-catalog analysis into design readiness.
+    (agg / 'events/superseded-extra.md').write_text('''---
+schema: '0.1'
+type: event
+id: event.superseded-extra
+title: Retired event
+status: superseded
+decisions: []
+participants: []
+arcs: [arc.warning]
+consequences: [Retired path]
+after: []
+prerequisites:
+  any_of:
+    - completed: []
+      not_completed: []
+steps: []
+---
+Superseded event.
+''', encoding='utf-8')
+    sup_combined = combined(agg, '--stage', 'composition', '--view', 'design')
+    sup_separate = readiness(agg, '--stage', 'composition', '--view', 'design')
+    assert sup_combined['readiness'] == sup_separate['readiness']
+    assert sup_combined['readiness']['design']['stages']['composition']['minimum'] == 'passed'
+    (agg / 'events/superseded-extra.md').unlink()
+
+    # Under search truncation, definite disagreement (yes && no) still classifies
+    # as conditional, while invariant slots fall back to unverified.
+    for idx in range(13):
+        (agg / f'events/pad-{idx}.md').write_text(f'''---
+schema: '0.1'
+type: event
+id: event.pad-{idx}
+title: Independent pad {idx}
+status: draft
+decisions: []
+participants: []
+arcs: []
+consequences: [Independent action]
+after: []
+prerequisites:
+  any_of:
+    - completed: []
+      not_completed: []
+steps: []
+---
+Independent event {idx}.
+''', encoding='utf-8')
+    trunc_cov = validate(agg)['catalog']['coverage']
+    assert trunc_cov['search']['truncated'] is True
+    assert truth_statuses(trunc_cov, 'narrative-position.step-all') == ('reachable', {
+        ('fact.signal', True): 'conditional', ('fact.signal', False): 'conditional',
+        ('fact.ambient', True): 'unverified', ('fact.ambient', False): 'unverified',
+    })
+    print('Indexed progression aggregation, witness ordering, truncation and scope-reuse regressions passed.')

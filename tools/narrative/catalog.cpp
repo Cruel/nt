@@ -15,9 +15,18 @@
 #include <regex>
 #include <set>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace noveltea::narrative {
 namespace {
+const std::regex& cached_regex(const std::string& pattern)
+{
+    thread_local std::unordered_map<std::string, std::regex> cache;
+    const auto it = cache.find(pattern);
+    if (it != cache.end())
+        return it->second;
+    return cache.emplace(pattern, std::regex(pattern)).first->second;
+}
 bool valid_utf8(std::string_view bytes)
 {
     for (std::size_t i = 0; i < bytes.size();) {
@@ -303,7 +312,8 @@ bool admit(Json& value, const Json& schema, Catalog& catalog, const Record& reco
                 valid = error("Text must be nonempty.");
         }
         if (schema.contains("pattern") &&
-            !std::regex_search(string, std::regex(schema["pattern"].get<std::string>())))
+            !std::regex_search(string,
+                               cached_regex(schema["pattern"].get_ref<const std::string&>())))
             valid =
                 error("Expected an identifier matching " + schema["pattern"].get<std::string>());
     }
@@ -454,11 +464,16 @@ const Record* Catalog::find(const std::string& id) const
                                  [&](const Record& r) { return r.metadata["id"] == id; });
     return it == records.end() ? nullptr : &*it;
 }
+const Json& parsed_contract()
+{
+    static const Json contract = Json::parse(contract_source);
+    return contract;
+}
 Catalog read_catalog(const std::filesystem::path& root,
                      const std::map<std::string, std::string>* sources)
 {
     Catalog catalog;
-    const auto contract = Json::parse(contract_source);
+    const auto& contract = parsed_contract();
     const auto& schema = contract["record"];
     Record root_record{".", {}, {}, {}, {{"", {1, 1}}}};
     std::vector<std::filesystem::path> paths;
@@ -609,9 +624,9 @@ Json validate(const std::filesystem::path& root, const std::string& base,
     // diagnostics are appended, matching the standalone readiness contract.
     const auto readiness_result =
         readiness ? readiness_from_catalog(catalog, readiness->stage, readiness->view,
-                                           readiness->milestones)
+                                           readiness->milestones, &coverage)
                   : Json(nullptr);
-    const auto contract = Json::parse(contract_source);
+    const auto& contract = parsed_contract();
     Json records = Json::array();
     for (const auto& r : catalog.records)
         records.push_back({{"path", r.path}, {"metadata", r.metadata}, {"body", r.body}});

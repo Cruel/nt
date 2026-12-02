@@ -1,6 +1,5 @@
 #include "catalog.hpp"
 #include "catalog_internal.hpp"
-#include "generated/contract.hpp"
 #include "metrics_routes.hpp"
 
 #include <noveltea/core/fingerprint.hpp>
@@ -35,7 +34,7 @@ Json metrics_report(const std::filesystem::path& root)
 {
     auto catalog = read_catalog(root);
     const auto evidence = analyze(catalog);
-    const auto contract = Json::parse(contract_source);
+    const auto& contract = parsed_contract();
 
     Json revisions = Json::array();
     std::string identity;

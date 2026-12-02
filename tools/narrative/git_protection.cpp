@@ -395,7 +395,7 @@ Snapshot baseline(const fs::path& root, const std::string& revision)
         if (!catalog.diagnostics.empty())
             throw std::runtime_error(
                 "Baseline Story has invalid or unsupported historical metadata.");
-        (void)analyze(catalog);
+        (void)analyze(catalog, /*include_narrative_state=*/false);
         if (!catalog.diagnostics.empty())
             throw std::runtime_error(
                 "Baseline Story does not satisfy the current narrative contract.");
