@@ -13,7 +13,13 @@ template<class Id> Id identifier(std::string value) { return Id::create(std::mov
 // Length-prefix every semantic component so different compound keys cannot alias.
 template<class... Ids> std::string qualified(std::string kind, const Ids&... ids)
 {
-    ((kind += "-" + std::to_string(ids.text().size()) + "-" + ids.text()), ...);
+    const auto append = [&](const auto& id) {
+        kind.push_back('-');
+        kind += std::to_string(id.text().size());
+        kind.push_back('-');
+        kind += id.text();
+    };
+    (append(ids), ...);
     return kind;
 }
 
