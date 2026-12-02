@@ -522,6 +522,23 @@ int main(int argc, char** argv)
     if (const char* frames = std::getenv("NOVELTEA_PLAYER_SMOKE_FRAMES")) {
         player_tooling.frame_limit = static_cast<std::uint32_t>(std::strtoul(frames, nullptr, 10));
     }
+#if !defined(__EMSCRIPTEN__) && !defined(SDL_PLATFORM_ANDROID)
+    const char* smoke_screenshot = std::getenv("NOVELTEA_PLAYER_SMOKE_SCREENSHOT");
+    if (smoke_screenshot && *smoke_screenshot && player_tooling.frame_limit == 0) {
+        std::fprintf(stderr, "[player] smoke screenshot requires a nonzero frame limit\n");
+        return 2;
+    }
+    if (smoke_screenshot && *smoke_screenshot) {
+        std::error_code screenshot_error;
+        if (std::filesystem::exists(smoke_screenshot, screenshot_error) || screenshot_error) {
+            std::fprintf(stderr, "[player] smoke screenshot requires a fresh output path\n");
+            return 2;
+        }
+        player_tooling.fixed_delta_seconds = 1.0 / 60.0;
+        player_tooling.enable_debug_ui = false;
+        player_tooling.fps_cap = 0;
+    }
+#endif
 #endif
     const bool initialized =
         noveltea::EngineTooling::initialize(*engine, platform, engine_config, player_tooling);
@@ -552,6 +569,29 @@ int main(int argc, char** argv)
     emscripten_set_main_loop_arg(web_main_loop, state, 0, true);
     return 0;
 #else
+#if !defined(NDEBUG) && !defined(SDL_PLATFORM_ANDROID)
+    if (smoke_screenshot && *smoke_screenshot) {
+        std::uint32_t frame = 0;
+        bool requested = false;
+        while (engine->is_running()) {
+            if (!requested && ++frame >= player_tooling.frame_limit) {
+                requested = noveltea::EngineTooling::request_screenshot(*engine, smoke_screenshot);
+                if (!requested) {
+                    std::fprintf(stderr, "[player] smoke screenshot request was rejected\n");
+                    engine->shutdown();
+                    return 4;
+                }
+            }
+            engine->tick();
+        }
+        engine->shutdown();
+        if (!requested || !std::filesystem::is_regular_file(smoke_screenshot, error) || error) {
+            std::fprintf(stderr, "[player] smoke screenshot was not written\n");
+            return 4;
+        }
+        return 0;
+    }
+#endif
     const int result = engine->run();
     engine->shutdown();
     return result;

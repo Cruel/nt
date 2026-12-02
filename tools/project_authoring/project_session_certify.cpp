@@ -100,13 +100,13 @@ data:
             "Native Project admits Stage record");
     const std::string position = "/stages/viewport-cert/data/nodes/1/transform/position";
     const auto revision = project->working_revision();
-    const auto moved = project->patch(revision, {{RoomPatch::Operation::Replace, position,
-                                                "[1,2,3]"}});
+    const auto moved =
+        project->patch(revision, {{RoomPatch::Operation::Replace, position, "[1,2,3]"}});
     require(moved.accepted && moved.snapshot.working_revision == revision + 1,
             "Stage move accepted as one native revision: " + moved.error);
     require(read(path) == original, "Stage drag release does not write source before Save");
-    const auto stale = project->patch(revision, {{RoomPatch::Operation::Replace, position,
-                                                "[9,9,9]"}});
+    const auto stale =
+        project->patch(revision, {{RoomPatch::Operation::Replace, position, "[9,9,9]"}});
     require(!stale.accepted && project->working_revision() == revision + 1,
             "Stale Stage drag is rejected without advancing revision");
     const auto undone = project->patch(project->working_revision(),
@@ -121,9 +121,10 @@ data:
     auto reopened = ProjectSession::open(temp.root, error);
     require(reopened && reopened->inspect_record("stages/viewport-cert").accepted,
             "Saved Stage is admitted after reopening: " + error);
-    const auto document = Json::parse(reopened->record_snapshots().at("stages/viewport-cert").normalized_json);
-    require(document.at("data").at("nodes").at(1)
-                .at("transform").at("position") == Json::parse("[1,2,3]"),
+    const auto document =
+        Json::parse(reopened->record_snapshots().at("stages/viewport-cert").normalized_json);
+    require(document.at("data").at("nodes").at(1).at("transform").at("position") ==
+                Json::parse("[1,2,3]"),
             "Reopened Stage retains committed transform");
 }
 

@@ -1,0 +1,31 @@
+id: layers
+label: Layered content
+data:
+  nodes:
+    - id: far
+      bounds: {x: 200, "y": 180, width: 240, height: 240}
+      zpos: 1000
+      zzoom: true
+      visual: {kind: image, image: blue}
+    - id: near
+      bounds: {x: 200, "y": 540, width: 240, height: 240}
+      zpos: 0
+      visual: {kind: image, image: red}
+    - id: tile-left
+      transform: {position: [760, 180, 0]}
+      composition: tile
+    - id: tile-right
+      transform: {position: [1240, 180, 0]}
+      composition: tile
+    - id: flat
+      transform: {position: [760, 540, 0]}
+      flatten: true
+      gridMesh: {columns: 2, rows: 2}
+      flattenMaterialApplication: {material: tint, parameters: {}, textures: {}}
+      children:
+        - id: base
+          bounds: {x: 0, "y": 0, width: 480, height: 240}
+          visual: {kind: image, image: white}
+        - id: inset
+          bounds: {x: 120, "y": 60, width: 120, height: 120}
+          visual: {kind: image, image: red}

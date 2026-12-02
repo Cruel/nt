@@ -1,0 +1,17 @@
+id: monitor
+label: Monitor
+data:
+  displayName: Monitor
+  contract: {}
+  dependencies:
+    data: []
+    fonts: []
+    images: []
+    scripts: []
+    stylesheets: []
+  rml:
+    sourceMode: file
+  rcss:
+    sourceMode: file
+  lua:
+    sourceMode: file

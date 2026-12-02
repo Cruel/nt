@@ -9,7 +9,7 @@
 #include "noveltea/runtime/runtime_world.hpp"
 #include "noveltea/stage_input.hpp"
 #include "noveltea/stage_presentation.hpp"
-#include "noveltea/world_presentation.hpp"
+#include "../support/legacy_world_presentation.hpp"
 
 #include <algorithm>
 #include <bit>

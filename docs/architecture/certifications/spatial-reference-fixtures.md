@@ -1,0 +1,59 @@
+# Spatial reference fixtures (#662)
+
+The tracked ordinary Project YAML trees are `tests/projects/spatial-reference-a`
+and `tests/projects/spatial-reference-b`. The reproduction script materializes
+deterministic 8×8 RGB texture assets in isolated copies; it does not modify
+the tracked Project trees. A second entrypoint in each Project exercises the
+alternate authored camera or presentation-only staged Scene.
+
+Build the native CLI with an exact compiler identity and build a Debug player.
+On Linux, from the repository root:
+
+```sh
+python3 scripts/spatial-reference-fixtures.py package \
+  --output build/reports/spatial-reference --cli build/cli/linux/noveltea
+python3 scripts/spatial-reference-fixtures.py readback \
+  --output build/reports/spatial-reference
+xvfb-run -a python3 scripts/spatial-reference-fixtures.py capture \
+  --output build/reports/spatial-reference \
+  --player build/linux-debug/apps/player/noveltea-player
+python3 scripts/spatial-reference-fixtures.py verify \
+  --output build/reports/spatial-reference
+```
+
+The four phases independently export packages, inspect archive contents and
+hashes, run the real player, and check its 1280×720 PPM readbacks. The Debug
+player smoke capture uses a fixed 1/60-second clock and requests a screenshot
+at frame 120. Each visual witness checks every pixel in a 5×5 interior region,
+with a per-channel tolerance of 12 and an attributable failure message.
+
+* A: near/far Canvas layers, two nested Composition instances, and a flattened
+  grid group with an engine-2d tint Material.
+* A-pan: the same Composition content mounted with a different authored camera
+  position and zoom; interior and vacated-edge samples witness parallax.
+* B: textured primitive meshes, foreground Canvas, rear/front billboard depth
+  ordering, and an angled RmlUi LayoutSurface with an engine-2d tint Material.
+* B-staged: the same hybrid Room staged by a Scene, with a Screen UI text
+  background sample that distinguishes it from exploration.
+
+These are initial rendered witnesses, not the completed #662 certification.
+Live camera operations, semantic picking, pointer hover/click/leave and
+cursor arbitration through the authored fixture still need independent
+end-to-end checks. The legacy semantic snapshot/operation compatibility
+projection and test-only legacy renderer implementations also remain to be
+retired. Run the complete acceptance matrix and matched-host performance
+comparison separately before closing #662.
+
+## Initial performance rerun
+
+The pinned baseline script completed all twelve candidate trials on Linux/Xvfb
+using the pinned FFmpeg bundle. The candidate median of three clean trial
+p50/p95 frame-wall times was 59.17/91.86 ms (static) and 58.82/93.00 ms
+(active), versus the pinned 59.14/92.25 and 59.03/92.25 ms respectively.
+Diagnostic samples recorded four spatial passes, one color allocation, zero
+depth allocations, zero merged quads, and zero unchanged structure and batch
+rebuilds in all three diagnostic trials of each workload. Reports are in
+`build/reports/spatial-662-candidate-pinned/`. This was a dirty development
+build and some reference-fixture checks overlapped the run; repeat on the
+final committed candidate without concurrent workloads before certifying
+performance parity.

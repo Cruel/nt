@@ -1,5 +1,5 @@
-#include <noveltea/world_presentation.hpp>
-#include <noveltea/world_transition.hpp>
+#include "../support/legacy_world_presentation.hpp"
+#include "../support/legacy_world_transition.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 

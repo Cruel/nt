@@ -1,0 +1,10 @@
+id: foreground
+label: Foreground
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1920, 1080]}
+    - id: marker
+      bounds: {x: 80, "y": 80, width: 160, height: 160}
+      visual: {kind: image, image: white}

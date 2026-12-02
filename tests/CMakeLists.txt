@@ -525,6 +525,8 @@ add_executable(noveltea_asset_tests
     assets/audio_asset_preparation_tests.cpp
     assets/visual_asset_preparation_tests.cpp
     assets/structured_prefetch_tests.cpp
+    support/legacy_world_transition.cpp
+    support/legacy_world_presentation.cpp
     assets/mandatory_asset_gate_tests.cpp
     assets/asset_reader_tests.cpp
     assets/asset_streaming_contract_tests.cpp
@@ -689,6 +691,8 @@ add_executable(noveltea_render_backend_tests
     render/animated_webp_alpha_tests.cpp
     render/world_presentation_tests.cpp
     render/world_transition_tests.cpp
+    support/legacy_world_transition.cpp
+    support/legacy_world_presentation.cpp
 )
 target_include_directories(noveltea_render_backend_tests PRIVATE "${CMAKE_SOURCE_DIR}/engine/src")
 target_compile_definitions(noveltea_render_backend_tests PRIVATE
