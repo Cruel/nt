@@ -25,24 +25,27 @@ std::optional<StageInputController::Selection> StageInputController::pick(Vec2 p
     const auto* snapshot = revision ? m_stages.snapshot(*revision) : nullptr;
     if (!hit || !frame)
         return std::nullopt;
-    if (snapshot)
-        if (const auto* hotspot =
-                core::RoomStageProjection::semantic_hotspot(*frame->snapshot, *snapshot, *hit))
-            return Selection{hit->node, hit->region, hotspot->ref};
-
     for (const auto& stage : frame->snapshot->stages) {
-        if (stage.space != core::StageSpace::World3D)
-            continue;
         const auto node =
             std::ranges::find(stage.nodes, hit->node, &core::MountedStageNode::occurrence);
         if (node == stage.nodes.end())
             continue;
+        if (stage.space == core::StageSpace::Canvas2D) {
+            const auto* owner = std::get_if<core::CurrentRoomPresentationOwner>(&stage.key.owner);
+            if (!snapshot || snapshot->mode != core::PresentationRuntimeMode::Room || !owner ||
+                owner->room != snapshot->current_room)
+                return std::nullopt;
+        }
         for (const auto& attachment : node->attachments)
             if (const auto* region = std::get_if<core::InputRegion>(&attachment);
                 region && region->id == hit->region && region->target)
                 return Selection{hit->node, hit->region, std::nullopt, region->target};
         break;
     }
+    if (snapshot)
+        if (const auto* hotspot =
+                core::RoomStageProjection::semantic_hotspot(*frame->snapshot, *snapshot, *hit))
+            return Selection{hit->node, hit->region, hotspot->ref};
     return std::nullopt;
 }
 
@@ -178,9 +181,9 @@ WorldPointerEventResult StageInputController::handle(const WorldPointerEvent& ev
             return finish();
         result.hit_test_performed = true;
         const auto selected = pick(event.reference_position);
-        if (selected &&
-            (event.primary || selected->ref ||
-             std::holds_alternative<core::compiled::InteractionSubject>(*selected->world_target))) {
+        if (selected && (event.primary || selected->ref ||
+                         std::holds_alternative<core::compiled::InteractionSubject>(
+                             *selected->authored_target))) {
             result.hit = selected->ref;
             m_capture = Capture{*selected, event.host_position, event.pointer_id,
                                 touch,     event.primary,       false};
@@ -199,9 +202,10 @@ WorldPointerEventResult StageInputController::handle(const WorldPointerEvent& ev
         const auto selected = pick(event.reference_position);
         if (selected && *selected == capture.target) {
             const auto* hotspot = semantic(*selected);
-            if (hotspot || selected->world_target) {
+            if (hotspot || selected->authored_target) {
                 result.hit = selected->ref;
-                result.target = hotspot ? std::optional{hotspot->target} : selected->world_target;
+                result.target =
+                    hotspot ? std::optional{hotspot->target} : selected->authored_target;
                 result.primary_activation = capture.primary;
                 if (const auto* frame = m_stages.frame()) {
                     const auto viewport = frame->viewport;

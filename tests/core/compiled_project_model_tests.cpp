@@ -1,5 +1,8 @@
 #include <noveltea/core/compiled_project.hpp>
 #include <noveltea/core/presentation_contracts.hpp>
+#include <noveltea/core/spatial_stage.hpp>
+
+#include <algorithm>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -636,4 +639,55 @@ TEST_CASE("compiled project scopes exact-owner Property identity by owner and ke
     auto duplicate_result = CompiledProject::create(std::move(duplicate));
     REQUIRE_FALSE(duplicate_result);
     CHECK(duplicate_result.error().front().code == "compiled.invalid_model");
+}
+
+TEST_CASE("Compiled spatial attachment references are validated through nested Compositions",
+          "[spatial]")
+{
+    using noveltea::Rect;
+    auto input = project_input();
+    const auto image = id<AssetId>("texture");
+    const auto room_id = id<RoomId>("atrium");
+    const auto exit_id = id<RoomExitId>("travel");
+    input.assets.push_back({.id = image, .kind = compiled::AssetKind::Audio, .path = "music.ogg"});
+    auto spatial = std::make_shared<SpatialDefinitions>();
+    const auto outer_id = id<CompositionId>("outer");
+    const auto inner_id = id<CompositionId>("inner");
+    spatial->compositions.emplace(
+        outer_id,
+        Composition{outer_id, {{.id = id<StageNodeId>("nested"), .composition = inner_id}}});
+    StageNode piece{
+        .id = id<StageNodeId>("piece"),
+        .attachments = {Mesh{.primitive = MeshPrimitive::Plane, .texture = image},
+                        InputRegion{.id = id<InputRegionId>("region"),
+                                    .shape = Rect{0, 0, 1, 1},
+                                    .target = compiled::RoomExitRef{room_id, exit_id}}}};
+    spatial->compositions.emplace(
+        inner_id, Composition{inner_id, {{.id = id<StageNodeId>("group"), .children = {piece}}}});
+    input.spatial = spatial;
+
+    const auto rejected = CompiledProject::create(input);
+    REQUIRE_FALSE(rejected);
+    CHECK(std::ranges::any_of(rejected.error(), [](const auto& diagnostic) {
+        return diagnostic.code == "compiled_project.invalid_asset_kind" &&
+               diagnostic.json_pointer.ends_with("/children/0/mesh/texture");
+    }));
+    CHECK(std::ranges::any_of(rejected.error(), [](const auto& diagnostic) {
+        return diagnostic.code == "compiled_project.unresolved_nested_reference" &&
+               diagnostic.json_pointer.ends_with("/children/0/inputRegion/target/exit");
+    }));
+
+    input.assets.front().kind = compiled::AssetKind::Image;
+    input.assets.front().path = "assets/texture.png";
+    input.assets.front().sampling = compiled::ImageSampling::Linear;
+    input.assets.front().width = 16;
+    input.assets.front().height = 16;
+    input.rooms.back().exits.push_back({.id = exit_id,
+                                        .condition = Always{},
+                                        .direction = compiled::RoomExitDirection::Custom,
+                                        .label = text("Travel"),
+                                        .target = id<RoomId>("area")});
+    const auto admitted = CompiledProject::create(std::move(input));
+    REQUIRE(admitted);
+    CHECK(admitted.value().required_features().contains("spatial-3d"));
 }

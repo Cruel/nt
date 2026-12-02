@@ -242,6 +242,7 @@ describe('platform export main-process trust boundary', () => {
           diagnostics: [],
           outputs: [],
         })),
+        compiledProjectFeatures: vi.fn(async (): Promise<string[]> => []),
         exportPackage: vi.fn(async (compiled: unknown, output: string, options: unknown) =>
           exportPackage(compiled as never, output, options as never),
         ),
@@ -351,6 +352,7 @@ describe('platform export main-process trust boundary', () => {
           diagnostics: [],
           outputs: [],
         })),
+        compiledProjectFeatures: vi.fn(async () => []),
         exportPackage: vi.fn(async () => ({ ok: true, success: true, diagnostics: [] })),
       };
       const beforePublish = vi.fn(async () => null as string | null);
@@ -505,6 +507,63 @@ describe('platform export main-process trust boundary', () => {
     );
   });
 
+  it('uses the native feature closure for an explicitly selected template', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nt-platform-native-features-'));
+    temporaryRoots.push(root);
+    const project = exportableProject();
+    project.compositions = {
+      nested: {
+        id: 'nested',
+        label: 'Nested',
+        data: {
+          kind: 'composition',
+          nodes: [
+            { id: 'root', children: [{ id: 'mesh', mesh: { primitive: 'box', size: [1, 1, 1] } }] },
+          ],
+        },
+      },
+    };
+    const preparation = await prepared(project);
+    const templateToken = installLinuxTemplate(root, ['glsl-330']);
+    const native = {
+      compiledProjectFeatures: vi.fn(async () => ['spatial-3d']),
+      compileShaders: vi.fn(),
+      exportPackage: vi.fn(),
+    };
+    const result = await exportProjectToPlatform(
+      {
+        operationId: 'native-compiled-features',
+        project,
+        projectRoot: '/project',
+        profileId: preparation.profile.id,
+        outputDirectory: path.join(root, 'output'),
+        templateToken,
+        allowUntrustedTemplate: true,
+        checkOnly: true,
+        preparedRuntimeArtifact: preparation.runtime,
+      },
+      undefined,
+      native,
+      undefined,
+      undefined,
+      undefined,
+      { project, diagnostics: [], runtimeAssetReferences: ['icon'] },
+    );
+    expect(native.compiledProjectFeatures).toHaveBeenCalledWith(
+      expect.objectContaining({
+        compositions: expect.arrayContaining([expect.objectContaining({ id: 'nested' })]),
+      }),
+    );
+    expect(result.success).toBe(false);
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: 'template-feature-mismatch',
+        path: '/template/compiledFeatures',
+      }),
+    );
+    expect(native.exportPackage).not.toHaveBeenCalled();
+  });
+
   it('rejects an explicitly selected template missing a required shader variant', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nt-platform-explicit-template-'));
     temporaryRoots.push(root);
@@ -571,6 +630,9 @@ describe('platform export main-process trust boundary', () => {
       {
         async compileShaders() {
           throw new Error('Shader compilation should not run for a prepared export.');
+        },
+        async compiledProjectFeatures() {
+          return [];
         },
         async exportPackage(_compiledProject: unknown, outputPath: string) {
           actualPackagePath = outputPath;

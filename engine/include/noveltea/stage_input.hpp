@@ -29,7 +29,7 @@ private:
         core::StageOccurrenceId node;
         core::InputRegionId region;
         std::optional<core::compiled::HotspotRef> ref = std::nullopt;
-        std::optional<core::compiled::ResolvedHotspotTarget> world_target = std::nullopt;
+        std::optional<core::compiled::ResolvedHotspotTarget> authored_target = std::nullopt;
         bool operator==(const Selection&) const = default;
     };
     struct Capture {

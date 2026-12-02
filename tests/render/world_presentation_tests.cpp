@@ -853,6 +853,74 @@ TEST_CASE("Stage Sprite Animation shares a clock and alpha sample across Camera 
     CHECK(backend.frame()->outputs[0].batch.commands()[0].texture.handle == 2);
 }
 
+TEST_CASE("Authored Canvas regions dispatch direct Features and nested Composition exits",
+          "[spatial][stage-backend]")
+{
+    FakeWorldResources resources;
+    StagePresentationBackend backend(resources);
+    StageInputController input(backend);
+    auto snapshot = base_snapshot();
+    snapshot.current_room = id<RoomId>("room");
+    const compiled::ResolvedHotspotTarget feature =
+        compiled::InteractionSubject{compiled::FeatureInteractionSubject{
+            RoomFeatureRef{*snapshot.current_room, id<FeatureId>("desk")}}};
+    const compiled::ResolvedHotspotTarget exit =
+        compiled::RoomExitRef{*snapshot.current_room, id<RoomExitId>("north")};
+    StageNode camera{.id = id<StageNodeId>("camera"),
+                     .attachments = {Camera{Canvas2D{{100, 100}, 1, 100}}}};
+    StageNode direct{.id = id<StageNodeId>("direct"),
+                     .attachments = {InputRegion{.id = id<InputRegionId>("desk"),
+                                                 .shape = Rect{0, 0, 50, 100},
+                                                 .target = feature}}};
+    StageNode nested{.id = id<StageNodeId>("nested"),
+                     .attachments = {InputRegion{.id = id<InputRegionId>("north"),
+                                                 .shape = Rect{50, 0, 50, 100},
+                                                 .target = exit}}};
+    const auto composition = id<CompositionId>("doors");
+    const auto stage = id<StageId>("canvas");
+    SpatialDefinitions definitions;
+    definitions.compositions.emplace(
+        composition,
+        Composition{composition, {{.id = id<StageNodeId>("root"), .children = {nested}}}});
+    definitions.stages.emplace(
+        stage,
+        Stage{stage,
+              StageSpace::Canvas2D,
+              {camera, direct, {.id = id<StageNodeId>("instance"), .composition = composition}},
+              {{{{}, {camera.id}}, ViewportOutput{}}}});
+
+    StageOccurrences occurrences;
+    const auto slot = id<StageMountSlotId>("stage");
+    const auto room_owner =
+        CurrentRoomPresentationOwner{RoomVisitInstanceId::from_number(1), *snapshot.current_room};
+    REQUIRE(occurrences.recompose(definitions, {{{room_owner, slot}, stage}}));
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    const auto activate = [&](Vec2 point, bool admitted = true) {
+        WorldPointerEvent pointer{.kind = WorldPointerEventKind::MouseDown,
+                                  .host_position = point,
+                                  .reference_position = point,
+                                  .primary = true,
+                                  .admitted = admitted};
+        if (!input.handle(pointer).consumed)
+            return std::optional<compiled::ResolvedHotspotTarget>{};
+        pointer.kind = WorldPointerEventKind::MouseUp;
+        return input.handle(pointer).target;
+    };
+    CHECK(activate({25, 50}) == feature);
+    CHECK(activate({75, 50}) == exit);
+    CHECK_FALSE(activate({25, 50}, false));
+
+    REQUIRE(occurrences.recompose(
+        definitions,
+        {{{ScenePresentationOwner{flow_frame_id(1), id<SceneId>("staged")}, slot}, stage}}));
+    snapshot.revision = PresentationSnapshotRevision::from_number(2);
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    CHECK_FALSE(activate({25, 50}));
+    CHECK_FALSE(activate({75, 50}));
+}
+
 TEST_CASE("Stage Room hotspot follows the Sprite motion and retains capture on rejection",
           "[spatial][stage-backend]")
 {
