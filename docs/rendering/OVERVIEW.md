@@ -72,6 +72,9 @@ declare their dependency graph atomically and allocate distinct intermediate sur
 each producer rather than rewriting one surface within a frame. The planner validates
 acyclic dependencies before accepting the declarations. The legacy UI adapter still receives
 the host-resolved framebuffer at its existing integration boundary.
+Canvas flatten producers submit into scratch targets and promote only after all critical draws
+succeed. A failed sampler, Material, or geometry submission rejects candidate admission; a failed
+live update retains the last complete surface sample rather than publishing partial pixels.
 Static retained world batches skip clock-only rebuilding; resource invalidation and semantic
 changes still reconcile normally. Clock-sensitive animation, media and material commands retain
 the existing realization path.

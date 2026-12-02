@@ -275,12 +275,13 @@ private:
     void destroy_text();
     void resize_text();
     void submit_quad(const QuadCommand& command);
-    void submit_quad(const QuadCommand& command, std::uint16_t view, float opacity,
-                     std::optional<RasterScissor> raster_clip = std::nullopt);
+    bool submit_quad(const QuadCommand& command, std::uint16_t view, float opacity,
+                     std::optional<RasterScissor> raster_clip = std::nullopt,
+                     bool require_complete = false);
     void submit_default_quad(const QuadCommand& command);
-    void submit_default_quad(const QuadCommand& command, std::uint16_t view,
+    bool submit_default_quad(const QuadCommand& command, std::uint16_t view,
                              std::optional<RasterScissor> raster_clip = std::nullopt);
-    void submit_premultiplied_quad(const QuadCommand& command, std::uint16_t view, bool blend,
+    bool submit_premultiplied_quad(const QuadCommand& command, std::uint16_t view, bool blend,
                                    std::optional<RasterScissor> raster_clip = std::nullopt);
     void submit_copy_quad(const QuadCommand& command, std::uint16_t view);
     [[nodiscard]] bool submit_material_quad(const QuadCommand& command);

@@ -95,10 +95,13 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
     auto upper = make_stage("upper", {0, 0, 1, 1}, {0.25f, 0.25f, 0.5f, 0.5f},
                             {-size, -size, size * 3, size * 3}, false);
     bool flattened = false;
+    bool fail_material = false;
     SECTION("direct Canvas") {}
     SECTION("nested flattened Canvas with subdivided mesh")
     {
         flattened = true;
+        SECTION("late geometry failure") {}
+        SECTION("late Material failure") { fail_material = true; }
         auto sprite = std::move(upper.nodes.back());
         auto* visual = std::get_if<core::Visual>(&sprite.attachments.front());
         REQUIRE(visual);
@@ -129,6 +132,7 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
                               PresentationSnapshotRevision::from_number(1), {size, size}));
     CHECK(fixture.renderer.spatial_render_counters().color_target_allocations ==
           prior_allocations + (flattened ? 2 : 0));
+    fixture.renderer.begin_frame();
     if (flattened) {
         auto candidate = occurrences.snapshot();
         for (auto& attachment : candidate.stages.front().nodes.back().attachments)
@@ -138,16 +142,24 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
             PresentationSnapshotRevision::from_number(2), {size, size},
             [&](const RealizedStageFrame& prepared) -> Result<void, Diagnostics> {
                 REQUIRE(prepared.outputs.size() == 2);
-                const auto composed = compose_canvas_groups(prepared.outputs.back());
+                auto composed = compose_canvas_groups(prepared.outputs.back());
                 REQUIRE(composed.passes.size() == 2);
+                // The nested child submits successfully before the parent fails.
+                // Neither target may be promoted, nor may the candidate publish.
+                QuadCommand invalid{.rect = {0, 0, size, size}};
+                if (fail_material)
+                    invalid.material = noveltea::MaterialId("missing-material");
+                else
+                    invalid.grid = std::array<std::uint16_t, 2>{0, 1};
+                std::get<QuadBatch>(composed.passes.back().content).draw(std::move(invalid));
                 REQUIRE(fixture.renderer.validate_stage_surface_passes(composed.passes));
-                return Result<void, Diagnostics>::failure(
-                    {{.code = "test.publication_rejected", .message = "Reject prepared targets"}});
+                return fixture.renderer.draw_stage_surface_passes(composed.passes, {}, true);
             });
         REQUIRE_FALSE(result);
+        REQUIRE_FALSE(result.error().empty());
+        CHECK(result.error().front().code == "stage.canvas_submission_failed");
         CHECK(backend.revision() == PresentationSnapshotRevision::from_number(1));
     }
-    fixture.renderer.begin_frame();
     bgfx::setViewFrameBuffer(ViewWorldTargetContent, fixture.framebuffer);
     bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
     for (const auto& output : backend.frame()->outputs) {

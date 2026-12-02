@@ -161,6 +161,10 @@ bool submit_default_quad_run(RenderHost& host, std::span<const QuadCommand> run,
                              float opacity, std::optional<RasterScissor> scissor,
                              uint16_t sampler_uniform, uint16_t quad_program)
 {
+    if (!bgfx::isValid(bgfx::ProgramHandle{quad_program}) ||
+        !bgfx::isValid(bgfx::TextureHandle{key.texture}) ||
+        !bgfx::isValid(bgfx::UniformHandle{sampler_uniform}))
+        return false;
     const auto layout = quad_vertex_layout();
     bgfx::TransientVertexBuffer tvb;
     bgfx::TransientIndexBuffer tib;
@@ -197,10 +201,11 @@ bool submit_default_quad_run(RenderHost& host, std::span<const QuadCommand> run,
 // 2048 quads stay well below the 16-bit indexed-vertex limit. Transient allocation failures
 // are recovered by progressively smaller chunks, falling back to the original one-quad path.
 template<class GetView, class SubmitSingle, class RecordRun>
-void submit_ordered_quads(RenderHost& host, const QuadBatch& batch, float opacity, GetView get_view,
+bool submit_ordered_quads(RenderHost& host, const QuadBatch& batch, float opacity, GetView get_view,
                           SubmitSingle submit_single, RecordRun record_run,
                           std::optional<RasterScissor> scissor, uint16_t fallback_texture,
-                          uint16_t sampler_uniform, uint16_t quad_program)
+                          uint16_t sampler_uniform, uint16_t quad_program,
+                          bool require_complete = false)
 {
     const auto& commands = batch.commands();
     constexpr std::size_t max_quads = 2048;
@@ -209,7 +214,8 @@ void submit_ordered_quads(RenderHost& host, const QuadBatch& batch, float opacit
         const auto& command = commands[i];
         if (command.material.valid() || command.video_alpha_mask || command.video_alpha_required ||
             command.surface_source || command.grid) {
-            submit_single(command, get_view(command));
+            if (!submit_single(command, get_view(command)) && require_complete)
+                return false;
             ++i;
             continue;
         }
@@ -244,12 +250,14 @@ void submit_ordered_quads(RenderHost& host, const QuadBatch& batch, float opacit
                 chunk /= 2;
             if (chunk == 1) {
                 // A compatible singleton follows the same specialized code path as before.
-                submit_single(commands[i], key.view);
+                if (!submit_single(commands[i], key.view) && require_complete)
+                    return false;
             } else
                 record_run(key.view, static_cast<std::uint32_t>(chunk - 1));
             i += chunk;
         }
     }
+    return true;
 }
 
 bool transition_mode_uses_pass(WorldTransitionSceneMode mode, WorldCompositionPass pass)
@@ -305,7 +313,9 @@ void Renderer::draw_2d(const QuadBatch& batch)
     submit_ordered_quads(
         *m_render_host, batch, 1.0f,
         [](const QuadCommand& command) { return game_layer_view_id(command.layer); },
-        [this](const QuadCommand& command, bgfx::ViewId view) { submit_quad(command, view, 1.0f); },
+        [this](const QuadCommand& command, bgfx::ViewId view) {
+            return submit_quad(command, view, 1.0f);
+        },
         [this](bgfx::ViewId view, std::uint32_t merged) {
             record_spatial_view(view);
             m_render_host->record_merge(merged);
@@ -342,7 +352,7 @@ void Renderer::draw_world_2d(const QuadBatch& batch, WorldCompositionPass pass, 
     submit_ordered_quads(
         *m_render_host, batch, opacity, view_for,
         [this, opacity](const QuadCommand& command, bgfx::ViewId view) {
-            submit_quad(command, view, opacity);
+            return submit_quad(command, view, opacity);
         },
         [this](bgfx::ViewId view, std::uint32_t merged) {
             record_spatial_view(view);
@@ -368,7 +378,7 @@ void Renderer::draw_world_overlay_2d(const QuadBatch& batch, std::uint16_t view,
     submit_ordered_quads(
         *m_render_host, batch, opacity, [view](const QuadCommand&) { return view; },
         [this, opacity](const QuadCommand& command, bgfx::ViewId target_view) {
-            submit_quad(command, target_view, opacity);
+            return submit_quad(command, target_view, opacity);
         },
         [this](bgfx::ViewId target_view, std::uint32_t merged) {
             record_spatial_view(target_view);
@@ -404,7 +414,7 @@ void Renderer::draw_stage_canvas(const QuadBatch& batch, Rect viewport, WorldCom
     submit_ordered_quads(
         *m_render_host, batch, opacity, [view](const QuadCommand&) { return view; },
         [this, opacity, scissor](const QuadCommand& command, bgfx::ViewId target_view) {
-            submit_quad(command, target_view, opacity, scissor);
+            return submit_quad(command, target_view, opacity, scissor);
         },
         [this](bgfx::ViewId target_view, std::uint32_t merged) {
             record_spatial_view(target_view);
@@ -972,17 +982,20 @@ core::Result<void, core::Diagnostics> Renderer::draw_stage_surface_passes(
             }
             continue;
         }
-        submit_ordered_quads(
+        const bool complete = submit_ordered_quads(
             *m_render_host, std::get<QuadBatch>(pass.content), 1,
             [view](const QuadCommand&) { return view; },
             [this, clip](const QuadCommand& command, bgfx::ViewId target) {
-                submit_quad(command, target, 1, clip);
+                return submit_quad(command, target, 1, clip, true);
             },
             [this](bgfx::ViewId target, std::uint32_t merged) {
                 record_spatial_view(target);
                 m_render_host->record_merge(merged);
             },
-            clip, m_white_texture, m_sampler, m_quad_program);
+            clip, m_white_texture, m_sampler, m_quad_program, true);
+        if (!complete)
+            return recover({{.code = "stage.canvas_submission_failed",
+                             .message = "Canvas surface quad submission failed"}});
     }
     // No public surface is touched until every fallible critical submission
     // has completed. Interleaved view pairs make dependency sampling ordered
@@ -1928,35 +1941,32 @@ void Renderer::submit_quad(const QuadCommand& command)
     submit_quad(command, game_layer_view_id(command.layer), 1.0f);
 }
 
-void Renderer::submit_quad(const QuadCommand& command, std::uint16_t view, float opacity,
-                           std::optional<RasterScissor> raster_clip)
+bool Renderer::submit_quad(const QuadCommand& command, std::uint16_t view, float opacity,
+                           std::optional<RasterScissor> raster_clip, bool require_complete)
 {
     QuadCommand adjusted = command;
     adjusted.color.a *= opacity;
     if (adjusted.surface_source) {
         const auto sampled = m_render_host->sampler_texture(*adjusted.surface_source, view);
         if (!sampled)
-            return;
+            return false;
         adjusted.texture = Texture{sampled.value().idx};
         adjusted.uv = RenderHost::surface_uv(adjusted.uv);
-        if (adjusted.material.valid()) {
-            (void)submit_material_quad(adjusted, view, raster_clip);
-        } else {
-            submit_premultiplied_quad(adjusted, view, true, raster_clip);
-        }
-        return;
+        if (adjusted.material.valid())
+            return submit_material_quad(adjusted, view, raster_clip);
+        return submit_premultiplied_quad(adjusted, view, true, raster_clip);
     }
     if (adjusted.video_alpha_required && !adjusted.video_alpha_mask)
-        return;
+        return false;
     if (adjusted.material.valid()) {
         if (submit_material_quad(adjusted, view, raster_clip))
-            return;
+            return true;
         // Do not discard authored Material behavior by silently substituting
         // the default transparent-video shader on an invalid Material.
-        if (adjusted.video_alpha_required)
-            return;
+        if (require_complete || adjusted.video_alpha_required)
+            return false;
     }
-    submit_default_quad(adjusted, view, raster_clip);
+    return submit_default_quad(adjusted, view, raster_clip);
 }
 
 bool Renderer::submit_material_quad(const QuadCommand& command)
@@ -2136,7 +2146,7 @@ void Renderer::submit_default_quad(const QuadCommand& command)
     submit_default_quad(command, game_layer_view_id(command.layer));
 }
 
-void Renderer::submit_default_quad(const QuadCommand& command, std::uint16_t view,
+bool Renderer::submit_default_quad(const QuadCommand& command, std::uint16_t view,
                                    std::optional<RasterScissor> raster_clip)
 {
     (void)command.depth;
@@ -2145,14 +2155,19 @@ void Renderer::submit_default_quad(const QuadCommand& command, std::uint16_t vie
                    !bgfx::isValid(bgfx::UniformHandle{m_video_alpha_sampler}) ||
                    !command.video_alpha_mask->valid() ||
                    !bgfx::isValid(bgfx::TextureHandle{command.video_alpha_mask->handle})))
-        return;
+        return false;
+    if (!bgfx::isValid(bgfx::ProgramHandle{masked ? m_video_alpha_program : m_quad_program}) ||
+        !bgfx::isValid(bgfx::UniformHandle{m_sampler}))
+        return false;
     if (!set_quad_buffers(command))
-        return;
+        return false;
 
     const uint16_t texture = command.texture.handle;
     const bool use_texture = texture != UINT16_MAX && bgfx::isValid(bgfx::TextureHandle{texture});
     const auto texture_handle =
         use_texture ? bgfx::TextureHandle{texture} : bgfx::TextureHandle{m_white_texture};
+    if (!bgfx::isValid(texture_handle))
+        return false;
     const auto sampler =
         use_texture ? command.texture_sampler : MaterialTextureSampler::ClampLinear;
     bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, texture_handle,
@@ -2181,18 +2196,20 @@ void Renderer::submit_default_quad(const QuadCommand& command, std::uint16_t vie
     record_spatial_view(view);
     m_render_host->pass(view).submit(
         bgfx::ProgramHandle{masked ? m_video_alpha_program : m_quad_program});
+    return true;
 }
 
-void Renderer::submit_premultiplied_quad(const QuadCommand& command, std::uint16_t view, bool blend,
+bool Renderer::submit_premultiplied_quad(const QuadCommand& command, std::uint16_t view, bool blend,
                                          std::optional<RasterScissor> raster_clip)
 {
     if (!m_render_host->bind_surface_quad(command) && !set_quad_buffers(command))
-        return;
+        return false;
 
     const uint16_t texture = command.texture.handle;
     const bool use_texture = texture != UINT16_MAX && bgfx::isValid(bgfx::TextureHandle{texture});
-    if (!use_texture || !bgfx::isValid(bgfx::ProgramHandle{m_premultiplied_quad_program}))
-        return;
+    if (!use_texture || !bgfx::isValid(bgfx::ProgramHandle{m_premultiplied_quad_program}) ||
+        !bgfx::isValid(bgfx::UniformHandle{m_sampler}))
+        return false;
 
     bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, bgfx::TextureHandle{texture},
                      bgfx_backend::bgfx_sampler_flags(command.texture_sampler));
@@ -2209,6 +2226,7 @@ void Renderer::submit_premultiplied_quad(const QuadCommand& command, std::uint16
         bgfx::setScissor(UINT16_MAX);
     record_spatial_view(view);
     m_render_host->pass(view).submit(bgfx::ProgramHandle{m_premultiplied_quad_program});
+    return true;
 }
 
 void Renderer::submit_copy_quad(const QuadCommand& command, std::uint16_t view)
