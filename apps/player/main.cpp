@@ -450,7 +450,11 @@ int fail_startup(const noveltea::core::PlayerBootstrapResult& result)
         const auto* category = noveltea::core::player_bootstrap_error_name(diagnostic.category);
         std::fprintf(stderr, "[player:%s] %s: %s\n", category, diagnostic.path.c_str(),
                      diagnostic.message.c_str());
-        message += "[" + std::string(category) + "] " + diagnostic.message + "\n";
+        message.push_back('[');
+        message += category;
+        message += "] ";
+        message += diagnostic.message;
+        message.push_back('\n');
     }
 #if defined(__EMSCRIPTEN__)
     if (!result.diagnostics.empty()) {
