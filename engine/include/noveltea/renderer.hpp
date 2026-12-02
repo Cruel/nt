@@ -101,7 +101,10 @@ struct RuntimePostprocessPass {
 
 namespace bgfx_backend {
 class RenderHost;
+struct PreparedMaterialBindings;
 } // namespace bgfx_backend
+class PreparedDirectCanvasBatch;
+using DirectCanvasBatchLease = std::shared_ptr<const PreparedDirectCanvasBatch>;
 
 class Renderer {
 public:
@@ -137,6 +140,23 @@ public:
     // is evaluated in the world raster rather than the native UI raster.
     void draw_stage_canvas(const QuadBatch& batch, Rect logical_viewport, WorldCompositionPass pass,
                            float opacity = 1.0f);
+    // Admission checks every binding, then reserves actual shared-arena storage.
+    // All batches of a direct render plan must be prepared together before any
+    // are submitted. The prepared packets expire at end_frame().
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    admit_direct_canvas(std::span<const QuadBatch* const> batches, std::size_t quad_budget,
+                        const QuadBatch* binding_samples = nullptr);
+    [[nodiscard]] core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>
+    prepare_direct_canvas(std::span<const QuadBatch* const> batches);
+    void draw_direct_canvas(const PreparedDirectCanvasBatch& batch, Rect logical_viewport,
+                            WorldCompositionPass pass);
+    void draw_direct_world_overlay(const PreparedDirectCanvasBatch& batch, std::uint16_t view);
+    // Only committed demand is renewed immediately after bgfx::frame(), ahead
+    // of other consumers in the next frame.
+    void set_direct_canvas_next_budget(std::size_t quads) noexcept
+    {
+        m_direct_canvas_next_budget = quads;
+    }
     [[nodiscard]] core::Result<RenderSurfaceLease, core::Diagnostics>
     allocate_stage_surface(Rect logical_viewport, bool with_depth = false);
     [[nodiscard]] core::Result<void, core::Diagnostics> draw_stage_surface_passes(
@@ -288,6 +308,14 @@ private:
     [[nodiscard]] bool
     submit_material_quad(const QuadCommand& command, std::uint16_t view,
                          std::optional<RasterScissor> raster_clip = std::nullopt);
+    [[nodiscard]] bool bind_material_quad(const QuadCommand& command, std::uint16_t view,
+                                          std::uint16_t& program,
+                                          bgfx_backend::PreparedMaterialBindings* prepared);
+    [[nodiscard]] core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>
+    prepare_direct_canvas_impl(std::span<const QuadBatch* const> batches, bool allocate);
+    void submit_direct_canvas(const PreparedDirectCanvasBatch& batch, std::uint16_t view,
+                              std::optional<RasterScissor> clip);
+    void renew_direct_canvas_reservation();
     [[nodiscard]] bool submit_postprocess_quad(const QuadCommand& command, std::uint16_t view,
                                                RenderSurface input,
                                                std::optional<RenderSurface> output);
@@ -358,6 +386,7 @@ private:
     void* m_text_renderer = nullptr;
     std::unique_ptr<bgfx_backend::RenderHost> m_render_host;
     std::uint16_t m_stage_producer_count = 0;
+    std::size_t m_direct_canvas_next_budget = 0;
     struct StageSurfaceSubmission {
         RenderSurfaceLease target;
         std::uint16_t view;

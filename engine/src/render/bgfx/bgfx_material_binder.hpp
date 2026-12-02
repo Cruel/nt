@@ -34,6 +34,31 @@ struct ResolvedDrawTexture {
     MaterialTextureSampler sampler = MaterialTextureSampler::ClampLinear;
 };
 
+// A complete binding packet can be prepared without touching encoder state.
+// The Stage frame owns the resource leases for the recorded handles.
+struct PreparedMaterialBindings {
+    struct Uniform {
+        bgfx::UniformHandle handle;
+        std::array<float, 4> value;
+    };
+    struct Sampler {
+        std::uint8_t stage;
+        bgfx::UniformHandle handle;
+        bgfx::TextureHandle texture;
+        std::uint32_t flags;
+    };
+    std::vector<Uniform> uniforms;
+    std::vector<Sampler> samplers;
+
+    void bind() const
+    {
+        for (const auto& uniform : uniforms)
+            bgfx::setUniform(uniform.handle, uniform.value.data());
+        for (const auto& sampler : samplers)
+            bgfx::setTexture(sampler.stage, sampler.handle, sampler.texture, sampler.flags);
+    }
+};
+
 [[nodiscard]] ResolvedDrawTexture
 resolve_renderer_draw_texture(const QuadCommand* command, bgfx::TextureHandle neutral_texture,
                               const MaterialTextureAssignment* assignment = nullptr) noexcept;
@@ -59,6 +84,7 @@ struct BgfxMaterialBindInputs {
     };
     std::span<const SurfaceSampler> surface_samplers{};
     uint8_t first_texture_stage = 0;
+    PreparedMaterialBindings* prepared = nullptr;
 };
 
 struct BgfxMaterialBindResult {
@@ -111,7 +137,7 @@ private:
     [[nodiscard]] bgfx::UniformHandle sampler_handle(std::string_view name);
     [[nodiscard]] bgfx::TextureHandle
     texture_for_source(std::string_view source, MaterialTextureSampler sampler,
-                       std::vector<ShaderProgramDiagnostic>* diagnostics);
+                       std::vector<ShaderProgramDiagnostic>* diagnostics, bool strict);
     [[nodiscard]] BgfxMaterialBindResult
     bind_resolved_material(const MaterialId& material_id, const MaterialDefinition& material,
                            const ShaderProgramResolution& resolution, bgfx::ProgramHandle program,

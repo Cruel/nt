@@ -164,6 +164,23 @@ struct RealizedStageFrame {
     std::map<StageHotspotSelection, core::compiled::RectHotspotShape> animated_regions;
 };
 
+// Direct Canvas uses ordinary quads, not a separately promoted render surface.
+[[nodiscard]] inline bool direct_canvas_output(const RealizedStageOutput& output) noexcept
+{
+    return !output.world && !output.surface && output.groups.empty();
+}
+
+struct DirectCanvasDemand {
+    std::size_t quads = 0;
+    std::vector<const QuadBatch*> batches;
+    std::vector<std::pair<const RealizedStageFrame*, const RealizedStageOutput*>> outputs;
+    void add(const QuadBatch& batch, std::size_t extra = 0);
+    void add_quads(std::size_t count) noexcept;
+    void add_frame(const RealizedStageFrame& frame);
+    void add_output(const RealizedStageFrame& frame, const RealizedStageOutput& output,
+                    std::size_t extra = 0);
+};
+
 struct PreparedStageMotion {
     StageSpriteKey key;
     StageSpriteResource sprite;
@@ -264,8 +281,14 @@ public:
     [[nodiscard]] std::optional<CanvasHighlight>
     highlight(core::PresentationSnapshotRevision revision, const RealizedStageOutput& output,
               const StageHotspotSelection& selection, bool pressed) const;
+    [[nodiscard]] core::Result<QuadBatch, core::Diagnostics>
+    direct_canvas_binding_samples(const DirectCanvasDemand& demand) const;
 
 private:
+    [[nodiscard]] std::optional<CanvasHighlight> highlight(const RealizedStageFrame& source,
+                                                           const RealizedStageOutput& output,
+                                                           const StageHotspotSelection& selection,
+                                                           bool pressed) const;
     friend class StageTransitionBackend;
     [[nodiscard]] core::Result<bool, StageMotionControlError>
     control_motion(StageSpriteKey key, const StageMotionControl& control,

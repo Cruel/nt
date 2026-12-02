@@ -350,6 +350,36 @@ sample_track_pose(StageSpriteResource& sprite, PreparedSpriteTrack& track, std::
 
 } // namespace
 
+void DirectCanvasDemand::add_quads(std::size_t count) noexcept
+{
+    quads = count > SIZE_MAX - quads ? SIZE_MAX : quads + count;
+}
+
+void DirectCanvasDemand::add(const QuadBatch& batch, std::size_t extra)
+{
+    add_quads(batch.commands().size());
+    add_quads(extra);
+    if (!batch.empty() && std::ranges::find(batches, &batch) == batches.end())
+        batches.push_back(&batch);
+}
+
+void DirectCanvasDemand::add_frame(const RealizedStageFrame& frame)
+{
+    for (const auto& output : frame.outputs)
+        if (direct_canvas_output(output))
+            add_output(frame, output,
+                       !frame.highlights.empty() && output.geometry.admits_input ? 1 : 0);
+}
+
+void DirectCanvasDemand::add_output(const RealizedStageFrame& frame,
+                                    const RealizedStageOutput& output, std::size_t extra)
+{
+    add(output.batch, extra);
+    const auto entry = std::pair{&frame, &output};
+    if (std::ranges::find(outputs, entry) == outputs.end())
+        outputs.push_back(entry);
+}
+
 core::Result<std::shared_ptr<RealizedStageFrame>, core::Diagnostics>
 StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> snapshot,
                                   Size viewport, core::PresentationSnapshotRevision revision,
@@ -1995,7 +2025,18 @@ StagePresentationBackend::highlight(core::PresentationSnapshotRevision revision,
                                     const StageHotspotSelection& selection, bool pressed) const
 {
     const auto* source = frame(revision);
-    if (!source || !output.geometry.admits_input)
+    if (!source)
+        return std::nullopt;
+    return highlight(*source, output, selection, pressed);
+}
+
+std::optional<CanvasHighlight>
+StagePresentationBackend::highlight(const RealizedStageFrame& source_frame,
+                                    const RealizedStageOutput& output,
+                                    const StageHotspotSelection& selection, bool pressed) const
+{
+    const auto* source = &source_frame;
+    if (!output.geometry.admits_input)
         return std::nullopt;
     const auto highlight = source->highlights.find(selection);
     if (highlight == source->highlights.end())
@@ -2083,6 +2124,56 @@ StagePresentationBackend::highlight(core::PresentationSnapshotRevision revision,
         return CanvasHighlight{index, std::move(command)};
     }
     return std::nullopt;
+}
+
+core::Result<QuadBatch, core::Diagnostics>
+StagePresentationBackend::direct_canvas_binding_samples(const DirectCanvasDemand& demand) const
+{
+    using Result = core::Result<QuadBatch, core::Diagnostics>;
+    QuadBatch samples;
+    for (const auto& [frame, output] : demand.outputs) {
+        const auto& commands = output->batch.commands();
+        for (std::size_t i = 0; i < std::min(commands.size(), output->geometry.sprites.size());
+             ++i) {
+            const auto& draw = output->geometry.sprites[i];
+            const auto found = frame->sprites.find({draw.node, draw.attachment_index});
+            if (found == frame->sprites.end() || found->second.tracks.empty())
+                continue;
+            auto sprite = found->second;
+            auto base = commands[i];
+            base.material = sprite.resource.material.value_or(MaterialId{});
+            base.material_texture_overrides = sprite.texture_bindings;
+            base.material_uniform_overrides.clear();
+            const auto* texture = displayed_texture(sprite);
+            base.texture = texture ? Texture{texture->handle} : Texture{};
+            if (texture)
+                base.texture_sampler = texture->sampler;
+            base.video_alpha_required =
+                sprite.resource.video_stream && sprite.resource.video_stream->has_alpha_mask();
+            base.video_alpha_mask = base.video_alpha_required
+                                        ? sprite.resource.video_stream->alpha_mask()
+                                        : std::nullopt;
+            samples.draw(base);
+            for (auto& track : sprite.tracks) {
+                std::uint64_t elapsed = 0;
+                for (const auto& pose : track.frames) {
+                    if (pose.pose.duration_ms && pose.pose.visible) {
+                        auto command = base;
+                        auto sampled =
+                            sample_track_pose(sprite, track, elapsed, draw, command, false);
+                        if (!sampled)
+                            return Result::failure(std::move(sampled).error());
+                        samples.draw(std::move(command));
+                    }
+                    elapsed += pose.pose.duration_ms;
+                }
+            }
+        }
+        for (const auto& [selection, _] : frame->highlights)
+            if (auto selected = highlight(*frame, *output, selection, false))
+                samples.draw(std::move(selected->command));
+    }
+    return Result::success(std::move(samples));
 }
 
 void StagePresentationBackend::set_input_sample(std::vector<RealizedStageOutput> outputs)

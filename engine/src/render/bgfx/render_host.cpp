@@ -109,6 +109,44 @@ std::optional<RenderSurfaceResource> allocate_surface_resource(RenderSurfaceExte
 
 RenderHost::~RenderHost() { shutdown(); }
 
+bool DirectCanvasArena::reserve(std::size_t quads, const bgfx::VertexLayout& layout)
+{
+    if (quads <= m_reserved)
+        return true;
+    const auto additional = quads - m_reserved;
+    const auto* caps = bgfx::getCaps();
+    if (!caps || !layout.getStride() || additional > UINT32_MAX / 6 ||
+        quads > caps->limits.maxTransientVbSize / layout.getStride() / 4 ||
+        quads > caps->limits.maxTransientIbSize / sizeof(std::uint16_t) / 6)
+        return false;
+    Slice chunk{};
+    chunk.quads = static_cast<std::uint32_t>(additional);
+    if (!RenderPassContext::allocate_transient(layout, chunk.quads * 4, chunk.quads * 6,
+                                               chunk.vertices, chunk.indices))
+        return false;
+    m_chunks.push_back(chunk);
+    m_reserved = quads;
+    return true;
+}
+
+std::optional<DirectCanvasArena::Slice> DirectCanvasArena::take(std::uint32_t quads)
+{
+    if (!quads || !remaining())
+        return std::nullopt;
+    auto offset = m_used;
+    for (const auto& chunk : m_chunks) {
+        if (offset < chunk.quads) {
+            auto slice = chunk;
+            slice.first_quad = static_cast<std::uint32_t>(offset);
+            slice.quads = std::min(quads, chunk.quads - slice.first_quad);
+            m_used += slice.quads;
+            return slice;
+        }
+        offset -= chunk.quads;
+    }
+    return std::nullopt;
+}
+
 void RenderPassContext::set_camera(const core::CameraMatrices& camera) const
 {
     const auto* caps = bgfx::getCaps();
@@ -736,7 +774,11 @@ void RenderHost::reset(bool vsync, IntegerSize size, void* native_window)
     bgfx::reset(vsync ? BGFX_RESET_VSYNC : 0, &swap_chain);
 }
 
-std::uint32_t RenderHost::frame() { return m_bgfx_frame = bgfx::frame(); }
+std::uint32_t RenderHost::frame()
+{
+    direct_canvas.reset();
+    return m_bgfx_frame = bgfx::frame();
+}
 
 void RenderHost::shutdown()
 {

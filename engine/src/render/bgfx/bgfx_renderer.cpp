@@ -342,6 +342,7 @@ Renderer::ScissorRect Renderer::current_scissor() const
 void Renderer::end_frame()
 {
     m_render_host->frame();
+    renew_direct_canvas_reservation();
     m_render_host->reset_frame_producers();
     m_stage_producer_count = 0;
     m_stage_surface_submissions.clear();
@@ -426,13 +427,18 @@ bool Renderer::matches_android_surface(void* native_window) const noexcept
 
 bool Renderer::rebind_android_surface(void* native_window)
 {
-    return m_render_host->rebind_android_surface(native_window, m_vsync, m_backbuffer_size);
+    const bool rebound =
+        m_render_host->rebind_android_surface(native_window, m_vsync, m_backbuffer_size);
+    renew_direct_canvas_reservation();
+    return rebound;
 }
 
 #endif
 
 void Renderer::shutdown()
 {
+    m_direct_canvas_next_budget = 0;
+    m_render_host->direct_canvas.reset();
     m_stage_producer_count = 0;
     m_stage_surface_submissions.clear();
     m_initialized_stage_surfaces.clear();

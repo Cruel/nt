@@ -1356,6 +1356,17 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                             return render_stage_layout_surface(pass, document, true);
                         };
                         const auto admit_geometry = [&]() {
+                            const auto direct = m_stage_transitions.direct_canvas_demand(
+                                candidate, snapshot.revision, operation);
+                            auto bindings =
+                                m_stage_presentation.direct_canvas_binding_samples(direct);
+                            if (!bindings)
+                                return core::Result<void, core::Diagnostics>::failure(
+                                    std::move(bindings).error());
+                            auto canvas = m_renderer.admit_direct_canvas(
+                                direct.batches, direct.quads, &bindings.value());
+                            if (!canvas)
+                                return canvas;
                             // Candidate Layout documents have already submitted their raw
                             // images. Submit the dependent Material and World passes before
                             // the runtime commits the candidate's resources and revision.
@@ -3847,6 +3858,14 @@ core::Result<void, core::Diagnostics>
 Engine::Impl::admit_focused_stage(const RealizedStageFrame& frame, bool candidate)
 {
     using Result = core::Result<void, core::Diagnostics>;
+    DirectCanvasDemand direct;
+    direct.add_frame(frame);
+    auto bindings = m_focused_stage.direct_canvas_binding_samples(direct);
+    if (!bindings)
+        return Result::failure(std::move(bindings).error());
+    auto canvas = m_renderer.admit_direct_canvas(direct.batches, direct.quads, &bindings.value());
+    if (!canvas)
+        return canvas;
     std::vector<StageSurfacePass> passes;
     for (const auto& [node, pass] : frame.layout_surfaces) {
         auto document = m_layout_realizer.focused_surface_document(node, candidate);
@@ -3890,6 +3909,17 @@ void Engine::Impl::resize_stage_presentation()
     auto resized =
         m_stage_presentation.resize(viewport, true, [&](const RealizedStageFrame& candidate) {
             using Result = core::Result<void, core::Diagnostics>;
+            const auto direct = m_stage_transitions.direct_canvas_demand(
+                candidate, current && current->snapshot == candidate.snapshot
+                               ? m_stage_presentation.revision()
+                               : std::nullopt);
+            auto bindings = m_stage_presentation.direct_canvas_binding_samples(direct);
+            if (!bindings)
+                return Result::failure(std::move(bindings).error());
+            auto canvas =
+                m_renderer.admit_direct_canvas(direct.batches, direct.quads, &bindings.value());
+            if (!canvas)
+                return canvas;
             for (const auto& [node, pass] : candidate.layout_surfaces) {
                 const auto& panel = std::get<LayoutSurfaceBatch>(pass.content);
                 const auto document = m_presentation_layouts.surface_document(panel.revision, node);
@@ -4179,38 +4209,52 @@ void Engine::Impl::render()
         m_renderer.world_transition_framebuffer(WorldCompositionPass::Target),
         transition.has_value() && transition_surfaces_ready);
 
-    const auto render_ordered_world_overlay =
-        [&](bool source, const std::vector<OrderedWorldOverlayBatch>& batches) {
-            std::vector<std::int32_t> orders;
-            orders.reserve(batches.size());
-            for (const auto& batch : batches)
-                orders.push_back(batch.order);
-            const auto draw_external = [&](std::size_t index, std::uint16_t view) {
-                if (index < batches.size())
-                    m_renderer.draw_world_overlay_2d(batches[index].batch, view);
-            };
-            const bool rendered =
-                source ? m_runtime_ui.render_world_overlay_source(orders, draw_external)
-                       : m_runtime_ui.render_world_overlay_target(orders, draw_external);
-            if (!rendered)
-                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                             "[runtime-presentation] WorldOverlay ordered pass range exhausted");
+    const auto render_ordered_world_overlay = [&](bool source, const auto& batches) {
+        std::vector<std::int32_t> orders;
+        orders.reserve(batches.size());
+        for (const auto& batch : batches)
+            orders.push_back(batch.order);
+        const auto draw_external = [&](std::size_t index, std::uint16_t view) {
+            if (index < batches.size()) {
+                const auto& batch = batches[index];
+                if (batch.prepared)
+                    m_renderer.draw_direct_world_overlay(*batch.prepared, view);
+                else
+                    m_renderer.draw_world_overlay_2d(batch.batch, view);
+            }
         };
+        const bool rendered = source
+                                  ? m_runtime_ui.render_world_overlay_source(orders, draw_external)
+                                  : m_runtime_ui.render_world_overlay_target(orders, draw_external);
+        if (!rendered)
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "[runtime-presentation] WorldOverlay ordered pass range exhausted");
+    };
 
     struct StageDrawOutput {
         Rect viewport;
         QuadBatch world;
         QuadBatch underlay;
+        bool direct = false;
+        DirectCanvasBatchLease prepared_world = nullptr;
+        DirectCanvasBatchLease prepared_underlay = nullptr;
+    };
+    struct StageOverlayDraw {
+        std::int32_t order = 0;
+        QuadBatch batch;
+        bool direct = false;
+        DirectCanvasBatchLease prepared = nullptr;
     };
     struct StageDrawPlan {
         std::vector<StageSurfacePass> surfaces;
         std::vector<StageDrawOutput> outputs;
-        std::vector<OrderedWorldOverlayBatch> overlays;
+        std::vector<StageOverlayDraw> overlays;
     };
     const auto prepare_stage_outputs = [&](const std::vector<RealizedStageOutput>& outputs,
-                                           core::PresentationSnapshotRevision revision) {
+                                           core::PresentationSnapshotRevision revision,
+                                           bool with_highlight = true) {
         StageDrawPlan plan;
-        const auto selected = stage_backend.revision() == revision && !transition
+        const auto selected = with_highlight && stage_backend.revision() == revision && !transition
                                   ? stage_input.highlighted()
                                   : std::nullopt;
         const auto screen_outputs =
@@ -4222,7 +4266,7 @@ void Engine::Impl::render()
                 native_overlay &&
                 viewport == Rect{0, 0, static_cast<float>(m_renderer.reference_width()),
                                  static_cast<float>(m_renderer.reference_height())};
-            StageDrawOutput draw{viewport, {}, {}};
+            StageDrawOutput draw{viewport, {}, {}, direct_canvas_output(output)};
             if (output.world) {
                 plan.surfaces.push_back(output.world->pass);
                 if (!output.surface)
@@ -4262,8 +4306,9 @@ void Engine::Impl::render()
                     if (found != plan.overlays.end() && found->order == placement.painter_order)
                         found->batch.draw(commands[index]);
                     else {
-                        OrderedWorldOverlayBatch overlay;
+                        StageOverlayDraw overlay;
                         overlay.order = placement.painter_order;
+                        overlay.direct = draw.direct;
                         overlay.batch.draw(commands[index]);
                         plan.overlays.insert(found, std::move(overlay));
                     }
@@ -4277,11 +4322,12 @@ void Engine::Impl::render()
     };
     std::vector<RealizedStageOutput> input_sample;
     const auto prepare_stage_revision = [&](core::PresentationSnapshotRevision revision,
-                                            bool sample_operations) {
+                                            bool sample_operations, bool allow_disposable = true) {
         const auto* committed_frame = stage_backend.frame(revision);
-        const auto* draw_frame = tooling_stage_frame && stage_backend.revision() == revision
-                                     ? &*tooling_stage_frame
-                                     : committed_frame;
+        const auto* draw_frame =
+            allow_disposable && tooling_stage_frame && stage_backend.revision() == revision
+                ? &*tooling_stage_frame
+                : committed_frame;
         const auto append_panels = [&](StageDrawPlan plan) {
             if (const auto* frame = draw_frame) {
                 std::vector<StageSurfacePass> panels;
@@ -4309,18 +4355,23 @@ void Engine::Impl::render()
                     m_stage_transitions.fail_operation(operation, diagnostic);
             append_runtime_diagnostics(std::move(sampled).error());
         }
-        if (const auto* frame = committed_frame) {
+        if (committed_frame) {
             if (!transition && stage_backend.revision() == revision &&
-                std::ranges::any_of(frame->outputs,
+                std::ranges::any_of(committed_frame->outputs,
                                     [](const auto& output) { return output.world.has_value(); }))
-                input_sample = frame->outputs;
-            return append_panels(prepare_stage_outputs(draw_frame->outputs, revision));
+                input_sample = committed_frame->outputs;
+            return append_panels(
+                prepare_stage_outputs(draw_frame->outputs, revision, allow_disposable));
         }
         return StageDrawPlan{};
     };
     const auto render_stage_plan = [&](const StageDrawPlan& plan, WorldCompositionPass pass) {
-        for (const auto& output : plan.outputs)
-            m_renderer.draw_stage_canvas(output.world, output.viewport, pass);
+        for (const auto& output : plan.outputs) {
+            if (output.prepared_world)
+                m_renderer.draw_direct_canvas(*output.prepared_world, output.viewport, pass);
+            else
+                m_renderer.draw_stage_canvas(output.world, output.viewport, pass);
+        }
     };
     StageDrawPlan current_stage_plan;
     std::optional<StageDrawPlan> source_stage_plan;
@@ -4333,43 +4384,93 @@ void Engine::Impl::render()
             if (rendering_full_world_transition && transition_scene_plan->render_source &&
                 transition->source != target_revision)
                 source_stage_plan = prepare_stage_revision(transition->source, false);
+            const auto prepare_direct = [&]() {
+                std::vector<const QuadBatch*> batches;
+                std::vector<DirectCanvasBatchLease*> destinations;
+                const auto append = [&](const QuadBatch& batch, DirectCanvasBatchLease& target) {
+                    if (batch.empty())
+                        return;
+                    batches.push_back(&batch);
+                    destinations.push_back(&target);
+                };
+                const auto append_plan = [&](StageDrawPlan& plan) {
+                    for (auto& output : plan.outputs)
+                        if (output.direct) {
+                            append(output.world, output.prepared_world);
+                            append(output.underlay, output.prepared_underlay);
+                        }
+                    for (auto& overlay : plan.overlays)
+                        if (overlay.direct)
+                            append(overlay.batch, overlay.prepared);
+                };
+                if (source_stage_plan)
+                    append_plan(*source_stage_plan);
+                append_plan(current_stage_plan);
+                auto prepared = m_renderer.prepare_direct_canvas(batches);
+                if (prepared)
+                    for (std::size_t i = 0; i < destinations.size(); ++i)
+                        *destinations[i] = std::move(prepared.value()[i]);
+                return prepared;
+            };
+            auto direct = prepare_direct();
+            if (!direct) {
+                // A disposable clock/operation/hover sample must not submit a prefix.
+                // Try the admitted base presentation rather than the rejected sample.
+                append_runtime_diagnostics(std::move(direct).error());
+                tooling_stage_frame.reset();
+                input_sample.clear();
+                current_stage_plan = prepare_stage_revision(target_revision, false, false);
+                if (source_stage_plan)
+                    source_stage_plan = prepare_stage_revision(transition->source, false, false);
+                direct = prepare_direct();
+            }
+            if (!direct) {
+                stage_passes_ready = false;
+                append_runtime_diagnostics(std::move(direct).error());
+            }
             std::vector<StageSurfacePass> passes;
             if (source_stage_plan)
                 for (auto& pass : source_stage_plan->surfaces)
                     passes.push_back(std::move(pass));
             for (auto& pass : current_stage_plan.surfaces)
                 passes.push_back(std::move(pass));
-            auto admitted = m_renderer.draw_stage_surface_passes(
-                passes, [&](const LayoutSurfaceBatch& panel, RenderSurfaceExtent, std::uint16_t) {
-                    const auto document =
-                        live_stage
-                            ? m_presentation_layouts.surface_document(panel.revision, panel.node)
-                            : m_layout_realizer.focused_surface_document(panel.node);
-                    if (!document)
-                        return core::Result<void, core::Diagnostics>::failure(
-                            {{.code = "stage.layout_producer_missing",
-                              .message = "LayoutSurface document was not published"}});
-                    const auto* frame = stage_backend.frame(panel.revision);
-                    if (!frame)
-                        return core::Result<void, core::Diagnostics>::failure(
-                            {{.code = "stage.layout_producer_missing",
-                              .message = "LayoutSurface pass was not published"}});
-                    const auto surface = frame->layout_surfaces.find(panel.node);
-                    if (surface == frame->layout_surfaces.end())
-                        return core::Result<void, core::Diagnostics>::failure(
-                            {{.code = "stage.layout_producer_missing",
-                              .message = "LayoutSurface pass was not published"}});
-                    // Transition sources retain their last complete image, rather than
-                    // rendering the hidden predecessor document over that image.
-                    return render_stage_layout_surface(surface->second, *document,
-                                                       stage_backend.revision() != panel.revision);
-                });
+            auto admitted =
+                stage_passes_ready
+                    ? m_renderer.draw_stage_surface_passes(
+                          passes,
+                          [&](const LayoutSurfaceBatch& panel, RenderSurfaceExtent, std::uint16_t) {
+                              const auto document =
+                                  live_stage
+                                      ? m_presentation_layouts.surface_document(panel.revision,
+                                                                                panel.node)
+                                      : m_layout_realizer.focused_surface_document(panel.node);
+                              if (!document)
+                                  return core::Result<void, core::Diagnostics>::failure(
+                                      {{.code = "stage.layout_producer_missing",
+                                        .message = "LayoutSurface document was not published"}});
+                              const auto* frame = stage_backend.frame(panel.revision);
+                              if (!frame)
+                                  return core::Result<void, core::Diagnostics>::failure(
+                                      {{.code = "stage.layout_producer_missing",
+                                        .message = "LayoutSurface pass was not published"}});
+                              const auto surface = frame->layout_surfaces.find(panel.node);
+                              if (surface == frame->layout_surfaces.end())
+                                  return core::Result<void, core::Diagnostics>::failure(
+                                      {{.code = "stage.layout_producer_missing",
+                                        .message = "LayoutSurface pass was not published"}});
+                              // Transition sources retain their last complete image, rather than
+                              // rendering the hidden predecessor document over that image.
+                              return render_stage_layout_surface(surface->second, *document,
+                                                                 stage_backend.revision() !=
+                                                                     panel.revision);
+                          })
+                    : core::Result<void, core::Diagnostics>::success();
             if (!admitted) {
                 stage_passes_ready = false;
                 if (rendering_full_world_transition && !admitted.error().empty())
                     m_stage_transitions.fail_active(admitted.error().front());
                 append_runtime_diagnostics(std::move(admitted).error());
-            } else if (!m_renderer.retained_stage_sample()) {
+            } else if (stage_passes_ready && !m_renderer.retained_stage_sample()) {
                 stage_backend.set_input_sample(std::move(input_sample));
             }
         }
@@ -4417,9 +4518,14 @@ void Engine::Impl::render()
     }
     m_renderer.composite_postprocess_surface(PostprocessScope::World);
     if (stage_visible && stage_passes_ready) {
-        for (const auto& output : current_stage_plan.outputs)
-            m_renderer.draw_stage_canvas(output.underlay, output.viewport,
-                                         WorldCompositionPass::GameUiUnderlay);
+        for (const auto& output : current_stage_plan.outputs) {
+            if (output.prepared_underlay)
+                m_renderer.draw_direct_canvas(*output.prepared_underlay, output.viewport,
+                                              WorldCompositionPass::GameUiUnderlay);
+            else
+                m_renderer.draw_stage_canvas(output.underlay, output.viewport,
+                                             WorldCompositionPass::GameUiUnderlay);
+        }
         if (m_focused_stage_overlay && &stage_backend == &m_focused_stage &&
             !m_preview_host.focused_content_owner().room_adapter &&
             m_focused_stage_overlay->first == m_focused_stage.generation()) {
@@ -4484,6 +4590,16 @@ void Engine::Impl::render()
         for (auto& command : output.commands)
             m_pending_debug_ui_commands.push_back(std::move(command));
     }
+    std::size_t next_canvas_budget = 0;
+    if (const auto* frame = m_stage_presentation.frame())
+        next_canvas_budget =
+            m_stage_transitions.direct_canvas_demand(*frame, m_stage_presentation.revision()).quads;
+    if (const auto* frame = m_focused_stage.frame()) {
+        DirectCanvasDemand focused;
+        focused.add_frame(*frame);
+        next_canvas_budget = std::max(next_canvas_budget, focused.quads);
+    }
+    m_renderer.set_direct_canvas_next_budget(next_canvas_budget);
     if (m_render_perf_logging) {
         const uint64_t start = SDL_GetPerformanceCounter();
         m_renderer.end_frame();

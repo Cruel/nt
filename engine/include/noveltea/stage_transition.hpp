@@ -56,6 +56,12 @@ public:
                               const core::CoordinatedOperationDelivery& delivery) const;
     [[nodiscard]] core::Result<std::vector<RealizedStageOutput>, core::Diagnostics>
     sample_active_world_outputs(const RealizedStageFrame& candidate) const;
+    // Bound every possible direct Canvas sample before publication, including
+    // retained whole-stage endpoints, node blend duplicates, and camera flashes.
+    [[nodiscard]] DirectCanvasDemand
+    direct_canvas_demand(const RealizedStageFrame& candidate,
+                         std::optional<core::PresentationSnapshotRevision> revision,
+                         const core::CoordinatedOperationDelivery* pending = nullptr) const;
 
 private:
     struct NodeBlend {

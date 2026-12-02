@@ -22,6 +22,7 @@ struct DebugCompositionFixture {
     noveltea::DebugUI debug_ui;
     bgfx::TextureHandle color = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle readback = BGFX_INVALID_HANDLE;
+    bgfx::TextureHandle sprite_texture = BGFX_INVALID_HANDLE;
     bgfx::FrameBufferHandle framebuffer = BGFX_INVALID_HANDLE;
     std::vector<std::array<std::uint8_t, 4>> pixels;
 
@@ -34,6 +35,8 @@ struct DebugCompositionFixture {
             bgfx::destroy(color);
         if (bgfx::isValid(readback))
             bgfx::destroy(readback);
+        if (bgfx::isValid(sprite_texture))
+            bgfx::destroy(sprite_texture);
         renderer.shutdown();
     }
 };
@@ -44,11 +47,32 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
     using namespace noveltea;
     using namespace noveltea::core;
     using namespace noveltea::bgfx_backend;
+    struct TexturePins final : assets::AssetLeaseControl<assets::TextureAsset> {
+        assets::TextureAsset texture;
+        assets::AssetCacheKey key;
+        int pins = 0;
+        void assert_owner_thread() const noexcept override {}
+        void retain_pin_on_owner() noexcept override { ++pins; }
+        void release_pin_on_owner() noexcept override { --pins; }
+        void mark_used_on_owner() noexcept override {}
+        const assets::TextureAsset& asset_on_owner() const noexcept override { return texture; }
+        const assets::AssetCacheKey& cache_key_on_owner() const noexcept override { return key; }
+    };
     struct ColorResources final : SpriteResourceResolver {
-        Result<PreparedSpriteVisual, Diagnostics>
-        resolve(std::optional<AssetId>, std::optional<core::MaterialId>, std::string_view) override
+        std::map<AssetId, std::shared_ptr<TexturePins>> textures;
+        Result<PreparedSpriteVisual, Diagnostics> resolve(std::optional<AssetId> asset,
+                                                          std::optional<core::MaterialId>,
+                                                          std::string_view) override
         {
-            return Result<PreparedSpriteVisual, Diagnostics>::success(PreparedSpriteVisual{});
+            PreparedSpriteVisual visual;
+            if (asset) {
+                auto control = textures.at(*asset);
+                control->retain_pin_on_owner();
+                visual.texture_lease =
+                    assets::AssetLease<assets::TextureAsset>::adopt_existing_pin_on_owner(control);
+                visual.texture = control->texture;
+            }
+            return Result<PreparedSpriteVisual, Diagnostics>::success(std::move(visual));
         }
     } resources;
     constexpr std::uint16_t size = 128;
@@ -75,6 +99,19 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
     REQUIRE(bgfx::isValid(fixture.readback));
     fixture.framebuffer = bgfx::createFrameBuffer(1, &fixture.color, false);
     REQUIRE(bgfx::isValid(fixture.framebuffer));
+    const std::uint32_t white = 0xffffffff;
+    fixture.sprite_texture = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
+                                                   bgfx::copy(&white, sizeof(white)));
+    REQUIRE(bgfx::isValid(fixture.sprite_texture));
+    const auto previous_asset = AssetId::create("previous").value();
+    const auto current_asset = AssetId::create("current").value();
+    const auto candidate_asset = AssetId::create("candidate").value();
+    for (const auto& id : {previous_asset, current_asset, candidate_asset}) {
+        auto control = std::make_shared<TexturePins>();
+        control->texture.handle = fixture.sprite_texture.idx;
+        control->texture.width = control->texture.height = 1;
+        resources.textures.emplace(id, std::move(control));
+    }
 
     SpatialDefinitions definitions;
     const auto make_stage = [&](const char* name, Color color, Rect viewport, Rect bounds,
@@ -96,7 +133,13 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
                             {-size, -size, size * 3, size * 3}, false);
     bool flattened = false;
     bool fail_material = false;
-    SECTION("direct Canvas") {}
+    bool exhaust = false;
+    SECTION("direct Canvas")
+    {
+        SECTION("ordinary submission") {}
+        SECTION("candidate geometry exhaustion") { exhaust = true; }
+        SECTION("candidate second batch Material failure") { fail_material = true; }
+    }
     SECTION("nested flattened Canvas with subdivided mesh")
     {
         flattened = true;
@@ -128,11 +171,100 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
     });
     const auto prior_allocations =
         fixture.renderer.spatial_render_counters().color_target_allocations;
-    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
-                              PresentationSnapshotRevision::from_number(1), {size, size}));
+    const auto admit_direct = [&](const RealizedStageFrame& frame) {
+        DirectCanvasDemand demand;
+        demand.add_frame(frame);
+        return fixture.renderer.admit_direct_canvas(demand.batches, demand.quads);
+    };
+    auto initial = occurrences.snapshot();
+    if (!flattened) {
+        auto& attachments = initial.stages.front().nodes.back().attachments;
+        for (auto& attachment : attachments)
+            std::get<core::Visual>(attachment).source = compiled::ImageVisual{previous_asset};
+        attachments.emplace_back(InputRegion{.id = InputRegionId::create("previous").value(),
+                                             .shape = Rect{0, 0, size, size}});
+        REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(initial),
+                                  PresentationSnapshotRevision::from_number(1), {size, size},
+                                  admit_direct));
+        for (auto& attachment : attachments)
+            if (auto* visual = std::get_if<core::Visual>(&attachment))
+                visual->source = compiled::ImageVisual{current_asset};
+        std::get<InputRegion>(attachments.back()).id = InputRegionId::create("current").value();
+    }
+    const auto committed_revision = PresentationSnapshotRevision::from_number(flattened ? 1 : 2);
+    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(initial), committed_revision,
+                              {size, size}, admit_direct));
     CHECK(fixture.renderer.spatial_render_counters().color_target_allocations ==
           prior_allocations + (flattened ? 2 : 0));
     fixture.renderer.begin_frame();
+    if (!flattened && (exhaust || fail_material)) {
+        const auto generation = backend.generation();
+        const auto* committed = backend.frame();
+        REQUIRE(committed);
+        auto candidate = initial;
+        auto& attachments = candidate.stages.front().nodes.back().attachments;
+        for (auto& attachment : attachments) {
+            if (auto* visual = std::get_if<core::Visual>(&attachment)) {
+                visual->color = Color{0, 1, 0, 1};
+                visual->source = compiled::ImageVisual{candidate_asset};
+            } else if (auto* region = std::get_if<InputRegion>(&attachment)) {
+                region->id = InputRegionId::create("candidate").value();
+            }
+        }
+        attachments.push_back(attachments.front());
+        const auto hit = backend.pick({8, 8});
+        REQUIRE(hit);
+        CHECK(hit->region == InputRegionId::create("current").value());
+        const auto previous_pins = resources.textures.at(previous_asset)->pins;
+        const auto current_pins = resources.textures.at(current_asset)->pins;
+        REQUIRE(previous_pins > 0);
+        REQUIRE(current_pins > 0);
+        bgfx::VertexLayout layout;
+        layout.begin()
+            .add(bgfx::Attrib::Position, 2, bgfx::AttribType::Float)
+            .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+            .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Float)
+            .end();
+        if (exhaust) {
+            // Another renderer consumes all unreserved space. The predecessor
+            // must remain renderable, while a larger candidate is refused.
+            const auto available = bgfx::getAvailTransientVertexBuffer(
+                bgfx::getCaps()->limits.maxTransientVbSize / layout.getStride(), layout);
+            REQUIRE(available > 0);
+            bgfx::TransientVertexBuffer intervening;
+            bgfx::allocTransientVertexBuffer(&intervening, available, layout);
+        }
+        const auto capacity = bgfx::getAvailTransientVertexBuffer(1024, layout);
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            const auto result = backend.reconcile(
+                std::make_shared<const StageSnapshot>(candidate),
+                PresentationSnapshotRevision::from_number(3), {size, size},
+                [&](const RealizedStageFrame& prepared) {
+                    DirectCanvasDemand demand;
+                    demand.add_frame(prepared);
+                    if (!fail_material)
+                        return fixture.renderer.admit_direct_canvas(demand.batches, demand.quads);
+                    QuadBatch invalid = prepared.outputs.back().batch;
+                    QuadCommand command{.rect = {0, 0, size, size}};
+                    command.material = noveltea::MaterialId("missing-material");
+                    invalid.draw(std::move(command));
+                    demand.batches.back() = &invalid;
+                    return fixture.renderer.admit_direct_canvas(demand.batches, demand.quads + 1);
+                });
+            REQUIRE_FALSE(result);
+            REQUIRE_FALSE(result.error().empty());
+            CHECK(result.error().front().code ==
+                  (exhaust ? "stage.transient_capacity" : "stage.canvas_material_unavailable"));
+            CHECK(backend.frame() == committed);
+            CHECK(backend.generation() == generation);
+            CHECK(backend.revision() == committed_revision);
+            CHECK(backend.pick({8, 8}) == hit);
+            CHECK(resources.textures.at(previous_asset)->pins == previous_pins);
+            CHECK(resources.textures.at(current_asset)->pins == current_pins);
+            CHECK(resources.textures.at(candidate_asset)->pins == 0);
+            CHECK(bgfx::getAvailTransientVertexBuffer(1024, layout) == capacity);
+        }
+    }
     if (flattened) {
         auto candidate = occurrences.snapshot();
         for (auto& attachment : candidate.stages.front().nodes.back().attachments)
@@ -162,7 +294,19 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
     }
     bgfx::setViewFrameBuffer(ViewWorldTargetContent, fixture.framebuffer);
     bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
+    DirectCanvasDemand direct;
+    direct.add_frame(*backend.frame());
+    auto prepared = fixture.renderer.prepare_direct_canvas(direct.batches);
+    REQUIRE(prepared);
+    std::size_t direct_index = 0;
     for (const auto& output : backend.frame()->outputs) {
+        if (direct_canvas_output(output)) {
+            if (!output.batch.empty())
+                fixture.renderer.draw_direct_canvas(*prepared.value()[direct_index++],
+                                                    output.geometry.viewport,
+                                                    WorldCompositionPass::Ordinary);
+            continue;
+        }
         auto composed = compose_canvas_groups(output);
         REQUIRE(fixture.renderer.draw_stage_surface_passes(composed.passes));
         fixture.renderer.draw_stage_canvas(composed.batch, output.geometry.viewport,
@@ -170,6 +314,10 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
     }
     CHECK(fixture.renderer.spatial_render_counters().merged_quads >= 1);
     CHECK(fixture.renderer.spatial_render_counters().depth_target_allocations == 0);
+    if (!flattened)
+        CHECK(fixture.renderer.spatial_render_counters().color_target_allocations ==
+              prior_allocations);
+    fixture.renderer.set_direct_canvas_next_budget(direct.quads);
     fixture.renderer.end_frame();
 
     bgfx::TextureRegion readback_region;
@@ -181,7 +329,8 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
     const auto ready_frame = bgfx::read(readback_region, fixture.pixels.data());
     bool ready = false;
     for (unsigned frame = 0; frame < 16; ++frame) {
-        if (bgfx::frame() >= ready_frame) {
+        fixture.renderer.end_frame();
+        if (fixture.renderer.last_submitted_bgfx_frame() >= ready_frame) {
             ready = true;
             break;
         }
@@ -201,6 +350,47 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
     }
     CHECK(pixel(8, 8) == std::array<std::uint8_t, 4>{255, 0, 0, 255});
     CHECK(pixel(size - 8, size - 8) == std::array<std::uint8_t, 4>{255, 0, 0, 255});
+    if (!flattened && (exhaust || fail_material)) {
+        // The next frame can publish and draw a larger valid replacement.
+        auto recovery = initial;
+        auto& attachments = recovery.stages.front().nodes.back().attachments;
+        for (auto& attachment : attachments) {
+            if (auto* visual = std::get_if<core::Visual>(&attachment)) {
+                visual->color = Color{0, 1, 0, 1};
+                visual->source = compiled::ImageVisual{candidate_asset};
+            } else if (auto* region = std::get_if<InputRegion>(&attachment)) {
+                region->id = InputRegionId::create("candidate").value();
+            }
+        }
+        attachments.push_back(attachments.front());
+        fixture.renderer.begin_frame();
+        REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(std::move(recovery)),
+                                  PresentationSnapshotRevision::from_number(3), {size, size},
+                                  admit_direct));
+        REQUIRE(backend.pick({8, 8}));
+        CHECK(backend.pick({8, 8})->region == InputRegionId::create("candidate").value());
+        CHECK(resources.textures.at(candidate_asset)->pins > 0);
+        DirectCanvasDemand demand;
+        demand.add_frame(*backend.frame());
+        auto packets = fixture.renderer.prepare_direct_canvas(demand.batches);
+        REQUIRE(packets);
+        bgfx::setViewFrameBuffer(ViewWorldTargetContent, fixture.framebuffer);
+        bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
+        for (std::size_t i = 0; i < packets.value().size(); ++i)
+            fixture.renderer.draw_direct_canvas(*packets.value()[i],
+                                                backend.frame()->outputs[i].geometry.viewport,
+                                                WorldCompositionPass::Ordinary);
+        fixture.renderer.set_direct_canvas_next_budget(demand.quads);
+        fixture.renderer.end_frame();
+        bgfx::blit(0, readback_region, color_region);
+        const auto recovery_ready = bgfx::read(readback_region, fixture.pixels.data());
+        for (unsigned frame = 0;
+             frame < 16 && fixture.renderer.last_submitted_bgfx_frame() < recovery_ready; ++frame)
+            fixture.renderer.end_frame();
+        REQUIRE(fixture.renderer.last_submitted_bgfx_frame() >= recovery_ready);
+        CHECK(pixel(8, 8) == std::array<std::uint8_t, 4>{0, 255, 0, 255});
+        CHECK(pixel(size / 2, size / 2) == std::array<std::uint8_t, 4>{0, 0, 255, 255});
+    }
 }
 
 TEST_CASE("World Stage surfaces depth test indexed primitives and composite with Canvas",

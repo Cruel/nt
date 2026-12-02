@@ -24,6 +24,33 @@ namespace noveltea::bgfx_backend {
 
 class RenderHost;
 
+// Reserved once in the real bgfx transient arena, then suballocated without
+// consulting the shared allocator again. Only direct Canvas consumes this
+// storage. Unused reservations can be reused by later admissions in the frame.
+class DirectCanvasArena {
+public:
+    struct Slice {
+        bgfx::TransientVertexBuffer vertices;
+        bgfx::TransientIndexBuffer indices;
+        std::uint32_t first_quad;
+        std::uint32_t quads;
+    };
+
+    [[nodiscard]] bool reserve(std::size_t quads, const bgfx::VertexLayout& layout);
+    [[nodiscard]] std::optional<Slice> take(std::uint32_t quads);
+    [[nodiscard]] std::size_t remaining() const noexcept { return m_reserved - m_used; }
+    void reset() noexcept
+    {
+        m_chunks.clear();
+        m_reserved = m_used = 0;
+    }
+
+private:
+    std::vector<Slice> m_chunks;
+    std::size_t m_reserved = 0;
+    std::size_t m_used = 0;
+};
+
 struct RenderSurfaceSamplerBinding {
     std::string_view name;
     RenderSurface surface;
@@ -196,6 +223,7 @@ public:
     std::unique_ptr<BgfxShaderProgramCache> shader_program_cache;
     std::unique_ptr<BgfxTypedAssetLoader> typed_asset_loader;
     std::unique_ptr<BgfxMaterialBinder> material_binder;
+    DirectCanvasArena direct_canvas;
 
 private:
     friend class RenderPassContext;

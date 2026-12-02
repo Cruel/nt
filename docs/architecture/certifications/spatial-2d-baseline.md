@@ -126,3 +126,20 @@ accepted as an improvement. Compare the median of three trial p50 and p95
 clean frame-wall times separately; provisional maximum regressions are 5%
 and 10%, respectively, on a matched host. Repeat unstable runs and obtain
 a real hardware baseline before treating these as hardware timing gates.
+
+## #663 focused direct Canvas check
+
+Linux Debug/Xvfb, using the identical already-exported static and active packages from
+`build/reports/spatial-662-candidate-final/`. The unbound development CLI cannot export a
+Runtime Package; reuse the pinned packages for this runtime-only comparison. Reports are in
+`build/reports/spatial-663-runtime/`, 30 frames and one trial per clean/diagnostic profile.
+All four trials completed. Compare like-for-like first 30 samples of the earlier report, not
+its full 300-frame median (the startup sample distribution is different): static clean
+median 92.83 -> 92.96 ms, active clean 92.60 -> 93.00 ms. Diagnostic median CPU submission
+0.882 -> 0.894 ms (static), 0.882 -> 0.885 ms (active). Each diagnostic frame retained 116 draw
+calls, four spatial passes, one color allocation, zero depth allocations, zero merged quads
+for this fixture, and zero unchanged structure/batch rebuilds. This is a focused smoke and
+counter comparison, not full timing certification. The GPU Canvas regression independently
+witnesses compatible merges and zero extra direct targets, with 190 assertions including
+repeated candidate rejection, real shared-arena exhaustion, failed second-batch Material,
+texture pin counts, picking, committed readback and subsequent successful recovery.

@@ -840,6 +840,65 @@ bool StageTransitionBackend::has_targeted_operations() const noexcept
         return !std::holds_alternative<WholeStage>(active.effect);
     });
 }
+
+DirectCanvasDemand StageTransitionBackend::direct_canvas_demand(
+    const RealizedStageFrame& candidate, std::optional<core::PresentationSnapshotRevision> revision,
+    const core::CoordinatedOperationDelivery* pending) const
+{
+    DirectCanvasDemand demand;
+    std::vector<const RealizedStageFrame*> frames{&candidate};
+    const auto resolve = [&](core::PresentationSnapshotRevision key) {
+        return revision == key ? &candidate : m_stages.frame(key);
+    };
+    const auto add_frame = [&](core::PresentationSnapshotRevision key) {
+        if (const auto* frame = resolve(key);
+            frame && std::ranges::find(frames, frame) == frames.end())
+            frames.push_back(frame);
+    };
+    const auto* finite =
+        pending ? std::get_if<core::FinitePresentationOperation>(&pending->operation) : nullptr;
+    const auto* pending_node =
+        finite ? std::get_if<core::StageNodeFiniteEffect>(&finite->effect) : nullptr;
+    const auto* pending_camera =
+        finite ? std::get_if<core::CameraFiniteEffect>(&finite->effect) : nullptr;
+    for (const auto& active : m_active)
+        if (std::holds_alternative<WholeStage>(active.effect)) {
+            add_frame(active.common.revisions.source);
+            add_frame(active.common.revisions.target);
+        }
+    if (finite && std::holds_alternative<core::WholeStageFiniteEffect>(finite->effect)) {
+        add_frame(finite->common.revisions.source);
+        add_frame(finite->common.revisions.target);
+    }
+    for (const auto* frame : frames) {
+        demand.add_frame(*frame);
+        for (const auto& output : frame->outputs) {
+            if (!direct_canvas_output(output))
+                continue;
+            const auto add_blend = [&](const auto& revisions) {
+                for (const auto key : {revisions.source, revisions.target})
+                    if (const auto* endpoint = resolve(key))
+                        if (const auto* match = matching_output(*endpoint, output);
+                            match && !match->world)
+                            demand.add_output(*endpoint, *match);
+            };
+            for (const auto& active : m_active) {
+                if (std::holds_alternative<NodeBlend>(active.effect))
+                    add_blend(active.common.revisions);
+                else if (std::holds_alternative<CameraFlash>(active.effect))
+                    demand.add_quads(1);
+            }
+            if (pending_node &&
+                std::holds_alternative<core::StageNodeBlendKind>(pending_node->effect))
+                add_blend(finite->common.revisions);
+            if (pending_camera &&
+                std::holds_alternative<core::CameraFlashEffect>(pending_camera->effect))
+                demand.add_quads(1);
+        }
+    }
+    return demand;
+}
+
 core::Result<bool, StageMotionControlError>
 StageTransitionBackend::control_motion(StageSpriteKey key, const StageMotionControl& control,
                                        const core::RuntimeClockUpdate& clock)

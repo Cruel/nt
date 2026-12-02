@@ -206,6 +206,20 @@ allocations cover the output viewport, but submission uses the clipped subtree b
 changes in those bounds do not require another allocation. Flatten materials sample the
 premultiplied group image. Camera-to-surface outputs also own a generation and are producers,
 not visible viewport outputs. Direct Canvas outputs need no additional surface.
+Their admission instead validates the complete ordered quad set, including authored Material
+programs and required sampler bindings, and reserves actual vertex/index storage from the
+shared bgfx transient arena. The reservation includes retained transition endpoints and
+conservative finite-operation/hover geometry. Alternative Sprite track and hotspot Material
+bindings are checked without consuming additional geometry. Rejected or superseded candidates
+do not consume draw slices; storage reserved during admission is reusable until the frame ends.
+The RenderHost renews the committed demand immediately after submitting each frame, before
+other consumers can allocate from the next transient arena. Direct draws prepare their complete
+sample (geometry and Material binding packets) before submitting any of its batches, including
+native WorldOverlay and GameUi underlay batches. Compatible consecutive quads remain merged.
+An invalid disposable operation or hover sample is diagnosed and the committed base sample is
+retried, without submitting a partial direct sample or substituting a default shader for an
+unavailable authored Material. A failed base sample is explicitly diagnosed, not silently drawn
+with a fallback Material. Reservations expire at the bgfx frame boundary; shutdown drops them.
 World viewport outputs prepare an indexed mesh batch and a color/depth surface in the same
 publication as Canvas outputs. The viewport compositor samples the completed World surface at
 the output's declared stacking position. Render Surface outputs produce the same projected
