@@ -1,4 +1,5 @@
 #include "room_session.hpp"
+#include "source_authority.hpp"
 
 #include <jsoncons/json.hpp>
 
@@ -67,6 +68,12 @@ int main(int argc, char** argv)
     if (argc != 2 && !(argc == 3 && std::string_view(argv[1]) == "--roundtrip"))
         return 2;
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--source-revision") {
+            const std::string source{std::istreambuf_iterator<char>{std::cin},
+                                     std::istreambuf_iterator<char>{}};
+            std::cout << noveltea::authoring::exact_source_revision(source) << '\n';
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--validate") {
             const std::string source{std::istreambuf_iterator<char>{std::cin},
                                      std::istreambuf_iterator<char>{}};

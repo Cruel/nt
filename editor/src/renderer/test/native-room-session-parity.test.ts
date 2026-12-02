@@ -1,5 +1,4 @@
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
@@ -14,6 +13,17 @@ const fixture = resolve(
 );
 
 describe.skipIf(!executable)('native Room session / Zod effective Project differential', () => {
+  const sourceRevision = (source: string) => {
+    const result = spawnSync(executable!, ['--source-revision'], {
+      input: source,
+      encoding: 'utf8',
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    const revision = result.stdout.trim();
+    expect(revision).toMatch(/^xxh3-128:[0-9a-f]{32}$/u);
+    return revision;
+  };
   const validate = (source: string) => {
     const result = spawnSync(executable!, ['--validate'], { input: source, encoding: 'utf8' });
     expect(result.error).toBeUndefined();
@@ -130,12 +140,9 @@ describe.skipIf(!executable)('native Room session / Zod effective Project differ
     expect(values.workingValue).toEqual(decodeStructuredYaml(values.savedSource));
     expect(values.nativeValid).toBe(true);
     expect(values.nativeNormalized).toEqual(reopened);
-    expect(values.beforeRevision).toBe(
-      `sha256:${createHash('sha256').update(values.beforeSource).digest('hex')}`,
-    );
-    expect(values.savedRevision).toBe(
-      `sha256:${createHash('sha256').update(values.savedSource).digest('hex')}`,
-    );
+    expect(values.beforeRevision).toBe(sourceRevision(values.beforeSource));
+    expect(values.savedRevision).toBe(sourceRevision(values.savedSource));
+    expect(values.savedRevision).not.toBe(values.beforeRevision);
     expect(values.revision).toBe(1);
     expect(values.affectedRecords).toEqual(['rooms/room-lifecycle-roundtrip']);
     expect(values.savedSource).toContain('    - id: guide');
