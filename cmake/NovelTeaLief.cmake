@@ -23,12 +23,8 @@ function(noveltea_provide_lief)
         set(LIEF_ASM OFF CACHE BOOL "" FORCE)
         set(LIEF_DEBUG_INFO OFF CACHE BOOL "" FORCE)
         set(LIEF_USE_CCACHE OFF CACHE BOOL "" FORCE)
-        noveltea_cached_source(source-archive
-            "https://codeload.github.com/lief-project/LIEF/tar.gz/03aca30b53db2f336b36f90843061bb3f840ff5a"
-            "0bc8a8b25324c52146bc1671193cc43cfcf192366803faae8f3e4236d5246dc0"
-            _noveltea_lief_archive)
-        FetchContent_Declare(noveltea_lief
-            URL "${_noveltea_lief_archive}"
+        noveltea_fetchcontent_declare(noveltea_lief
+            URL "https://codeload.github.com/lief-project/LIEF/tar.gz/03aca30b53db2f336b36f90843061bb3f840ff5a"
             URL_HASH SHA256=0bc8a8b25324c52146bc1671193cc43cfcf192366803faae8f3e4236d5246dc0
             DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
         FetchContent_MakeAvailable(noveltea_lief)

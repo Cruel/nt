@@ -28,11 +28,37 @@ function(noveltea_provide_freetype_dependency)
         set(FT_DISABLE_PNG ON CACHE BOOL "" FORCE)
         set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "" FORCE)
         set(FT_DISABLE_BROTLI ON CACHE BOOL "" FORCE)
+        # FreeType 2.14.3 has one gitlink (dlg). Keep the checkout private
+        # and use the cached repository for that exact submodule revision too.
+        set(NOVELTEA_FREETYPE_GIT_COMMIT "0a0221a1347e2f1e07c395263540026e9a0aa7c7")
+        set(_freetype_origin "https://gitlab.freedesktop.org/freetype/freetype.git")
+        set(_freetype_repository "${_freetype_origin}")
+        set(_freetype_submodules subprojects/dlg)
+        set(_freetype_patch_args)
+        if(NOT FETCHCONTENT_SOURCE_DIR_FREETYPE AND NOT FETCHCONTENT_UPDATES_DISCONNECTED_FREETYPE)
+            noveltea_cached_source(source-git "${_freetype_origin}"
+                "${NOVELTEA_FREETYPE_GIT_COMMIT}" _freetype_repository)
+            set(_dlg_origin "https://github.com/nyorain/dlg.git")
+            noveltea_cached_source(source-git "${_dlg_origin}"
+                395ccad2c1e0daae535c4d20bb0a3f2424648e17 _dlg_repository)
+            if(NOT _dlg_repository STREQUAL _dlg_origin)
+                find_package(Git REQUIRED)
+                set(_freetype_submodules "")
+                set(_freetype_patch_args
+                    PATCH_COMMAND "${GIT_EXECUTABLE}" -c protocol.file.allow=always
+                        -c "submodule.dlg.url=${_dlg_repository}"
+                        submodule update --init --recursive -- subprojects/dlg)
+            endif()
+        endif()
+        # Pass the explicitly empty submodule list without flattening it.
         FetchContent_Declare(
             freetype
-            GIT_REPOSITORY https://gitlab.freedesktop.org/freetype/freetype.git
-            GIT_TAG VER-2-14-3
-            GIT_SHALLOW TRUE
+            GIT_REPOSITORY "${_freetype_repository}"
+            # VER-2-14-3 (peeled annotated tag)
+            GIT_TAG "${NOVELTEA_FREETYPE_GIT_COMMIT}"
+            GIT_SHALLOW FALSE
+            GIT_SUBMODULES "${_freetype_submodules}"
+            ${_freetype_patch_args}
         )
         FetchContent_MakeAvailable(freetype)
         if(TARGET freetype AND NOT TARGET Freetype::Freetype)
@@ -58,7 +84,7 @@ function(noveltea_provide_text_dependencies)
         set(ENABLE_COVERAGE OFF CACHE BOOL "" FORCE)
         set(ENABLE_ASAN OFF CACHE BOOL "" FORCE)
         set(ENABLE_UBSAN OFF CACHE BOOL "" FORCE)
-        FetchContent_Declare(
+        noveltea_fetchcontent_declare(
             SheenBidi
             URL https://github.com/Tehreer/SheenBidi/archive/v3.0.0.tar.gz
             URL_HASH SHA512=67c8ef7bea9fc677fbb83601403b40bcc274842597df53a699fd5758f4f170ac5d1fc9a719d590da25f6a72769fe59a2a1cf57e54f0ef6859561bfb77c0c72c4
@@ -69,7 +95,7 @@ function(noveltea_provide_text_dependencies)
 
     if((EMSCRIPTEN OR CMAKE_SYSTEM_NAME STREQUAL "Android") AND NOT TARGET libunibreak::libunibreak)
         include(FetchContent)
-        FetchContent_Declare(
+        noveltea_fetchcontent_declare(
             libunibreak_src
             URL https://github.com/adah1972/libunibreak/archive/libunibreak_7_0.tar.gz
             URL_HASH SHA512=50271605be1645698df7ef5b97ae6bbc75b7228ea1aa26a261f33afd8e264e63c37c190d8d7f3a93f87d60b627a68ec90f2f7f55ef08486e5a8bd667c4a372f6
@@ -116,7 +142,7 @@ function(noveltea_provide_text_dependencies)
         set(HB_BUILD_RASTER OFF CACHE BOOL "" FORCE)
         set(HB_BUILD_VECTOR OFF CACHE BOOL "" FORCE)
         set(HB_BUILD_GPU OFF CACHE BOOL "" FORCE)
-        FetchContent_Declare(
+        noveltea_fetchcontent_declare(
             harfbuzz
             URL https://github.com/harfbuzz/harfbuzz/archive/14.2.1.tar.gz
             URL_HASH SHA512=b7642a81eb021bf96cf8c91c5ebdde7f4fdfd40c76db722f00cf001125f4b81b954d08485774d2b23318d49b1e954fa0189ba8f10db56d148f33f9d90891d0cb

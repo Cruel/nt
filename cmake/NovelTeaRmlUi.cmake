@@ -1,4 +1,5 @@
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/NovelTeaCachedSources.cmake")
 
 include(CheckCXXSourceCompiles)
 include(FetchContent)
@@ -215,15 +216,9 @@ function(noveltea_provide_rmlui_dependency)
         set(RMLUI_CUSTOM_RTTI ON CACHE BOOL "" FORCE)
         set(RMLUI_MATH_EXPRESSIONS ON CACHE BOOL "" FORCE)
 
-        if(COMMAND noveltea_cached_source)
-            noveltea_cached_source(source-git "${NOVELTEA_RMLUI_GIT_REPOSITORY}"
-                "${NOVELTEA_RMLUI_GIT_COMMIT}" _noveltea_rmlui_repository)
-        else()
-            set(_noveltea_rmlui_repository "${NOVELTEA_RMLUI_GIT_REPOSITORY}")
-        endif()
-        FetchContent_Declare(
+        noveltea_fetchcontent_declare(
             RmlUi
-            GIT_REPOSITORY "${_noveltea_rmlui_repository}"
+            GIT_REPOSITORY "${NOVELTEA_RMLUI_GIT_REPOSITORY}"
             GIT_TAG "${NOVELTEA_RMLUI_GIT_COMMIT}"
             GIT_PROGRESS TRUE
             PATCH_COMMAND

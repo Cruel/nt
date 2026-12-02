@@ -7,6 +7,7 @@ endif()
 if(CMAKE_CROSSCOMPILING OR EMSCRIPTEN OR CMAKE_SYSTEM_NAME STREQUAL "Android")
     message(FATAL_ERROR "Project authoring contracts are host-only")
 endif()
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NovelTeaCachedSources.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NovelTeaXxhash.cmake")
 option(NOVELTEA_ENABLE_VALIDATION_COUNTERS "Compile observational native validation work counters" ON)
 if(NOVELTEA_ENABLE_VALIDATION_COUNTERS)
@@ -16,7 +17,7 @@ else()
 endif()
 
 include(FetchContent)
-FetchContent_Declare(noveltea_jsoncons
+noveltea_fetchcontent_declare(noveltea_jsoncons
     URL https://codeload.github.com/danielaparker/jsoncons/tar.gz/d273865feb0d7e35a757c805dc4d1d9320eb6b72
     URL_HASH SHA256=698f41f9f3bd1bdb3127c0548139bb3b68c379fae452c514aec9f0cf92e82b5b
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
@@ -25,7 +26,7 @@ FetchContent_Declare(noveltea_jsoncons
 FetchContent_MakeAvailable(noveltea_jsoncons)
 
 # Host-only YAML authoring codec. Pin the actual source commit, not a moving tag.
-FetchContent_Declare(noveltea_libfyaml
+noveltea_fetchcontent_declare(noveltea_libfyaml
     GIT_REPOSITORY https://github.com/pantoniou/libfyaml.git
     GIT_TAG 7a0d93e17b7e694c45ffb1d726665030cf0cb4ed
     GIT_SHALLOW FALSE

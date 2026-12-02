@@ -3,7 +3,7 @@ if(EMSCRIPTEN)
 endif()
 
 include(FetchContent)
-FetchContent_Declare(libwebm
+noveltea_fetchcontent_declare(libwebm
     URL https://github.com/webmproject/libwebm/archive/refs/tags/libwebm-1.0.0.32.tar.gz
     URL_HASH SHA256=7fd5e085bda9f8031cf2ad2a1e52d9b7b29cba9c0b96ad2ce794ce89e4249eb8
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
@@ -20,7 +20,7 @@ noveltea_apply_runtime_dependency_policy(noveltea_webm_parser)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # NVIDIA's Video Codec SDK headers are compile-time only. The runtime loads
     # libcuda/libnvcuvid from the installed driver, with no NVIDIA link dependency.
-    FetchContent_Declare(nvcodec_headers
+    noveltea_fetchcontent_declare(nvcodec_headers
         # Pinned nv-codec-headers n13.0.19.1
         URL https://github.com/FFmpeg/nv-codec-headers/archive/88fee5c37318c991a8762d423530f91681e32e3a.tar.gz
         URL_HASH SHA256=a5f838f82e6208505102c2ce257673288846b18092f1f66368340b1338cd93f4
@@ -31,7 +31,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         FetchContent_Populate(nvcodec_headers)
     endif()
     target_include_directories(noveltea_engine SYSTEM PRIVATE "${nvcodec_headers_SOURCE_DIR}/include")
-    FetchContent_Declare(libva_headers
+    noveltea_fetchcontent_declare(libva_headers
         URL https://github.com/intel/libva/archive/refs/tags/2.23.0.tar.gz
         URL_HASH SHA256=b10aceb30e93ddf13b2030eb70079574ba437be9b3b76065caf28a72c07e23e7
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE

@@ -24,7 +24,7 @@ function(noveltea_provide_miniaudio out_var)
 
     if(NOT _noveltea_miniaudio_include_dir)
         include(FetchContent)
-        FetchContent_Declare(
+        noveltea_fetchcontent_declare(
             miniaudio
             URL https://github.com/mackron/miniaudio/archive/refs/tags/0.11.25.tar.gz
             URL_HASH SHA256=b900edcffe979816e2560a0580b9b1216d674b4f17fbadeca8f777a7f8ab0274

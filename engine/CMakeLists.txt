@@ -31,7 +31,7 @@ noveltea_configure_internal_module(noveltea_domain)
 find_package(nlohmann_json CONFIG QUIET)
 if(NOT TARGET nlohmann_json::nlohmann_json)
     include(FetchContent)
-    FetchContent_Declare(
+    noveltea_fetchcontent_declare(
         nlohmann_json
         URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
         URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
@@ -372,7 +372,7 @@ if(NOVELTEA_COMPILE_IMGUI_FRONTEND)
     # Fetch imgui for Emscripten/Android (vcpkg handles desktop).
     if(NOT TARGET imgui::imgui AND (EMSCRIPTEN OR CMAKE_SYSTEM_NAME STREQUAL "Android"))
         include(FetchContent)
-        FetchContent_Declare(
+        noveltea_fetchcontent_declare(
             imgui
             URL https://github.com/ocornut/imgui/archive/refs/tags/v1.92.8-docking.tar.gz
             URL_HASH SHA256=ca0653454ed371b7a87e9b0bc29a5d15c9be7f7c0fbe778042fc48c71df1d3d8

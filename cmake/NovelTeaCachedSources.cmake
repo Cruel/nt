@@ -1,14 +1,25 @@
 include_guard(GLOBAL)
+include(FetchContent)
 
-# Pinned source downloads are immutable inputs, independently of the compiler,
-# build flags and patched/extracted copy in each compiled dependency package.
-# Use the same reference and locking protocol as the compiled package store.
+# Source archives and pinned repositories are independent of the compiler and
+# compiled package eligibility. CI continues to own its dependency acquisition.
+option(NOVELTEA_LOCAL_SOURCE_CACHE "Reuse immutable pinned dependency downloads locally" ON)
+if(NOT NOVELTEA_BUILD_CACHE_ROOT)
+    if(DEFINED ENV{NOVELTEA_BUILD_CACHE_ROOT} AND NOT "$ENV{NOVELTEA_BUILD_CACHE_ROOT}" STREQUAL "")
+        set(_source_cache_root "$ENV{NOVELTEA_BUILD_CACHE_ROOT}")
+    elseif(DEFINED ENV{XDG_CACHE_HOME} AND NOT "$ENV{XDG_CACHE_HOME}" STREQUAL "")
+        set(_source_cache_root "$ENV{XDG_CACHE_HOME}/noveltea/build-cache")
+    else()
+        set(_source_cache_root "$ENV{HOME}/.cache/noveltea/build-cache")
+    endif()
+    set(NOVELTEA_BUILD_CACHE_ROOT "${_source_cache_root}" CACHE PATH "Host-local dependency package store")
+endif()
+
 function(noveltea_cached_source kind origin revision out)
     set(${out} "${origin}" PARENT_SCOPE)
-    if(NOT NOVELTEA_LOCAL_CACHE_PRODUCER AND NOT NOVELTEA_LOCAL_PACKAGES_ACTIVE)
-        return()
-    endif()
-    if(FETCHCONTENT_FULLY_DISCONNECTED OR FETCHCONTENT_UPDATES_DISCONNECTED)
+    if(NOT NOVELTEA_LOCAL_SOURCE_CACHE OR NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" OR
+       DEFINED ENV{CI} OR DEFINED ENV{GITHUB_ACTIONS} OR
+       FETCHCONTENT_FULLY_DISCONNECTED OR FETCHCONTENT_UPDATES_DISCONNECTED)
         return()
     endif()
     if(kind STREQUAL "source-git")
@@ -17,10 +28,15 @@ function(noveltea_cached_source kind origin revision out)
             return()
         endif()
     endif()
-    find_program(_source_cache_node node REQUIRED)
+    find_program(_source_cache_node node NO_CMAKE_FIND_ROOT_PATH)
+    find_program(_source_cache_flock flock NO_CMAKE_FIND_ROOT_PATH)
+    if(NOT _source_cache_node OR NOT _source_cache_flock)
+        return()
+    endif()
+    get_filename_component(_repo "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/.." ABSOLUTE)
     execute_process(
-        COMMAND "${_source_cache_node}" "${CMAKE_SOURCE_DIR}/scripts/build-cache.mjs" resolve
-            "--root=${NOVELTEA_BUILD_CACHE_ROOT}" "--source=${CMAKE_SOURCE_DIR}"
+        COMMAND "${_source_cache_node}" "${_repo}/scripts/build-cache.mjs" resolve
+            "--root=${NOVELTEA_BUILD_CACHE_ROOT}" "--source=${_repo}"
             "--build=${CMAKE_BINARY_DIR}" "--kind=${kind}" "--cmake=${CMAKE_COMMAND}"
             --input=cmake/NovelTeaCachedSources.cmake --input=cmake/DownloadCachedSource.cmake
             "--option=${origin}" "--option=${revision}"
@@ -33,4 +49,45 @@ function(noveltea_cached_source kind origin revision out)
     else()
         set(${out} "${_package}/source.tar.gz" PARENT_SCOPE)
     endif()
+endfunction()
+
+# Only substitute the origin, never SOURCE_DIR: FetchContent owns a private
+# extraction/checkout and all patch commands for each consumer build. The
+# declarations in this repository use one URL or Git origin per dependency.
+function(noveltea_fetchcontent_declare name)
+    string(TOUPPER "${name}" _upper)
+    string(TOLOWER "${name}" _lower)
+    get_property(_declared GLOBAL PROPERTY "_noveltea_fetch_declared_${_lower}")
+    if(_declared)
+        return()
+    endif()
+    set_property(GLOBAL PROPERTY "_noveltea_fetch_declared_${_lower}" TRUE)
+    set(_args ${ARGN})
+    if(NOT FETCHCONTENT_SOURCE_DIR_${_upper} AND NOT FETCHCONTENT_UPDATES_DISCONNECTED_${_upper})
+        list(FIND _args URL _url)
+        list(FIND _args URL_HASH _hash)
+        list(FIND _args GIT_REPOSITORY _git)
+        list(FIND _args GIT_TAG _tag)
+        list(FIND _args SOURCE_DIR _source)
+        if(_source EQUAL -1 AND _url GREATER_EQUAL 0 AND _hash GREATER_EQUAL 0)
+            math(EXPR _origin_index "${_url}+1")
+            math(EXPR _pin_index "${_hash}+1")
+            list(GET _args ${_origin_index} _origin)
+            list(GET _args ${_pin_index} _pin)
+            if(_pin MATCHES "^SHA(256|512)=[a-f0-9]+$" AND _origin MATCHES "^(https?://|file://)")
+                noveltea_cached_source(source-archive "${_origin}" "${_pin}" _resolved)
+            endif()
+        elseif(_source EQUAL -1 AND _git GREATER_EQUAL 0 AND _tag GREATER_EQUAL 0)
+            math(EXPR _origin_index "${_git}+1")
+            math(EXPR _pin_index "${_tag}+1")
+            list(GET _args ${_origin_index} _origin)
+            list(GET _args ${_pin_index} _pin)
+            noveltea_cached_source(source-git "${_origin}" "${_pin}" _resolved)
+        endif()
+        if(DEFINED _resolved AND NOT _resolved STREQUAL _origin)
+            list(REMOVE_AT _args ${_origin_index})
+            list(INSERT _args ${_origin_index} "${_resolved}")
+        endif()
+    endif()
+    FetchContent_Declare(${name} ${_args})
 endfunction()

@@ -37,8 +37,9 @@ noveltea_apply_policy_warnings(noveltea-benchmark-runner)
 # Benchmark ImGui is independent of engine devtools, including in optimized builds.
 if((ANDROID OR EMSCRIPTEN) AND NOT TARGET imgui::imgui)
     include(FetchContent)
-    FetchContent_Declare(imgui
+    noveltea_fetchcontent_declare(imgui
         URL https://github.com/ocornut/imgui/archive/refs/tags/v1.92.8-docking.tar.gz
+        URL_HASH SHA256=ca0653454ed371b7a87e9b0bc29a5d15c9be7f7c0fbe778042fc48c71df1d3d8
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
     FetchContent_MakeAvailable(imgui)
     add_library(noveltea-benchmark-imgui STATIC

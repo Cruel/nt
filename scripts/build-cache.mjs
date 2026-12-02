@@ -239,9 +239,9 @@ function producer(path, kind, source, options) {
     const args = options.option || [];
     if (kind === 'source-archive') {
         const [url, digest] = args;
-        if (args.length !== 2 || !keyPattern.test(digest))
-            throw new Error('A source archive requires an origin and SHA-256');
-        run(options.cmake || 'cmake', [`-DSOURCE_URL=${url}`, `-DSOURCE_SHA256=${digest}`,
+        if (args.length !== 2 || !/^(SHA256=[a-f0-9]{64}|SHA512=[a-f0-9]{128})$/.test(digest))
+            throw new Error('A source archive requires an origin and SHA-256 or SHA-512 checksum');
+        run(options.cmake || 'cmake', [`-DSOURCE_URL=${url}`, `-DSOURCE_HASH=${digest}`,
             `-DSOURCE_DESTINATION=${join(path, 'source.tar.gz')}`,
             '-P', join(source, 'cmake', 'DownloadCachedSource.cmake')], source);
     } else if (kind === 'source-git') {

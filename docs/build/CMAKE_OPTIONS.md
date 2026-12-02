@@ -106,7 +106,8 @@ these restrictions; CI continues to manage its own launchers.
 | `NOVELTEA_LOCAL_BUILD_OPTIMIZATIONS` | `ON` (eligible local builds) | Probe split DWARF, zstd (or zlib) debug compression, and LLD; retain full Debug information. |
 | `NOVELTEA_LOCAL_THIN_ARCHIVES` | `ON` (eligible local builds) | Use thin archives with a supported GNU/LLVM archiver for private build targets. Do not distribute these archives independently of their objects. |
 | `NOVELTEA_LOCAL_CCACHE` | `ON` (local builds) | Use installed ccache for GNU/Clang-style C and C++ compilers, including Release, sanitizer, coverage, Web, Android and standalone host authoring, unless the caller supplies a launcher. |
-| `NOVELTEA_LOCAL_DEPENDENCY_CACHE` | `ON` (fresh eligible local builds) | Immutable dependency packages and pinned source downloads; requires Node.js and flock. Existing private builds retain their previous provider until reconfigured with a fresh cache. |
+| `NOVELTEA_LOCAL_SOURCE_CACHE` | `ON` (supported local Linux hosts) | Reuse verified pinned source downloads across build types and worktrees independently of compiled packages. Requires Node.js and flock; bypassed in CI and disconnected FetchContent modes. |
+| `NOVELTEA_LOCAL_DEPENDENCY_CACHE` | `ON` (fresh eligible local builds) | Immutable compiled dependency packages; requires Node.js and flock. Existing private builds retain their previous provider until reconfigured with a fresh cache. |
 | `NOVELTEA_BUILD_CACHE_ROOT` | `$XDG_CACHE_HOME/noveltea/build-cache` or `$HOME/.cache/noveltea/build-cache` | Local package store; the environment variable of the same name also selects the default. |
 
 See [Local build cache](LOCAL_BUILD_CACHE.md) for migration, debugging, and package management.

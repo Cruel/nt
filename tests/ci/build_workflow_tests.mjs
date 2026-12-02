@@ -1202,7 +1202,7 @@ test('unsigned Android release AAB checks derived APK identity without imposing 
 });
 
 test('Android libpng source is checksum-pinned for player-template provenance', () => {
-  const declaration = [...rootCmake.matchAll(/FetchContent_Declare\(\s*([\w.]+)([\s\S]*?)\n\s*\)/gi)]
+  const declaration = [...rootCmake.matchAll(/(?:noveltea_)?FetchContent_Declare\(\s*([\w.]+)([\s\S]*?)\n\s*\)/gi)]
     .find((match) => match[1] === 'libpng');
   assert.ok(declaration, 'Missing libpng source declaration');
   assert.match(declaration[2], /\bURL_HASH SHA256=[a-f0-9]{64}\b/);

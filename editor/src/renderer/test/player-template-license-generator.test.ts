@@ -480,6 +480,34 @@ process.exit(result.status ?? 1);
     expect(generate(fixture.root).result.stderr).toContain('modified license bytes');
   });
 
+  it('attests shared pinned source archives and rejects unrelated local paths or changed bytes', () => {
+    const fixture = webFixture();
+    const name = 'bgfx.cmake';
+    const prefix = path.join(fixture.build, `_deps/${name}-subbuild/${name}-populate-prefix/src`);
+    const metadata = path.join(prefix, `${name}-populate-stamp/${name}-populate-urlinfo.txt`);
+    const originalMetadata = readFileSync(metadata, 'utf8');
+    const archive = path.join(prefix, `${name}-${rules.fetched[name]!.version!}.tar.gz`);
+    const archiveBytes = readFileSync(archive);
+    const cache = path.join(fixture.root, 'source-cache');
+    const cached = path.join(cache, 'dependencies/source-archive', 'a'.repeat(64), 'source.tar.gz');
+    write(path.dirname(cached), 'source.tar.gz', archiveBytes);
+    write(
+      fixture.build,
+      'CMakeCache.txt',
+      readFileSync(path.join(fixture.build, 'CMakeCache.txt'), 'utf8') +
+        `NOVELTEA_BUILD_CACHE_ROOT:PATH=${cache}\n`,
+    );
+    writeFileSync(metadata, originalMetadata.replace(/^url\(s\)=.+$/m, `url(s)=${cached}`));
+    rmSync(archive);
+    const accepted = generate(fixture.root);
+    expect(accepted.result.status, accepted.result.stderr).toBe(0);
+    writeFileSync(cached, 'corrupted');
+    expect(generate(fixture.root).result.stderr).toContain('archive checksum mismatch');
+    writeFileSync(cached, archiveBytes);
+    writeFileSync(metadata, originalMetadata.replace(/^url\(s\)=.+$/m, `url(s)=${archive}`));
+    expect(generate(fixture.root).result.stderr).toContain('disagrees with CMake URL/hash pin');
+  });
+
   it('rejects missing download metadata, mismatched pins, corrupt archives, and modified extracted notices', () => {
     const fixture = webFixture();
     const prefix = path.join(

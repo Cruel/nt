@@ -84,11 +84,32 @@ commands and split debug data are retained at stable paths in the store.
 Packages do not share a mutable build graph. The dependency policy audit
 includes the producer's recorded compile commands. Shader outputs are copied
 into the private output directory; their key includes the shader compiler
-binary and shader inputs. Pinned bgfx and LIEF download archives and pinned
-RmlUi and rmlui-bgfx Git repositories are cached independently of compiled
-package configurations. Patched/extracted sources remain private to each
-compiled package, preserving stable debug source locations without sharing
-mutable checkouts.
+binary and shader inputs.
+
+## Shared source downloads
+
+The independent `NOVELTEA_LOCAL_SOURCE_CACHE` option defaults to `ON` on
+supported local Linux hosts with Node.js and flock, across Debug, Release,
+sanitizer, coverage, Web, Android and standalone authoring builds. The
+repository's FetchContent declarations resolve SHA-256/SHA-512-pinned archives
+and full Git commits through the same package store, under
+`dependencies/source-archive` and `dependencies/source-git`. The source cache
+is independent of compiled package eligibility and ccache. Mutable Git refs
+(including the default rmlui-bgfx development branch), explicit source
+choices, unpinned downloads, disconnected FetchContent modes, and CI retain
+the normal acquisition behavior. Third-party downloads not declared by
+NovelTea (including SDK ports and vcpkg) retain their own cache policies.
+
+Each build extracts or clones pristine cached sources into its own `_deps`
+directory and applies its own patches. Android FreeType also resolves its
+pinned dlg submodule from the source store. No mutable extracted source directory
+or compiled object is shared by this mechanism. Different patch sets can
+reuse the same download; ccache independently decides which translation
+units match. Deleting `build/` does not delete the source cache, but a fresh
+build must still extract/clone, configure, patch and link. To bypass only
+source caching, configure with `-DNOVELTEA_LOCAL_SOURCE_CACHE=OFF`. Existing
+builds can reconfigure normally; CMake may repopulate dependencies once when
+their acquisition origin changes.
 
 ```sh
 pnpm build:cache status
@@ -110,7 +131,7 @@ protected until their build directories are removed. A corrupt referenced
 package must not be overwritten: remove its dependent generated build
 directories and clear the unreferenced package before rebuilding.
 
-Use `-DNOVELTEA_LOCAL_DEPENDENCY_CACHE=OFF` to select private dependencies.
+Use `-DNOVELTEA_LOCAL_DEPENDENCY_CACHE=OFF` to select private compiled dependencies.
 The local optimization options can be disabled independently. CI, sanitizer,
 coverage, release and cross-compiled builds retain their existing artifact
 contracts; this store is not a remote cache or a distribution mechanism.

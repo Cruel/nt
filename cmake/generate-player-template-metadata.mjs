@@ -105,7 +105,7 @@ const bgfxVersion = /set\(NOVELTEA_BGFX_VERSION\s+"([^"]+)"\)/.exec(
 )?.[1];
 function verifyFetchedVersion(name, pinned) {
   const declarations = cmakeDeclarations.flatMap((source) =>
-    [...source.matchAll(/FetchContent_Declare\(\s*([\w.]+)([\s\S]*?)\n\s*\)/gi)]
+    [...source.matchAll(/(?:noveltea_)?FetchContent_Declare\(\s*([\w.]+)([\s\S]*?)\n\s*\)/gi)]
       .filter((match) => match[1].toLowerCase() === name.toLowerCase())
       .map((match) => match[2]),
   );
@@ -147,7 +147,7 @@ function verifyResolvedFetchedSource(name, source, licenseSources) {
     throw new Error(`Resolved FetchContent source path mismatch for ${name}: ${resolved ?? '<unknown>'}`);
 
   const declaration = cmakeDeclarations.flatMap((cmake) =>
-    [...cmake.matchAll(/FetchContent_Declare\(\s*([\w.]+)([\s\S]*?)\n\s*\)/gi)]
+    [...cmake.matchAll(/(?:noveltea_)?FetchContent_Declare\(\s*([\w.]+)([\s\S]*?)\n\s*\)/gi)]
       .filter((match) => match[1].toLowerCase() === name.toLowerCase())
       .map((match) => match[2]),
   );
@@ -190,16 +190,25 @@ function verifyResolvedFetchedSource(name, source, licenseSources) {
   }
   if (!info.includes('method=url'))
     throw new Error(`Unknown FetchContent method for ${name}`);
-  const url = /^url\(s\)=(\S+)/m.exec(info)?.[1];
+  const url = /^url\(s\)=(.+)$/m.exec(info)?.[1]?.trim();
   const pinnedHash = /^hash=(SHA256|SHA512)=([a-f0-9]+)$/mi.exec(info);
   if (!url || !pinnedHash) throw new Error(`Unpinned downloaded source ${name}`);
   const urls = declaration.map((entry) => /\bURL\s+"?([^\s"\)]+)/i.exec(entry)?.[1])
     .filter(Boolean).map(expand);
   const hashes = declaration.map((entry) => /\bURL_HASH\s+(SHA256|SHA512)=([^\s"\)]+)/i.exec(entry))
     .filter(Boolean).map((match) => `${match[1].toUpperCase()}=${expand(match[2])}`);
-  if (!urls.includes(url) || !hashes.includes(`${pinnedHash[1].toUpperCase()}=${pinnedHash[2]}`))
+  // Local builds can resolve the same checksum-pinned archive from the shared
+  // source store. The actual archive bytes (not the cache manifest) are attested below.
+  const sourceCacheRoot = /^NOVELTEA_BUILD_CACHE_ROOT:PATH=(.+)$/m.exec(cacheContents)?.[1];
+  const localArchive = path.isAbsolute(url) ? path.resolve(url) :
+    url.startsWith('file://') ? fileURLToPath(url) : null;
+  const cacheRelative = sourceCacheRoot && localArchive &&
+    path.relative(path.resolve(sourceCacheRoot), localArchive).split(path.sep).join('/');
+  const cached = typeof cacheRelative === 'string' &&
+    /^dependencies\/source-archive\/[a-f0-9]{64}\/source\.tar\.gz$/.test(cacheRelative);
+  if ((!urls.includes(url) && !cached) || !hashes.includes(`${pinnedHash[1].toUpperCase()}=${pinnedHash[2]}`))
     throw new Error(`Resolved download for ${name} disagrees with CMake URL/hash pin`);
-  const archive = path.join(prefix, path.posix.basename(new URL(url).pathname));
+  const archive = cached ? localArchive : path.join(prefix, path.posix.basename(new URL(url).pathname));
   if (!existsSync(archive))
     throw new Error(`Cannot attest extracted ${name} without downloaded archive: ${archive}`);
   const actualHash = createHash(pinnedHash[1].toLowerCase()).update(readFileSync(archive)).digest('hex');
