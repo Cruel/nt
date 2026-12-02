@@ -1,4 +1,4 @@
-# Local Linux Debug builds and dependency cache
+# Local builds and shared caches
 
 `cmake --preset linux-debug` uses Ninja. Native local Debug builds probe the
 compiler and linker for split DWARF, zstd (falling back to zlib), and LLD.
@@ -9,13 +9,32 @@ of its generated build files) before switching to Ninja.
 
 Keep the build directory, including its object and `.dwo` files, for linking
 and source-level debugging. Thin archives are not standalone distributions.
-When installed, ccache is selected automatically unless a compiler launcher
-is explicitly configured. Its own configuration and size limit are respected.
-For automatically configured ccache builds inside the worktree, compiler debug
-paths are mapped relative to the worktree root. Identical translation units in
-worktrees using the same relative build directory can then reuse object and
-split-DWARF files. Start GDB with the worktree as its working directory so that
-it can resolve the relative compilation directory before loading symbols:
+
+## Compiler cache (all local build modes)
+
+When installed, ccache is selected automatically for GNU and Clang-style
+compilers in local Debug, Release, sanitizer, coverage, Web, Android and
+standalone native authoring builds. The same CMake integration is used by the
+normal build presets, native CLI, editor addon and Android Gradle native
+builds; no worktree setup script is required. CI retains its explicit compiler
+launchers. The host cache location and size limit are respected, and Emscripten
+compiler identity includes the SDK compiler's version rather than just the
+wrapper executable's metadata.
+
+Use `-DNOVELTEA_LOCAL_CCACHE=OFF` to disable automatic selection, or supply
+your own CMake compiler launchers. An empty explicit launcher disables caching
+for that language. Existing configurations which previously recorded the
+old Linux-Debug-only default as `OFF` can enable it with
+`-DNOVELTEA_LOCAL_CCACHE=ON`. Android's explicit
+`-PnovelteaUseCcache=true` and the native CLI's
+`NOVELTEA_CLI_USE_CCACHE=1` remain supported for CI and other callers.
+
+For automatically configured native Linux Debug builds inside the worktree
+(including sanitizer builds), compiler debug paths are mapped relative to the
+worktree root. Identical translation units in worktrees using the same
+relative build directory can then reuse object and split-DWARF files. Start
+GDB with the worktree as its working directory so that it can resolve the
+relative compilation directory before loading symbols:
 
 ```sh
 gdb -cd "$PWD" build/linux-debug/tests/noveltea_runtime_tests
@@ -27,6 +46,8 @@ Run that command from the worktree root, or supply its absolute path to
 `-cd` when launching from elsewhere. The same requirement applies to IDE
 debugger startup (not merely the inferior process's working directory).
 Shared package producers and out-of-tree builds retain absolute debug paths.
+Cross-compiled debug builds retain the SDK's debug-source paths; these paths
+and coverage profile paths may limit cache hits across relocated worktrees.
 Hardlink mode is disabled for the automatic launcher; directory hashing is
 not disabled.
 
@@ -97,5 +118,8 @@ contracts; this store is not a remote cache or a distribution mechanism.
 The focused cache lifecycle tests run with:
 
 ```sh
-node --test scripts/build-cache.test.mjs scripts/build-cache-debug.test.mjs scripts/build-cache-source.test.mjs
+node --test scripts/build-cache*.test.mjs
 ```
+
+Set `EMSDK` or `ANDROID_NDK_HOME` to an installed SDK/NDK to include actual
+Web or Android compiler-cache probes in the mode regression.

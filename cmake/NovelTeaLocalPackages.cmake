@@ -72,6 +72,7 @@ function(noveltea_resolve_local_package kind out)
     set(_arguments "--root=${NOVELTEA_BUILD_CACHE_ROOT}" "--source=${CMAKE_SOURCE_DIR}"
         "--build=${CMAKE_BINARY_DIR}" "--kind=${kind}" "--cmake=${CMAKE_COMMAND}"
         --input=cmake/NovelTeaLocalPackages.cmake --input=cmake/NovelTeaLocalBuild.cmake
+        --input=cmake/NovelTeaLocalCcache.cmake
         --input=cmake/NovelTeaLocalCacheBootstrap.cmake
         --input=cmake/NovelTeaCompilerPolicy.cmake --input=engine/include/noveltea/core/compiler_policy.hpp
         --input=cmake/NovelTeaCachedSources.cmake --input=cmake/DownloadCachedSource.cmake

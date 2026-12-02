@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     project(NovelTeaProjectAuthoring LANGUAGES C CXX)
+    include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/NovelTeaLocalCcache.cmake")
     include(CTest)
 endif()
 if(CMAKE_CROSSCOMPILING OR EMSCRIPTEN OR CMAKE_SYSTEM_NAME STREQUAL "Android")

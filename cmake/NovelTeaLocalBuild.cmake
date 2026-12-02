@@ -11,11 +11,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING AND
 endif()
 option(NOVELTEA_LOCAL_BUILD_OPTIMIZATIONS "Optimize local native Linux Debug build artifacts" ${_noveltea_local_default})
 option(NOVELTEA_LOCAL_THIN_ARCHIVES "Use thin static archives in private local builds" ${_noveltea_local_default})
-option(NOVELTEA_LOCAL_CCACHE "Use the host's compiler cache for local builds" ${_noveltea_local_default})
-
-if(NOT _noveltea_local_default)
-    return()
-endif()
 
 include(CheckCCompilerFlag)
 include(CheckCXXCompilerFlag)
@@ -26,7 +21,7 @@ macro(_noveltea_probe_compile flag key)
     check_cxx_compiler_flag("${flag}" "NOVELTEA_CXX_${key}")
 endmacro()
 
-if(NOVELTEA_LOCAL_BUILD_OPTIMIZATIONS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang" AND
+if(_noveltea_local_default AND NOVELTEA_LOCAL_BUILD_OPTIMIZATIONS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang" AND
    CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     _noveltea_probe_compile("-gsplit-dwarf" SPLIT_DWARF)
     if(NOVELTEA_C_SPLIT_DWARF AND NOVELTEA_CXX_SPLIT_DWARF)
@@ -85,35 +80,12 @@ if(NOVELTEA_LOCAL_BUILD_OPTIMIZATIONS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang
     message(STATUS "NovelTea local debug: split=${NOVELTEA_CXX_SPLIT_DWARF}, compression=${_noveltea_compression}, linker=${_noveltea_lld_flags}")
 endif()
 
-if(NOVELTEA_LOCAL_CCACHE)
-    find_program(_noveltea_ccache ccache)
-    if(_noveltea_ccache)
-        # ccache's directory hash can be shared without discarding it when
-        # the compiler emits a worktree-relative DW_AT_comp_dir. Keep package
-        # producers and out-of-tree builds absolute: their compilation
-        # directories do not belong to the consuming worktree.
-        cmake_path(IS_PREFIX CMAKE_SOURCE_DIR "${CMAKE_BINARY_DIR}" NORMALIZE _noveltea_inside_source)
-        if(_noveltea_inside_source AND NOT NOVELTEA_LOCAL_CACHE_PRODUCER AND
-           NOT DEFINED CMAKE_C_COMPILER_LAUNCHER AND NOT DEFINED CMAKE_CXX_COMPILER_LAUNCHER)
-            _noveltea_probe_compile("-fdebug-prefix-map=${CMAKE_SOURCE_DIR}=." DEBUG_PREFIX_MAP)
-            if(NOVELTEA_C_DEBUG_PREFIX_MAP AND NOVELTEA_CXX_DEBUG_PREFIX_MAP)
-                add_compile_options("-fdebug-prefix-map=${CMAKE_SOURCE_DIR}=.")
-                message(STATUS "NovelTea local ccache: worktree-relative debug paths (use gdb -cd ${CMAKE_SOURCE_DIR})")
-            endif()
-        endif()
-        foreach(_lang IN ITEMS C CXX)
-            if(NOT DEFINED CMAKE_${_lang}_COMPILER_LAUNCHER)
-                set(CMAKE_${_lang}_COMPILER_LAUNCHER
-                    "${CMAKE_COMMAND};-E;env;--unset=CCACHE_HARDLINK;CCACHE_BASEDIR=${CMAKE_SOURCE_DIR};CCACHE_NOHARDLINK=1;${_noveltea_ccache}")
-            endif()
-        endforeach()
-    endif()
-endif()
+include("${CMAKE_CURRENT_LIST_DIR}/NovelTeaLocalCcache.cmake")
 
 # Call after third-party package targets have been declared. Published archives
 # must be self-contained, so producers never use these private archive rules.
 macro(noveltea_enable_private_thin_archives)
-    if(NOVELTEA_LOCAL_THIN_ARCHIVES AND NOT NOVELTEA_LOCAL_CACHE_PRODUCER)
+    if(_noveltea_local_default AND NOVELTEA_LOCAL_THIN_ARCHIVES AND NOT NOVELTEA_LOCAL_CACHE_PRODUCER)
         execute_process(COMMAND "${CMAKE_AR}" --version OUTPUT_VARIABLE _ar_version ERROR_QUIET)
         if(_ar_version MATCHES "GNU ar|LLVM")
             foreach(_lang IN ITEMS C CXX)
