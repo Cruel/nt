@@ -1,7 +1,7 @@
 #pragma once
 
 // Only the historical renderer regression harness uses family-based lookup.
-#include "noveltea/presentation/presentation_operation_requests.hpp"
+#include "legacy_world_presentation.hpp"
 
 #include <algorithm>
 #include <type_traits>
@@ -32,7 +32,7 @@ inline bool motion_target_occurrence_matches(
         *occurrence, *target);
 }
 
-inline const compiled::Visual* motion_target_visual(const RuntimePresentationSnapshot& snapshot,
+inline const compiled::Visual* motion_target_visual(const LegacyWorldSnapshot& snapshot,
                                                     const MotionOperationTarget& target) noexcept
 {
     return std::visit(

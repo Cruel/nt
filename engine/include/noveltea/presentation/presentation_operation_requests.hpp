@@ -17,8 +17,7 @@ lower_finite_operation(const AuthoredPresentationOperation& request);
 [[nodiscard]] bool operation_skippable(const FinitePresentationOperation& operation) noexcept;
 
 [[nodiscard]] Result<CameraFocusCapture, Diagnostics>
-capture_camera_focus(const CompiledProject& project, const RuntimePresentationSnapshot& snapshot,
-                     const CameraFocusSource& source);
+capture_camera_focus(const RuntimePresentationSnapshot& snapshot, const CameraFocusSource& source);
 
 [[nodiscard]] Result<PresentationTargetDraft, Diagnostics>
 build_transition_group_target(const PresentationTargetDraft& source,

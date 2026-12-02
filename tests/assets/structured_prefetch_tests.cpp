@@ -1159,7 +1159,7 @@ TEST_CASE("mandatory collector retains every frame of a selected raster Animatio
         assets::StructuredAssetDependencyIndex::build(package, "glsl-330", generation);
     CHECK_FALSE(has_code(index.diagnostics(), "assets.prefetch_missing_animation"));
 
-    core::RuntimePresentationSnapshot snapshot;
+    core::LegacyWorldSnapshot snapshot;
     const auto room = id<core::RoomId>("hall");
     snapshot.revision = core::PresentationSnapshotRevision::from_number(1);
     snapshot.current_room = room;
@@ -1295,7 +1295,7 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
         assets::StructuredAssetDependencyIndex::build(package, "glsl-330", generation);
     CHECK_FALSE(has_code(index.diagnostics(), "assets.prefetch_missing_prepared_video_motion"));
 
-    core::RuntimePresentationSnapshot snapshot;
+    core::LegacyWorldSnapshot snapshot;
     const auto room = id<core::RoomId>("hall");
     snapshot.revision = core::PresentationSnapshotRevision::from_number(1);
     snapshot.current_room = room;
@@ -1605,7 +1605,7 @@ TEST_CASE("native finite video play and transition realize prepared endpoints",
     REQUIRE(gate.bind_package_on_owner(package, "glsl-330",
                                        fixture.manager.source_generation_on_owner()));
 
-    core::RuntimePresentationSnapshot source;
+    core::LegacyWorldSnapshot source;
     source.revision = core::PresentationSnapshotRevision::from_number(1);
     const core::MotionPlaybackPolicy desired_policy{.repeat = core::MotionRepeat::Loop,
                                                     .rate = 1.0,
@@ -1785,10 +1785,7 @@ TEST_CASE("mandatory readiness includes Stage-only Visual and Input Region depen
     REQUIRE(occurrences.recompose(definitions, {mount}));
     core::RuntimePresentationSnapshot snapshot;
     snapshot.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
-    // An explicit Stage mount replaces the Room's old visual declarations.
-    // Readiness must not depend on unused Room-resolution metadata.
-    snapshot.background = core::PresentationBackground{
-        .asset = id<core::AssetId>("image-alt"), .color = std::nullopt, .material = std::nullopt};
+    // Readiness must not depend on unreferenced Project assets.
     assets::MandatoryAssetDependencyContext context;
     context.current_presentation = &snapshot;
     const auto collected = assets::MandatoryAssetDependencyCollector(index).collect(context);

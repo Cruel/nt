@@ -19,6 +19,45 @@
 namespace noveltea {
 namespace {
 
+Rect legacy_actor_rect(const core::PresentationActor& actor,
+                       const core::PresentationActorLayer& layer, Size viewport,
+                       Size texture) noexcept
+{
+    if (texture.width <= 0.0f || texture.height <= 0.0f)
+        texture = {viewport.width * 0.32f, viewport.height * 0.78f};
+    const float scale = static_cast<float>(layer.scale * actor.placement.scale);
+    const float width = texture.width * scale;
+    const float height = texture.height * scale;
+
+    float anchor_x = viewport.width * 0.5f;
+    float anchor_y = viewport.height;
+    if (actor.room_bounds) {
+        const Rect bounds =
+            WorldPresentationLayoutPolicy::normalized_rect(*actor.room_bounds, viewport);
+        anchor_x = bounds.x + bounds.width * 0.5f;
+        anchor_y = bounds.y + bounds.height;
+    } else {
+        switch (actor.placement.position) {
+        case core::compiled::ActorPosition::Left:
+            anchor_x = viewport.width * 0.25f;
+            break;
+        case core::compiled::ActorPosition::Right:
+            anchor_x = viewport.width * 0.75f;
+            break;
+        case core::compiled::ActorPosition::Center:
+        case core::compiled::ActorPosition::Custom:
+            break;
+        }
+    }
+
+    anchor_x += static_cast<float>(actor.placement.offset.x) * viewport.width;
+    anchor_y += static_cast<float>(actor.placement.offset.y) * viewport.height;
+    anchor_x += static_cast<float>(layer.offset.x) * scale;
+    anchor_y += static_cast<float>(layer.offset.y) * scale;
+    return {anchor_x - static_cast<float>(layer.anchor.x) * width,
+            anchor_y - static_cast<float>(layer.anchor.y) * height, width, height};
+}
+
 core::Diagnostic diagnostic(std::string code, std::string message, std::string_view context)
 {
     return {.code = std::move(code),
@@ -468,14 +507,13 @@ std::optional<QuadCommand> WorldPresentationDraw::ActorAnimationFrame::sample(
 }
 
 core::Result<bool, core::Diagnostics>
-WorldPresentationBackend::reconcile(const core::RuntimePresentationSnapshot& snapshot,
-                                    Size viewport)
+WorldPresentationBackend::reconcile(const core::LegacyWorldSnapshot& snapshot, Size viewport)
 {
     return reconcile(snapshot, viewport, {});
 }
 
 core::Result<bool, core::Diagnostics> WorldPresentationBackend::reconcile(
-    const core::RuntimePresentationSnapshot& snapshot, Size viewport,
+    const core::LegacyWorldSnapshot& snapshot, Size viewport,
     const std::function<core::Result<void, core::Diagnostics>()>& admit)
 {
     if (!valid_viewport(viewport)) {
@@ -695,8 +733,7 @@ core::Result<bool, core::Diagnostics> WorldPresentationBackend::reconcile(
             const auto* visual = resolved.value_if();
             if (!visual->texture && !visual->material)
                 continue;
-            const Rect rect = WorldPresentationLayoutPolicy::actor_rect(actor, layer, viewport,
-                                                                        visual_size(*visual));
+            const Rect rect = legacy_actor_rect(actor, layer, viewport, visual_size(*visual));
             const auto draw_index = candidate.draws.size();
             append_visual_draw(
                 candidate.draws, actor.plane, WorldDrawFamily::Actor, actor.order, identity,
@@ -759,11 +796,11 @@ core::Result<bool, core::Diagnostics> WorldPresentationBackend::reconcile(
                             append_resource_diagnostics(diagnostics, frame_visual);
                         } else if (const auto* resolved_frame = frame_visual.value_if();
                                    resolved_frame->texture || resolved_frame->material) {
-                            prepared_frame.command = visual_command(
-                                actor.plane,
-                                WorldPresentationLayoutPolicy::actor_rect(
-                                    actor, animated, viewport, visual_size(*resolved_frame)),
-                                full_uv, *resolved_frame);
+                            prepared_frame.command =
+                                visual_command(actor.plane,
+                                               legacy_actor_rect(actor, animated, viewport,
+                                                                 visual_size(*resolved_frame)),
+                                               full_uv, *resolved_frame);
                             if (prepared_frame.command)
                                 for (const auto& texture : animated.material_texture_overrides)
                                     prepared_frame.command->material_texture_overrides.push_back(
@@ -2204,7 +2241,7 @@ WorldPresentationBackend::frame(core::PresentationSnapshotRevision revision) con
     return found == m_frames.end() ? nullptr : &found->second;
 }
 
-const core::RuntimePresentationSnapshot*
+const core::LegacyWorldSnapshot*
 WorldPresentationBackend::snapshot(core::PresentationSnapshotRevision revision) const noexcept
 {
     const auto found = m_snapshots.find(revision.number());

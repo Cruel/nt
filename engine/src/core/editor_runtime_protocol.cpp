@@ -3,6 +3,7 @@
 #include "compiled_project_codec/internal.hpp"
 
 #include "noveltea/core/json_access.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/render/material_codec.hpp"
 
 #include <algorithm>
@@ -1784,6 +1785,7 @@ nlohmann::json encode_event(const runtime::RuntimeEvent& event)
 nlohmann::json encode_publication(const runtime::RuntimePublication& publication)
 {
     const auto& presentation = publication.presentation;
+    const auto counts = stage_semantic_counts(presentation.stages.get());
     nlohmann::json observations = nlohmann::json::array();
     for (const auto& observation : publication.observations.values)
         observations.push_back(encode_observation(observation));
@@ -1837,10 +1839,10 @@ nlohmann::json encode_publication(const runtime::RuntimePublication& publication
         {"gameplayUi", encode_view(publication.gameplay_ui)},
         {"presentation",
          {{"revision", presentation.revision.number()},
-          {"actorCount", presentation.actors.size()},
-          {"interactableCount", presentation.interactables.size()},
-          {"propCount", presentation.props.size()},
-          {"environmentCount", presentation.environments.size()},
+          {"actorCount", counts.characters},
+          {"interactableCount", counts.interactables},
+          {"propCount", counts.props},
+          {"environmentCount", counts.environments},
           {"layoutCount", presentation.layouts.size()},
           {"desiredAudioCount", presentation.desired_audio.size()}}},
         {"observations", std::move(observations)},

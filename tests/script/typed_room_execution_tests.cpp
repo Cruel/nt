@@ -186,18 +186,19 @@ TEST_CASE("typed Room entry commits visits presentation placements exits and tra
     CHECK(kernel->state().room_visit()->visit_index == 1);
     REQUIRE(kernel->refresh_room_presentation("en"));
     REQUIRE(kernel->room_presentation());
-    auto presentation = core::PresentationProjector::project(
+    auto presentation = core::PresentationProjector::prepare(
         project, kernel->world(), kernel->state(), &kernel->room_presentation()->presentation);
     REQUIRE(presentation);
     REQUIRE(presentation.value().background);
     CHECK(presentation.value().background->asset == id<core::AssetId>("image-main"));
     const auto overlay = std::find_if(
-        presentation.value().layouts.begin(), presentation.value().layouts.end(),
+        presentation.value().publication.layouts.begin(),
+        presentation.value().publication.layouts.end(),
         [](const core::PresentationMountedLayout& layout) {
             const auto* key = std::get_if<core::RoomOverlayLayoutMountKey>(&layout.key);
             return key != nullptr && key->overlay == id<core::RoomOverlayId>("start-overlay");
         });
-    REQUIRE(overlay != presentation.value().layouts.end());
+    REQUIRE(overlay != presentation.value().publication.layouts.end());
     CHECK(overlay->policy.visibility == core::LayoutVisibility::Visible);
 
     auto view = kernel->room_view("en");
@@ -509,7 +510,7 @@ TEST_CASE("typed Room navigation preserves serialized atomic lifecycle order")
           core::RuntimeValue{std::int64_t{40}});
     REQUIRE(kernel->refresh_room_presentation("en"));
     REQUIRE(kernel->room_presentation());
-    auto hall_presentation = core::PresentationProjector::project(
+    auto hall_presentation = core::PresentationProjector::prepare(
         project, kernel->world(), kernel->state(), &kernel->room_presentation()->presentation);
     REQUIRE(hall_presentation);
     REQUIRE(hall_presentation.value().background);

@@ -311,9 +311,9 @@ PresentationActor actor(ActorPresentationKey key, std::int32_t order = 0)
                              false};
 }
 
-RuntimePresentationSnapshot base_snapshot(std::uint64_t revision = 1)
+LegacyWorldSnapshot base_snapshot(std::uint64_t revision = 1)
 {
-    RuntimePresentationSnapshot snapshot;
+    LegacyWorldSnapshot snapshot;
     snapshot.revision = PresentationSnapshotRevision::from_number(revision);
     snapshot.mode = PresentationRuntimeMode::Room;
     return snapshot;
@@ -1310,7 +1310,7 @@ TEST_CASE("world rendering keeps Interactable stacking occurrence-owned across p
         REQUIRE(resolution);
 
         auto snapshot =
-            PresentationProjector::project(project, world, state, &resolution.value().presentation);
+            PresentationProjector::prepare(project, world, state, &resolution.value().presentation);
         REQUIRE(snapshot);
 
         FakeWorldResources resources;

@@ -911,13 +911,35 @@ Result<void, Diagnostics> PresentationCoordinator::update_reconstructible_activi
                                                  .actor_idles = {},
                                                  .environment_loops = {},
                                                  .desired_audio = {}};
-    for (const auto& actor : snapshot.actors) {
-        if (actor.enabled && actor.visible && actor.idle)
-            activity.actor_idles.push_back(actor.key);
-    }
-    for (const auto& environment : snapshot.environments) {
-        if (environment.visible)
-            activity.environment_loops.push_back(environment.instance);
+    if (snapshot.stages) {
+        for (const auto& stage : snapshot.stages->stages) {
+            if (!stage_has_visible_viewport(stage))
+                continue;
+            for (const auto& node : stage.nodes) {
+                const auto binding = snapshot.stages->semantic_bindings.find(node.key);
+                if (binding == snapshot.stages->semantic_bindings.end() ||
+                    !stage_node_visible(stage, node))
+                    continue;
+                if (const auto* actor = std::get_if<StageCharacterBinding>(&binding->second)) {
+                    // Character idle lowers to oscillation on its Sprite layers.
+                    const bool oscillates =
+                        std::ranges::any_of(stage.nodes, [&](const auto& layer) {
+                            return layer.parent == node.occurrence &&
+                                   stage_node_visible(stage, layer) &&
+                                   std::ranges::any_of(
+                                       layer.attachments, [](const auto& attachment) {
+                                           const auto* visual = std::get_if<Visual>(&attachment);
+                                           return visual && visual->oscillation;
+                                       });
+                        });
+                    if (oscillates)
+                        activity.actor_idles.push_back(actor->actor);
+                } else if (const auto* environment =
+                               std::get_if<PresentationEnvironmentInstanceId>(&binding->second)) {
+                    activity.environment_loops.push_back(*environment);
+                }
+            }
+        }
     }
     for (const auto& audio : snapshot.desired_audio)
         activity.desired_audio.push_back(audio.instance);

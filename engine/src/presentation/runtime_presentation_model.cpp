@@ -3,6 +3,7 @@
 #include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "noveltea/presentation/room_presentation.hpp"
 #include "noveltea/presentation/runtime_presentation.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include <utility>
 
@@ -68,8 +69,20 @@ RuntimePresentationModel::project(const core::CompiledProject& project,
                                   const std::vector<core::SceneStageRoomPresentation>* scene_stages,
                                   core::StageProjectionTransaction* stages) const
 {
-    return core::PresentationProjector::project(project, world, state, room_presentation,
-                                                scene_stages, stages);
+    using Result = core::Result<core::RuntimePresentationSnapshot, core::Diagnostics>;
+    // RuntimeSession supplies the transactional occurrence owner. Independent
+    // projections still build an actual Stage graph, never a family snapshot.
+    const core::StageOccurrences empty;
+    core::StageProjectionTransaction standalone{empty};
+    auto prepared = core::PresentationProjector::prepare(
+        project, world, state, room_presentation, scene_stages, stages ? stages : &standalone);
+    if (!prepared)
+        return Result::failure(std::move(prepared).error());
+    auto publication = std::move(prepared).value().publication;
+    if (!stages)
+        publication.stages =
+            std::make_shared<const core::StageSnapshot>(standalone.candidate->snapshot());
+    return Result::success(std::move(publication));
 }
 
 } // namespace noveltea::presentation

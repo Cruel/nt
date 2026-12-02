@@ -1732,13 +1732,13 @@ FocusedPreviewPresenter::prepare_room_state(
     }
     state.room_resolution = std::move(resolution.value_if()->first);
     mounted_layouts = std::move(resolution.value_if()->second);
-    auto snapshot = core::RoomPresentationSnapshotProjector::project(
+    auto snapshot = core::RoomLoweringDraftBuilder::prepare(
         *state.room_resolution, focused_visual_catalog(document, request.resources));
     if (!snapshot) {
         release_state(state);
         return core::Result<FocusedState, core::Diagnostics>::failure(std::move(snapshot).error());
     }
-    snapshot.value_if()->revision =
+    snapshot.value_if()->publication.revision =
         core::PresentationSnapshotRevision::from_number(request.apply_sequence);
     snapshot.value_if()->camera =
         core::PresentationCamera{{.size = document.world.presentation_space.size,
@@ -1874,7 +1874,7 @@ FocusedPreviewPresenter::prepare_room_state(
             },
             parameter.source);
         if (resolved && (projected.value || projected.standard_facet))
-            snapshot.value_if()->material_parameters.push_back(std::move(projected));
+            snapshot.value_if()->publication.material_parameters.push_back(std::move(projected));
     };
 
     if (const auto& background = snapshot.value_if()->background;
@@ -2046,9 +2046,9 @@ FocusedPreviewPresenter::prepare_room_state(
         return core::Result<FocusedState, core::Diagnostics>::failure(std::move(stages).error());
     }
     state.occurrences = std::move(stages).value();
-    snapshot.value_if()->stages =
+    snapshot.value_if()->publication.stages =
         std::make_shared<const core::StageSnapshot>(state.occurrences.snapshot());
-    state.snapshot = std::move(*snapshot.value_if());
+    state.snapshot = std::move(snapshot.value_if()->publication);
     state.static_gameplay_values.mode = "room";
     state.static_gameplay_values.room = state.room_resolution->view;
     state.static_gameplay_values.inventory = {};
@@ -2641,7 +2641,14 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
         return;
     }
     std::unordered_map<std::string, core::PresentationLayoutRoomGeometry> room_layout_geometries;
-    if (candidate.room_document && candidate.state.snapshot && candidate.state.snapshot->camera) {
+    if (candidate.room_document) {
+        const auto& space = candidate.room_document->world.presentation_space;
+        const core::PresentationCamera camera{{.size = space.size,
+                                               .bounds = space.bounds,
+                                               .edge_policy = space.edge_policy,
+                                               .default_view = space.view,
+                                               .views = {}},
+                                              space.view};
         for (const auto& placement : candidate.room_document->world.placements) {
             if (!placement.layout_id)
                 continue;
@@ -2649,7 +2656,7 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
                 placement.id, core::PresentationLayoutRoomGeometry{
                                   {placement.bounds.x, placement.bounds.y, placement.bounds.width,
                                    placement.bounds.height},
-                                  *candidate.state.snapshot->camera});
+                                  camera});
         }
     }
     m_dependencies.bind_candidate_materials(&*candidate.state.materials);

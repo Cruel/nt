@@ -1,6 +1,21 @@
 #pragma once
 
 #include "noveltea/world_presentation.hpp"
+#include "noveltea/presentation/runtime_presentation.hpp"
+
+namespace noveltea::core {
+// Historical renderer tests alone retain a combined snapshot. Production
+// publication cannot carry these authoring draft fields.
+struct LegacyWorldSnapshot : RuntimePresentationSnapshot, RoomVisualLoweringDraft {
+    LegacyWorldSnapshot() = default;
+    LegacyWorldSnapshot(PresentationLoweringDraft draft)
+        : RuntimePresentationSnapshot(std::move(draft.publication)),
+          RoomVisualLoweringDraft(std::move(draft))
+    {
+    }
+    bool operator==(const LegacyWorldSnapshot&) const = default;
+};
+} // namespace noveltea::core
 
 namespace noveltea {
 
@@ -226,11 +241,11 @@ public:
     }
 
     [[nodiscard]] core::Result<bool, core::Diagnostics>
-    reconcile(const core::RuntimePresentationSnapshot& snapshot, Size viewport);
+    reconcile(const core::LegacyWorldSnapshot& snapshot, Size viewport);
     // Finish resource preparation before admitting the other publication participants.
     // A rejected participant leaves the committed frame, leases, and hit generation untouched.
     [[nodiscard]] core::Result<bool, core::Diagnostics>
-    reconcile(const core::RuntimePresentationSnapshot& snapshot, Size viewport,
+    reconcile(const core::LegacyWorldSnapshot& snapshot, Size viewport,
               const std::function<core::Result<void, core::Diagnostics>()>& admit);
     void invalidate_resources() noexcept { m_resources_dirty = true; }
     void realize(const core::RuntimeClockUpdate& clock);
@@ -258,7 +273,7 @@ public:
     [[nodiscard]] const WorldPresentationFrame* frame() const noexcept;
     [[nodiscard]] const WorldPresentationFrame*
     frame(core::PresentationSnapshotRevision revision) const noexcept;
-    [[nodiscard]] const core::RuntimePresentationSnapshot*
+    [[nodiscard]] const core::LegacyWorldSnapshot*
     snapshot(core::PresentationSnapshotRevision revision) const noexcept;
     [[nodiscard]] Size viewport() const noexcept { return m_viewport; }
     [[nodiscard]] bool restore_revision(core::PresentationSnapshotRevision revision) noexcept;
@@ -298,10 +313,10 @@ private:
     [[nodiscard]] bool finite_motion_active(const WorldVisualOccurrence& occurrence) const noexcept;
 
     WorldPresentationResourceResolver& m_resources;
-    std::optional<core::RuntimePresentationSnapshot> m_snapshot;
+    std::optional<core::LegacyWorldSnapshot> m_snapshot;
     Size m_viewport{};
     std::optional<WorldPresentationFrame> m_frame;
-    std::unordered_map<std::uint64_t, core::RuntimePresentationSnapshot> m_snapshots;
+    std::unordered_map<std::uint64_t, core::LegacyWorldSnapshot> m_snapshots;
     std::unordered_map<std::uint64_t, WorldPresentationFrame> m_frames;
     std::unordered_map<std::string, LoopEpoch> m_loop_epochs;
     struct FiniteMotionSample {

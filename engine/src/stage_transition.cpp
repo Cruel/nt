@@ -293,42 +293,29 @@ camera_geometry(const RealizedStageFrame& frame, const RealizedStageOutput& outp
     if (!original)
         return Result::failure({diagnostic("stage.transition_camera_missing",
                                            "Camera output lost its mounted Stage")});
-    auto stage = *original;
-    const auto camera = std::ranges::find_if(
-        stage.nodes, [&](const auto& value) { return value.occurrence == output.geometry.camera; });
-    if (camera == stage.nodes.end())
-        return Result::failure(
-            {diagnostic("stage.transition_camera_missing", "Camera output lost its Camera node")});
-    bool found = false;
-    std::map<core::StageOccurrenceId, core::TransformOverride> finite;
-    for (auto& attachment : camera->attachments) {
-        auto* feature = std::get_if<core::Camera>(&attachment);
-        auto* canvas = feature ? std::get_if<core::Canvas2D>(&feature->projection) : nullptr;
-        if (!canvas)
-            continue;
-        canvas->zoom = static_cast<float>(view.zoom);
-        core::TransformOverride transform;
-        transform.position =
-            Vec3{static_cast<float>(view.center.x) - canvas->reference_size.width / 2,
-                 static_cast<float>(view.center.y) - canvas->reference_size.height / 2, 0};
-        transform.rotation =
-            core::euler_yxz_degrees({0, 0, static_cast<float>(view.rotation_degrees)});
-        finite.emplace(camera->occurrence, std::move(transform));
-        found = true;
-        break;
-    }
-    if (!found)
-        return Result::failure({diagnostic("stage.transition_camera_missing",
-                                           "Camera operation requires a Canvas2D feature")});
+    auto projection = output.geometry.projection;
+    projection.zoom = static_cast<float>(view.zoom);
+    core::Transform transform;
+    transform.position =
+        Vec3{static_cast<float>(view.center.x) - projection.reference_size.width / 2,
+             static_cast<float>(view.center.y) - projection.reference_size.height / 2, 0};
+    transform.rotation = core::euler_yxz_degrees({0, 0, static_cast<float>(view.rotation_degrees)});
+    const auto world = core::local_matrix(transform);
+    if (!world)
+        return Result::failure({diagnostic("stage.transition_camera_invalid",
+                                           "Sampled Canvas Camera pose is invalid")});
+    // The pose is in Stage world coordinates, not the camera's local parent
+    // coordinates. Use the same evaluated-view seam as focused preview.
+    const core::StageViewOverride sampled{projection, *world};
     const auto definition = std::ranges::find_if(frame.snapshot->outputs, [&](const auto& value) {
         return value.stage == output.geometry.stage && value.camera == output.geometry.camera;
     });
     if (definition == frame.snapshot->outputs.end())
         return Result::failure(
             {diagnostic("stage.transition_camera_missing", "Camera output definition is missing")});
-    return core::evaluate_canvas_output(stage, *definition,
+    return core::evaluate_canvas_output(*original, *definition,
                                         {0, 0, frame.viewport.width, frame.viewport.height},
-                                        frame.snapshot->desired, finite);
+                                        frame.snapshot->desired, {}, {}, &sampled);
 }
 
 void rebuild(RealizedStageOutput& output, std::vector<Draw> items)
@@ -884,29 +871,35 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
         // shares the same output geometry.
         for (const auto& active : m_active) {
             const float t = progress(active);
-            const auto* metadata = m_stages.snapshot(revision);
             std::optional<core::compiled::CameraView> view;
+            const auto& projection = output.geometry.projection;
+            const auto& world = output.geometry.camera_world;
+            const core::compiled::CameraView base{
+                {projection.reference_size.width / 2.0 + world[12],
+                 projection.reference_size.height / 2.0 + world[13]},
+                projection.zoom,
+                std::atan2(world[1], world[0]) * 180.0 / std::numbers::pi};
             if (const auto* blend = std::get_if<CameraBlend>(&active.effect)) {
                 view = interpolate_camera(blend->source, blend->target, t);
-            } else if (metadata && metadata->camera) {
-                const auto& camera = *metadata->camera;
+            } else {
                 const auto envelope = std::sin(std::numbers::pi_v<double> * t);
                 if (const auto* focus = std::get_if<CameraFocus>(&active.effect)) {
-                    auto focused = camera.view;
+                    auto focused = base;
                     focused.center = {focus->bounds.x + focus->bounds.width * 0.5,
                                       focus->bounds.y + focus->bounds.height * 0.5};
-                    focused.zoom = std::min(camera.space.size.x / focus->bounds.width,
-                                            camera.space.size.y / focus->bounds.height);
-                    view = interpolate_camera(camera.view, focused, static_cast<float>(envelope));
+                    focused.zoom =
+                        std::min(projection.reference_size.width / focus->bounds.width,
+                                 projection.reference_size.height / focus->bounds.height);
+                    view = interpolate_camera(base, focused, static_cast<float>(envelope));
                 } else if (const auto* shake = std::get_if<CameraShake>(&active.effect)) {
-                    view = camera.view;
+                    view = base;
                     const auto phase =
                         2 * std::numbers::pi_v<double> * shake->frequency_hz *
                         std::chrono::duration<double>(active.common.duration).count() * t;
                     view->center.x += shake->amplitude.x * std::sin(phase) * envelope;
                     view->center.y += shake->amplitude.y * std::cos(phase) * envelope;
                 } else if (const auto* punch = std::get_if<CameraPunch>(&active.effect)) {
-                    view = camera.view;
+                    view = base;
                     view->center.x -= punch->translation.x * envelope;
                     view->center.y -= punch->translation.y * envelope;
                     view->zoom = std::max(0.001, view->zoom + punch->zoom_delta * envelope);
@@ -915,8 +908,18 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
             }
             if (!view)
                 continue;
-            if (metadata && metadata->camera)
-                *view = core::resolve_canvas_camera_view(metadata->camera->space, *view);
+            if (const auto* camera = node(*current_stage, output.geometry.camera))
+                for (const auto& attachment : camera->attachments)
+                    if (const auto* lens = std::get_if<core::Camera>(&attachment);
+                        lens && lens->canvas_containment) {
+                        const core::compiled::WorldPresentationSpace space{
+                            .size = {projection.reference_size.width,
+                                     projection.reference_size.height},
+                            .bounds = lens->canvas_containment,
+                            .edge_policy = core::compiled::WorldPresentationEdgePolicy::Contain,
+                            .views = {}};
+                        *view = core::resolve_canvas_camera_view(space, *view);
+                    }
             auto geometry = camera_geometry(*current, output, *view);
             if (!geometry)
                 return Result::failure(std::move(geometry).error());
@@ -933,6 +936,8 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
             }
             output.geometry.regions = std::move(geometry.value().regions);
             output.geometry.camera_zoom = geometry.value().camera_zoom;
+            output.geometry.projection = geometry.value().projection;
+            output.geometry.camera_world = geometry.value().camera_world;
         }
         for (const auto& active : m_active) {
             if (const auto* material = std::get_if<MaterialBlend>(&active.effect)) {

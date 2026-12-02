@@ -1036,6 +1036,70 @@ stage_material_operation_nodes(const StageSnapshot& stages,
     return result;
 }
 
+bool stage_has_visible_viewport(const MountedStage& stage)
+{
+    return std::ranges::any_of(stage.outputs, [](const auto& output) {
+        const auto* viewport = std::get_if<ViewportOutput>(&output.target);
+        return viewport && viewport->visible;
+    });
+}
+
+bool stage_node_visible(const MountedStage& stage, const MountedStageNode& node)
+{
+    const auto* current = &node;
+    while (current) {
+        if (!current->visible)
+            return false;
+        if (!current->parent)
+            return true;
+        const auto parent =
+            std::ranges::find(stage.nodes, *current->parent, &MountedStageNode::occurrence);
+        if (parent == stage.nodes.end())
+            return false;
+        current = &*parent;
+    }
+    return false;
+}
+
+const MountedStageNode* mounted_stage_node(const StageSnapshot& stages, const StageNodeKey& key)
+{
+    const auto stage = std::ranges::find(stages.stages, key.mount, &MountedStage::key);
+    if (stage == stages.stages.end())
+        return nullptr;
+    const auto node = std::ranges::find(stage->nodes, key, &MountedStageNode::key);
+    return node == stage->nodes.end() ? nullptr : &*node;
+}
+
+StageSemanticCounts stage_semantic_counts(const StageSnapshot* stages)
+{
+    StageSemanticCounts counts;
+    if (!stages)
+        return counts;
+    for (const auto& stage : stages->stages) {
+        if (!stage_has_visible_viewport(stage))
+            continue;
+        for (const auto& node : stage.nodes) {
+            const auto binding = stages->semantic_bindings.find(node.key);
+            if (binding == stages->semantic_bindings.end())
+                continue;
+            std::visit(
+                [&](const auto& value) {
+                    using T = std::decay_t<decltype(value)>;
+                    if constexpr (std::is_same_v<T, StageCharacterBinding>)
+                        ++counts.characters;
+                    else if constexpr (std::is_same_v<T, StageInteractableBinding>)
+                        ++counts.interactables;
+                    else if constexpr (std::is_same_v<T, StagePropBinding>)
+                        ++counts.props;
+                    else
+                        ++counts.environments;
+                },
+                binding->second);
+        }
+    }
+    return counts;
+}
+
 namespace {
 template<class Snapshot>
 auto mounted_motion_visual_impl(Snapshot& snapshot, const MotionOperationTarget& target)

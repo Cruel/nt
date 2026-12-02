@@ -1180,8 +1180,10 @@ The production editor implementation obtains this input from the current authori
 not from a compiled project or runtime package. A strict Room preview document retains Lua
 conditions/text and composition for native evaluation, pre-resolves inline/localized values, and
 includes exact material/resource/Layout/Game-HUD inputs. The focused native presenter resolves the
-same `RoomPresentationResolution`, projects it through `RoomPresentationSnapshotProjector`, prepares
-typed resources and Layouts, and atomically swaps one complete world/UI/environment owner.
+same `RoomPresentationResolution`, prepares a transient lowering draft through
+`RoomLoweringDraftBuilder`, lowers it into mounted Stage Nodes, prepares typed resources and
+Layouts, and atomically swaps one complete Stage/UI owner. The published runtime snapshot
+does not retain the Room visual families.
 
 Preview Lua executes in an isolated environment with deterministic query state. Candidate-wide reads
 are admitted by lexical evidence plus explicit fallbacks; composition draft mutation is restricted to

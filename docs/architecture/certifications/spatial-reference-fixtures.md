@@ -62,9 +62,13 @@ resource fallback have been deleted. Mounted Stage Visuals supply motion
 readiness and Sprite track dependencies; finite Sprite Material operations
 resolve mounted applications, including lowered authoring scopes, rather than
 searching legacy families at transition admission. Semantic Hotspot selection
-matches the admitted Region and its stable occurrence identity. Remaining
-legacy semantic snapshot/operation structures, hotspot resource preparation,
-and test-only legacy renderers still need retirement. Run the complete
+matches the admitted Region and its stable occurrence identity. The runtime
+publication contract now excludes Background, Camera, Actor, Interactable, Prop
+and Environment family fields. These authoring inputs are confined to transient
+Room lowering drafts. Mounted semantic bindings identify subjects for motion,
+gestures, checkpoint activity and hotspot resource preparation; camera effects
+sample the mounted Camera geometry. Historical renderer witnesses still use
+test-only legacy renderers and need Stage-native replacements. Run the complete
 acceptance matrix and matched-host performance comparison before closing #662.
 
 ## Initial performance rerun

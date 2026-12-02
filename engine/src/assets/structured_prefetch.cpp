@@ -1162,13 +1162,26 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                                                          current_diagnostics);
             }
         }
-        for (const auto& interactable : snapshot->interactables) {
-            if (!interactable.enabled || !interactable.visible)
-                continue;
-            const auto definition = m_index.m_impl->interactables.find(interactable.interactable);
-            if (definition != m_index.m_impl->interactables.end()) {
-                m_index.m_impl->append_interactable_hotspots(
-                    current, interactable.interactable, *definition->second, current_diagnostics);
+        if (snapshot->stages) {
+            for (const auto& stage : snapshot->stages->stages) {
+                if (!core::stage_has_visible_viewport(stage))
+                    continue;
+                for (const auto& node : stage.nodes) {
+                    const auto binding = snapshot->stages->semantic_bindings.find(node.key);
+                    if (binding == snapshot->stages->semantic_bindings.end())
+                        continue;
+                    const auto* interactable =
+                        std::get_if<core::StageInteractableBinding>(&binding->second);
+                    if (!interactable || !interactable->enabled ||
+                        !core::stage_node_visible(stage, node))
+                        continue;
+                    const auto definition =
+                        m_index.m_impl->interactables.find(interactable->interactable);
+                    if (definition != m_index.m_impl->interactables.end())
+                        m_index.m_impl->append_interactable_hotspots(
+                            current, interactable->interactable, *definition->second,
+                            current_diagnostics);
+                }
             }
         }
         if (snapshot->current_room) {

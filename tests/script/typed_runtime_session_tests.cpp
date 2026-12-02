@@ -4953,16 +4953,35 @@ TEST_CASE("runtime Lua environment controls enqueue typed long-lived desired sta
         core::RuntimeInputMessage{core::AdvanceTimeInput{std::chrono::milliseconds{0}}});
     REQUIRE(flushed.diagnostics.empty());
     REQUIRE(flushed.publication);
-    const auto& environments = flushed.publication->presentation.environments;
-    REQUIRE(environments.size() == 2);
-    const auto rain = std::find_if(environments.begin(), environments.end(), [](const auto& value) {
-        return value.instance.text() == "rain";
+    const auto find_environment = [](const core::RuntimePresentationSnapshot& snapshot,
+                                     std::string_view name) -> const core::MountedStageNode* {
+        if (!snapshot.stages)
+            return nullptr;
+        for (const auto& [key, binding] : snapshot.stages->semantic_bindings) {
+            const auto* environment =
+                std::get_if<core::PresentationEnvironmentInstanceId>(&binding);
+            if (environment && environment->text() == name)
+                return core::mounted_stage_node(*snapshot.stages, key);
+        }
+        return nullptr;
+    };
+    const auto& presentation = flushed.publication->presentation;
+    REQUIRE(core::stage_semantic_counts(presentation.stages.get()).environments == 2);
+    const auto* rain = find_environment(presentation, "rain");
+    REQUIRE(rain);
+    CHECK(rain->canvas.painter_order == 10);
+    const auto sprite = std::ranges::find_if(rain->attachments, [](const auto& attachment) {
+        return std::holds_alternative<core::Visual>(attachment);
     });
-    REQUIRE(rain != environments.end());
-    CHECK(rain->stop_key.text() == "weather");
-    CHECK(rain->order == 10);
-    CHECK(rain->scroll_per_second.y == Catch::Approx(0.3));
-    CHECK(rain->opacity == Catch::Approx(0.4));
+    REQUIRE(sprite != rain->attachments.end());
+    const auto& visual = std::get<core::Visual>(*sprite);
+    CHECK(visual.scroll_per_second.y == Catch::Approx(0.3));
+    REQUIRE(visual.color);
+    CHECK(visual.color->a == Catch::Approx(0.4));
+    auto environments = fixture.session->presentation_state().presentation_environments();
+    CHECK(std::ranges::any_of(environments, [](const auto& value) {
+        return value.instance.text() == "rain" && value.stop_key.text() == "weather";
+    }));
 
     REQUIRE(execute_session_lua(
         fixture,
@@ -4983,9 +5002,9 @@ TEST_CASE("runtime Lua environment controls enqueue typed long-lived desired sta
         core::RuntimeInputMessage{core::AdvanceTimeInput{std::chrono::milliseconds{0}}});
     REQUIRE(recovered.diagnostics.empty());
     REQUIRE(recovered.publication);
-    REQUIRE(recovered.publication->presentation.environments.size() == 2);
-    CHECK(std::ranges::any_of(recovered.publication->presentation.environments,
-                              [](const auto& value) { return value.instance.text() == "mist"; }));
+    REQUIRE(core::stage_semantic_counts(recovered.publication->presentation.stages.get())
+                .environments == 2);
+    CHECK(find_environment(recovered.publication->presentation, "mist"));
 
     REQUIRE(
         execute_session_lua(fixture,
@@ -4996,7 +5015,9 @@ TEST_CASE("runtime Lua environment controls enqueue typed long-lived desired sta
         core::RuntimeInputMessage{core::AdvanceTimeInput{std::chrono::milliseconds{0}}});
     REQUIRE(cleared.diagnostics.empty());
     REQUIRE(cleared.publication);
-    CHECK(cleared.publication->presentation.environments.empty());
+    CHECK(
+        core::stage_semantic_counts(cleared.publication->presentation.stages.get()).environments ==
+        0);
 }
 
 TEST_CASE("runtime Lua Material Parameters and postprocess effects stay semantic and queryable")

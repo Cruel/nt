@@ -120,6 +120,15 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
         std::optional<core::StageOccurrenceId> surface_node = std::nullopt;
     };
 
+    double camera_zoom = 1.0;
+    if (stage) {
+        for (auto output = stage->outputs.rbegin(); output != stage->outputs.rend(); ++output) {
+            if (!output->world && !output->surface_id) {
+                camera_zoom = output->geometry.camera_zoom;
+                break;
+            }
+        }
+    }
     std::vector<Desired> desired;
     for (const auto& mount : snapshot.layouts) {
         std::vector<core::PresentationMaterialParameter> material_parameters;
@@ -140,9 +149,8 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
                  : core::MountedLayoutOwner::Shell,
              mount.policy, mount.scale_overrides, mount.occurrence, mount.inputs,
              mount.connected_signals, mount.state_shape, mount.state_values,
-             std::move(material_parameters), mount.material_textures,
-             snapshot.camera ? snapshot.camera->view.zoom : 1.0, mount.trigger_context,
-             mount.composition_group, mount.room_geometry});
+             std::move(material_parameters), mount.material_textures, camera_zoom,
+             mount.trigger_context, mount.composition_group, mount.room_geometry});
     }
     if (stage) {
         for (const auto& [node, pass] : stage->layout_surfaces) {

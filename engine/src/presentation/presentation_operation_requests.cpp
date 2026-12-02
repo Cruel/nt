@@ -107,79 +107,77 @@ bool operation_skippable(const FinitePresentationOperation& operation) noexcept
 }
 
 Result<CameraFocusCapture, Diagnostics>
-capture_camera_focus(const CompiledProject& project, const RuntimePresentationSnapshot& snapshot,
-                     const CameraFocusSource& source)
+capture_camera_focus(const RuntimePresentationSnapshot& snapshot, const CameraFocusSource& source)
 {
-    if (!snapshot.camera)
-        return Result<CameraFocusCapture, Diagnostics>::failure(
-            {diagnostic("presentation.camera_focus_unavailable",
-                        "Focus capture requires an effective Camera View")});
-
-    const auto world_bounds = [&](const compiled::NormalizedRect& bounds) {
-        return compiled::WorldPresentationRect{bounds.x * snapshot.camera->space.size.x,
-                                               bounds.y * snapshot.camera->space.size.y,
-                                               bounds.width * snapshot.camera->space.size.x,
-                                               bounds.height * snapshot.camera->space.size.y};
-    };
-    std::optional<compiled::NormalizedRect> captured;
-    auto resolved = std::visit(
-        [&](const auto& value) -> bool {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, ActorPresentationKey>) {
-                const auto actor = std::find_if(
-                    snapshot.actors.begin(), snapshot.actors.end(),
-                    [&](const PresentationActor& candidate) { return candidate.key == value; });
-                if (actor != snapshot.actors.end() && actor->room_bounds)
-                    captured = *actor->room_bounds;
-                return captured.has_value();
-            } else if constexpr (std::is_same_v<T, compiled::RoomPlacementRef>) {
-                const auto actor = std::find_if(snapshot.actors.begin(), snapshot.actors.end(),
-                                                [&](const PresentationActor& candidate) {
-                                                    return candidate.room_placement == value &&
-                                                           candidate.room_bounds.has_value();
-                                                });
-                if (actor != snapshot.actors.end())
-                    captured = *actor->room_bounds;
-                if (!captured) {
-                    const auto interactable =
-                        std::find_if(snapshot.interactables.begin(), snapshot.interactables.end(),
-                                     [&](const PresentationInteractable& candidate) {
-                                         return candidate.placement == value;
-                                     });
-                    if (interactable != snapshot.interactables.end())
-                        captured = interactable->bounds;
+    using Result = noveltea::core::Result<CameraFocusCapture, Diagnostics>;
+    if (!snapshot.stages)
+        return Result::failure({diagnostic("presentation.camera_focus_unavailable",
+                                           "Focus capture requires a mounted Canvas Camera")});
+    const auto& graph = *snapshot.stages;
+    std::optional<compiled::WorldPresentationRect> captured;
+    for (const auto& stage : graph.stages) {
+        if (stage.space != StageSpace::Canvas2D || !stage_has_visible_viewport(stage))
+            continue;
+        const auto address = std::visit(
+            [&](const auto& value) -> std::optional<StageNodeAddress> {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, ActorPresentationKey>) {
+                    for (const auto& node : stage.nodes) {
+                        const auto found = graph.semantic_bindings.find(node.key);
+                        if (found == graph.semantic_bindings.end())
+                            continue;
+                        const auto* actor = std::get_if<StageCharacterBinding>(&found->second);
+                        if (actor && actor->actor == value && actor->placement &&
+                            stage_node_visible(stage, node))
+                            return StageNodeAddress{
+                                {},
+                                {stage_semantic_node("placement", actor->placement->placement_id)}};
+                    }
+                    return std::nullopt;
+                } else {
+                    const auto* owner = std::get_if<CurrentRoomPresentationOwner>(&stage.key.owner);
+                    if (!owner || owner->room != value.room || snapshot.current_room != value.room)
+                        return std::nullopt;
+                    if constexpr (std::is_same_v<T, compiled::RoomPlacementRef>)
+                        return StageNodeAddress{
+                            {}, {stage_semantic_node("placement", value.placement_id)}};
+                    else
+                        return StageNodeAddress{{}, {stage_semantic_node("anchor", value.anchor)}};
                 }
-                if (!captured) {
-                    const auto prop = std::find_if(snapshot.props.begin(), snapshot.props.end(),
-                                                   [&](const PresentationProp& candidate) {
-                                                       return candidate.placement == value;
-                                                   });
-                    if (prop != snapshot.props.end())
-                        captured = prop->bounds;
-                }
-                return captured.has_value();
-            } else {
-                if (snapshot.current_room != value.room)
-                    return false;
-                const auto* room = project.find_room(value.room);
-                if (!room)
-                    return false;
-                const auto anchor = std::find_if(
-                    room->anchors.begin(), room->anchors.end(),
-                    [&](const auto& candidate) { return candidate.id == value.anchor; });
-                if (anchor != room->anchors.end())
-                    captured = anchor->bounds;
-                return captured.has_value();
-            }
-        },
-        source);
-    if (!resolved)
-        return Result<CameraFocusCapture, Diagnostics>::failure({diagnostic(
-            "presentation.camera_focus_source_unavailable",
-            "Focus source is not a capturable occurrence or Anchor in the exact snapshot")});
-
-    return Result<CameraFocusCapture, Diagnostics>::success(
-        CameraFocusCapture{source, world_bounds(*captured)});
+            },
+            source);
+        if (!address)
+            continue;
+        const auto* node = mounted_stage_node(graph, {stage.key, *address});
+        if (!node || !node->canvas_bounds || !stage_node_visible(stage, *node))
+            continue;
+        auto evaluated = evaluate_stage(stage, graph.desired, {}, {});
+        if (!evaluated)
+            return Result::failure(std::move(evaluated).error());
+        const auto pose =
+            std::ranges::find(evaluated.value(), node->occurrence, &EvaluatedStageNode::occurrence);
+        if (pose == evaluated.value().end())
+            continue;
+        const auto& bounds = *node->canvas_bounds;
+        const auto point = [&](float x, float y) {
+            return transform_point(pose->transform.world, {x, y, 0});
+        };
+        const std::array corners{point(bounds.x, bounds.y),
+                                 point(bounds.x + bounds.width, bounds.y),
+                                 point(bounds.x, bounds.y + bounds.height),
+                                 point(bounds.x + bounds.width, bounds.y + bounds.height)};
+        const auto [left, right] = std::ranges::minmax_element(corners, {}, &Vec3::x);
+        const auto [top, bottom] = std::ranges::minmax_element(corners, {}, &Vec3::y);
+        if (captured)
+            return Result::failure({diagnostic("presentation.camera_focus_source_unavailable",
+                                               "Focus source is ambiguous across visible Stages")});
+        captured = compiled::WorldPresentationRect{left->x, top->y, right->x - left->x,
+                                                   bottom->y - top->y};
+    }
+    if (!captured)
+        return Result::failure({diagnostic("presentation.camera_focus_source_unavailable",
+                                           "Focus source has no mounted Canvas bounds")});
+    return Result::success(CameraFocusCapture{source, *captured});
 }
 
 Result<PresentationTargetDraft, Diagnostics>

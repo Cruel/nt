@@ -8,6 +8,7 @@
 #include <noveltea/presentation/room_presentation.hpp>
 #include <noveltea/presentation/room_stage_projection.hpp>
 #include <noveltea/presentation/runtime_presentation.hpp>
+#include <noveltea/presentation/runtime_presentation_model.hpp>
 #include <noveltea/core/session_state.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -392,12 +393,12 @@ ResolvedRoomPresentation resolve_room(const CompiledProject& project, SessionSta
     return std::move(resolved).value().presentation;
 }
 
-Result<RuntimePresentationSnapshot, Diagnostics>
+Result<PresentationLoweringDraft, Diagnostics>
 project_snapshot(const CompiledProject& project, SessionState& state,
                  const ResolvedRoomPresentation* room = nullptr)
 {
     RuntimeWorld world(project, state);
-    return PresentationProjector::project(project, world, state, room);
+    return PresentationProjector::prepare(project, world, state, room);
 }
 
 RoomPresentationVisualCatalog visual_catalog(const CompiledProject& project, SessionState& state,
@@ -497,22 +498,23 @@ SessionState representative_state(const CompiledProject& project)
     return state;
 }
 
-const PresentationMountedLayout* find_layout(const RuntimePresentationSnapshot& snapshot,
+const PresentationMountedLayout* find_layout(const PresentationLoweringDraft& snapshot,
                                              const MountedLayoutPresentationKey& key)
 {
-    const auto found = std::find_if(snapshot.layouts.begin(), snapshot.layouts.end(),
-                                    [&key](const auto& value) { return value.key == key; });
-    return found == snapshot.layouts.end() ? nullptr : &*found;
+    const auto found =
+        std::find_if(snapshot.publication.layouts.begin(), snapshot.publication.layouts.end(),
+                     [&key](const auto& value) { return value.key == key; });
+    return found == snapshot.publication.layouts.end() ? nullptr : &*found;
 }
 
-const PresentationMountedLayout* find_layout(const RuntimePresentationSnapshot& snapshot,
+const PresentationMountedLayout* find_layout(const PresentationLoweringDraft& snapshot,
                                              const PresentationOwner& owner,
                                              const MountedLayoutPresentationKey& key)
 {
     const auto found =
-        std::find_if(snapshot.layouts.begin(), snapshot.layouts.end(),
+        std::find_if(snapshot.publication.layouts.begin(), snapshot.publication.layouts.end(),
                      [&](const auto& value) { return value.owner == owner && value.key == key; });
-    return found == snapshot.layouts.end() ? nullptr : &*found;
+    return found == snapshot.publication.layouts.end() ? nullptr : &*found;
 }
 
 struct CountingRoomComposition final : RoomCompositionCallback {
@@ -566,7 +568,7 @@ TEST_CASE("staged Scene Room composition is visual-only and nested Stage unwind 
         SceneStageRoomPresentation{caller_owner, staged.value()}};
     StageOccurrences occurrences;
     StageProjectionTransaction caller_projection{occurrences};
-    auto caller_snapshot = PresentationProjector::project(project, world, state, &active_room,
+    auto caller_snapshot = PresentationProjector::prepare(project, world, state, &active_room,
                                                           &caller_stages, &caller_projection);
     if (!caller_snapshot) {
         std::string message;
@@ -575,7 +577,7 @@ TEST_CASE("staged Scene Room composition is visual-only and nested Stage unwind 
         FAIL(message);
     }
     REQUIRE(caller_snapshot);
-    CHECK(caller_snapshot.value().current_room == id<RoomId>("start"));
+    CHECK(caller_snapshot.value().publication.current_room == id<RoomId>("start"));
     REQUIRE(caller_snapshot.value().background);
     CHECK(caller_snapshot.value().background->fit == compiled::BackgroundFit::Contain);
     REQUIRE(caller_projection.candidate);
@@ -591,10 +593,10 @@ TEST_CASE("staged Scene Room composition is visual-only and nested Stage unwind 
     REQUIRE(flow.call_child(id<SceneId>("closing"), caller_position));
     REQUIRE(flow.mark_scene_stage_initialized(id<SceneId>("closing")));
     StageProjectionTransaction child_projection{occurrences};
-    auto child_snapshot = PresentationProjector::project(project, world, state, &active_room,
+    auto child_snapshot = PresentationProjector::prepare(project, world, state, &active_room,
                                                          &caller_stages, &child_projection);
     REQUIRE(child_snapshot);
-    CHECK(child_snapshot.value().current_room == id<RoomId>("start"));
+    CHECK(child_snapshot.value().publication.current_room == id<RoomId>("start"));
     REQUIRE(child_snapshot.value().background);
     CHECK(child_snapshot.value().background->color == std::optional<std::string>{"#0f172a"});
     REQUIRE(child_projection.candidate);
@@ -606,10 +608,10 @@ TEST_CASE("staged Scene Room composition is visual-only and nested Stage unwind 
 
     REQUIRE(flow.return_from_flow());
     StageProjectionTransaction restored_projection{occurrences};
-    auto restored_snapshot = PresentationProjector::project(project, world, state, &active_room,
+    auto restored_snapshot = PresentationProjector::prepare(project, world, state, &active_room,
                                                             &caller_stages, &restored_projection);
     REQUIRE(restored_snapshot);
-    CHECK(restored_snapshot.value().current_room == id<RoomId>("start"));
+    CHECK(restored_snapshot.value().publication.current_room == id<RoomId>("start"));
     REQUIRE(restored_snapshot.value().background);
     CHECK(restored_snapshot.value().background->fit == compiled::BackgroundFit::Contain);
     REQUIRE(restored_projection.candidate);
@@ -630,7 +632,7 @@ TEST_CASE("Room Stage lowering retains a Current Room mount across a Scene invoc
     REQUIRE(state.commit_room_entry(project, id<RoomId>("start"), std::nullopt));
     RuntimeWorld world(project, state);
     const auto room = resolve_room(project, state);
-    const auto snapshot = PresentationProjector::project(project, world, state, &room);
+    const auto snapshot = PresentationProjector::prepare(project, world, state, &room);
     REQUIRE(snapshot);
     const auto* definition = world.resolved_configuration(room.visit.room);
     REQUIRE(definition);
@@ -766,24 +768,32 @@ TEST_CASE("camera Focus capture freezes Room occurrence and Anchor bounds in log
     const auto room = resolve_room(project, state);
     auto projected = project_snapshot(project, state, &room);
     REQUIRE(projected);
-    const auto& snapshot = projected.value();
-    REQUIRE(snapshot.camera);
+    RuntimeWorld world(project, state);
+    RoomStageProjection projection;
+    const auto owner = state.current_room_presentation_owner();
+    REQUIRE(owner);
+    REQUIRE(projection.recompose(
+        project, world,
+        {{*owner, room.visit.room, world.resolved_configuration(room.visit.room), projected.value(),
+          room.overlays}}));
+    auto snapshot = projected.value().publication;
+    snapshot.stages = std::make_shared<const StageSnapshot>(projection.snapshot());
 
     const compiled::RoomPlacementRef placement{id<RoomId>("start"),
                                                id<RoomPlacementId>("key-placement")};
-    auto occurrence = capture_camera_focus(project, snapshot, CameraFocusSource{placement});
+    auto occurrence = capture_camera_focus(snapshot, CameraFocusSource{placement});
     REQUIRE(occurrence);
     CHECK(occurrence.value().source == CameraFocusSource{placement});
     CHECK(occurrence.value().bounds == compiled::WorldPresentationRect{192.0, 216.0, 384.0, 216.0});
 
     const RoomAnchorFocusSource anchor{id<RoomId>("start"), id<RoomAnchorId>("desk")};
-    auto anchored = capture_camera_focus(project, snapshot, CameraFocusSource{anchor});
+    auto anchored = capture_camera_focus(snapshot, CameraFocusSource{anchor});
     REQUIRE(anchored);
     CHECK(anchored.value().source == CameraFocusSource{anchor});
     CHECK(anchored.value().bounds == compiled::WorldPresentationRect{960.0, 108.0, 384.0, 324.0});
 
     const RoomAnchorFocusSource missing{id<RoomId>("start"), id<RoomAnchorId>("missing")};
-    auto rejected = capture_camera_focus(project, snapshot, CameraFocusSource{missing});
+    auto rejected = capture_camera_focus(snapshot, CameraFocusSource{missing});
     REQUIRE_FALSE(rejected);
     CHECK(rejected.error().front().code == "presentation.camera_focus_source_unavailable");
 }
@@ -796,8 +806,8 @@ TEST_CASE("presentation projector assembles the complete effective target")
     auto projected = project_snapshot(project, state, &room);
     REQUIRE(projected);
     const auto& snapshot = projected.value();
-    CHECK(snapshot.revision.number() == 0);
-    CHECK(snapshot.current_room == id<RoomId>("start"));
+    CHECK(snapshot.publication.revision.number() == 0);
+    CHECK(snapshot.publication.current_room == id<RoomId>("start"));
     REQUIRE(snapshot.background);
     CHECK(snapshot.background->asset == id<AssetId>("image-main"));
     CHECK(snapshot.background->color == "#112233");
@@ -835,7 +845,7 @@ TEST_CASE("presentation projector assembles the complete effective target")
     CHECK(snapshot.environments.front().scroll_per_second.y == 0.25);
     CHECK(snapshot.environments.front().opacity == 0.75);
 
-    REQUIRE(snapshot.layouts.size() == 3);
+    REQUIRE(snapshot.publication.layouts.size() == 3);
     const auto* overlay =
         find_layout(snapshot, RoomOverlayLayoutMountKey{id<RoomId>("start"),
                                                         id<RoomOverlayId>("start-overlay")});
@@ -860,9 +870,9 @@ TEST_CASE("presentation projector assembles the complete effective target")
     CHECK(hud->layout == id<LayoutId>("hud-inline"));
     CHECK(hud->policy.plane == PresentationPlane::GameUi);
 
-    REQUIRE(snapshot.text_and_choice.text);
-    REQUIRE(snapshot.desired_audio.size() == 1);
-    CHECK(snapshot.desired_audio.front().instance ==
+    REQUIRE(snapshot.publication.text_and_choice.text);
+    REQUIRE(snapshot.publication.desired_audio.size() == 1);
+    CHECK(snapshot.publication.desired_audio.front().instance ==
           id<DesiredAudioInstanceId>("background-music"));
 }
 
@@ -890,7 +900,7 @@ TEST_CASE("presentation projector uses effective runtime Room placement geometry
         });
     REQUIRE(resolution);
     auto projected =
-        PresentationProjector::project(project, world, state, &resolution.value().presentation);
+        PresentationProjector::prepare(project, world, state, &resolution.value().presentation);
     REQUIRE(projected);
 
     const auto* placement_layout = find_layout(
@@ -919,13 +929,14 @@ TEST_CASE("shared Room snapshot projector matches the runtime Room baseline")
             return Result<std::string, Diagnostics>::success(resolve_text(project, source));
         });
     REQUIRE(resolution);
-    auto focused_baseline = RoomPresentationSnapshotProjector::project(
+    auto focused_baseline = RoomLoweringDraftBuilder::prepare(
         resolution.value(), visual_catalog(project, state, resolution.value()));
     REQUIRE(focused_baseline);
     auto runtime = project_snapshot(project, state, &resolution.value().presentation);
     REQUIRE(runtime);
 
-    CHECK(focused_baseline.value().current_room == runtime.value().current_room);
+    CHECK(focused_baseline.value().publication.current_room ==
+          runtime.value().publication.current_room);
     CHECK(focused_baseline.value().background == runtime.value().background);
     CHECK(focused_baseline.value().actors == runtime.value().actors);
     CHECK(focused_baseline.value().interactables == runtime.value().interactables);
@@ -1040,8 +1051,8 @@ TEST_CASE("Room runtime presentation preserves raster Animation Visual selection
     CHECK(std::get<compiled::AnimationVisual>(*interactable.visual).animation ==
           id<AnimationId>("rain"));
     REQUIRE(interactable.occurrence);
-    REQUIRE(projected.value().hotspots.size() == 1);
-    const auto& hotspot = projected.value().hotspots.front();
+    REQUIRE(projected.value().publication.hotspots.size() == 1);
+    const auto& hotspot = projected.value().publication.hotspots.front();
     CHECK_FALSE(hotspot.source_image);
     CHECK(hotspot.source_width == 64);
     CHECK(hotspot.source_height == 32);
@@ -1072,12 +1083,12 @@ TEST_CASE("Room and Character authored Material Applications project parameters 
     CHECK(projected.value().background->material_texture_overrides.front().source ==
           "project:/" + image->path);
 
-    const auto background_parameter =
-        std::ranges::find_if(projected.value().material_parameters, [&](const auto& value) {
+    const auto background_parameter = std::ranges::find_if(
+        projected.value().publication.material_parameters, [&](const auto& value) {
             return value.occurrence == MaterialOccurrence{stage_background_material()} &&
                    value.material == material && value.parameter == "u_amount";
         });
-    REQUIRE(background_parameter != projected.value().material_parameters.end());
+    REQUIRE(background_parameter != projected.value().publication.material_parameters.end());
     REQUIRE(background_parameter->value);
     CHECK(std::get<double>(*background_parameter->value) == 0.4);
 
@@ -1093,13 +1104,13 @@ TEST_CASE("Room and Character authored Material Applications project parameters 
     REQUIRE(layer->material);
     REQUIRE(layer->material_texture_overrides.size() == 1);
     CHECK(layer->material_texture_overrides.front().source == "project:/" + image->path);
-    const auto actor_parameter =
-        std::ranges::find_if(projected.value().material_parameters, [&](const auto& value) {
+    const auto actor_parameter = std::ranges::find_if(
+        projected.value().publication.material_parameters, [&](const auto& value) {
             return value.occurrence ==
                        MaterialOccurrence{stage_actor_material(actor->key, layer->id)} &&
                    value.material == material && value.parameter == "u_amount";
         });
-    REQUIRE(actor_parameter != projected.value().material_parameters.end());
+    REQUIRE(actor_parameter != projected.value().publication.material_parameters.end());
     REQUIRE(actor_parameter->value);
     CHECK(std::get<double>(*actor_parameter->value) == 0.6);
 }
@@ -1159,17 +1170,18 @@ TEST_CASE("Interactable runtime Material parameters resolve scoped precedence an
         });
     REQUIRE(resolution);
 
-    const auto find_parameter = [&](const RuntimePresentationSnapshot& snapshot,
+    const auto find_parameter = [&](const PresentationLoweringDraft& snapshot,
                                     std::string_view name) {
         const auto entry = std::ranges::find_if(snapshot.interactables, [&](const auto& value) {
             return value.interactable == interactable;
         });
         REQUIRE(entry != snapshot.interactables.end());
         const MaterialOccurrence occurrence = stage_interactable_material(*entry);
-        return std::ranges::find_if(snapshot.material_parameters, [&](const auto& parameter) {
-            return parameter.occurrence == occurrence && parameter.material == material &&
-                   parameter.parameter == name;
-        });
+        return std::ranges::find_if(
+            snapshot.publication.material_parameters, [&](const auto& parameter) {
+                return parameter.occurrence == occurrence && parameter.material == material &&
+                       parameter.parameter == name;
+            });
     };
 
     auto projected = project_snapshot(project, state, &resolution.value().presentation);
@@ -1177,20 +1189,20 @@ TEST_CASE("Interactable runtime Material parameters resolve scoped precedence an
     auto amount = find_parameter(projected.value(), "u_amount");
     auto definition_value = find_parameter(projected.value(), "u_definition");
     auto material_value = find_parameter(projected.value(), "u_material");
-    REQUIRE(amount != projected.value().material_parameters.end());
+    REQUIRE(amount != projected.value().publication.material_parameters.end());
     REQUIRE(amount->value);
     CHECK(std::get<double>(*amount->value) == 0.9);
-    REQUIRE(definition_value != projected.value().material_parameters.end());
+    REQUIRE(definition_value != projected.value().publication.material_parameters.end());
     CHECK(definition_value->standard_facet == MaterialStandardFacet::PaintWidth);
-    REQUIRE(material_value != projected.value().material_parameters.end());
+    REQUIRE(material_value != projected.value().publication.material_parameters.end());
     REQUIRE(material_value->value);
     CHECK(std::get<double>(*material_value->value) == 0.8);
-    const auto background_material_value =
-        std::ranges::find_if(projected.value().material_parameters, [&](const auto& parameter) {
+    const auto background_material_value = std::ranges::find_if(
+        projected.value().publication.material_parameters, [&](const auto& parameter) {
             return parameter.occurrence == MaterialOccurrence{stage_background_material()} &&
                    parameter.material == material && parameter.parameter == "u_material";
         });
-    REQUIRE(background_material_value != projected.value().material_parameters.end());
+    REQUIRE(background_material_value != projected.value().publication.material_parameters.end());
     REQUIRE(background_material_value->value);
     CHECK(std::get<double>(*background_material_value->value) == 0.8);
 
@@ -1233,7 +1245,7 @@ TEST_CASE("Interactable runtime Material parameters resolve scoped precedence an
     projected = project_snapshot(project, state, &resolution.value().presentation);
     REQUIRE(projected);
     amount = find_parameter(projected.value(), "u_amount");
-    REQUIRE(amount != projected.value().material_parameters.end());
+    REQUIRE(amount != projected.value().publication.material_parameters.end());
     REQUIRE(amount->value);
     CHECK(std::get<double>(*amount->value) == 0.5);
 
@@ -1241,7 +1253,7 @@ TEST_CASE("Interactable runtime Material parameters resolve scoped precedence an
     projected = project_snapshot(project, state, &resolution.value().presentation);
     REQUIRE(projected);
     definition_value = find_parameter(projected.value(), "u_definition");
-    REQUIRE(definition_value != projected.value().material_parameters.end());
+    REQUIRE(definition_value != projected.value().publication.material_parameters.end());
     REQUIRE(definition_value->value);
     CHECK(std::get<double>(*definition_value->value) == 0.3);
 
@@ -1249,7 +1261,7 @@ TEST_CASE("Interactable runtime Material parameters resolve scoped precedence an
     projected = project_snapshot(project, state, &resolution.value().presentation);
     REQUIRE(projected);
     CHECK(find_parameter(projected.value(), "u_material") ==
-          projected.value().material_parameters.end());
+          projected.value().publication.material_parameters.end());
 }
 
 TEST_CASE(
@@ -1288,20 +1300,21 @@ TEST_CASE(
     auto room = resolve_room(project, state);
     auto projected = project_snapshot(project, state, &room);
     REQUIRE(projected);
-    const auto find_interactable = [&](const RuntimePresentationSnapshot& snapshot) {
+    const auto find_interactable = [&](const PresentationLoweringDraft& snapshot) {
         return std::ranges::find_if(snapshot.interactables, [&](const auto& value) {
             return value.interactable == interactable;
         });
     };
-    const auto find_amount = [&](const RuntimePresentationSnapshot& snapshot,
+    const auto find_amount = [&](const PresentationLoweringDraft& snapshot,
                                  const MaterialId& material) {
         const auto entry = find_interactable(snapshot);
         REQUIRE(entry != snapshot.interactables.end());
         const MaterialOccurrence occurrence = stage_interactable_material(*entry);
-        return std::ranges::find_if(snapshot.material_parameters, [&](const auto& value) {
-            return value.occurrence == occurrence && value.material == material &&
-                   value.parameter == "u_amount";
-        });
+        return std::ranges::find_if(
+            snapshot.publication.material_parameters, [&](const auto& value) {
+                return value.occurrence == occurrence && value.material == material &&
+                       value.parameter == "u_amount";
+            });
     };
 
     auto visual = find_interactable(projected.value());
@@ -1309,11 +1322,11 @@ TEST_CASE(
     REQUIRE(visual->material);
     CHECK(*visual->material == alternate_material);
     auto amount = find_amount(projected.value(), alternate_material);
-    REQUIRE(amount != projected.value().material_parameters.end());
+    REQUIRE(amount != projected.value().publication.material_parameters.end());
     REQUIRE(amount->value);
     CHECK(std::get<double>(*amount->value) == 0.7);
     CHECK(find_amount(projected.value(), authored_material) ==
-          projected.value().material_parameters.end());
+          projected.value().publication.material_parameters.end());
 
     REQUIRE(state.upsert_material_selection(
         project, DesiredMaterialSelection{owner, instance_target, authored_material}));
@@ -1324,7 +1337,7 @@ TEST_CASE(
     REQUIRE(visual->material);
     CHECK(*visual->material == authored_material);
     amount = find_amount(projected.value(), authored_material);
-    REQUIRE(amount != projected.value().material_parameters.end());
+    REQUIRE(amount != projected.value().publication.material_parameters.end());
     REQUIRE(amount->value);
     CHECK(std::get<double>(*amount->value) == 0.9);
 
@@ -1336,7 +1349,7 @@ TEST_CASE(
     REQUIRE(visual->material);
     CHECK(*visual->material == alternate_material);
     amount = find_amount(projected.value(), alternate_material);
-    REQUIRE(amount != projected.value().material_parameters.end());
+    REQUIRE(amount != projected.value().publication.material_parameters.end());
     REQUIRE(amount->value);
     CHECK(std::get<double>(*amount->value) == 0.7);
 
@@ -1348,7 +1361,7 @@ TEST_CASE(
     REQUIRE(visual->material);
     CHECK(*visual->material == authored_material);
     amount = find_amount(projected.value(), authored_material);
-    REQUIRE(amount != projected.value().material_parameters.end());
+    REQUIRE(amount != projected.value().publication.material_parameters.end());
     REQUIRE(amount->value);
     CHECK(std::get<double>(*amount->value) == 0.9);
     CHECK(state.material_selections().empty());
@@ -1407,13 +1420,13 @@ TEST_CASE("runtime and focused Room hotspot projection preserve semantic eligibi
 
     auto runtime = project_snapshot(project, state, &resolution.value().presentation);
     REQUIRE(runtime);
-    REQUIRE(runtime.value().hotspots.size() == 3);
-    CHECK(std::count_if(runtime.value().hotspots.begin(), runtime.value().hotspots.end(),
-                        [](const auto& hotspot) {
+    REQUIRE(runtime.value().publication.hotspots.size() == 3);
+    CHECK(std::count_if(runtime.value().publication.hotspots.begin(),
+                        runtime.value().publication.hotspots.end(), [](const auto& hotspot) {
                             return hotspot.condition_eligible && !hotspot.target_available;
                         }) == 0);
-    CHECK(std::any_of(runtime.value().hotspots.begin(), runtime.value().hotspots.end(),
-                      [](const auto& hotspot) {
+    CHECK(std::any_of(runtime.value().publication.hotspots.begin(),
+                      runtime.value().publication.hotspots.end(), [](const auto& hotspot) {
                           return std::holds_alternative<AlphaHotspotShape>(hotspot.shape);
                       }));
 
@@ -1435,26 +1448,23 @@ TEST_CASE("runtime and focused Room hotspot projection preserve semantic eligibi
     const SpatialHitResult hit{
         key_node->occurrence, id<InputRegionId>("key-alpha"), {}, {}, std::nullopt, std::nullopt,
         std::nullopt};
-    auto semantic_metadata = runtime.value();
+    auto semantic_metadata = runtime.value().publication;
     // This fixture starts in Flow mode; the explicit Current Room mount above
     // models exploration, which is the only mode admitting semantic Hotspots.
     semantic_metadata.mode = PresentationRuntimeMode::Room;
     REQUIRE(RoomStageProjection::semantic_hotspot_target(runtime_stages.snapshot(),
                                                          semantic_metadata, hit) == alpha->target);
-    semantic_metadata.interactables.clear();
-    CHECK(RoomStageProjection::semantic_hotspot_target(runtime_stages.snapshot(), semantic_metadata,
-                                                       hit) == alpha->target);
 
-    auto focused = RoomPresentationSnapshotProjector::project(
+    auto focused = RoomLoweringDraftBuilder::prepare(
         resolution.value(), visual_catalog(project, state, resolution.value()));
     REQUIRE(focused);
-    REQUIRE(focused.value().hotspots.size() == 3);
-    CHECK(std::count_if(focused.value().hotspots.begin(), focused.value().hotspots.end(),
-                        [](const auto& hotspot) {
+    REQUIRE(focused.value().publication.hotspots.size() == 3);
+    CHECK(std::count_if(focused.value().publication.hotspots.begin(),
+                        focused.value().publication.hotspots.end(), [](const auto& hotspot) {
                             return hotspot.condition_eligible && !hotspot.target_available;
                         }) == 0);
-    CHECK(std::any_of(focused.value().hotspots.begin(), focused.value().hotspots.end(),
-                      [](const auto& hotspot) {
+    CHECK(std::any_of(focused.value().publication.hotspots.begin(),
+                      focused.value().publication.hotspots.end(), [](const auto& hotspot) {
                           return std::holds_alternative<AlphaHotspotShape>(hotspot.shape);
                       }));
 
@@ -1498,7 +1508,7 @@ TEST_CASE("runtime and focused Room hotspot projection preserve semantic eligibi
             }
         }
     }
-    CHECK(regions >= focused.value().hotspots.size());
+    CHECK(regions >= focused.value().publication.hotspots.size());
     CHECK(alpha_region);
     CHECK_FALSE(
         std::get<ViewportOutput>(stages.value().snapshot().outputs.front().target).admits_input);
@@ -1539,7 +1549,7 @@ TEST_CASE("inert Hotspots remain authored geometry but never enter runtime inter
 
     auto runtime = project_snapshot(project, state, &resolution.value().presentation);
     REQUIRE(runtime);
-    CHECK(runtime.value().hotspots.size() == 1);
+    CHECK(runtime.value().publication.hotspots.size() == 1);
 }
 
 TEST_CASE("presentation projector represents absent optional families explicitly")
@@ -1555,9 +1565,9 @@ TEST_CASE("presentation projector represents absent optional families explicitly
     CHECK(projected.value().interactables.empty());
     CHECK(projected.value().props.empty());
     CHECK(projected.value().environments.empty());
-    CHECK(projected.value().layouts.empty());
-    CHECK_FALSE(projected.value().text_and_choice.text);
-    CHECK_FALSE(projected.value().text_and_choice.choice);
+    CHECK(projected.value().publication.layouts.empty());
+    CHECK_FALSE(projected.value().publication.text_and_choice.text);
+    CHECK_FALSE(projected.value().publication.text_and_choice.choice);
 }
 
 TEST_CASE("active Room projection requires its complete resolved presentation")
@@ -1637,15 +1647,15 @@ TEST_CASE("presentation projector canonicalizes every multi-instance family")
         first.value().actors.begin(), first.value().actors.end(), [](const auto& a, const auto& b) {
             return std::tie(a.plane, a.order, a.key) < std::tie(b.plane, b.order, b.key);
         }));
-    CHECK(std::is_sorted(first.value().layouts.begin(), first.value().layouts.end(),
-                         [](const auto& a, const auto& b) {
+    CHECK(std::is_sorted(first.value().publication.layouts.begin(),
+                         first.value().publication.layouts.end(), [](const auto& a, const auto& b) {
                              return std::tie(a.policy.plane, a.policy.local_order, a.key) <
                                     std::tie(b.policy.plane, b.policy.local_order, b.key);
                          }));
-    REQUIRE(first.value().desired_audio.size() == 3);
-    CHECK(first.value().desired_audio[0].purpose == compiled::AudioPurpose::Music);
-    CHECK(first.value().desired_audio[1].purpose == compiled::AudioPurpose::Ambience);
-    CHECK(first.value().desired_audio[2].purpose == compiled::AudioPurpose::Ambience);
+    REQUIRE(first.value().publication.desired_audio.size() == 3);
+    CHECK(first.value().publication.desired_audio[0].purpose == compiled::AudioPurpose::Music);
+    CHECK(first.value().publication.desired_audio[1].purpose == compiled::AudioPurpose::Ambience);
+    CHECK(first.value().publication.desired_audio[2].purpose == compiled::AudioPurpose::Ambience);
 }
 
 TEST_CASE("Layout Mount contracts keep owner-qualified identity and reevaluate bindings")
@@ -1943,23 +1953,34 @@ TEST_CASE("Layout State Slot validation ignores unrelated semantic scope owners"
     CHECK(state.layout_state_slots().front().layout == id<LayoutId>("contract-layout"));
 }
 
-TEST_CASE("snapshot publisher revisions only complete target changes and is failure atomic")
+TEST_CASE("Stage publication preparation preserves occurrence identity and is failure atomic")
 {
     const auto project = fixture();
     auto state = representative_state(project);
     const auto room = resolve_room(project, state);
     RuntimeWorld world(project, state);
-    RuntimePresentationSnapshotPublisher publisher;
-    REQUIRE(publisher.reproject(project, world, state, &room).value());
-    REQUIRE(publisher.published());
-    CHECK(publisher.published()->revision.number() == 1);
-    CHECK_FALSE(publisher.reproject(project, world, state, &room).value());
-    CHECK(publisher.published()->revision.number() == 1);
+    noveltea::presentation::RuntimePresentationModel model;
+    StageOccurrences occurrences;
+    StageProjectionTransaction initial{occurrences};
+    auto first = model.project(project, world, state, &room, nullptr, &initial);
+    REQUIRE(first);
+    REQUIRE(initial.candidate);
+    occurrences = std::move(*initial.candidate);
+    StageProjectionTransaction repeated{occurrences};
+    auto same = model.project(project, world, state, &room, nullptr, &repeated);
+    REQUIRE(same);
+    REQUIRE(repeated.candidate);
+    CHECK(repeated.candidate->snapshot() == occurrences.snapshot());
+    CHECK(same.value() == first.value());
 
     state.clear_presented_text();
-    REQUIRE(publisher.reproject(project, world, state, &room).value());
-    CHECK(publisher.published()->revision.number() == 2);
-    const auto before = *publisher.published();
+    StageProjectionTransaction changed{occurrences};
+    auto next = model.project(project, world, state, &room, nullptr, &changed);
+    REQUIRE(next);
+    REQUIRE(changed.candidate);
+    CHECK(next.value().text_and_choice != first.value().text_and_choice);
+    CHECK(changed.candidate->snapshot() == occurrences.snapshot());
+    const auto before = occurrences.snapshot();
 
     std::ifstream input(std::string(NOVELTEA_SOURCE_DIR) +
                         "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
@@ -1967,7 +1988,8 @@ TEST_CASE("snapshot publisher revisions only complete target changes and is fail
     auto minimal = decode_compiled_project(nlohmann::json::parse(json), "minimal.json");
     REQUIRE(minimal);
     RuntimeWorld minimal_world(minimal.value(), state);
-    auto failed = publisher.reproject(minimal.value(), minimal_world, state, &room);
+    StageProjectionTransaction rejected{occurrences};
+    auto failed = model.project(minimal.value(), minimal_world, state, &room, nullptr, &rejected);
     REQUIRE_FALSE(failed);
     REQUIRE(failed.error().size() > 1);
     CHECK(std::any_of(failed.error().begin(), failed.error().end(), [](const auto& diagnostic) {
@@ -1977,5 +1999,6 @@ TEST_CASE("snapshot publisher revisions only complete target changes and is fail
     // remains resolvable even while this test deliberately projects against a minimal immutable
     // Project. Missing Project resources still reject the candidate and must not replace
     // publication.
-    CHECK(*publisher.published() == before);
+    CHECK_FALSE(rejected.candidate);
+    CHECK(occurrences.snapshot() == before);
 }

@@ -117,7 +117,7 @@ targeted_target(const TargetedPresentationOperation& operation)
         operation);
 }
 
-const core::PresentationActor* find_actor(const core::RuntimePresentationSnapshot& snapshot,
+const core::PresentationActor* find_actor(const core::LegacyWorldSnapshot& snapshot,
                                           const core::ActorPresentationKey& key)
 {
     const auto found = std::find_if(snapshot.actors.begin(), snapshot.actors.end(),
@@ -125,9 +125,8 @@ const core::PresentationActor* find_actor(const core::RuntimePresentationSnapsho
     return found == snapshot.actors.end() ? nullptr : &*found;
 }
 
-const core::PresentationMountedLayout*
-find_layout(const core::RuntimePresentationSnapshot& snapshot,
-            const core::LayoutOperationTarget& target)
+const core::PresentationMountedLayout* find_layout(const core::LegacyWorldSnapshot& snapshot,
+                                                   const core::LayoutOperationTarget& target)
 {
     const auto found =
         std::find_if(snapshot.layouts.begin(), snapshot.layouts.end(), [&](const auto& layout) {

@@ -657,42 +657,4 @@ WorldPresentationLayoutPolicy::fit_background(Size viewport, Size texture,
     return {fitted.bounds, fitted.source_uv};
 }
 
-Rect WorldPresentationLayoutPolicy::actor_rect(const core::PresentationActor& actor,
-                                               const core::PresentationActorLayer& layer,
-                                               Size viewport, Size texture) noexcept
-{
-    if (texture.width <= 0.0f || texture.height <= 0.0f)
-        texture = {viewport.width * 0.32f, viewport.height * 0.78f};
-    const float scale = static_cast<float>(layer.scale * actor.placement.scale);
-    const float width = texture.width * scale;
-    const float height = texture.height * scale;
-
-    float anchor_x = viewport.width * 0.5f;
-    float anchor_y = viewport.height;
-    if (actor.room_bounds) {
-        const Rect bounds = normalized_rect(*actor.room_bounds, viewport);
-        anchor_x = bounds.x + bounds.width * 0.5f;
-        anchor_y = bounds.y + bounds.height;
-    } else {
-        switch (actor.placement.position) {
-        case core::compiled::ActorPosition::Left:
-            anchor_x = viewport.width * 0.25f;
-            break;
-        case core::compiled::ActorPosition::Right:
-            anchor_x = viewport.width * 0.75f;
-            break;
-        case core::compiled::ActorPosition::Center:
-        case core::compiled::ActorPosition::Custom:
-            break;
-        }
-    }
-
-    anchor_x += static_cast<float>(actor.placement.offset.x) * viewport.width;
-    anchor_y += static_cast<float>(actor.placement.offset.y) * viewport.height;
-    anchor_x += static_cast<float>(layer.offset.x) * scale;
-    anchor_y += static_cast<float>(layer.offset.y) * scale;
-    return {anchor_x - static_cast<float>(layer.anchor.x) * width,
-            anchor_y - static_cast<float>(layer.anchor.y) * height, width, height};
-}
-
 } // namespace noveltea

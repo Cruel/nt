@@ -40,7 +40,7 @@ struct RoomStageSource {
     PresentationOwner owner;
     std::optional<RoomId> room;
     const compiled::RoomDefinition* definition;
-    const RuntimePresentationSnapshot& presentation;
+    const PresentationLoweringDraft& presentation;
     std::span<const RoomOverlayView> overlays;
     std::vector<RoomStageMount> mounts = {};
     bool output_visible = true;

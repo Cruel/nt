@@ -581,24 +581,35 @@ TEST_CASE("coordinator reports reconstructible desired activity independently of
     PresentationCoordinator coordinator;
     RuntimePresentationSnapshot snapshot;
     snapshot.revision = PresentationSnapshotRevision::from_number(4);
-    snapshot.actors.push_back(PresentationActor{
-        .key = CharacterActorKey{CharacterId::create("alice").value()},
-        .character = CharacterId::create("alice").value(),
-        .profile = CharacterPresentationProfileId::create("stage").value(),
-        .pose = CharacterPoseId::create("idle").value(),
-        .expression = CharacterExpressionId::create("neutral").value(),
-        .appearance = std::nullopt,
-        .idle = compiled::CharacterIdle{.id = CharacterIdleId::create("breathing").value(),
-                                        .kind = compiled::CharacterIdleKind::Sway,
-                                        .amplitude = 0.05,
-                                        .period_ms = 1000,
-                                        .clock = LayoutClockDomain::Gameplay},
-        .visible = true});
-    snapshot.environments.push_back(PresentationEnvironment{
-        .instance = PresentationEnvironmentInstanceId::create("rain").value(),
-        .owner = SessionPresentationOwner{PresentationSessionId::from_number(1)},
-        .stop_key = PresentationEnvironmentStopKey::create("weather").value(),
-        .material = MaterialId::create("rain-material").value()});
+    const auto alice = id<CharacterId>("alice");
+    const auto rain = id<PresentationEnvironmentInstanceId>("rain");
+    const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              id<StageMountSlotId>("default")};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{}});
+    StageNode actor{.id = id<StageNodeId>("alice")};
+    StageNode layer{.id = id<StageNodeId>("body")};
+    layer.attachments.emplace_back(
+        Visual{.color = noveltea::Color{1, 1, 1, 1},
+               .oscillation = SpriteOscillation{SpriteOscillationKind::Horizontal, 0.05f, 1000,
+                                                LayoutClockDomain::Gameplay}});
+    actor.children.push_back(layer);
+    StageNode environment{.id = id<StageNodeId>("rain")};
+    environment.attachments.emplace_back(Visual{.color = noveltea::Color{1, 1, 1, 1}});
+    const auto stage_id = id<StageId>("stage");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {camera, actor, environment},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {{mount, stage_id}}));
+    occurrences.bind_semantic_bindings(
+        {{{mount, {{}, {actor.id}}},
+          StageCharacterBinding{CharacterActorKey{alice}, alice,
+                                id<CharacterPresentationProfileId>("stage")}},
+         {{mount, {{}, {environment.id}}}, rain}});
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
     snapshot.desired_audio.push_back(PresentationDesiredAudio{
         .instance = DesiredAudioInstanceId::create("ambience").value(),
         .owner = SessionPresentationOwner{PresentationSessionId::from_number(1)},

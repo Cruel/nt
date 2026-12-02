@@ -492,7 +492,7 @@ resolve_actor_layers(const CompiledProject* project, const compiled::CharacterDe
 }
 
 void append_actor(const CompiledProject& project, const runtime::RuntimeWorld& world,
-                  const ActorSource& actor, RuntimePresentationSnapshot& result,
+                  const ActorSource& actor, PresentationLoweringDraft& result,
                   Diagnostics& diagnostics)
 {
     validate_actor_key(project, world, actor.key, diagnostics);
@@ -564,7 +564,7 @@ bool duplicate_key(const std::vector<Value>& values, const Key& key, KeyOf key_o
                        [&](const Value& value) { return key_of(value) == key; });
 }
 
-void canonicalize(RuntimePresentationSnapshot& result)
+void canonicalize(PresentationLoweringDraft& result)
 {
     std::sort(result.actors.begin(), result.actors.end(), [](const auto& a, const auto& b) {
         return std::tie(a.plane, a.order, a.key) < std::tie(b.plane, b.order, b.key);
@@ -581,21 +581,22 @@ void canonicalize(RuntimePresentationSnapshot& result)
         result.environments.begin(), result.environments.end(), [](const auto& a, const auto& b) {
             return std::tie(a.plane, a.order, a.instance) < std::tie(b.plane, b.order, b.instance);
         });
-    std::sort(result.material_parameters.begin(), result.material_parameters.end(),
-              [](const auto& a, const auto& b) {
+    std::sort(result.publication.material_parameters.begin(),
+              result.publication.material_parameters.end(), [](const auto& a, const auto& b) {
                   return std::tie(a.owner, a.occurrence, a.material, a.parameter) <
                          std::tie(b.owner, b.occurrence, b.material, b.parameter);
               });
-    std::sort(result.postprocess_effects.begin(), result.postprocess_effects.end(),
-              [](const auto& a, const auto& b) {
+    std::sort(result.publication.postprocess_effects.begin(),
+              result.publication.postprocess_effects.end(), [](const auto& a, const auto& b) {
                   return std::tie(a.scope, a.order, a.instance, a.owner) <
                          std::tie(b.scope, b.order, b.instance, b.owner);
               });
-    std::sort(result.layouts.begin(), result.layouts.end(), [](const auto& a, const auto& b) {
-        return std::tie(a.policy.plane, a.policy.local_order, a.key) <
-               std::tie(b.policy.plane, b.policy.local_order, b.key);
-    });
-    std::sort(result.desired_audio.begin(), result.desired_audio.end(),
+    std::sort(result.publication.layouts.begin(), result.publication.layouts.end(),
+              [](const auto& a, const auto& b) {
+                  return std::tie(a.policy.plane, a.policy.local_order, a.key) <
+                         std::tie(b.policy.plane, b.policy.local_order, b.key);
+              });
+    std::sort(result.publication.desired_audio.begin(), result.publication.desired_audio.end(),
               [](const auto& a, const auto& b) {
                   return std::tie(a.purpose, a.owner, a.instance) <
                          std::tie(b.purpose, b.owner, b.instance);
@@ -660,15 +661,15 @@ build_room_presentation_visual_catalog(const CompiledProject& project,
     return build_room_visual_catalog_impl(&project, world, resolution);
 }
 
-Result<RuntimePresentationSnapshot, Diagnostics>
-RoomPresentationSnapshotProjector::project(const RoomPresentationResolution& resolution,
-                                           const RoomPresentationVisualCatalog& visuals)
+Result<PresentationLoweringDraft, Diagnostics>
+RoomLoweringDraftBuilder::prepare(const RoomPresentationResolution& resolution,
+                                  const RoomPresentationVisualCatalog& visuals)
 {
     const auto& passive = resolution;
-    RuntimePresentationSnapshot result;
+    PresentationLoweringDraft result;
     Diagnostics diagnostics;
-    result.mode = PresentationRuntimeMode::Room;
-    result.current_room = passive.presentation.visit.room;
+    result.publication.mode = PresentationRuntimeMode::Room;
+    result.publication.current_room = passive.presentation.visit.room;
     if (passive.presentation.background.asset || passive.presentation.background.color ||
         passive.presentation.background.material)
         result.background =
@@ -823,41 +824,41 @@ RoomPresentationSnapshotProjector::project(const RoomPresentationResolution& res
                     return value;
             },
             hotspot.shape);
-        result.hotspots.push_back({hotspot.ref,
-                                   hotspot.label,
-                                   hotspot.condition_eligible,
-                                   hotspot.target_available,
-                                   hotspot.target,
-                                   shape,
-                                   hotspot.input_order,
-                                   hotspot.highlight,
-                                   visual->source_image,
-                                   visual->source_width,
-                                   visual->source_height,
-                                   hotspot.interactable_placement,
-                                   hotspot.interactable_bounds,
-                                   hotspot.owner_plane,
-                                   hotspot.owner_order,
-                                   hotspot.cursor,
-                                   {},
-                                   {},
-                                   hotspot.interactable_occurrence});
+        result.publication.hotspots.push_back({hotspot.ref,
+                                               hotspot.label,
+                                               hotspot.condition_eligible,
+                                               hotspot.target_available,
+                                               hotspot.target,
+                                               shape,
+                                               hotspot.input_order,
+                                               hotspot.highlight,
+                                               visual->source_image,
+                                               visual->source_width,
+                                               visual->source_height,
+                                               hotspot.interactable_placement,
+                                               hotspot.interactable_bounds,
+                                               hotspot.owner_plane,
+                                               hotspot.owner_order,
+                                               hotspot.cursor,
+                                               {},
+                                               {},
+                                               hotspot.interactable_occurrence});
     }
     canonicalize(result);
     if (!diagnostics.empty())
-        return Result<RuntimePresentationSnapshot, Diagnostics>::failure(std::move(diagnostics));
-    return Result<RuntimePresentationSnapshot, Diagnostics>::success(std::move(result));
+        return Result<PresentationLoweringDraft, Diagnostics>::failure(std::move(diagnostics));
+    return Result<PresentationLoweringDraft, Diagnostics>::success(std::move(result));
 }
 
-Result<RuntimePresentationSnapshot, Diagnostics>
-RoomPresentationSnapshotProjector::project(const CompiledProject& project,
-                                           const RoomPresentationResolution& resolution,
-                                           const RoomPresentationVisualCatalog& visuals)
+Result<PresentationLoweringDraft, Diagnostics>
+RoomLoweringDraftBuilder::prepare(const CompiledProject& project,
+                                  const RoomPresentationResolution& resolution,
+                                  const RoomPresentationVisualCatalog& visuals)
 {
-    RuntimePresentationSnapshot result;
+    PresentationLoweringDraft result;
     Diagnostics diagnostics;
-    result.mode = PresentationRuntimeMode::Room;
-    result.current_room = resolution.presentation.visit.room;
+    result.publication.mode = PresentationRuntimeMode::Room;
+    result.publication.current_room = resolution.presentation.visit.room;
     if (resolution.presentation.background.asset || resolution.presentation.background.color ||
         resolution.presentation.background.material)
         result.background = PresentationBackground{
@@ -1040,40 +1041,40 @@ RoomPresentationSnapshotProjector::project(const CompiledProject& project,
                     return value;
             },
             hotspot.shape);
-        result.hotspots.push_back({hotspot.ref,
-                                   hotspot.label,
-                                   hotspot.condition_eligible,
-                                   hotspot.target_available,
-                                   hotspot.target,
-                                   shape,
-                                   hotspot.input_order,
-                                   hotspot.highlight,
-                                   source,
-                                   static_cast<std::uint16_t>(width),
-                                   static_cast<std::uint16_t>(height),
-                                   hotspot.interactable_placement,
-                                   hotspot.interactable_bounds,
-                                   hotspot.owner_plane,
-                                   hotspot.owner_order,
-                                   hotspot.cursor,
-                                   {},
-                                   {},
-                                   hotspot.interactable_occurrence});
+        result.publication.hotspots.push_back({hotspot.ref,
+                                               hotspot.label,
+                                               hotspot.condition_eligible,
+                                               hotspot.target_available,
+                                               hotspot.target,
+                                               shape,
+                                               hotspot.input_order,
+                                               hotspot.highlight,
+                                               source,
+                                               static_cast<std::uint16_t>(width),
+                                               static_cast<std::uint16_t>(height),
+                                               hotspot.interactable_placement,
+                                               hotspot.interactable_bounds,
+                                               hotspot.owner_plane,
+                                               hotspot.owner_order,
+                                               hotspot.cursor,
+                                               {},
+                                               {},
+                                               hotspot.interactable_occurrence});
     }
     canonicalize(result);
     if (!diagnostics.empty())
-        return Result<RuntimePresentationSnapshot, Diagnostics>::failure(std::move(diagnostics));
-    return Result<RuntimePresentationSnapshot, Diagnostics>::success(std::move(result));
+        return Result<PresentationLoweringDraft, Diagnostics>::failure(std::move(diagnostics));
+    return Result<PresentationLoweringDraft, Diagnostics>::success(std::move(result));
 }
 
-Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
+Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
     const CompiledProject& project, const runtime::RuntimeWorld& world, const SessionState& state,
     const ResolvedRoomPresentation* room_presentation,
     const std::vector<SceneStageRoomPresentation>* scene_stages, StageProjectionTransaction* stages)
 {
-    RuntimePresentationSnapshot result;
+    PresentationLoweringDraft result;
     Diagnostics diagnostics;
-    result.mode = mode_of(state.mode());
+    result.publication.mode = mode_of(state.mode());
     struct StageLayout {
         ScenePresentationOwner owner;
         std::string occurrence_key;
@@ -1086,7 +1087,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
         PresentationOwner owner;
         std::optional<RoomId> room;
         const compiled::RoomDefinition* definition;
-        RuntimePresentationSnapshot baseline;
+        PresentationLoweringDraft baseline;
         std::span<const RoomOverlayView> overlays;
         RoomStageOrigins origins = {};
     };
@@ -1094,7 +1095,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
     bool scene_stage_replaced_world = false;
 
     if (state.room_visit()) {
-        result.current_room = state.room_visit()->room;
+        result.publication.current_room = state.room_visit()->room;
         if (room_presentation == nullptr || room_presentation->visit != *state.room_visit())
             diagnostics.push_back(
                 invalid("presentation.room_resolution_unavailable",
@@ -1118,7 +1119,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
                      .exits = {},
                      .controls = {}},
             {}};
-        auto baseline = RoomPresentationSnapshotProjector::project(
+        auto baseline = RoomLoweringDraftBuilder::prepare(
             project, resolution,
             build_room_presentation_visual_catalog(project, world, resolution));
         if (!baseline) {
@@ -1137,7 +1138,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
             result.interactables = std::move(value.interactables);
             result.props = std::move(value.props);
             result.environments = std::move(value.environments);
-            result.hotspots = std::move(value.hotspots);
+            result.publication.hotspots = std::move(value.publication.hotspots);
         }
     }
 
@@ -1161,7 +1162,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
         result.interactables.clear();
         result.props.clear();
         result.environments.clear();
-        result.hotspots.clear();
+        result.publication.hotspots.clear();
 
         if (const auto* blank = std::get_if<compiled::BlankSceneStage>(&scene->stage)) {
             if (blank->background.asset || blank->background.color || blank->background.material)
@@ -1198,7 +1199,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
                         "Staged Room Scene presentation is unavailable for the active invocation"));
             continue;
         }
-        auto staged_snapshot = RoomPresentationSnapshotProjector::project(
+        auto staged_snapshot = RoomLoweringDraftBuilder::prepare(
             project, resolved->resolution,
             build_room_presentation_visual_catalog(project, world, resolved->resolution));
         if (!staged_snapshot) {
@@ -1216,7 +1217,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
         result.interactables = std::move(staged_value.interactables);
         result.props = std::move(staged_value.props);
         result.environments = std::move(staged_value.environments);
-        result.hotspots = std::move(staged_value.hotspots);
+        result.publication.hotspots = std::move(staged_value.publication.hotspots);
 
         const auto* staged_room = world.resolved_configuration(staged->room);
         if (staged_room != nullptr)
@@ -1427,8 +1428,8 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
     for (const auto& desired : state.presentation_props()) {
         if (!state.presentation_owner_is_active(desired.owner))
             continue;
-        if (desired.placement &&
-            (!result.current_room || desired.placement->room != *result.current_room))
+        if (desired.placement && (!result.publication.current_room ||
+                                  desired.placement->room != *result.publication.current_room))
             continue;
         const PresentationPropKey key = ScopedPropPresentationKey{desired.instance};
         if (duplicate_key(result.props, key,
@@ -1737,7 +1738,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
                     state, instance_occurrence, selected_material_id, declaration.name)) {
                 if (auto projected = project_runtime_parameter(
                         *desired, *interactable.material_owner, occurrence))
-                    result.material_parameters.push_back(std::move(*projected));
+                    result.publication.material_parameters.push_back(std::move(*projected));
                 continue;
             }
 
@@ -1761,7 +1762,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
             if (instance_parameter != nullptr) {
                 if (auto projected = project_authored_interactable_parameter(
                         *instance_parameter, interactable, selected_material_id))
-                    result.material_parameters.push_back(std::move(*projected));
+                    result.publication.material_parameters.push_back(std::move(*projected));
                 continue;
             }
 
@@ -1769,7 +1770,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
                     state, definition_occurrence, selected_material_id, declaration.name)) {
                 if (auto projected = project_runtime_parameter(
                         *desired, *interactable.material_owner, occurrence))
-                    result.material_parameters.push_back(std::move(*projected));
+                    result.publication.material_parameters.push_back(std::move(*projected));
                 continue;
             }
 
@@ -1786,7 +1787,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
             if (definition_parameter != nullptr) {
                 if (auto projected = project_authored_interactable_parameter(
                         *definition_parameter, interactable, selected_material_id))
-                    result.material_parameters.push_back(std::move(*projected));
+                    result.publication.material_parameters.push_back(std::move(*projected));
                 continue;
             }
 
@@ -1794,7 +1795,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
                     state, material_occurrence, selected_material_id, declaration.name)) {
                 if (auto projected = project_runtime_parameter(
                         *desired, *interactable.material_owner, occurrence))
-                    result.material_parameters.push_back(std::move(*projected));
+                    result.publication.material_parameters.push_back(std::move(*projected));
             }
         }
     }
@@ -1813,15 +1814,15 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
                     continue;
                 if (const auto* desired = active_material_parameter(
                         state, material_parameter_target(occurrence), material, declaration.name)) {
-                    const bool already_projected =
-                        std::ranges::any_of(result.material_parameters, [&](const auto& parameter) {
+                    const bool already_projected = std::ranges::any_of(
+                        result.publication.material_parameters, [&](const auto& parameter) {
                             return parameter.owner == owner && parameter.occurrence == occurrence &&
                                    parameter.material == material &&
                                    parameter.parameter == declaration.name;
                         });
                     if (!already_projected) {
                         if (auto projected = project_runtime_parameter(*desired, owner, occurrence))
-                            result.material_parameters.push_back(std::move(*projected));
+                            result.publication.material_parameters.push_back(std::move(*projected));
                     }
                     continue;
                 }
@@ -1831,7 +1832,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
                 if (authored != parameters.end()) {
                     if (auto projected = project_authored_parameter(
                             *authored, owner, occurrence, material, property_owner, clock))
-                        result.material_parameters.push_back(std::move(*projected));
+                        result.publication.material_parameters.push_back(std::move(*projected));
                 }
             }
         };
@@ -1869,7 +1870,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
             environment.material, environment.material_parameters,
             environment.material_property_owner);
 
-    for (auto& hotspot : result.hotspots) {
+    for (auto& hotspot : result.publication.hotspots) {
         const auto* application =
             std::get_if<compiled::MaterialHotspotHighlight>(&hotspot.highlight);
         if (application == nullptr)
@@ -1908,13 +1909,13 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
         if (material != desired.material ||
             state.material_parameter(material_parameter_target(occurrence), owner, material,
                                      desired.parameter) != nullptr ||
-            std::ranges::any_of(result.material_parameters, [&](const auto& parameter) {
+            std::ranges::any_of(result.publication.material_parameters, [&](const auto& parameter) {
                 return parameter.owner == owner && parameter.occurrence == occurrence &&
                        parameter.material == material && parameter.parameter == desired.parameter;
             }))
             return;
         if (auto projected = project_runtime_parameter(desired, owner, occurrence))
-            result.material_parameters.push_back(std::move(*projected));
+            result.publication.material_parameters.push_back(std::move(*projected));
     };
 
     const MaterialParameterTarget material_scope{MaterialWideMaterialOccurrence{}};
@@ -1970,14 +1971,14 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
         const auto occurrence = concrete_material_occurrence(desired.occurrence);
         if (!state.presentation_owner_is_active(desired.owner) || !occurrence)
             continue;
-        if (std::ranges::any_of(result.material_parameters, [&](const auto& parameter) {
+        if (std::ranges::any_of(result.publication.material_parameters, [&](const auto& parameter) {
                 return parameter.owner == desired.owner && parameter.occurrence == *occurrence &&
                        parameter.material == desired.material &&
                        parameter.parameter == desired.parameter;
             }))
             continue;
         if (auto projected = project_runtime_parameter(desired, desired.owner, *occurrence))
-            result.material_parameters.push_back(std::move(*projected));
+            result.publication.material_parameters.push_back(std::move(*projected));
     }
 
     for (const auto& desired : state.postprocess_effects()) {
@@ -1986,11 +1987,11 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
         append_authored_application_parameters(
             desired.owner, MaterialOccurrence{PostprocessMaterialOccurrence{desired.instance}},
             desired.material, desired.material_parameters, std::nullopt, desired.clock);
-        result.postprocess_effects.push_back(desired);
+        result.publication.postprocess_effects.push_back(desired);
     }
     for (const auto scope : {compiled::MaterialPostprocessScope::World,
                              compiled::MaterialPostprocessScope::FullGameViewport}) {
-        if (std::ranges::count_if(result.postprocess_effects, [&](const auto& effect) {
+        if (std::ranges::count_if(result.publication.postprocess_effects, [&](const auto& effect) {
                 return effect.scope == scope;
             }) > static_cast<std::ptrdiff_t>(max_postprocess_effects_per_scope))
             diagnostics.push_back(invalid("presentation.postprocess_stack_limit",
@@ -2000,9 +2001,10 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
     for (const auto& mount : state.mounted_layouts()) {
         if (!state.presentation_owner_is_active(mount.owner))
             continue;
-        if (std::any_of(result.layouts.begin(), result.layouts.end(), [&](const auto& value) {
-                return value.key == mount.key && value.owner == mount.owner;
-            })) {
+        if (std::any_of(result.publication.layouts.begin(), result.publication.layouts.end(),
+                        [&](const auto& value) {
+                            return value.key == mount.key && value.owner == mount.owner;
+                        })) {
             diagnostics.push_back(invalid("presentation.duplicate_layout_identity",
                                           "Multiple active mounted Layout records share one "
                                           "owner-qualified stable identity"));
@@ -2074,7 +2076,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
                         application.material, texture.name, "project:/" + asset->path});
             }
         }
-        result.layouts.push_back(PresentationMountedLayout{
+        result.publication.layouts.push_back(PresentationMountedLayout{
             mount.key, mount.owner, mount.layout, mount.policy, mount.scale_overrides,
             mount.composition_group, mount.occurrence, std::move(*inputs.value_if()),
             mount.connected_signals, layout_definition->contract.state, std::move(state_values),
@@ -2084,7 +2086,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
             const compiled::RoomPlacementRef placement_ref{placement_key->room,
                                                            placement_key->placement};
             if (const auto* placement = find_placement(world, placement_ref))
-                result.layouts.back().room_geometry =
+                result.publication.layouts.back().room_geometry =
                     PresentationLayoutRoomGeometry{placement->bounds, *result.camera};
         }
     }
@@ -2110,48 +2112,51 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
         policy.visibility =
             stage_layout.visible ? LayoutVisibility::Visible : LayoutVisibility::Hidden;
         policy.escape_dismissal = EscapeDismissalPolicy::Ignore;
-        result.layouts.push_back(PresentationMountedLayout{ScopedLayoutMountKey{*scoped.value_if()},
-                                                           PresentationOwner{stage_layout.owner},
-                                                           stage_layout.layout,
-                                                           policy,
-                                                           {},
-                                                           PresentationCompositionGroup::Interface,
-                                                           std::nullopt,
-                                                           {},
-                                                           {},
-                                                           layout_definition->contract.state,
-                                                           {},
-                                                           {},
-                                                           std::nullopt,
-                                                           std::nullopt});
+        result.publication.layouts.push_back(
+            PresentationMountedLayout{ScopedLayoutMountKey{*scoped.value_if()},
+                                      PresentationOwner{stage_layout.owner},
+                                      stage_layout.layout,
+                                      policy,
+                                      {},
+                                      PresentationCompositionGroup::Interface,
+                                      std::nullopt,
+                                      {},
+                                      {},
+                                      layout_definition->contract.state,
+                                      {},
+                                      {},
+                                      std::nullopt,
+                                      std::nullopt});
     }
 
     validate_text_and_choice(project, world, state, diagnostics);
-    result.text_and_choice = {state.presented_text(), state.active_choice()};
+    result.publication.text_and_choice = {state.presented_text(), state.active_choice()};
 
-    result.active_audio_owners.push_back(state.session_presentation_owner());
-    result.active_audio_owners.push_back(state.shell_presentation_owner());
+    result.publication.active_audio_owners.push_back(state.session_presentation_owner());
+    result.publication.active_audio_owners.push_back(state.shell_presentation_owner());
     if (const auto room_owner = state.current_room_presentation_owner()) {
-        result.active_audio_owners.push_back(*room_owner);
-        result.active_audio_owners.push_back(RoomPresentationOwner{room_owner->room});
+        result.publication.active_audio_owners.push_back(*room_owner);
+        result.publication.active_audio_owners.push_back(RoomPresentationOwner{room_owner->room});
     }
     for (const auto& frame : state.flow_stack()) {
         if (const auto* scene = std::get_if<SceneFrame>(&frame))
-            result.active_audio_owners.push_back(
+            result.publication.active_audio_owners.push_back(
                 ScenePresentationOwner{scene->frame_id, scene->scene});
         else if (const auto* dialogue = std::get_if<DialogueFrame>(&frame))
-            result.active_audio_owners.push_back(
+            result.publication.active_audio_owners.push_back(
                 DialoguePresentationOwner{dialogue->frame_id, dialogue->dialogue});
     }
-    std::sort(result.active_audio_owners.begin(), result.active_audio_owners.end());
-    result.active_audio_owners.erase(
-        std::unique(result.active_audio_owners.begin(), result.active_audio_owners.end()),
-        result.active_audio_owners.end());
+    std::sort(result.publication.active_audio_owners.begin(),
+              result.publication.active_audio_owners.end());
+    result.publication.active_audio_owners.erase(
+        std::unique(result.publication.active_audio_owners.begin(),
+                    result.publication.active_audio_owners.end()),
+        result.publication.active_audio_owners.end());
 
     for (const auto& audio : state.desired_audio()) {
         if (!state.presentation_owner_is_active(audio.owner))
             continue;
-        if (duplicate_key(result.desired_audio, std::pair{audio.owner, audio.instance},
+        if (duplicate_key(result.publication.desired_audio, std::pair{audio.owner, audio.instance},
                           [](const PresentationDesiredAudio& value) {
                               return std::pair{value.owner, value.instance};
                           })) {
@@ -2168,10 +2173,10 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
             append_diagnostics(diagnostics, std::move(resolved_pan).error());
             continue;
         }
-        result.desired_audio.push_back({audio.instance, audio.owner, audio.purpose,
-                                        audio.pause_policy, audio.asset, audio.gain,
-                                        *resolved_pan.value_if(), audio.pan_source, audio.fade_in,
-                                        audio.fade_out, audio.replacement_key});
+        result.publication.desired_audio.push_back(
+            {audio.instance, audio.owner, audio.purpose, audio.pause_policy, audio.asset,
+             audio.gain, *resolved_pan.value_if(), audio.pan_source, audio.fade_in, audio.fade_out,
+             audio.replacement_key});
     }
 
     canonicalize(result);
@@ -2180,7 +2185,7 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
     });
     diagnostics.erase(std::unique(diagnostics.begin(), diagnostics.end()), diagnostics.end());
     if (!diagnostics.empty())
-        return Result<RuntimePresentationSnapshot, Diagnostics>::failure(std::move(diagnostics));
+        return Result<PresentationLoweringDraft, Diagnostics>::failure(std::move(diagnostics));
     if (stages) {
         if (stage_drafts.empty())
             stage_drafts.push_back(
@@ -2195,11 +2200,11 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
                     continue;
                 const auto* scene = project.find_scene(frame->scene);
                 if (!scene)
-                    return Result<RuntimePresentationSnapshot, Diagnostics>::failure(
+                    return Result<PresentationLoweringDraft, Diagnostics>::failure(
                         {unresolved("Scene", frame->scene.text())});
                 const ScenePresentationOwner owner{frame->frame_id, frame->scene};
                 if (const auto* blank = std::get_if<compiled::BlankSceneStage>(&scene->stage)) {
-                    RuntimePresentationSnapshot baseline;
+                    PresentationLoweringDraft baseline;
                     if (blank->background.asset || blank->background.color ||
                         blank->background.material)
                         baseline.background = PresentationBackground{
@@ -2216,16 +2221,16 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
                 } else if (const auto* staged =
                                std::get_if<compiled::StagedRoomSceneStage>(&scene->stage)) {
                     if (!scene_stages)
-                        return Result<RuntimePresentationSnapshot, Diagnostics>::failure(
+                        return Result<PresentationLoweringDraft, Diagnostics>::failure(
                             {invalid("presentation.scene_stage_unavailable",
                                      "Detached staged Room resolution is missing")});
                     const auto resolved = std::ranges::find_if(
                         *scene_stages, [&](const auto& entry) { return entry.owner == owner; });
                     if (resolved == scene_stages->end())
-                        return Result<RuntimePresentationSnapshot, Diagnostics>::failure(
+                        return Result<PresentationLoweringDraft, Diagnostics>::failure(
                             {invalid("presentation.scene_stage_unavailable",
                                      "Detached staged Room resolution is missing")});
-                    auto baseline = RoomPresentationSnapshotProjector::project(
+                    auto baseline = RoomLoweringDraftBuilder::prepare(
                         project, resolved->resolution,
                         build_room_presentation_visual_catalog(project, world,
                                                                resolved->resolution));
@@ -2256,45 +2261,15 @@ Result<RuntimePresentationSnapshot, Diagnostics> PresentationProjector::project(
         auto candidate = RoomStageProjection::prepare(stages->previous, project, world, sources,
                                                       authored ? *authored : empty_spatial);
         if (!candidate)
-            return Result<RuntimePresentationSnapshot, Diagnostics>::failure(candidate.error());
+            return Result<PresentationLoweringDraft, Diagnostics>::failure(candidate.error());
         auto desired = candidate.value_if()->bind_desired(state.stage_desired_state());
         if (!desired)
-            return Result<RuntimePresentationSnapshot, Diagnostics>::failure(
+            return Result<PresentationLoweringDraft, Diagnostics>::failure(
                 std::move(desired).error());
         stages->missing_desired = std::move(desired).value();
         stages->candidate = std::move(*candidate.value_if());
     }
-    return Result<RuntimePresentationSnapshot, Diagnostics>::success(std::move(result));
+    return Result<PresentationLoweringDraft, Diagnostics>::success(std::move(result));
 }
 
-Result<bool, Diagnostics> RuntimePresentationSnapshotPublisher::reproject(
-    const CompiledProject& project, const runtime::RuntimeWorld& world, const SessionState& state,
-    const ResolvedRoomPresentation* room_presentation)
-{
-    auto candidate = PresentationProjector::project(project, world, state, room_presentation);
-    if (!candidate)
-        return Result<bool, Diagnostics>::failure(candidate.error());
-
-    auto value = std::move(*candidate.value_if());
-    if (m_published) {
-        value.revision = m_published->revision;
-        if (value == *m_published)
-            return Result<bool, Diagnostics>::success(false);
-        if (m_published->revision.number() == std::numeric_limits<std::uint64_t>::max())
-            return Result<bool, Diagnostics>::failure(Diagnostics{
-                Diagnostic{.code = "presentation.snapshot_revision_exhausted",
-                           .message = "Runtime presentation snapshot revision exhausted"}});
-        value.revision =
-            PresentationSnapshotRevision::from_number(m_published->revision.number() + 1);
-    } else {
-        value.revision = PresentationSnapshotRevision::from_number(1);
-    }
-    m_published = std::move(value);
-    return Result<bool, Diagnostics>::success(true);
-}
-
-const RuntimePresentationSnapshot* RuntimePresentationSnapshotPublisher::published() const noexcept
-{
-    return m_published ? &*m_published : nullptr;
-}
 } // namespace noveltea::core

@@ -1,6 +1,7 @@
 #include "noveltea/runtime/runtime_session.hpp"
 
 #include "noveltea/core/stage_motion.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/runtime/runtime_executor.hpp"
 
 #include <cmath>
@@ -123,15 +124,27 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_motion(MotionReque
         m_pending_presentation)
         return reject("Motion requires a published occurrence and no pending presentation request");
     const auto& snapshot = m_current_publication->presentation;
-    const core::PresentationInteractable* selected = nullptr;
-    for (const auto& entry : snapshot.interactables) {
-        if (entry.interactable != request.interactable)
-            continue;
-        if (selected)
-            return reject("Motion requires one unambiguous Interactable occurrence");
-        selected = &entry;
+    const core::StageInteractableBinding* selected = nullptr;
+    bool visible = false;
+    if (snapshot.stages) {
+        for (const auto& stage : snapshot.stages->stages) {
+            if (!core::stage_has_visible_viewport(stage))
+                continue;
+            for (const auto& node : stage.nodes) {
+                const auto binding = snapshot.stages->semantic_bindings.find(node.key);
+                if (binding == snapshot.stages->semantic_bindings.end())
+                    continue;
+                const auto* entry = std::get_if<core::StageInteractableBinding>(&binding->second);
+                if (!entry || entry->interactable != request.interactable)
+                    continue;
+                if (selected)
+                    return reject("Motion requires one unambiguous Interactable occurrence");
+                selected = entry;
+                visible = core::stage_node_visible(stage, node);
+            }
+        }
     }
-    if (!selected || !selected->visible)
+    if (!selected || !visible)
         return reject("Motion requires a visible placed Interactable occurrence");
     core::InteractableMotionOperationTarget target{request.interactable, selected->placement};
     if (selected->occurrence)

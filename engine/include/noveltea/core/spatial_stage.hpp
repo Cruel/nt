@@ -119,6 +119,9 @@ struct Mesh {
 
 struct Camera {
     CameraProjection projection;
+    // A Canvas lens may constrain its view to a world rectangle. A missing
+    // constraint means overscan, including for explicitly authored Stages.
+    std::optional<compiled::WorldPresentationRect> canvas_containment = std::nullopt;
     bool operator==(const Camera&) const = default;
 };
 
@@ -266,6 +269,29 @@ struct StageMaterialSelector {
     bool operator==(const StageMaterialSelector&) const = default;
 };
 
+// Gameplay identities attached at the Room lowering boundary. These carry
+// no render state: visibility, transforms, materials and motion live on the
+// mounted node and its attachments.
+struct StageCharacterBinding {
+    ActorPresentationKey actor;
+    CharacterId character;
+    CharacterPresentationProfileId profile;
+    std::optional<compiled::RoomPlacementRef> placement = std::nullopt;
+    bool operator==(const StageCharacterBinding&) const = default;
+};
+struct StageInteractableBinding {
+    InteractableInstanceId interactable;
+    compiled::RoomPlacementRef placement;
+    std::optional<ResolvedRoomInteractableOccurrenceId> occurrence;
+    bool enabled = true;
+    bool operator==(const StageInteractableBinding&) const = default;
+};
+struct StagePropBinding {
+    bool operator==(const StagePropBinding&) const = default;
+};
+using StageSemanticBinding = std::variant<StageCharacterBinding, StageInteractableBinding,
+                                          StagePropBinding, PresentationEnvironmentInstanceId>;
+
 struct StageSnapshot {
     // Both vectors are in stacking order, bottom to top.
     std::vector<MountedStage> stages;
@@ -277,8 +303,22 @@ struct StageSnapshot {
     // Room lowering boundary. These aliases are never persisted.
     std::map<StageNodeKey, StageNodeKey> operation_aliases = {};
     std::map<StageNodeKey, std::vector<StageMaterialSelector>> material_selectors = {};
+    std::map<StageNodeKey, StageSemanticBinding> semantic_bindings = {};
     bool operator==(const StageSnapshot&) const = default;
 };
+
+[[nodiscard]] bool stage_has_visible_viewport(const MountedStage& stage);
+[[nodiscard]] bool stage_node_visible(const MountedStage& stage, const MountedStageNode& node);
+[[nodiscard]] const MountedStageNode* mounted_stage_node(const StageSnapshot& stages,
+                                                         const StageNodeKey& key);
+
+struct StageSemanticCounts {
+    std::size_t characters = 0;
+    std::size_t interactables = 0;
+    std::size_t props = 0;
+    std::size_t environments = 0;
+};
+[[nodiscard]] StageSemanticCounts stage_semantic_counts(const StageSnapshot* stages);
 
 struct MaterialParameterOperationTarget;
 [[nodiscard]] std::vector<StageNodeKey>
@@ -468,6 +508,10 @@ public:
     bind_material_selectors(std::map<StageNodeKey, std::vector<StageMaterialSelector>> selectors)
     {
         m_snapshot.material_selectors = std::move(selectors);
+    }
+    void bind_semantic_bindings(std::map<StageNodeKey, StageSemanticBinding> bindings)
+    {
+        m_snapshot.semantic_bindings = std::move(bindings);
     }
 
 private:

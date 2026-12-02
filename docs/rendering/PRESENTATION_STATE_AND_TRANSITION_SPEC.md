@@ -1394,8 +1394,8 @@ retained concept for auditability.
 | Current concept | Final disposition |
 | --- | --- |
 | `PresentationCoordinator` lifecycle, sequencing, barrier status | Retained and extended to the final typed operations/targets. |
-| `RuntimePresentationSnapshotPublisher` | Retained as the publication role with complete snapshot content and coherent revision integration. |
-| `PresentationActor` keyed by `ActorSlotKey` | Replaced with generalized `ActorPresentationKey`. |
+| `RuntimePresentationSnapshotPublisher` | Removed; RuntimeSession owns revision integration and transactionally commits the mounted Stage graph. |
+| `PresentationActor` keyed by `ActorSlotKey` | Character authoring lowers through generalized `ActorPresentationKey` to mounted Stage Nodes and semantic bindings; no Actor-family realization snapshot is published. |
 | Separate `PresentationRoomOverlay` | Replaced by normal mounted Layout records. |
 | `PresentationLayoutSlot` and `SessionState::m_layouts` as general gameplay Layout state | Replaced by stable scoped mounted-instance records; reserved authoring shorthands lower to typed keys. |
 | One `PresentationAudioChannel` per channel | Replaced by desired-loop instances plus transient playback operations. |

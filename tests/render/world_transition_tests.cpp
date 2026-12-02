@@ -135,15 +135,15 @@ public:
     }
 };
 
-RuntimePresentationSnapshot snapshot(std::uint64_t revision)
+LegacyWorldSnapshot snapshot(std::uint64_t revision)
 {
-    RuntimePresentationSnapshot result;
+    LegacyWorldSnapshot result;
     result.revision = PresentationSnapshotRevision::from_number(revision);
     result.mode = PresentationRuntimeMode::Room;
     return result;
 }
 
-RuntimePresentationSnapshot motion_snapshot(std::uint64_t revision, const char* motion = "idle")
+LegacyWorldSnapshot motion_snapshot(std::uint64_t revision, const char* motion = "idle")
 {
     auto result = snapshot(revision);
     result.interactables.push_back(
@@ -503,6 +503,65 @@ TEST_CASE("World Camera transition samples the owning node with quaternion SLERP
     const auto& repeated_world = *repeated.value().front().world;
     CHECK(repeated_world.geometry.camera_world == world.geometry.camera_world);
     CHECK(repeated_world.geometry.draws.front().world == world.geometry.draws.front().world);
+}
+
+TEST_CASE("Canvas Camera emphasis uses each mounted output pose and containment",
+          "[spatial][stage-backend]")
+{
+    EmptyWorldResources resources;
+    StagePresentationBackend stages(resources);
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    SpatialDefinitions definitions;
+    std::vector<StageMount> mounts;
+    for (const bool contained : {false, true}) {
+        const auto stage_id = id<StageId>(contained ? "contained" : "free");
+        StageNode parent{.id = id<StageNodeId>("parent")};
+        parent.transform.position = {contained ? 0.0f : 15.0f, 0, 0};
+        StageNode camera{.id = id<StageNodeId>("camera")};
+        camera.transform.position = {contained ? 0.0f : 5.0f, 0, 0};
+        camera.attachments.emplace_back(
+            Camera{Canvas2D{{100, 100}, 1, 100},
+                   contained ? std::optional{compiled::WorldPresentationRect{0, 0, 100, 100}}
+                             : std::nullopt});
+        parent.children.push_back(camera);
+        StageNode sprite{.id = id<StageNodeId>("sprite")};
+        sprite.attachments.emplace_back(
+            core::Visual{.color = Color{1, 1, 1, 1}, .bounds = {30, 30, 10, 10}});
+        definitions.stages.emplace(stage_id,
+                                   Stage{stage_id,
+                                         StageSpace::Canvas2D,
+                                         {parent, sprite},
+                                         {{{{}, {parent.id, camera.id}}, ViewportOutput{}}}});
+        mounts.push_back(
+            {{owner, id<StageMountSlotId>(contained ? "contained" : "free")}, stage_id});
+    }
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, mounts));
+    const auto graph = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(stages.reconcile(graph, first, {100, 100}));
+    REQUIRE(stages.reconcile(graph, second, {100, 100}));
+    StageTransitionBackend transitions(stages);
+    REQUIRE(transitions.realize(stage_delivery(
+        targeted_delivery(1, CameraPunchOperation{common(1), {}, {10, 0}, 0, 0, std::nullopt}))));
+    RuntimeClockUpdate clocks;
+    clocks.gameplay_delta = std::chrono::milliseconds{50};
+    transitions.advance(clocks);
+    const auto sampled = transitions.compose(second);
+    REQUIRE(sampled);
+    REQUIRE(sampled.value().size() == 2);
+    const auto& free = sampled.value().front().geometry;
+    const auto& contained = sampled.value().back().geometry;
+    CHECK(free.camera_world[12] == Catch::Approx(10.0f));
+    CHECK(contained.camera_world[12] == Catch::Approx(0.0f));
+    CHECK(free.sprites.front().corners.front().x == Catch::Approx(20.0f));
+    CHECK(contained.sprites.front().corners.front().x == Catch::Approx(30.0f));
+    transitions.advance(clocks);
+    const auto restored = transitions.compose(second);
+    REQUIRE(restored);
+    CHECK(restored.value().front().geometry.camera_world[12] == Catch::Approx(20.0f));
 }
 
 TEST_CASE("Stage transition reservation failure preserves the admitted operation",

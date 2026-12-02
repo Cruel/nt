@@ -256,7 +256,12 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
                                  static_cast<float>(view.center.y) - size.height / 2, 0};
     camera.transform.rotation =
         euler_yxz_degrees({0, 0, static_cast<float>(view.rotation_degrees)});
-    camera.attachments.emplace_back(Camera{Canvas2D{size, static_cast<float>(view.zoom)}});
+    camera.attachments.emplace_back(
+        Camera{Canvas2D{size, static_cast<float>(view.zoom)},
+               space.edge_policy == compiled::WorldPresentationEdgePolicy::Contain
+                   ? std::optional{space.bounds.value_or(
+                         compiled::WorldPresentationRect{0, 0, space.size.x, space.size.y})}
+                   : std::nullopt});
     stage.outputs.push_back(
         {{{}, {camera.id}},
          ViewportOutput{.admits_input = exploration, .visible = room.output_visible}});
@@ -281,19 +286,20 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
                material(catalog, value.material, value.material_parameters,
                         value.material_texture_overrides),
                background_bounds, std::nullopt, background_uv);
-        bind_material_parameters(background, source, value.material_owner,
+        bind_material_parameters(background, source.publication, value.material_owner,
                                  stage_background_material());
     }
     for (const auto& hotspot : geometry.hotspots) {
-        const auto resolved = std::ranges::find_if(source.hotspots, [&](const auto& entry) {
-            const auto* ref = std::get_if<compiled::RoomHotspotRef>(&entry.ref);
-            return ref && ref->hotspot_id == hotspot.id;
-        });
+        const auto resolved =
+            std::ranges::find_if(source.publication.hotspots, [&](const auto& entry) {
+                const auto* ref = std::get_if<compiled::RoomHotspotRef>(&entry.ref);
+                return ref && ref->hotspot_id == hotspot.id;
+            });
         add_region(background, hotspot.id, &hotspot.shape, background_bounds, hotspot.input_order,
                    exploration && source.background &&
                        (source.background->asset || source.background->material) &&
-                       resolved != source.hotspots.end() && resolved->condition_eligible &&
-                       resolved->target_available,
+                       resolved != source.publication.hotspots.end() &&
+                       resolved->condition_eligible && resolved->target_available,
                    std::nullopt, background_uv);
     }
     stage.nodes.push_back(std::move(background));
@@ -310,7 +316,7 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
                material(catalog, environment.material, environment.material_parameters,
                         environment.material_texture_overrides),
                bounds, Color{1, 1, 1, static_cast<float>(environment.opacity)});
-        bind_material_parameters(node, source, environment.owner,
+        bind_material_parameters(node, source.publication, environment.owner,
                                  stage_environment_material(environment.instance));
         for (auto& attachment : node.attachments)
             if (auto* sprite = std::get_if<Visual>(&attachment)) {
@@ -329,7 +335,8 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
                material(catalog, prop.material, prop.material_parameters,
                         prop.material_texture_overrides),
                *node.canvas_bounds);
-        bind_material_parameters(node, source, prop.owner, stage_prop_material(prop.key));
+        bind_material_parameters(node, source.publication, prop.owner,
+                                 stage_prop_material(prop.key));
         stage.nodes.push_back(std::move(node));
     }
     for (const auto& entry : source.interactables) {
@@ -345,13 +352,13 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
         visual(node, entry.visual,
                material(catalog, entry.material, parameters, entry.material_texture_overrides),
                bounds);
-        bind_material_parameters(node, source, entry.material_owner,
+        bind_material_parameters(node, source.publication, entry.material_owner,
                                  stage_interactable_material(entry));
         if (definition) {
             const auto append = [&](const compiled::InteractableHotspotBehavior& hotspot,
                                     const compiled::RectHotspotShape* shape) {
                 const auto resolved =
-                    std::ranges::find_if(source.hotspots, [&](const auto& candidate) {
+                    std::ranges::find_if(source.publication.hotspots, [&](const auto& candidate) {
                         const auto* ref =
                             std::get_if<compiled::InteractableHotspotRef>(&candidate.ref);
                         return ref && ref->interactable == entry.interactable &&
@@ -359,11 +366,12 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
                                candidate.interactable_occurrence == entry.occurrence;
                     });
                 const bool admits = exploration && entry.visible && entry.enabled &&
-                                    resolved != source.hotspots.end() &&
+                                    resolved != source.publication.hotspots.end() &&
                                     resolved->condition_eligible && resolved->target_available;
                 add_region(node, hotspot.id, shape, bounds, hotspot.input_order, admits,
-                           !shape && resolved != source.hotspots.end() ? resolved->source_image
-                                                                       : std::nullopt);
+                           !shape && resolved != source.publication.hotspots.end()
+                               ? resolved->source_image
+                               : std::nullopt);
             };
             if (const auto* alpha =
                     std::get_if<compiled::VisualAlphaHotspots>(&definition->hotspots))
@@ -412,7 +420,7 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
                    {-static_cast<float>(layer.anchor.x) * dimensions.width,
                     -static_cast<float>(layer.anchor.y) * dimensions.height, dimensions.width,
                     dimensions.height});
-            bind_material_parameters(child, source, actor.material_owner,
+            bind_material_parameters(child, source.publication, actor.material_owner,
                                      stage_actor_material(actor.key, layer.id));
             if (child.attachments.empty() && !actor.animation_clips.empty())
                 child.attachments.emplace_back(
@@ -588,6 +596,7 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
     std::map<StageMountKey, Stage> resolved;
     std::map<StageNodeKey, StageNodeKey> aliases;
     std::map<StageNodeKey, std::vector<StageMaterialSelector>> selectors;
+    std::map<StageNodeKey, StageSemanticBinding> bindings;
     for (const auto& room : rooms) {
         const auto* current = std::get_if<CurrentRoomPresentationOwner>(&room.owner);
         const bool exploration = current != nullptr && room.output_visible;
@@ -644,6 +653,25 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                 selectors[selected].push_back({*owner, occurrence});
             };
             const auto& source = room.presentation;
+            const auto bind_subject = [&](StageNodeAddress address, StageSemanticBinding subject) {
+                StageNodeKey selected{key, std::move(address)};
+                if (const auto alias = aliases.find(selected); alias != aliases.end())
+                    selected = alias->second;
+                bindings.emplace(std::move(selected), std::move(subject));
+            };
+            for (const auto& actor : source.actors)
+                bind_subject(stage_actor_address(actor.key),
+                             StageCharacterBinding{actor.key, actor.character, actor.profile,
+                                                   actor.room_placement});
+            for (const auto& entry : source.interactables)
+                bind_subject(stage_interactable_material(entry).address,
+                             StageInteractableBinding{entry.interactable, entry.placement,
+                                                      entry.occurrence, entry.enabled});
+            for (const auto& environment : source.environments)
+                bind_subject(stage_environment_material(environment.instance).address,
+                             environment.instance);
+            for (const auto& prop : source.props)
+                bind_subject(stage_prop_material(prop.key).address, StagePropBinding{});
             if (source.background && source.background->material)
                 bind(stage_background_material().address, source.background->material_owner,
                      stage_background_material());
@@ -701,6 +729,7 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
     if (candidate) {
         candidate.value_if()->bind_operation_aliases(std::move(aliases));
         candidate.value_if()->bind_material_selectors(std::move(selectors));
+        candidate.value_if()->bind_semantic_bindings(std::move(bindings));
     }
     return candidate;
 }
