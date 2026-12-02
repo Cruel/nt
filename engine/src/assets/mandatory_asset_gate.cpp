@@ -1680,9 +1680,6 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
         auto stages = std::make_shared<core::StageSnapshot>(*operation_snapshot.stages);
         animation = core::mounted_motion_visual(*stages, *target);
         operation_snapshot.stages = std::move(stages);
-    } else {
-        auto* visual = core::motion_target_visual(operation_snapshot, *target);
-        animation = visual ? std::get_if<core::compiled::AnimationVisual>(visual) : nullptr;
     }
     if (animation == nullptr) {
         return core::Result<void, core::Diagnostics>::failure(

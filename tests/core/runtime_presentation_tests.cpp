@@ -1194,6 +1194,41 @@ TEST_CASE("Interactable runtime Material parameters resolve scoped precedence an
     REQUIRE(background_material_value->value);
     CHECK(std::get<double>(*background_material_value->value) == 0.8);
 
+    // The lowered graph retains selectors at concrete mounted addresses.
+    // Operation delivery does not need the Room's family snapshot.
+    const auto current = state.current_room_presentation_owner();
+    REQUIRE(current);
+    RoomStageProjection projection;
+    const RoomStageSource source{
+        *current, resolution.value().presentation.visit.room,
+        world.resolved_configuration(resolution.value().presentation.visit.room), projected.value(),
+        resolution.value().presentation.overlays};
+    REQUIRE(projection.recompose(project, world, {source}));
+    const auto entry =
+        std::ranges::find_if(projected.value().interactables,
+                             [&](const auto& value) { return value.interactable == interactable; });
+    REQUIRE(entry != projected.value().interactables.end());
+    REQUIRE(entry->material_owner);
+    const auto expected = StageNodeKey{projection.snapshot().stages.front().key,
+                                       stage_interactable_material(*entry).address};
+    CHECK(stage_material_operation_nodes(projection.snapshot(),
+                                         {*entry->material_owner, occurrence_scope, material,
+                                          "u_amount"}) == std::vector{expected});
+    CHECK(stage_material_operation_nodes(projection.snapshot(),
+                                         {owner, definition_scope, material, "u_definition"}) ==
+          std::vector{expected});
+    CHECK(stage_material_operation_nodes(
+              projection.snapshot(),
+              {ShellPresentationOwner{ShellPresentationScopeId::from_number(1)}, occurrence_scope,
+               material, "u_amount"})
+              .empty());
+    const auto wide_nodes = stage_material_operation_nodes(
+        projection.snapshot(), {owner, material_scope, material, "u_material"});
+    CHECK(std::ranges::find(wide_nodes, expected) != wide_nodes.end());
+    CHECK(std::ranges::any_of(wide_nodes, [](const auto& key) {
+        return key.address == stage_background_material().address;
+    }));
+
     REQUIRE(state.remove_material_parameter(occurrence_scope, owner, material, "u_amount"));
     projected = project_snapshot(project, state, &resolution.value().presentation);
     REQUIRE(projected);
@@ -1381,6 +1416,34 @@ TEST_CASE("runtime and focused Room hotspot projection preserve semantic eligibi
                       [](const auto& hotspot) {
                           return std::holds_alternative<AlphaHotspotShape>(hotspot.shape);
                       }));
+
+    const auto owner = state.current_room_presentation_owner();
+    REQUIRE(owner);
+    RoomStageProjection runtime_stages;
+    REQUIRE(runtime_stages.recompose(
+        project, world,
+        {{*owner, id<RoomId>("start"), world.resolved_configuration(id<RoomId>("start")),
+          runtime.value(), resolution.value().presentation.overlays}}));
+    const auto& mounted = runtime_stages.snapshot().stages.front();
+    const auto key_node = std::ranges::find_if(mounted.nodes, [](const auto& node) {
+        return std::ranges::any_of(node.attachments, [](const auto& attachment) {
+            const auto* region = std::get_if<InputRegion>(&attachment);
+            return region && region->id.text() == "key-alpha" && region->admits_input;
+        });
+    });
+    REQUIRE(key_node != mounted.nodes.end());
+    const SpatialHitResult hit{
+        key_node->occurrence, id<InputRegionId>("key-alpha"), {}, {}, std::nullopt, std::nullopt,
+        std::nullopt};
+    auto semantic_metadata = runtime.value();
+    // This fixture starts in Flow mode; the explicit Current Room mount above
+    // models exploration, which is the only mode admitting semantic Hotspots.
+    semantic_metadata.mode = PresentationRuntimeMode::Room;
+    REQUIRE(RoomStageProjection::semantic_hotspot_target(runtime_stages.snapshot(),
+                                                         semantic_metadata, hit) == alpha->target);
+    semantic_metadata.interactables.clear();
+    CHECK(RoomStageProjection::semantic_hotspot_target(runtime_stages.snapshot(), semantic_metadata,
+                                                       hit) == alpha->target);
 
     auto focused = RoomPresentationSnapshotProjector::project(
         resolution.value(), visual_catalog(project, state, resolution.value()));

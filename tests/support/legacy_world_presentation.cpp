@@ -1,4 +1,5 @@
 #include "legacy_world_presentation.hpp"
+#include "legacy_motion_target.hpp"
 #include "noveltea/render/material_parameter_value.hpp"
 #include "noveltea/assets/prepared_video_texture.hpp"
 #include "media/video_alpha_session.hpp"

@@ -1,7 +1,6 @@
 #include "noveltea/stage_transition.hpp"
 
 #include "noveltea/presentation/presentation_operation_requests.hpp"
-#include "noveltea/presentation/room_stage_projection.hpp"
 #include "noveltea/render/material_parameter_value.hpp"
 
 #include <algorithm>
@@ -473,31 +472,31 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
             if (!from || !to || from->index() != to->index())
                 return std::nullopt;
             MaterialBlend blend{{}, value.target.parameter, *from, *to};
-            if (const auto* metadata =
-                    snapshot ? snapshot : m_stages.snapshot(common.revisions.target)) {
-                const auto keys = core::RoomStageProjection::material_operation_nodes(
-                    *target->snapshot, *metadata, value.target);
-                for (const auto& key : keys) {
-                    const auto* stage = mounted(*target, key.mount);
-                    if (!stage)
+            const auto keys = core::stage_material_operation_nodes(*target->snapshot, value.target);
+            for (const auto& key : keys) {
+                const auto* stage = mounted(*target, key.mount);
+                if (!stage)
+                    continue;
+                const auto selected = std::ranges::find_if(
+                    stage->nodes, [&](const auto& node) { return node.key == key; });
+                if (selected == stage->nodes.end())
+                    continue;
+                const auto matches_material = [&](const StageSpriteResource& sprite) {
+                    return sprite.visual.material &&
+                           sprite.visual.material->material == value.target.material;
+                };
+                for (const auto& [sprite_key, sprite] : target->sprites) {
+                    if (sprite_key.node != selected->occurrence || !matches_material(sprite) ||
+                        literal_parameter(sprite, value.target.parameter) !=
+                            std::optional{value.target_value})
                         continue;
-                    const auto selected = std::ranges::find_if(
-                        stage->nodes, [&](const auto& node) { return node.key == key; });
-                    if (selected == stage->nodes.end())
-                        continue;
-                    for (const auto& [sprite_key, sprite] : target->sprites) {
-                        if (sprite_key.node != selected->occurrence ||
-                            literal_parameter(sprite, value.target.parameter) !=
-                                std::optional{value.target_value})
-                            continue;
-                        const auto before = source->sprites.find(sprite_key);
-                        // A more specific override can suppress an inherited
-                        // material-wide/definition update. Do not tween it.
-                        if (before != source->sprites.end() &&
-                            literal_parameter(before->second, value.target.parameter) ==
-                                std::optional{value.source_value})
-                            blend.sprites.push_back(sprite_key);
-                    }
+                    const auto before = source->sprites.find(sprite_key);
+                    // A more specific override can suppress an inherited
+                    // material-wide/definition update. Do not tween it.
+                    if (before != source->sprites.end() && matches_material(before->second) &&
+                        literal_parameter(before->second, value.target.parameter) ==
+                            std::optional{value.source_value})
+                        blend.sprites.push_back(sprite_key);
                 }
             }
             return blend;

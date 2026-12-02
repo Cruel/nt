@@ -1004,6 +1004,56 @@ assets::ShaderProgramAssetRequest shader_request(std::string material)
     return request;
 }
 
+// Mandatory readiness consumes the mounted graph, even in isolated asset tests.
+// No production Room-family projection is needed to construct these witnesses.
+core::StageNode sprite_node(core::StageNodeId node_id, core::compiled::Visual source,
+                            std::optional<core::MaterialId> material = std::nullopt,
+                            bool alpha = false)
+{
+    core::StageNode node{.id = std::move(node_id)};
+    core::Visual visual{.source = std::move(source)};
+    if (material)
+        visual.material = core::compiled::MaterialApplication{*material, {}, {}};
+    node.attachments.emplace_back(std::move(visual));
+    if (alpha)
+        node.attachments.emplace_back(core::InputRegion{.id = id<core::InputRegionId>("alpha"),
+                                                        .shape = Rect{0, 0, 1, 1},
+                                                        .sample_visual_alpha = true});
+    return node;
+}
+
+void mount_asset_stage(core::RuntimePresentationSnapshot& snapshot,
+                       std::vector<core::StageNode> nodes)
+{
+    const auto stage_id = id<core::StageId>("asset-stage");
+    core::StageNode camera{.id = id<core::StageNodeId>("camera")};
+    camera.attachments.emplace_back(core::Camera{core::Canvas2D{}});
+    const auto camera_id = camera.id;
+    nodes.insert(nodes.begin(), std::move(camera));
+    core::SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id,
+                               core::Stage{stage_id,
+                                           core::StageSpace::Canvas2D,
+                                           std::move(nodes),
+                                           {{{{}, {camera_id}}, core::ViewportOutput{}}}});
+    const core::StageMount mount{
+        {core::RoomPresentationOwner{snapshot.current_room.value_or(id<core::RoomId>("hall"))},
+         id<core::StageMountSlotId>("asset-stage")},
+        stage_id};
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    snapshot.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
+}
+
+void mount_image_stage(core::RuntimePresentationSnapshot& snapshot, std::string image,
+                       bool alpha = false)
+{
+    mount_asset_stage(snapshot,
+                      {sprite_node(id<core::StageNodeId>("sprite"),
+                                   core::compiled::ImageVisual{id<core::AssetId>(std::move(image))},
+                                   std::nullopt, alpha)});
+}
+
 } // namespace
 
 TEST_CASE("mandatory collector builds typed publication closure without speculative traversal",
@@ -1017,10 +1067,7 @@ TEST_CASE("mandatory collector builds typed publication closure without speculat
 
     core::RuntimePresentationSnapshot snapshot;
     snapshot.current_room = id<core::RoomId>("start");
-    snapshot.background = core::PresentationBackground{.asset = id<core::AssetId>("image-current"),
-                                                       .color = std::nullopt,
-                                                       .fit = core::compiled::BackgroundFit::Cover,
-                                                       .material = std::nullopt};
+    mount_image_stage(snapshot, "image-current");
     snapshot.desired_audio.push_back(core::PresentationDesiredAudio{
         .instance = id<core::DesiredAudioInstanceId>("voice-current"),
         .owner = core::RoomPresentationOwner{id<core::RoomId>("start")},
@@ -1144,6 +1191,11 @@ TEST_CASE("mandatory collector retains every frame of a selected raster Animatio
          "Key", true, true,
          core::compiled::InteractableInteractionSubject{id<core::InteractableInstanceId>("key")},
          core::AlphaHotspotShape{}, 0, core::compiled::NoHotspotHighlight{}, std::nullopt, 64, 32});
+    mount_asset_stage(
+        snapshot, {sprite_node(id<core::StageNodeId>("rain"), *snapshot.environments.front().visual,
+                               id<core::MaterialId>("sprite-material")),
+                   sprite_node(id<core::StageNodeId>("key"), *snapshot.interactables.front().visual,
+                               id<core::MaterialId>("sprite-material"), true)});
     assets::MandatoryAssetDependencyContext context;
     context.current_presentation = &snapshot;
 
@@ -1264,6 +1316,9 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
         .opacity = 1.0,
         .visible = true,
     });
+    mount_asset_stage(snapshot, {sprite_node(id<core::StageNodeId>("video"),
+                                             *snapshot.environments.front().visual,
+                                             id<core::MaterialId>("sprite-material"))});
     assets::MandatoryAssetDependencyContext context;
     context.current_presentation = &snapshot;
     const auto collected = assets::MandatoryAssetDependencyCollector(index).collect(context);
@@ -1350,6 +1405,8 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
                                        .clock = core::LayoutClockDomain::Gameplay,
                                        .initial_marker = "middle",
                                        .loop_range = core::MotionLoopRange{"middle", "end"}};
+        mount_asset_stage(snapshot, {sprite_node(id<core::StageNodeId>("video"), *video_visual,
+                                                 id<core::MaterialId>("sprite-material"))});
         REQUIRE(gate.begin_on_owner(snapshot).disposition ==
                 assets::MandatoryAssetGateDisposition::Pending);
         fixture.run_until_idle();
@@ -1449,13 +1506,15 @@ TEST_CASE("finite video motion prepares only its initial sample before causal st
 
     core::RuntimePresentationSnapshot desired;
     desired.revision = core::PresentationSnapshotRevision::from_number(1);
-    desired.interactables.push_back(
-        {id<core::InteractableInstanceId>("key"),
-         {id<core::RoomId>("hall"), id<core::RoomPlacementId>("placement")},
-         {0.0, 0.0, 1.0, 1.0},
-         core::compiled::AnimationVisual{id<core::AnimationId>("video-loop"),
-                                         id<core::AnimationMotionId>("idle"), std::nullopt},
-         id<core::MaterialId>("sprite-material")});
+    const core::InteractableMotionOperationTarget motion_target{
+        id<core::InteractableInstanceId>("key"),
+        {id<core::RoomId>("hall"), id<core::RoomPlacementId>("placement")}};
+    mount_asset_stage(
+        desired, {sprite_node(core::stage_motion_address(motion_target).terminal.front(),
+                              core::compiled::AnimationVisual{id<core::AnimationId>("video-loop"),
+                                                              id<core::AnimationMotionId>("idle"),
+                                                              std::nullopt},
+                              id<core::MaterialId>("sprite-material"))});
     REQUIRE(gate.begin_on_owner(desired).disposition ==
             assets::MandatoryAssetGateDisposition::Pending);
     fixture.run_until_idle();
@@ -1479,9 +1538,7 @@ TEST_CASE("finite video motion prepares only its initial sample before causal st
          .skippable = true,
          .clock = core::LayoutClockDomain::Gameplay,
          .revisions = {core::PresentationSnapshotRevision::from_number(1), desired.revision}},
-        core::InteractableMotionOperationTarget{
-            id<core::InteractableInstanceId>("key"),
-            {id<core::RoomId>("hall"), id<core::RoomPlacementId>("placement")}},
+        motion_target,
         id<core::AnimationMotionId>("idle"),
         playback,
         std::nullopt}};
@@ -1560,6 +1617,13 @@ TEST_CASE("native finite video play and transition realize prepared endpoints",
          core::compiled::AnimationVisual{id<core::AnimationId>("video-loop"),
                                          id<core::AnimationMotionId>("idle"), desired_policy},
          id<core::MaterialId>("sprite-material")});
+    const core::InteractableMotionOperationTarget motion_target{
+        id<core::InteractableInstanceId>("key"),
+        {id<core::RoomId>("hall"), id<core::RoomPlacementId>("placement")}};
+    mount_asset_stage(source,
+                      {sprite_node(core::stage_motion_address(motion_target).terminal.front(),
+                                   *source.interactables.front().visual,
+                                   id<core::MaterialId>("sprite-material"))});
     REQUIRE(gate.begin_on_owner(source).disposition ==
             assets::MandatoryAssetGateDisposition::Pending);
     fixture.run_until_idle();
@@ -1575,9 +1639,6 @@ TEST_CASE("native finite video play and transition realize prepared endpoints",
     const core::MotionPlaybackPolicy finite_policy{.repeat = core::MotionRepeat::Once,
                                                    .rate = 1.0,
                                                    .clock = core::LayoutClockDomain::Gameplay};
-    const core::MotionOperationTarget motion_target{core::InteractableMotionOperationTarget{
-        id<core::InteractableInstanceId>("key"),
-        {id<core::RoomId>("hall"), id<core::RoomPlacementId>("placement")}}};
     core::FinitePresentationOperationCommon common{
         .id = core::PresentationOperationId::from_number(100),
         .duration = std::chrono::milliseconds{150},
@@ -1677,10 +1738,7 @@ TEST_CASE("mandatory collector resolves localized physical Assets before residen
         assets::StructuredAssetDependencyIndex::build(package, "glsl-330", generation, "fr");
 
     core::RuntimePresentationSnapshot snapshot;
-    snapshot.background = core::PresentationBackground{.asset = id<core::AssetId>("image-current"),
-                                                       .color = std::nullopt,
-                                                       .fit = core::compiled::BackgroundFit::Cover,
-                                                       .material = std::nullopt};
+    mount_image_stage(snapshot, "image-current");
     assets::MandatoryAssetDependencyContext context;
     context.current_presentation = &snapshot;
 
@@ -1857,17 +1915,12 @@ TEST_CASE("structured texture dependencies carry alpha coverage into mandatory a
     const assets::MandatoryAssetDependencyCollector collector(index);
 
     core::RuntimePresentationSnapshot snapshot;
-    snapshot.background = core::PresentationBackground{.asset = id<core::AssetId>("image-main"),
-                                                       .color = std::nullopt,
-                                                       .fit = core::compiled::BackgroundFit::Cover,
-                                                       .material = std::nullopt};
-    snapshot.interactables.push_back(
-        {.interactable = id<core::InteractableInstanceId>("key"),
-         .placement = {.room = id<core::RoomId>("start"),
-                       .placement_id = id<core::RoomPlacementId>("key-placement")},
-         .bounds = {.x = 0.0, .y = 0.0, .width = 1.0, .height = 1.0},
-         .visual = core::compiled::ImageVisual{id<core::AssetId>("image-main")},
-         .material = std::nullopt});
+    mount_asset_stage(snapshot,
+                      {sprite_node(id<core::StageNodeId>("background"),
+                                   core::compiled::ImageVisual{id<core::AssetId>("image-main")}),
+                       sprite_node(id<core::StageNodeId>("key"),
+                                   core::compiled::ImageVisual{id<core::AssetId>("image-main")},
+                                   std::nullopt, true)});
     assets::MandatoryAssetDependencyContext mandatory_context;
     mandatory_context.current_presentation = &snapshot;
     const auto mandatory = collector.collect(mandatory_context);
@@ -1933,10 +1986,7 @@ TEST_CASE("speculative index diagnostics do not become mandatory publication fai
     snapshot.revision = core::PresentationSnapshotRevision::from_number(9);
     snapshot.mode = core::PresentationRuntimeMode::Ended;
     snapshot.current_room = id<core::RoomId>("start");
-    snapshot.background = core::PresentationBackground{.asset = id<core::AssetId>("image-current"),
-                                                       .color = std::nullopt,
-                                                       .fit = core::compiled::BackgroundFit::Cover,
-                                                       .material = std::nullopt};
+    mount_image_stage(snapshot, "image-current");
 
     assets::MandatoryAssetDependencyContext context;
     context.current_presentation = &snapshot;
@@ -2226,10 +2276,7 @@ TEST_CASE("mandatory publication remains correct when Flow Prediction metadata i
     core::RuntimePresentationSnapshot snapshot;
     snapshot.revision = core::PresentationSnapshotRevision::from_number(150);
     snapshot.mode = core::PresentationRuntimeMode::Ended;
-    snapshot.background = core::PresentationBackground{.asset = id<core::AssetId>("image-main"),
-                                                       .color = std::nullopt,
-                                                       .fit = core::compiled::BackgroundFit::Cover,
-                                                       .material = std::nullopt};
+    mount_image_stage(snapshot, "image-main");
     REQUIRE(gate.begin_on_owner(snapshot).disposition ==
             assets::MandatoryAssetGateDisposition::Pending);
     CHECK(fixture.recorder.calls ==
@@ -2275,10 +2322,7 @@ TEST_CASE("mandatory gate rebuilds generation-scoped dependency keys after proje
     snapshot.revision = core::PresentationSnapshotRevision::from_number(10);
     snapshot.mode = core::PresentationRuntimeMode::Room;
     snapshot.current_room = id<core::RoomId>("start");
-    snapshot.background = core::PresentationBackground{.asset = id<core::AssetId>("image-current"),
-                                                       .color = std::nullopt,
-                                                       .fit = core::compiled::BackgroundFit::Cover,
-                                                       .material = std::nullopt};
+    mount_image_stage(snapshot, "image-current");
 
     const auto begun = gate.begin_on_owner(snapshot);
     REQUIRE(begun.disposition == assets::MandatoryAssetGateDisposition::Pending);
@@ -2351,10 +2395,7 @@ TEST_CASE("mandatory gate restarts pending requests after a project source refre
     snapshot.revision = core::PresentationSnapshotRevision::from_number(31);
     snapshot.mode = core::PresentationRuntimeMode::Room;
     snapshot.current_room = id<core::RoomId>("start");
-    snapshot.background = core::PresentationBackground{.asset = id<core::AssetId>("image-current"),
-                                                       .color = std::nullopt,
-                                                       .fit = core::compiled::BackgroundFit::Cover,
-                                                       .material = std::nullopt};
+    mount_image_stage(snapshot, "image-current");
 
     const auto begun = gate.begin_on_owner(snapshot);
     REQUIRE(begun.disposition == assets::MandatoryAssetGateDisposition::Pending);
@@ -2396,10 +2437,7 @@ TEST_CASE(
     snapshot.revision = core::PresentationSnapshotRevision::from_number(41);
     snapshot.mode = core::PresentationRuntimeMode::Room;
     snapshot.current_room = id<core::RoomId>("start");
-    snapshot.background = core::PresentationBackground{.asset = id<core::AssetId>("image-current"),
-                                                       .color = std::nullopt,
-                                                       .fit = core::compiled::BackgroundFit::Cover,
-                                                       .material = std::nullopt};
+    mount_image_stage(snapshot, "image-current");
 
     REQUIRE(gate.begin_on_owner(snapshot).disposition ==
             assets::MandatoryAssetGateDisposition::Pending);
@@ -3080,10 +3118,7 @@ TEST_CASE("mandatory gate publishes bucket-aware prefetch generation reports",
     snapshot.revision = core::PresentationSnapshotRevision::from_number(23);
     snapshot.mode = core::PresentationRuntimeMode::Ended;
     snapshot.current_room = id<core::RoomId>("start");
-    snapshot.background = core::PresentationBackground{.asset = id<core::AssetId>("image-current"),
-                                                       .color = std::nullopt,
-                                                       .fit = core::compiled::BackgroundFit::Cover,
-                                                       .material = std::nullopt};
+    mount_image_stage(snapshot, "image-current");
     auto begun = gate.begin_on_owner(snapshot);
     REQUIRE(begun.disposition == assets::MandatoryAssetGateDisposition::Pending);
     fixture.run_until_idle();
@@ -3281,11 +3316,7 @@ TEST_CASE("mandatory wait ownership closes once across rollback replacement and 
         snapshot.revision = core::PresentationSnapshotRevision::from_number(revision);
         snapshot.mode = core::PresentationRuntimeMode::Ended;
         snapshot.current_room = id<core::RoomId>("start");
-        snapshot.background =
-            core::PresentationBackground{.asset = id<core::AssetId>("image-current"),
-                                         .color = std::nullopt,
-                                         .fit = core::compiled::BackgroundFit::Cover,
-                                         .material = std::nullopt};
+        mount_image_stage(snapshot, "image-current");
         return snapshot;
     };
 

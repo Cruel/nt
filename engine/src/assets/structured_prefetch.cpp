@@ -1162,65 +1162,10 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                                                          current_diagnostics);
             }
         }
-        if (!snapshot->stages && snapshot->background) {
-            core::compiled::BackgroundPresentation background{
-                .asset = snapshot->background->asset,
-                .color = snapshot->background->color,
-                .fit = snapshot->background->fit,
-                .material = snapshot->background->material,
-                .material_parameters = snapshot->background->material_parameters,
-                .material_textures = {},
-            };
-            m_index.m_impl->append_background(current, background, current_diagnostics,
-                                              "current presentation background");
-        }
-        if (!snapshot->stages)
-            for (const auto& actor : snapshot->actors) {
-                if (!actor.enabled || !actor.visible)
-                    continue;
-                for (const auto& layer : actor.layers) {
-                    if (!layer.visible)
-                        continue;
-                    if (layer.visual)
-                        m_index.m_impl->append_visual(current, *layer.visual, current_diagnostics,
-                                                      "current actor layer");
-                    if (layer.material)
-                        m_index.m_impl->append_material(current, *layer.material,
-                                                        current_diagnostics, "current actor layer");
-                }
-                // Clip resources must be pinned before automatic behavior or a Gesture can select
-                // them.
-                for (const auto& clip : actor.animation_clips)
-                    for (const auto& frame : clip.frames)
-                        for (const auto& layer : frame.layers) {
-                            if (layer.visual.value)
-                                m_index.m_impl->append_visual(current, *layer.visual.value,
-                                                              current_diagnostics,
-                                                              "current actor choreography");
-                            if (layer.material.value)
-                                m_index.m_impl->append_material(current, *layer.material.value,
-                                                                current_diagnostics,
-                                                                "current actor choreography");
-                            for (const auto& texture : layer.material_textures)
-                                m_index.m_impl->append_asset(
-                                    current, texture.source, core::compiled::AssetKind::Image,
-                                    current_diagnostics, "current actor choreography texture");
-                        }
-            }
         for (const auto& interactable : snapshot->interactables) {
             if (!interactable.enabled || !interactable.visible)
                 continue;
             const auto definition = m_index.m_impl->interactables.find(interactable.interactable);
-            const bool retain_alpha_coverage =
-                definition != m_index.m_impl->interactables.end() &&
-                std::holds_alternative<core::compiled::VisualAlphaHotspots>(
-                    definition->second->presentation.hotspots);
-            if (!snapshot->stages && interactable.visual)
-                m_index.m_impl->append_visual(current, *interactable.visual, current_diagnostics,
-                                              "current interactable", retain_alpha_coverage);
-            if (!snapshot->stages && interactable.material)
-                m_index.m_impl->append_material(current, *interactable.material,
-                                                current_diagnostics, "current interactable");
             if (definition != m_index.m_impl->interactables.end()) {
                 m_index.m_impl->append_interactable_hotspots(
                     current, interactable.interactable, *definition->second, current_diagnostics);
@@ -1232,32 +1177,6 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                 m_index.m_impl->append_room_hotspots(current, *room->second, current_diagnostics);
             }
         }
-        if (!snapshot->stages)
-            for (const auto& prop : snapshot->props) {
-                if (!prop.visible)
-                    continue;
-                if (prop.asset)
-                    m_index.m_impl->append_asset(current, *prop.asset,
-                                                 core::compiled::AssetKind::Image,
-                                                 current_diagnostics, "current prop");
-                if (prop.material)
-                    m_index.m_impl->append_material(current, *prop.material, current_diagnostics,
-                                                    "current prop");
-            }
-        if (!snapshot->stages)
-            for (const auto& environment : snapshot->environments) {
-                if (!environment.visible)
-                    continue;
-                if (environment.visual)
-                    m_index.m_impl->append_visual(current, *environment.visual, current_diagnostics,
-                                                  "current environment");
-                else if (environment.asset)
-                    m_index.m_impl->append_asset(current, *environment.asset,
-                                                 core::compiled::AssetKind::Image,
-                                                 current_diagnostics, "current environment");
-                m_index.m_impl->append_material(current, environment.material, current_diagnostics,
-                                                "current environment");
-            }
         for (const auto& layout : snapshot->layouts)
             m_index.m_impl->append_layout(current, layout.layout, current_diagnostics,
                                           "current mounted Layout");

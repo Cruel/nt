@@ -1,4 +1,5 @@
 #include "legacy_world_transition.hpp"
+#include "legacy_motion_target.hpp"
 
 #include "noveltea/presentation/presentation_operation_requests.hpp"
 

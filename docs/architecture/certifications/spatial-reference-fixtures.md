@@ -57,11 +57,15 @@ These rendered witnesses are not the completed #662 certification. A-click
 demonstrates navigation to a different authored camera, not a continuous
 finite camera operation on the same Stage. B uses two static billboard
 occurrences rather than one Character sprite moving through the geometry.
-The reverse Stage-to-family projection has been deleted and mounted Stage
-Visuals supply motion readiness and Sprite track dependencies. Remaining
-legacy semantic snapshot/operation structures, compatibility fallbacks and
-test-only legacy renderers still need retirement. Run the complete acceptance
-matrix and matched-host performance comparison before closing #662.
+The reverse Stage-to-family projection and the family-based mandatory visual
+resource fallback have been deleted. Mounted Stage Visuals supply motion
+readiness and Sprite track dependencies; finite Sprite Material operations
+resolve mounted applications, including lowered authoring scopes, rather than
+searching legacy families at transition admission. Semantic Hotspot selection
+matches the admitted Region and its stable occurrence identity. Remaining
+legacy semantic snapshot/operation structures, hotspot resource preparation,
+and test-only legacy renderers still need retirement. Run the complete
+acceptance matrix and matched-host performance comparison before closing #662.
 
 ## Initial performance rerun
 

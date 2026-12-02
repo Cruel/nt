@@ -257,6 +257,15 @@ struct StageOutputSnapshot {
     bool operator==(const StageOutputSnapshot&) const = default;
 };
 
+// Authoring scopes can address a concrete mounted application through a
+// gameplay owner, Interactable instance, or definition. Resolve these once
+// during lowering; the transition backend never traverses Room families.
+struct StageMaterialSelector {
+    PresentationOwner owner;
+    MaterialParameterTarget occurrence;
+    bool operator==(const StageMaterialSelector&) const = default;
+};
+
 struct StageSnapshot {
     // Both vectors are in stacking order, bottom to top.
     std::vector<MountedStage> stages;
@@ -267,8 +276,14 @@ struct StageSnapshot {
     // Semantic authoring instructions resolve to mounted addresses at the
     // Room lowering boundary. These aliases are never persisted.
     std::map<StageNodeKey, StageNodeKey> operation_aliases = {};
+    std::map<StageNodeKey, std::vector<StageMaterialSelector>> material_selectors = {};
     bool operator==(const StageSnapshot&) const = default;
 };
+
+struct MaterialParameterOperationTarget;
+[[nodiscard]] std::vector<StageNodeKey>
+stage_material_operation_nodes(const StageSnapshot& stages,
+                               const MaterialParameterOperationTarget& target);
 
 // One evaluated Canvas output. Sprite corners are in the target's logical
 // coordinates and retain arbitrary planar affine transforms (including shear).
@@ -448,6 +463,11 @@ public:
     void bind_operation_aliases(std::map<StageNodeKey, StageNodeKey> aliases)
     {
         m_snapshot.operation_aliases = std::move(aliases);
+    }
+    void
+    bind_material_selectors(std::map<StageNodeKey, std::vector<StageMaterialSelector>> selectors)
+    {
+        m_snapshot.material_selectors = std::move(selectors);
     }
 
 private:

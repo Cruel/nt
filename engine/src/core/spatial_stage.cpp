@@ -996,6 +996,46 @@ StageNodeAddress stage_motion_address(const MotionOperationTarget& target)
         target);
 }
 
+std::vector<StageNodeKey>
+stage_material_operation_nodes(const StageSnapshot& stages,
+                               const MaterialParameterOperationTarget& target)
+{
+    std::vector<StageNodeKey> result;
+    const bool wide = std::holds_alternative<MaterialWideMaterialOccurrence>(target.occurrence);
+    const bool definition =
+        std::holds_alternative<InteractableDefinitionMaterialOccurrence>(target.occurrence);
+    for (const auto& stage : stages.stages) {
+        if (std::ranges::none_of(stages.outputs, [&](const auto& output) {
+                const auto* viewport = std::get_if<ViewportOutput>(&output.target);
+                return output.stage == stage.key && (!viewport || viewport->visible);
+            }))
+            continue;
+        for (const auto& node : stage.nodes) {
+            // Finite Material sampling currently addresses Sprite applications.
+            // Matching names on unrelated Materials are not eligible.
+            if (std::ranges::none_of(node.attachments, [&](const auto& attachment) {
+                    const auto* visual = std::get_if<Visual>(&attachment);
+                    return visual && visual->material &&
+                           visual->material->material == target.material;
+                }))
+                continue;
+            bool matches = wide;
+            if (const auto* concrete = std::get_if<StageNodeMaterialOccurrence>(&target.occurrence))
+                matches |= target.owner == stage.key.owner && concrete->slot == stage.key.slot &&
+                           concrete->address == node.key.address;
+            if (const auto found = stages.material_selectors.find(node.key);
+                found != stages.material_selectors.end())
+                matches |= std::ranges::any_of(found->second, [&](const auto& selector) {
+                    return selector.occurrence == target.occurrence &&
+                           (definition || selector.owner == target.owner);
+                });
+            if (matches)
+                result.push_back(node.key);
+        }
+    }
+    return result;
+}
+
 namespace {
 template<class Snapshot>
 auto mounted_motion_visual_impl(Snapshot& snapshot, const MotionOperationTarget& target)

@@ -141,6 +141,30 @@ std::string interactable_id(const PresentationInteractable& entry)
     return stage_interactable_material(entry).address.terminal.front().text();
 }
 
+std::optional<StageNodeId> hotspot_node_id(const compiled::InteractableHotspotRef& ref,
+                                           const PresentationHotspot& hotspot)
+{
+    // The resolved Hotspot already carries the same occurrence identity used
+    // to lower its owning Input Region. The admitted Region proves visibility
+    // and eligibility; do not search a parallel Interactable family snapshot.
+    if (hotspot.interactable_occurrence)
+        return std::visit(
+            [](const auto& occurrence) {
+                using T = std::decay_t<decltype(occurrence)>;
+                if constexpr (std::is_same_v<T, RoomInteractableEntryId>)
+                    return stage_semantic_node("interactable-entry", occurrence);
+                else if constexpr (std::is_same_v<T, DynamicRoomInteractableOccurrenceId>)
+                    return stage_semantic_node("interactable-dynamic", occurrence.interactable);
+                else
+                    return stage_semantic_node("interactable-fallback", occurrence.interactable);
+            },
+            *hotspot.interactable_occurrence);
+    if (hotspot.interactable_placement)
+        return stage_semantic_node("interactable-placement", ref.interactable,
+                                   hotspot.interactable_placement->placement_id);
+    return std::nullopt;
+}
+
 std::string prop_id(const PresentationPropKey& key)
 {
     return std::visit(
@@ -563,6 +587,7 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
     std::vector<StageMount> mounts;
     std::map<StageMountKey, Stage> resolved;
     std::map<StageNodeKey, StageNodeKey> aliases;
+    std::map<StageNodeKey, std::vector<StageMaterialSelector>> selectors;
     for (const auto& room : rooms) {
         const auto* current = std::get_if<CurrentRoomPresentationOwner>(&room.owner);
         const bool exploration = current != nullptr && room.output_visible;
@@ -608,6 +633,48 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                         StageNodeKey{key, {{}, {identifier<StageNodeId>(prop_id(semantic))}}},
                         StageNodeKey{key, {{}, {identifier<StageNodeId>(prop_id(authored))}}});
             }
+            const auto bind = [&](const StageNodeAddress& address,
+                                  const std::optional<PresentationOwner>& owner,
+                                  const MaterialParameterTarget& occurrence) {
+                if (!owner)
+                    return;
+                StageNodeKey selected{key, address};
+                if (const auto alias = aliases.find(selected); alias != aliases.end())
+                    selected = alias->second;
+                selectors[selected].push_back({*owner, occurrence});
+            };
+            const auto& source = room.presentation;
+            if (source.background && source.background->material)
+                bind(stage_background_material().address, source.background->material_owner,
+                     stage_background_material());
+            for (const auto& actor : source.actors)
+                for (const auto& layer : actor.layers)
+                    if (layer.material) {
+                        const auto occurrence = stage_actor_material(actor.key, layer.id);
+                        bind(occurrence.address, actor.material_owner, occurrence);
+                    }
+            for (const auto& prop : source.props)
+                if (prop.material) {
+                    const auto occurrence = stage_prop_material(prop.key);
+                    bind(occurrence.address, prop.owner, occurrence);
+                }
+            for (const auto& environment : source.environments) {
+                const auto occurrence = stage_environment_material(environment.instance);
+                bind(occurrence.address, environment.owner, occurrence);
+            }
+            for (const auto& interactable : source.interactables) {
+                if (!interactable.material)
+                    continue;
+                const auto address = stage_interactable_material(interactable).address;
+                bind(address, interactable.material_owner,
+                     stage_interactable_material(interactable));
+                bind(address, interactable.material_owner,
+                     InteractableMaterialOccurrence{interactable.interactable});
+                if (interactable.material_definition)
+                    bind(address, room.owner,
+                         InteractableDefinitionMaterialOccurrence{
+                             *interactable.material_definition});
+            }
             mounts.push_back({key, stage.id});
             resolved.emplace(std::move(key), std::move(stage));
         } else {
@@ -631,8 +698,10 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
         }
     }
     auto candidate = previous.prepare(authored, mounts, resolved);
-    if (candidate)
+    if (candidate) {
         candidate.value_if()->bind_operation_aliases(std::move(aliases));
+        candidate.value_if()->bind_material_selectors(std::move(selectors));
+    }
     return candidate;
 }
 
@@ -676,15 +745,10 @@ RoomStageProjection::semantic_hotspot(const StageSnapshot& stages,
                         return ref.room == owner->room &&
                                node->key.address.terminal.front().text() == "background";
                     } else {
-                        return std::ranges::any_of(metadata.interactables, [&](const auto& entry) {
-                            return entry.interactable == ref.interactable &&
-                                   entry.occurrence == hotspot.interactable_occurrence &&
-                                   (!hotspot.interactable_placement ||
-                                    entry.placement == *hotspot.interactable_placement) &&
-                                   entry.enabled && entry.visible &&
-                                   interactable_id(entry) ==
-                                       node->key.address.terminal.front().text();
-                        });
+                        if (hotspot.interactable_placement &&
+                            hotspot.interactable_placement->room != owner->room)
+                            return false;
+                        return hotspot_node_id(ref, hotspot) == node->key.address.terminal.front();
                     }
                 },
                 hotspot.ref);
@@ -703,76 +767,6 @@ RoomStageProjection::semantic_hotspot_target(const StageSnapshot& stages,
 {
     const auto* hotspot = semantic_hotspot(stages, metadata, hit);
     return hotspot ? std::optional{hotspot->target} : std::nullopt;
-}
-
-std::vector<StageNodeKey>
-RoomStageProjection::material_operation_nodes(const StageSnapshot& stages,
-                                              const RuntimePresentationSnapshot& metadata,
-                                              const MaterialParameterOperationTarget& target)
-{
-    std::vector<StageNodeAddress> addresses;
-    const bool wide = std::holds_alternative<MaterialWideMaterialOccurrence>(target.occurrence);
-    const auto* definition =
-        std::get_if<InteractableDefinitionMaterialOccurrence>(&target.occurrence);
-    const auto matches = [&](const std::optional<PresentationOwner>& owner,
-                             const MaterialParameterTarget& occurrence,
-                             const std::optional<MaterialId>& material) {
-        return owner && material == std::optional{target.material} &&
-               (wide || (*owner == target.owner && occurrence == target.occurrence));
-    };
-    const auto root = [&](std::string name) {
-        addresses.push_back({{}, {identifier<StageNodeId>(std::move(name))}});
-    };
-    if (metadata.background && matches(metadata.background->material_owner,
-                                       stage_background_material(), metadata.background->material))
-        root("background");
-    for (const auto& actor : metadata.actors)
-        for (const auto& layer : actor.layers)
-            if (matches(actor.material_owner, stage_actor_material(actor.key, layer.id),
-                        layer.material))
-                addresses.push_back(stage_actor_layer_address(actor.key, layer.id));
-    for (const auto& prop : metadata.props) {
-        if (matches(prop.owner, stage_prop_material(prop.key), prop.material))
-            root(prop_id(prop.key));
-    }
-    for (const auto& environment : metadata.environments)
-        if (matches(environment.owner, stage_environment_material(environment.instance),
-                    environment.material))
-            root(qualified("environment", environment.instance));
-    for (const auto& interactable : metadata.interactables) {
-        if (matches(interactable.material_owner,
-                    InteractableMaterialOccurrence{interactable.interactable},
-                    interactable.material) ||
-            (definition &&
-             interactable.material_definition == std::optional{definition->definition} &&
-             interactable.material == std::optional{target.material}))
-            root(interactable_id(interactable));
-    }
-    std::vector<StageNodeKey> result;
-    for (const auto& stage : stages.stages) {
-        if (std::ranges::none_of(stages.outputs, [&](const auto& output) {
-                const auto* viewport = std::get_if<ViewportOutput>(&output.target);
-                return output.stage == stage.key && (!viewport || viewport->visible);
-            }))
-            continue;
-        if (const auto* concrete = std::get_if<StageNodeMaterialOccurrence>(&target.occurrence);
-            concrete && target.owner == stage.key.owner && concrete->slot == stage.key.slot) {
-            const StageNodeKey key{stage.key, concrete->address};
-            if (std::ranges::any_of(stage.nodes, [&](const auto& node) { return node.key == key; }))
-                result.push_back(key);
-        }
-        for (const auto& address : addresses) {
-            StageNodeKey key{stage.key, address};
-            if (const auto alias = stages.operation_aliases.find(key);
-                alias != stages.operation_aliases.end())
-                key = alias->second;
-            if (std::ranges::any_of(stage.nodes,
-                                    [&](const auto& node) { return node.key == key; }) &&
-                std::ranges::find(result, key) == result.end())
-                result.push_back(std::move(key));
-        }
-    }
-    return result;
 }
 
 Result<void, Diagnostics> RoomStageProjection::recompose(const CompiledProject& project,

@@ -605,13 +605,14 @@ TEST_CASE("Stage material transition samples only its addressed Sprite", "[spati
     const auto make = [&](std::uint64_t revision, double strength) {
         StageNode camera{.id = id<StageNodeId>("camera")};
         camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
-        const auto sprite = [&](const char* name, double value) {
+        const auto sprite = [&](const char* name, double value,
+                                const core::MaterialId& selected_material) {
             StageNode node{.id = id<StageNodeId>(name)};
             node.attachments.emplace_back(
                 core::Visual{.source = std::nullopt,
                              .material =
                                  compiled::MaterialApplication{
-                                     material,
+                                     selected_material,
                                      {{"strength", compiled::MaterialParameterType::Float,
                                        compiled::MaterialApplicationLiteralSource{value}}},
                                      {}},
@@ -621,21 +622,15 @@ TEST_CASE("Stage material transition samples only its addressed Sprite", "[spati
         };
         Stage stage{id<StageId>("canvas"),
                     StageSpace::Canvas2D,
-                    {camera, sprite("background", strength), sprite("unrelated", 1.0)},
+                    {camera, sprite("background", strength, material),
+                     sprite("unrelated", 1.0, material),
+                     sprite("different-material", strength, id<core::MaterialId>("other"))},
                     {{{{}, {camera.id}}, ViewportOutput{}}}};
         SpatialDefinitions definitions;
         definitions.stages.emplace(stage.id, stage);
         REQUIRE(occurrences.recompose(definitions,
                                       {{{owner, id<StageMountSlotId>("default")}, stage.id}}));
         auto result = snapshot(revision);
-        result.background = PresentationBackground{owner,
-                                                   std::nullopt,
-                                                   std::nullopt,
-                                                   std::nullopt,
-                                                   compiled::BackgroundFit::Cover,
-                                                   material,
-                                                   {},
-                                                   {}};
         result.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
         return result;
     };
@@ -644,13 +639,12 @@ TEST_CASE("Stage material transition samples only its addressed Sprite", "[spati
     const auto second = make(2, 1.0);
     REQUIRE(stages.reconcile(second, {100, 100}));
     StageTransitionBackend transitions(stages);
-    REQUIRE(transitions.realize(stage_delivery(
-        targeted_delivery(30, MaterialParameterTransitionOperation{
-                                  common(30),
-                                  {owner, stage_background_material(), material, "strength"},
-                                  0.0,
-                                  1.0,
-                                  std::nullopt}))));
+    MaterialParameterTarget selector{stage_background_material()};
+    SECTION("concrete Stage occurrence") {}
+    SECTION("material-wide scope") { selector = MaterialWideMaterialOccurrence{}; }
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(
+        30, MaterialParameterTransitionOperation{
+                common(30), {owner, selector, material, "strength"}, 0.0, 1.0, std::nullopt}))));
     RuntimeClockUpdate clocks;
     clocks.gameplay_delta = std::chrono::milliseconds{50};
     transitions.advance(clocks);
@@ -659,12 +653,15 @@ TEST_CASE("Stage material transition samples only its addressed Sprite", "[spati
         REQUIRE(composed);
         REQUIRE(composed.value().size() == 1);
         const auto& output = composed.value().front();
-        REQUIRE(output.batch.commands().size() == 2);
+        REQUIRE(output.batch.commands().size() == 3);
         CHECK(
             std::get<float>(output.batch.commands()[0].material_uniform_overrides.front().value) ==
             Catch::Approx(expected));
         CHECK(
             std::get<float>(output.batch.commands()[1].material_uniform_overrides.front().value) ==
+            Catch::Approx(1.0f));
+        CHECK(
+            std::get<float>(output.batch.commands()[2].material_uniform_overrides.front().value) ==
             Catch::Approx(1.0f));
     };
     check(0.5f);
