@@ -115,8 +115,12 @@ struct StageNodeAddress {
 stage_qualified_node_id(std::string_view kind, std::span<const std::string_view> components)
 {
     std::string name(kind);
-    for (const auto component : components)
-        name += "-" + std::to_string(component.size()) + "-" + std::string(component);
+    for (const auto component : components) {
+        name.push_back('-');
+        name += std::to_string(component.size());
+        name.push_back('-');
+        name.append(component);
+    }
     return StageNodeId::create(std::move(name)).value();
 }
 
