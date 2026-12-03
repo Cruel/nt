@@ -542,8 +542,18 @@ export class FocusedPreviewFreshnessCoordinator {
       this.currentApplySequence = sequence;
       try {
         const startedAt = performance.now();
+        const graph =
+          state.graph && 'nativeGraph' in state.graph
+            ? (state.graph as NativeRendererGraphSnapshot).nativeGraph
+            : null;
+        const retired =
+          graph && state.root.kind === 'stage-preview'
+            ? (state.retiredOverlayIds?.(graph.workingRevision) ?? [])
+            : [];
         const result = await state.lease.send((controller) =>
-          controller.applyFocusedEditorDocument(document, sequence),
+          retired.length
+            ? controller.applyFocusedEditorDocument(document, sequence, [...retired])
+            : controller.applyFocusedEditorDocument(document, sequence),
         );
         if (state.root.kind === 'stage-preview')
           measureProjectEdit('stage-focused-apply', startedAt, {

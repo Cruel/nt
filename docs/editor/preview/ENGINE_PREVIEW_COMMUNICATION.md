@@ -672,18 +672,18 @@ and cancel events with the configuration, lease and drag identities. A native
 begin identifies its exact picked writable node; the editor changes selection
 without reconfiguring the active gesture. A click without meaningful motion
 selects without committing, and Composition children remain inspect-only. Only
-release requests a CommandBus transaction. The successful release retains its
-last disposable sample through native command acknowledgment and asynchronous
-focused document staging. The new focused document replaces that sample; a
-rejected command or failed replacement retires it explicitly. Resize, focus
-loss, concealment and cancellation still invalidate an unreleased gesture.
-The transport retains one subsequent pointer gesture (start, latest motion,
-and optional release) during this handoff. It dispatches those samples only
-after the successful command's next focused revision and matching Edit
-configuration are acknowledged; a failure, superseding revision, tool/owner
-change or cancellation discards the buffered gesture. Structural node actions
-remain available while a transform is pending and evaluate their topology
-guard against the latest acknowledged tree, preserving intervening transforms.
+release requests a CommandBus transaction. An effective release promotes its
+disposable transform into an ordered native overlay queue and immediately
+unlocks the next gesture. Picking and manipulation use the current composed
+pose, not the last acknowledged Project. The editor mirrors sparse transforms
+for Inspector readouts and dispatches one native command per release in FIFO
+order, chaining only revisions proven to originate from that queue.
+A certified delta or compatible full focused replacement retires the applied
+prefix while retaining newer releases and the active sample. Rejection or an
+unrelated mutation invalidates the dependent chain. Focus loss and Escape
+cancel the active gesture without discarding already released transforms.
+Save and close barriers await released commands before inspecting dirty state;
+Undo and Redo additionally clear speculative samples before history traversal.
 
 Workspace navigation uses view-only camera overrides: middle-drag pans,
 wheel zooms, right-drag orbits a World selection, and Shift+right-drag looks

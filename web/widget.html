@@ -33,6 +33,7 @@
     let previewMode = 'runtime';
     let stageEditConfiguration = null;
     let stageDrag = null;
+    let stageReleasedIds = [];
     let stageDragSequence = 0;
     let stageNavigation = null;
     let stageLastPointer = [.5,.5];
@@ -99,7 +100,16 @@
       if (notify) sendStageDrag('cancel', drag);
     }
 
+    function clearStageOverlays() {
+      cancelStageDrag();
+      stageReleasedIds = [];
+      if (runtimeReady && nativeExportAvailable('noveltea_viewport_edit_clear'))
+        Module.ccall('noveltea_viewport_edit_clear', null, [], []);
+    }
+
     function setStageEditConfiguration(configuration) {
+      if (!configuration || configuration.configurationId !== stageEditConfiguration?.configurationId)
+        clearStageOverlays();
       cancelStageDrag();
       stageEditConfiguration=null;
       const url = new URL(window.location.href);
@@ -272,7 +282,8 @@
       if (!stageDragMoved(drag, stageLastPointer)) { cancelStageDrag(); return; }
       const json = Module.ccall('noveltea_viewport_edit_release', 'string', ['number', 'number', 'string'], [...stageLastPointer, drag.dragId]);
       if (!json) { cancelStageDrag(); return; }
-      drag.released = true;
+      stageDrag = null;
+      stageReleasedIds.push(drag.dragId);
       finishStageTrace('released');
       const canvas = document.getElementById('canvas');
       if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
@@ -307,7 +318,7 @@
           message.configurationId !== config.configurationId || message.routeId !== config.routeId ||
           !runtimeReady || !previewActivityActive || !previewActivityVisible) return true;
       if (message.kind === 'cancel') {
-        if (!stageDrag?.released) cancelStageDrag();
+        cancelStageDrag();
         return true;
       }
       if (message.kind === 'fly') {
@@ -1019,7 +1030,7 @@ thead, tbody, tfoot {
             !Module.ccall('noveltea_preview_apply_stage_transform_delta', 'number', ['string'], [encoded])) {
           throw new Error('Native Stage transform delta was rejected.');
         }
-        if (stageDrag?.released && delta.retiredOverlayIds.includes(stageDrag.dragId)) stageDrag = null;
+        stageReleasedIds = stageReleasedIds.filter(id => !delta.retiredOverlayIds.includes(id));
         if (stageEditConfiguration?.projectInstanceId === delta.projectInstanceId &&
             stageEditConfiguration.recordId === delta.recordId &&
             stageEditConfiguration.revision === delta.baseRevision) {
@@ -2076,6 +2087,19 @@ thead, tbody, tfoot {
         } else if (message.type === 'finish-stage-viewport-drag') {
           if (stageDrag && stageDrag.configurationId === message.configurationId &&
               stageDrag.dragId === message.dragId) cancelStageDrag(false);
+          else if (stageEditConfiguration?.configurationId === message.configurationId &&
+                   stageReleasedIds.includes(message.dragId)) {
+            // Cancellation can cross an already-posted pointerup. Discard its
+            // speculative suffix, never an earlier valid released gesture.
+            const index = stageReleasedIds.indexOf(message.dragId);
+            if (Module.ccall('noveltea_viewport_edit_discard_from','number',['string'],[message.dragId])) {
+              stageReleasedIds.splice(index);
+              cancelStageDrag();
+            } else clearStageOverlays();
+          }
+          send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
+        } else if (message.type === 'clear-stage-viewport-overlays') {
+          if (stageEditConfiguration?.configurationId === message.configurationId) clearStageOverlays();
           send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
         } else if (message.type === 'load-preview-document' || message.type === 'update-preview-document') {
           await applyPreviewDocument(message);
@@ -2086,7 +2110,7 @@ thead, tbody, tfoot {
           const sameStage = stageEditConfiguration && message.document.kind === 'stage-preview' &&
             message.document.projectInstanceId === stageEditConfiguration.projectInstanceId &&
             message.document.recordId === stageEditConfiguration.recordId;
-          if (!sameStage || (!stageDrag?.released && message.document.revision !== stageEditConfiguration.revision)) cancelStageDrag();
+          if (!sameStage || (!message.retiredOverlayIds?.length && message.document.revision !== stageEditConfiguration.revision)) clearStageOverlays();
           if (stageEditConfiguration && message.document.kind !== 'stage-preview') setStageEditConfiguration(null);
           await applyFocusedEditorDocument(message);
         } else if (message.type === 'apply-stage-transform-delta') {
@@ -2142,7 +2166,7 @@ thead, tbody, tfoot {
       if (stageEditConfiguration && event.key === 'Escape') {
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (!stageDrag?.released) cancelStageDrag();
+        cancelStageDrag();
       }
       if (stageEditConfiguration && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing) {
         const steps={w:[0,0,-1],a:[-1,0,0],s:[0,0,1],d:[1,0,0],q:[0,-1,0],e:[0,1,0]};
@@ -2189,7 +2213,10 @@ thead, tbody, tfoot {
     globalThis.NovelTeaPreviewBridge = {
       send,
       setPort(nextPort) {
-        if (port) port.close();
+        if (port) {
+          setStageEditConfiguration(null);
+          port.close();
+        }
         port = nextPort;
         transportGeneration += 1;
         lastRuntimeDebugFingerprint = '';
@@ -2252,6 +2279,27 @@ thead, tbody, tfoot {
         if (completion.disposition !== 'applied' && completion.disposition !== 'unchanged') {
           send({ version: protocolVersion, type: 'command-result', requestId: completion.requestId, ok: false, error: diagnostics[0]?.message || 'Focused preview application failed.', errorCode: 'focused-preview.apply-failed' });
           return;
+        }
+        if (stageEditConfiguration && completion.kind === 'stage-preview' &&
+            completion.projectInstanceId === stageEditConfiguration.projectInstanceId &&
+            completion.recordId === stageEditConfiguration.recordId) {
+          const config = { ...stageEditConfiguration, revision: completion.revision };
+          const retired = (pending.message.retiredOverlayIds || []).filter(id => stageReleasedIds.includes(id));
+          if (pending.message.retiredOverlayIds?.length) {
+            const rebound = nativeExportAvailable('noveltea_viewport_edit_rebase') &&
+              Module.ccall('noveltea_viewport_edit_rebase', 'number', ['string','string','string','string'],
+                [config.projectInstanceId, config.recordId, config.revision, JSON.stringify(retired)]);
+            if (!rebound) {
+              clearStageOverlays();
+              setStageEditConfiguration(config);
+              send({ version: protocolVersion, type: 'command-result', requestId: completion.requestId, ok: false, error: 'Stage overlay rebind failed.' });
+              return;
+            }
+            stageReleasedIds = stageReleasedIds.filter(id => !retired.includes(id));
+            stageEditConfiguration = config;
+          } else if (config.revision !== stageEditConfiguration.revision) {
+            setStageEditConfiguration(config);
+          }
         }
         hideFailure();
         send({

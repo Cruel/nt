@@ -17,7 +17,6 @@ import {
 } from '../../shared/preview-protocol';
 import type { AssetProfilerWirePayload } from '../../shared/asset-profiler-protocol';
 import type { PreviewWheelPolicy } from '../../shared/preview-wheel-routing';
-import { StageInputHandoff } from '@/preview/stage-input-handoff';
 import { measureProjectEdit } from '@/commands/project-edit-timings';
 import type {
   AppliedPreviewDocumentResult,
@@ -77,7 +76,6 @@ export function usePreviewTransport({
   const stageConfigRef = useRef<StageViewportEditConfig | null>(null);
   const stageConfigListeners = useRef(new Set<() => void>());
   const stageConfigSequence = useRef(0);
-  const stageInputHandoff = useRef(new StageInputHandoff());
   const publishStageConfiguration = useCallback((configuration: StageViewportEditConfig | null) => {
     stageConfigRef.current = configuration;
     for (const listener of stageConfigListeners.current) listener();
@@ -96,7 +94,6 @@ export function usePreviewTransport({
       configuration.routeId !== input.routeId
     )
       return;
-    if (stageInputHandoff.current.hold(input)) return;
     portRef.current?.postMessage({
       version: PREVIEW_PROTOCOL_VERSION,
       type: 'stage-viewport-input',
@@ -112,7 +109,6 @@ export function usePreviewTransport({
 
   const cleanupPort = useCallback(() => {
     stageConfigSequence.current++;
-    stageInputHandoff.current.clear();
     publishStageConfiguration(null);
     for (const pending of pendingRef.current.values()) {
       window.clearTimeout(pending.timeout);
@@ -280,21 +276,7 @@ export function usePreviewTransport({
         if (message.type === 'ready') {
           onReadyRef.current();
         }
-        const handled = onMessageRef.current(message);
-        // Only an editor-accepted release can establish a publication wait.
-        // Stale or hidden leases and rejected begins never block later input.
-        if (
-          handled === true &&
-          message.type === 'stage-viewport-drag' &&
-          message.phase === 'release'
-        ) {
-          const configuration = stageConfigRef.current;
-          if (
-            configuration?.configurationId === message.configurationId &&
-            configuration.routeId === message.routeId
-          )
-            stageInputHandoff.current.wait(configuration, message.dragId);
-        }
+        onMessageRef.current(message);
       };
       channel.port1.start();
       iframeRef.current?.contentWindow?.postMessage(
@@ -489,9 +471,18 @@ export function usePreviewTransport({
         environment === undefined
           ? send({ type: 'update-preview-document', document })
           : send({ type: 'update-preview-document', document, environment }),
-      applyFocusedEditorDocument: (document: FocusedRecordPreviewDocument, applySequence: number) =>
+      applyFocusedEditorDocument: (
+        document: FocusedRecordPreviewDocument,
+        applySequence: number,
+        retiredOverlayIds?: string[],
+      ) =>
         send<AppliedPreviewDocumentResult>(
-          { type: 'apply-focused-editor-document', document, applySequence },
+          {
+            type: 'apply-focused-editor-document',
+            document,
+            applySequence,
+            ...(retiredOverlayIds?.length ? { retiredOverlayIds } : {}),
+          },
           {
             expectedPayload: 'focused-document',
             timeoutMs: FOCUSED_PREVIEW_COMMAND_TIMEOUT_MS,
@@ -506,15 +497,11 @@ export function usePreviewTransport({
             timeoutMs: FOCUSED_PREVIEW_COMMAND_TIMEOUT_MS,
           },
         ),
-      setStageViewportEdit: async (
-        configuration: StageViewportEditConfig | null,
-        resumePendingInput = false,
-      ) => {
+      setStageViewportEdit: async (configuration: StageViewportEditConfig | null) => {
         const sequence = ++stageConfigSequence.current;
         // Keep the old surface until the replacement is acknowledged, but
         // revoke input immediately when leaving Edit.
         if (!configuration) {
-          stageInputHandoff.current.clear();
           publishStageConfiguration(null);
         }
         const next = configuration ? { ...configuration, hostInput: true } : null;
@@ -528,31 +515,19 @@ export function usePreviewTransport({
             });
         } catch (error) {
           if (sequence === stageConfigSequence.current) {
-            stageInputHandoff.current.clear();
             publishStageConfiguration(null);
           }
           throw error;
         }
         if (sequence === stageConfigSequence.current) {
-          const pending = stageInputHandoff.current.resume(next, resumePendingInput);
           publishStageConfiguration(next);
-          for (const input of pending) sendStageInput(input);
         }
       },
       resetStageWorkspaceCamera: () => send({ type: 'reset-stage-workspace-camera' }),
-      finishStageViewportDrag: async (
-        configurationId: string,
-        dragId: string,
-        retainPendingInput = false,
-      ) => {
-        try {
-          await send({ type: 'finish-stage-viewport-drag', configurationId, dragId });
-        } finally {
-          // A rejected begin can have an in-flight release. Retire the wait
-          // after the widget processes finish, without disturbing a newer drag.
-          if (!retainPendingInput) stageInputHandoff.current.discard(configurationId, dragId);
-        }
-      },
+      finishStageViewportDrag: (configurationId: string, dragId: string) =>
+        send({ type: 'finish-stage-viewport-drag', configurationId, dragId }),
+      clearStageViewportOverlays: (configurationId: string) =>
+        send({ type: 'clear-stage-viewport-overlays', configurationId }),
       setEngineSettings: (settings: EnginePreviewSettings) =>
         send({ type: 'set-engine-settings', settings }),
       setPreviewActivity: (active: boolean, visible?: boolean) =>

@@ -3,7 +3,7 @@ import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
 import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import { subscribeStageViewportEvents } from '@/preview/stage-viewport-events';
 import {
-  beginStageViewportDrag,
+  StageViewportTransactionQueue,
   type StageViewportDrag,
 } from '@/preview/stage-viewport-transaction';
 import { useCommandStore } from '@/commands/command-store';
@@ -43,7 +43,11 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
     result: AppliedPreviewDocumentResult;
     projectRevision: number;
   } | null>(null);
-  const [readout, setReadout] = useState<ViewportTransform | null>(null);
+  const [activeReadout, setActiveReadout] = useState<{
+    key: string;
+    transform: ViewportTransform;
+  } | null>(null);
+  const [, queueChanged] = useState(0);
   const [tool, setTool] = useState<NonNullable<StageViewportEditConfig['tool']>>('move');
   const [axis, setAxis] = useState<NonNullable<StageViewportEditConfig['axis']>>('free');
   useEffect(() => {
@@ -66,71 +70,28 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
   const projectRevision = useProjectStore((state) => state.projectRevision);
   const projectInstanceId = useProjectStore((state) => state.projectInstanceId);
   const workingRevision = useCommandStore((state) => state.nativeWorkingRevision);
-  // A released gesture remains visible while the native command and the
-  // asynchronous focused-document replacement complete. The next applied
-  // configuration (or explicit cancellation) retires it, not the command ACK.
-  const released = useRef<{
-    lease: PreviewHostLease;
-    projectInstanceId: string;
-    stageId: string;
-    projectRevision: number;
-    configurationId: string;
-    dragId: string;
-    workingRevision: number;
-    accepted: boolean;
-  } | null>(null);
+  const queueRef = useRef<StageViewportTransactionQueue | null>(null);
+  const configRef = useRef<StageViewportEditConfig | null>(null);
+  const configuredSelectionEpoch = useRef(-1);
+  const proofRef = useRef(proof);
+  proofRef.current = proof;
   const retiredOverlayIds = useCallback(
-    (nextWorkingRevision: number) => {
-      const pending = released.current;
-      return pending?.accepted &&
-        pending.projectInstanceId === projectInstanceId &&
-        pending.stageId === stageId &&
-        pending.lease === lease &&
-        pending.projectRevision + 1 === projectRevision &&
-        pending.workingRevision + 1 === nextWorkingRevision
-        ? [pending.dragId]
-        : [];
-    },
-    [lease, projectInstanceId, projectRevision, stageId],
+    (nextWorkingRevision: number) => queueRef.current?.retiredOverlayIds(nextWorkingRevision) ?? [],
+    [],
   );
-  const [releaseEpoch, setReleaseEpoch] = useState(0);
-  const retireReleased = useCallback((reconfigure = true, retainPendingInput = false) => {
-    const pending = released.current;
-    released.current = null;
-    if (pending) {
-      void pending.lease
-        .send((controller) =>
-          controller.finishStageViewportDrag(
-            pending.configurationId,
-            pending.dragId,
-            retainPendingInput,
-          ),
-        )
-        .catch(() => undefined);
-      if (reconfigure) setReleaseEpoch((value) => value + 1);
-    }
-    setReadout(null);
+  const handlePreviewFailure = useCallback((message: string) => {
+    queueRef.current?.clear(message);
+    setError(message);
   }, []);
-  useEffect(
-    () => () => {
-      retireReleased(false);
-      if (lease)
-        void lease
-          .send((controller) => controller.setStageViewportEdit(null))
-          .catch(() => undefined);
-    },
-    [lease, retireReleased],
-  );
-  const handlePreviewFailure = useCallback(
-    (message: string) => {
-      retireReleased();
-      setError(message);
-    },
-    [retireReleased],
-  );
   const handleApplied = useCallback(
     (result: AppliedPreviewDocumentResult) => {
       if (result.disposition === 'superseded') return;
+      const state = useCommandStore.getState();
+      if (
+        state.nativeProjectionRevision === projectRevision &&
+        state.nativeWorkingRevision !== null
+      )
+        queueRef.current?.retire(state.nativeWorkingRevision);
       setProof((previous) =>
         previous?.projectRevision === projectRevision &&
         previous.result.revision === result.revision &&
@@ -166,70 +127,44 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
   const selection = layers.find((layer) => layer.key === selectedKey);
   const layersRef = useRef(layers);
   layersRef.current = layers;
+  const readout = selectedKey
+    ? {
+        ...queueRef.current?.readout(JSON.parse(selectedKey) as string[]),
+        ...(activeReadout?.key === selectedKey ? activeReadout.transform : undefined),
+      }
+    : null;
   useEffect(() => {
-    if (!lease) return;
-    const pending = released.current;
-    if (
-      pending &&
-      (!edit ||
-        pending.lease !== lease ||
-        pending.projectInstanceId !== projectInstanceId ||
-        pending.stageId !== stageId)
-    )
-      retireReleased(false);
-    if (
-      !edit ||
-      !proof ||
-      proof.projectRevision !== projectRevision ||
-      proof.result.projectInstanceId !== projectInstanceId ||
-      workingRevision === null ||
-      proof.result.recordId !== stageId ||
-      proof.result.kind !== 'stage-preview'
-    ) {
-      // A transiently stale proof is not a switch to Preview mode. Keep the
-      // native workspace camera while waiting for the fresh focused result.
-      if (!edit && !released.current)
-        void lease
-          .send((controller) => controller.setStageViewportEdit(null))
-          .catch(() => undefined);
-      return;
-    }
-    // Unrelated renders, command-store updates, and the old proof must not
-    // reconfigure the native overlay while an acknowledged drag is pending.
-    let resumePendingInput = false;
-    if (released.current) {
-      if (proof.projectRevision === released.current.projectRevision) return;
-      resumePendingInput =
-        released.current.accepted && proof.projectRevision === released.current.projectRevision + 1;
-      // Native document publication already invalidated the old generation.
-      retireReleased(false, resumePendingInput);
-    }
-    const configuredSelection = layersRef.current.find(
-      (layer) => layer.key === selectedKeyRef.current,
-    );
-    const configuration: StageViewportEditConfig = {
-      configurationId: crypto.randomUUID(),
-      routeId: lease.leaseId,
-      projectInstanceId,
-      recordId: stageId,
-      revision: proof.result.revision,
-      tool,
-      axis,
-      selectionPath: configuredSelection ? (JSON.parse(configuredSelection.key) as string[]) : [],
-      nodePath:
-        configuredSelection && !configuredSelection.compositionId
-          ? (JSON.parse(configuredSelection.key) as string[])
-          : [],
-    };
-    let active: { id: string; transaction: StageViewportDrag } | null = null;
+    if (!lease || !edit || !projectInstanceId) return;
+    let active: { id: string; key: string; transaction: StageViewportDrag } | null = null;
     let disposed = false;
-    const finish = (id: string) => {
+    const clearNative = () => {
+      const configuration = configRef.current;
+      if (!configuration) return;
       void lease
-        .send((controller) => controller.finishStageViewportDrag(configuration.configurationId, id))
+        .send((controller) => controller.clearStageViewportOverlays(configuration.configurationId))
+        .catch(() => undefined);
+    };
+    const queue = new StageViewportTransactionQueue(
+      stageId,
+      () => {
+        if (!disposed) queueChanged((value) => value + 1);
+      },
+      (reason) => {
+        if (disposed) return;
+        setActiveReadout(null);
+        clearNative();
+        if (reason) setError(reason);
+      },
+    );
+    queueRef.current = queue;
+    const finish = (configurationId: string, id: string) => {
+      void lease
+        .send((controller) => controller.finishStageViewportDrag(configurationId, id))
         .catch(() => undefined);
     };
     const unsubscribe = subscribeStageViewportEvents(lease.leaseId, (event) => {
-      if (disposed || event.configurationId !== configuration.configurationId || released.current)
+      const configuration = configRef.current;
+      if (disposed || !configuration || event.configurationId !== configuration.configurationId)
         return;
       if (event.type === 'stage-viewport-selection') {
         if (active) return;
@@ -242,99 +177,119 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
         return;
       }
       if (event.phase === 'begin') {
-        if (
-          active ||
-          useProjectStore.getState().projectRevision !== projectRevision ||
-          useCommandStore.getState().nativeWorkingRevision !== workingRevision
-        ) {
-          finish(event.dragId);
+        if (active || !queue.canBeginFromPreview(proofRef.current?.projectRevision)) {
+          queue.clear('Stage viewport configuration was superseded.');
+          clearNative();
           return;
         }
         const nodePath = event.nodePath ?? configuration.nodePath;
         const key = JSON.stringify(nodePath);
         const target = layersRef.current.find((layer) => layer.key === key && !layer.compositionId);
         if (!target) {
-          finish(event.dragId);
+          finish(configuration.configurationId, event.dragId);
           return;
         }
-        const transaction = beginStageViewportDrag(stageId, nodePath, () => {
+        const transaction = queue.begin(nodePath, event.dragId, () => {
           active = null;
-          setReadout(null);
-          finish(event.dragId);
+          setActiveReadout(null);
+          finish(configuration.configurationId, event.dragId);
         });
         if (!transaction) {
-          finish(event.dragId);
+          finish(configuration.configurationId, event.dragId);
           return;
         }
         setError(null);
         selectNode(key, false);
-        active = { id: event.dragId, transaction };
+        active = { id: event.dragId, key, transaction };
       } else if (active?.id === event.dragId) {
         if (event.phase === 'cancel') {
           active.transaction.cancel();
           active = null;
-          setReadout(null);
+          setActiveReadout(null);
         } else if (event.phase === 'update') {
-          setReadout(event.transform ?? { position: event.position! });
+          setActiveReadout({
+            key: active.key,
+            transform: event.transform ?? { position: event.position! },
+          });
         } else if (event.phase === 'release') {
           const transaction = active.transaction;
           const transform = event.transform ?? { position: event.position! };
-          const pendingRelease = {
-            lease,
-            projectInstanceId,
-            stageId,
-            projectRevision,
-            configurationId: configuration.configurationId,
-            dragId: event.dragId,
-            workingRevision: transaction.workingRevision,
-            accepted: false,
-          };
-          released.current = pendingRelease;
-          setReadout(transform);
+          active = null;
+          setActiveReadout(null);
           const releasedAt = performance.now();
           void transaction
             .commit(transform)
             .then((result) => {
               measureProjectEdit('stage-release-to-ack', releasedAt, {
                 path: `/stages/${stageId}`,
-                sequence: projectRevision,
+                sequence: transaction.projectRevision,
                 ok: result.ok,
               });
-              pendingRelease.accepted = result.ok && result.projectChanged;
-              if (released.current === pendingRelease && (!result.ok || !result.projectChanged)) {
-                retireReleased();
-                if (!result.ok) setError(result.diagnostics[0]?.message ?? 'Stage move rejected.');
-              }
             })
             .catch((reason: unknown) => {
-              if (released.current === pendingRelease) {
-                retireReleased();
-                setError(reason instanceof Error ? reason.message : 'Stage transform rejected.');
-              }
-            })
-            .finally(() => {
-              active = null;
+              queue.clear(reason instanceof Error ? reason.message : 'Stage transform rejected.');
             });
           return true;
         }
       }
     });
-    void lease
-      .send((controller) => controller.setStageViewportEdit(configuration, resumePendingInput))
-      .catch((reason: unknown) => {
-        if (!disposed)
-          setError(reason instanceof Error ? reason.message : 'Stage Edit unavailable.');
-      });
     return () => {
       disposed = true;
       unsubscribe();
-      if (released.current?.configurationId !== configuration.configurationId)
-        active?.transaction.cancel();
-      active = null;
-      if (released.current?.configurationId !== configuration.configurationId) {
-        setReadout(null);
-      }
+      queueRef.current = null;
+      configRef.current = null;
+      queue.dispose();
+      setActiveReadout(null);
+      void lease.send((controller) => controller.setStageViewportEdit(null)).catch(() => undefined);
     };
+  }, [edit, lease, projectInstanceId, selectNode, stageId]);
+  useEffect(() => {
+    if (
+      !edit ||
+      !lease ||
+      !proof ||
+      proof.projectRevision !== projectRevision ||
+      proof.result.projectInstanceId !== projectInstanceId ||
+      workingRevision === null ||
+      proof.result.recordId !== stageId ||
+      proof.result.kind !== 'stage-preview'
+    )
+      return;
+    const previous = configRef.current;
+    if (
+      previous &&
+      previous.tool === tool &&
+      previous.axis === axis &&
+      configuredSelectionEpoch.current === selectionEpoch
+    )
+      return;
+    const configuredSelection = layersRef.current.find(
+      (layer) => layer.key === selectedKeyRef.current,
+    );
+    const selectionPath = configuredSelection
+      ? (JSON.parse(configuredSelection.key) as string[])
+      : [];
+    const configuration: StageViewportEditConfig = {
+      configurationId: previous?.configurationId ?? crypto.randomUUID(),
+      routeId: lease.leaseId,
+      projectInstanceId,
+      recordId: stageId,
+      revision: proof.result.revision,
+      tool,
+      axis,
+      selectionPath,
+      nodePath: configuredSelection && !configuredSelection.compositionId ? selectionPath : [],
+    };
+    configRef.current = configuration;
+    configuredSelectionEpoch.current = selectionEpoch;
+    void lease
+      .send((controller) => controller.setStageViewportEdit(configuration))
+      .catch((reason: unknown) => {
+        if (configRef.current !== configuration) return;
+        configRef.current = null;
+        queueRef.current?.clear();
+        setError(reason instanceof Error ? reason.message : 'Stage Edit unavailable.');
+      });
   }, [
     edit,
     lease,
@@ -342,13 +297,10 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
     projectInstanceId,
     projectRevision,
     selectionEpoch,
-    selectNode,
     stageId,
     workingRevision,
     tool,
     axis,
-    retireReleased,
-    releaseEpoch,
   ]);
   if (!stage) return <div className="p-4 text-sm text-muted-foreground">Stage not found.</div>;
   return (

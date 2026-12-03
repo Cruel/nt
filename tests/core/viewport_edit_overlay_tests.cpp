@@ -230,6 +230,60 @@ TEST_CASE("Native viewport rejects inherited, canceled and superseded moves", "[
     CHECK_FALSE(overlay.release(3));
 }
 
+TEST_CASE("Released viewport overlays compose in FIFO order over the displayed pose",
+          "[viewport-edit]")
+{
+    Fixture fixture;
+    const auto& snapshot = fixture.occurrences.snapshot();
+    const auto& stage = snapshot.stages.front();
+    const auto* child = fixture.occurrences.resolve(fixture.child);
+    REQUIRE(child);
+    const auto output = [&](const StageTransformSamples& samples) {
+        return evaluate_canvas_output(stage, snapshot.outputs.front(), {0, 0, 100, 100}, {}, {},
+                                      samples);
+    };
+    ViewportEditOverlay overlay;
+    auto base = output({});
+    REQUIRE(base);
+    REQUIRE(overlay.begin_canvas_move(stage, base.value(), child->occurrence, {50, 50}, 7));
+    REQUIRE(overlay.update({70, 60}, 7));
+    REQUIRE(overlay.promote("first", 7));
+    CHECK_FALSE(overlay.dragging());
+    const auto first = overlay.displayed_samples(7);
+    auto moved = output(first);
+    REQUIRE(moved);
+    REQUIRE(overlay.begin_canvas_move(stage, moved.value(), child->occurrence, {70, 60}, 7));
+    REQUIRE(overlay.update({80, 65}, 7));
+    REQUIRE(overlay.promote("second", 7));
+    const auto second = overlay.displayed_samples(7);
+    auto twice = output(second);
+    REQUIRE(twice);
+    CHECK(twice.value().sprites.front().corners[0].x - base.value().sprites.front().corners[0].x ==
+          Approx(30));
+    CHECK(twice.value().sprites.front().corners[0].y - base.value().sprites.front().corners[0].y ==
+          Approx(15));
+    CHECK_FALSE(overlay.samples_after_retirement(7, {"second"}));
+    REQUIRE(overlay.samples_after_retirement(7, {"first"}) == second);
+    REQUIRE(overlay.begin_canvas_move(stage, twice.value(), child->occurrence, {80, 65}, 7));
+    REQUIRE(overlay.update({90, 75}, 7));
+    const auto active = overlay.displayed_samples(7);
+    REQUIRE(overlay.rebind(snapshot, 7, 8, {"first"}));
+    CHECK(overlay.displayed_samples(8) == active);
+    overlay.cancel();
+    CHECK(overlay.displayed_samples(8) == second);
+    REQUIRE(overlay.begin_canvas_move(stage, twice.value(), child->occurrence, {80, 65}, 8));
+    REQUIRE(overlay.update({80, 65}, 8));
+    CHECK_FALSE(overlay.promote("no-effect", 8));
+    REQUIRE(overlay.begin_canvas_move(stage, twice.value(), child->occurrence, {80, 65}, 8));
+    REQUIRE(overlay.update({100, 75}, 8));
+    REQUIRE(overlay.promote("third", 8));
+    REQUIRE(overlay.discard_from("third"));
+    CHECK(overlay.displayed_samples(8) == second);
+    REQUIRE(overlay.samples_after_retirement(8, {"second"})->empty());
+    overlay.retire_prefix(1);
+    CHECK(overlay.displayed_samples(8).empty());
+}
+
 TEST_CASE("Canvas rotation and scale are local under nonuniform parent scale", "[viewport-edit]")
 {
     Fixture fixture;

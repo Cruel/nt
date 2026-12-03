@@ -5034,6 +5034,7 @@ bool EngineTooling::set_focused_stage_samples(Engine& engine, std::uint64_t gene
     engine.m_impl->m_focused_stage_samples =
         FocusedStageToolingSample{generation, view->project_instance_id, view->record_id,
                                   std::move(samples), std::move(keyed_views)};
+    engine.m_impl->m_focused_stage_sampled_frame.reset();
     return true;
 }
 
@@ -5083,12 +5084,21 @@ void EngineTooling::clear_focused_stage_overlay(Engine& engine) noexcept
 
 const RealizedStageFrame* EngineTooling::focused_stage_sampled_frame(const Engine& engine)
 {
-    const auto& impl = *engine.m_impl;
+    auto& impl = *engine.m_impl;
     const auto view = focused_stage_view(engine);
     if (!view || !impl.m_focused_stage_samples ||
-        impl.m_focused_stage_samples->generation != view->generation ||
-        !impl.m_focused_stage_sampled_frame)
+        impl.m_focused_stage_samples->generation != view->generation)
         return view ? view->frame : nullptr;
+    // A new pointer-down can arrive before the next render frame, including
+    // immediately after a release or a certified authoritative delta.
+    if (!impl.m_focused_stage_sampled_frame) {
+        const auto& sample = *impl.m_focused_stage_samples;
+        auto sampled = impl.m_focused_stage.sample_disposable(
+            sample.transforms, resolve_workspace_views(*view->frame, sample.views));
+        if (!sampled)
+            return nullptr;
+        impl.m_focused_stage_sampled_frame = std::move(sampled).value();
+    }
     return &*impl.m_focused_stage_sampled_frame;
 }
 

@@ -1,5 +1,10 @@
 import { create } from 'zustand';
 import {
+  cancelSpeculativeGesture,
+  flushSpeculativeGestures,
+  hasReleasedSpeculativeGestures,
+} from '@/commands/speculative-gesture';
+import {
   useDraftDirtyStore,
   selectDraftDirtyByTabId,
   selectDraftEntriesForTab,
@@ -113,6 +118,21 @@ export const useCloseGuardStore = create<CloseGuardStoreState>()((set, get) => (
       (tabId) => !!workbench.tabsById[tabId],
     );
     if (requestedTabIds.length === 0) return;
+    const owners = new Set<string>();
+    for (const id of requestedTabIds) {
+      const resolution = resolveSaveUnitForTab(
+        workbench.tabsById[id]!,
+        useProjectStore.getState().document,
+      );
+      if (resolution.status === 'savable') owners.add(resolution.descriptor.id);
+    }
+    cancelSpeculativeGesture();
+    if (hasReleasedSpeculativeGestures(owners)) {
+      void flushSpeculativeGestures(owners).then(() =>
+        get().requestCloseTabs(groupId, requestedTabIds, reason),
+      );
+      return;
+    }
     const requested = new Set(requestedTabIds);
     const hasDirtyTab = requestedTabIds.some((tabId) =>
       tabCloseRequiresDirtyPrompt(tabId, requested),

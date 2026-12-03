@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { StageEditor } from '@/editors/stages/StageEditor';
 import { useProjectStore } from '@/project/project-store';
 import { useCommandStore } from '@/commands/command-store';
+import { flushSpeculativeGestures } from '@/commands/speculative-gesture';
 import { dispatchStageViewportEvent } from '@/preview/stage-viewport-events';
 import { applyJsonPatch } from '@/project/json-patch';
 import { getJsonAtPointer } from '@/project/json-pointer';
@@ -18,6 +19,7 @@ const host = vi.hoisted(() => ({
     .fn<(config: StageViewportEditConfig | null, resumePendingInput?: boolean) => Promise<void>>()
     .mockResolvedValue(undefined),
   finish: vi.fn().mockResolvedValue(undefined),
+  clear: vi.fn().mockResolvedValue(undefined),
   deferApply: false,
   publish: null as (() => void) | null,
   fail: null as ((message: string) => void) | null,
@@ -30,6 +32,7 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
       command({
         setStageViewportEdit: host.configure,
         finishStageViewportDrag: host.finish,
+        clearStageViewportOverlays: host.clear,
       }),
   } as unknown as PreviewHostLease;
   return {
@@ -84,6 +87,7 @@ describe('Stage editor viewport command boundary', () => {
   beforeEach(() => {
     host.configure.mockClear();
     host.finish.mockClear();
+    host.clear.mockClear();
     host.deferApply = false;
     host.publish = null;
     host.fail = null;
@@ -204,7 +208,7 @@ describe('Stage editor viewport command boundary', () => {
     );
     expect(useCommandStore.getState().history.entries).toHaveLength(1);
     const current = await editConfiguration();
-    expect(current.configurationId).not.toBe(config.configurationId);
+    expect(current.configurationId).toBe(config.configurationId);
     act(() => emit(current, 'two', { phase: 'begin' }));
     act(() => emit(current, 'two', { phase: 'update', position: [99, 99, 0] }));
     await act(async () => {
@@ -233,7 +237,7 @@ describe('Stage editor viewport command boundary', () => {
     expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([20, 30, 0]);
     expect(window.noveltea.nativeProjectPatch).toHaveBeenCalledTimes(1);
     expect(useCommandStore.getState().history.entries).toHaveLength(1);
-    expect((await editConfiguration()).configurationId).not.toBe(config.configurationId);
+    expect(host.configure).not.toHaveBeenCalled();
   });
 
   it('rejects a release when the native working revision changes during the gesture', async () => {
@@ -251,6 +255,123 @@ describe('Stage editor viewport command boundary', () => {
     expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([0, 0, 0]);
     expect(window.noveltea.nativeProjectPatch).not.toHaveBeenCalled();
     expect(useCommandStore.getState().history.entries).toHaveLength(0);
+  });
+
+  it('samples consecutive releases before native acknowledgment and drains FIFO before Undo', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    host.deferApply = true;
+    const patch = vi.mocked(window.noveltea.nativeProjectPatch);
+    const original = patch.getMockImplementation()!;
+    let acknowledge!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      acknowledge = resolve;
+    });
+    patch.mockImplementationOnce(async (...args) => {
+      await gate;
+      return original(...args);
+    });
+    act(() => {
+      emit(config, 'one', { phase: 'begin' });
+      emit(config, 'one', { phase: 'release', position: [10, 0, 0] });
+    });
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    act(() => {
+      emit(config, 'two', { phase: 'begin' });
+      emit(config, 'two', { phase: 'release', position: [20, 0, 0] });
+      emit(config, 'three', { phase: 'begin' });
+      emit(config, 'three', { phase: 'update', position: [30, 0, 0] });
+    });
+    expect(screen.getByText('30, 0, 0')).toBeTruthy();
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([0, 0, 0]);
+    await act(async () => {
+      const undo = useCommandStore.getState().undoAsync();
+      emit(config, 'three', { phase: 'release', position: [30, 0, 0] });
+      acknowledge();
+      expect((await undo).ok).toBe(true);
+    });
+    expect(patch.mock.calls.map((call) => call[1])).toEqual([0, 1, 2]);
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+    expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([10, 0, 0]);
+  });
+
+  it('flushes released gestures for the Stage owner, without committing an active drag', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    host.deferApply = true;
+    const patch = vi.mocked(window.noveltea.nativeProjectPatch);
+    const original = patch.getMockImplementation()!;
+    let acknowledge!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      acknowledge = resolve;
+    });
+    patch.mockImplementationOnce(async (...args) => {
+      await gate;
+      return original(...args);
+    });
+    act(() => {
+      emit(config, 'one', { phase: 'begin' });
+      emit(config, 'one', { phase: 'release', position: [10, 0, 0] });
+      emit(config, 'two', { phase: 'begin' });
+      emit(config, 'two', { phase: 'release', position: [20, 0, 0] });
+      emit(config, 'three', { phase: 'begin' });
+      emit(config, 'three', { phase: 'update', position: [30, 0, 0] });
+    });
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      let flushed = false;
+      const barrier = flushSpeculativeGestures(new Set(['record:stages:hall'])).then(() => {
+        flushed = true;
+      });
+      expect(host.finish).toHaveBeenCalledWith(config.configurationId, 'three');
+      await Promise.resolve();
+      expect(flushed).toBe(false);
+      acknowledge();
+      await barrier;
+      expect(flushed).toBe(true);
+    });
+    expect(patch.mock.calls.map((call) => call[1])).toEqual([0, 1]);
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+    expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([20, 0, 0]);
+  });
+
+  it('drops dependent releases and cancels active input when the first command fails', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    host.deferApply = true;
+    const patch = vi.mocked(window.noveltea.nativeProjectPatch);
+    let reject!: (error: Error) => void;
+    patch.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, rejectPromise) => {
+          reject = rejectPromise;
+        }),
+    );
+    act(() => {
+      emit(config, 'one', { phase: 'begin' });
+      emit(config, 'one', { phase: 'release', position: [10, 0, 0] });
+    });
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    act(() => {
+      emit(config, 'two', { phase: 'begin' });
+      emit(config, 'two', { phase: 'release', position: [20, 0, 0] });
+      emit(config, 'three', { phase: 'begin' });
+      emit(config, 'three', { phase: 'update', position: [30, 0, 0] });
+    });
+    await act(async () => reject(new Error('Native patch failed')));
+    await waitFor(() => expect(host.clear).toHaveBeenCalledWith(config.configurationId));
+    expect(host.finish).toHaveBeenCalledWith(config.configurationId, 'three');
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(useCommandStore.getState().history.entries).toHaveLength(0);
+    expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([0, 0, 0]);
+    expect(screen.getByRole('alert')).toBeTruthy();
   });
 
   it('keeps the gesture and final sample through delayed focused publication', async () => {
@@ -278,11 +399,8 @@ describe('Stage editor viewport command boundary', () => {
     expect(host.finish).not.toHaveBeenCalled();
     expect(host.configure).not.toHaveBeenCalled();
     act(() => host.publish?.());
-    await waitFor(() =>
-      expect(host.finish).toHaveBeenCalledWith(config.configurationId, 'delayed', true),
-    );
-    expect((await editConfiguration()).configurationId).not.toBe(config.configurationId);
-    expect(host.configure.mock.calls.at(-1)?.[1]).toBe(true);
+    expect(host.finish).not.toHaveBeenCalled();
+    expect(host.configure).not.toHaveBeenCalled();
     expect(host.configure).not.toHaveBeenCalledWith(null);
   });
 
@@ -296,10 +414,10 @@ describe('Stage editor viewport command boundary', () => {
     await act(async () => emit(config, 'failed', { phase: 'release', position: [30, 40, 0] }));
     expect(host.finish).not.toHaveBeenCalled();
     act(() => host.fail?.('Preview build failed'));
-    expect(host.finish).toHaveBeenCalledWith(config.configurationId, 'failed', false);
+    expect(host.clear).toHaveBeenCalledWith(config.configurationId);
     expect(screen.getByRole('alert')).toHaveTextContent('Preview build failed');
     act(() => host.publish?.());
-    expect((await editConfiguration()).configurationId).not.toBe(config.configurationId);
+    expect((await editConfiguration()).configurationId).toBe(config.configurationId);
   });
 
   it('creates root and child nodes, removes only the authored subtree, and undoes removal', async () => {

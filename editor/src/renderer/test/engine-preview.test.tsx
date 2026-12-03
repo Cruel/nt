@@ -138,7 +138,7 @@ async function resolveLatest(editorPort: FakePort, previewPort: FakePort, type: 
 }
 
 describe('EnginePreview', () => {
-  it('buffers only accepted Stage releases and revokes a failed Edit configuration', async () => {
+  it('forwards Stage input immediately after releases and revokes a failed Edit configuration', async () => {
     render(<iframe title="Stage transport" />);
     const iframe = screen.getByTitle('Stage transport') as HTMLIFrameElement;
     const onMessage = vi.fn(() => false);
@@ -194,15 +194,17 @@ describe('EnginePreview', () => {
     previewPort.postMessage({ ...release, dragId: 'accepted' });
     const sent = editorPort.sent.length;
     result.current.sendStageInput(input);
-    expect(editorPort.sent).toHaveLength(sent);
+    expect(editorPort.sent).toHaveLength(sent + 1);
+    expect(editorPort.sent.at(-1)).toMatchObject({ type: 'stage-viewport-input', ...input });
     const replacement = {
       ...config,
       configurationId: 'stage-edit-2',
       revision: 'sha256:' + '2'.repeat(64),
     };
-    const changed = result.current.setStageViewportEdit(replacement, true);
+    const changed = result.current.setStageViewportEdit(replacement);
     await resolveLatest(editorPort, previewPort, 'set-stage-viewport-edit');
     await changed;
+    result.current.sendStageInput({ ...input, configurationId: replacement.configurationId });
     expect(editorPort.sent.at(-1)).toMatchObject({
       type: 'stage-viewport-input',
       ...input,

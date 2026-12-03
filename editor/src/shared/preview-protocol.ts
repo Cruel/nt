@@ -1013,6 +1013,7 @@ export type EditorToPreviewMessage =
       requestId: string;
       applySequence: number;
       document: FocusedRecordPreviewDocument;
+      retiredOverlayIds?: string[];
     }
   | {
       version: 1;
@@ -1035,6 +1036,12 @@ export type EditorToPreviewMessage =
       requestId: string;
       configurationId: string;
       dragId: string;
+    }
+  | {
+      version: 1;
+      type: 'clear-stage-viewport-overlays';
+      requestId: string;
+      configurationId: string;
     }
   | { version: 1; type: 'request-preview-state'; requestId: string }
   | { version: 1; type: 'set-engine-settings'; requestId: string; settings: EnginePreviewSettings }
@@ -2633,7 +2640,16 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
         typeof value.applySequence === 'number' &&
         Number.isSafeInteger(value.applySequence) &&
         value.applySequence >= 0 &&
-        focusedRecordPreviewDocumentSchema.safeParse(value.document).success
+        focusedRecordPreviewDocumentSchema.safeParse(value.document).success &&
+        (value.retiredOverlayIds === undefined ||
+          (isRecord(value.document) &&
+            value.document.kind === 'stage-preview' &&
+            Array.isArray(value.retiredOverlayIds) &&
+            value.retiredOverlayIds.length <= 8192 &&
+            value.retiredOverlayIds.every(
+              (id) => typeof id === 'string' && id.length > 0 && id.length <= 16384,
+            ) &&
+            new Set(value.retiredOverlayIds).size === value.retiredOverlayIds.length))
       );
     case 'apply-stage-transform-delta':
       return (
@@ -2650,6 +2666,8 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
       return value.configuration === null || isStageViewportEditConfig(value.configuration);
     case 'finish-stage-viewport-drag':
       return typeof value.configurationId === 'string' && typeof value.dragId === 'string';
+    case 'clear-stage-viewport-overlays':
+      return typeof value.configurationId === 'string';
     case 'set-engine-settings':
       return isEnginePreviewSettings(value.settings);
     case 'set-preview-activity':

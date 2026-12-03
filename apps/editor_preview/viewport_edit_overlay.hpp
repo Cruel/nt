@@ -70,10 +70,33 @@ public:
     [[nodiscard]] bool update(Vec2 pointer, std::uint64_t generation);
     [[nodiscard]] core::StageTransformSamples samples(std::uint64_t generation) const;
     [[nodiscard]] std::optional<Move> release(std::uint64_t generation);
+    [[nodiscard]] std::optional<core::TransformOverride> promote(std::string id,
+                                                                 std::uint64_t generation);
+    [[nodiscard]] core::StageTransformSamples displayed_samples(std::uint64_t generation) const;
+    [[nodiscard]] std::optional<core::StageTransformSamples>
+    samples_after_retirement(std::uint64_t generation, const std::vector<std::string>& ids) const;
+    void retire_prefix(std::size_t count);
+    [[nodiscard]] bool discard_from(std::string_view id);
+    [[nodiscard]] bool rebind(const core::StageSnapshot& snapshot, std::uint64_t previous,
+                              std::uint64_t next, const std::vector<std::string>& retired);
+    void clear() noexcept
+    {
+        cancel();
+        m_released.clear();
+    }
     void cancel() noexcept { m_drag.reset(); }
     [[nodiscard]] bool dragging() const noexcept { return m_drag.has_value(); }
 
 private:
+    struct Released {
+        std::string id;
+        std::uint64_t generation;
+        core::AuthoredStageNodeId source;
+        core::StageOccurrenceId occurrence;
+        core::TransformOverride transform;
+    };
+    std::vector<Released> m_released;
+
     struct Drag {
         Move move;
         Vec3 original;

@@ -1,4 +1,5 @@
 import { projectEdits } from '@/commands/project-editing';
+import { cancelSpeculativeGesture, flushSpeculativeGestures } from '@/commands/speculative-gesture';
 import { UntrackedAssetsDialog } from '@/assets/UntrackedAssetsDialog';
 import {
   dismissAssetCandidates,
@@ -795,7 +796,11 @@ export function WorkspacePage() {
     reason: 'debounce' | 'close-project' | 'window-close' | 'switch-project',
   ) {
     cancelScheduledProjectEditorMetadataFlush();
-    const run = () => performProjectEditorMetadataFlush(reason);
+    if (reason !== 'debounce') cancelSpeculativeGesture();
+    const run = async () => {
+      if (reason !== 'debounce') await flushSpeculativeGestures();
+      return performProjectEditorMetadataFlush(reason);
+    };
     const pending = metadataFlushPromiseRef.current.then(run, run);
     metadataFlushPromiseRef.current = pending;
     return pending;
@@ -1947,6 +1952,7 @@ export function WorkspacePage() {
   }
 
   async function saveActiveProjectUnit() {
+    cancelSpeculativeGesture();
     setDismissedExternalConflict(null);
     const activeWorkbench = useWorkbenchStore.getState();
     const selected = activeWorkbench.groupsById[activeWorkbench.activeGroupId]?.activeTabId;
@@ -1968,6 +1974,8 @@ export function WorkspacePage() {
       const resolution = activeTab
         ? resolveSaveUnitForTab(activeTab, useProjectStore.getState().document)
         : null;
+      if (resolution?.status === 'savable')
+        await flushSpeculativeGestures(new Set([resolution.descriptor.id]));
       if (
         resolution?.status === 'savable' &&
         !(await flushNativeFields(resolution.descriptor.id))
@@ -2056,9 +2064,11 @@ export function WorkspacePage() {
   }, [addTimelineEntry, setBottomPanelVisible, setDiagnostics, setStatusMessage]);
 
   async function saveAllProjectUnits(additionalNativeOwners: readonly string[] = []) {
+    cancelSpeculativeGesture();
     if (!project) return false;
     setProjectSaving(true);
     try {
+      await flushSpeculativeGestures();
       const flushed = await projectEdits.flush();
       const unresolved = unresolvedNativeFieldOwners();
       if (!flushed && (unresolved.unattributed || unresolved.saveUnitIds.size === 0)) {

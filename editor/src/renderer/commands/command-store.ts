@@ -5,7 +5,11 @@ import {
 } from '@/project/authoring-dependency-graph-runtime';
 import { applyJsonPatch, type JsonPatchOperation } from '@/project/json-patch';
 import { flushNativeFields } from './native-field-drafts';
-import { cancelSpeculativeGesture } from './speculative-gesture';
+import {
+  cancelSpeculativeGesture,
+  clearSpeculativeGestures,
+  flushSpeculativeGestures,
+} from './speculative-gesture';
 import { measureProjectEdit } from './project-edit-timings';
 import { capturePendingInputCommit, usePendingInputStore } from '@/workbench/pending-input-store';
 import {
@@ -102,7 +106,10 @@ interface CommandStoreState {
   enableNativeCommandMode: (workingRevision: number) => void;
   executeCommandAsync: (
     request: CommandRequest | (() => CommandRequest),
-    options?: { bufferedField?: boolean },
+    options?: {
+      bufferedField?: boolean;
+      onPublishing?: (workingRevision: number, projectRevision: number) => void;
+    },
   ) => Promise<CommandExecutionResult>;
   saveNativeUnitAsync: (
     saveUnitIds: string | string[],
@@ -369,6 +376,7 @@ async function submitNativeCommand(
   patches: readonly import('@/project/json-patch').JsonPatchOperation[],
   kind: 'command' | 'undo' | 'redo',
   layoutCopySources?: Record<string, string>,
+  onPublishing?: (workingRevision: number, projectRevision: number) => void,
 ): Promise<CommandExecutionResult> {
   const state = useCommandStore.getState();
   const revision = state.nativeWorkingRevision;
@@ -729,6 +737,7 @@ async function submitNativeCommand(
       );
     const accepted =
       kind === 'command' ? groupAcknowledgedEditSession(confirmed.result) : confirmed.result;
+    if (accepted.projectChanged) onPublishing?.(workingRevision, generation + 1);
     if (accepted.projectChanged && !applyBusResult(accepted, kind, dirtyIndex))
       throw new Error('Native Project accepted a change that the editor cannot publish.');
     if (savedBaseline) {
@@ -1080,6 +1089,10 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
     });
   },
   useNativeDiskUnitAsync: async (saveUnitId, onAcknowledged, mode = 'conflicts') => {
+    clearSpeculativeGestures(
+      'Stage viewport edits invalidated by disk reconciliation.',
+      saveUnitId,
+    );
     if (get().nativeWorkingRevision === null) return nativeOnlyResult('Not a native Project.');
     return queueNativeCommand(async () => {
       const project = useProjectStore.getState();
@@ -1211,6 +1224,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         proposal.historyEntry?.patches ?? [],
         'command',
         layoutSourceFromRequest(resolvedRequest),
+        options?.onPublishing,
       );
     });
   },
@@ -1524,6 +1538,8 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
     // are flushed. A native inverse-Patch benchmark alone cannot measure it.
     const undoStartedAt = performance.now();
     const { projectSessionId, projectInstanceId } = useProjectStore.getState();
+    await flushSpeculativeGestures();
+    clearSpeculativeGestures();
     const fieldsFlushed = await flushNativeFields();
     measureProjectEdit('undo-field-flush', undoStartedAt, {
       path: '/',
@@ -1557,6 +1573,8 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
     if (get().nativeWorkingRevision === null)
       return nativeOnlyResult('Native Project session is required.');
     const { projectSessionId, projectInstanceId } = useProjectStore.getState();
+    await flushSpeculativeGestures();
+    clearSpeculativeGestures();
     if (!(await flushNativeFields()))
       return nativeOnlyResult('A pending field edit must be resolved before Redo.');
     if (hasUnresolvedRawInput())

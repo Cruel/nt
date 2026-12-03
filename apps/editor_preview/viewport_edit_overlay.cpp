@@ -451,4 +451,114 @@ std::optional<ViewportEditOverlay::Move> ViewportEditOverlay::release(std::uint6
     return std::move(drag->move);
 }
 
+std::optional<core::TransformOverride> ViewportEditOverlay::promote(std::string id,
+                                                                    std::uint64_t generation)
+{
+    if (id.empty() || std::ranges::any_of(m_released, [&](const auto& entry) {
+            return entry.id == id || entry.generation != generation;
+        })) {
+        cancel();
+        return std::nullopt;
+    }
+    auto sampled = samples(generation);
+    auto move = release(generation);
+    if (!move)
+        return std::nullopt;
+    const auto& [occurrence, transform] = *sampled.begin();
+    m_released.push_back({std::move(id), generation, move->source, occurrence, transform});
+    return transform;
+}
+
+std::optional<core::StageTransformSamples>
+ViewportEditOverlay::samples_after_retirement(std::uint64_t generation,
+                                              const std::vector<std::string>& ids) const
+{
+    if (ids.size() > m_released.size())
+        return std::nullopt;
+    for (std::size_t i = 0; i < ids.size(); ++i)
+        if (m_released[i].id != ids[i] || m_released[i].generation != generation)
+            return std::nullopt;
+    core::StageTransformSamples result;
+    const auto compose = [&](core::StageOccurrenceId occurrence,
+                             const core::TransformOverride& sample) {
+        auto& target = result[occurrence];
+        if (sample.position)
+            target.position = sample.position;
+        if (sample.rotation)
+            target.rotation = sample.rotation;
+        if (sample.scale)
+            target.scale = sample.scale;
+    };
+    for (std::size_t i = ids.size(); i < m_released.size(); ++i) {
+        const auto& entry = m_released[i];
+        if (entry.generation != generation)
+            return std::nullopt;
+        compose(entry.occurrence, entry.transform);
+    }
+    for (const auto& [occurrence, sample] : samples(generation))
+        compose(occurrence, sample);
+    return result;
+}
+
+core::StageTransformSamples ViewportEditOverlay::displayed_samples(std::uint64_t generation) const
+{
+    return samples_after_retirement(generation, {}).value_or(core::StageTransformSamples{});
+}
+
+void ViewportEditOverlay::retire_prefix(std::size_t count)
+{
+    if (count <= m_released.size())
+        m_released.erase(m_released.begin(), m_released.begin() + count);
+}
+
+bool ViewportEditOverlay::discard_from(std::string_view id)
+{
+    const auto entry =
+        std::ranges::find_if(m_released, [&](const auto& item) { return item.id == id; });
+    if (entry == m_released.end())
+        return false;
+    m_released.erase(entry, m_released.end());
+    cancel();
+    return true;
+}
+
+bool ViewportEditOverlay::rebind(const core::StageSnapshot& snapshot, std::uint64_t previous,
+                                 std::uint64_t next, const std::vector<std::string>& retired)
+{
+    if (!samples_after_retirement(previous, retired))
+        return false;
+    auto released = m_released;
+    released.erase(released.begin(), released.begin() + retired.size());
+    auto drag = m_drag;
+    const auto resolve =
+        [&](const core::AuthoredStageNodeId& source) -> std::optional<core::StageOccurrenceId> {
+        std::optional<core::StageOccurrenceId> occurrence;
+        for (const auto& stage : snapshot.stages)
+            for (const auto& node : stage.nodes)
+                if (node.authored == source && node.key.address.composition_instances.empty()) {
+                    if (occurrence)
+                        return std::nullopt;
+                    occurrence = node.occurrence;
+                }
+        return occurrence;
+    };
+    for (auto& entry : released) {
+        auto occurrence = resolve(entry.source);
+        if (!occurrence)
+            return false;
+        entry.occurrence = *occurrence;
+        entry.generation = next;
+    }
+    if (drag) {
+        auto occurrence = resolve(drag->move.source);
+        if (!occurrence || drag->generation != previous)
+            return false;
+        drag->move.occurrence = *occurrence;
+        drag->generation = next;
+    }
+    m_released = std::move(released);
+    m_drag = std::move(drag);
+    return true;
+}
+
 } // namespace noveltea::editor_preview

@@ -1,4 +1,5 @@
 import { useCommandStore } from '@/commands/command-store';
+import { flushSpeculativeGestures } from '@/commands/speculative-gesture';
 import { measureProjectEdit } from '@/commands/project-edit-timings';
 import {
   NATIVE_FIELD_DRAFT_SCHEMA,
@@ -436,17 +437,19 @@ export async function saveActiveSaveUnit(
     requireExactSaveUnit?: boolean;
   } = {},
 ): Promise<ProjectSaveCoordinatorResult> {
-  const projectState = useProjectStore.getState();
+  const initialProjectState = useProjectStore.getState();
   const tab = activeTab();
   // An explicit save-unit request (including settings autosave) is independent
   // of the focused tab. A non-content tool must not turn it into a no-op.
   const resolution = explicitSaveUnitId
     ? null
     : tab
-      ? resolveSaveUnitForTab(tab, projectState.document)
+      ? resolveSaveUnitForTab(tab, initialProjectState.document)
       : undefined;
   const saveUnitId =
     explicitSaveUnitId ?? (resolution?.status === 'savable' ? resolution.descriptor.id : null);
+  if (saveUnitId) await flushSpeculativeGestures(new Set([saveUnitId]));
+  const projectState = useProjectStore.getState();
   const unresolvedFields = unresolvedNativeFieldOwners();
   if (
     saveUnitId &&
@@ -632,6 +635,7 @@ export async function saveAllSaveUnits(
   blockedFieldSaveUnitIds: readonly SaveUnitId[] = [],
   additionalNativeOwners: readonly string[] = [],
 ): Promise<ProjectSaveCoordinatorResult> {
+  await flushSpeculativeGestures();
   const unresolvedFields = unresolvedNativeFieldOwners();
   const blockedOwners = uniqueSorted([...blockedFieldSaveUnitIds, ...unresolvedFields.saveUnitIds]);
   const projectState = useProjectStore.getState();

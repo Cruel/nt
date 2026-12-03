@@ -112,7 +112,8 @@ describe('Stage viewport widget gesture transport', () => {
       nativeExportAvailable: () => true,
       releaseFocusedStagingController: vi.fn(),
       rejectSupersededFocusedCommand: vi.fn(),
-      stageDrag: { released: true, dragId: 'newer' },
+      stageDrag: { dragId: 'active' },
+      stageReleasedIds: ['older', 'newer'],
       stageEditConfiguration: { projectInstanceId: 'project', recordId: 'hall', revision: base },
     });
     vm.runInContext(widget.slice(start, end), context);
@@ -143,7 +144,8 @@ describe('Stage viewport widget gesture transport', () => {
       applySequence: 5,
       result: { disposition: 'applied', revision: next, resourceStageGeneration: 7 },
     });
-    expect(context.stageDrag.dragId).toBe('newer');
+    expect(context.stageDrag.dragId).toBe('active');
+    expect(context.stageReleasedIds).toEqual(['newer']);
     expect(context.stageEditConfiguration.revision).toBe(next);
     ccall.mockReturnValue(0);
     send.mockClear();
@@ -154,7 +156,7 @@ describe('Stage viewport widget gesture transport', () => {
       ok: false,
       errorCode: 'focused-preview.delta-rejected',
     });
-    expect(context.stageDrag.dragId).toBe('newer');
+    expect(context.stageDrag.dragId).toBe('active');
   });
 
   it('samples parent-owned input without ever capturing the pointer in the iframe', () => {
