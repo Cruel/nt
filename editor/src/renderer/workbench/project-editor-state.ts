@@ -613,6 +613,26 @@ export function currentRecoveryDirtySaveUnitIds(): Set<string> {
   return new Set(currentRecoveryDirtyPathsBySaveUnit().keys());
 }
 
+const noCrossOwnerDirtyUnits: ReadonlySet<string> = new Set();
+
+/** Native paths already cover every static tab descriptor. Only exact
+ * Interactable Instances have dynamic cross-owner attribution; do not walk
+ * the recovery journal or command history for ordinary record edits. */
+export function currentTabRecoveryDirtySaveUnitIds(): ReadonlySet<string> {
+  const index = useProjectStore.getState().nativeDirtyIndex;
+  if (!index) return currentRecoveryDirtySaveUnitIds();
+  if (!index.instancePaths.size) return noCrossOwnerDirtyUnits;
+  return new Set(
+    [...currentRecoveryDirtyPathsBySaveUnit()]
+      .filter(([, paths]) =>
+        [...paths].some(
+          (path) => path === '/interactableInstances' || path.startsWith('/interactableInstances/'),
+        ),
+      )
+      .map(([id]) => id),
+  );
+}
+
 export function buildEditorProjectStateSnapshot(
   options: { includeRecovery?: boolean } = {},
 ): EditorProjectState {

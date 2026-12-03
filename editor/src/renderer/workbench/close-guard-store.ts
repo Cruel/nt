@@ -17,7 +17,7 @@ import {
 import { useWorkbenchStore } from './workbench-store';
 import { resolveSaveUnitForTab } from '@/project/save-unit-registry';
 import { selectPendingSaveUnitIds, usePendingInputStore } from './pending-input-store';
-import { currentRecoveryDirtySaveUnitIds } from './project-editor-state';
+import { currentTabRecoveryDirtySaveUnitIds } from './project-editor-state';
 
 export type CloseTabsReason = 'close' | 'close-all' | 'close-others' | 'close-right';
 
@@ -76,7 +76,7 @@ export function tabCloseRequiresDirtyPrompt(
   )
     return true;
   const pendingSaveUnitIds = selectPendingSaveUnitIds(usePendingInputStore.getState());
-  const recoveryDirtySaveUnitIds = currentRecoveryDirtySaveUnitIds();
+  const recoveryDirtySaveUnitIds = currentTabRecoveryDirtySaveUnitIds();
   const dirty = getTabDirtyState(
     tab,
     project.document,

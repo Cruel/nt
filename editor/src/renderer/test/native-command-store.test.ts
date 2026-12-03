@@ -18,6 +18,7 @@ import { resolveProjectComments } from '../project/project-comment-confirmation'
 import { startAuthoringDependencyGraphService } from '../project/authoring-dependency-graph-runtime';
 import { nativeRendererGraphService } from '../project/native-authoring-graph-runtime';
 import { fixturePatchAck } from '../test-support/patch-ack-fixture';
+import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
 
 const sessionId = '5b33af83-d804-444c-b0dc-e8f10e4d03a0';
 const newSessionId = 'ed60bb33-e19e-4569-bf3c-08ab72bef3c4';
@@ -76,6 +77,30 @@ function patchAck(name: string, revision: number, accepted = true) {
 }
 
 describe('native-backed renderer commands', () => {
+  it.each(['stages', 'compositions'] as const)(
+    'routes structural %s create and redo to the canonical native owner',
+    async (collection) => {
+      const fixture = admitNativeRendererCommandFixture(createAuthoringProject());
+      const id = 'spatial-test';
+      const created = await useCommandStore.getState().executeCommandAsync({
+        type: 'entity.createRecord',
+        payload: { collection, entityId: id, label: 'Spatial test' },
+        originSaveUnitId: 'workflow:new-entity',
+        persistencePolicy: 'auto-commit',
+      });
+      expect(created.ok, JSON.stringify(created.diagnostics)).toBe(true);
+      expect(fixture.save.mock.calls[0]?.[3]?.structuralPathsByOwner).toHaveProperty(
+        [`${collection}/${id}`],
+        ['/'],
+      );
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+      expect(fixture.save.mock.calls[2]?.[3]?.structuralPathsByOwner).toHaveProperty(
+        [`${collection}/${id}`],
+        ['/'],
+      );
+    },
+  );
   it('publishes native dirty-owner deltas only after acknowledgment and clears a reverted field', async () => {
     setProject();
     useProjectStore.getState().syncNativeDirtyOwners({ editor: ['/editor/tags'] });

@@ -1047,6 +1047,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
         keepMine: true,
       });
       expect(retried.accepted, retried.error).toBe(true);
+      expect(retried.dirtyOwnerPaths).toEqual({});
       expect(await roomBytes(root, roomA)).toContain('My overlapping edit');
       expect(await roomBytes(root, roomB)).toContain('Second owner edit');
 

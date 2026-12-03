@@ -28,7 +28,7 @@ import { MUTATION_SURFACE_ATTRIBUTIONS } from '@/project/save-unit-registry';
 import { saveActiveSaveUnit } from '@/project/project-save-coordinator';
 import {
   buildCurrentEditorRecoveryState,
-  currentRecoveryDirtySaveUnitIds,
+  currentTabRecoveryDirtySaveUnitIds,
   buildEditorProjectStateSnapshot,
   discardLoadedRecoverySaveUnits,
   editorProjectStateFromProject,
@@ -65,7 +65,7 @@ export function DirtyCloseDialog() {
     [pendingInputEntries],
   );
   const recoveryDirtySaveUnitIds = pendingClose
-    ? currentRecoveryDirtySaveUnitIds()
+    ? currentTabRecoveryDirtySaveUnitIds()
     : new Set<string>();
   const unresolvedFieldSaveUnitIds = unresolvedNativeFieldOwners().saveUnitIds;
   const clearDraftDirtyForTab = useDraftDirtyStore((state) => state.clearDraftDirtyForTab);
