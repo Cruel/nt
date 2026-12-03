@@ -73,6 +73,17 @@ const makeDocument = (space) => {
                   transform: { position: [960, 540, 0] },
                   bounds: { x: -100, y: -100, width: 200, height: 200 },
                 },
+            world
+              ? {
+                  id: 'other',
+                  transform: { position: [-2, 0, -4] },
+                  mesh: { primitive: 'plane', size: [0.5, 0.5, 1] },
+                }
+              : {
+                  id: 'other',
+                  transform: { position: [480, 540, 0] },
+                  bounds: { x: -60, y: -60, width: 120, height: 120 },
+                },
           ],
         },
       ],
@@ -273,6 +284,84 @@ async function main() {
       space + ' release',
     );
     const transform = released.transform ?? { position: released.position };
+    // No native acknowledgment or reconfiguration is sent here. A subsequent
+    // pointer-down must sample the released pose, not the committed base.
+    const dragAgain = async (fromX, fromY, dx, dy, earlier, label) => {
+      win.webContents.sendInputEvent({
+        type: 'mouseDown',
+        x: fromX,
+        y: fromY,
+        button: 'left',
+        clickCount: 1,
+      });
+      const began = await wait(
+        (m) =>
+          m.type === 'stage-viewport-drag' &&
+          m.configurationId === space &&
+          m.phase === 'begin' &&
+          Number(m.dragId) > Number(earlier),
+        label + ' begin without acknowledgment',
+      );
+      win.webContents.sendInputEvent({
+        type: 'mouseMove',
+        x: fromX + dx,
+        y: fromY + dy,
+        modifiers: ['leftButtonDown'],
+      });
+      await wait(
+        (m) =>
+          m.type === 'stage-viewport-drag' && m.dragId === began.dragId && m.phase === 'update',
+        label + ' update',
+      );
+      win.webContents.sendInputEvent({
+        type: 'mouseUp',
+        x: fromX + dx,
+        y: fromY + dy,
+        button: 'left',
+        clickCount: 1,
+      });
+      return wait(
+        (m) =>
+          m.type === 'stage-viewport-drag' && m.dragId === began.dragId && m.phase === 'release',
+        label + ' release',
+      );
+    };
+    const second = await dragAgain(x + 40, y + 20, 20, 10, released.dragId, space + ' same node');
+    const secondTransform = second.transform ?? { position: second.position };
+    const basePosition = world ? [0, 0, -4] : [960, 540, 0];
+    for (let axis = 0; axis < 2; axis++) {
+      const firstDisplacement = transform.position[axis] - basePosition[axis];
+      const secondDisplacement = secondTransform.position[axis] - basePosition[axis];
+      assert.ok(
+        Math.abs(secondDisplacement - 1.5 * firstDisplacement) < 0.01,
+        space + ' second drag must accumulate from the first displayed pose',
+      );
+    }
+    // The Canvas fixture has bounds but no image resource. Select the second
+    // node through the ordinary Edit configuration (same lease and revision).
+    await send({
+      type: 'set-stage-viewport-edit',
+      configuration: {
+        configurationId: space,
+        routeId: 'cert-route',
+        projectInstanceId: document.projectInstanceId,
+        recordId: document.recordId,
+        revision,
+        nodePath: ['other'],
+        selectionPath: ['other'],
+        tool: 'move',
+        axis: 'free',
+      },
+    });
+    const otherX = world
+      ? Math.round(x - height / (2 * Math.tan(Math.PI / 6)) / 2)
+      : Math.round(width / 4);
+    const third = await dragAgain(otherX, y, -10, 10, second.dragId, space + ' different node');
+    const thirdTransform = third.transform ?? { position: third.position };
+    assert.notDeepEqual(
+      thirdTransform.position,
+      document.data.stages[0].nodes[2].transform.position,
+    );
     // A base update without retirement must not discard the pending speculative sample.
     // A retirement of an unknown ID must fail without consuming it.
     const unrelated = await send(delta({ position: world ? [0, 0, -4] : [960, 540, 0] }));
@@ -284,6 +373,18 @@ async function main() {
     const applied = await send(delta(transform, [released.dragId]));
     assert.equal(applied.resourceStageGeneration, full.resourceStageGeneration);
     revision = applied.revision;
+    const appliedSecond = await send(delta(secondTransform, [second.dragId]));
+    revision = appliedSecond.revision;
+    // Compatible full replacement retires the last queued overlay by identity.
+    document.revision = sha(revision + 'compatible');
+    document.data.stages[0].nodes[1].transform = secondTransform;
+    document.data.stages[0].nodes[2].transform = thirdTransform;
+    await send({
+      type: 'apply-focused-editor-document',
+      document,
+      retiredOverlayIds: [third.dragId],
+    });
+    revision = document.revision;
     // A previously retired overlay cannot be retired again.
     assert.equal(
       (await send(delta(transform, [released.dragId]), false)).errorCode,
@@ -291,9 +392,28 @@ async function main() {
     );
     // Full document replacement remains usable after a rejected delta.
     document.revision = sha(revision + 'fallback');
-    document.data.stages[0].nodes[1].transform = transform;
+    document.data.stages[0].nodes[1].transform = secondTransform;
     await send({ type: 'apply-focused-editor-document', document });
+    revision = document.revision;
+    const abandoned = await dragAgain(
+      otherX - 10,
+      y + 10,
+      -10,
+      10,
+      third.dragId,
+      space + ' lease loss',
+    );
     await send({ type: 'set-stage-viewport-edit', configuration: null });
+    assert.equal(
+      (
+        await send(
+          delta(abandoned.transform ?? { position: abandoned.position }, [abandoned.dragId]),
+          false,
+        )
+      ).errorCode,
+      'focused-preview.delta-rejected',
+      'lease loss must clear the old speculative overlay',
+    );
   }
   console.log('PASS: optimized Electron/WASM Stage transform delta certification');
   win.destroy();
