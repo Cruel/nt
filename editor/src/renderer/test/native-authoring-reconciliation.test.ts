@@ -1811,13 +1811,37 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
         ])
       ).accepted,
     ).toBe(true);
+    const checkpoint = working.dirtyCheckpoint();
+    const unchangedEvidence = checkpoint.ownerEvidence?.[secondary];
+    const unchangedPatch = checkpoint.batches.find((batch) => secondary in batch.diskPreconditions)
+      ?.patches[0];
+    expect(unchangedEvidence).toBeDefined();
+    expect(unchangedPatch).toBeDefined();
+    expect(
+      (
+        await working.applyRevisionedPatches(working.snapshot()!.workingRevision, [
+          { op: 'replace', path: labelPath, value: 'Mine offline revised' },
+        ])
+      ).accepted,
+    ).toBe(true);
+    const nextCheckpoint = working.dirtyCheckpoint();
+    expect(nextCheckpoint.ownerEvidence?.[secondary]).toBe(unchangedEvidence);
+    expect(
+      nextCheckpoint.batches.find((batch) => secondary in batch.diskPreconditions)?.patches[0],
+    ).toBe(unchangedPatch);
+    expect(checkpoint.ownerEvidence?.[owner]?.working).toMatchObject({ label: 'Mine offline' });
+    expect(nextCheckpoint.ownerEvidence?.[owner]?.working).toMatchObject({
+      label: 'Mine offline revised',
+    });
     await bridge.closeAndWait();
     await writeFile(
       roomPath,
       original.replace('label: Lifecycle Round Trip', 'label: Theirs offline'),
     );
     const reopened = await working.reopenAndReplay('native-reconcile-test');
-    expect(reopened.recordSnapshots?.[owner]?.source).toMatchObject({ label: 'Mine offline' });
+    expect(reopened.recordSnapshots?.[owner]?.source).toMatchObject({
+      label: 'Mine offline revised',
+    });
     expect(reopened.recordSnapshots?.[owner]?.baseline).toMatchObject({ label: 'Theirs offline' });
     expect(reopened.recordSnapshots?.[owner]?.conflictingPaths).toEqual(['/label']);
     expect(await working.saveOwners([owner])).toMatchObject({ accepted: false });

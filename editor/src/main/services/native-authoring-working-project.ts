@@ -13,6 +13,7 @@ import {
 } from './native-authoring-worker-contract';
 
 type Snapshot = z.infer<typeof nativeAuthoringSnapshotSchema>;
+type OwnerSnapshot = NonNullable<Snapshot['recordSnapshots']>[string];
 type PatchResult = z.infer<typeof nativeAuthoringResultSchema>;
 type NativePatch = Extract<NativeAuthoringCommand, { operation: 'patch' }>['patches'][number];
 type Edit = Readonly<{ forward: NativePatch[]; inverse: NativePatch[] }>;
@@ -38,9 +39,9 @@ type RecoveryOwnerEvidence = Readonly<{
 /** Worker IPC creates mutable structured clones. Publish graph snapshots as
  * deep-frozen read-only evidence so presentation consumers cannot corrupt a
  * preflight baseline before the next native revision. */
-function freezeGraphDto<T>(value: T): T {
+function freezeNativeDto<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-    for (const child of Object.values(value)) freezeGraphDto(child);
+    for (const child of Object.values(value)) freezeNativeDto(child);
     Object.freeze(value);
   }
   return value;
@@ -122,6 +123,11 @@ export class NativeAuthoringWorkingProject {
   private retained: RetainedBatch[] = [];
   private readonly retainedTextSources = new Map<string, RetainedTextSource>();
   private readonly recoveryOwnerEvidence = new Map<string, RecoveryOwnerEvidence>();
+  // Resident snapshots are immutable per publication. Detached, frozen
+  // evidence may therefore be shared by successive recovery checkpoints
+  // without copying an untouched dirty owner's entire document.
+  private readonly checkpointEvidence = new WeakMap<OwnerSnapshot, RecoveryOwnerEvidence>();
+  private readonly checkpointPatches = new WeakMap<OwnerSnapshot, NativePatch[]>();
   private readonly pendingFields = new Map<string, string>();
   private readonly pendingDeletedOwners = new Map<string, string>();
   private readonly pendingLayoutCopySources = new Map<string, string>();
@@ -168,19 +174,24 @@ export class NativeAuthoringWorkingProject {
         typeof source.source === 'object' &&
         !Array.isArray(source.source)
       ) {
-        ownerEvidence[owner] = {
-          diskRevision: source.diskSourceRevision,
-          baseline:
-            source.diskSourceRevision === 'absent'
-              ? {}
-              : structuredClone(source.baseline as Record<string, unknown>),
-          working: structuredClone(source.source as Record<string, unknown>),
-        };
+        let evidence = this.checkpointEvidence.get(source);
+        if (!evidence) {
+          evidence = freezeNativeDto({
+            diskRevision: source.diskSourceRevision,
+            baseline:
+              source.diskSourceRevision === 'absent'
+                ? {}
+                : structuredClone(source.baseline as Record<string, unknown>),
+            working: structuredClone(source.source as Record<string, unknown>),
+          });
+          this.checkpointEvidence.set(source, evidence);
+        }
+        ownerEvidence[owner] = evidence;
       }
     }
     return {
       batches: this.currentDirtyBatches().map((entry) => ({
-        patches: structuredClone(entry.patches),
+        patches: [...entry.patches],
         diskPreconditions: { ...entry.diskPreconditions },
         ...(entry.layoutCopySources ? { layoutCopySources: { ...entry.layoutCopySources } } : {}),
       })),
@@ -330,7 +341,7 @@ export class NativeAuthoringWorkingProject {
         this.view.workingRevision !== expectedRevision
       )
         throw new Error('Native graph query returned a stale working revision.');
-      return freezeGraphDto(result);
+      return freezeNativeDto(result);
     });
   }
 
@@ -1154,13 +1165,21 @@ export class NativeAuthoringWorkingProject {
       const prefix = owner === 'project' ? '' : logicalOwnerPath(owner);
       // The native owner computes the canonical B->L diff. Do not interpret
       // sparse source semantics a second time in the Electron host.
-      const patches: NativePatch[] = state.dirtyPatches.map((patch) => ({
-        ...patch,
-        path:
-          state.diskSourceRevision === 'absent' && owner !== 'project' && patch.path === '/'
-            ? prefix
-            : prefix + patch.path,
-      }));
+      let patches = this.checkpointPatches.get(state);
+      if (!patches) {
+        patches = freezeNativeDto(
+          structuredClone(
+            state.dirtyPatches.map((patch) => ({
+              ...patch,
+              path:
+                state.diskSourceRevision === 'absent' && owner !== 'project' && patch.path === '/'
+                  ? prefix
+                  : prefix + patch.path,
+            })),
+          ),
+        );
+        this.checkpointPatches.set(state, patches);
+      }
       if (patches.length)
         batches.push({
           patches,
