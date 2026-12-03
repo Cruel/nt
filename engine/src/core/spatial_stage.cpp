@@ -983,7 +983,7 @@ std::optional<SpatialHitResult> pick_world_output(const WorldStageOutputFrame& o
         return std::nullopt;
     std::vector<SpatialPickCandidate> candidates;
     for (const auto& target : output.regions) {
-        auto hit = pick_input_region(target.node, target.region, *ray, target.world, 1);
+        auto hit = pick_input_region(target.node, target.region, *ray, target.world, 1.0f);
         if (!hit)
             continue;
         if ((target.region.alpha_mask || target.region.sample_visual_alpha) &&

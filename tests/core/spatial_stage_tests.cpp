@@ -541,7 +541,7 @@ TEST_CASE("Stage output order and Screen UI input policy precede region picking"
     CHECK(hit->ray_distance == 5);
     CHECK_FALSE(pick_world_hit({{hit, 5}, {std::nullopt, 4, true}}));
     CHECK(pick_world_hit({{hit, 5}, {std::nullopt, 6, true}})->node == handle);
-    const auto canvas_hit = pick_canvas_region(handle, region, {0, 0}, identity_matrix, 1);
+    const auto canvas_hit = pick_canvas_region(handle, region, {0, 0}, identity_matrix, 1.0f);
     REQUIRE(canvas_hit);
     CHECK_FALSE(canvas_hit->ray_distance);
     CHECK(canvas_hit->uv->x == Approx(.5));
