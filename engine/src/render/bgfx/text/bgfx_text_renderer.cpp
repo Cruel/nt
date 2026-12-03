@@ -861,7 +861,7 @@ void Renderer::draw_text(const Text& value)
 {
     auto* text = static_cast<BgfxTextRenderer*>(m_text_renderer);
     if (text) {
-        text->draw_text(value, m_active_postprocess_scope == PostprocessScope::FullGameViewport);
+        text->draw_text(value, active_postprocess_scope() == PostprocessScope::FullGameViewport);
     }
 }
 
@@ -869,7 +869,7 @@ void Renderer::draw_text(const TextLayout& layout)
 {
     auto* text = static_cast<BgfxTextRenderer*>(m_text_renderer);
     if (text) {
-        text->draw_text(layout, m_active_postprocess_scope == PostprocessScope::FullGameViewport);
+        text->draw_text(layout, active_postprocess_scope() == PostprocessScope::FullGameViewport);
     }
 }
 
@@ -890,7 +890,7 @@ void Renderer::draw_active_text(const ActiveTextLayout& layout)
         text->set_standard_inputs(inputs);
         text->draw_active_text(layout, FontHandle{m_default_text_font}, m_shader_materials,
                                m_render_host->material_binder.get(),
-                               m_active_postprocess_scope == PostprocessScope::FullGameViewport);
+                               active_postprocess_scope() == PostprocessScope::FullGameViewport);
     }
 }
 

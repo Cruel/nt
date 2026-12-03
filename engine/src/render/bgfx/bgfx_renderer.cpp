@@ -1,6 +1,9 @@
 #include "noveltea/renderer.hpp"
 
 #include "bgfx_renderer_internal.hpp"
+#include "bgfx_geometry_submission.hpp"
+#include "bgfx_stage_surface_executor.hpp"
+#include "bgfx_world_composition.hpp"
 #include "render/bgfx/render_host.hpp"
 #include "render/bgfx/bgfx_material_binder.hpp"
 #include "render/bgfx/bgfx_shader_loader.hpp"
@@ -32,17 +35,6 @@
 namespace noveltea {
 
 using namespace bgfx_backend;
-
-static void make_ortho(float* out, float width, float height)
-{
-    std::memset(out, 0, sizeof(float) * 16);
-    out[0] = 2.0f / width;
-    out[5] = -2.0f / height;
-    out[10] = 1.0f;
-    out[12] = -1.0f;
-    out[13] = 1.0f;
-    out[15] = 1.0f;
-}
 
 namespace {
 
@@ -147,7 +139,18 @@ RendererDeviceDiagnostics capture_device_diagnostics()
 // Renderer implementation
 // ---------------------------------------------------------------------------
 
-Renderer::Renderer() : m_render_host(std::make_unique<RenderHost>()) {}
+Renderer::Renderer()
+    : m_render_host(std::make_unique<RenderHost>()),
+      m_geometry(std::make_unique<GeometrySubmission>(*m_render_host, m_initialized,
+                                                      m_shader_materials, m_shader_standard_inputs,
+                                                      m_builtin_hotspot_materials)),
+      m_stage_surfaces(std::make_unique<StageSurfaceExecutor>(
+          *m_render_host, *m_geometry, m_initialized, m_presentation, m_shader_materials)),
+      m_world_composition(std::make_unique<WorldComposition>(
+          *m_render_host, *m_geometry, m_initialized, m_presentation, m_shader_materials,
+          m_shader_standard_inputs))
+{
+}
 Renderer::~Renderer() { shutdown(); }
 
 void Renderer::set_shader_material_project(const ShaderMaterialProject* project)
@@ -203,9 +206,9 @@ bool Renderer::initialize(const RendererConfig& config)
     bgfx::setViewClear(ViewPresentationClear, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, m_bar_color_rgba,
                        1.0f, 0);
 
-    create_2d();
+    m_geometry->initialize(m_assets, m_asset_lease_lookup_scope);
     SDL_Log("[renderer] 2d resources initialized");
-    if (!prepare_ordinary_world_surface()) {
+    if (!m_world_composition->prepare_ordinary_world_surface()) {
         std::fprintf(stderr, "[renderer] failed to create ordinary world color target\n");
         shutdown();
         return false;
@@ -223,81 +226,8 @@ void Renderer::begin_frame()
 {
     m_render_host->begin_frame();
     m_render_host->begin_screenshot(m_presentation.ui_raster.size);
-    const auto& host = m_presentation.host;
-    const auto& viewport = m_presentation.viewport.host_framebuffer_rect;
-    const bool capture_frame = screenshot_capture_frame_active();
-    const auto capture_extent = m_render_host->screenshot_scene_extent();
-    const auto fb_x = static_cast<uint16_t>(capture_frame ? 0 : viewport.x);
-    const auto fb_y = static_cast<uint16_t>(capture_frame ? 0 : viewport.y);
-    const auto fb_w = static_cast<uint16_t>(capture_frame ? capture_extent.width : viewport.width);
-    const auto fb_h =
-        static_cast<uint16_t>(capture_frame ? capture_extent.height : viewport.height);
-    const auto clear_w =
-        static_cast<uint16_t>(capture_frame ? capture_extent.width : host.framebuffer_size.width);
-    const auto clear_h =
-        static_cast<uint16_t>(capture_frame ? capture_extent.height : host.framebuffer_size.height);
-    const std::optional<RenderSurface> final_surface =
-        capture_frame ? std::optional{m_render_host->screenshot_scene_surface()} : std::nullopt;
-
-    if (!bind_surface_target(ViewPresentationClear, final_surface))
+    if (!m_world_composition->configure_frame(m_bar_color_rgba))
         return;
-    bgfx::setViewClear(ViewPresentationClear, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, m_bar_color_rgba,
-                       1.0f, 0);
-    bgfx::setViewRect(ViewPresentationClear, 0, 0, clear_w, clear_h);
-    touch_spatial_view(ViewPresentationClear);
-
-    bgfx::setViewClear(ViewWorldSourceBackground, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x20242cff,
-                       1.0f, 0);
-    bgfx::setViewClear(ViewWorldSourceSceneComposite, BGFX_CLEAR_NONE);
-    bgfx::setViewClear(ViewWorldTargetSceneComposite, BGFX_CLEAR_NONE);
-    if (!prepare_ordinary_world_surface() ||
-        !declare_surface_producer(m_world_color_target, ViewWorldTargetBackground,
-                                  ViewWorldTargetContent) ||
-        !configure_ordinary_world_surface())
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "[renderer] ordinary world color target is unavailable");
-    for (const auto view :
-         {ViewWorldSourceBackground, ViewWorldSourceContent, ViewWorldSourceSceneComposite,
-          ViewWorldTargetSceneComposite, ViewWorldNativeOverlay, ViewWorldTransitionSourceComposite,
-          ViewWorldTransitionTargetComposite, ViewGameTransition, ViewWorldPostprocessComposite,
-          ViewGameUiUnderlay, ViewFullGamePostprocessComposite})
-        bgfx::setViewRect(view, fb_x, fb_y, fb_w, fb_h);
-    for (const auto view :
-         {ViewWorldSourceBackground, ViewWorldSourceContent, ViewWorldTargetBackground,
-          ViewWorldTargetContent, ViewWorldSourceSceneComposite, ViewWorldTargetSceneComposite,
-          ViewWorldNativeOverlay, ViewWorldTransitionSourceComposite,
-          ViewWorldTransitionTargetComposite, ViewGameTransition, ViewWorldPostprocessComposite,
-          ViewGameUiUnderlay, ViewFullGamePostprocessComposite})
-        bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
-    for (const auto view :
-         {ViewWorldSourceBackground, ViewWorldSourceContent, ViewWorldSourceSceneComposite,
-          ViewWorldTargetSceneComposite, ViewWorldNativeOverlay, ViewWorldTransitionSourceComposite,
-          ViewWorldTransitionTargetComposite, ViewGameTransition, ViewWorldPostprocessComposite,
-          ViewGameUiUnderlay, ViewActiveText, ViewFullGamePostprocessComposite})
-        if (!bind_surface_target(view, final_surface))
-            return;
-    if (!bind_surface_target(ViewPostprocessSceneClear, std::nullopt))
-        return;
-    bgfx::setViewClear(ViewPostprocessSceneClear, BGFX_CLEAR_NONE);
-
-    bgfx::setViewRect(ViewTextLab, fb_x, fb_y, fb_w, fb_h);
-    bgfx::setViewRect(ViewActiveText, fb_x, fb_y, fb_w, fb_h);
-    bgfx::setViewRect(ViewDebugUI, 0, 0, static_cast<uint16_t>(host.framebuffer_size.width),
-                      static_cast<uint16_t>(host.framebuffer_size.height));
-
-    float ortho[16];
-    make_ortho(ortho, static_cast<float>(m_presentation.reference.size.width),
-               static_cast<float>(m_presentation.reference.size.height));
-    for (const auto view :
-         {ViewWorldSourceBackground, ViewWorldSourceContent, ViewWorldTargetBackground,
-          ViewWorldTargetContent, ViewWorldSourceSceneComposite, ViewWorldTargetSceneComposite,
-          ViewWorldNativeOverlay, ViewWorldTransitionSourceComposite,
-          ViewWorldTransitionTargetComposite, ViewGameTransition, ViewWorldPostprocessComposite,
-          ViewGameUiUnderlay, ViewFullGamePostprocessComposite})
-        bgfx::setViewTransform(view, nullptr, ortho);
-    bgfx::setViewTransform(ViewPostprocessSceneClear, nullptr, ortho);
-    bgfx::setViewTransform(ViewTextLab, nullptr, ortho);
-    bgfx::setViewTransform(ViewActiveText, nullptr, ortho);
 
     bgfx::setDebug(BGFX_DEBUG_TEXT);
     bgfx::dbgTextClear();
@@ -306,20 +236,9 @@ void Renderer::begin_frame()
     m_scissor_stack.clear();
 }
 
-void Renderer::record_spatial_view(std::uint16_t view) noexcept
-{
-    m_render_host->record_view(view);
-}
-
 SpatialRenderCounters Renderer::spatial_render_counters() const noexcept
 {
     return m_render_host->spatial_render_counters();
-}
-
-void Renderer::touch_spatial_view(std::uint16_t view)
-{
-    record_spatial_view(view);
-    m_render_host->pass(view).touch();
 }
 
 void Renderer::push_scissor(int16_t x, int16_t y, uint16_t w, uint16_t h)
@@ -342,16 +261,9 @@ Renderer::ScissorRect Renderer::current_scissor() const
 void Renderer::end_frame()
 {
     m_render_host->frame();
-    renew_direct_canvas_reservation();
+    m_geometry->renew_direct_canvas_reservation();
     m_render_host->reset_frame_producers();
-    m_stage_producer_count = 0;
-    m_stage_surface_submissions.clear();
-    std::erase_if(m_initialized_stage_surfaces,
-                  [this](RenderSurface surface) { return !m_render_host->live(surface); });
-    m_layout_surface_submissions.clear();
-    m_render_host->retire_idle_layout_surface_scratch();
-    std::erase_if(m_initialized_layout_surfaces,
-                  [this](RenderSurface surface) { return !m_render_host->live(surface); });
+    m_stage_surfaces->end_frame();
     reset_native_video_upload_views();
     advance_web_video_render_epoch();
 }
@@ -398,8 +310,8 @@ void Renderer::resize(const PresentationMetrics& presentation)
         return;
 
     m_presentation = presentation;
-    destroy_world_transition_surfaces();
-    destroy_postprocess_surface();
+    m_world_composition->retire_world_transition_surfaces();
+    m_world_composition->retire_postprocess_surface();
     const HostSurfaceMetrics& host = m_presentation.host;
     const IntegerSize next_backbuffer_size =
         resolve_backbuffer_size(m_backbuffer_size, host.framebuffer_size);
@@ -410,7 +322,7 @@ void Renderer::resize(const PresentationMetrics& presentation)
     bgfx::setViewRect(ViewPresentationClear, 0, 0,
                       static_cast<uint16_t>(host.framebuffer_size.width),
                       static_cast<uint16_t>(host.framebuffer_size.height));
-    if (!prepare_ordinary_world_surface())
+    if (!m_world_composition->prepare_ordinary_world_surface())
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "[renderer] failed to resize ordinary world color target");
     SDL_Log("[renderer] resized %s backbuffer=%dx%d",
@@ -429,7 +341,7 @@ bool Renderer::rebind_android_surface(void* native_window)
 {
     const bool rebound =
         m_render_host->rebind_android_surface(native_window, m_vsync, m_backbuffer_size);
-    renew_direct_canvas_reservation();
+    m_geometry->renew_direct_canvas_reservation();
     return rebound;
 }
 
@@ -437,20 +349,12 @@ bool Renderer::rebind_android_surface(void* native_window)
 
 void Renderer::shutdown()
 {
-    m_direct_canvas_next_budget = 0;
-    m_render_host->direct_canvas.reset();
-    m_stage_producer_count = 0;
-    m_stage_surface_submissions.clear();
-    m_initialized_stage_surfaces.clear();
-    m_layout_surface_submissions.clear();
-    m_initialized_layout_surfaces.clear();
-    m_surface_lifetime.reset();
+    m_geometry->reset_direct_canvas();
+    m_stage_surfaces->shutdown();
     if (m_initialized) {
         destroy_text();
-        destroy_world_transition_surfaces();
-        destroy_postprocess_surface();
-        destroy_ordinary_world_surface();
-        destroy_2d();
+        m_world_composition->shutdown();
+        m_geometry->shutdown(m_assets);
         drain_web_video_textures_on_owner();
         m_render_host->shutdown();
         m_backbuffer_size = {};

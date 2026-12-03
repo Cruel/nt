@@ -212,7 +212,7 @@ shared bgfx transient arena. The reservation includes retained transition endpoi
 conservative finite-operation/hover geometry. Alternative Sprite track and hotspot Material
 bindings are checked without consuming additional geometry. Rejected or superseded candidates
 do not consume draw slices; storage reserved during admission is reusable until the frame ends.
-The RenderHost renews the committed demand immediately after submitting each frame, before
+The geometry submission owner renews the committed demand immediately after the RenderHost submits each frame, before
 other consumers can allocate from the next transient arena. Direct draws prepare their complete
 sample (geometry and Material binding packets) before submitting any of its batches, including
 native WorldOverlay and GameUi underlay batches. Compatible consecutive quads remain merged.
@@ -263,6 +263,12 @@ is submitted, even when the candidate is rejected or its document is unloaded.
 The 1024-view bgfx configuration accommodates these nonoverlapping ranges; Canvas-only frames
 do not allocate or submit LayoutSurface passes. Installed bgfx libraries must expose the
 same 1,024-view capacity; initialization checks it before configuring presentation views.
+
+The private bgfx Stage surface executor owns producer admission, queued generation leases
+and complete-image promotion; the RenderHost owns the pool and pass declarations. The
+geometry submission owner consumes the validated views, while the world composition owner
+routes and composites the outputs. These boundaries do not change Stage publication or
+retirement semantics. See [rendering overview](../rendering/OVERVIEW.md#spatial-presentation-foundation).
 
 Finite Sprite material transitions resolve the legacy instruction selector to concrete mounted
 node/attachment keys and interpolate uniform values between the retained endpoint revisions.

@@ -1,0 +1,1008 @@
+#include "noveltea/renderer.hpp"
+
+#include "bgfx_geometry_submission.hpp"
+#include "bgfx_world_mesh.hpp"
+#include "render/bgfx/render_host.hpp"
+#include "render/bgfx/bgfx_material_binder.hpp"
+#include "render/bgfx/bgfx_shader_loader.hpp"
+#include "render/bgfx/bgfx_shader_program_cache.hpp"
+#include "render/bgfx/bgfx_typed_asset_loader.hpp"
+
+#include <SDL3/SDL_log.h>
+#include <bgfx/bgfx.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace noveltea {
+
+using namespace bgfx_backend;
+class RetainedDirectCanvasBatch {
+public:
+    struct Draw {
+        std::uint32_t first = 0;
+        std::uint32_t count = 1;
+        bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
+        bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
+        MaterialTextureSampler sampler = MaterialTextureSampler::ClampLinear;
+        bgfx::TextureHandle mask = BGFX_INVALID_HANDLE;
+        std::optional<PreparedMaterialBindings> material;
+    };
+    QuadBatch commands;
+    std::vector<Draw> draws;
+};
+
+class PreparedDirectCanvasBatch {
+public:
+    struct Draw {
+        const RetainedDirectCanvasBatch::Draw* binding = nullptr;
+        DirectCanvasArena::Slice geometry{};
+    };
+    RetainedDirectCanvasBatchLease retained;
+    std::uint32_t frame = 0;
+    std::vector<Draw> draws;
+};
+
+namespace {
+
+struct QuadVertex {
+    float x, y;
+    float u, v;
+    float r, g, b, a;
+};
+
+void write_quad_vertices(const QuadCommand& command, float opacity, QuadVertex* vertices)
+{
+    const float x = command.rect.x;
+    const float y = command.rect.y;
+    const float w = command.rect.width;
+    const float h = command.rect.height;
+    const float u0 = command.uv.x;
+    const float v0 = command.uv.y;
+    const float u1 = command.uv.x + command.uv.width;
+    const float v1 = command.uv.y + command.uv.height;
+    const Color color = command.color;
+    const float alpha = color.a * opacity;
+    vertices[0] = {x, y, u0, v0, color.r, color.g, color.b, alpha};
+    vertices[1] = {x + w, y, u1, v0, color.r, color.g, color.b, alpha};
+    vertices[2] = {x + w, y + h, u1, v1, color.r, color.g, color.b, alpha};
+    vertices[3] = {x, y + h, u0, v1, color.r, color.g, color.b, alpha};
+    if (command.affine_corners) {
+        for (std::size_t i = 0; i < 4; ++i) {
+            vertices[i].x = (*command.affine_corners)[i].x;
+            vertices[i].y = (*command.affine_corners)[i].y;
+        }
+    } else if (command.rotation_degrees != 0.0f) {
+        constexpr float degrees_to_radians = 0.017453292519943295769f;
+        const float radians = command.rotation_degrees * degrees_to_radians;
+        const float sine = std::sin(radians);
+        const float cosine = std::cos(radians);
+        for (std::size_t i = 0; i < 4; ++i) {
+            auto& vertex = vertices[i];
+            const float local_x = vertex.x - command.rotation_origin.x;
+            const float local_y = vertex.y - command.rotation_origin.y;
+            vertex.x = command.rotation_origin.x + local_x * cosine - local_y * sine;
+            vertex.y = command.rotation_origin.y + local_x * sine + local_y * cosine;
+        }
+    }
+}
+
+bgfx::VertexLayout quad_vertex_layout()
+{
+    bgfx::VertexLayout layout;
+    layout.begin()
+        .add(bgfx::Attrib::Position, 2, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Float)
+        .end();
+    return layout;
+}
+
+bool set_quad_buffers(const QuadCommand& command)
+{
+    constexpr uint16_t indices[] = {0, 1, 2, 0, 2, 3};
+    const auto layout = quad_vertex_layout();
+    bgfx::TransientVertexBuffer tvb;
+    bgfx::TransientIndexBuffer tib;
+    if (command.grid) {
+        const std::uint32_t columns = (*command.grid)[0], rows = (*command.grid)[1];
+        const std::uint64_t count = (std::uint64_t{columns} + 1) * (std::uint64_t{rows} + 1);
+        if (!columns || !rows || count > 65536 ||
+            !RenderPassContext::allocate_transient(layout, static_cast<std::uint32_t>(count),
+                                                   columns * rows * 6, tvb, tib))
+            return false;
+        QuadVertex corners[4];
+        write_quad_vertices(command, 1.0f, corners);
+        auto* vertices = reinterpret_cast<QuadVertex*>(tvb.data);
+        auto* grid_indices = reinterpret_cast<std::uint16_t*>(tib.data);
+        for (std::uint32_t y = 0; y <= rows; ++y)
+            for (std::uint32_t x = 0; x <= columns; ++x) {
+                const float u = static_cast<float>(x) / columns, v = static_cast<float>(y) / rows;
+                const auto blend = [&](float QuadVertex::*field) {
+                    return std::lerp(std::lerp(corners[0].*field, corners[1].*field, u),
+                                     std::lerp(corners[3].*field, corners[2].*field, u), v);
+                };
+                vertices[y * (columns + 1) + x] = {blend(&QuadVertex::x), blend(&QuadVertex::y),
+                                                   blend(&QuadVertex::u), blend(&QuadVertex::v),
+                                                   corners[0].r,          corners[0].g,
+                                                   corners[0].b,          corners[0].a};
+            }
+        std::size_t index = 0;
+        for (std::uint32_t y = 0; y < rows; ++y)
+            for (std::uint32_t x = 0; x < columns; ++x) {
+                const auto a = static_cast<std::uint16_t>(y * (columns + 1) + x);
+                const auto b = static_cast<std::uint16_t>(a + 1);
+                const auto d = static_cast<std::uint16_t>(a + columns + 1);
+                const auto c = static_cast<std::uint16_t>(d + 1);
+                for (auto vertex : {a, b, c, a, c, d})
+                    grid_indices[index++] = vertex;
+            }
+        RenderPassContext::bind_transient(tvb, tib);
+        return true;
+    }
+    if (!RenderPassContext::allocate_transient(layout, 4, 6, tvb, tib)) {
+        return false;
+    }
+    QuadVertex vertices[4];
+    write_quad_vertices(command, 1.0f, vertices);
+    std::memcpy(tvb.data, vertices, sizeof(vertices));
+    std::memcpy(tib.data, indices, sizeof(indices));
+
+    RenderPassContext::bind_transient(tvb, tib);
+    return true;
+}
+
+struct QuadRunKey {
+    bgfx::ViewId view = 0;
+    uint16_t texture = UINT16_MAX;
+    MaterialTextureSampler sampler = MaterialTextureSampler::ClampLinear;
+    bool operator==(const QuadRunKey&) const = default;
+};
+
+// A single indexed submission preserves the order of translucent quads within a compatible run.
+// Different views, textures, samplers, or specialized shaders are strict ordering barriers.
+bool submit_default_quad_run(RenderHost& host, std::span<const QuadCommand> run, QuadRunKey key,
+                             float opacity, std::optional<RasterScissor> scissor,
+                             uint16_t sampler_uniform, uint16_t quad_program)
+{
+    if (!bgfx::isValid(bgfx::ProgramHandle{quad_program}) ||
+        !bgfx::isValid(bgfx::TextureHandle{key.texture}) ||
+        !bgfx::isValid(bgfx::UniformHandle{sampler_uniform}))
+        return false;
+    const auto layout = quad_vertex_layout();
+    bgfx::TransientVertexBuffer tvb;
+    bgfx::TransientIndexBuffer tib;
+    const auto quad_count = static_cast<uint32_t>(run.size());
+    if (!RenderPassContext::allocate_transient(layout, quad_count * 4, quad_count * 6, tvb, tib))
+        return false;
+    constexpr uint16_t pattern[] = {0, 1, 2, 0, 2, 3};
+    for (uint32_t i = 0; i < quad_count; ++i) {
+        QuadVertex vertices[4];
+        write_quad_vertices(run[i], opacity, vertices);
+        std::memcpy(tvb.data + i * sizeof(vertices), vertices, sizeof(vertices));
+        const auto offset = static_cast<uint16_t>(i * 4);
+        uint16_t indices[6];
+        for (uint32_t j = 0; j < 6; ++j)
+            indices[j] = static_cast<uint16_t>(offset + pattern[j]);
+        std::memcpy(tib.data + i * sizeof(indices), indices, sizeof(indices));
+    }
+    RenderPassContext::bind_transient(tvb, tib);
+    bgfx::setTexture(0, bgfx::UniformHandle{sampler_uniform}, bgfx::TextureHandle{key.texture},
+                     bgfx_backend::bgfx_sampler_flags(key.sampler));
+    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
+                   BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
+    if (scissor) {
+        bgfx::setScissor(static_cast<uint16_t>(scissor->x), static_cast<uint16_t>(scissor->y),
+                         static_cast<uint16_t>(scissor->width),
+                         static_cast<uint16_t>(scissor->height));
+    } else {
+        bgfx::setScissor(UINT16_MAX);
+    }
+    host.pass(key.view).submit(bgfx::ProgramHandle{quad_program});
+    return true;
+}
+
+// 2048 quads stay well below the 16-bit indexed-vertex limit. Transient allocation failures
+// are recovered by progressively smaller chunks, falling back to the original one-quad path.
+template<class GetView, class SubmitSingle, class RecordRun>
+bool submit_ordered_quads(RenderHost& host, const QuadBatch& batch, float opacity, GetView get_view,
+                          SubmitSingle submit_single, RecordRun record_run,
+                          std::optional<RasterScissor> scissor, uint16_t fallback_texture,
+                          uint16_t sampler_uniform, uint16_t quad_program,
+                          bool require_complete = false)
+{
+    const auto& commands = batch.commands();
+    constexpr std::size_t max_quads = 2048;
+    std::size_t i = 0;
+    while (i < commands.size()) {
+        const auto& command = commands[i];
+        if (command.material.valid() || command.video_alpha_mask || command.video_alpha_required ||
+            command.surface_source || command.grid) {
+            if (!submit_single(command, get_view(command)) && require_complete)
+                return false;
+            ++i;
+            continue;
+        }
+        const auto handle = bgfx::TextureHandle{command.texture.handle};
+        const bool textured = command.texture.valid() && bgfx::isValid(handle);
+        const QuadRunKey key{.view = get_view(command),
+                             .texture = textured ? handle.idx : fallback_texture,
+                             .sampler = textured ? command.texture_sampler
+                                                 : MaterialTextureSampler::ClampLinear};
+        std::size_t end = i + 1;
+        while (end < commands.size() && end - i < max_quads) {
+            const auto& next = commands[end];
+            if (next.material.valid() || next.video_alpha_mask || next.video_alpha_required ||
+                next.surface_source || next.grid)
+                break;
+            const auto next_handle = bgfx::TextureHandle{next.texture.handle};
+            const bool next_textured = next.texture.valid() && bgfx::isValid(next_handle);
+            const QuadRunKey next_key{.view = get_view(next),
+                                      .texture = next_textured ? next_handle.idx : fallback_texture,
+                                      .sampler = next_textured
+                                                     ? next.texture_sampler
+                                                     : MaterialTextureSampler::ClampLinear};
+            if (!(key == next_key))
+                break;
+            ++end;
+        }
+        while (i < end) {
+            std::size_t chunk = end - i;
+            while (chunk > 1 &&
+                   !submit_default_quad_run(host, std::span(commands).subspan(i, chunk), key,
+                                            opacity, scissor, sampler_uniform, quad_program))
+                chunk /= 2;
+            if (chunk == 1) {
+                // A compatible singleton follows the same specialized code path as before.
+                if (!submit_single(commands[i], key.view) && require_complete)
+                    return false;
+            } else
+                record_run(key.view, static_cast<std::uint32_t>(chunk - 1));
+            i += chunk;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+namespace bgfx_backend {
+
+bgfx::ViewId QuadLayerViews::for_layer(GameLayer layer) const noexcept
+{
+    switch (layer) {
+    case GameLayer::Background:
+        return background;
+    case GameLayer::Foreground:
+        return foreground;
+    case GameLayer::UIOverlay:
+        return ui_overlay;
+    default:
+        return main;
+    }
+}
+
+bool GeometrySubmission::ready() const noexcept
+{
+    return bgfx::isValid(bgfx::ProgramHandle{m_quad_program});
+}
+
+bool GeometrySubmission::world_mesh_ready() const noexcept
+{
+    return bgfx::isValid(bgfx::ProgramHandle{m_world_mesh_program}) &&
+           bgfx::isValid(bgfx::ProgramHandle{m_world_surface_program});
+}
+
+template<class GetView>
+bool GeometrySubmission::submit_ordered(const QuadBatch& batch, float opacity, GetView get_view,
+                                        std::optional<RasterScissor> clip, bool require_complete,
+                                        bool explicit_clip)
+{
+    return submit_ordered_quads(
+        *m_render_host, batch, opacity, get_view,
+        [this, opacity, clip, require_complete, explicit_clip](const QuadCommand& command,
+                                                               bgfx::ViewId view) {
+            return submit_quad(command, view, opacity, clip, require_complete, explicit_clip);
+        },
+        [this](bgfx::ViewId view, std::uint32_t merged) {
+            m_render_host->record_view(view);
+            m_render_host->record_merge(merged);
+        },
+        clip, m_white_texture, m_sampler, m_quad_program, require_complete);
+}
+
+void GeometrySubmission::submit_layers(const QuadBatch& batch, QuadLayerViews views, float opacity,
+                                       std::optional<RasterScissor> clip)
+{
+    submit_ordered(
+        batch, opacity,
+        [views](const QuadCommand& command) { return views.for_layer(command.layer); }, clip, false,
+        false);
+}
+
+void GeometrySubmission::submit_ui_batch(const QuadBatch& batch, std::uint16_t view, float opacity,
+                                         std::optional<RasterScissor> clip)
+{
+    submit_ordered(batch, opacity, [view](const QuadCommand&) { return view; }, clip, false, false);
+}
+
+bool GeometrySubmission::submit_batch(const QuadBatch& batch, std::uint16_t view, float opacity,
+                                      std::optional<RasterScissor> clip, bool require_complete)
+{
+    return submit_ordered(
+        batch, opacity, [view](const QuadCommand&) { return view; }, clip, require_complete, true);
+}
+
+bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCommand& command)
+{
+    return submit_indexed_world_mesh(*m_render_host, view, command, m_world_mesh_program,
+                                     m_world_surface_program, m_white_texture, m_sampler);
+}
+
+bool GeometrySubmission::prepare_promotion(const QuadCommand& command,
+                                           PreparedQuadGeometry& geometry)
+{
+    if (!bgfx::isValid(bgfx::ProgramHandle{m_premultiplied_quad_program}) ||
+        !RenderPassContext::allocate_transient(quad_vertex_layout(), 4, 6, geometry.vertices,
+                                               geometry.indices))
+        return false;
+    write_quad_vertices(command, 1.0f, reinterpret_cast<QuadVertex*>(geometry.vertices.data));
+    constexpr std::uint16_t indices[]{0, 1, 2, 0, 2, 3};
+    std::memcpy(geometry.indices.data, indices, sizeof(indices));
+    return true;
+}
+
+bool GeometrySubmission::bind_resident_promotion(const QuadCommand& command) const
+{
+    return bgfx::isValid(bgfx::ProgramHandle{m_premultiplied_quad_program}) &&
+           m_render_host->bind_surface_quad(command);
+}
+
+void GeometrySubmission::submit_promotion(std::uint16_t view, std::uint16_t texture,
+                                          const PreparedQuadGeometry* geometry)
+{
+    bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, bgfx::TextureHandle{texture});
+    bgfx::setScissor(UINT16_MAX);
+    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+    const auto program = bgfx::ProgramHandle{m_premultiplied_quad_program};
+    if (geometry)
+        m_render_host->pass(view).submit_transient(program, geometry->vertices, geometry->indices);
+    else
+        m_render_host->pass(view).submit(program);
+}
+
+void GeometrySubmission::reset_direct_canvas()
+{
+    m_direct_canvas_next_budget = 0;
+    m_render_host->direct_canvas.reset();
+}
+
+core::Result<std::vector<RetainedDirectCanvasBatchLease>, core::Diagnostics>
+GeometrySubmission::retain_direct_canvas(std::span<const QuadBatch* const> batches)
+{
+    using Result = core::Result<std::vector<RetainedDirectCanvasBatchLease>, core::Diagnostics>;
+    const auto reject = [](const char* code, const char* message) {
+        return Result::failure({{.code = code, .message = message}});
+    };
+    if (!m_initialized)
+        return reject("stage.canvas_renderer_unavailable", "Direct Canvas renderer unavailable");
+    std::size_t total = 0;
+    std::vector<RetainedDirectCanvasBatchLease> packets;
+    packets.reserve(batches.size());
+    for (const auto* batch : batches) {
+        const auto& commands = batch->commands();
+        if (commands.size() > UINT32_MAX || commands.size() > SIZE_MAX - total)
+            return reject("stage.transient_capacity", "Direct Canvas geometry budget exhausted");
+        total += commands.size();
+        auto packet = std::make_shared<RetainedDirectCanvasBatch>();
+        packet->commands = *batch;
+        for (std::uint32_t i = 0; i < commands.size(); ++i) {
+            const auto& command = commands[i];
+            if (command.surface_source || command.grid)
+                return reject("stage.direct_canvas_geometry_invalid",
+                              "Direct Canvas requires ordinary quads");
+            if (command.video_alpha_required && !command.video_alpha_mask)
+                return reject("stage.canvas_material_unavailable",
+                              "Direct Canvas video alpha binding unavailable");
+            RetainedDirectCanvasBatch::Draw draw;
+            draw.first = i;
+            if (command.video_alpha_mask) {
+                draw.mask = bgfx::TextureHandle{command.video_alpha_mask->handle};
+                if (!bgfx::isValid(draw.mask))
+                    return reject("stage.canvas_material_unavailable",
+                                  "Direct Canvas video alpha binding unavailable");
+            }
+            if (command.material.valid()) {
+                draw.material.emplace();
+                std::uint16_t program = UINT16_MAX;
+                if (!bind_material_quad(command, std::nullopt, program, &*draw.material))
+                    return reject("stage.canvas_material_unavailable",
+                                  "Direct Canvas Material binding unavailable");
+                draw.program = bgfx::ProgramHandle{program};
+            } else {
+                const bool masked = bgfx::isValid(draw.mask);
+                draw.program = bgfx::ProgramHandle{masked ? m_video_alpha_program : m_quad_program};
+                draw.texture = bgfx::TextureHandle{command.texture.valid() ? command.texture.handle
+                                                                           : m_white_texture};
+                draw.sampler = command.texture.valid() ? command.texture_sampler
+                                                       : MaterialTextureSampler::ClampLinear;
+                if (!bgfx::isValid(draw.program) || !bgfx::isValid(draw.texture) ||
+                    !bgfx::isValid(bgfx::UniformHandle{m_sampler}) ||
+                    (masked && !bgfx::isValid(bgfx::UniformHandle{m_video_alpha_sampler})))
+                    return reject("stage.canvas_material_unavailable",
+                                  "Direct Canvas built-in binding unavailable");
+                if (!masked && !packet->draws.empty()) {
+                    auto& last = packet->draws.back();
+                    if (!last.material && !bgfx::isValid(last.mask) &&
+                        last.program.idx == draw.program.idx &&
+                        last.texture.idx == draw.texture.idx && last.sampler == draw.sampler &&
+                        last.count < 2048) {
+                        ++last.count;
+                        continue;
+                    }
+                }
+            }
+            packet->draws.push_back(std::move(draw));
+        }
+        packets.push_back(std::move(packet));
+    }
+    return Result::success(std::move(packets));
+}
+
+core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>
+GeometrySubmission::prepare_direct_canvas(std::span<const RetainedDirectCanvasBatchLease> batches)
+{
+    using Result = core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>;
+    const auto reject = [](const char* code, const char* message) {
+        return Result::failure({{.code = code, .message = message}});
+    };
+    std::size_t total = 0;
+    for (const auto& batch : batches) {
+        if (!batch || batch->commands.commands().size() > SIZE_MAX - total)
+            return reject("stage.transient_capacity", "Invalid retained Canvas batch");
+        total += batch->commands.commands().size();
+    }
+    if (total > m_render_host->direct_canvas.remaining())
+        return reject("stage.transient_capacity", "Direct Canvas reserved geometry exhausted");
+    std::vector<DirectCanvasBatchLease> result;
+    result.reserve(batches.size());
+    for (const auto& retained : batches) {
+        auto packet = std::make_shared<PreparedDirectCanvasBatch>();
+        packet->retained = retained;
+        packet->frame = m_render_host->last_submitted_bgfx_frame();
+        const auto& commands = retained->commands.commands();
+        for (const auto& draw : retained->draws) {
+            auto first = draw.first;
+            auto remaining = draw.count;
+            while (remaining) {
+                const auto slice = m_render_host->direct_canvas.take(remaining);
+                if (!slice)
+                    return reject("stage.transient_capacity",
+                                  "Direct Canvas reserved geometry exhausted");
+                auto* vertices =
+                    reinterpret_cast<QuadVertex*>(slice->vertices.data) + slice->first_quad * 4;
+                auto* indices =
+                    reinterpret_cast<std::uint16_t*>(slice->indices.data) + slice->first_quad * 6;
+                constexpr std::uint16_t pattern[]{0, 1, 2, 0, 2, 3};
+                for (std::uint32_t j = 0; j < slice->quads; ++j) {
+                    write_quad_vertices(commands[first + j], 1, vertices + j * 4);
+                    for (std::uint32_t k = 0; k < 6; ++k)
+                        indices[j * 6 + k] = static_cast<std::uint16_t>(j * 4 + pattern[k]);
+                }
+                packet->draws.push_back({&draw, *slice});
+                first += slice->quads;
+                remaining -= slice->quads;
+            }
+        }
+        result.push_back(std::move(packet));
+    }
+    return Result::success(std::move(result));
+}
+
+core::Result<void, core::Diagnostics>
+GeometrySubmission::admit_direct_canvas(std::span<const QuadBatch* const> batches,
+                                        std::size_t quad_budget, const QuadBatch* binding_samples)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    auto prepared = retain_direct_canvas(batches);
+    if (!prepared)
+        return Result::failure(std::move(prepared).error());
+    if (binding_samples && !binding_samples->empty()) {
+        const QuadBatch* samples[] = {binding_samples};
+        auto bindings = retain_direct_canvas(samples);
+        if (!bindings)
+            return Result::failure(std::move(bindings).error());
+    }
+    std::size_t count = 0;
+    for (const auto* batch : batches)
+        count += batch->commands().size();
+    if (!m_render_host->direct_canvas.reserve(std::max(quad_budget, count), quad_vertex_layout()))
+        return Result::failure({{.code = "stage.transient_capacity",
+                                 .message = "Direct Canvas geometry reservation unavailable"}});
+    return Result::success();
+}
+
+core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>
+GeometrySubmission::prepare_direct_canvas(std::span<const QuadBatch* const> batches)
+{
+    auto retained = retain_direct_canvas(batches);
+    if (!retained)
+        return core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>::failure(
+            std::move(retained).error());
+    return prepare_direct_canvas(retained.value());
+}
+
+void GeometrySubmission::renew_direct_canvas_reservation()
+{
+    if (m_direct_canvas_next_budget &&
+        !m_render_host->direct_canvas.reserve(m_direct_canvas_next_budget, quad_vertex_layout()))
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Committed direct Canvas reservation lost");
+}
+
+void GeometrySubmission::submit_direct_canvas(const PreparedDirectCanvasBatch& batch,
+                                              std::uint16_t view, std::optional<RasterScissor> clip)
+{
+    if (batch.frame != m_render_host->last_submitted_bgfx_frame()) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Expired direct Canvas submission");
+        return;
+    }
+    for (const auto& submission : batch.draws) {
+        const auto& draw = *submission.binding;
+        const auto& slice = submission.geometry;
+        bgfx::setVertexBuffer(0, &slice.vertices, slice.first_quad * 4, slice.quads * 4);
+        bgfx::setIndexBuffer(&slice.indices, slice.first_quad * 6, slice.quads * 6);
+        if (draw.material)
+            draw.material->bind();
+        else {
+            bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, draw.texture,
+                             bgfx_sampler_flags(draw.sampler));
+            if (bgfx::isValid(draw.mask))
+                bgfx::setTexture(1, bgfx::UniformHandle{m_video_alpha_sampler}, draw.mask,
+                                 bgfx_sampler_flags(MaterialTextureSampler::ClampNearest));
+        }
+        bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
+                       BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
+        if (clip)
+            bgfx::setScissor(
+                static_cast<std::uint16_t>(clip->x), static_cast<std::uint16_t>(clip->y),
+                static_cast<std::uint16_t>(clip->width), static_cast<std::uint16_t>(clip->height));
+        else
+            bgfx::setScissor(UINT16_MAX);
+        m_render_host->record_view(view);
+        m_render_host->record_merge(slice.quads - 1);
+        m_render_host->pass(view).submit(draw.program);
+    }
+}
+
+void GeometrySubmission::initialize(const assets::AssetManager* assets,
+                                    assets::AssetLeaseLookupScope scope)
+{
+    if (!assets) {
+        SDL_Log("[renderer] no AssetManager for quad shader");
+        return;
+    }
+
+    const BgfxShaderLoader shader_loader(*assets);
+    m_quad_program = shader_loader.load_program(SystemShader::Quad).idx;
+    m_world_mesh_program = shader_loader.load_program(SystemShader::WorldMesh).idx;
+    m_world_surface_program = shader_loader.load_program(SystemShader::WorldSurface).idx;
+    m_video_alpha_program = shader_loader.load_program(SystemShader::VideoAlpha).idx;
+    m_premultiplied_quad_program = shader_loader.load_program(SystemShader::PremultipliedQuad).idx;
+    m_hotspot_alpha_program = shader_loader.load_program(SystemShader::HotspotAlpha).idx;
+    m_hotspot_custom_program = shader_loader.load_program(SystemShader::HotspotCustom).idx;
+    if (!bgfx::isValid(bgfx::ProgramHandle{m_hotspot_alpha_program}) ||
+        !bgfx::isValid(bgfx::ProgramHandle{m_hotspot_custom_program})) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "[renderer] built-in hotspot overlay programs are unavailable");
+    }
+    if (!bgfx::isValid(bgfx::ProgramHandle{m_quad_program}) ||
+        !bgfx::isValid(bgfx::ProgramHandle{m_premultiplied_quad_program})) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "[renderer] built-in quad composition programs are unavailable");
+        return;
+    }
+    m_sampler = bgfx::createUniform("s_texColor", bgfx::UniformType::Sampler).idx;
+    m_video_alpha_sampler = bgfx::createUniform("s_videoAlpha", bgfx::UniformType::Sampler).idx;
+
+    constexpr uint32_t white_pixel = 0xffffffff;
+    m_white_texture = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8,
+                                            BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
+                                            bgfx::copy(&white_pixel, sizeof(white_pixel)))
+                          .idx;
+
+    constexpr uint32_t pixels[16] = {
+        0xffffffff, 0xff3b82f6, 0xffffffff, 0xff3b82f6, 0xff3b82f6, 0xffffffff,
+        0xff3b82f6, 0xffffffff, 0xffffffff, 0xff3b82f6, 0xffffffff, 0xff3b82f6,
+        0xff3b82f6, 0xffffffff, 0xff3b82f6, 0xffffffff,
+    };
+    m_checker_texture = bgfx::createTexture2D(4, 4, false, 1, bgfx::TextureFormat::RGBA8,
+                                              BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
+                                              bgfx::copy(pixels, sizeof(pixels)))
+                            .idx;
+
+    m_render_host->shader_program_cache = std::make_unique<BgfxShaderProgramCache>(*assets);
+    m_render_host->typed_asset_loader = std::make_unique<BgfxTypedAssetLoader>(*assets);
+    m_render_host->typed_asset_loader->set_fallback_texture(bgfx::TextureHandle{m_checker_texture});
+    m_render_host->typed_asset_loader->set_shader_material_project(m_shader_materials);
+    assets->bind_texture_loader(m_render_host->typed_asset_loader.get());
+    assets->bind_hotspot_mask_loader(m_render_host->typed_asset_loader.get());
+    assets->bind_shader_program_loader(m_render_host->typed_asset_loader.get());
+    assets->bind_material_loader(m_render_host->typed_asset_loader.get());
+    m_render_host->material_binder = std::make_unique<BgfxMaterialBinder>(
+        *assets, *m_render_host->shader_program_cache, bgfx::TextureHandle{m_checker_texture},
+        bgfx::TextureHandle{m_white_texture});
+    m_render_host->material_binder->set_asset_lookup_scope(scope);
+}
+
+void GeometrySubmission::shutdown(const assets::AssetManager* assets)
+{
+    if (assets) {
+        assets->bind_texture_loader(nullptr);
+        assets->bind_hotspot_mask_loader(nullptr);
+        assets->bind_shader_program_loader(nullptr);
+        assets->bind_material_loader(nullptr);
+    }
+    m_render_host->material_binder.reset();
+    m_render_host->typed_asset_loader.reset();
+    m_render_host->shader_program_cache.reset();
+    if (bgfx::isValid(bgfx::TextureHandle{m_checker_texture}))
+        bgfx::destroy(bgfx::TextureHandle{m_checker_texture});
+    if (bgfx::isValid(bgfx::TextureHandle{m_white_texture}))
+        bgfx::destroy(bgfx::TextureHandle{m_white_texture});
+    if (bgfx::isValid(bgfx::UniformHandle{m_sampler}))
+        bgfx::destroy(bgfx::UniformHandle{m_sampler});
+    if (bgfx::isValid(bgfx::UniformHandle{m_video_alpha_sampler}))
+        bgfx::destroy(bgfx::UniformHandle{m_video_alpha_sampler});
+    if (bgfx::isValid(bgfx::ProgramHandle{m_quad_program}))
+        bgfx::destroy(bgfx::ProgramHandle{m_quad_program});
+    if (bgfx::isValid(bgfx::ProgramHandle{m_world_mesh_program}))
+        bgfx::destroy(bgfx::ProgramHandle{m_world_mesh_program});
+    if (bgfx::isValid(bgfx::ProgramHandle{m_world_surface_program}))
+        bgfx::destroy(bgfx::ProgramHandle{m_world_surface_program});
+    if (bgfx::isValid(bgfx::ProgramHandle{m_video_alpha_program}))
+        bgfx::destroy(bgfx::ProgramHandle{m_video_alpha_program});
+    if (bgfx::isValid(bgfx::ProgramHandle{m_premultiplied_quad_program}))
+        bgfx::destroy(bgfx::ProgramHandle{m_premultiplied_quad_program});
+    if (bgfx::isValid(bgfx::ProgramHandle{m_hotspot_alpha_program}))
+        bgfx::destroy(bgfx::ProgramHandle{m_hotspot_alpha_program});
+    if (bgfx::isValid(bgfx::ProgramHandle{m_hotspot_custom_program}))
+        bgfx::destroy(bgfx::ProgramHandle{m_hotspot_custom_program});
+    m_checker_texture = UINT16_MAX;
+    m_white_texture = UINT16_MAX;
+    m_sampler = UINT16_MAX;
+    m_video_alpha_sampler = UINT16_MAX;
+    m_quad_program = UINT16_MAX;
+    m_world_mesh_program = UINT16_MAX;
+    m_world_surface_program = UINT16_MAX;
+    m_video_alpha_program = UINT16_MAX;
+    m_premultiplied_quad_program = UINT16_MAX;
+    m_hotspot_alpha_program = UINT16_MAX;
+    m_hotspot_custom_program = UINT16_MAX;
+}
+
+bool GeometrySubmission::submit_quad(const QuadCommand& command, std::uint16_t view, float opacity,
+                                     std::optional<RasterScissor> raster_clip,
+                                     bool require_complete, bool explicit_clip)
+{
+    QuadCommand adjusted = command;
+    adjusted.color.a *= opacity;
+    if (adjusted.surface_source) {
+        const auto sampled = m_render_host->sampler_texture(*adjusted.surface_source, view);
+        if (!sampled)
+            return false;
+        adjusted.texture = Texture{sampled.value().idx};
+        adjusted.uv = RenderHost::surface_uv(adjusted.uv);
+        if (adjusted.material.valid())
+            return submit_material_quad(adjusted, view, raster_clip);
+        return submit_premultiplied_quad(adjusted, view, true,
+                                         explicit_clip ? raster_clip : std::nullopt);
+    }
+    if (adjusted.video_alpha_required && !adjusted.video_alpha_mask)
+        return false;
+    if (adjusted.material.valid()) {
+        if (submit_material_quad(adjusted, view, raster_clip))
+            return true;
+        // Do not discard authored Material behavior by silently substituting
+        // the default transparent-video shader on an invalid Material.
+        if (require_complete || adjusted.video_alpha_required)
+            return false;
+    }
+    return submit_default_quad(adjusted, view, raster_clip);
+}
+
+bool GeometrySubmission::submit_material_quad(const QuadCommand& command, std::uint16_t view,
+                                              std::optional<RasterScissor> raster_clip)
+{
+    std::uint16_t program = UINT16_MAX;
+    if (!bind_material_quad(command, view, program, nullptr) || !set_quad_buffers(command))
+        return false;
+
+    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
+                   BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
+
+    if (raster_clip) {
+        const RasterScissor raster_scissor = *raster_clip;
+        bgfx::setScissor(static_cast<std::uint16_t>(raster_scissor.x),
+                         static_cast<std::uint16_t>(raster_scissor.y),
+                         static_cast<std::uint16_t>(raster_scissor.width),
+                         static_cast<std::uint16_t>(raster_scissor.height));
+    } else {
+        bgfx::setScissor(UINT16_MAX);
+    }
+
+    m_render_host->record_view(view);
+    m_render_host->pass(view).submit(bgfx::ProgramHandle{program});
+    return true;
+}
+
+bool GeometrySubmission::bind_material_quad(const QuadCommand& command,
+                                            std::optional<std::uint16_t> view,
+                                            std::uint16_t& program,
+                                            PreparedMaterialBindings* prepared)
+{
+    if (!m_render_host->material_binder)
+        return false;
+
+    std::vector<ShaderProgramDiagnostic> diagnostics;
+    auto inputs = m_shader_standard_inputs;
+    inputs.paint_dimensions = {command.rect.width, command.rect.height};
+    if (command.time_seconds)
+        inputs.time_seconds = *command.time_seconds;
+    inputs.hotspot_bounds = {command.hotspot_bounds.x, command.hotspot_bounds.y,
+                             command.hotspot_bounds.width, command.hotspot_bounds.height};
+    inputs.hotspot_hovered = command.hotspot_hovered;
+    inputs.hotspot_pressed = command.hotspot_pressed;
+    inputs.hotspot_image_dimensions = {command.hotspot_image_dimensions.width,
+                                       command.hotspot_image_dimensions.height};
+    inputs.hotspot_mask_dimensions = {command.hotspot_mask_dimensions.width,
+                                      command.hotspot_mask_dimensions.height};
+    const bool hotspot_overlay = command.hotspot_image_dimensions.width > 0.0f &&
+                                 command.hotspot_image_dimensions.height > 0.0f;
+    bgfx::TextureHandle hotspot_image = BGFX_INVALID_HANDLE;
+    if (hotspot_overlay && command.texture.valid())
+        hotspot_image = bgfx::TextureHandle{command.texture.handle};
+    bgfx::TextureHandle hotspot_mask = BGFX_INVALID_HANDLE;
+    if (command.hotspot_mask && command.hotspot_mask->valid())
+        hotspot_mask = bgfx::TextureHandle{command.hotspot_mask->handle};
+    const BgfxMaterialBindInputs bind_inputs{
+        .role = hotspot_overlay ? ShaderRole::HotspotOverlay : ShaderRole::Engine2D,
+        .quad_command = &command,
+        .standard_inputs = inputs,
+        .hotspot_image = hotspot_image,
+        .hotspot_image_sampler = command.texture_sampler,
+        .hotspot_mask = hotspot_mask,
+        .prepared = prepared,
+    };
+
+    BgfxMaterialBindResult bound;
+    const auto* builtin_hotspot =
+        hotspot_overlay ? find_material(m_builtin_hotspot_materials, command.material) : nullptr;
+    if (builtin_hotspot != nullptr) {
+        const auto program = bgfx::ProgramHandle{
+            bgfx::isValid(hotspot_mask) ? m_hotspot_custom_program : m_hotspot_alpha_program};
+        bound = m_render_host->material_binder->bind_system_material(
+            m_builtin_hotspot_materials, command.material, program, bind_inputs, &diagnostics);
+    } else {
+        if (!m_shader_materials)
+            return false;
+        if (command.surface_source) {
+            if (!view)
+                return false;
+            const std::array surfaces{
+                RenderSurfaceSamplerBinding{"s_texColor", *command.surface_source}};
+            const auto result = m_render_host->pass(*view).bind_material(
+                *m_shader_materials, command.material, bind_inputs, surfaces, std::nullopt,
+                &diagnostics);
+            if (!result)
+                return false;
+            bound = result.value();
+        } else {
+            bound = m_render_host->material_binder->bind_material(
+                *m_shader_materials, command.material, bind_inputs, &diagnostics);
+        }
+    }
+    for (const auto& diagnostic : diagnostics) {
+        SDL_Log("[renderer] material diagnostic: %s: %s", diagnostic.context.c_str(),
+                diagnostic.message.c_str());
+    }
+    if (!bound.ok || !bgfx::isValid(bound.program) || (prepared && !diagnostics.empty()))
+        return false;
+
+    if (!hotspot_overlay) {
+        const auto mask = command.video_alpha_mask
+                              ? bgfx::TextureHandle{command.video_alpha_mask->handle}
+                              : bgfx::TextureHandle{m_white_texture};
+        if (!bgfx::isValid(mask) || !bgfx::isValid(bgfx::UniformHandle{m_video_alpha_sampler}))
+            return false;
+        // System engine-2d preset shaders are precompiled and share the
+        // built-in fragment program, which already knows the alpha compositor.
+        // Source-compiled authored shaders are wrapped after their own main()
+        // and bind the same renderer-owned sampler at reserved stage 15.
+        bool system_quad = false;
+        if (m_shader_materials && m_render_host->shader_program_cache) {
+            const auto resolved = resolve_material_shader_program(
+                *m_shader_materials, command.material,
+                m_render_host->shader_program_cache->active_variant());
+            if (resolved.program)
+                system_quad =
+                    resolved.program->fragment.path.starts_with("system:/shaders/bgfx/") &&
+                    resolved.program->fragment.path.ends_with("/quad.fs.bin");
+        }
+        if (system_quad && command.surface_source) {
+            if (!bgfx::isValid(bgfx::ProgramHandle{m_premultiplied_quad_program}))
+                return false;
+            bound.program = bgfx::ProgramHandle{m_premultiplied_quad_program};
+        } else if (system_quad && command.video_alpha_mask) {
+            if (!bgfx::isValid(bgfx::ProgramHandle{m_video_alpha_program}))
+                return false;
+            bound.program = bgfx::ProgramHandle{m_video_alpha_program};
+        }
+        const auto stage = static_cast<std::uint8_t>(system_quad ? 1 : 15);
+        constexpr auto flags = BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP |
+                               BGFX_SAMPLER_MIN_POINT | BGFX_SAMPLER_MAG_POINT |
+                               BGFX_SAMPLER_MIP_POINT;
+        if (prepared)
+            prepared->samplers.push_back(
+                {stage, bgfx::UniformHandle{m_video_alpha_sampler}, mask, flags});
+        else
+            bgfx::setTexture(stage, bgfx::UniformHandle{m_video_alpha_sampler}, mask, flags);
+    }
+
+    program = bound.program.idx;
+    return true;
+}
+
+bool GeometrySubmission::submit_postprocess_quad(const QuadCommand& command, std::uint16_t view,
+                                                 RenderSurface input,
+                                                 std::optional<RenderSurface> output)
+{
+    if (!m_shader_materials || !m_render_host->material_binder)
+        return false;
+
+    std::vector<ShaderProgramDiagnostic> diagnostics;
+    auto inputs = m_shader_standard_inputs;
+    inputs.paint_dimensions = {command.rect.width, command.rect.height};
+    const std::array surface_bindings = {RenderSurfaceSamplerBinding{"s_texColor", input}};
+    const auto binding =
+        m_render_host->pass(view).bind_material(*m_shader_materials, command.material,
+                                                BgfxMaterialBindInputs{
+                                                    .role = ShaderRole::Postprocess,
+                                                    .quad_command = &command,
+                                                    .standard_inputs = inputs,
+                                                },
+                                                surface_bindings, output, &diagnostics);
+    if (!binding) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[renderer] %s: %s",
+                     binding.error().code.c_str(), binding.error().message.c_str());
+        return false;
+    }
+    const auto bound = binding.value();
+    for (const auto& diagnostic : diagnostics) {
+        SDL_Log("[renderer] postprocess material diagnostic: %s: %s", diagnostic.context.c_str(),
+                diagnostic.message.c_str());
+    }
+    const auto pipeline_state = bgfx_backend::material_pipeline_state(ShaderRole::Postprocess);
+    if (!bound.ok || !bgfx::isValid(bound.program) || !pipeline_state || !set_quad_buffers(command))
+        return false;
+
+    bgfx::setState(*pipeline_state);
+    bgfx::setScissor(UINT16_MAX);
+    m_render_host->record_view(view);
+    m_render_host->pass(view).submit(bound.program);
+    return true;
+}
+
+bool GeometrySubmission::submit_default_quad(const QuadCommand& command, std::uint16_t view,
+                                             std::optional<RasterScissor> raster_clip)
+{
+    (void)command.depth;
+    const bool masked = command.video_alpha_mask.has_value();
+    if (masked && (!bgfx::isValid(bgfx::ProgramHandle{m_video_alpha_program}) ||
+                   !bgfx::isValid(bgfx::UniformHandle{m_video_alpha_sampler}) ||
+                   !command.video_alpha_mask->valid() ||
+                   !bgfx::isValid(bgfx::TextureHandle{command.video_alpha_mask->handle})))
+        return false;
+    if (!bgfx::isValid(bgfx::ProgramHandle{masked ? m_video_alpha_program : m_quad_program}) ||
+        !bgfx::isValid(bgfx::UniformHandle{m_sampler}))
+        return false;
+    if (!set_quad_buffers(command))
+        return false;
+
+    const uint16_t texture = command.texture.handle;
+    const bool use_texture = texture != UINT16_MAX && bgfx::isValid(bgfx::TextureHandle{texture});
+    const auto texture_handle =
+        use_texture ? bgfx::TextureHandle{texture} : bgfx::TextureHandle{m_white_texture};
+    if (!bgfx::isValid(texture_handle))
+        return false;
+    const auto sampler =
+        use_texture ? command.texture_sampler : MaterialTextureSampler::ClampLinear;
+    bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, texture_handle,
+                     bgfx_backend::bgfx_sampler_flags(sampler));
+    if (masked)
+        bgfx::setTexture(1, bgfx::UniformHandle{m_video_alpha_sampler},
+                         bgfx::TextureHandle{command.video_alpha_mask->handle},
+                         BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP | BGFX_SAMPLER_MIN_POINT |
+                             BGFX_SAMPLER_MAG_POINT | BGFX_SAMPLER_MIP_POINT);
+    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
+                   BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
+
+    // Per-draw-call scissor from the current stack top.
+    if (raster_clip) {
+        const RasterScissor raster_scissor = *raster_clip;
+        bgfx::setScissor(static_cast<std::uint16_t>(raster_scissor.x),
+                         static_cast<std::uint16_t>(raster_scissor.y),
+                         static_cast<std::uint16_t>(raster_scissor.width),
+                         static_cast<std::uint16_t>(raster_scissor.height));
+    } else {
+        bgfx::setScissor(UINT16_MAX);
+    }
+
+    m_render_host->record_view(view);
+    m_render_host->pass(view).submit(
+        bgfx::ProgramHandle{masked ? m_video_alpha_program : m_quad_program});
+    return true;
+}
+
+bool GeometrySubmission::submit_premultiplied_quad(const QuadCommand& command, std::uint16_t view,
+                                                   bool blend,
+                                                   std::optional<RasterScissor> raster_clip)
+{
+    if (!m_render_host->bind_surface_quad(command) && !set_quad_buffers(command))
+        return false;
+
+    const uint16_t texture = command.texture.handle;
+    const bool use_texture = texture != UINT16_MAX && bgfx::isValid(bgfx::TextureHandle{texture});
+    if (!use_texture || !bgfx::isValid(bgfx::ProgramHandle{m_premultiplied_quad_program}) ||
+        !bgfx::isValid(bgfx::UniformHandle{m_sampler}))
+        return false;
+
+    bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, bgfx::TextureHandle{texture},
+                     bgfx_backend::bgfx_sampler_flags(command.texture_sampler));
+    uint64_t state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A;
+    if (blend)
+        state |= BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA);
+    bgfx::setState(state);
+    if (raster_clip)
+        bgfx::setScissor(static_cast<std::uint16_t>(raster_clip->x),
+                         static_cast<std::uint16_t>(raster_clip->y),
+                         static_cast<std::uint16_t>(raster_clip->width),
+                         static_cast<std::uint16_t>(raster_clip->height));
+    else
+        bgfx::setScissor(UINT16_MAX);
+    m_render_host->record_view(view);
+    m_render_host->pass(view).submit(bgfx::ProgramHandle{m_premultiplied_quad_program});
+    return true;
+}
+
+void GeometrySubmission::submit_copy_quad(const QuadCommand& command, std::uint16_t view)
+{
+    submit_premultiplied_quad(command, view, false);
+}
+
+void GeometrySubmission::submit_fullscreen_color(const QuadCommand& command, std::uint16_t view)
+{
+    if (!m_initialized || !bgfx::isValid(bgfx::ProgramHandle{m_quad_program})) {
+        return;
+    }
+
+    if (!set_quad_buffers(command)) {
+        return;
+    }
+
+    bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, bgfx::TextureHandle{m_white_texture},
+                     bgfx_backend::bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
+    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
+                   BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
+    bgfx::setScissor(UINT16_MAX);
+    m_render_host->record_view(view);
+    m_render_host->pass(view).submit(bgfx::ProgramHandle{m_quad_program});
+}
+
+} // namespace bgfx_backend
+} // namespace noveltea

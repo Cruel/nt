@@ -52,8 +52,26 @@ not an `AssetManager` production path.
 
 The bgfx `RenderHost` owns device initialization, reset, frame submission and shutdown,
 screenshot requests, capture targets and asynchronous readback, material resource lifetime,
-and a bounded registry of render surfaces. The existing
-`Renderer` facade retains composition policy during the spatial presentation migration.
+and a bounded registry of render surfaces. `Renderer` remains the stable engine-facing
+facade; the private bgfx modules own the following distinct responsibilities:
+
+- `GeometrySubmission` owns built-in geometry programs and quad submission, including
+  ordered merging, grid subdivision, Material binding through the existing binder, and
+  direct Canvas admission, immutable replay packets and reservation renewal. It receives
+  explicit views and clips rather than deciding the world composition schedule.
+- `bgfx_world_mesh` owns the indexed World vertex/index format and mesh submission;
+  it submits through the existing `RenderPassContext` and shares the transient arena.
+- `StageSurfaceExecutor` owns Stage and LayoutSurface producer transactions, queued
+  generation leases, conservative transient-capacity admission, scratch promotion and
+  retained complete samples. It delegates geometry submission without owning another pool.
+- `WorldComposition` owns ordinary World, transition and postprocess surface generations,
+  fixed view routing, raster placement, composition and postprocess clocks. It requests
+  targets and binds declared passes through `RenderHost` and delegates draw geometry.
+
+These are private implementation seams in `noveltea_engine`, not additional production
+libraries or authoring/runtime contracts. The facade retains device lifecycle coordination,
+presentation metrics, scissor state and shader inputs shared with text. No module interprets
+Room or Scene semantics or owns a second publication authority.
 `RenderSurface` is a generation-checked lease, not a bgfx texture or framebuffer index.
 Persistent targets are reused at unchanged extents; release invalidates the lease and
 destroys its backing resources. Targets use RGBA8 with clamp sampling; Canvas surfaces

@@ -101,7 +101,9 @@ struct RuntimePostprocessPass {
 
 namespace bgfx_backend {
 class RenderHost;
-struct PreparedMaterialBindings;
+class GeometrySubmission;
+class StageSurfaceExecutor;
+class WorldComposition;
 } // namespace bgfx_backend
 class PreparedDirectCanvasBatch;
 using DirectCanvasBatchLease = std::shared_ptr<const PreparedDirectCanvasBatch>;
@@ -162,10 +164,7 @@ public:
     void draw_direct_world_overlay(const PreparedDirectCanvasBatch& batch, std::uint16_t view);
     // Only committed demand is renewed immediately after bgfx::frame(), ahead
     // of other consumers in the next frame.
-    void set_direct_canvas_next_budget(std::size_t quads) noexcept
-    {
-        m_direct_canvas_next_budget = quads;
-    }
+    void set_direct_canvas_next_budget(std::size_t quads) noexcept;
     [[nodiscard]] core::Result<RenderSurfaceLease, core::Diagnostics>
     allocate_stage_surface(Rect logical_viewport, bool with_depth = false);
     [[nodiscard]] core::Result<void, core::Diagnostics> draw_stage_surface_passes(
@@ -173,7 +172,7 @@ public:
         const std::function<core::Result<void, core::Diagnostics>(
             const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t)>& render_layout = {},
         bool preflight = false);
-    [[nodiscard]] bool retained_stage_sample() const noexcept { return m_retained_stage_sample; }
+    [[nodiscard]] bool retained_stage_sample() const noexcept;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     validate_stage_surface_passes(std::span<const StageSurfacePass> passes) const;
     // Reserve one producer slot until the actual bgfx frame is submitted.
@@ -199,10 +198,7 @@ public:
     [[nodiscard]] std::uint16_t postprocess_framebuffer() const noexcept;
     [[nodiscard]] std::uint16_t postprocess_framebuffer(PostprocessScope scope) const noexcept;
     [[nodiscard]] const PostprocessSurfaceDiagnostics&
-    postprocess_surface_diagnostics() const noexcept
-    {
-        return m_postprocess_surface_diagnostics;
-    }
+    postprocess_surface_diagnostics() const noexcept;
     [[nodiscard]] bool prepare_world_transition_surfaces(WorldTransitionSceneMode mode);
     // Allocate and admit writable generations before a finite operation starts.
     // No render-pass declarations or GPU submissions are made by reservation.
@@ -213,10 +209,7 @@ public:
     void composite_world_transition_scene(WorldCompositionPass pass, float opacity = 1.0f);
     [[nodiscard]] std::uint16_t world_transition_framebuffer(WorldCompositionPass pass) const;
     [[nodiscard]] const WorldTransitionSurfaceDiagnostics&
-    world_transition_surface_diagnostics() const noexcept
-    {
-        return m_world_transition_surface_diagnostics;
-    }
+    world_transition_surface_diagnostics() const noexcept;
     void draw_fullscreen_color(Color color);
     void set_shader_material_project(const ShaderMaterialProject* project);
     void set_asset_lease_lookup_scope(assets::AssetLeaseLookupScope scope) noexcept;
@@ -275,57 +268,9 @@ public:
     void debug_printf(uint16_t x, uint16_t y, uint8_t color, const char* fmt, ...);
 
 private:
-    [[nodiscard]] bool allocate_surface(RenderSurface& surface, std::uint16_t width,
-                                        std::uint16_t height);
-    bool release_surface(RenderSurface& surface);
-    [[nodiscard]] std::uint16_t surface_texture(RenderSurface surface) const;
-    [[nodiscard]] std::uint16_t surface_framebuffer(RenderSurface surface) const;
-    [[nodiscard]] bool valid_surface(RenderSurface surface) const;
-    [[nodiscard]] bool declare_surface_producer(RenderSurface surface, std::uint16_t first_view,
-                                                std::uint16_t final_view);
-    [[nodiscard]] bool bind_surface_target(std::uint16_t view, std::optional<RenderSurface> target);
-    [[nodiscard]] std::uint16_t
-    sample_surface(RenderSurface surface, std::uint16_t view,
-                   std::optional<RenderSurface> output = std::nullopt) const;
-    void record_spatial_view(std::uint16_t view) noexcept;
-    void touch_spatial_view(std::uint16_t view);
-    void create_2d();
-    void destroy_2d();
-    [[nodiscard]] bool prepare_ordinary_world_surface();
-    [[nodiscard]] bool configure_ordinary_world_surface();
-    void destroy_ordinary_world_surface();
-    void destroy_postprocess_surface();
-    void destroy_world_transition_surfaces();
-    [[nodiscard]] bool admit_world_transition_surfaces(WorldTransitionSceneMode mode,
-                                                       bool bind_passes,
-                                                       const std::function<bool()>& admit = {},
-                                                       bool reuse_extent = false);
     void create_text();
     void destroy_text();
     void resize_text();
-    void submit_quad(const QuadCommand& command);
-    bool submit_quad(const QuadCommand& command, std::uint16_t view, float opacity,
-                     std::optional<RasterScissor> raster_clip = std::nullopt,
-                     bool require_complete = false);
-    void submit_default_quad(const QuadCommand& command);
-    bool submit_default_quad(const QuadCommand& command, std::uint16_t view,
-                             std::optional<RasterScissor> raster_clip = std::nullopt);
-    bool submit_premultiplied_quad(const QuadCommand& command, std::uint16_t view, bool blend,
-                                   std::optional<RasterScissor> raster_clip = std::nullopt);
-    void submit_copy_quad(const QuadCommand& command, std::uint16_t view);
-    [[nodiscard]] bool submit_material_quad(const QuadCommand& command);
-    [[nodiscard]] bool
-    submit_material_quad(const QuadCommand& command, std::uint16_t view,
-                         std::optional<RasterScissor> raster_clip = std::nullopt);
-    [[nodiscard]] bool bind_material_quad(const QuadCommand& command, std::uint16_t view,
-                                          std::uint16_t& program,
-                                          bgfx_backend::PreparedMaterialBindings* prepared);
-    void submit_direct_canvas(const PreparedDirectCanvasBatch& batch, std::uint16_t view,
-                              std::optional<RasterScissor> clip);
-    void renew_direct_canvas_reservation();
-    [[nodiscard]] bool submit_postprocess_quad(const QuadCommand& command, std::uint16_t view,
-                                               RenderSurface input,
-                                               std::optional<RenderSurface> output);
 
     struct ScissorRect {
         int16_t x = 0, y = 0;
@@ -350,67 +295,13 @@ private:
     // Scissor stack (logical coords, pushed at logical coords, converted on pop).
     std::vector<ScissorRect> m_scissor_stack;
 
-    // Backend resource handles (stored as uint16_t indices; UINT16_MAX = invalid).
-    uint16_t m_quad_program = UINT16_MAX;
-    uint16_t m_world_mesh_program = UINT16_MAX;
-    uint16_t m_world_surface_program = UINT16_MAX;
-    uint16_t m_video_alpha_program = UINT16_MAX;
-    uint16_t m_video_alpha_sampler = UINT16_MAX;
-    uint16_t m_premultiplied_quad_program = UINT16_MAX;
-    uint16_t m_hotspot_alpha_program = UINT16_MAX;
-    uint16_t m_hotspot_custom_program = UINT16_MAX;
-    uint16_t m_checker_texture = UINT16_MAX;
-    uint16_t m_white_texture = UINT16_MAX;
-    uint16_t m_sampler = UINT16_MAX;
-    RenderSurface m_world_color_target{};
-    uint16_t m_world_color_width = 0;
-    uint16_t m_world_color_height = 0;
-    WorldRasterPolicy m_world_color_policy = WorldRasterPolicy::Capped;
-    std::array<RenderSurface, 2> m_world_transition_world_targets{};
-    std::array<RenderSurface, 2> m_world_transition_scene_targets{};
-    uint16_t m_world_transition_world_width = 0;
-    uint16_t m_world_transition_world_height = 0;
-    uint16_t m_world_transition_scene_width = 0;
-    uint16_t m_world_transition_scene_height = 0;
-    WorldRasterPolicy m_world_transition_world_policy = WorldRasterPolicy::Capped;
-    WorldTransitionSceneMode m_world_transition_scene_mode = WorldTransitionSceneMode::SourceOnly;
-    std::uint8_t m_world_transition_scene_count = 0;
-    WorldTransitionSurfaceDiagnostics m_world_transition_surface_diagnostics{};
-    std::array<RenderSurface, 2> m_postprocess_scene_targets{};
-    std::array<RenderSurface, 6> m_postprocess_intermediate_targets{};
-    uint16_t m_postprocess_scene_width = 0;
-    uint16_t m_postprocess_scene_height = 0;
-    std::optional<MaterialId> m_postprocess_material;
-    PostprocessScope m_postprocess_material_scope = PostprocessScope::World;
-    std::optional<PostprocessScope> m_active_postprocess_scope;
-    std::vector<RuntimePostprocessPass> m_runtime_postprocess_stack;
-    float m_runtime_gameplay_seconds = 0.0f;
-    float m_runtime_unscaled_seconds = 0.0f;
-    float m_runtime_camera_zoom = 1.0f;
-    std::unordered_map<std::string, float> m_postprocess_epochs;
-    PostprocessSurfaceDiagnostics m_postprocess_surface_diagnostics{};
     uint32_t m_default_text_font = 0;
     void* m_text_renderer = nullptr;
-    std::unique_ptr<bgfx_backend::RenderHost> m_render_host;
-    std::uint16_t m_stage_producer_count = 0;
-    std::size_t m_direct_canvas_next_budget = 0;
-    struct StageSurfaceSubmission {
-        RenderSurfaceLease target;
-        std::uint16_t view;
-        bool success = false;
-    };
-    std::vector<StageSurfaceSubmission> m_stage_surface_submissions;
-    std::vector<RenderSurface> m_initialized_stage_surfaces;
-    bool m_retained_stage_sample = false;
-    struct LayoutSurfaceSubmission {
-        std::uint16_t slot;
-        RenderSurfaceLease target;
-        core::Diagnostics errors;
-    };
-    std::vector<LayoutSurfaceSubmission> m_layout_surface_submissions;
-    std::vector<RenderSurface> m_initialized_layout_surfaces;
-    std::shared_ptr<int> m_surface_lifetime;
     ShaderMaterialProject m_builtin_hotspot_materials = make_builtin_hotspot_material_project();
+    std::unique_ptr<bgfx_backend::RenderHost> m_render_host;
+    std::unique_ptr<bgfx_backend::GeometrySubmission> m_geometry;
+    std::unique_ptr<bgfx_backend::StageSurfaceExecutor> m_stage_surfaces;
+    std::unique_ptr<bgfx_backend::WorldComposition> m_world_composition;
     std::string m_texture_status = "procedural checker";
 };
 

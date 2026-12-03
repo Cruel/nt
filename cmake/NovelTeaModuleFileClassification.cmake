@@ -364,7 +364,15 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/render/rasterization_policy.cpp
     engine/src/render/bgfx/bgfx_material_binder.cpp
     engine/src/render/bgfx/bgfx_material_binder.hpp
-    engine/src/render/bgfx/bgfx_quad_batch.cpp
+    engine/src/render/bgfx/bgfx_geometry_submission.cpp
+    engine/src/render/bgfx/bgfx_geometry_submission.hpp
+    engine/src/render/bgfx/bgfx_world_mesh.cpp
+    engine/src/render/bgfx/bgfx_world_mesh.hpp
+    engine/src/render/bgfx/bgfx_stage_surface_executor.cpp
+    engine/src/render/bgfx/bgfx_stage_surface_executor.hpp
+    engine/src/render/bgfx/bgfx_world_composition.cpp
+    engine/src/render/bgfx/bgfx_world_composition.hpp
+    engine/src/render/bgfx/bgfx_renderer_submission.cpp
     engine/src/render/bgfx/bgfx_renderer.cpp
     engine/src/render/bgfx/bgfx_renderer_internal.hpp
     engine/src/render/bgfx/render_surface_pool.hpp
