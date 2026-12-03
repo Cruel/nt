@@ -6,15 +6,12 @@ import {
   type StageNodeData,
 } from '../../shared/project-schema/authoring-spatial';
 
-// The legacy graph request generation is NOT a semantic graph certificate.
-// Only the native semantic generation introduced by incremental graph publication
-// may authorize a delta. Missing evidence intentionally selects full replacement.
+// Request generation is not semantic equivalence proof; incomplete evidence
+// intentionally selects full replacement.
 export function certifiedGraphGeneration(graph: NativeSemanticGraph | null): number | null {
   if (!graph?.complete || graph.incompleteOwners.length !== 0) return null;
   const generation = graph.graphGeneration;
-  return typeof generation === 'number' && Number.isSafeInteger(generation) && generation >= 0
-    ? generation
-    : null;
+  return Number.isSafeInteger(generation) && generation > 0 ? generation : null;
 }
 
 export function directStageTransforms(

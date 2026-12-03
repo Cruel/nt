@@ -342,9 +342,6 @@ export const nativeSemanticGraphSchema = z
     projectSessionId: z.string().min(1),
     generation: z.number().int().positive(),
     workingRevision: z.number().int().nonnegative(),
-    // Absent until native incremental semantic graph publication is available.
-    // The request generation above is not proof of semantic equivalence.
-    graphGeneration: z.number().int().nonnegative().safe().optional(),
     sourceRevisions: z.record(z.string(), z.string()),
     textSourceRevisions: z.record(z.string(), z.string()),
     // Native-owned physical/inline source ownership. Absence in an older DTO

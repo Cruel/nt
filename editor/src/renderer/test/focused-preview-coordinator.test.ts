@@ -128,7 +128,7 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
     assetId: string,
     generation = 1,
     sourceRevisions: Record<string, string> = {},
-    graphGeneration?: number,
+    graphGeneration: number | null = 1,
   ) {
     const room = { kind: 'record' as const, collection: 'rooms', id: 'room-a' };
     const asset = { kind: 'record' as const, collection: 'assets', id: assetId };
@@ -136,12 +136,11 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
       projectSessionId: '11111111-1111-4111-8111-111111111111',
       generation,
       workingRevision: projectRevision,
-      graphGeneration,
-      complete: true,
-      incompleteOwners: [],
+      complete: graphGeneration !== null,
+      incompleteOwners: graphGeneration === null ? ['rooms/unrelated'] : [],
       sourceRevisions: { 'project.yaml': `sha256:${'a'.repeat(64)}`, ...sourceRevisions },
       mode: 'full',
-      graphGeneration: 1,
+      graphGeneration: graphGeneration ?? 1,
       textSourceRevisions: {},
       sourceOwners: Object.fromEntries(
         Object.keys(sourceRevisions).map((path) => [path, [`/assets/${path.split('/').pop()}`]]),
@@ -171,7 +170,9 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
       occurrences: [],
       diagnostics: [],
     });
-    return projectNativeGraphForRenderer(graph, 'project-one', projectRevision);
+    return projectNativeGraphForRenderer(graph, 'project-one', projectRevision, {
+      readOnlyScopedPreview: graphGeneration === null,
+    });
   }
 
   it.each([
@@ -184,7 +185,7 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
     },
     {
       name: 'missing certificate',
-      graphGeneration: undefined,
+      graphGeneration: null,
       paths: ['/stages/hall/data/nodes/0/transform'],
       reject: false,
       delta: false,
@@ -265,7 +266,11 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
         revision: supersede ? revision : `sha256:${'1'.repeat(64)}`,
         projectRevision: supersede ? 3 : 2,
       }));
-      const submit = (projectRevision: number, affectedPaths: string[], certificate?: number) =>
+      const submit = (
+        projectRevision: number,
+        affectedPaths: string[],
+        certificate?: number | null,
+      ) =>
         coordinator.submit({
           project,
           projectSessionId: '11111111-1111-4111-8111-111111111111',
