@@ -36,6 +36,10 @@ import {
 } from '../../../../shared/project-schema/authoring-rooms';
 import { defaultSceneData } from '../../../../shared/project-schema/authoring-scenes';
 import {
+  defaultStageData,
+  defaultCompositionData,
+} from '../../../../shared/project-schema/authoring-spatial';
+import {
   materialPresetIdValues,
   materialPresets,
   type MaterialPresetId,
@@ -226,6 +230,39 @@ function InteractableWizardOptions({
 }
 
 export const typedWizardDefinitions: NewEntityWizardTypeDefinition[] = [
+  {
+    collection: 'stages',
+    category: 'presentation',
+    supportLevel: 'typed',
+    summary: 'Spatial presentation in a 2D Canvas or 3D World.',
+    currentScope: 'Creates a Stage with a camera and full viewport output.',
+    ...visual('stages'),
+    defaultOptions: () => ({ space: 'canvas-2d' }),
+    renderOptions: ({ draft, setOption }) => (
+      <div className="space-y-1">
+        <Label>Coordinate space</Label>
+        <Select
+          value={String(draft.options.space ?? 'canvas-2d')}
+          onValueChange={(value) => setOption('space', String(value))}
+        >
+          <SelectItem value="canvas-2d">2D Canvas</SelectItem>
+          <SelectItem value="world-3d">3D World</SelectItem>
+        </Select>
+      </div>
+    ),
+    buildPayload: ({ draft }) => ({
+      data: defaultStageData(draft.options.space === 'world-3d' ? 'world-3d' : 'canvas-2d'),
+    }),
+  },
+  {
+    collection: 'compositions',
+    category: 'presentation',
+    supportLevel: 'typed',
+    summary: 'Reusable Stage Node subtrees.',
+    currentScope: 'Creates a Composition ready for basic node authoring.',
+    ...visual('compositions'),
+    buildPayload: () => ({ data: defaultCompositionData() }),
+  },
   {
     collection: 'archetypes',
     category: 'world',

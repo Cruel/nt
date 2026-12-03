@@ -12,6 +12,7 @@ import type { StageViewportEditConfig, ViewportTransform } from '../../../shared
 import { useProjectStore } from '@/project/project-store';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
 import type { StageNodeData } from '../../../shared/project-schema/authoring-spatial';
+import { SpatialNodeActions } from './SpatialNodeActions';
 
 interface Layer {
   key: string;
@@ -284,6 +285,21 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
       <div className="flex min-h-0 flex-1">
         <aside className="w-48 shrink-0 overflow-auto border-r p-2">
           <h2 className="mb-2 px-1 text-xs font-medium text-muted-foreground">Layers</h2>
+          {edit && (
+            <SpatialNodeActions
+              collection="stages"
+              recordId={stageId}
+              nodes={stage.data.nodes}
+              stage={stage.data}
+              selection={
+                selection && !selection.compositionId
+                  ? (JSON.parse(selection.key) as string[])
+                  : null
+              }
+              onSelection={(path) => setSelectedKey(path ? JSON.stringify(path) : undefined)}
+              onError={setError}
+            />
+          )}
           {layers.map((layer) => (
             <button
               key={layer.key}

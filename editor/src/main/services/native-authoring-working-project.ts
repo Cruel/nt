@@ -1,6 +1,7 @@
 import type { JsonPatchOperation } from '../../renderer/project/json-patch';
 import { diffJsonDocuments } from '../../renderer/project/project-external-reconciliation';
 import type { JsonValue } from '../../renderer/project/json-value';
+import { isAuthoringCollectionKey } from '../../shared/project-schema/authoring-collections';
 import type { NativeAuthoringCommand } from './native-authoring-worker-contract';
 import type { NativeAuthoringPreparation } from './native-authoring-worker-contract';
 import type { NativeAuthoringSessionBridge } from './native-authoring-session-bridge';
@@ -97,25 +98,7 @@ export function patchOwner(path: string): string {
   if (path.startsWith('/editor/')) return 'editor';
   if (path.startsWith('/traits/')) return 'traits';
   const match = /^\/([^/]+)\/([^/]+)(?:\/|$)/.exec(path);
-  const recordFamilies = new Set([
-    'animations',
-    'archetypes',
-    'assets',
-    'characters',
-    'dialogues',
-    'interactables',
-    'interactions',
-    'layouts',
-    'maps',
-    'materials',
-    'rooms',
-    'scenes',
-    'scripts',
-    'tests',
-    'variables',
-    'verbs',
-  ]);
-  return match && recordFamilies.has(match[1]!) ? `${match[1]}/${match[2]}` : 'project';
+  return match && isAuthoringCollectionKey(match[1]) ? `${match[1]}/${match[2]}` : 'project';
 }
 
 function overlaps(a: string, b: string): boolean {

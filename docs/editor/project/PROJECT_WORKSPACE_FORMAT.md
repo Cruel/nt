@@ -160,6 +160,25 @@ and viewport editing of those children is read-only.
 Focused Room previews report that authored mounts are unavailable until Stage
 realization is wired into that preview mode.
 
+In the editor, create a Stage or Composition using its Project Explorer category.
+The Stage wizard selects Canvas 2D or World 3D and initializes an output camera.
+In Stage Edit, the Layers panel can add root and child nodes, including groups,
+images, Composition instances, and World 3D box/plane meshes. Image creation
+preserves the asset aspect ratio; an optional longest-edge size controls its
+initial bounds. Output camera nodes and their ancestors cannot be removed by
+the node removal control. The Composition editor supports basic editing of its
+own reusable tree; its instances are previewed in a Stage. These edits participate
+in native authoring, Undo/Redo, and the owning record's Save unit.
+
+Room > General > Stages manages the explicit mount list. Choose a Stage and add
+it; the same Stage can be mounted more than once under distinct slot IDs. Move
+mounts earlier or later to change bottom-to-top presentation order. Removing a
+mount does not delete the referenced Stage. Removing the last mount retains an
+explicit empty stack; **Use traditional Room** removes the mount list and
+restores implicit Canvas presentation without discarding legacy Room fields.
+Use Play to inspect the combined presentation until Phase 2 unifies the Room
+viewport with native Stage editing.
+
 Room and Map records use `records/rooms/<id>.yaml` and `records/maps/<id>.yaml`. Their
 restricted YAML omits the redundant `data.kind`; statically typed references use bare IDs,
 while registry and owner-qualified references remain explicit. A scalar `always` expands to

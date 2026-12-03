@@ -564,6 +564,50 @@ std::optional<Json> at_pointer(const Json& value, std::string_view pointer)
     }
 }
 
+// Spatial authoring uses compact, statically typed source references. Only
+// collapse an exact wrapper of the expected family; malformed references must
+// remain visible to validation rather than be silently repaired.
+void compact_spatial_reference(Json& value, std::string_view family)
+{
+    if (!value.is_object() || value.size() != 1 || !value.contains("$ref"))
+        return;
+    const auto& ref = value.at("$ref");
+    if (ref.is_object() && ref.size() == 2 && ref.contains("collection") &&
+        ref.at("collection") == family && ref.contains("id") && ref.at("id").is_string()) {
+        const auto id = ref.at("id").as<std::string>();
+        value = id;
+    }
+}
+
+void compact_spatial_fields(Json& value, std::string_view field, bool room_mount)
+{
+    if (room_mount) {
+        if (field == "stage")
+            compact_spatial_reference(value, "stages");
+    } else {
+        static const std::map<std::string_view, std::string_view> references{
+            {"composition", "compositions"},
+            {"image", "assets"},
+            {"animation", "animations"},
+            {"texture", "assets"},
+            {"alphaMask", "assets"},
+            {"layout", "layouts"},
+            {"room", "rooms"},
+            {"material", "materials"},
+            {"source", "assets"},
+        };
+        if (const auto target = references.find(field); target != references.end())
+            compact_spatial_reference(value, target->second);
+    }
+    if (value.is_array()) {
+        for (auto& item : value.array_range())
+            compact_spatial_fields(item, {}, room_mount);
+    } else if (value.is_object() && !value.contains("$ref")) {
+        for (auto& item : value.object_range())
+            compact_spatial_fields(item.value(), item.key(), room_mount);
+    }
+}
+
 // A broad editor Replace contains an effective value, including schema defaults
 // that are omitted from authored YAML. Retain the existing source representation
 // of every effectively unchanged field instead of manufacturing those defaults.
@@ -1324,6 +1368,10 @@ RoomSession::stage_new_record(const std::filesystem::path& project_root, std::st
         // must never persist the editor-only representation as source YAML.
         if (value.contains("data") && value.at("data").is_object()) {
             auto& data = value.at("data");
+            if (family == "rooms" && data.contains("stages"))
+                compact_spatial_fields(data.at("stages"), {}, true);
+            else if ((family == "stages" || family == "compositions") && data.contains("nodes"))
+                compact_spatial_fields(data.at("nodes"), {}, false);
             if (family == "layouts") {
                 for (const char* channel : {"rml", "rcss", "lua"}) {
                     if (!data.contains(channel) || !data.at(channel).is_object())
@@ -7276,6 +7324,19 @@ RoomSessionResult RoomSession::patch(std::uint64_t expected_working_revision,
                             ref.at("id").is_string())
                             concrete.value_json = ref.at("id").to_string();
                     }
+                }
+                const bool room_mount =
+                    record_family_ == "rooms" &&
+                    (concrete.path == "/data/stages" || concrete.path.starts_with("/data/stages/"));
+                const bool spatial_node =
+                    (record_family_ == "stages" || record_family_ == "compositions") &&
+                    (concrete.path == "/data/nodes" || concrete.path.starts_with("/data/nodes/"));
+                if (room_mount || spatial_node) {
+                    auto replacement = Json::parse(concrete.value_json);
+                    compact_spatial_fields(replacement,
+                                           concrete.path.substr(concrete.path.rfind('/') + 1),
+                                           room_mount);
+                    concrete.value_json = replacement.to_string();
                 }
             }
             if (concrete.operation == RoomPatch::Operation::Add && !is_project_) {

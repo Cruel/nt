@@ -177,6 +177,45 @@ describe('ProjectExplorer', () => {
     expect(screen.getByRole('button', { name: /create character/i })).toBeInTheDocument();
   });
 
+  it.each([
+    {
+      category: 'Stages',
+      singular: 'Stage',
+      collection: 'stages',
+      editor: 'stage-detail',
+      kind: 'stage',
+    },
+    {
+      category: 'Compositions',
+      singular: 'Composition',
+      collection: 'compositions',
+      editor: 'composition-detail',
+      kind: 'composition',
+    },
+  ] as const)(
+    'creates a $singular from the correct Explorer collection',
+    async ({ category, singular, collection, editor, kind }) => {
+      const user = userEvent.setup();
+      loadProject();
+      render(<ProjectExplorer nodes={[]} />);
+      fireEvent.contextMenu(screen.getByRole('button', { name: new RegExp(`^${category}`, 'i') }));
+      await user.click(screen.getByRole('button', { name: `Create ${singular}` }));
+      if (kind === 'stage') expect(screen.getByText('Stage setup')).toBeInTheDocument();
+      const id = `new-${kind}`;
+      expect(screen.getByLabelText('Entity ID')).toHaveValue(id);
+      await user.click(screen.getByRole('button', { name: `Create ${singular}` }));
+      await waitFor(() =>
+        expect(
+          (useProjectStore.getState().document as AuthoringProject)[collection][id],
+        ).toMatchObject({ id, data: { kind } }),
+      );
+      expect(
+        useWorkbenchStore.getState().tabsById[`tab:${editor}:${collection}:${id}`],
+      ).toMatchObject({ editorType: editor, resource: { collection, entityId: id } });
+      expect((useProjectStore.getState().document as AuthoringProject).rooms[id]).toBeUndefined();
+    },
+  );
+
   it('persists the hide-empty-categories explorer option from the menu', async () => {
     const user = userEvent.setup();
     loadProject();

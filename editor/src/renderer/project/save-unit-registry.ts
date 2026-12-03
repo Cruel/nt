@@ -111,6 +111,7 @@ const RECORD_EDITOR_COLLECTIONS = {
   'character-detail': 'characters',
   'room-detail': 'rooms',
   'stage-detail': 'stages',
+  'composition-detail': 'compositions',
   'interactable-detail': 'interactables',
   'dialogue-detail': 'dialogues',
   'scene-detail': 'scenes',

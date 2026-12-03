@@ -16,6 +16,10 @@ import { defaultInteractionData } from '../../shared/project-schema/authoring-in
 import { defaultMapData } from '../../shared/project-schema/authoring-maps';
 import { defaultScriptModuleData } from '../../shared/project-schema/authoring-script-modules';
 import { defaultSceneData } from '../../shared/project-schema/authoring-scenes';
+import {
+  defaultStageData,
+  defaultCompositionData,
+} from '../../shared/project-schema/authoring-spatial';
 import { defaultTestData } from '../../shared/project-schema/authoring-tests';
 import { defaultVariableData } from '../../shared/project-schema/authoring-variables';
 import { defaultVerbData } from '../../shared/project-schema/authoring-verbs';
@@ -177,6 +181,8 @@ export function defaultDataForCollection(
   if (collection === 'characters')
     return defaultCharacterData(label) as unknown as Record<string, unknown>;
   if (collection === 'rooms') return defaultRoomData(label) as unknown as Record<string, unknown>;
+  if (collection === 'stages') return defaultStageData();
+  if (collection === 'compositions') return defaultCompositionData();
   if (collection === 'dialogues')
     return defaultDialogueData(label) as unknown as Record<string, unknown>;
   if (collection === 'scenes') return defaultSceneData(label) as unknown as Record<string, unknown>;

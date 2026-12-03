@@ -9,6 +9,7 @@
     "character-detail": "CharacterEditor",
     "comfyui-workflows": "ComfyUiWorkflowsEditor",
     "components": "ComponentsTabEditor",
+    "composition-detail": "CompositionEditor",
     "dialogue-detail": "DialogueEditor",
     "engine-preview": "EnginePreviewEditor",
     "engine-shader-source": "EngineShaderSourceEditor",
@@ -104,7 +105,7 @@
       "evidence": "src/renderer/test/raw-json-editor.test.tsx"
     },
     "rooms": {
-      "disposition": "native fields and semantic room composition/placement operations",
+      "disposition": "native fields and semantic room composition/placement and Stage mount-list operations",
       "evidence": "src/renderer/test/room-editor.test.tsx"
     },
     "shared": {
@@ -124,8 +125,8 @@
       "evidence": "src/renderer/test/engine-shader-source-editor.test.tsx"
     },
     "stages": {
-      "disposition": "local selection and mode; speculative native transform with explicit CommandBus release",
-      "evidence": "src/renderer/test/stage-editor.test.tsx"
+      "disposition": "local selection, mode and new-node drafts; native record-owned node tree mutations and speculative native transform with explicit CommandBus release",
+      "evidence": "src/renderer/test/stage-editor.test.tsx, src/renderer/test/composition-editor.test.tsx"
     },
     "tests": {
       "disposition": "native test fields and semantic step edits",
@@ -457,6 +458,10 @@
       "onChange": 2,
       "onKeyDown": 1
     },
+    "rooms/RoomStageMounts.tsx": {
+      "onClick": 6,
+      "onValueChange": 1
+    },
     "scene-dialogue-fields.tsx": {
       "onBlur": 2,
       "onChange": 2,
@@ -487,11 +492,23 @@
       "onChange": 1,
       "onClick": 9
     },
+    "stages/CompositionEditor.tsx": {
+      "onClick": 1,
+      "onError": 1,
+      "onSelection": 1
+    },
+    "stages/SpatialNodeActions.tsx": {
+      "onChange": 2,
+      "onClick": 3,
+      "onValueChange": 2
+    },
     "stages/StageEditor.tsx": {
       "onChange": 1,
       "onClick": 5,
+      "onError": 1,
       "onFocusedDocumentApplied": 1,
-      "onLease": 1
+      "onLease": 1,
+      "onSelection": 1
     },
     "tests/TestSuiteEditor.tsx": {
       "onClick": 4

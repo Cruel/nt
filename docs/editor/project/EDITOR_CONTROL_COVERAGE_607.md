@@ -8,15 +8,24 @@ are inspectable only. The coverage snapshot includes the Stage route and its
 lease/document callbacks; transaction and widget gesture tests exercise the
 release and cancellation boundaries.
 
+Phase 1 spatial authoring completion adds local Stage/Composition new-node
+drafts and selection (O), with explicit root/child creation and removal (S)
+committing only the owning record's tree through the native command queue.
+Room Stage selection for a new mount and opening the referenced Stage tab are
+local controls (O); adding, removing, reordering and restoring implicit Room
+presentation are native semantic list edits (S) owned by the Room Save unit.
+Stage, Composition and Room editor tests cover those boundaries, including
+undo, and native reconciliation tests exercise physical Save/reopen.
+
 This is the closed-world inventory of the editor's visible control callbacks
 following the immediate-native-field migrations in #603–#606. Its machine-readable
 counterpart is `editor/scripts/editor-control-coverage.json`. Every `.tsx` module
 under `editor/src/renderer/editors/` is inventoried, including nested property,
 selection, list, preview and import controls, whether or not it contains a JSX
-callback. The inventory currently covers **57 modules and 1,296 JSX callback
+callback. The inventory currently covers **61 modules and 1,323 JSX callback
 sites** (`onChange`, `onBlur`, `onClick`, `onValueChange`, custom semantic callbacks,
 etc.). This count is a *source coverage* measure, not a claim that there are
-1,296 distinct native mutations.
+1,323 distinct native mutations.
 
 The Play runtime startup recovery adds one non-content (`O`) Retry Play preparation
 button to `preview/FullGamePreviewEditor.tsx` (`onClick`: 34 → 35). It only

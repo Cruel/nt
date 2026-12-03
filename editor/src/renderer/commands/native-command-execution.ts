@@ -8,27 +8,7 @@ import { jsonValuesEqual, type JsonValue } from '@/project/json-value';
 import type { JsonPatchOperation } from '@/project/json-patch';
 import type { NativeAuthoringPatchResult } from '../../main/services/native-authoring-worker-contract';
 import type { CommandBusResult, CommandBusState } from './command-bus';
-
-const recordFamilies = new Set([
-  'animations',
-  'archetypes',
-  'assets',
-  'characters',
-  'compositions',
-  'dialogues',
-  'interactables',
-  'interactions',
-  'layouts',
-  'maps',
-  'materials',
-  'rooms',
-  'scenes',
-  'scripts',
-  'stages',
-  'tests',
-  'variables',
-  'verbs',
-]);
+import { isAuthoringCollectionKey } from '../../shared/project-schema/authoring-collections';
 
 /** Physical owner resolution for the generic localization patch contract.
  * This must match ProjectSession::localization_patch_target: the logical
@@ -82,7 +62,7 @@ function authoritativeSource(
   } else if ((family === 'editor' || family === 'traits') && segments.length > 1) {
     owner = family;
     relative = buildJsonPointer(segments.slice(1));
-  } else if (family && recordFamilies.has(family) && segments.length >= 2) {
+  } else if (isAuthoringCollectionKey(family) && segments.length >= 2) {
     owner = `${family}/${segments[1]}`;
     relative = buildJsonPointer(segments.slice(2));
     recordOwner = true;
@@ -116,7 +96,7 @@ export function assertNativeProjection(
     // A native root Remove can cancel an unborn record. No record source
     // remains to inspect; require an explicit affected-owner acknowledgment
     // and verify the projected collection no longer contains the ID.
-    if (patch.op === 'remove' && segments.length === 2 && recordFamilies.has(segments[0]!)) {
+    if (patch.op === 'remove' && segments.length === 2 && isAuthoringCollectionKey(segments[0])) {
       const owner = `${segments[0]}/${segments[1]}`;
       if (
         acknowledged.affectedRecords.includes(owner) &&

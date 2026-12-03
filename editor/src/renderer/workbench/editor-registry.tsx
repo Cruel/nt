@@ -502,6 +502,18 @@ export function buildDefaultRecordTab(node: AssetNode): WorkbenchTab | null {
         entityId: node.entityId,
       },
     };
+  if (node.collection === 'compositions' && node.entityId)
+    return {
+      id: `tab:composition-detail:compositions:${node.entityId}`,
+      title: title ?? node.entityId,
+      editorType: 'composition-detail',
+      resource: {
+        kind: 'record',
+        stableId: `record:compositions:${node.entityId}`,
+        collection: 'compositions',
+        entityId: node.entityId,
+      },
+    };
   if (node.collection === 'interactables' && node.entityId)
     return buildInteractableDetailTabForRecord(node.entityId, title);
   if (node.collection === 'dialogues' && node.entityId)

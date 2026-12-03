@@ -8,6 +8,13 @@ import { NativeAuthoringWorkingProject } from '../../main/services/native-author
 import { NativeEditorSessionController } from '../../main/services/native-editor-session-controller';
 import { openNativeEditorProject } from '../../main/services/native-editor-project-open';
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
+import {
+  defaultStageData,
+  defaultCompositionData,
+} from '../../shared/project-schema/authoring-spatial';
+import { authoringCollectionKeys } from '../../shared/project-schema/authoring-collections';
+import { patchOwner } from '../../main/services/native-authoring-working-project';
+import { decodeStructuredYaml } from '../../shared/project-workspace/structured-yaml-source';
 import type { AuthoringProject } from '../../shared/project-schema/authoring-project';
 import { Worker, type WorkerOptions } from 'node:worker_threads';
 
@@ -1576,6 +1583,99 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       expect(
         (await controller.currentWorkingProject(reopened.id)).rooms[roomB]?.data.displayName,
       ).toBe('Independent working title');
+    } finally {
+      await controller.disposeAndWait();
+      sessions.dispose();
+      await removeDisposableProject(root);
+    }
+  }, 120_000);
+
+  it('classifies every registered record family as its own physical checkpoint owner', () => {
+    for (const collection of authoringCollectionKeys) {
+      expect(patchOwner(`/${collection}/new-record`)).toBe(`${collection}/new-record`);
+      expect(patchOwner(`/${collection}/new-record/data`)).toBe(`${collection}/new-record`);
+    }
+    expect(patchOwner('/settings/viewport')).toBe('project');
+  });
+
+  it('checkpoints Stage and Composition creation through the real editor controller, recovers and saves them', async () => {
+    const root = await disposableProject();
+    const sessions = new ActiveProjectSessionService();
+    let controller = nativeHarness(sessions);
+    const stage = { id: 'new-stage', label: 'New Stage', data: defaultStageData() };
+    const composition = {
+      id: 'new-composition',
+      label: 'New Composition',
+      data: defaultCompositionData(),
+    };
+    const stageFile = path.join(root, 'records/stages/new-stage.yaml');
+    const compositionFile = path.join(root, 'records/compositions/new-composition.yaml');
+    try {
+      const { id, revision } = await admit(root, sessions, controller);
+      const created = await controller.applyRevisionedPatches(id, revision, [
+        { op: 'add', path: '/stages/new-stage', value: stage },
+        { op: 'add', path: '/compositions/new-composition', value: composition },
+      ]);
+      expect(created.accepted, created.error).toBe(true);
+      expect(created.affectedRecords).toEqual(
+        expect.arrayContaining(['stages/new-stage', 'compositions/new-composition']),
+      );
+      await expect(readFile(stageFile)).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(readFile(compositionFile)).rejects.toMatchObject({ code: 'ENOENT' });
+      const checkpoint = JSON.parse(
+        await readFile(path.join(root, '.noveltea/editor/native-dirty-state.json'), 'utf8'),
+      );
+      for (const owner of ['stages/new-stage', 'compositions/new-composition']) {
+        expect(checkpoint.checkpoint.batches).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              diskPreconditions: expect.objectContaining({ [owner]: 'absent' }),
+            }),
+          ]),
+        );
+      }
+      await controller.disposeAndWait();
+      sessions.closeActiveProject();
+      controller = nativeHarness(sessions);
+      const recovered = await admit(root, sessions, controller);
+      const project = await controller.currentWorkingProject(recovered.id);
+      expect(project.stages['new-stage']).toEqual(stage);
+      expect(project.compositions['new-composition']).toEqual(composition);
+      const edited = await controller.applyRevisionedPatches(recovered.id, recovered.revision, [
+        { op: 'add', path: '/compositions/new-composition/data/nodes/-', value: { id: 'group' } },
+        {
+          op: 'add',
+          path: '/stages/new-stage/data/nodes/-',
+          value: {
+            id: 'instance',
+            composition: { $ref: { collection: 'compositions', id: 'new-composition' } },
+          },
+        },
+      ]);
+      expect(edited.accepted, edited.error).toBe(true);
+      const saved = await controller.saveUnit(
+        recovered.id,
+        edited.snapshot.workingRevision,
+        ['record:stages:new-stage', 'record:compositions:new-composition'],
+        {},
+      );
+      expect(saved.accepted, saved.error).toBe(true);
+      expect(decodeStructuredYaml(await readFile(stageFile, 'utf8'))).toMatchObject({
+        data: { nodes: [{ id: 'camera' }, { id: 'instance', composition: 'new-composition' }] },
+      });
+      expect(decodeStructuredYaml(await readFile(compositionFile, 'utf8'))).toMatchObject({
+        data: { nodes: [{ id: 'group' }] },
+      });
+      await controller.disposeAndWait();
+      sessions.closeActiveProject();
+      controller = nativeHarness(sessions);
+      const reopened = await admit(root, sessions, controller);
+      const persisted = await controller.currentWorkingProject(reopened.id);
+      expect(persisted.stages['new-stage']?.data.nodes).toMatchObject([
+        { id: 'camera' },
+        { id: 'instance' },
+      ]);
+      expect(persisted.compositions['new-composition']?.data.nodes).toEqual([{ id: 'group' }]);
     } finally {
       await controller.disposeAndWait();
       sessions.dispose();

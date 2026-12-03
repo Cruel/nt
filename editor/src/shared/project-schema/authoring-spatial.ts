@@ -174,3 +174,26 @@ export const roomStageMountSchema = z
 
 export type StageData = z.infer<typeof stageDataSchema>;
 export type CompositionData = z.infer<typeof compositionDataSchema>;
+
+export function defaultStageData(space: StageData['space'] = 'canvas-2d'): StageData {
+  return {
+    kind: 'stage',
+    space,
+    nodes: [
+      space === 'world-3d'
+        ? {
+            id: 'camera',
+            transform: { position: [0, 0, 4] },
+            camera: { projection: 'perspective-3d', fovDeg: 50, near: 0.1, far: 100 },
+          }
+        : { id: 'camera', camera: { projection: 'canvas-2d', referenceSize: [1920, 1080] } },
+    ],
+    outputs: [
+      { camera: { compositionInstances: [], terminal: ['camera'] }, target: { kind: 'viewport' } },
+    ],
+  };
+}
+
+export function defaultCompositionData(): CompositionData {
+  return { kind: 'composition', nodes: [] };
+}

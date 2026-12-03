@@ -146,6 +146,55 @@ describe('RoomEditor', () => {
     );
     expect(screen.getByRole('heading', { name: 'General' })).toBeInTheDocument();
   });
+
+  it('mounts, reorders and removes Stages independently of traditional Room data', async () => {
+    const user = userEvent.setup();
+    const project = createAuthoringProject();
+    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: defaultRoomData('Foyer') };
+    project.stages.world = {
+      id: 'world',
+      label: 'World',
+      data: { kind: 'stage', space: 'world-3d', nodes: [] },
+    };
+    project.stages.foreground = {
+      id: 'foreground',
+      label: 'Foreground',
+      data: { kind: 'stage', space: 'canvas-2d', nodes: [] },
+    };
+    admitNativeRendererCommandFixture(project);
+    renderEditor(false, tab, null);
+    const section = within(
+      document.querySelector('[data-workbench-anchor="room.stages"]') as HTMLElement,
+    );
+    const mounts = () => useProjectStore.getState().admittedProject?.rooms.foyer?.data.stages;
+    expect(mounts()).toBeUndefined();
+    async function mount(name: string, expected: string[]) {
+      fireEvent.click(section.getByRole('combobox', { name: 'Stage to mount' }));
+      await user.click(await screen.findByRole('option', { name }));
+      await user.click(section.getByRole('button', { name: 'Add Stage' }));
+      await waitFor(() => expect(mounts()?.map((item) => item.slotId)).toEqual(expected));
+    }
+    await mount('World (world)', ['world']);
+    await mount('Foreground (foreground)', ['world', 'foreground']);
+    await mount('World (world)', ['world', 'foreground', 'world-2']);
+    await user.click(section.getByRole('button', { name: 'Move foreground earlier' }));
+    await waitFor(() =>
+      expect(mounts()?.map((item) => item.slotId)).toEqual(['foreground', 'world', 'world-2']),
+    );
+    await user.click(section.getByRole('button', { name: 'Remove world-2 mount' }));
+    await waitFor(() =>
+      expect(mounts()?.map((item) => item.slotId)).toEqual(['foreground', 'world']),
+    );
+    await user.click(section.getByRole('button', { name: 'Use traditional Room' }));
+    await waitFor(() => expect(mounts()).toBeUndefined());
+    expect(useProjectStore.getState().admittedProject?.rooms.foyer?.data).toEqual(
+      project.rooms.foyer.data,
+    );
+    await act(async () => {
+      await useCommandStore.getState().undoAsync();
+    });
+    expect(mounts()?.map((item) => item.slotId)).toEqual(['foreground', 'world']);
+  });
   it('preserves the Room while a localized Description key is temporarily invalid', async () => {
     const project = createAuthoringProject();
     project.assets.image = {

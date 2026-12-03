@@ -211,6 +211,32 @@ describe('Stage editor viewport command boundary', () => {
     expect(useCommandStore.getState().history.entries).toHaveLength(0);
   });
 
+  it('creates root and child nodes, removes only the authored subtree, and undoes removal', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const nodes = () =>
+      getJsonAtPointer(useProjectStore.getState().document, '/stages/hall/data/nodes');
+    fireEvent.click(screen.getByRole('button', { name: 'Add root' }));
+    await waitFor(() => expect(nodes()).toMatchObject([{ id: 'sprite' }, { id: 'group' }]));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'group' })).toHaveAttribute('aria-pressed', 'true'),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add child' }));
+    await waitFor(() =>
+      expect(nodes()).toMatchObject([
+        { id: 'sprite' },
+        { id: 'group', children: [{ id: 'group' }] },
+      ]),
+    );
+    fireEvent.click(screen.getAllByRole('button', { name: 'group' })[0]!);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove node' }));
+    await waitFor(() => expect(nodes()).toMatchObject([{ id: 'sprite' }]));
+    await act(async () => {
+      await useCommandStore.getState().undoAsync();
+    });
+    expect(nodes()).toMatchObject([{ id: 'sprite' }, { id: 'group', children: [{ id: 'group' }] }]);
+  });
+
   it('commits rotation and scale as independent undoable local transform changes', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
