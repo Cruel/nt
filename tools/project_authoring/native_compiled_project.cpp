@@ -23,6 +23,14 @@
 #include <vector>
 
 namespace noveltea::cli {
+NativeCompileDiagnostic::NativeCompileDiagnostic(std::string path, std::string code,
+                                                 std::string message)
+    : std::runtime_error("at " + path + ": Engine rejected native Compiled Project (" + code +
+                         "): " + message),
+      path(std::move(path))
+{
+}
+
 namespace {
 using Json = nlohmann::json;
 
@@ -33,6 +41,24 @@ const Json& object(const Json& value, std::string_view key)
         return empty;
     const auto found = value.find(std::string(key));
     return found != value.end() && found->is_object() ? *found : empty;
+}
+
+// Compiled spatial records are arrays; authoring diagnostics identify records by ID.
+std::string authoring_diagnostic_path(const Json& wire, const std::string& path)
+{
+    static const std::regex spatial_record(
+        R"(^/(stages|compositions|motionTracks)/([0-9]+)(/.*)?$)");
+    std::smatch match;
+    if (!std::regex_match(path, match, spatial_record))
+        return path.empty() ? "/compiler" : path;
+    const auto family = match[1].str();
+    const auto& records = wire.at(family);
+    const auto index = std::stoull(match[2].str());
+    if (index >= records.size())
+        return path;
+    const auto id = records.at(index).at("id").get<std::string>();
+    return "/" + (family == "motionTracks" ? std::string("motion-tracks") : family) + "/" + id +
+           "/data" + match[3].str();
 }
 
 Json ref(std::string_view kind, const Json& value)
@@ -348,9 +374,7 @@ Json compile_native_compiled_project(const Json& project)
         if (problems.empty())
             throw std::runtime_error("at /compiler: Engine rejected native Compiled Project wire.");
         const auto& [path, code, message] = problems.front();
-        throw std::runtime_error("at " + (path.empty() ? std::string("/compiler") : path) +
-                                 ": Engine rejected native Compiled Project (" + code +
-                                 "): " + message);
+        throw NativeCompileDiagnostic(authoring_diagnostic_path(wire, path), code, message);
     }
     return wire;
 }

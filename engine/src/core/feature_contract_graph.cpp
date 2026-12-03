@@ -61,7 +61,6 @@ Result<void, Diagnostics> validate_inline_tracks(const std::vector<MotionTrack>&
                                                  const std::vector<StageNode>& nodes)
 {
     std::set<MotionTrackId> ids;
-    std::set<std::pair<MotionBlend, MotionChannel>> writers;
     for (const auto& track : tracks) {
         if (!ids.insert(track.id).second)
             return graph_error<void>("motion.duplicate_track", "Duplicate inline Motion Track ID");
@@ -72,9 +71,6 @@ Result<void, Diagnostics> validate_inline_tracks(const std::vector<MotionTrack>&
             if (!has_local_target(nodes, channel.target))
                 return graph_error<void>("motion.missing_target",
                                          "Unknown local Motion Track target");
-            if (!writers.emplace(track.blend, channel).second)
-                return graph_error<void>("motion.simultaneous_writers",
-                                         "Inline Motion Tracks share a writer in one blend layer");
         }
     }
     return Result<void, Diagnostics>::success();

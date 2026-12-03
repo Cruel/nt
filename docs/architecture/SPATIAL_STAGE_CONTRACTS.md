@@ -45,11 +45,13 @@ helpers.
 The pure Motion Track evaluator in `core/motion_track.hpp` accepts absolute integer
 milliseconds and produces typed channels without touching clocks, gameplay state, or marker
 dispatch. Segments are scheduled relative to their parent; a completed channel holds its
-last value until a subsequent segment writes it. Sequence boundaries admit adjacent writers
-but duplicate absolute keyframe timestamps are invalid. Target-list stagger repeats one
+last value until a subsequent segment writes it. Adjacent segments may share an endpoint;
+the later segment owns that instant. Keyframes inside one segment must have strictly
+increasing timestamps, and overlapping channel writers are rejected. Named inline tracks
+are independent definitions; active-binding arbitration belongs to realization. Target-list stagger repeats one
 leaf; child-group stagger offsets children in authored order. Internal visibility steps are
 left-continuous; the terminal sample is exact. Numeric easing preserves the pinned Twink
-equations, including their current nonstandard quintic-out and circular-in behavior; authored
+equations, including corrected quintic-out, quintic-in-out and circular-in curves; authored
 keyframe endpoints are sampled exactly. Twink is used only by engine finite operations and
 the test-only easing parity oracle, not by `noveltea_domain`.
 

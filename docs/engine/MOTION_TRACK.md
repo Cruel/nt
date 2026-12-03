@@ -48,8 +48,10 @@ define the typed domain boundary.
   requires `stepMs` and may supply an ordered `targets` list with a single leaf.
 - `oscillate` has `kind`, `amplitude`, `periodMs`, optional `phaseOffsetMs`,
   `space` and `clock`. Viewport-relative units are preserved in sampled channels
-  for the realization boundary.
-- Named `markers` are metadata with optional scalar payloads. Pose evaluation
+  for the realization boundary. Scale oscillation must remain positive and nondegenerate
+  at both extrema under the spatial transform validity contract.
+- Named `markers` are metadata with optional scalar payloads; compiled integer
+  payloads retain their signed 64-bit type and floating payloads retain double precision. Pose evaluation
   never dispatches signals.
 
 Defaults are once playback, replace blend, rate 1, gameplay clock, local oscillation

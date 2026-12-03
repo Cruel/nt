@@ -3,6 +3,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <twink/easing.hpp>
+#include <cmath>
 #include <limits>
 
 using namespace noveltea;
@@ -56,12 +57,15 @@ TEST_CASE("Motion sequence holds completed channels and rejects overlapping writ
 {
     auto first = translation(100, 0, 10);
     auto motion = track({200, MotionSequence{{first, translation(100, 10, 20)}}});
-    CHECK_FALSE(validate_motion_track(motion)); // Both keyframes write at absolute t=100.
-    std::get<MotionKeyframes>(first.body).frames.back() = {99, Vec3{9.9f, 0, 0}};
-    motion.root.body = MotionSequence{{first, translation(100, 10, 20)}};
+    REQUIRE(validate_motion_track(motion));
     CHECK(x_at(motion, 150) == 15);
     CHECK(x_at(motion, 100) == 10);
     CHECK(x_at(motion, 50) == Approx(5));
+    motion.root.body = MotionSequence{{first, translation(100, 30, 40)}};
+    CHECK(x_at(motion, 99) == Approx(9.9));
+    CHECK(x_at(motion, 100) == 30);
+    CHECK(x_at(motion, 101) == Approx(30.1));
+    CHECK(x_at(motion, 99) == Approx(9.9));
     motion.root.body = MotionParallel{{translation(100, 0, 10), translation(100, 10, 20)}};
     CHECK_FALSE(validate_motion_track(motion));
 }
@@ -89,6 +93,21 @@ TEST_CASE("Motion oscillation has analytic phase and rejects zero period", "[mot
     CHECK(x_at(motion, 250) == Approx(4));
     std::get<MotionOscillate>(motion.root.body).period_ms = 0;
     CHECK_FALSE(validate_motion_track(motion));
+}
+
+TEST_CASE("Scale oscillation remains nondegenerate at both analytic extrema", "[motion-track]")
+{
+    auto motion = track({1000, MotionOscillate{{}, MotionOscillationKind::Scale, .5, 1000}});
+    for (const auto amplitude : {.5, -.5, .999}) {
+        std::get<MotionOscillate>(motion.root.body).amplitude = amplitude;
+        REQUIRE(validate_motion_track(motion));
+        CHECK(evaluate_motion_track(motion, 250));
+        CHECK(evaluate_motion_track(motion, 750));
+    }
+    for (const auto amplitude : {1., -1., 2., -2., .9999999, -.9999999}) {
+        std::get<MotionOscillate>(motion.root.body).amplitude = amplitude;
+        CHECK_FALSE(validate_motion_track(motion));
+    }
 }
 
 TEST_CASE("Motion channels interpolate opacity rotation and stepped visibility", "[motion-track]")
@@ -258,5 +277,23 @@ TEST_CASE("All Motion Track easing presets match the pinned Twink equations", "[
             CHECK(evaluate_motion_easing(static_cast<MotionEasingPreset>(preset), t) ==
                   Approx(equations[preset]->compute(t)).epsilon(0).margin(1e-5));
         }
+    }
+}
+
+TEST_CASE("Corrected easing presets match independent mathematical references", "[motion-track]")
+{
+    using E = MotionEasingPreset;
+    for (int step = 0; step <= 100; ++step) {
+        const float t = step / 100.f;
+        const double u = t;
+        CAPTURE(step);
+        CHECK(evaluate_motion_easing(E::QuinticOut, t) ==
+              Approx(1 - std::pow(1 - u, 5)).epsilon(0).margin(1e-5));
+        CHECK(evaluate_motion_easing(E::QuinticInOut, t) ==
+              Approx(u < .5 ? 16 * std::pow(u, 5) : 1 - 16 * std::pow(1 - u, 5))
+                  .epsilon(0)
+                  .margin(1e-5));
+        CHECK(evaluate_motion_easing(E::CircularIn, t) ==
+              Approx(1 - std::sqrt(1 - u * u)).epsilon(0).margin(1e-5));
     }
 }

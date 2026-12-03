@@ -702,7 +702,14 @@ std::optional<MotionTrack> motion_track(Decoder& decoder, const Json& value,
                         result.payload = decoder.boolean(*payload, pp).value_or(false);
                     else if (payload->is_string())
                         result.payload = decoder.string(*payload, pp).value_or("");
-                    else if (payload->is_number())
+                    else if (payload->is_number_integer()) {
+                        const auto integer = json_access::get<std::int64_t>(*payload);
+                        if (integer)
+                            result.payload = *integer;
+                        else
+                            decoder.error(k_code_number,
+                                          "Marker integer is outside the signed 64-bit range.", pp);
+                    } else if (payload->is_number())
                         result.payload = decoder.finite_number(*payload, pp).value_or(0);
                     else
                         decoder.error(k_code_type, "Expected a scalar marker payload.", pp);

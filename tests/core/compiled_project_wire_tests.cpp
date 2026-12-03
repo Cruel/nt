@@ -135,7 +135,10 @@ TEST_CASE("Compiled Motion Tracks decode standalone and inline channels strictly
     auto document = fixture("minimal");
     const auto track = nlohmann::json::parse(R"({
       "id":"bob","durationMs":1000,"loop":"ping-pong","blend":"additive",
-      "markers":[{"timeMs":500,"name":"middle","payload":true}],
+      "markers":[{"timeMs":500,"name":"middle","payload":true},
+                 {"timeMs":501,"name":"integer","payload":9007199254740993},
+                 {"timeMs":502,"name":"negative","payload":-7},
+                 {"timeMs":503,"name":"fraction","payload":1.25}],
       "root":{"type":"keyframes","durationMs":1000,"target":"self",
         "property":"position","frames":[{"timeMs":0,"value":[0,0,0]},
         {"timeMs":1000,"value":[0,4,0]}]}})");
@@ -154,6 +157,12 @@ TEST_CASE("Compiled Motion Tracks decode standalone and inline channels strictly
     REQUIRE(project.value().spatial());
     const auto& definitions = *project.value().spatial();
     REQUIRE(definitions.motion_tracks.size() == 1);
+    const auto& markers = definitions.motion_tracks.begin()->second.markers;
+    REQUIRE(markers.size() == 4);
+    CHECK(std::get<bool>(*markers[0].payload));
+    CHECK(std::get<std::int64_t>(*markers[1].payload) == 9007199254740993LL);
+    CHECK(std::get<std::int64_t>(*markers[2].payload) == -7);
+    CHECK(std::get<double>(*markers[3].payload) == 1.25);
     REQUIRE(project.value().feature_contract());
     CHECK(project.value().feature_contract()->package_inclusion().reachable.contains(
         definitions.motion_tracks.begin()->first));
@@ -163,6 +172,10 @@ TEST_CASE("Compiled Motion Tracks decode standalone and inline channels strictly
     REQUIRE(definitions.stages.begin()->second.motion_tracks.size() == 1);
     REQUIRE(definitions.compositions.begin()->second.motion_tracks.size() == 1);
 
+    document["motionTracks"][0]["markers"][1]["payload"] =
+        std::numeric_limits<std::uint64_t>::max();
+    CHECK_FALSE(decode_compiled_project(document));
+    document["motionTracks"][0] = track;
     document["motionTracks"][0]["root"]["frames"][1]["timeMs"] = 0;
     auto invalid = decode_compiled_project(document);
     REQUIRE_FALSE(invalid);

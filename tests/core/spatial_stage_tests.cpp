@@ -541,7 +541,10 @@ TEST_CASE("Feature Contract declared roots admit reusable Motion Track reference
     REQUIRE(FeatureContractGraph::compile(source, {}, roots));
     track.id = id<MotionTrackId>("another");
     stage.motion_tracks.push_back(track);
+    CHECK(FeatureContractGraph::compile(source, {}));
+    stage.motion_tracks.back().id = stage.motion_tracks.front().id;
     CHECK_FALSE(FeatureContractGraph::compile(source, {}));
+    stage.motion_tracks.back().id = track.id;
     stage.motion_tracks.back().blend = MotionBlend::Additive;
     CHECK(FeatureContractGraph::compile(source, {}));
     std::get<MotionOscillate>(stage.motion_tracks.back().root.body).target =

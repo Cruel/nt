@@ -1964,9 +1964,13 @@ int project_read(const Arguments& args, std::string action,
         if (valid && response.contains("spatialProject")) {
             try {
                 (void)compile_native_compiled_project(response.at("spatialProject"));
+            } catch (const NativeCompileDiagnostic& error) {
+                diagnostics.push_back(
+                    diagnostic("compiler.spatial.invalid", error.path, error.what()));
+                valid = false;
             } catch (const std::exception& error) {
                 diagnostics.push_back(
-                    diagnostic("compiler.spatial.invalid", "/stages", error.what()));
+                    diagnostic("compiler.spatial.invalid", "/compiler", error.what()));
                 valid = false;
             }
         }

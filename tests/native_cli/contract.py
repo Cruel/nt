@@ -465,7 +465,10 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     preset = motion_dir / 'bob.yaml'
     preset_text = (
         'id: bob\nlabel: Bob\ndata:\n  durationMs: 1000\n  loop: ping-pong\n'
-        '  blend: additive\n  root:\n    type: oscillate\n    durationMs: 1000\n'
+        '  blend: additive\n  markers:\n'
+        '    - {timeMs: 500, name: integer, payload: -7}\n'
+        '    - {timeMs: 750, name: fraction, payload: 1.25}\n'
+        '  root:\n    type: oscillate\n    durationMs: 1000\n'
         '    target: self\n    kind: vertical\n    amplitude: 4\n    periodMs: 1000\n')
     hud_file = stages / 'hud.yaml'
     baseline_hud = hud_file.read_text()
@@ -481,7 +484,17 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
         '        type: keyframes\n        durationMs: 100\n        target: [TARGET]\n'
         '        property: position\n        frames:\n'
         '          - {timeMs: 0, value: [0, 0, 0]}\n'
-        '          - {timeMs: 100, value: [1, 2, 0]}\n')
+        '          - {timeMs: 100, value: [1, 2, 0]}\n'
+        '    - id: reset\n      durationMs: 200\n      root:\n'
+        '        type: sequence\n        durationMs: 200\n        children:\n'
+        '          - type: keyframes\n            durationMs: 100\n'
+        '            target: [TARGET]\n            property: position\n            frames:\n'
+        '              - {timeMs: 0, value: [1, 2, 0]}\n'
+        '              - {timeMs: 100, value: [0, 2, 0]}\n'
+        '          - type: keyframes\n            durationMs: 100\n'
+        '            target: [TARGET]\n            property: position\n            frames:\n'
+        '              - {timeMs: 0, value: [0, 2, 0]}\n'
+        '              - {timeMs: 100, value: [0, 0, 0]}\n')
     hud_file.write_text(baseline_hud + inline.replace('TARGET', 'group'))
     inner.write_text(baseline_inner + inline.replace('TARGET', 'box'))
     envelope('--project', str(spatial), 'fmt')
@@ -493,12 +506,20 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
         with zipfile.ZipFile(with_motion) as package:
             game = json.loads(package.read('game'))
             assert game['motionTracks'][0]['id'] == 'bob'
-            assert next(s for s in game['stages'] if s['id'] == 'hud')['motionTracks'][0]['id'] == 'move'
-            assert next(s for s in game['compositions'] if s['id'] == 'inner')['motionTracks'][0]['id'] == 'move'
+            markers = game['motionTracks'][0]['markers']
+            assert type(markers[0]['payload']) is int and markers[0]['payload'] == -7
+            assert type(markers[1]['payload']) is float and markers[1]['payload'] == 1.25
+            assert [t['id'] for t in next(s for s in game['stages'] if s['id'] == 'hud')['motionTracks']] == ['move', 'reset']
+            assert [t['id'] for t in next(s for s in game['compositions'] if s['id'] == 'inner')['motionTracks']] == ['move', 'reset']
             assert game['saveContract'] != baseline_hash
     preset.write_text(preset_text.replace('periodMs: 1000', 'periodMs: 0'))
     rejected = envelope('--project', str(spatial), 'validate', code=4)
     assert rejected['diagnostics'], rejected
+    # A schema-valid but domain-invalid scale track must identify its owning record.
+    preset.write_text(preset_text.replace('kind: vertical', 'kind: scale'))
+    rejected = envelope('--project', str(spatial), 'validate', code=4)
+    assert any(d['path'].startswith('/motion-tracks/bob/data')
+               for d in rejected['diagnostics']), rejected
     preset.unlink()
     hud_file.write_text(baseline_hud)
     inner.write_text(baseline_inner)

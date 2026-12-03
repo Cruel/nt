@@ -66,17 +66,15 @@ float preset_easing(MotionEasingPreset preset, float t)
         return -.5f * (t * t * t * t - 2);
     case E::QuinticIn:
         return t * t * t * t * t;
-    // Preserve the currently pinned TweenEquations behavior, including its
-    // unusual quintic-out and circular-in equations.
     case E::QuinticOut:
         t -= 1;
-        return 1 - t * t * t * t * t;
+        return t * t * t * t * t + 1;
     case E::QuinticInOut:
         t *= 2;
         if (t < 1)
             return .5f * t * t * t * t * t;
         t -= 2;
-        return -.5f * (t * t * t * t * t - 2);
+        return .5f * (t * t * t * t * t + 2);
     case E::SineIn:
         return 1 - std::cos(t * (p / 2));
     case E::SineOut:
@@ -93,7 +91,7 @@ float preset_easing(MotionEasingPreset preset, float t)
         t *= 2;
         return t < 1 ? .5f * std::pow(2.f, 10 * (t - 1)) : .5f * (2 - std::pow(2.f, -10 * (t - 1)));
     case E::CircularIn:
-        return -std::sqrt(1 - t * t) - 1;
+        return 1 - std::sqrt(1 - t * t);
     case E::CircularOut:
         return std::sqrt(1 - (t - 1) * (t - 1));
     case E::CircularInOut:
@@ -240,13 +238,6 @@ struct Schedule {
             const bool instant = channel.start == channel.end || other.start == other.end;
             if (overlap || (instant && channel.start <= other.end && other.start <= channel.end))
                 return fail("motion.simultaneous_writers", "Overlapping Motion Track channels");
-            if (channel.frames && other.frames) {
-                for (const auto& frame : channel.frames->frames)
-                    for (const auto& previous : other.frames->frames)
-                        if (channel.start + frame.time_ms == other.start + previous.time_ms)
-                            return fail("motion.duplicate_keyframe",
-                                        "Duplicate absolute Motion Track keyframe time");
-            }
         }
         channels.push_back(std::move(channel));
         return true;
@@ -302,6 +293,17 @@ struct Schedule {
                          body.kind != MotionOscillationKind::Vertical &&
                          body.kind != MotionOscillationKind::Scale))
                         return fail("motion.invalid_oscillation", "Invalid analytic oscillation");
+                    if (body.kind == MotionOscillationKind::Scale) {
+                        // Validate the worst-case scale using the same float arithmetic as
+                        // sampling.
+                        if (std::abs(body.amplitude) >= 1)
+                            return fail("motion.invalid_oscillation",
+                                        "Scale oscillation must remain positive");
+                        const float minimum = 1 - static_cast<float>(std::abs(body.amplitude));
+                        if (!local_matrix(Transform{.scale = {minimum, minimum, 1}}))
+                            return fail("motion.invalid_oscillation",
+                                        "Scale oscillation must remain nondegenerate");
+                    }
                     return add(
                         {{target ? *target : body.target, oscillation_property(body.kind), {}},
                          start,

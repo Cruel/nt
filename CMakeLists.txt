@@ -530,7 +530,7 @@ set(TWINK_INSTALL OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(
     twink
     GIT_REPOSITORY https://github.com/Cruel/twink.git
-    GIT_TAG ea488b2d6a0c032ffefdeb0e5e064749706e29fd
+    GIT_TAG 6ea7d7a6816fd80c4d25d8c2d20711595201fc2b
 )
 FetchContent_MakeAvailable(twink)
 if(NOT TARGET twink::twink)
