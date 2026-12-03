@@ -1,7 +1,7 @@
 # Make native FocusedPreviewPresenter with an opt-in C++ edit overlay the sole Stage rendering authority
 
-Status: accepted (Phase 1 spatial foundation; 2026-12-02, #664; full Room Edit cutover remains Phase 2).
-Amended: 2026-12-03 (#669 — ordered local speculative overlay queue, FIFO command chaining, lifecycle flush barriers, and certified incremental transform preview deltas).
+Status: accepted (Phase 1 spatial foundation; 2026-12-02, #664; full Room Edit cutover specified for Phase 2).
+Amended: 2026-12-03 (#669 — ordered local speculative overlay queue, FIFO command chaining, lifecycle flush barriers, and certified incremental transform preview deltas; Phase 2 grilling — Room Edit WebGL2 Adapter retirement, shared marquee/2D resize on `ViewportEditOverlay`, and scrubbable `CompositionEditor`).
 
 ## Decision
 
@@ -86,10 +86,43 @@ of Project source or a second undo stack:
   visibility metadata (`roomResolution`) consumed by legacy Room Edit until Phase 2 retires it.
 
 Phase 1 introduces `ViewportEditOverlay` for all new spatial/3D Stages while freezing
-`AUTHORING_WEBGL_RENDERER`'s Room adapter (zero new features added). Phase 2 ports the remaining
-legacy flat-2D Room placement/marquee editing gestures onto `ViewportEditOverlay` and retires the
-Room WebGL2 presentation mirror (keeping lightweight WebGL2 only for Material swatches if still
-warranted).
+`AUTHORING_WEBGL_RENDERER`'s Room adapter (zero new features added). Phase 2 completes the cutover:
+
+- **Unified Room / Stage native viewport & Room WebGL2 deletion:** Port full legacy flat-2D Room
+  Edit parity onto `ViewportEditOverlay` — click, Shift-additive, and **marquee multi-select**,
+  direct move (atomic parent-space group moves rejecting all-or-nothing on non-invertible parents
+  or read-only nodes), **4-corner 2D bounds resize** (clamped to valid local/normalized rects),
+  Room Anchors, visual-alpha and animated Hotspots, inert `none` draft Hotspots, empty-placement
+  outlines and placement-attached Layout placeholders, workspace zoom/pan/Fit, and Canvas2D
+  drag-drop point projection (3D `.glb` drop remains in the 3D Track; sharing marquee multi-select
+  and 2D bounds resize across both `RoomEditor` and `StageEditor`). Certify full Room Edit parity
+  before deleting the browser Room Edit adapter (`RoomEditSurface.tsx`, `room-edit-projection.ts`,
+  `room-edit-animation.ts`, `room-edit-presentation.ts`, `room-edit-visibility.ts`,
+  `room-edit-selection.ts`, `room-edit-navigation.ts`) and all legacy `roomResolution` preview
+  bridge consumers in the same slice. Retain lightweight browser WebGL2 strictly for shared
+  Material preview swatches, `MaterialSelector` thumbnails, and Shader Source previews
+  (`editor/src/renderer/material-preview/` and its shared group WebGL2 authority).
+- **Per-record Save Unit / Undo ownership across Room, Stage, and Composition editors:**
+  - Implicit legacy-Canvas Rooms (`stages` unset) edit Room-owned placements, anchors,
+    interactables, props, environments, overlays, and hotspots directly in the native Room viewport
+    (committing to Room YAML via `CommandBus`).
+  - Explicit Stage-mounted Rooms (`stages:` set) preview the complete stacked multi-Stage output in
+    the native Room viewport; single-click selects a mounted Stage slot (distinguishing repeated
+    Stage mounts by `slotId`, with Room-owned semantic targets taking precedence over Stage slots)
+    and double-click or an explicit open action navigates into `StageEditor` or `CompositionEditor`
+    rather than mutating external Stage records inline from `RoomEditor`.
+  - `CompositionEditor` gains live scrubbable native preview (`FocusedPreviewPresenter` wrapping
+    standalone `Composition` records in a deterministic transient preview Stage — defaulting to
+    `canvas-2d` with an explicit `world-3d` toggle and space-admission diagnostics — without
+    persisting preview-only Stage data into reusable `Composition` YAML), internal node viewport
+    editing, and a shared dope-sheet timeline panel (also shared by `StageEditor`). Ordinary
+    playhead scrubbing updates `sampleTimeMs` on the resident admitted preview document with zero
+    document/resource rebuilds or Command History entries, rejects superseded samples after
+    revision or remount, and resumes the live clock when cleared (`null`). In `StageEditor`,
+    mounted `Composition` instances allow viewport editing of the mount node and explicitly exposed
+    invertible direct `vec2`/`vec3` transform-bound `Composition Contract` inputs while private
+    internal nodes remain read-only; standalone `records/motion-tracks/` presets are inspect-only
+    inside Stage/Composition timelines with navigation to the owning record for edits.
 
 ## Considered Options
 

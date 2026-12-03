@@ -289,7 +289,20 @@ A hierarchical spatial node within a Stage carrying three distinct identity laye
 _Avoid_: VisualNode
 
 **Composition**:
-An immutable reusable Stage Node subtree (stored under `records/compositions/`) that may be instantiated multiple times—including nested instances up to a bounded depth—with independent stage- and instance-qualified identities, desired overrides, and static asset dependency closure; typed input/signal contracts arrive in Phase 2.
+An immutable reusable Stage Node subtree (stored under `records/compositions/`) that may be instantiated multiple times—including nested instances up to a bounded depth—with independent stage- and instance-qualified identities, static asset dependency closure, and an encapsulated Composition Contract.
+
+**Composition Contract**:
+The declared typed boundary of a Composition's mount inputs and optional Composition Signals. Mounting Stages parameterize a Composition through its declared inputs rather than overriding arbitrary private descendant nodes.
+
+**Composition Signal**:
+An optional named, typed semantic message emitted outward from a mounted Composition instance (from an internal Input Region or a finite coordinator-owned Motion Track marker) to its owning Room, Stage, or Scene. Internal pointer and visual mechanics remain private to the Composition; ambient looping tracks never emit gameplay signals.
+
+**Motion Track**:
+A pure, deterministic, seekable declarative property timeline ($f(t)$) targeting Stage Node transforms, visibility, opacity, or Material Parameters, authored inline on a Stage or Composition or as a reusable record under `records/motion-tracks/`. Distinct from a raster Animation clip (`records/animations/`), which defines timed image-frame sequences or video segments.
+_Avoid_: Stage Animation
+
+**Reactive Driver**:
+A non-seekable, disposable continuous presentation filter (such as pointer parallax, spring, smooth-damp, or noise drift) applied strictly as post-track visual realization on a Stage Node. Its filter state is never saved, resets cleanly on load or rollback, snaps neutrally during static timeline scrubbing, does not shift gameplay Input Region picking geometry, and cannot mutate authoritative gameplay state.
 
 **Input Region**:
 A spatial pointer hit-test attachment on a Stage Node that resolves ray or 2D pointer intersections into a structured hit result (Stage Node, Input Region, local and world intersection positions, 3D ray distance, and optional UV coordinates and surface normal) for semantic VN targets, world-projected Layouts, or scripted controllers.
