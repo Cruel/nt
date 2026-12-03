@@ -9,6 +9,53 @@
 using namespace noveltea::core;
 using namespace noveltea::core::editor;
 
+TEST_CASE("Stage transform delta admits only bounded direct targets", "[editor-protocol][stage]")
+{
+    const auto base = "sha256:" + std::string(64, 'a');
+    const auto next = "sha256:" + std::string(64, 'b');
+    const nlohmann::json target{
+        {"nodeAddress",
+         {{"compositionInstances", nlohmann::json::array()}, {"terminal", {"parent", "sprite"}}}},
+        {"transform", {{"position", {3, 5, 0}}, {"rotationDeg", {0, 0, 15}}}}};
+    nlohmann::json request{{"protocol", "noveltea.stage-transform-delta"},
+                           {"protocolVersion", 1},
+                           {"requestId", "delta-1"},
+                           {"applySequence", 2},
+                           {"resourceStageGeneration", 1},
+                           {"delta",
+                            {{"projectInstanceId", "project-one"},
+                             {"recordId", "hall"},
+                             {"baseRevision", base},
+                             {"nextRevision", next},
+                             {"retiredOverlayIds", {"drag-1"}},
+                             {"transforms", nlohmann::json::array({target})}}}};
+    const auto decoded = decode_stage_transform_delta_request_text(request.dump());
+    REQUIRE(decoded);
+    CHECK(decoded.value().delta.base_revision == base);
+    CHECK(decoded.value().delta.next_revision == next);
+    CHECK(decoded.value().delta.retired_overlay_ids == std::vector<std::string>{"drag-1"});
+    REQUIRE(decoded.value().delta.transforms.size() == 1);
+    CHECK(decoded.value().delta.transforms[0].first.terminal.size() == 2);
+    CHECK(decoded.value().delta.transforms[0].second.position == noveltea::Vec3{3, 5, 0});
+    SECTION("Composition occurrence")
+    {
+        request["delta"]["transforms"][0]["nodeAddress"]["compositionInstances"] = {{"instance"}};
+    }
+    SECTION("Unknown attachment field")
+    {
+        request["delta"]["transforms"][0]["transform"]["camera"] = "perspective";
+    }
+    SECTION("Duplicate node") { request["delta"]["transforms"].push_back(target); }
+    SECTION("Duplicate overlay") { request["delta"]["retiredOverlayIds"].push_back("drag-1"); }
+    SECTION("Non-advancing revision") { request["delta"]["nextRevision"] = base; }
+    SECTION("Wrong protocol version") { request["protocolVersion"] = 2; }
+    SECTION("Invalid coordinates")
+    {
+        request["delta"]["transforms"][0]["transform"]["position"] = {3, 5};
+    }
+    CHECK_FALSE(decode_stage_transform_delta_request_text(request.dump()));
+}
+
 namespace {
 noveltea::runtime::RuntimePublication publication(TypedRuntimeUIViewState view,
                                                   std::vector<RuntimeObservation> observations = {},

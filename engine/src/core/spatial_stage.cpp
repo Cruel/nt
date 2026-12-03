@@ -549,6 +549,53 @@ const MountedStageNode* StageOccurrences::resolve(const StageNodeKey& key) const
     return it == m_keys.end() ? nullptr : resolve(it->second);
 }
 
+Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_direct_transforms(
+    const StageId& stage, const std::vector<std::pair<StageNodeAddress, Transform>>& edits) const
+{
+    if (edits.empty())
+        return fail<StageOccurrences>("spatial.empty_transform_delta", "No Stage transforms");
+    StageOccurrences candidate;
+    candidate.m_snapshot = m_snapshot;
+    candidate.m_keys = m_keys;
+    candidate.m_indices = m_indices;
+    std::set<StageNodeAddress> seen;
+    for (const auto& [address, transform] : edits) {
+        if (!address.composition_instances.empty() || address.terminal.empty() ||
+            !seen.insert(address).second)
+            return fail<StageOccurrences>("spatial.invalid_transform_target",
+                                          "Expected a unique direct Stage Node address");
+        bool found = false;
+        for (auto& mounted : candidate.m_snapshot.stages) {
+            if (mounted.stage != stage)
+                continue;
+            const auto node = std::ranges::find_if(mounted.nodes, [&](const auto& item) {
+                return item.key.address == address &&
+                       item.authored.record == std::variant<StageId, CompositionId>{stage};
+            });
+            if (node == mounted.nodes.end())
+                return fail<StageOccurrences>("spatial.invalid_transform_target",
+                                              "Direct Stage Node not mounted");
+            StageNode definition{.id = address.terminal.back(),
+                                 .transform = transform,
+                                 .canvas = node->canvas,
+                                 .attachments = node->attachments,
+                                 .visible = node->visible,
+                                 .canvas_bounds = node->canvas_bounds,
+                                 .flatten = node->flatten,
+                                 .grid_mesh = node->grid_mesh,
+                                 .flatten_material = node->flatten_material};
+            auto valid = validate_stage_node(definition, mounted.space);
+            if (!valid)
+                return Result<StageOccurrences, Diagnostics>::failure(std::move(valid).error());
+            node->authored_transform = transform;
+            found = true;
+        }
+        if (!found)
+            return fail<StageOccurrences>("spatial.invalid_transform_target", "Stage not mounted");
+    }
+    return Result<StageOccurrences, Diagnostics>::success(std::move(candidate));
+}
+
 Result<std::vector<StageNodeKey>, Diagnostics>
 StageOccurrences::bind_desired(const StageDesiredState& desired)
 {

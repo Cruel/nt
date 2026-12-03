@@ -472,6 +472,32 @@ StagePresentationBackend::sample_disposable(const RealizedStageFrame& source,
     return Result::success(std::move(sampled));
 }
 
+core::Result<void, core::Diagnostics> StagePresentationBackend::apply_focused_transform_snapshot(
+    std::shared_ptr<const core::StageSnapshot> snapshot)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (!m_focused_replacement || !m_revision || !snapshot || m_resources_dirty)
+        return failure<void>("stage.preview_transform_unavailable",
+                             "No compatible committed focused Stage");
+    const auto current = m_frames.find(*m_revision);
+    const auto metadata = m_snapshots.find(*m_revision);
+    if (current == m_frames.end() || metadata == m_snapshots.end())
+        return failure<void>("stage.preview_transform_unavailable",
+                             "No committed focused Stage snapshot");
+    auto source = *current->second;
+    source.snapshot = std::move(snapshot);
+    source.direct_replay.reset();
+    source.direct_input_sample.reset();
+    auto sampled = sample_disposable(source, {}, {});
+    if (!sampled)
+        return Result::failure(std::move(sampled).error());
+    metadata->second.stages = source.snapshot;
+    current->second = std::make_shared<RealizedStageFrame>(std::move(sampled).value());
+    m_input_sample.clear();
+    m_input_sample_resources.reset();
+    return Result::success();
+}
+
 core::Result<void, core::Diagnostics> StagePresentationBackend::sample_track(
     core::PresentationSnapshotRevision revision, StageSpriteKey key, std::string_view id,
     std::uint64_t elapsed_ms, const core::CanvasSpriteDraw& draw, QuadCommand& command)

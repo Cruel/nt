@@ -19,6 +19,7 @@ export type ProjectEditTimingPhase =
   | 'stage-release-to-ack'
   | 'stage-focused-build'
   | 'stage-focused-apply'
+  | 'stage-focused-delta'
   | 'stage-edit-configure'
   | 'native-graph-refresh';
 

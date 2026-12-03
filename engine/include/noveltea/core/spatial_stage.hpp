@@ -496,6 +496,11 @@ public:
     [[nodiscard]] const MountedStageNode* resolve(StageOccurrenceId occurrence) const;
     [[nodiscard]] const MountedStageNode* resolve(const StageNodeKey& key) const;
     [[nodiscard]] const StageSnapshot& snapshot() const { return m_snapshot; }
+    // Preserve mounted occurrence identity while preparing an atomic authored
+    // transform edit. Composition-expanded nodes are never writable here.
+    [[nodiscard]] Result<StageOccurrences, Diagnostics> prepare_direct_transforms(
+        const StageId& stage,
+        const std::vector<std::pair<StageNodeAddress, Transform>>& edits) const;
     // Returns stale durable keys for active owners; unmounted owners remain dormant.
     // Validates the complete evaluated candidate before changing its snapshot.
     [[nodiscard]] Result<std::vector<StageNodeKey>, Diagnostics>

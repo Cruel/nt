@@ -90,6 +90,8 @@ public:
     FocusedPreviewPresenter& operator=(const FocusedPreviewPresenter&) = delete;
 
     [[nodiscard]] bool apply(core::editor::FocusedEditorDocumentRequest request);
+    [[nodiscard]] bool
+    apply_transform_delta(const core::editor::StageTransformDeltaRequest& request);
     void update();
     void clear() noexcept;
     void route_captured_runtime_input(core::RuntimeInputMessage input);
@@ -107,6 +109,7 @@ public:
 private:
     struct FocusedState {
         FocusedContentOwnerState owner;
+        std::uint64_t resource_stage_generation = 0;
         std::optional<core::editor::TypedFocusedRoomPreviewEnvironment> environment;
         std::optional<ShaderMaterialProject> materials;
         WorldPresentationResourceCatalog world_catalog;

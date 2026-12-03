@@ -11,6 +11,46 @@ import {
 } from '../../shared/preview-protocol';
 
 describe('preview protocol validation', () => {
+  it('admits only revision-bound, unique direct Stage transform deltas', () => {
+    const transform = {
+      nodeAddress: { compositionInstances: [], terminal: ['sprite'] },
+      transform: { position: [1, 2, 0] },
+    };
+    const delta = {
+      projectInstanceId: 'project',
+      recordId: 'hall',
+      baseRevision: 'sha256:' + 'a'.repeat(64),
+      nextRevision: 'sha256:' + 'b'.repeat(64),
+      retiredOverlayIds: ['drag-1'],
+      transforms: [transform],
+    };
+    const command = {
+      version: 1,
+      type: 'apply-stage-transform-delta',
+      requestId: 'delta',
+      applySequence: 2,
+      delta,
+    };
+    expect(isEditorToPreviewMessage(command)).toBe(true);
+    for (const bad of [
+      { ...delta, nextRevision: delta.baseRevision },
+      { ...delta, retiredOverlayIds: ['drag-1', 'drag-1'] },
+      { ...delta, transforms: [transform, transform] },
+      {
+        ...delta,
+        transforms: [
+          {
+            ...transform,
+            nodeAddress: { compositionInstances: [['instance']], terminal: ['sprite'] },
+          },
+        ],
+      },
+      { ...delta, transforms: [{ ...transform, transform: { position: [Infinity, 2, 0] } }] },
+      { ...delta, transforms: [{ ...transform, transform: { camera: 'perspective' } }] },
+    ])
+      expect(isEditorToPreviewMessage({ ...command, delta: bad })).toBe(false);
+    expect(isEditorToPreviewMessage({ ...command, version: 2 })).toBe(false);
+  });
   it('admits only finite, correlated Stage viewport drag payloads', () => {
     const command = {
       version: 1,

@@ -230,6 +230,10 @@ public:
                         const Admission& admit = {},
                         std::optional<std::uint64_t> sample_time_ms = std::nullopt);
     void adopt_replacement(StagePresentationBackend& prepared);
+    // Focused-only publication: evaluate new authored transforms using the
+    // current frame's leases, without changing its resource generation.
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    apply_focused_transform_snapshot(std::shared_ptr<const core::StageSnapshot> snapshot);
     [[nodiscard]] const core::RuntimeClockUpdate* fixed_clock() const noexcept
     {
         return m_fixed_sample && m_clock ? &*m_clock : nullptr;

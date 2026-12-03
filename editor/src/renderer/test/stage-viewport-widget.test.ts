@@ -89,6 +89,74 @@ function harness() {
 }
 
 describe('Stage viewport widget gesture transport', () => {
+  it('acknowledges a native transform delta without staging resources or cancelling a newer drag', () => {
+    const widget = fs.readFileSync(path.resolve('../web/widget.html'), 'utf8');
+    const start = widget.indexOf('function applyStageTransformDelta(');
+    const end = widget.indexOf('async function applyPreviewDocument(', start);
+    const send = vi.fn();
+    const ccall = vi.fn((_name: string, ..._args: unknown[]) => 1);
+    const base = 'sha256:' + 'a'.repeat(64);
+    const next = 'sha256:' + 'b'.repeat(64);
+    const context = vm.createContext({
+      send,
+      Module: { ccall },
+      TextEncoder,
+      protocolVersion: 1,
+      nativeHostGeneration: 3,
+      focusedApplySequence: 5,
+      focusedProjectInstanceId: 'project',
+      focusedResourceStageGeneration: 7,
+      focusedStagingControllers: new Map([['delta', { signal: { aborted: false } }]]),
+      focusedDocumentLimits: { maxRequestBytes: 10000 },
+      validateFocusedWireValue: vi.fn(),
+      nativeExportAvailable: () => true,
+      releaseFocusedStagingController: vi.fn(),
+      rejectSupersededFocusedCommand: vi.fn(),
+      stageDrag: { released: true, dragId: 'newer' },
+      stageEditConfiguration: { projectInstanceId: 'project', recordId: 'hall', revision: base },
+    });
+    vm.runInContext(widget.slice(start, end), context);
+    const message = {
+      requestId: 'delta',
+      applySequence: 5,
+      delta: {
+        projectInstanceId: 'project',
+        recordId: 'hall',
+        baseRevision: base,
+        nextRevision: next,
+        retiredOverlayIds: ['older'],
+        transforms: [
+          {
+            nodeAddress: { compositionInstances: [], terminal: ['sprite'] },
+            transform: { position: [5, 6, 0] },
+          },
+        ],
+      },
+    };
+    context.applyStageTransformDelta(message);
+    expect(ccall).toHaveBeenCalledTimes(1);
+    expect(ccall.mock.calls[0]?.[0]).toBe('noveltea_preview_apply_stage_transform_delta');
+    expect(send.mock.calls[0]?.[0]).toMatchObject({
+      type: 'focused-document-applied',
+      requestId: 'delta',
+      hostGeneration: 3,
+      applySequence: 5,
+      result: { disposition: 'applied', revision: next, resourceStageGeneration: 7 },
+    });
+    expect(context.stageDrag.dragId).toBe('newer');
+    expect(context.stageEditConfiguration.revision).toBe(next);
+    ccall.mockReturnValue(0);
+    send.mockClear();
+    context.applyStageTransformDelta(message);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.[0]).toMatchObject({
+      type: 'command-result',
+      ok: false,
+      errorCode: 'focused-preview.delta-rejected',
+    });
+    expect(context.stageDrag.dragId).toBe('newer');
+  });
+
   it('samples parent-owned input without ever capturing the pointer in the iframe', () => {
     const h = harness();
     h.configure(true);
@@ -204,8 +272,8 @@ describe('Stage viewport widget gesture transport', () => {
     expect(h.ccall).toHaveBeenCalledWith(
       'noveltea_viewport_edit_release',
       'string',
-      ['number', 'number'],
-      [0.9, 0.7],
+      ['number', 'number', 'string'],
+      [0.9, 0.7, '1'],
     );
     expect(h.send.mock.calls.map(([event]) => event.phase)).toEqual(['begin', 'update', 'release']);
   });

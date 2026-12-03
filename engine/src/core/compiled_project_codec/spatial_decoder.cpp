@@ -408,6 +408,11 @@ std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std
 
 } // namespace
 
+Transform decode_spatial_transform(Decoder& decoder, const Json& value, const std::string& path)
+{
+    return transform(decoder, value, path);
+}
+
 std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& decoder,
                                                                      const Json& document)
 {

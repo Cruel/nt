@@ -1,6 +1,7 @@
 #include "viewport_edit_overlay.hpp"
 
 #include "noveltea/core/json_access.hpp"
+#include "noveltea/core/editor_runtime_protocol.hpp"
 #include "noveltea/engine_tooling.hpp"
 #include "noveltea/stage_presentation.hpp"
 
@@ -17,6 +18,7 @@ namespace {
 ViewportEditOverlay overlay;
 std::optional<std::uint64_t> generation;
 bool pending = false;
+std::string pending_overlay_id;
 std::string result_json;
 core::StageViewOverrides workspace_views;
 std::string workspace_project, workspace_record;
@@ -320,6 +322,7 @@ void cancel()
     overlay.cancel();
     generation.reset();
     pending = false;
+    pending_overlay_id.clear();
     if (g_engine) {
         const auto view = EngineTooling::focused_stage_view(*g_engine);
         if (view && view->project_instance_id == workspace_project &&
@@ -612,8 +615,11 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_update(float x, float y)
     return sample_json(samples.begin()->second);
 }
 
-EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_release(float x, float y)
+EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_release(float x, float y,
+                                                                const char* overlay_id)
 {
+    if (!overlay_id || !*overlay_id)
+        return "";
     if (!update(x, y))
         return "";
     const auto samples = overlay.samples(*generation);
@@ -625,7 +631,34 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_release(float x, float y
     // Keep the last disposable sample until acknowledgment or a new focused
     // document invalidates its generation. Reject another gesture meanwhile.
     pending = true;
+    pending_overlay_id = overlay_id;
     return sample_json(samples.begin()->second);
+}
+
+EMSCRIPTEN_KEEPALIVE int noveltea_preview_apply_stage_transform_delta(const char* encoded)
+{
+    if (!g_engine || !encoded)
+        return 0;
+    auto decoded = core::editor::decode_stage_transform_delta_request_text(encoded);
+    if (!decoded)
+        return 0;
+    const auto& request = decoded.value();
+    const auto& retired = request.delta.retired_overlay_ids;
+    if (!retired.empty() &&
+        (!pending || retired.size() != 1 || retired.front() != pending_overlay_id))
+        return 0;
+    std::optional<core::StageTransformSamples> remaining;
+    if (!retired.empty())
+        remaining.emplace();
+    if (!EngineTooling::apply_stage_transform_delta(*g_engine, request, std::move(remaining)))
+        return 0;
+    if (!retired.empty()) {
+        pending = false;
+        pending_overlay_id.clear();
+        generation.reset();
+        overlay.cancel();
+    }
+    return 1;
 }
 
 EMSCRIPTEN_KEEPALIVE void noveltea_viewport_edit_cancel() { cancel(); }

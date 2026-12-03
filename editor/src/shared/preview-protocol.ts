@@ -2,8 +2,10 @@ import type { PreviewWheelPolicy } from './preview-wheel-routing';
 import {
   appliedPreviewDocumentResultSchema,
   focusedRecordPreviewDocumentSchema,
+  stageTransformDeltaSchema,
   type AppliedPreviewDocumentResult,
   type FocusedRecordPreviewDocument,
+  type StageTransformDelta,
 } from './focused-preview-contracts';
 import { shaderVariantSchema, type ShaderVariant } from './shader-variants';
 import {
@@ -1011,6 +1013,13 @@ export type EditorToPreviewMessage =
       requestId: string;
       applySequence: number;
       document: FocusedRecordPreviewDocument;
+    }
+  | {
+      version: 1;
+      type: 'apply-stage-transform-delta';
+      requestId: string;
+      applySequence: number;
+      delta: StageTransformDelta;
     }
   | { version: 1; type: 'set-preview-mode'; requestId: string; mode: PreviewMode }
   | { version: 1; type: 'reset-stage-workspace-camera'; requestId: string }
@@ -2625,6 +2634,13 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
         Number.isSafeInteger(value.applySequence) &&
         value.applySequence >= 0 &&
         focusedRecordPreviewDocumentSchema.safeParse(value.document).success
+      );
+    case 'apply-stage-transform-delta':
+      return (
+        typeof value.applySequence === 'number' &&
+        Number.isSafeInteger(value.applySequence) &&
+        value.applySequence > 0 &&
+        stageTransformDeltaSchema.safeParse(value.delta).success
       );
     case 'set-preview-mode':
       return isPreviewMode(value.mode);

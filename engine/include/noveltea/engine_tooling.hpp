@@ -22,6 +22,10 @@
 
 namespace noveltea {
 
+namespace core::editor {
+struct StageTransformDeltaRequest;
+}
+
 class RuntimePreviewController;
 class Renderer;
 struct RealizedStageFrame;
@@ -120,6 +124,11 @@ public:
     [[nodiscard]] static bool preview_running(const Engine& engine) noexcept;
     [[nodiscard]] static std::optional<FocusedStageToolingView>
     focused_stage_view(const Engine& engine);
+    // The viewport bridge validates overlay IDs and supplies the remaining
+    // disposable transform layer when retiring a released gesture.
+    [[nodiscard]] static bool apply_stage_transform_delta(
+        Engine& engine, const core::editor::StageTransformDeltaRequest& request,
+        std::optional<core::StageTransformSamples> remaining_samples = std::nullopt);
     [[nodiscard]] static std::optional<Vec2> focused_stage_reference_point(const Engine& engine,
                                                                            Vec2 normalized_host);
     [[nodiscard]] static bool set_focused_stage_samples(Engine& engine, std::uint64_t generation,

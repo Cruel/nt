@@ -2,6 +2,7 @@
 
 #include "../compiled_project_wire.hpp"
 #include "../json_decoder.hpp"
+#include "noveltea/core/spatial_math.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -62,6 +63,7 @@ public:
 
 std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder&,
                                                                      const nlohmann::json&);
+Transform decode_spatial_transform(Decoder&, const nlohmann::json&, const std::string&);
 
 template<class T> bool assign(std::optional<T>& source, T& destination)
 {

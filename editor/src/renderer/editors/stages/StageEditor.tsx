@@ -76,8 +76,23 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
     projectRevision: number;
     configurationId: string;
     dragId: string;
+    workingRevision: number;
     accepted: boolean;
   } | null>(null);
+  const retiredOverlayIds = useCallback(
+    (nextWorkingRevision: number) => {
+      const pending = released.current;
+      return pending?.accepted &&
+        pending.projectInstanceId === projectInstanceId &&
+        pending.stageId === stageId &&
+        pending.lease === lease &&
+        pending.projectRevision + 1 === projectRevision &&
+        pending.workingRevision + 1 === nextWorkingRevision
+        ? [pending.dragId]
+        : [];
+    },
+    [lease, projectInstanceId, projectRevision, stageId],
+  );
   const [releaseEpoch, setReleaseEpoch] = useState(0);
   const retireReleased = useCallback((reconfigure = true, retainPendingInput = false) => {
     const pending = released.current;
@@ -271,6 +286,7 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
             projectRevision,
             configurationId: configuration.configurationId,
             dragId: event.dragId,
+            workingRevision: transaction.workingRevision,
             accepted: false,
           };
           released.current = pendingRelease;
@@ -450,6 +466,7 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
             inputs={inputs}
             onLease={setLease}
             onFocusedDocumentApplied={handleApplied}
+            retiredOverlayIds={retiredOverlayIds}
             onFocusedDocumentFailure={handlePreviewFailure}
           />
           {edit && (

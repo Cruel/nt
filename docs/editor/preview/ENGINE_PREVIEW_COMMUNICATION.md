@@ -821,6 +821,28 @@ selects a fixed preview clock; null or omission uses the host clock. The
 frozen `room-preview` transport retains its `roomResolution` acknowledgment and
 shares the native Stage presenter rather than a separate renderer.
 
+For a consecutive Stage-only transform publication with the same owner, input
+revision, Shader variant, transport and native-certified semantic graph generation,
+the focused coordinator may send `apply-stage-transform-delta` instead of
+building the document. Its version-1 native envelope uses
+`protocol: 'noveltea.stage-transform-delta'`, the request/apply sequence and
+resource stage generation, and a `delta` containing the Project instance, Stage
+record, exact base/next revision, retired overlay IDs and unique direct Stage
+node addresses with their complete authored transforms. The next revision is a
+SHA-256 token chained to the previously applied revision and the exact edit.
+Missing graph certification, an intervening revision, changes outside direct
+transform fields, or a rejected native delta select full document replacement.
+
+Delta application prepares the geometry against the existing mounted occurrence
+identities and resource leases, then commits the new base and revision together.
+No manifest staging or resource admission occurs. Workspace camera overrides and
+unretired speculative samples remain separate from the authored base. The
+widget uses the existing focused-document-applied acknowledgment with the same
+resource generation; a failed delta is recoverable and does not publish a
+failure banner. Native semantic graph certification and the multi-gesture
+overlay queue are supplied by #672/#673 and #675 respectively; until certified
+graph evidence is available the coordinator uses full document replacement.
+
 The focused native envelope is closed and versioned:
 
 ```ts

@@ -106,6 +106,10 @@ decode_editor_preview_document_text(std::string_view kind, std::string_view data
 decode_focused_editor_document_request_text(std::string_view request_text,
                                             const FocusedEditorDocumentLimits& limits = {});
 
+[[nodiscard]] Result<StageTransformDeltaRequest, Diagnostics>
+decode_stage_transform_delta_request_text(std::string_view request_text,
+                                          const FocusedEditorDocumentLimits& limits = {});
+
 [[nodiscard]] Result<TypedEditorRoomPreviewDocument, Diagnostics>
 decode_editor_room_preview_document_text(std::string_view data_text,
                                          const FocusedEditorDocumentLimits& limits = {});

@@ -74,6 +74,22 @@ struct FocusedEditorDocumentRequest {
     bool room_adapter = true;
 };
 
+struct StageTransformDelta {
+    std::string project_instance_id;
+    std::string record_id;
+    std::string base_revision;
+    std::string next_revision;
+    std::vector<std::string> retired_overlay_ids;
+    std::vector<std::pair<StageNodeAddress, Transform>> transforms;
+};
+
+struct StageTransformDeltaRequest {
+    std::string request_id;
+    std::uint64_t apply_sequence = 0;
+    std::uint64_t resource_stage_generation = 0;
+    StageTransformDelta delta;
+};
+
 struct TypedFocusedRoomPreviewEnvironment {
     std::string profile_name;
     compiled::ReferenceResolution native_resolution{};

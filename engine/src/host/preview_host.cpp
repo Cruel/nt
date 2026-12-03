@@ -1077,6 +1077,12 @@ bool PreviewHost::apply_focused_editor_document(core::editor::FocusedEditorDocum
     return m_focused_presenter->apply(std::move(request));
 }
 
+bool PreviewHost::apply_stage_transform_delta(
+    const core::editor::StageTransformDeltaRequest& request)
+{
+    return m_focused_presenter->apply_transform_delta(request);
+}
+
 void PreviewHost::update_focused_preview() { m_focused_presenter->update(); }
 
 void PreviewHost::clear_focused_preview() noexcept

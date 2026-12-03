@@ -2,10 +2,40 @@ import { z } from 'zod';
 import type { PreviewDisplayPreference } from './preview-display';
 import { assetKindValues, imageSamplingValues } from './project-schema/authoring-assets';
 import { shaderVariantSchema, type ShaderVariant } from './shader-variants';
+import { entityIdSchema } from './project-schema/authoring-common';
+import { spatialTransformSchema } from './project-schema/authoring-spatial';
 
 const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
 export const sha256Schema = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 export type Sha256 = `sha256:${string}`;
+
+export const stageTransformDeltaSchema = strict({
+  projectInstanceId: z.string().min(1).max(16384),
+  recordId: entityIdSchema,
+  baseRevision: sha256Schema,
+  nextRevision: sha256Schema,
+  retiredOverlayIds: z.array(z.string().min(1).max(16384)).max(8192),
+  transforms: z
+    .array(
+      strict({
+        nodeAddress: strict({
+          compositionInstances: z.tuple([]),
+          terminal: z.array(entityIdSchema).min(1).max(128),
+        }),
+        transform: spatialTransformSchema,
+      }),
+    )
+    .min(1)
+    .max(8192),
+}).refine(
+  (delta) =>
+    delta.baseRevision !== delta.nextRevision &&
+    new Set(delta.retiredOverlayIds).size === delta.retiredOverlayIds.length &&
+    new Set(delta.transforms.map(({ nodeAddress }) => JSON.stringify(nodeAddress.terminal)))
+      .size === delta.transforms.length,
+  'Stage transform delta must advance revision and contain unique targets and retired overlays.',
+);
+export type StageTransformDelta = z.infer<typeof stageTransformDeltaSchema>;
 
 export const focusedPreviewDocumentKindValues = [
   'layout-preview',

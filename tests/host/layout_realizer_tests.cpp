@@ -2244,6 +2244,41 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         REQUIRE(hit);
         CHECK(hit->node == panel_node);
         REQUIRE(hit->uv);
+        const auto resource_generation = world_backend.generation();
+        const auto surface_count = surface_generation;
+        const auto panel_surface = world_backend.frame()->layout_surfaces.begin()->second;
+        core::Transform transformed;
+        transformed.position = {1, 0, -4};
+        core::editor::StageTransformDeltaRequest delta{
+            .request_id = "world-transform",
+            .apply_sequence = 11,
+            .resource_stage_generation = 0,
+            .delta = {.project_instance_id = "project",
+                      .record_id = "record",
+                      .base_revision = presenter.committed_owner().revision,
+                      .next_revision = "sha256:" + std::string(64, 'c'),
+                      .retired_overlay_ids = {},
+                      .transforms = {
+                          {{{}, {*core::StageNodeId::create("panel").value_if()}}, transformed}}}};
+        auto wrong_owner = delta;
+        wrong_owner.delta.project_instance_id = "other";
+        CHECK_FALSE(presenter.apply_transform_delta(wrong_owner));
+        auto wrong_revision = delta;
+        wrong_revision.delta.base_revision = "sha256:" + std::string(64, 'd');
+        CHECK_FALSE(presenter.apply_transform_delta(wrong_revision));
+        auto missing_node = delta;
+        missing_node.delta.transforms.front().first.terminal = {
+            *core::StageNodeId::create("missing").value_if()};
+        CHECK_FALSE(presenter.apply_transform_delta(missing_node));
+        CHECK(presenter.committed_owner().revision == delta.delta.base_revision);
+        REQUIRE(presenter.apply_transform_delta(delta));
+        CHECK(presenter.committed_owner().revision == delta.delta.next_revision);
+        CHECK(world_backend.generation() == resource_generation);
+        CHECK(surface_generation == surface_count);
+        CHECK(world_backend.frame()->layout_surfaces.begin()->second.target ==
+              panel_surface.target);
+        CHECK(layouts.focused_surface_document(panel_node));
+        CHECK_FALSE(presenter.apply_transform_delta(delta));
         presenter.clear();
         CHECK_FALSE(layouts.focused_surface_document(panel_node));
         CHECK_FALSE(world_backend.frame());

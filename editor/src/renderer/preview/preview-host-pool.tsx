@@ -62,8 +62,8 @@ export interface PreviewHostLease {
   activeShaderVariant(): ShaderVariant | null;
   committedContentKey(): string | null;
   committedFocusedResult(): AppliedPreviewDocumentResult | null;
-  commitContent(key: string): void;
-  commitFocusedResult(result: AppliedPreviewDocumentResult): void;
+  commitContent(key: string | null): void;
+  commitFocusedResult(result: AppliedPreviewDocumentResult | null): void;
   nextFocusedApplySequence(): number;
   subscribeReady(listener: () => void): () => void;
   reveal(): void;

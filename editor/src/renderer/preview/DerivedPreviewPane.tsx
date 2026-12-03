@@ -32,6 +32,7 @@ type FocusedProps = {
   hostPolicy?: PreviewPanePolicy;
   enabled?: boolean;
   onFocusedDocumentApplied?: (result: AppliedPreviewDocumentResult) => void;
+  retiredOverlayIds?: (workingRevision: number) => readonly string[];
   onFocusedDocumentFailure?: (message: string) => void;
   onLease?: (lease: PreviewHostLease | null) => void;
   revealFocusedDocument?: boolean;
@@ -113,6 +114,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
   const previewDocument = props.previewDocument;
   const resetBeforeLoad = props.resetBeforeLoad ?? false;
   const onFocusedDocumentApplied = props.root ? props.onFocusedDocumentApplied : undefined;
+  const retiredOverlayIds = props.root ? props.retiredOverlayIds : undefined;
   const onFocusedDocumentFailure = props.root ? props.onFocusedDocumentFailure : undefined;
   const revealFocusedDocument = props.root ? (props.revealFocusedDocument ?? true) : true;
   const projectSettings = useMemo(
@@ -178,6 +180,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
           : ['/'],
       graph,
       previousGraph,
+      retiredOverlayIds,
       sourceAnalysis,
       root,
       inputs: effectiveInputs,
@@ -215,6 +218,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
     readyRevision,
     root,
     onFocusedDocumentApplied,
+    retiredOverlayIds,
     onFocusedDocumentFailure,
     revealFocusedDocument,
   ]);

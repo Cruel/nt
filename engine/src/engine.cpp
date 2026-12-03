@@ -4986,6 +4986,27 @@ std::optional<FocusedStageToolingView> EngineTooling::focused_stage_view(const E
                                    owner.project_instance_id, owner.record_id, owner.revision};
 }
 
+bool EngineTooling::apply_stage_transform_delta(
+    Engine& engine, const core::editor::StageTransformDeltaRequest& request,
+    std::optional<core::StageTransformSamples> remaining_samples)
+{
+    const auto view = focused_stage_view(engine);
+    if (!view || (!request.delta.retired_overlay_ids.empty() && !remaining_samples))
+        return false;
+    auto& impl = *engine.m_impl;
+    auto& sample = impl.m_focused_stage_samples;
+    if (remaining_samples && (!sample || sample->generation != view->generation ||
+                              sample->project_instance_id != view->project_instance_id ||
+                              sample->record_id != view->record_id))
+        return false;
+    if (!impl.m_preview_host.apply_stage_transform_delta(request))
+        return false;
+    if (remaining_samples)
+        sample->transforms = std::move(*remaining_samples);
+    impl.m_focused_stage_sampled_frame.reset();
+    return true;
+}
+
 std::optional<Vec2> EngineTooling::focused_stage_reference_point(const Engine& engine,
                                                                  Vec2 normalized_host)
 {

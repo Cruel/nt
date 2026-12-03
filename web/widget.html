@@ -270,7 +270,7 @@
       stageLastPointer=capturedStagePointer(event,drag.origin);
       traceStageInput(event, stageLastPointer);
       if (!stageDragMoved(drag, stageLastPointer)) { cancelStageDrag(); return; }
-      const json = Module.ccall('noveltea_viewport_edit_release', 'string', ['number', 'number'], stageLastPointer);
+      const json = Module.ccall('noveltea_viewport_edit_release', 'string', ['number', 'number', 'string'], [...stageLastPointer, drag.dragId]);
       if (!json) { cancelStageDrag(); return; }
       drag.released = true;
       finishStageTrace('released');
@@ -894,7 +894,7 @@ thead, tbody, tfoot {
     }
 
     function isFocusedEditorDocumentCommand(message) {
-      return message && message.type === 'apply-focused-editor-document' && typeof message.requestId === 'string';
+      return message && (message.type === 'apply-focused-editor-document' || message.type === 'apply-stage-transform-delta') && typeof message.requestId === 'string';
     }
 
     function prepareFocusedEditorDocumentCommand(message) {
@@ -990,6 +990,64 @@ thead, tbody, tfoot {
         failCommand(message, reason, { code: 'focused-preview.staging-failed' });
       } finally {
         releaseFocusedStagingController(message.requestId, stagingController);
+      }
+    }
+
+    function applyStageTransformDelta(message) {
+      const controller = focusedStagingControllers.get(message.requestId);
+      try {
+        if (!controller || controller.signal.aborted || message.applySequence !== focusedApplySequence) {
+          rejectSupersededFocusedCommand(message);
+          return;
+        }
+        const delta = message.delta;
+        if (!delta || delta.projectInstanceId !== focusedProjectInstanceId ||
+            !nativeExportAvailable('noveltea_preview_apply_stage_transform_delta')) {
+          throw new Error('Stage transform delta is unavailable.');
+        }
+        const envelope = {
+          protocol: 'noveltea.stage-transform-delta',
+          protocolVersion: 1,
+          requestId: message.requestId,
+          applySequence: message.applySequence,
+          resourceStageGeneration: focusedResourceStageGeneration,
+          delta,
+        };
+        validateFocusedWireValue(envelope);
+        const encoded = JSON.stringify(envelope);
+        if (new TextEncoder().encode(encoded).byteLength > focusedDocumentLimits.maxRequestBytes ||
+            !Module.ccall('noveltea_preview_apply_stage_transform_delta', 'number', ['string'], [encoded])) {
+          throw new Error('Native Stage transform delta was rejected.');
+        }
+        if (stageDrag?.released && delta.retiredOverlayIds.includes(stageDrag.dragId)) stageDrag = null;
+        if (stageEditConfiguration?.projectInstanceId === delta.projectInstanceId &&
+            stageEditConfiguration.recordId === delta.recordId &&
+            stageEditConfiguration.revision === delta.baseRevision) {
+          stageEditConfiguration = { ...stageEditConfiguration, revision: delta.nextRevision };
+        }
+        send({
+          version: protocolVersion,
+          type: 'focused-document-applied',
+          requestId: message.requestId,
+          hostGeneration: nativeHostGeneration,
+          applySequence: message.applySequence,
+          result: {
+            disposition: 'applied',
+            projectInstanceId: delta.projectInstanceId,
+            kind: 'stage-preview',
+            recordId: delta.recordId,
+            revision: delta.nextRevision,
+            resourceStageGeneration: focusedResourceStageGeneration,
+          },
+          diagnostics: [],
+        });
+        send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
+      } catch (error) {
+        // A delta rejection is recoverable through the full focused document path.
+        send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: false,
+          error: error instanceof Error ? error.message : String(error), errorCode: 'focused-preview.delta-rejected' });
+      } finally {
+        releaseFocusedStagingController(message.requestId, controller);
       }
     }
 
@@ -2031,6 +2089,8 @@ thead, tbody, tfoot {
           if (!sameStage || (!stageDrag?.released && message.document.revision !== stageEditConfiguration.revision)) cancelStageDrag();
           if (stageEditConfiguration && message.document.kind !== 'stage-preview') setStageEditConfiguration(null);
           await applyFocusedEditorDocument(message);
+        } else if (message.type === 'apply-stage-transform-delta') {
+          applyStageTransformDelta(message);
         } else if (message.type === 'request-preview-state') {
           send({ version: protocolVersion, type: 'preview-state', state: { mode: previewMode, ready: engineReady && runtimeReady } });
           send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });

@@ -22,6 +22,7 @@ import { measureProjectEdit } from '@/commands/project-edit-timings';
 import type {
   AppliedPreviewDocumentResult,
   FocusedRecordPreviewDocument,
+  StageTransformDelta,
 } from '../../shared/focused-preview-contracts';
 
 type EditorCommandWithoutRequest = EditorToPreviewMessage extends infer Message
@@ -497,6 +498,14 @@ export function usePreviewTransport({
           },
         ),
       setPreviewMode: (mode: PreviewMode) => send({ type: 'set-preview-mode', mode }),
+      applyStageTransformDelta: (delta: StageTransformDelta, applySequence: number) =>
+        send<AppliedPreviewDocumentResult>(
+          { type: 'apply-stage-transform-delta', delta, applySequence },
+          {
+            expectedPayload: 'focused-document',
+            timeoutMs: FOCUSED_PREVIEW_COMMAND_TIMEOUT_MS,
+          },
+        ),
       setStageViewportEdit: async (
         configuration: StageViewportEditConfig | null,
         resumePendingInput = false,

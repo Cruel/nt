@@ -150,6 +150,8 @@ public:
     [[nodiscard]] bool apply_editor_document(core::editor::TypedEditorPreviewDocument document);
     [[nodiscard]] bool
     apply_focused_editor_document(core::editor::FocusedEditorDocumentRequest request);
+    [[nodiscard]] bool
+    apply_stage_transform_delta(const core::editor::StageTransformDeltaRequest& request);
     void update_focused_preview();
     void clear_focused_preview() noexcept;
     void route_focused_runtime_input(core::RuntimeInputMessage input);

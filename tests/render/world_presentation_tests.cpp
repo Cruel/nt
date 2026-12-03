@@ -640,6 +640,75 @@ TEST_CASE("Stage Canvas publication retains pixels, input and leases on late out
     CHECK((*old_lease)->handle == 7);
 }
 
+TEST_CASE("Focused Stage transform delta retains leases and occurrence identity",
+          "[spatial][stage-backend][stage-transform-delta]")
+{
+    FakeWorldResources resources;
+    resources.add_texture("sprite", 7, 100, 100);
+    StagePresentationBackend backend(resources);
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    StageNode sprite{.id = id<StageNodeId>("sprite")};
+    sprite.attachments.emplace_back(
+        core::Visual{.source = compiled::ImageVisual{id<AssetId>("sprite")},
+                     .material = std::nullopt,
+                     .color = std::nullopt,
+                     .bounds = {0, 0, 40, 40}});
+    const auto stage_id = id<StageId>("hall");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {camera, sprite},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(
+        occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("hall")}, stage_id}}));
+    RuntimePresentationSnapshot snapshot;
+    snapshot.revision = PresentationSnapshotRevision::from_number(1);
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    auto prepared = backend.prepare_replacement(resources, snapshot, {100, 100});
+    REQUIRE(prepared);
+    backend.adopt_replacement(*prepared.value());
+    const auto generation = backend.generation();
+    const auto resolves = resources.resolve_calls;
+    REQUIRE(backend.frame()->sprites.size() == 1);
+    const auto occurrence = backend.frame()->sprites.begin()->first;
+    const auto lease = backend.frame()->sprites.begin()->second.displayed_lease;
+    REQUIRE(lease);
+    REQUIRE(backend.frame()->outputs.front().batch.commands().front().affine_corners);
+    const auto initial = *backend.frame()->outputs.front().batch.commands().front().affine_corners;
+    Transform moved;
+    moved.position = {15, 20, 0};
+    const StageNodeAddress address{{}, {sprite.id}};
+    CHECK_FALSE(occurrences.prepare_direct_transforms(
+        stage_id, {{address, moved}, {{{}, {id<StageNodeId>("missing")}}, moved}}));
+    auto candidate = occurrences.prepare_direct_transforms(stage_id, {{address, moved}});
+    REQUIRE(candidate);
+    REQUIRE(backend.apply_focused_transform_snapshot(
+        std::make_shared<const StageSnapshot>(candidate.value().snapshot())));
+    CHECK(backend.generation() == generation);
+    CHECK(resources.resolve_calls == resolves);
+    CHECK(backend.frame()->sprites.begin()->first == occurrence);
+    REQUIRE(backend.frame()->sprites.begin()->second.displayed_lease);
+    CHECK(&**backend.frame()->sprites.begin()->second.displayed_lease == &**lease);
+    REQUIRE(backend.frame()->outputs.front().batch.commands().front().affine_corners);
+    const auto actual = *backend.frame()->outputs.front().batch.commands().front().affine_corners;
+    CHECK(actual.front().x - initial.front().x == Catch::Approx(15));
+    CHECK(actual.front().y - initial.front().y == Catch::Approx(20));
+    definitions.stages.at(stage_id).nodes[1].transform = moved;
+    StageOccurrences rebuilt;
+    REQUIRE(rebuilt.recompose(definitions, {{{owner, id<StageMountSlotId>("hall")}, stage_id}}));
+    snapshot.revision = PresentationSnapshotRevision::from_number(2);
+    snapshot.stages = std::make_shared<const StageSnapshot>(rebuilt.snapshot());
+    auto replacement = backend.prepare_replacement(resources, snapshot, {100, 100});
+    REQUIRE(replacement);
+    REQUIRE(replacement.value()->frame()->outputs.front().batch.commands().front().affine_corners);
+    CHECK(*replacement.value()->frame()->outputs.front().batch.commands().front().affine_corners ==
+          actual);
+}
+
 TEST_CASE("World Stage admission retains the projected output, picking and texture leases",
           "[spatial][stage-backend]")
 {

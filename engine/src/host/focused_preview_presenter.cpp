@@ -2064,6 +2064,7 @@ FocusedPreviewPresenter::prepare_stage_state(
 {
     using Result = core::Result<FocusedState, core::Diagnostics>;
     FocusedState state;
+    state.resource_stage_generation = request.resource_stage_generation;
     state.owner = {.kind = FocusedContentKind::Stage,
                    .project_instance_id = request.project_instance_id,
                    .record_id = request.record_id,
@@ -2253,6 +2254,40 @@ FocusedPreviewPresenter::prepare_stage_state(
         state.query_provider, m_dependencies.set_cursor, m_dependencies.set_cursor_image,
         m_dependencies.clear_cursor);
     return Result::success(std::move(state));
+}
+
+bool FocusedPreviewPresenter::apply_transform_delta(
+    const core::editor::StageTransformDeltaRequest& request)
+{
+    const auto& delta = request.delta;
+    auto& owner = m_committed.owner;
+    if (m_candidate || m_non_room_candidate || owner.kind != FocusedContentKind::Stage ||
+        owner.room_adapter || owner.project_instance_id != delta.project_instance_id ||
+        owner.record_id != delta.record_id || owner.revision != delta.base_revision ||
+        delta.next_revision.empty() || delta.next_revision == delta.base_revision ||
+        request.apply_sequence <= m_latest_apply_sequence ||
+        request.resource_stage_generation != m_resource_generation ||
+        request.resource_stage_generation != m_committed.resource_stage_generation ||
+        !m_committed.snapshot)
+        return false;
+    auto stage_id = core::StageId::create(delta.record_id);
+    if (!stage_id)
+        return false;
+    auto candidate =
+        m_committed.occurrences.prepare_direct_transforms(stage_id.value(), delta.transforms);
+    if (!candidate)
+        return false;
+    auto snapshot = std::make_shared<const core::StageSnapshot>(candidate.value().snapshot());
+    if (!m_dependencies.stage.apply_focused_transform_snapshot(snapshot))
+        return false;
+    m_committed.occurrences = std::move(candidate).value();
+    m_committed.snapshot->stages = std::move(snapshot);
+    owner.revision = delta.next_revision;
+    // The Lua environment and its capability generation were not replaced.
+    m_latest_apply_sequence = request.apply_sequence;
+    if (m_dependencies.world_presentation_changed)
+        m_dependencies.world_presentation_changed();
+    return true;
 }
 
 bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest request)
