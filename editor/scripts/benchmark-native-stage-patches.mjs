@@ -1,4 +1,4 @@
-// Reproducible #670 patch-only benchmark. Copy Feature Lab and supplement
+// Reproducible #670 patch and #672 resident graph benchmark. Copy Feature Lab and supplement
 // it with independent, valid Stage records; never modify the checked-in fixture.
 // Run on an idle host with the Release addon and optionally
 // NOVELTEA_AUTHORING_PROFILE=1 for native work counters on stderr.
@@ -93,7 +93,11 @@ async function measure(count) {
       revision = record.snapshot.workingRevision;
     }
     const openAndInspectMs = performance.now() - started;
+    const initialGraph = JSON.parse(binding.semanticGraph(handle, revision));
+    assert.equal(initialGraph.mode, 'full');
+    let graphGeneration = initialGraph.graphGeneration;
     const times = [];
+    const graphTimes = [];
     const bytes = [];
     let last;
     const sourcePath = path.join(project, 'records', owner + '.yaml');
@@ -126,16 +130,34 @@ async function measure(count) {
       assert.equal('snapshot' in ack, false);
       assert.equal(ack.projectDirty, true);
       assert.equal(ack.projectValid, true, JSON.stringify(ack.projectDiagnostics));
+      assert.ok(Number.isSafeInteger(ack.graphProof.graphGeneration), 'Missing native graph proof');
+      const graphStarted = performance.now();
+      const graph = JSON.parse(binding.semanticGraph(handle, ack.workingRevision, graphGeneration));
+      const graphElapsed = performance.now() - graphStarted;
+      assert.equal(graph.graphGeneration, ack.graphProof.graphGeneration);
+      assert.equal(graph.workingRevision, ack.workingRevision);
+      if (workload === 'stage-transform') {
+        assert.equal(graph.mode, 'unchanged');
+        assert.equal(graph.graphGeneration, graphGeneration);
+        assert.equal('nodes' in graph, false);
+      } else {
+        assert.equal(graph.mode, 'delta');
+        assert.equal(graph.baseGraphGeneration, graphGeneration);
+        assert.ok(graph.graphGeneration > graphGeneration);
+      }
+      graphGeneration = graph.graphGeneration;
       revision = ack.workingRevision;
       last = ack;
       if (i >= 5) {
         times.push(elapsed);
+        graphTimes.push(graphElapsed);
         bytes.push(Buffer.byteLength(raw));
       }
     }
     const cpu = process.cpuUsage(cpuStarted);
     const memoryAfter = process.memoryUsage().rss;
     times.sort((a, b) => a - b);
+    graphTimes.sort((a, b) => a - b);
     const fresh = JSON.parse(binding.snapshot(handle));
     assert.deepEqual(last.affectedSnapshots[owner], fresh.recordSnapshots[owner]);
     assert.deepEqual(last.projectDiagnostics, fresh.diagnostics);
@@ -157,6 +179,7 @@ async function measure(count) {
       warmSamples: times.length,
       p50Ms: quantile(times, 0.5),
       p95Ms: quantile(times, 0.95),
+      graphQueryP95Ms: quantile(graphTimes, 0.95),
       maxMs: times.at(-1),
       maxAckBytes: Math.max(...bytes),
       measuredBatchCpuMs: (cpu.user + cpu.system) / 1000,

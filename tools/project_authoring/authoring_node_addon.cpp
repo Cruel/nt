@@ -222,7 +222,7 @@ Json project_snapshot_json(const ProjectSession& project)
     return value;
 }
 
-Json result_json(const ProjectSession& project, const RoomSessionResult& result,
+Json result_json(ProjectSession& project, const RoomSessionResult& result,
                  std::optional<std::uint64_t> patch_base = std::nullopt)
 {
     noveltea::authoring::count_validation_work<
@@ -263,9 +263,10 @@ Json result_json(const ProjectSession& project, const RoomSessionResult& result,
             value["dirtyOwnerUpdates"][owner] = std::move(status);
         }
         Json proof = Json::object();
-        proof["graphGeneration"] = Json::null();
-        proof["graphComplete"] = false;
-        proof["incompleteOwners"] = Json::array();
+        const auto graph = project.semantic_graph_proof(result.snapshot.working_revision);
+        proof["graphGeneration"] = graph.generation ? Json(*graph.generation) : Json::null();
+        proof["graphComplete"] = graph.complete;
+        proof["incompleteOwners"] = json_array(graph.incomplete_owners);
         value["graphProof"] = std::move(proof);
     } else {
         auto current = snapshot_json(result.snapshot);
@@ -335,7 +336,7 @@ std::string serialize_result_json(Json value)
     return output;
 }
 
-std::string result_string(const ProjectSession& project, const RoomSessionResult& result)
+std::string result_string(ProjectSession& project, const RoomSessionResult& result)
 {
     return serialize_result_json(result_json(project, result));
 }
@@ -980,13 +981,20 @@ napi_value call(napi_env env, napi_callback_info info)
             return js_string(env, sources.to_string());
         }
         if (name == "semanticGraph") {
-            if (argc != 2)
+            if (argc != 2 && argc != 3)
                 throw std::runtime_error("Native semantic graph requires a working revision.");
             std::int64_t revision = -1;
             if (napi_get_value_int64(env, argv[1], &revision) != napi_ok || revision < 0)
                 throw std::runtime_error("Invalid native semantic graph revision.");
-            return js_string(env,
-                             session.project->semantic_graph(static_cast<std::uint64_t>(revision)));
+            std::optional<std::uint64_t> known_generation;
+            if (argc == 3) {
+                std::int64_t generation = -1;
+                if (napi_get_value_int64(env, argv[2], &generation) != napi_ok || generation < 0)
+                    throw std::runtime_error("Invalid native semantic graph generation.");
+                known_generation = static_cast<std::uint64_t>(generation);
+            }
+            return js_string(env, session.project->semantic_graph(
+                                      static_cast<std::uint64_t>(revision), known_generation));
         }
         if (name == "prepareWorking" || name == "prepareCompleteWorking") {
             if (argc != 3 && argc != 4)

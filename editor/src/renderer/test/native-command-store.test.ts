@@ -508,6 +508,8 @@ describe('native-backed renderer commands', () => {
         generation: 1,
         workingRevision: nativeRevision,
         sourceRevisions: { 'project.yaml': 'sha256:' + '0'.repeat(64) },
+        mode: 'full',
+        graphGeneration: 1,
         textSourceRevisions: {},
         complete: true,
         incompleteOwners: [],

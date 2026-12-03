@@ -133,6 +133,8 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
       complete: true,
       incompleteOwners: [],
       sourceRevisions: { 'project.yaml': `sha256:${'a'.repeat(64)}`, ...sourceRevisions },
+      mode: 'full',
+      graphGeneration: 1,
       textSourceRevisions: {},
       sourceOwners: Object.fromEntries(
         Object.keys(sourceRevisions).map((path) => [path, [`/assets/${path.split('/').pop()}`]]),

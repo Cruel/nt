@@ -179,6 +179,8 @@ describe('native worker session bridge (main-owned authority)', () => {
         generation: 1,
         workingRevision: 0,
         sourceRevisions: { 'project.yaml': 'sha256:' + '1'.repeat(64) },
+        mode: 'full',
+        graphGeneration: 1,
         textSourceRevisions: {},
         complete: true,
         incompleteOwners: [],

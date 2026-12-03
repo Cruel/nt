@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -44,6 +45,71 @@ Json query(ProjectSession& project, std::uint64_t revision)
 {
     return Json::parse(project.semantic_graph(revision));
 }
+
+Json graph_body(Json graph)
+{
+    for (const char* field : {"mode", "workingRevision", "graphGeneration"})
+        graph.erase(field);
+    return graph;
+}
+
+std::string canonical_key(std::string_view field, const Json& item)
+{
+    if (field == "nodes")
+        return item.at("keyText").as<std::string>();
+    if (field == "edges")
+        return item.at("id").as<std::string>();
+    if (field == "diagnostics")
+        return item.at("path").as<std::string>() + "|" + item.at("code").as<std::string>() + "|" +
+               item.at("message").as<std::string>();
+    return item.at("sourceUrl").as<std::string>() + "|" + item.at("ownerPath").as<std::string>() +
+           "|" + item.at("target").to_string() + "|" +
+           std::to_string(item.at("line").as<std::size_t>()) + "|" +
+           std::to_string(item.at("column").as<std::size_t>()) + "|" +
+           item.at("classification").as<std::string>();
+}
+
+Json apply_delta(Json full, const Json& delta)
+{
+    require(delta.at("mode") == "delta" &&
+                full.at("graphGeneration") == delta.at("baseGraphGeneration"),
+            "Expected a delta bound to the prior native graph generation.");
+    for (const auto* field : {"workingRevision", "graphGeneration", "complete", "incompleteOwners"})
+        full[field] = delta.at(field);
+    for (const auto* field : {"nodes", "edges", "occurrences", "diagnostics"}) {
+        std::vector<Json> entries;
+        for (const auto& item : full.at(field).array_range())
+            entries.push_back(item);
+        for (const auto& item : delta.at(field).at("removed").array_range()) {
+            const auto found = std::find(entries.begin(), entries.end(), item);
+            require(found != entries.end(),
+                    "Delta removed evidence absent from the previous graph.");
+            entries.erase(found);
+        }
+        for (const auto& item : delta.at(field).at("added").array_range())
+            entries.push_back(item);
+        std::sort(entries.begin(), entries.end(), [&](const Json& a, const Json& b) {
+            const auto left = canonical_key(field, a), right = canonical_key(field, b);
+            return left != right ? left < right : a.to_string() < b.to_string();
+        });
+        full[field] = Json::array();
+        for (auto& item : entries)
+            full[field].push_back(std::move(item));
+    }
+    for (const auto* field : {"sourceRevisions", "textSourceRevisions", "sourceOwners"}) {
+        std::map<std::string, Json> entries;
+        for (const auto& item : full.at(field).object_range())
+            entries.emplace(item.key(), item.value());
+        for (const auto& item : delta.at(field).at("removed").array_range())
+            require(entries.erase(item.as<std::string>()) == 1, "Delta removed an absent source.");
+        for (const auto& item : delta.at(field).at("upserted").object_range())
+            entries.insert_or_assign(item.key(), item.value());
+        full[field] = Json::object();
+        for (auto& [key, value] : entries)
+            full[field][key] = std::move(value);
+    }
+    return full;
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -76,6 +142,13 @@ int main(int argc, char** argv)
         auto project = ProjectSession::open(fixture.root, error);
         require(project != nullptr, "Cannot open graph fixture: " + error);
         const auto base = query(*project, 0);
+        require(base.at("mode") == "full", "Initial native graph requires a full snapshot.");
+        const auto base_generation = base.at("graphGeneration").as<std::uint64_t>();
+        const auto unchanged = Json::parse(project->semantic_graph(0, base_generation));
+        require(unchanged.at("mode") == "unchanged" &&
+                    unchanged.at("graphGeneration") == base_generation &&
+                    !unchanged.contains("nodes") && !unchanged.contains("occurrences"),
+                "Known native generation must not resend graph arrays.");
         require(base.at("workingRevision") == 0, "Native graph lost working revision.");
         require(base.at("sourceRevisions").contains("project.yaml"),
                 "Native graph requires an exact project source proof.");
@@ -213,6 +286,48 @@ int main(int argc, char** argv)
                     graph_work.get<noveltea::authoring::WorkCounter::ParsedRml>() == 0 &&
                     graph_work.get<noveltea::authoring::WorkCounter::ParsedRcss>() == 0,
                 "Graph requests reuse source-recognizer tokens instead of a second analysis pass.");
+
+        auto incremental = ProjectSession::open(fixture.root, error);
+        auto cold = ProjectSession::open(fixture.root, error);
+        require(incremental && cold, "Could not open incremental graph certification sessions.");
+        auto previous = query(*incremental, 0);
+        const auto compare_delta = [&](std::uint64_t revision) {
+            const auto known = previous.at("graphGeneration").as<std::uint64_t>();
+            const auto proof = incremental->semantic_graph_proof(revision);
+            require(proof.generation && *proof.generation > known,
+                    "Graph-changing edit did not advance the native proof.");
+            const auto delta = Json::parse(incremental->semantic_graph(revision, known));
+            previous = apply_delta(std::move(previous), delta);
+            require(previous.to_string() == query(*incremental, revision).to_string(),
+                    "Applying native delta differs from the resident full graph.");
+        };
+        const std::vector<std::vector<RoomPatch>> changes{
+            {{RoomPatch::Operation::Replace, "/maps/graph-oracle/label",
+              R"("Renamed graph oracle")"}},
+            {{RoomPatch::Operation::Replace, "/maps/graph-oracle/data/locations/0/room",
+              R"("missing-room-oracle")"}},
+            {{RoomPatch::Operation::Replace, "/rooms/active-text/label", "42"}},
+        };
+        std::uint64_t changed_revision = 0;
+        for (const auto& patches : changes) {
+            require(incremental->patch(changed_revision, patches).accepted &&
+                        cold->patch(changed_revision, patches).accepted,
+                    "Could not apply graph-changing certification patch.");
+            compare_delta(++changed_revision);
+        }
+        const auto script_path = "scripts/graph-oracle.lua";
+        const std::string shifted_source = "\n\nlocal message = Text.msg(\"lab.greeting\")\n";
+        require(incremental->stage_text_source(changed_revision, script_path, shifted_source)
+                        .accepted &&
+                    cold->stage_text_source(changed_revision, script_path, shifted_source).accepted,
+                "Could not shift native source occurrence coordinates.");
+        compare_delta(++changed_revision);
+        require(graph_body(previous).to_string() ==
+                    graph_body(query(*cold, changed_revision)).to_string(),
+                "Native incremental graph differs from a cold rebuild of the same working state.");
+        require(Json::parse(incremental->semantic_graph(changed_revision, 999999)).at("mode") ==
+                    "full",
+                "Unknown native graph generation requires a full snapshot.");
         const auto edit = project->patch(
             0, {{RoomPatch::Operation::Replace, "/project/name", R"("Graph certification")"}});
         require(edit.accepted, "Could not mutate dirty native Project working revision.");
@@ -224,6 +339,8 @@ int main(int argc, char** argv)
         }
         require(stale, "Native graph accepted stale dirty working revision.");
         const auto dirty = query(*project, 1);
+        require(dirty.at("graphGeneration") == base_generation,
+                "A manifest name edit without semantic graph changes must retain generation.");
         require(dirty.at("workingRevision") == 1,
                 "Dirty native graph did not bind the updated revision.");
         const auto again = project->patch(

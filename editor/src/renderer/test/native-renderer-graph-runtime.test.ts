@@ -15,6 +15,8 @@ function nativeGraph(revision: number) {
     complete: true,
     incompleteOwners: [] as string[],
     sourceRevisions: { 'project.yaml': 'sha256:' + 'a'.repeat(64) },
+    mode: 'full' as const,
+    graphGeneration: 1,
     textSourceRevisions: {},
     nodes: [],
     edges: [],

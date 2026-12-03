@@ -48,6 +48,8 @@ const fixture: NativeSemanticGraph = nativeSemanticGraphSchema.parse({
   generation: 1,
   workingRevision: 7,
   sourceRevisions: { 'project.yaml': 'sha256:' + '2'.repeat(64) },
+  mode: 'full',
+  graphGeneration: 1,
   textSourceRevisions: { 'scripts/room-hook.lua': first.sourceRevision },
   complete: true,
   incompleteOwners: [],

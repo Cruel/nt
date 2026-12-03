@@ -337,6 +337,8 @@ const nativeGraphNodeKeySchema = z.discriminatedUnion('kind', [
 // Incomplete evidence can be displayed, but may not admit destructive actions.
 export const nativeSemanticGraphSchema = z
   .object({
+    mode: z.literal('full'),
+    graphGeneration: z.number().int().positive(),
     projectSessionId: z.string().min(1),
     generation: z.number().int().positive(),
     workingRevision: z.number().int().nonnegative(),

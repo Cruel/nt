@@ -409,7 +409,14 @@ public:
     // Read-only, revision-pinned semantic evidence from the resident native
     // Project. This deliberately does not require unrelated records to pass
     // semantic validation; incomplete owners are explicitly reported.
-    std::string semantic_graph(std::uint64_t expected_revision);
+    std::string semantic_graph(std::uint64_t expected_revision,
+                               std::optional<std::uint64_t> known_generation = std::nullopt);
+    struct GraphProof {
+        std::optional<std::uint64_t> generation;
+        bool complete = false;
+        std::vector<std::string> incomplete_owners;
+    };
+    GraphProof semantic_graph_proof(std::uint64_t expected_revision);
     RoomSessionResult publish_material_compiler_result(std::uint64_t revision,
                                                        std::string_view material_id,
                                                        std::string_view native_tool_result_json);
@@ -520,6 +527,11 @@ public:
     }
 
 private:
+    struct ResidentSemanticGraph;
+    std::shared_ptr<ResidentSemanticGraph> semantic_graph_;
+    void invalidate_semantic_graph();
+    void advance_semantic_graph_after_patch(const std::set<std::string>& affected);
+    std::string rebuild_semantic_graph(std::uint64_t expected_revision);
     struct CacheLease;
     void initialize_cache_lease();
     void note_disk_cache_change();
@@ -640,6 +652,9 @@ private:
     // Last indexed semantic source per owner. Reindexing an unchanged owner
     // must not revoke a validated localization generation.
     std::map<std::string, std::string> indexed_text_sources_;
+    // Exact graph inputs owned by each indexed record: physical path membership
+    // and inline text bytes. Graph publication compares only the touched owner.
+    std::map<std::string, std::map<std::string, std::string>> graph_text_owner_inputs_;
     // Referenced Asset normalization is reusable while its exact on-disk YAML
     // revision remains unchanged. A working Asset always takes precedence.
     struct IndexedAsset {

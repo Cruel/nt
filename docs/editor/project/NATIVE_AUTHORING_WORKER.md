@@ -80,8 +80,9 @@ the manifest only when `project` is affected. Explicit null owner snapshots and
 dirty-owner updates carry removal, disk revision and conflict evidence, including
 for previously unopened records. The acknowledgment includes diagnostic deltas
 and the exact aggregate Project diagnostics (preserving ordering and locations),
-comment impacts and asset moves. The graph proof slot is deliberately uncertified
-until native semantic graph generation certification is implemented. The worker
+comment impacts and asset moves. Native ProjectSession certifies the graph proof
+against its resident semantic evidence and source authority; if authority is
+revoked, the proof has a null generation and is incomplete. The worker
 strictly validates the native DTO; main verifies the envelope and owner/revision
 invariants without repeating the deep parse. Main merges only affected owners,
 and a no-op preserves the working revision. Lifecycle results, including Save and
@@ -131,7 +132,10 @@ The script creates disposable Feature Lab copies with 500 and 5,000 physical
 record YAML files, admits the benchmark Stage (or Room) plus 12 unrelated Stage owners,
 measures 50 warm patches after five warm-up operations, and verifies the final
 acknowledgment against a complete snapshot and the Undo-to-clean result.
-It reports addon hash, timings, serialized bytes and process CPU/RSS evidence.
+It also verifies each PatchAck's native graph generation against the known-generation
+query (unchanged for Stage transforms, delta for Room labels), and separately
+reports the graph-query p95. It reports addon hash, timings, serialized bytes and
+process CPU/RSS evidence.
 With `NOVELTEA_AUTHORING_PROFILE=1`, the native counters demonstrate one
 touched-owner clone and no Project snapshot assemblies or unrelated editor
 record contribution checks per eligible warm patch. Full durable editor

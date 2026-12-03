@@ -3882,6 +3882,8 @@ void ProjectSession::store_localization_source_paths(std::string owner, std::str
 void ProjectSession::index_text_owner(std::string_view owner, std::string_view raw_json)
 {
     const auto key = std::string(owner);
+    auto& graph_inputs = graph_text_owner_inputs_[key];
+    graph_inputs.clear();
     const auto previous = indexed_text_sources_.find(key);
     if (previous == indexed_text_sources_.end() || previous->second != raw_json) {
         indexed_text_sources_.insert_or_assign(key, std::string(raw_json));
@@ -3920,14 +3922,17 @@ void ProjectSession::index_text_owner(std::string_view owner, std::string_view r
     for (const auto& [pointer, text] : inlined) {
         const auto virtual_path = "inline/" + key + pointer.substr(key.size() + 1) + ".lua";
         inline_text_sources_.insert_or_assign(virtual_path, text);
+        graph_inputs.emplace(virtual_path, text);
         inline_source_diagnostic_paths_.insert_or_assign(virtual_path, pointer);
         text_source_paths_.insert(virtual_path);
         text_source_owners_[virtual_path].insert(key);
     }
     const auto track = [&](std::string_view path) {
         if (analyzable_text_path(path) && !path.starts_with("/") &&
-            path.find("..") == std::string_view::npos)
+            path.find("..") == std::string_view::npos) {
             text_source_owners_[std::string(path)].insert(key);
+            graph_inputs.try_emplace(std::string(path));
+        }
     };
     const auto track_asset = [&](std::string_view asset_id) {
         if (!is_id(asset_id))
@@ -4986,6 +4991,7 @@ RoomSessionResult ProjectSession::inspect_record(std::string_view owner)
                 result.error = error;
             else {
                 records_.emplace(name, std::move(record));
+                invalidate_semantic_graph();
                 if (indexed_text_owner(name))
                     index_text_owner(name, records_.at(name)->snapshot().source_json);
                 if (localization_record_owner(name))
@@ -7081,6 +7087,7 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
     }
     if (!reuse_patch_diagnostics)
         diagnostic_delta(response, before);
+    advance_semantic_graph_after_patch(affected);
     return response;
 }
 

@@ -189,12 +189,32 @@ do not originate semantic relationships or external source interpretation.
 
 The existing TypeScript implementation described below remains the **pre-cutover production**
 authority. Issue #536 introduces a separate read-only native Project-session query:
-`ProjectSession::semantic_graph(expected_revision)` in
+`ProjectSession::semantic_graph(expected_revision, known_generation)` in
 `tools/project_authoring/semantic_graph.cpp`. It derives records and reference evidence from
 resident native normalized/working records, native localization contributors, and
 `source_analyses()`. It does not call any TypeScript authoring graph or Project validator.
 
-The opt-in Node-API method `semanticGraph(handle, revision)` is carried through
+The native session owns a monotonic graph generation independent of the working
+revision. With verified source authority, exact-revision queries reuse the resident
+serialized snapshot. Existing record edits with unchanged text-source ownership and
+inputs replace only the affected structural contributions and update missing-target
+diagnostics through a reverse edge index. Manifest, localization, source ownership,
+record membership and external changes currently use conservative reassembly,
+reusing admitted record and parsed localization contributions where possible.
+
+The Node-API boundary accepts an optional known generation:
+`semanticGraph(handle, revision, knownGeneration?)`. Replies include `mode`,
+`workingRevision`, and `graphGeneration`. An `unchanged` reply has no graph arrays;
+a `full` reply carries the canonical snapshot. A bounded `delta` reply carries
+`baseGraphGeneration`, the new completeness and incomplete-owner evidence,
+exact-value `removed` and `added` arrays for nodes, edges, occurrences and
+diagnostics (including multiplicity), and `removed` keys and `upserted` objects
+for source revisions, text-source revisions and source owners. Only the latest
+bounded transition is retained; unknown bases, wide changes and watcher
+discontinuities require a full snapshot. A stale working revision or revoked source
+proof cannot publish any of these replies.
+
+The full-query form of the Node-API method is carried through
 `native-authoring-worker.ts`, `NativeAuthoringSessionBridge`,
 `NativeAuthoringWorkingProject.semanticGraph()`, and
 `NativeEditorSessionController.semanticGraph(projectSessionId, expectedRevision)`.
