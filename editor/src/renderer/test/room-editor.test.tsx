@@ -484,8 +484,9 @@ describe('RoomEditor', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'First visibility' }));
     await waitFor(() => expect(held.isHeld()).toBe(true));
     const condition = screen.getByRole('combobox');
-    await userEvent.setup().click(condition);
-    await userEvent.setup().click(screen.getByRole('option', { name: 'Not' }));
+    const user = userEvent.setup();
+    fireEvent.click(condition);
+    await user.click(await screen.findByRole('option', { name: 'Not' }));
     expect(screen.getByRole('checkbox', { name: 'First visibility' })).not.toBeChecked();
     expect(condition).toHaveTextContent('Not');
     expect(native.patch).not.toHaveBeenCalled();

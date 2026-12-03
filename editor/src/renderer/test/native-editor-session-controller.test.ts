@@ -569,6 +569,8 @@ describe('native admission at the editor main Project lifecycle', () => {
       'editor',
       'traits',
       'rooms/hall',
+      'stages/hall',
+      'compositions/hall',
       'i18n/en',
       'i18n/project.yaml',
       'i18n/messages.yaml',

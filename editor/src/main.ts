@@ -408,6 +408,7 @@ const nativeEditorObservers = new WeakMap<
 let fieldBenchmarkAcknowledgmentDelayMs = 0;
 let fieldBenchmarkNativePatchCalls = 0;
 let fieldBenchmarkGraphCalls = 0;
+let fieldBenchmarkRejectNextPatch = false;
 function createNativeEditorController(): NativeEditorSessionController {
   const addonPath =
     process.env.NOVELTEA_AUTHORING_NODE_ADDON?.trim() ||
@@ -1560,13 +1561,20 @@ void app.whenReady().then(async () => {
       // never expose a path to a parallel Project writer.
       if (!nativeEditorAdmission)
         throw new Error('Native Project mutation is not enabled for this editor.');
+      const benchmarking = process.argv.includes(FIELD_BENCHMARK_FLAG);
+      const reject = benchmarking && fieldBenchmarkRejectNextPatch;
+      fieldBenchmarkRejectNextPatch = false;
       const patch = nativeEditorAdmission.applyRevisionedPatches(
         projectSessionId,
         expectedRevision,
-        patches,
+        // Exercise a real atomic native rejection at the current revision.
+        // Never inject a rejection after an accepted mutation.
+        reject
+          ? [{ op: 'replace', path: '/stages/benchmark-missing-owner/label', value: 'Rejected' }]
+          : patches,
         layoutCopySources,
       );
-      if (!process.argv.includes(FIELD_BENCHMARK_FLAG)) return patch;
+      if (!benchmarking) return patch;
       fieldBenchmarkNativePatchCalls++;
       const delayMs = fieldBenchmarkAcknowledgmentDelayMs;
       return (async () => {
@@ -2587,8 +2595,14 @@ void app.whenReady().then(async () => {
       },
       patchCalls: () => fieldBenchmarkNativePatchCalls,
       graphCalls: () => fieldBenchmarkGraphCalls,
+      rejectNextPatch: () => {
+        fieldBenchmarkRejectNextPatch = true;
+      },
     }).then((result) => {
       process.stdout.write(`${FIELD_BENCHMARK_PREFIX}${JSON.stringify(result)}\n`);
+      // The parent deliberately kills the isolated process after this durable
+      // acknowledgment witness; no graceful close or Save may intervene.
+      if (result.success && process.env.NOVELTEA_FIELD_BENCHMARK_CRASH_PHASE === 'prepare') return;
       app.exit(result.success ? 0 : 1);
     });
   } else if (process.argv.includes(PACKAGE_SMOKE_FLAG)) {

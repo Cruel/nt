@@ -38,17 +38,81 @@ function loadProject(project: AuthoringProject = createAuthoringProject()) {
 
 describe('ProjectExplorer', () => {
   let stopGraphService: (() => void) | null = null;
+  let viewportHeight = 1000;
   afterEach(() => {
     stopGraphService?.();
     stopGraphService = null;
+    vi.restoreAllMocks();
   });
   beforeEach(() => {
+    viewportHeight = 1000;
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(
+      function (this: HTMLElement) {
+        return this.hasAttribute('data-explorer-scroll-viewport') ? viewportHeight : 0;
+      },
+    );
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
+      return this.hasAttribute('data-explorer-scroll-viewport') ? viewportHeight : 0;
+    });
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+      return this.hasAttribute('data-explorer-scroll-viewport')
+        ? Math.max(
+            viewportHeight,
+            Number.parseFloat(
+              (this.firstElementChild as HTMLElement | null)?.style.height ?? '0',
+            ) || 0,
+          )
+        : 0;
+    });
+    // JSDOM has no layout or element scrolling; model the actual scroll event
+    // consumed by the virtualizer rather than replacing the virtualizer.
+    if (!HTMLElement.prototype.scrollTo) HTMLElement.prototype.scrollTo = function () {};
+    vi.spyOn(HTMLElement.prototype, 'scrollTo').mockImplementation(function (
+      this: HTMLElement,
+      options: ScrollToOptions | number,
+      y?: number,
+    ) {
+      this.scrollTop = typeof options === 'number' ? (y ?? 0) : (options.top ?? this.scrollTop);
+      this.dispatchEvent(new Event('scroll'));
+    } as typeof HTMLElement.prototype.scrollTo);
     useProjectStore.getState().clearProject();
     useCommandStore.getState().resetCommandHistory();
     useWorkbenchStore.getState().resetWorkbench();
     useProjectExplorerStore.getState().hydrate(undefined, undefined);
     useRecentProjectsStore.setState({ recentProjects: [] });
     useWorkspaceStore.getState().setDiagnostics([]);
+  });
+
+  it('mounts only a bounded range of a large expanded collection and reveals a distant active record', async () => {
+    viewportHeight = 280;
+    const project = createAuthoringProject();
+    for (let i = 0; i < 500; i++) {
+      const id = `room-${String(i).padStart(3, '0')}`;
+      project.rooms[id] = { id, label: id, data: defaultRoomData(id) };
+    }
+    loadProject(project);
+    const { container } = render(<ProjectExplorer />);
+    act(() => {
+      useProjectExplorerStore.getState().setExpanded('collection:rooms', true);
+    });
+    const viewport = container.querySelector<HTMLElement>('[data-explorer-scroll-viewport]')!;
+    expect(viewport.querySelectorAll('[data-explorer-node-id]').length).toBeLessThan(40);
+    expect(screen.queryByText('room-499')).not.toBeInTheDocument();
+    act(() => {
+      useWorkbenchStore.getState().openTab({
+        id: 'room:room-499',
+        title: 'room-499',
+        editorType: 'room-detail',
+        resource: {
+          kind: 'record',
+          collection: 'rooms',
+          entityId: 'room-499',
+          stableId: 'record:rooms:room-499',
+        },
+      });
+    });
+    await waitFor(() => expect(screen.getByText('room-499')).toBeInTheDocument());
+    expect(viewport.querySelectorAll('[data-explorer-node-id]').length).toBeLessThan(40);
   });
 
   it('offers Animation import alongside empty manual creation and uses the active Project session', async () => {
@@ -65,7 +129,7 @@ describe('ProjectExplorer', () => {
       assets: [],
       diagnostics: [],
     });
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
     fireEvent.contextMenu(screen.getByRole('button', { name: /^animations/i }));
     expect(screen.getByRole('button', { name: 'Create Animation' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Import Animation…' }));
@@ -103,7 +167,7 @@ describe('ProjectExplorer', () => {
       },
     ]);
 
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
 
     const rooms = screen.getByRole('button', { name: /^rooms/i });
     expect(rooms).toHaveTextContent('2');
@@ -125,7 +189,7 @@ describe('ProjectExplorer', () => {
     const listener = vi.fn<(event: Event) => void>();
     window.addEventListener(WORKSPACE_TOOLBAR_COMMAND_EVENT, listener);
 
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
 
     expect(screen.queryByRole('button', { name: /^new$/i })).not.toBeInTheDocument();
     expect(screen.getByText('Open Project')).toBeInTheDocument();
@@ -148,7 +212,7 @@ describe('ProjectExplorer', () => {
   it('opens the generic wizard and auto-generates IDs until manually edited', async () => {
     const user = userEvent.setup();
     loadProject();
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
 
     act(() => dispatchWorkspaceToolbarCommand('new-entity'));
 
@@ -168,7 +232,7 @@ describe('ProjectExplorer', () => {
   it('opens a collection-specific wizard from the explorer context menu', async () => {
     const user = userEvent.setup();
     loadProject();
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
 
     fireEvent.contextMenu(screen.getByRole('button', { name: /characters/i }));
     await user.click(screen.getByRole('button', { name: /create character/i }));
@@ -197,7 +261,7 @@ describe('ProjectExplorer', () => {
     async ({ category, singular, collection, editor, kind }) => {
       const user = userEvent.setup();
       loadProject();
-      render(<ProjectExplorer nodes={[]} />);
+      render(<ProjectExplorer />);
       fireEvent.contextMenu(screen.getByRole('button', { name: new RegExp(`^${category}`, 'i') }));
       await user.click(screen.getByRole('button', { name: `Create ${singular}` }));
       if (kind === 'stage') expect(screen.getByText('Stage setup')).toBeInTheDocument();
@@ -219,7 +283,7 @@ describe('ProjectExplorer', () => {
   it('persists the hide-empty-categories explorer option from the menu', async () => {
     const user = userEvent.setup();
     loadProject();
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
 
     fireEvent.keyDown(screen.getByRole('button', { name: /project explorer menu/i }), {
       key: 'ArrowDown',
@@ -237,7 +301,7 @@ describe('ProjectExplorer', () => {
   it('preserves search and tag filters when toggling explorer options', async () => {
     const user = userEvent.setup();
     loadProject();
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
 
     await user.type(screen.getByPlaceholderText('Search project'), 'needle');
     act(() => {
@@ -266,7 +330,7 @@ describe('ProjectExplorer', () => {
     const project = createAuthoringProject();
     project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: defaultRoomData('Foyer') };
     loadProject(project);
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
 
     act(() => dispatchWorkspaceToolbarCommand('new-entity'));
     const labelInput = screen.getByLabelText('Entity label');
@@ -280,7 +344,7 @@ describe('ProjectExplorer', () => {
   it('creates typed Interactables and opens their editor tab', async () => {
     const user = userEvent.setup();
     loadProject();
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
 
     act(() => dispatchWorkspaceToolbarCommand('new-entity'));
     await user.click(screen.getByRole('button', { name: /^interactable/i }));
@@ -379,7 +443,7 @@ describe('ProjectExplorer', () => {
       },
     };
     loadProject(project);
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
 
     act(() => dispatchWorkspaceToolbarCommand('new-entity'));
     await user.click(screen.getByRole('button', { name: /^interactable/i }));
@@ -466,7 +530,7 @@ describe('ProjectExplorer', () => {
   it('creates a room and can set it as the project entrypoint', async () => {
     const user = userEvent.setup();
     loadProject();
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
 
     act(() => dispatchWorkspaceToolbarCommand('new-entity'));
     const labelInput = screen.getByLabelText('Entity label');
@@ -485,7 +549,7 @@ describe('ProjectExplorer', () => {
 
   it('opens the wizard from the new-entity toolbar command used by Ctrl+N', async () => {
     loadProject();
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
 
     act(() => dispatchWorkspaceToolbarCommand('new-entity'));
 
@@ -527,7 +591,7 @@ describe('ProjectExplorer', () => {
       ],
     });
 
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
     await user.click(screen.getByRole('button', { name: /^rooms/i }));
     const target = screen.getByText('Target').closest('button');
     if (!target) throw new Error('Expected the target Room explorer button.');
@@ -555,7 +619,7 @@ describe('ProjectExplorer', () => {
     loadProject(project);
     await publishNativeViewGraphFixture();
 
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
     await user.click(screen.getByRole('button', { name: /^rooms/i }));
     const target = screen.getByText('Target').closest('button');
     if (!target) throw new Error('Missing target Room');
@@ -605,7 +669,7 @@ describe('ProjectExplorer', () => {
     loadProject(project);
     await publishNativeViewGraphFixture();
 
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
     await user.click(screen.getByRole('button', { name: /^rooms/i }));
     const target = screen.getByText('Target').closest('button');
     if (!target) throw new Error('Missing target Room');
@@ -672,7 +736,7 @@ describe('ProjectExplorer', () => {
     loadProject(project);
     await publishNativeViewGraphFixture();
 
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
     await user.click(screen.getByRole('button', { name: /^rooms/i }));
     const target = screen.getByText('Target').closest('button');
     if (!target) throw new Error('Missing target Room');
@@ -736,7 +800,7 @@ describe('ProjectExplorer', () => {
       incompleteOwners: ['rooms/target'],
     });
 
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
     await user.click(screen.getByRole('button', { name: /^rooms/i }));
     const target = screen.getByText('Target').closest('button');
     if (!target) throw new Error('Missing target Room');
@@ -772,7 +836,7 @@ describe('ProjectExplorer', () => {
     expect(edit.ok, JSON.stringify(edit.diagnostics)).toBe(true);
     await publishNativeViewGraphFixture({ complete: false, incompleteOwners: ['rooms/target'] });
 
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
     await user.click(screen.getByRole('button', { name: /^rooms/i }));
     const target = screen.getByText('Target').closest('button');
     if (!target) throw new Error('Missing target Room');
@@ -812,7 +876,7 @@ describe('ProjectExplorer', () => {
       incompleteOwners: ['rooms/unrelated'],
     });
 
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
     await user.click(screen.getByRole('button', { name: /^rooms/i }));
     const target = screen.getByText('Target').closest('button');
     if (!target) throw new Error('Missing target Room');
@@ -844,7 +908,7 @@ describe('ProjectExplorer', () => {
       incompleteOwners: ['i18n/messages.yaml'],
     });
 
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
     await user.click(screen.getByRole('button', { name: /^rooms/i }));
     const target = screen.getByText('Target').closest('button');
     if (!target) throw new Error('Missing target Room');
@@ -873,7 +937,7 @@ describe('ProjectExplorer', () => {
       }
       loadProject(project);
       await publishNativeViewGraphFixture();
-      render(<ProjectExplorer nodes={[]} />);
+      render(<ProjectExplorer />);
       await user.click(screen.getByRole('button', { name: new RegExp(`^${collection}`, 'i') }));
       const target = screen.getByText('Target').closest('button');
       if (!target) throw new Error('Expected target record in explorer.');
@@ -923,7 +987,7 @@ describe('ProjectExplorer', () => {
     render(
       <>
         <ProjectCommentConfirmationDialog />
-        <ProjectExplorer nodes={[]} />
+        <ProjectExplorer />
       </>,
     );
     await user.click(screen.getByRole('button', { name: /^rooms/i }));

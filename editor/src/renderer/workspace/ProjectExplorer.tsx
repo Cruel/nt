@@ -1,4 +1,5 @@
 import { useCommandStore } from '@/commands/command-store';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { projectEdits } from '@/commands/project-editing';
 import type { CommandRequest } from '@/commands/command-types';
 import { TagBadge } from '@/components/tags/TagBadge';
@@ -49,7 +50,7 @@ import {
   recordSaveUnitId,
   structuralSaveUnitId,
 } from '@/project/save-unit-registry';
-import { useWorkspaceStore, type AssetNode } from '@/stores/workspace-store';
+import { useWorkspaceStore } from '@/stores/workspace-store';
 import { NewEntityWizardDialog } from '@/wizard/new-entity/NewEntityWizardDialog';
 import { useBottomPanelStore } from '@/workbench/bottom-panel-store';
 import { useDraftDirtyStore, type DraftDirtyEntry } from '@/workbench/draft-dirty-store';
@@ -106,6 +107,7 @@ import { searchProjectIndex } from '../../shared/project-search/project-search';
 import type { ProjectSourceUsage } from '../../shared/project-source-files';
 import { chapterVisual, hiddenVisual, visualForCollection } from './collection-visuals';
 import { recordTargetKey, useProjectExplorerStore } from './project-explorer-store';
+import { visibleExplorerRows } from './project-explorer-visible-rows';
 import {
   buildProjectExplorerTree,
   collectiveCollectionSet,
@@ -1401,7 +1403,8 @@ const ProjectExplorerItem = memo(function ProjectExplorerItemView({
       <button
         type="button"
         data-explorer-node-id={node.id}
-        className={`group flex w-full min-w-0 items-center gap-1 rounded-sm px-2 py-1 text-left text-sm transition-colors hover:bg-accent ${cursorClass} ${selected ? 'bg-accent text-accent-foreground' : ''} ${inertClass} ${dimClass}`}
+        aria-expanded={canExpand ? expanded : undefined}
+        className={`group flex h-7 w-full min-w-0 items-center gap-1 rounded-sm px-2 py-1 text-left text-sm transition-colors hover:bg-accent ${cursorClass} ${selected ? 'bg-accent text-accent-foreground' : ''} ${inertClass} ${dimClass}`}
         style={{ paddingLeft: `${8 + depth * 14}px` }}
         onClick={openNode}
         onMouseEnter={(event) => {
@@ -1482,19 +1485,6 @@ const ProjectExplorerItem = memo(function ProjectExplorerItemView({
           </span>
         ) : null}
       </button>
-      {canExpand && expanded
-        ? node.children?.map((child) => (
-            <ProjectExplorerItem
-              key={child.id}
-              node={child}
-              project={project}
-              depth={depth + 1}
-              onContextMenu={onContextMenu}
-              onHoverDetails={onHoverDetails}
-              getHoverDetailsX={getHoverDetailsX}
-            />
-          ))
-        : null}
     </div>
   );
 });
@@ -1718,7 +1708,7 @@ function ProjectSourceOperationDialog({
   );
 }
 
-function ProjectFilesItem({
+const ProjectFilesItem = memo(function ProjectFilesItemView({
   node,
   depth = 0,
   onContextMenu,
@@ -1774,7 +1764,8 @@ function ProjectFilesItem({
       <button
         type="button"
         data-explorer-node-id={node.id}
-        className={`flex w-full min-w-0 items-center gap-1 rounded-sm px-2 py-1 text-left text-sm transition-colors hover:bg-accent ${
+        aria-expanded={canExpand ? expanded : undefined}
+        className={`flex h-7 w-full min-w-0 items-center gap-1 rounded-sm px-2 py-1 text-left text-sm transition-colors hover:bg-accent ${
           activeNodeId === node.id ? 'bg-accent text-accent-foreground' : ''
         }`}
         style={{ paddingLeft: `${8 + depth * 14}px` }}
@@ -1796,21 +1787,11 @@ function ProjectFilesItem({
         <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
         <span className="truncate">{node.label}</span>
       </button>
-      {canExpand && expanded
-        ? node.children?.map((child) => (
-            <ProjectFilesItem
-              key={child.id}
-              node={child}
-              depth={depth + 1}
-              onContextMenu={onContextMenu}
-            />
-          ))
-        : null}
     </div>
   );
-}
+});
 
-export function ProjectExplorer(_props: { nodes: AssetNode[] }) {
+export function ProjectExplorer() {
   const projectDocument = useProjectStore((state) => state.document);
   const projectFilePath = useProjectStore((state) => state.projectFilePath);
   const projectSessionId = useProjectStore((state) => state.projectSessionId);
@@ -1843,6 +1824,7 @@ export function ProjectExplorer(_props: { nodes: AssetNode[] }) {
   const nativeWorkingRevision = useCommandStore((state) => state.nativeWorkingRevision);
   const graphSnapshot = useCurrentAuthoringDependencyGraphSnapshot();
   const expandedNodeIds = useProjectExplorerStore((state) => state.expandedNodeIds);
+  const followExpandedNodeIds = useProjectExplorerStore((state) => state.followExpandedNodeIds);
   const hiddenCollectionKeys = useProjectExplorerStore((state) => state.hiddenCollectionKeys);
   const followActiveTab = useProjectExplorerStore((state) => state.followActiveTab);
   const organizeByChapter = useProjectExplorerStore((state) => state.organizeByChapter);
@@ -2069,6 +2051,26 @@ export function ProjectExplorer(_props: { nodes: AssetNode[] }) {
     () => buildProjectFilesTree(filteredSourceFiles, searchQuery.trim() ? [] : sourceFolders),
     [filteredSourceFiles, searchQuery, sourceFolders],
   );
+  const projectRows = useMemo(
+    () => visibleExplorerRows(tree, expandedNodeIds, followExpandedNodeIds),
+    [tree, expandedNodeIds, followExpandedNodeIds],
+  );
+  const fileRows = useMemo(
+    () => visibleExplorerRows(filesTree, expandedNodeIds, followExpandedNodeIds),
+    [filesTree, expandedNodeIds, followExpandedNodeIds],
+  );
+  const rows = navigationMode === 'project' ? projectRows : fileRows;
+  const rowIndex = useMemo(() => new Map(rows.map(({ node }, index) => [node.id, index])), [rows]);
+  const getItemKey = useCallback((index: number) => rows[index]!.node.id, [rows]);
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => treeScrollRef.current,
+    getItemKey,
+    estimateSize: () => 28,
+    overscan: 8,
+    initialRect: { width: 256, height: 550 },
+  });
+  const activeRowIndex = activeNodeId ? rowIndex.get(activeNodeId) : undefined;
   const activeTabId = groupsById[activeGroupId]?.activeTabId ?? null;
   const activeTab = useMemo(
     () => (activeTabId ? (tabsById[activeTabId] ?? null) : null),
@@ -2168,18 +2170,12 @@ export function ProjectExplorer(_props: { nodes: AssetNode[] }) {
   ]);
 
   useEffect(() => {
-    if (!followActiveTab || !activeNodeId) return;
+    if (!followActiveTab || activeRowIndex === undefined) return;
     const frame = window.requestAnimationFrame(() => {
-      const escaped =
-        typeof CSS !== 'undefined' && CSS.escape
-          ? CSS.escape(activeNodeId)
-          : activeNodeId.replace(/"/g, '\\"');
-      treeScrollRef.current
-        ?.querySelector<HTMLElement>(`[data-explorer-node-id="${escaped}"]`)
-        ?.scrollIntoView({ block: 'nearest' });
+      virtualizer.scrollToIndex(activeRowIndex, { align: 'auto' });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [activeNodeId, filesTree, followActiveTab, navigationMode, tree]);
+  }, [activeNodeId, activeRowIndex, followActiveTab, navigationMode, virtualizer]);
 
   useEffect(() => {
     if (!project) return;
@@ -2281,21 +2277,38 @@ export function ProjectExplorer(_props: { nodes: AssetNode[] }) {
           <div className="text-xs text-destructive">{searchResponse.diagnostics[0]?.message}</div>
         ) : null}
       </div>
-      <div ref={treeScrollRef} className="min-h-0 flex-1 overflow-y-auto p-1">
-        {navigationMode === 'project'
-          ? tree.map((node) => (
-              <ProjectExplorerItem
-                key={node.id}
-                node={node}
-                project={treeProject}
-                onContextMenu={setContextMenu}
-                onHoverDetails={onHoverDetails}
-                getHoverDetailsX={hoverDetailsX}
-              />
-            ))
-          : filesTree.map((node) => (
-              <ProjectFilesItem key={node.id} node={node} onContextMenu={setSourceContextMenu} />
-            ))}
+      <div
+        ref={treeScrollRef}
+        data-explorer-scroll-viewport
+        className="min-h-0 flex-1 overflow-y-auto px-1"
+        onScroll={() => setHoverDetails(null)}
+      >
+        <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+          {virtualizer.getVirtualItems().map((item) => (
+            <div
+              key={item.key}
+              className="absolute top-0 left-0 w-full"
+              style={{ transform: `translateY(${item.start}px)` }}
+            >
+              {navigationMode === 'project' ? (
+                <ProjectExplorerItem
+                  node={projectRows[item.index]!.node}
+                  depth={projectRows[item.index]!.depth}
+                  project={treeProject}
+                  onContextMenu={setContextMenu}
+                  onHoverDetails={onHoverDetails}
+                  getHoverDetailsX={hoverDetailsX}
+                />
+              ) : (
+                <ProjectFilesItem
+                  node={fileRows[item.index]!.node}
+                  depth={fileRows[item.index]!.depth}
+                  onContextMenu={setSourceContextMenu}
+                />
+              )}
+            </div>
+          ))}
+        </div>
         {navigationMode === 'project' && tree.length === 0 && isFiltering ? (
           <div className="p-3 text-xs text-muted-foreground">
             No project records match the current search.

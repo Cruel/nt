@@ -24,6 +24,7 @@ import {
   isSafeProjectAssetPath,
   isSafeProjectAttachmentPath,
 } from '../shared/project-schema/authoring-assets';
+import { authoringCollectionKeys } from '../shared/project-schema/authoring-collections';
 import {
   editorPendingRawInputSchema,
   editorProjectStateSchema,
@@ -848,7 +849,7 @@ export const nativeProjectReconcileArgumentsSchema = z.tuple([
       .string()
       .max(128)
       .regex(
-        /^(?:animations|archetypes|assets|characters|dialogues|interactables|interactions|layouts|maps|materials|rooms|scenes|scripts|tests|variables|verbs|i18n)\/[a-z][a-z0-9-]*$/u,
+        new RegExp(`^(?:${[...authoringCollectionKeys, 'i18n'].join('|')})/[a-z][a-z0-9-]*$`, 'u'),
       ),
   ]),
 ]);

@@ -109,6 +109,70 @@ Active native gesture sampling measures 0.005 / 0.010 ms and
 on consecutive native gestures; physical pointer-to-pixel latency is not
 established to be literally zero.
 
+### Explorer publication follow-up (maintainer's WSL2 host)
+
+The maintainer ran the 5,000-record packaged desktop benchmark on an
+Intel Core Ultra 7 265K, Node 24.18.0, Electron 43.1.1, Chromium
+150.0.7871.114. Durable publication was 9.54 / 23.17 ms (p50 / p95);
+caller-observed completion was 87.12 / 99.62 ms. All 55 warm patches,
+zero graph IPC, the slow-ack queue, cancellation, Undo/Redo and saved
+readback passed. Manual movement was reported substantially smoother.
+Gizmo appearance and missing selection feedback are deferred to #688.
+The benchmark launcher now explicitly uses the basic Chromium password
+store on Linux for its disposable profile, avoiding keyring setup dialogs.
+
+Renderer CPU profiling reproduced the completion gap on the same host
+in isolated Xvfb sessions (CPU comparison only, not hardware GPU
+certification). Project Explorer's per-row diagnostic-severity selector
+accounted for about 70% of sampled post-publication time: unrelated
+status, timeline and Project store updates each caused thousands of
+rows to scan the same immutable diagnostic array. Collapsing Stages
+reduced the median paired post-publication gap from 78.60 to 13.50 ms
+(17 post-warmup pairs each; the collapsed run later timed out waiting
+for a live Inspector transform).
+
+The fix indexes diagnostics by immutable array identity, preserves
+owner-path attribution and collection deduplication, and virtualizes the
+expanded Project and Files row ranges using TanStack Virtual. Active-tab
+reveal uses the logical row index instead of requiring an existing DOM
+row. The unused sidebar-wide duplicate tree construction is removed.
+The packaged field harness now reveals offscreen rows by scrolling the
+actual Explorer viewport.
+
+| 5,000 records, expanded Stages | Before p50 / p95 | After p50 / p95 |
+| --- | ---: | ---: |
+| Mounted Explorer rows (sample) | 4,724 | 30 |
+| Durable publication (ms) | 8.46 / 12.21 | 9.19 / 11.41 |
+| Caller-observed completion (ms) | 85.36 / 92.32 | 20.46 / 27.81 |
+| Release to acknowledgment (ms) | see baseline log | 20.62 / 27.99 |
+| Paired post-publication gap, median (ms) | 78.60 | 11.08 |
+
+The optimized profiled run completed 55 warm gestures (50 measured),
+zero graph IPC calls, slow-ack queue, cancellation, Undo/Redo, pixel
+change and saved readback. Focused-delta transport was 2.02 / 3.89 ms.
+The candidate package was built from `435a77f6b` plus the Explorer
+follow-up changes; app.asar SHA-256:
+`65f80781327cc34b0fa94cd14bdf33c37f3d1082a890eb8268d954e776a5eff4`.
+Local WSL host profiles/logs are under `/tmp/nt-676-cpu/`:
+`profile-5000-expanded-before.json`, `profile-5000-collapsed.json`,
+`profile-5000.json`, `run5000.log`, `run5000-collapsed.log`,
+and `run5000-virtual.log`. Re-run the packaged field benchmark with
+`NOVELTEA_FIELD_BENCHMARK_STAGE=1 NOVELTEA_FIELD_BENCHMARK_RECORDS=5000`.
+The maintainer repeated the same 5,000-record benchmark on the physical
+WSLg desktop after virtualization, with 55 patches, zero graph IPC,
+pixel change, slow queue, cancellation, Undo/Redo and saved readback all
+passing:
+
+| Metric (ms) | Before p50 / p95 | After p50 / p95 |
+| --- | ---: | ---: |
+| Proposal to durable publication | 9.54 / 23.17 | 8.58 / 11.79 |
+| Command completion | 87.12 / 99.62 | 20.08 / 23.30 |
+| Release to acknowledgment | 87.31 / 99.88 | 20.21 / 23.45 |
+| Focused-delta transport | 5.89 / 7.78 | 2.16 / 2.36 |
+
+The physical responsiveness concern is resolved; the maintainer reported
+smooth movement. The cosmetic gizmo/selection enhancement is #688.
+
 ## Regression evidence and disposition
 
 The packaged benchmark completed 55 warm gestures at each size, two
