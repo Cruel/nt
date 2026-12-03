@@ -839,9 +839,24 @@ No manifest staging or resource admission occurs. Workspace camera overrides and
 unretired speculative samples remain separate from the authored base. The
 widget uses the existing focused-document-applied acknowledgment with the same
 resource generation; a failed delta is recoverable and does not publish a
-failure banner. Native semantic graph certification and the multi-gesture
-overlay queue are supplied by #672/#673 and #675 respectively; until certified
-graph evidence is available the coordinator uses full document replacement.
+failure banner. The coordinator requires the resident native graph proof
+introduced by #672/#673; incomplete evidence selects full replacement. The
+multi-gesture overlay queue is supplied separately by #675.
+
+To certify the real optimized Web preview delta ABI and measure warm native
+application latency in Electron, build and run:
+
+```sh
+cmake --build --preset web-editor-preview --target noveltea-editor-preview
+xvfb-run -a pnpm -C editor exec electron scripts/certify-stage-transform-delta.cjs
+```
+
+The harness uses 100 measured applications after 10 warmups for each of a
+minimal Canvas Stage and World Stage, requiring native WASM p95 below 5 ms.
+It also exercises widget acknowledgments, stale-base rejection, real pointer
+gesture retirement, and full replacement after rejection. This is not a
+packaged-editor or large-Project performance qualification; #669 owns that
+broader acceptance matrix.
 
 The focused native envelope is closed and versioned:
 
