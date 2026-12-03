@@ -531,6 +531,8 @@ private:
     std::shared_ptr<ResidentSemanticGraph> semantic_graph_;
     void invalidate_semantic_graph();
     void advance_semantic_graph_after_patch(const std::set<std::string>& affected);
+    bool advance_semantic_graph_records(const std::set<std::string>& affected, bool external);
+    bool advance_semantic_graph_external(const std::set<std::string>& reconciled = {});
     void advance_semantic_graph_after_text(const std::string& path);
     std::string rebuild_semantic_graph(std::uint64_t expected_revision);
     struct CacheLease;
@@ -656,6 +658,10 @@ private:
     // Exact graph inputs owned by each indexed record: physical path membership
     // and inline text bytes. Graph publication compares only the touched owner.
     std::map<std::string, std::map<std::string, std::string>> graph_text_owner_inputs_;
+    // Graph-specific changes survive validation consuming its own pending set.
+    std::set<std::string> graph_pending_text_paths_;
+    std::map<std::string, std::string> graph_pending_source_revisions_;
+    std::set<std::string> graph_pending_asset_owners_;
     // Referenced Asset normalization is reusable while its exact on-disk YAML
     // revision remains unchanged. A working Asset always takes precedence.
     struct IndexedAsset {

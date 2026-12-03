@@ -208,11 +208,15 @@ remain present until their last contributor is removed. Source projections are
 keyed by exact analyzed revision, ownership, and the specific resolved or missing
 identities they consume, not a whole-Project content hash.
 
-Source ownership retargeting, mixed structural/text edits, wider localization
-configuration changes, and external source changes still use conservative
-reassembly, retaining unaffected record, localization and source projections.
-An inspected owner whose saved baseline no longer matches the observer must
-be reconciled before the graph can be certified. The native certification suite
+Source ownership changes and mixed record/text edits update affected record
+and source contributions in a single transition. A reverse source-path index
+tracks path-dependent consumers. Trait definitions and locale membership have
+resident contributions; observed source changes within the same authority epoch
+can update affected record, text, and localization contributions directly.
+Cross-layer batches and uncertain or discontinuous source proof retain the
+conservative reassembly path. An inspected owner whose saved baseline no longer
+matches the observer must be reconciled before the graph can be certified.
+The native certification suite
 compares incremental delta chains with a cold rebuild and uses observational
 `graphFullAssemblies`, `graphRecordContributions`, and `graphTextContributions`
 counters to verify the targeted paths.

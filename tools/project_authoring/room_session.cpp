@@ -3882,7 +3882,13 @@ void ProjectSession::store_localization_source_paths(std::string owner, std::str
 void ProjectSession::index_text_owner(std::string_view owner, std::string_view raw_json)
 {
     const auto key = std::string(owner);
+    // Disk validation can materialize a saved record while a working
+    // deletion is pending. Its source ownership must not resurrect.
+    if (deleted_records_.contains(key))
+        raw_json = "{}";
     auto& graph_inputs = graph_text_owner_inputs_[key];
+    for (const auto& [path, _] : graph_inputs)
+        graph_pending_text_paths_.insert(path);
     graph_inputs.clear();
     const auto previous = indexed_text_sources_.find(key);
     if (previous == indexed_text_sources_.end() || previous->second != raw_json) {
@@ -3923,6 +3929,7 @@ void ProjectSession::index_text_owner(std::string_view owner, std::string_view r
         const auto virtual_path = "inline/" + key + pointer.substr(key.size() + 1) + ".lua";
         inline_text_sources_.insert_or_assign(virtual_path, text);
         graph_inputs.emplace(virtual_path, text);
+        graph_pending_text_paths_.insert(virtual_path);
         inline_source_diagnostic_paths_.insert_or_assign(virtual_path, pointer);
         text_source_paths_.insert(virtual_path);
         text_source_owners_[virtual_path].insert(key);
@@ -3932,6 +3939,7 @@ void ProjectSession::index_text_owner(std::string_view owner, std::string_view r
             path.find("..") == std::string_view::npos) {
             text_source_owners_[std::string(path)].insert(key);
             graph_inputs.try_emplace(std::string(path));
+            graph_pending_text_paths_.insert(std::string(path));
         }
     };
     const auto track_asset = [&](std::string_view asset_id) {
@@ -3940,6 +3948,8 @@ void ProjectSession::index_text_owner(std::string_view owner, std::string_view r
         const auto id = std::string(asset_id);
         asset_text_consumers_[id].insert(key);
         const auto asset = [&]() -> std::optional<std::string> {
+            if (deleted_records_.contains("assets/" + id))
+                return std::nullopt;
             if (const auto edited = records_.find("assets/" + id); edited != records_.end()) {
                 const auto state = edited->second->snapshot();
                 if (state.valid)
@@ -4077,12 +4087,16 @@ SourceObservation ProjectSession::observe_sources()
     }
     for (const auto& path : source_authority_->affected_asset_records(observed.delta)) {
         constexpr std::string_view prefix = "records/";
-        if (path.starts_with(prefix) && path.ends_with(".yaml"))
-            validation_pending_asset_owners_.insert(
-                path.substr(prefix.size(), path.size() - prefix.size() - 5));
+        if (path.starts_with(prefix) && path.ends_with(".yaml")) {
+            const auto owner = path.substr(prefix.size(), path.size() - prefix.size() - 5);
+            validation_pending_asset_owners_.insert(owner);
+            graph_pending_asset_owners_.insert(owner);
+        }
     }
     for (const auto& [path, revision] : observed.delta_revisions)
         validation_pending_source_revisions_.insert_or_assign(path, revision);
+    for (const auto& [path, revision] : observed.delta_revisions)
+        graph_pending_source_revisions_.insert_or_assign(path, revision);
     // A separate watcher poll may consume the coverage-loss event before the
     // next clean-validation request. Keep that revocation pending even if the
     // full rescan re-established physical authority without a byte delta.
@@ -5015,6 +5029,17 @@ RoomSessionResult ProjectSession::inspect_record(std::string_view owner)
 RoomSessionResult ProjectSession::reconcile_owner(std::string_view owner)
 {
     RoomSessionResult response;
+    const auto advance_graph = [&] {
+        if (!response.accepted || response.affected_records.empty())
+            return;
+        try {
+            advance_semantic_graph_external(
+                {response.affected_records.begin(), response.affected_records.end()});
+        } catch (const std::exception&) {
+            // A different inspected owner may still need reconciliation.
+            // The graph query will withhold publication until it is safe.
+        }
+    };
     if (deleted_records_.contains(std::string(owner))) {
         response.error = "A pending record deletion must be undone before reconciling its source.";
         response.snapshot = snapshot();
@@ -5075,6 +5100,7 @@ RoomSessionResult ProjectSession::reconcile_owner(std::string_view owner)
                     }
                     response.snapshot = snapshot();
                     diagnostic_delta(response, before);
+                    advance_graph();
                     return response;
                 }
             } catch (const std::exception& error) {
@@ -5089,6 +5115,7 @@ RoomSessionResult ProjectSession::reconcile_owner(std::string_view owner)
                 ++working_revision_;
             response.snapshot = snapshot();
             diagnostic_delta(response, before);
+            advance_graph();
             return response;
         }
         response = records_.at(name)->reconcile_disk();
@@ -5115,6 +5142,7 @@ RoomSessionResult ProjectSession::reconcile_owner(std::string_view owner)
     }
     response.snapshot = snapshot();
     diagnostic_delta(response, before);
+    advance_graph();
     return response;
 }
 
