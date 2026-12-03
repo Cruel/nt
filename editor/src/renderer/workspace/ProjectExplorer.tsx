@@ -2068,6 +2068,9 @@ export function ProjectExplorer() {
     getItemKey,
     estimateSize: () => 28,
     overscan: 8,
+    // Electron supports scrollend; avoid the fallback debounce retaining
+    // a notification after the scroll element has been unmounted.
+    useScrollendEvent: true,
     initialRect: { width: 256, height: 550 },
   });
   const activeRowIndex = activeNodeId ? rowIndex.get(activeNodeId) : undefined;

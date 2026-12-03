@@ -74,6 +74,7 @@ describe('ProjectExplorer', () => {
     ) {
       this.scrollTop = typeof options === 'number' ? (y ?? 0) : (options.top ?? this.scrollTop);
       this.dispatchEvent(new Event('scroll'));
+      this.dispatchEvent(new Event('scrollend'));
     } as typeof HTMLElement.prototype.scrollTo);
     useProjectStore.getState().clearProject();
     useCommandStore.getState().resetCommandHistory();
