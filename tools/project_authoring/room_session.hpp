@@ -537,6 +537,7 @@ private:
     void reindex_asset_consumers(std::string_view asset_id);
     ValidationResult validate_working_localization() const;
     void append_text_source_diagnostics(RoomSessionSnapshot& state) const;
+    RoomSessionSnapshot snapshot_with_dirty_count(std::size_t* dirty_count) const;
     std::unique_ptr<RoomSession> source_;
     std::unique_ptr<SourceAuthority> source_authority_;
     // Immutable parsed source values shared by admission, observation and
@@ -669,7 +670,8 @@ private:
     // Inspections and compiler results can change the editor view without a
     // working-revision increment and explicitly discard this shortcut.
     std::optional<RoomSessionSnapshot> patch_published_snapshot_;
-    std::map<std::string, std::string> patch_published_revisions_;
+    std::size_t patch_published_dirty_count_ = 0;
+    std::uint64_t patch_published_source_generation_ = 0;
     std::uint64_t patch_published_watch_epoch_ = 0;
     std::uint64_t working_revision_ = 0;
     // Full cross-record resolver analysis is immutable between Project edit

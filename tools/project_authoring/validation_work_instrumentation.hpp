@@ -107,6 +107,7 @@ enum class WorkCounter : std::size_t {
     NativeScopedSaveMicros,
     ProjectPatchBaselineReuses,
     ProjectPatchOwnerClones,
+    ProjectPatchDiagnosticReuses,
     Count
 };
 
@@ -249,7 +250,8 @@ public:
             "transactionDirectorySyncMicros",
             "nativeScopedSaveMicros",
             "projectPatchBaselineReuses",
-            "projectPatchOwnerClones"};
+            "projectPatchOwnerClones",
+            "projectPatchDiagnosticReuses"};
         std::array<std::pair<std::string_view, std::size_t>, work_counter_count> result{};
         for (std::size_t index = 0; index < names.size(); ++index)
             result[index] = {names[index], value(index)};

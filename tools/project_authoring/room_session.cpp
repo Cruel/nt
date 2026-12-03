@@ -2749,7 +2749,9 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
     return result;
 }
 
-RoomSessionSnapshot ProjectSession::snapshot() const
+RoomSessionSnapshot ProjectSession::snapshot() const { return snapshot_with_dirty_count(nullptr); }
+
+RoomSessionSnapshot ProjectSession::snapshot_with_dirty_count(std::size_t* dirty_count) const
 {
     count_validation_work<WorkCounter::ProjectSnapshotAssemblies>();
     ScopedValidationStageTime<WorkCounter::ProjectSnapshotMicros> snapshot_time;
@@ -2762,6 +2764,9 @@ RoomSessionSnapshot ProjectSession::snapshot() const
     state.dirty |= !deleted_records_.empty();
     state.dirty |= !shader_overlays_.empty();
     state.dirty |= !text_source_overlays_.empty();
+    if (dirty_count)
+        *dirty_count = static_cast<std::size_t>(manifest_dirty) + deleted_records_.size() +
+                       shader_overlays_.size() + text_source_overlays_.size();
     const auto trait_owner = records_.find("traits");
     const auto traits_json = trait_owner == records_.end()
                                  ? traits_baseline_json_
@@ -2866,6 +2871,8 @@ RoomSessionSnapshot ProjectSession::snapshot() const
         const bool preceding_valid = state.valid;
         state.valid = true;
         const auto record = session->snapshot();
+        if (dirty_count && record.dirty)
+            ++*dirty_count;
         state.dirty |= record.dirty;
         state.valid &= record.valid;
         for (auto diagnostic : record.diagnostics) {
@@ -6352,7 +6359,8 @@ ProjectSession::save_owners(std::uint64_t revision, const std::vector<std::strin
         if (std::any_of(response.affected_records.begin(), response.affected_records.end(),
                         [](const auto& owner) { return owner.starts_with("i18n/"); }))
             localization_cache_.reset();
-        response.snapshot = snapshot();
+        std::size_t dirty_count = 0;
+        response.snapshot = snapshot_with_dirty_count(&dirty_count);
         try {
             if (solitary_existing_record && !source_authority_->uncertain()) {
                 // An explicit one-file Save already published this diagnostic
@@ -6369,9 +6377,11 @@ ProjectSession::save_owners(std::uint64_t revision, const std::vector<std::strin
                         rebase_localization_after_verified_room_save(
                             localization_structured_sources_, prepared.targets.front().path,
                             saved_owner->snapshot().source_json, *revisions);
-                        patch_published_revisions_ = *revisions;
+                        patch_published_source_generation_ =
+                            source_authority_->revision_generation();
                         patch_published_watch_epoch_ = source_authority_->watch_epoch();
                         patch_published_snapshot_ = response.snapshot;
+                        patch_published_dirty_count_ = dirty_count;
                     }
                 }
             }
@@ -6398,22 +6408,41 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
     // source (including Asset membership) changed since that publication.
     // Revision checks alone would miss inspections and external edits.
     const auto* revisions = source_authority_->verified_revisions_view();
-    const bool same_generation = patch_published_snapshot_ &&
-                                 patch_published_snapshot_->working_revision == working_revision_ &&
-                                 patch_published_watch_epoch_ == source_authority_->watch_epoch() &&
-                                 revisions && *revisions == patch_published_revisions_ &&
-                                 source_authority_->fence() &&
-                                 patch_published_watch_epoch_ == source_authority_->watch_epoch();
+    const bool same_generation =
+        patch_published_snapshot_ &&
+        patch_published_snapshot_->working_revision == working_revision_ &&
+        patch_published_watch_epoch_ == source_authority_->watch_epoch() && revisions &&
+        patch_published_source_generation_ == source_authority_->revision_generation() &&
+        source_authority_->fence() &&
+        patch_published_watch_epoch_ == source_authority_->watch_epoch();
     if (same_generation)
         count_validation_work<WorkCounter::ProjectPatchBaselineReuses>();
-    response.snapshot = same_generation ? *patch_published_snapshot_ : snapshot();
+    std::size_t dirty_count = 0;
+    if (same_generation) {
+        response.snapshot = *patch_published_snapshot_;
+        dirty_count = patch_published_dirty_count_;
+    } else {
+        response.snapshot = snapshot_with_dirty_count(&dirty_count);
+    }
     patch_published_snapshot_.reset();
+    const auto retain_proven_noop = [&] {
+        if (same_generation && source_authority_->verified_revisions_view() &&
+            patch_published_source_generation_ == source_authority_->revision_generation() &&
+            patch_published_watch_epoch_ == source_authority_->watch_epoch()) {
+            // The next use still fences, so a queued physical event cannot
+            // silently certify the retained no-op/rejected revision.
+            patch_published_snapshot_ = response.snapshot;
+            patch_published_dirty_count_ = dirty_count;
+        }
+    };
     if (revision != working_revision_) {
         response.error = "Stale working revision.";
+        retain_proven_noop();
         return response;
     }
     if (patches.empty()) {
         response.accepted = true;
+        retain_proven_noop();
         return response;
     }
     try {
@@ -6851,6 +6880,7 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
             affected.insert(owner);
     if (affected.empty()) {
         response.accepted = true;
+        retain_proven_noop();
         return response;
     }
     std::set<std::string> presentation_only;
@@ -6858,17 +6888,109 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
         if (!owner.starts_with("rooms/") && !owner.starts_with("maps/"))
             continue;
         const auto previous = records_.find(owner);
-        const auto current = staged.find(owner);
-        if (previous == records_.end() || current == staged.end())
+        const auto* current = staged.peek(owner);
+        if (previous == records_.end() || !current)
             continue;
-        auto before = Json::parse(previous->second->snapshot().source_json);
-        auto after = Json::parse(current->second->snapshot().source_json);
+        auto before = Json::parse(previous->second->working_json_);
+        auto after = Json::parse(current->working_json_);
         for (const auto* key : {"label", "description"}) {
             before.erase(key);
             after.erase(key);
         }
         if (before == after)
             presentation_only.insert(owner);
+    }
+    // The lazy editor diagnostic view has no cross-owner validator which
+    // consumes Stage transform components. A validated numeric transform
+    // cannot introduce Variable/Trait references, text sources, record
+    // membership, localization inputs, or change the other global stages.
+    // Compare *normalized* values, not requested JSON pointers: a root
+    // replacement, default projection, or an invalid intermediate value
+    // must not smuggle another semantic change into this proof.
+    const auto erase_direct_transforms = [](Json& stage) {
+        if (!stage.is_object() || !stage.contains("data") || !stage.at("data").is_object() ||
+            !stage.at("data").contains("nodes") || !stage.at("data").at("nodes").is_array())
+            return false;
+        for (auto& node : stage["data"]["nodes"].array_range()) {
+            if (!node.is_object())
+                return false;
+            if (!node.contains("transform"))
+                continue;
+            auto& transform = node.at("transform");
+            if (!transform.is_object())
+                return false;
+            // Preserve pivot, billboard and every future non-pose field
+            // verbatim in the comparison.
+            for (const auto* key : {"position", "rotationDeg", "scale"}) {
+                if (!transform.contains(key))
+                    continue;
+                const auto& field = transform.at(key);
+                if (!field.is_array() || field.size() != 3)
+                    return false;
+                for (const auto& number : field.array_range())
+                    if (!number.is_number())
+                        return false;
+                transform.erase(key);
+            }
+            if (transform.empty())
+                node.erase("transform");
+        }
+        return true;
+    };
+    // Room/Map top-level presentation metadata is already excluded from
+    // localization/text reindexing and the unopened Test dependency check.
+    // Unlike data/displayName or structured description text, these scalar
+    // strings have no diagnostic inputs outside the owner's local contract.
+    const auto erase_presentation_metadata = [](Json& value) {
+        for (const auto* key : {"label", "description"}) {
+            if (value.contains(key) && !value.at(key).is_string())
+                return false;
+            value.erase(key);
+        }
+        return true;
+    };
+    bool reuse_patch_diagnostics = same_generation && response.snapshot.valid;
+    auto next_dirty_count = dirty_count;
+    if (reuse_patch_diagnostics) {
+        for (const auto& owner : affected) {
+            const auto previous = records_.find(owner);
+            const auto* next = staged.peek(owner);
+            const bool stage = owner.starts_with("stages/");
+            if ((!stage && !presentation_only.contains(owner)) || previous == records_.end() ||
+                !next || deleted_records_.contains(owner)) {
+                reuse_patch_diagnostics = false;
+                break;
+            }
+            const auto old_snapshot = previous->second->snapshot();
+            const auto new_snapshot = next->snapshot();
+            if (!old_snapshot.valid || !new_snapshot.valid || !old_snapshot.diagnostics.empty() ||
+                !new_snapshot.diagnostics.empty() ||
+                old_snapshot.disk_source_revision != new_snapshot.disk_source_revision ||
+                old_snapshot.conflicting_paths != new_snapshot.conflicting_paths) {
+                reuse_patch_diagnostics = false;
+                break;
+            }
+            auto old_value = Json::parse(old_snapshot.normalized_json);
+            auto new_value = Json::parse(new_snapshot.normalized_json);
+            const bool equivalent_inputs =
+                stage ? erase_direct_transforms(old_value) && erase_direct_transforms(new_value)
+                      : erase_presentation_metadata(old_value) &&
+                            erase_presentation_metadata(new_value);
+            if (!equivalent_inputs || old_value != new_value) {
+                reuse_patch_diagnostics = false;
+                break;
+            }
+            if (old_snapshot.dirty)
+                --next_dirty_count;
+            if (new_snapshot.dirty)
+                ++next_dirty_count;
+        }
+        // A source change during staging must revoke this shortcut, not
+        // silently promote stale aggregate diagnostics.
+        reuse_patch_diagnostics =
+            reuse_patch_diagnostics && source_authority_->fence() &&
+            patch_published_watch_epoch_ == source_authority_->watch_epoch() &&
+            patch_published_source_generation_ == source_authority_->revision_generation();
     }
     const bool localization_mutation =
         std::any_of(affected.begin(), affected.end(), [&](const auto& owner) {
@@ -6931,14 +7053,22 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
     ++working_revision_;
     response.accepted = true;
     response.affected_records.assign(affected.begin(), affected.end());
-    response.snapshot = snapshot();
-    if (const auto* verified = source_authority_->verified_revisions_view()) {
+    if (reuse_patch_diagnostics) {
+        count_validation_work<WorkCounter::ProjectPatchDiagnosticReuses>();
+        dirty_count = next_dirty_count;
+        response.snapshot.working_revision = working_revision_;
+        response.snapshot.dirty = dirty_count != 0;
+    } else {
+        response.snapshot = snapshot_with_dirty_count(&dirty_count);
+    }
+    if (source_authority_->verified_revisions_view()) {
         // Do not run an extra physical fence solely to retain a cache entry:
         // it may revoke source authority needed by a subsequent Save. The
         // next Patch fences before accepting this purely optional reuse.
-        patch_published_revisions_ = *verified;
+        patch_published_source_generation_ = source_authority_->revision_generation();
         patch_published_watch_epoch_ = source_authority_->watch_epoch();
         patch_published_snapshot_ = response.snapshot;
+        patch_published_dirty_count_ = dirty_count;
     }
     if (!localization_source_lock_ && localization_cache_ && localization_cache_->accepted) {
         const auto model = Json::parse(localization_cache_->effective_json);
@@ -6949,7 +7079,8 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
             patch_published_snapshot_.reset();
         }
     }
-    diagnostic_delta(response, before);
+    if (!reuse_patch_diagnostics)
+        diagnostic_delta(response, before);
     return response;
 }
 

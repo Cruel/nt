@@ -54,6 +54,26 @@ publishes the overlay only after every operation and applicable physical
 source check succeeds. Failure discards the overlay, leaving the resident
 owners and their revisions unchanged.
 
+The cached patch diagnostic baseline is pinned by working revision, native
+source revision-map generation, and the watcher coverage epoch. Exact map
+identity changes when physical admission or own-write acknowledgment changes
+the map; a quiet
+observation does not change it. Ordinary patch admission no longer copies or
+compares the entire physical revision map. The native watcher still fences
+every reuse, and a lost watcher or changed physical source fails closed.
+
+For already-admitted owners, consecutive valid edits changing only the
+normalized numeric position/rotation/scale vectors of direct Stage nodes or
+top-level Room/Map label and description strings can reuse the complete lazy
+editor diagnostic baseline. Native owner validation still
+runs, and the proof compares the normalized values rather than trusting patch
+paths; all other fields (including pivot and billboard), membership, conflict
+paths and saved revisions must match. The Project dirty-owner count is updated
+from the touched owners, including Undo back to a clean state. Invalid,
+structural, dependency-changing, or externally invalidated edits use the full
+diagnostic assembly. This is not a substitute for complete working validation,
+nor does it certify a semantic-graph generation.
+
 Ordinary native Patch results use the revision-bound `PatchAck` contract. The
 addon serializes only the owner snapshots named by `affectedRecords`, including
 the manifest only when `project` is affected. Explicit null owner snapshots and
@@ -84,6 +104,25 @@ cycles, verifies on-disk results and stale-CAS rejection, and reports 19 warm
 iterations per operation. Profiling is disabled by default; counters measure
 work and are never trusted for source revision or cache validity. The benchmark
 also compares PatchAck bytes against the former response shape for the same state.
+
+For native Stage mutation scale measurements, run on an idle host:
+
+```sh
+node editor/scripts/benchmark-native-stage-patches.mjs \
+  build/native-authoring-host/noveltea-authoring-node.node 500,5000 12
+node editor/scripts/benchmark-native-stage-patches.mjs \
+  build/native-authoring-host/noveltea-authoring-node.node 500,5000 12 room-label
+```
+
+The script creates disposable Feature Lab copies with 500 and 5,000 physical
+record YAML files, admits the benchmark Stage (or Room) plus 12 unrelated Stage owners,
+measures 50 warm patches after five warm-up operations, and verifies the final
+acknowledgment against a complete snapshot and the Undo-to-clean result.
+It reports addon hash, timings, serialized bytes and process CPU/RSS evidence.
+With `NOVELTEA_AUTHORING_PROFILE=1`, the native counters demonstrate one
+touched-owner clone and no Project snapshot assemblies or unrelated editor
+record contribution checks per eligible warm patch. Full durable editor
+latency and real viewport acceptance remain the coordinated #676 gate.
 
 ## Revision-pinned semantic graph query (#536)
 

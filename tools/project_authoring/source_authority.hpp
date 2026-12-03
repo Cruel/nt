@@ -116,6 +116,10 @@ public:
     // Changes on any loss/recovery of watcher coverage, even when an offline
     // byte mutation restores identical size and mtime metadata.
     std::uint64_t watch_epoch() const noexcept { return watch_epoch_; }
+    // Exact observed revision-map identity. Changes whenever the resident
+    // map changes, independently of watcher coverage. Consumers must also
+    // prove coverage (fence) and compare watch_epoch before using this token.
+    std::uint64_t revision_generation() const noexcept { return revision_generation_; }
     // Physical Asset media changes do not change the Asset's YAML revision.
     // Return the owning YAML records whose local membership checks must be
     // repeated after a proven physical observation.
@@ -166,6 +170,7 @@ private:
     bool uncertain_ = true;
     mutable std::uint64_t source_capture_count_ = 0;
     std::uint64_t watch_epoch_ = 0;
+    std::uint64_t revision_generation_ = 0;
 };
 
 // Temporarily makes the current verified generation available to native

@@ -1035,6 +1035,7 @@ bool SourceAuthority::initialize(std::string& error, bool allow_invalid_sources)
         if (!stable)
             throw std::runtime_error("Project changed continuously during source admission.");
         baseline_ = std::move(captured.revisions);
+        ++revision_generation_;
         watched_directories_ = captured.directories;
         directory_members_ = std::move(captured.members);
         sources_ = std::move(captured.sources);
@@ -1097,7 +1098,11 @@ bool SourceAuthority::acknowledge_own_write(std::string_view relative_path,
         // existing source. Own-write evidence pins their exact new physical
         // identity; the next observation must not mistake it for an external
         // addition or leave authority permanently uncertain.
-        baseline_.insert_or_assign(path, std::move(resident_revision));
+        const auto previous = baseline_.find(path);
+        if (previous == baseline_.end() || previous->second != resident_revision) {
+            baseline_.insert_or_assign(path, std::move(resident_revision));
+            ++revision_generation_;
+        }
         hinted_paths_.insert(path);
         return true;
     } catch (...) {
@@ -1359,11 +1364,17 @@ SourceObservation SourceAuthority::observe()
             throw std::runtime_error("Project changed continuously during physical observation.");
         if (observation.full_rescan)
             trace_source_proof_event("source-observation", "watcher-recovery");
+        bool revision_map_changed = baseline_.size() != captured.revisions.size();
         for (const auto& [path, revision] : captured.revisions) {
             const auto previous = baseline_.find(path);
             const auto prior = previous == baseline_.end() ? "absent" : previous->second;
+            // Absent entries are part of map identity even though they do
+            // not create an externally visible added/removed delta.
+            if (previous == baseline_.end())
+                revision_map_changed = true;
             if (revision == prior)
                 continue;
+            revision_map_changed = true;
             if (revision == "absent")
                 observation.delta.removed.push_back(path);
             else if (prior == "absent")
@@ -1386,6 +1397,11 @@ SourceObservation SourceAuthority::observe()
         observation.unchanged = observation.authoritative && observation.delta.added.empty() &&
                                 observation.delta.changed.empty() &&
                                 observation.delta.removed.empty();
+        // Include absent entries as well as externally visible deltas. The
+        // revision token replaces exact map equality, not just the nonempty
+        // added/changed/removed lists.
+        if (revision_map_changed)
+            ++revision_generation_;
         baseline_ = std::move(captured.revisions);
         watched_directories_ = captured.directories;
         directory_members_ = std::move(captured.members);

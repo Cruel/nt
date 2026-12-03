@@ -17,6 +17,7 @@
 #include <array>
 #include <noveltea/core/fingerprint.hpp>
 #include <set>
+#include <tuple>
 
 #ifdef __linux__
 #include <fcntl.h>
@@ -112,9 +113,78 @@ data:
     const auto undone = project->patch(project->working_revision(),
                                        {{RoomPatch::Operation::Replace, position, "[0,0,0]"}});
     require(undone.accepted, "Inverse Stage move accepted: " + undone.error);
-    const auto redone = project->patch(project->working_revision(),
-                                       {{RoomPatch::Operation::Replace, position, "[1,2,3]"}});
-    require(redone.accepted, "Redo Stage move accepted: " + redone.error);
+    // Compare the fast publication with the independent, complete lazy
+    // editor snapshot, including ordering and location of every diagnostic.
+    const auto signature = [](const RoomSessionSnapshot& state) {
+        std::vector<std::tuple<std::string, std::string, std::string, std::string, std::string,
+                               std::optional<std::size_t>, std::optional<std::size_t>>>
+            result;
+        for (const auto& diagnostic : state.diagnostics)
+            result.emplace_back(diagnostic.path, diagnostic.code, diagnostic.message,
+                                diagnostic.severity, diagnostic.source_path, diagnostic.line,
+                                diagnostic.column);
+        return result;
+    };
+    const auto verify = [&](const RoomSessionResult& result) {
+        const auto fresh = project->snapshot();
+        require(result.accepted && result.snapshot.working_revision == fresh.working_revision &&
+                    result.snapshot.source_json == fresh.source_json &&
+                    result.snapshot.normalized_json == fresh.normalized_json &&
+                    result.snapshot.baseline_json == fresh.baseline_json &&
+                    result.snapshot.dirty == fresh.dirty && result.snapshot.valid == fresh.valid &&
+                    signature(result.snapshot) == signature(fresh),
+                "Stage Patch publication exactly matches full lazy diagnostic assembly");
+    };
+    const auto pose = [&](std::string_view value, bool reusable) {
+        const bool watched = project->source_watcher_proof_available();
+        ValidationWorkCounters work;
+        RoomSessionResult result;
+        {
+            ScopedValidationWork measured(work);
+            result =
+                project->patch(project->working_revision(),
+                               {{RoomPatch::Operation::Replace, position, std::string(value)}});
+        }
+        verify(result);
+        if constexpr (validation_counters_enabled) {
+            if (watched && reusable)
+                require(work.get<WorkCounter::ProjectPatchDiagnosticReuses>() == 1 &&
+                            work.get<WorkCounter::ProjectSnapshotAssemblies>() == 0 &&
+                            work.get<WorkCounter::EditorRecordContributionChecks>() == 0 &&
+                            work.get<WorkCounter::ProjectPatchOwnerClones>() == 1,
+                        "Warm direct Stage transform must not revisit unrelated owners");
+            if (!reusable)
+                require(work.get<WorkCounter::ProjectPatchDiagnosticReuses>() == 0,
+                        "Unproven Stage mutations must use the full diagnostic path");
+        }
+        return result;
+    };
+    const auto redone = pose("[1,2,3]", true);
+    require(redone.snapshot.dirty, "Redo Stage move is dirty");
+    const auto revision_before_noop = project->working_revision();
+    const auto noop = project->patch(revision_before_noop,
+                                     {{RoomPatch::Operation::Replace, position, "[1,2,3]"}});
+    require(noop.accepted && noop.affected_records.empty() &&
+                noop.snapshot.working_revision == revision_before_noop,
+            "Redundant Stage transform retains revision without losing the publication proof");
+    require(!pose("[0,0,0]", true).snapshot.dirty, "Undo last dirty Stage makes Project clean");
+    const std::string room = "/rooms/properties-and-traits/label";
+    const auto room_edit = project->patch(
+        project->working_revision(), {{RoomPatch::Operation::Replace, room, "\"Dirty Room\""}});
+    require(room_edit.accepted && room_edit.snapshot.valid, "Unrelated Room can be edited");
+    require(pose("[1,2,3]", true).snapshot.dirty, "Dirty Stage and Room remain dirty");
+    require(pose("[0,0,0]", true).snapshot.dirty,
+            "Undo of Stage must not erase unrelated Room dirty state");
+    const auto bad = pose("[\"invalid\",0,0]", false);
+    require(!bad.snapshot.valid && !bad.snapshot.diagnostics.empty(),
+            "Invalid transform is retained for repair with native diagnostics");
+    require(pose("[1,2,3]", false).snapshot.valid,
+            "Repair retracts invalid transform diagnostics through full path");
+    const auto physical_room = temp.root / "records/rooms/room-lifecycle-roundtrip.yaml";
+    write(physical_room, read(physical_room) + "\n# unrelated physical change\n");
+    pose("[2,3,4]", false);
+    require(project->observe_sources().authoritative, "External edit is observed before Save");
+    pose("[1,2,3]", false);
     const auto saved = project->save_owners(project->working_revision(), {"stages/viewport-cert"},
                                             false, TransactionDecision::KeepComments, {});
     require(saved.accepted && read(path) != original, "Stage owner saves: " + saved.error);
@@ -2766,6 +2836,30 @@ void patch_publication_differential(const std::filesystem::path& fixture)
         patch({{RoomPatch::Operation::Replace, description, "\"Publication two\""}}, true);
     require(inverse.snapshot.valid, "Undo-style inverse Patch restores the edited Room value");
 
+    const auto label = "/rooms/properties-and-traits/label";
+    const auto original_label =
+        Json::parse(project->record_snapshot("rooms/properties-and-traits")->source_json)
+            .at("label")
+            .to_string();
+    for (const auto& value : {std::string("\"Presentation metadata\""), original_label}) {
+        ValidationWorkCounters work;
+        RoomSessionResult result;
+        {
+            ScopedValidationWork measured(work);
+            result = project->patch(project->working_revision(),
+                                    {{RoomPatch::Operation::Replace, label, value}});
+        }
+        require(result.accepted, "Scalar Room metadata Patch is accepted");
+        assert_snapshot(result.snapshot);
+        if constexpr (validation_counters_enabled)
+            if (project->source_watcher_proof_available())
+                require(work.get<WorkCounter::ProjectPatchDiagnosticReuses>() == 1 &&
+                            work.get<WorkCounter::ProjectSnapshotAssemblies>() == 0 &&
+                            work.get<WorkCounter::EditorRecordContributionChecks>() == 0 &&
+                            work.get<WorkCounter::ProjectPatchOwnerClones>() == 1,
+                        "Scalar metadata Patch and inverse avoid unrelated diagnostic work");
+    }
+
     const auto other_before = project->record_snapshots().at("rooms/feature-lab-home");
     const auto other_label = Json::parse(other_before.source_json).at("label").to_string();
     const auto mixed = project->patch(
@@ -2956,6 +3050,7 @@ void project_validation_roundtrip(const std::filesystem::path& fixture)
         std::string source_error;
         require(authority.initialize(source_error),
                 "Physical Project source registry initializes: " + source_error);
+        const auto initial_generation = authority.revision_generation();
         const auto* initial =
             authority.verified_source("records/rooms/room-lifecycle-roundtrip.yaml");
         require(initial != nullptr, "Initial physical room source is retained");
@@ -2971,6 +3066,7 @@ void project_validation_roundtrip(const std::filesystem::path& fixture)
         const bool supports_fence = authority.fence();
         if (supports_fence) {
             require(quiet.authoritative && quiet.unchanged &&
+                        authority.revision_generation() == initial_generation &&
                         authority.verified_source("records/rooms/room-lifecycle-roundtrip.yaml") ==
                             initial &&
                         (!validation_counters_enabled ||
@@ -2986,7 +3082,8 @@ void project_validation_roundtrip(const std::filesystem::path& fixture)
                     "Healthy repeated observations retain reusable watcher proof epoch");
             authority.coverage_lost();
             require(authority.watch_epoch() != healthy_epoch && authority.observe().authoritative &&
-                        authority.watch_epoch() != healthy_epoch,
+                        authority.watch_epoch() != healthy_epoch &&
+                        authority.revision_generation() == initial_generation,
                     "Lost watcher coverage revokes all resident binary font proofs even with "
                     "unchanged physical metadata");
             authority.hint("records/rooms/room-lifecycle-roundtrip.yaml");
@@ -3045,13 +3142,15 @@ void project_validation_roundtrip(const std::filesystem::path& fixture)
         const auto previous_time = first->modified;
         const auto previous_bytes = first->bytes;
         const auto previous_revision = first->revision;
+        const auto previous_generation = authority.revision_generation();
         std::filesystem::last_write_time(temp.root / owner,
                                          previous_time - std::chrono::seconds(2));
         authority.hint(owner);
         const auto metadata_observation = authority.observe();
         const auto* timestamp_only = authority.verified_source(owner);
         require(metadata_observation.authoritative && metadata_observation.delta.changed.empty() &&
-                    timestamp_only && timestamp_only->revision == previous_revision &&
+                    authority.revision_generation() == previous_generation && timestamp_only &&
+                    timestamp_only->revision == previous_revision &&
                     timestamp_only->modified ==
                         std::filesystem::last_write_time(temp.root / owner) &&
                     timestamp_only->bytes == previous_bytes &&
@@ -3063,19 +3162,26 @@ void project_validation_roundtrip(const std::filesystem::path& fixture)
         const auto observed = authority.observe();
         const auto* changed = authority.verified_source(owner);
         require(observed.authoritative && changed && changed->yaml && changed->yaml->accepted &&
+                    authority.revision_generation() != previous_generation &&
                     changed->revision != original_revision &&
                     changed->bytes == before + "\n# physical generation change\n",
                 "Physical edit replaces source evidence even when normalized YAML is unchanged");
+        const auto changed_generation = authority.revision_generation();
         write(temp.root / owner, before);
         require(authority.observe().authoritative && authority.verified_source(owner) &&
+                    authority.revision_generation() != changed_generation &&
                     authority.verified_source(owner)->revision == original_revision,
                 "Restoring exact source bytes restores their verified identity");
+        const auto restored_generation = authority.revision_generation();
         write(temp.root / owner, before + "\n# acknowledged XXH3 write\n");
         require(authority.acknowledge_own_write(
-                    owner, noveltea::core::xxh3_128_revision(read(temp.root / owner))),
+                    owner, noveltea::core::xxh3_128_revision(read(temp.root / owner))) &&
+                    authority.revision_generation() != restored_generation,
                 "Native source observer accepts verified XXH3-128 own-write identity");
+        const auto own_write_generation = authority.revision_generation();
         const auto own_observation = authority.observe();
-        require(own_observation.authoritative && own_observation.delta.changed.empty(),
+        require(own_observation.authoritative && own_observation.delta.changed.empty() &&
+                    authority.revision_generation() == own_write_generation,
                 "Native source observer stores canonical XXH3-128 after own-write proof");
         write(temp.root / owner, before);
         require(authority.observe().authoritative,
