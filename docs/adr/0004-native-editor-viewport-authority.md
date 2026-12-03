@@ -1,6 +1,7 @@
 # Make native FocusedPreviewPresenter with an opt-in C++ edit overlay the sole Stage rendering authority
 
 Status: accepted (Phase 1 spatial foundation; 2026-12-02, #664; full Room Edit cutover remains Phase 2).
+Amended: 2026-12-03 (#669 — ordered local speculative overlay queue, FIFO command chaining, lifecycle flush barriers, and certified incremental transform preview deltas).
 
 ## Decision
 
@@ -22,9 +23,10 @@ In Electron, document-level input owns the pointer gesture without explicit poin
 forwarding lease/configuration-scoped normalized samples to WASM over the existing port.
 Native WASM remains the sole spatial evaluation and gizmo drawing authority; the input
 surface does not reconstruct presentation geometry. The Phase 1 handoff retains the
-released sample until publication and can buffer one following gesture. #669 tracks
-removing the remaining acknowledgment-dependent delay; acceptance does not claim
-that consecutive drags are latency-free.
+released sample until publication and can buffer one following gesture. Under #669,
+consecutive gestures no longer wait for prior command acknowledgment or full focused-document
+replacement: completed drags promote immediately inside WASM into an ordered local speculative
+overlay queue while completed transform intents dispatch serially to native authority.
 
 Every viewport drag is strictly a **speculative authoring interaction**, never a direct mutation
 of Project source or a second undo stack:
@@ -41,19 +43,44 @@ of Project source or a second undo stack:
   invertible parent transform).
 - **On pointer release:** Emits one authoritative semantic command through the Editor's
   `CommandBus` and native authoring transaction boundary (one atomic Command History / Undo entry,
-  participating in Save Units and three-way external-conflict reconciliation).
+  participating in Save Units and three-way external-conflict reconciliation). Inside WASM,
+  pointer release synchronously promotes the completed effective drag into an ordered local
+  speculative overlay entry `(overlayId, nodeAddress, targetTransform)` and unlocks the next
+  gesture immediately from the currently displayed state (same node or different nodes). Clicks,
+  zero-effect gestures, cancellations, and intermediate motion samples enqueue neither an overlay
+  nor a Command History entry.
+- **Ordered local-queue chaining vs. external-change rejection (#669):** The renderer mirrors the
+  ordered FIFO queue for Inspector readouts and serialized native command dispatch. As each
+  queued local viewport command is acknowledged and advances `workingRevision`, the next queued
+  viewport command dispatches against that newly acknowledged revision after re-verifying target
+  Stage/node writability and confirming that no non-queued, external, structural, or conflicting
+  mutation intervened. Any external edit, rejection, structural mutation, Save-discard, or lease
+  loss immediately drops remaining dependent queued overlays, clears WASM speculative overlays,
+  and restores the authoritative presentation with surfaced diagnostics and zero Command History
+  entries for rejected gestures (preserving full protection against concurrent external AI-agent
+  YAML edits).
 - **On Escape, focus loss, preview remount, or cancellation:** Discards the local transient
   override with zero Command History entry.
-- **On concurrent source change or commit failure:** Rejects or reconciles against the exact
-  source revision / expected working revision using one deterministic rule: **reject the stale
-  drag, restore the current authoritative presentation, and add zero Command History entries**
-  (protecting concurrent external AI-agent YAML edits).
-- **Undo/Redo & Edit-only shortcut gating:** Extend Electron's `before-input-event` child-frame
+- **Lifecycle & shortcut flush barriers (#669):** Extend Electron's `before-input-event` child-frame
   forwarding with Edit-only gating before event consumption so focused Edit viewports route
   `Ctrl+Z`, `Ctrl+Shift+Z` / `Ctrl+Y`, and Edit tool shortcuts straight to the Editor's
-  `CommandBus` (**canceling any active drag cleanly before executing Undo on prior committed
-  history**, never hijacking keyboard input inside live `Play` or interactive `Preview` sessions),
-  pushing the undone/redone Stage revision right back to `FocusedPreviewPresenter`.
+  `CommandBus` (never hijacking keyboard input inside live `Play` or interactive `Preview`
+  sessions):
+  - An **active mid-drag gesture** always cancels synchronously with zero Command History entry
+    before `Ctrl+Z`, `Ctrl+S`, tab/Project close, or external conflict resolution.
+  - **`Ctrl+S` / Save All / tab & Project close** flushes and awaits all already-released queued
+    viewport commits for the owning Save Unit before saving or closing.
+  - **`Ctrl+Z` / `Ctrl+Y` (Undo / Redo)** flushes already-released queued viewport commits into
+    Command History first, then executes Undo/Redo and clears speculative overlays to the
+    authoritative undone/redone state.
+- **Certified incremental preview updates (#669):** When a Stage revision transition touches only
+  direct Stage Node transforms (whether from viewport drags, Inspector numeric edits, or
+  Undo/Redo) with an unchanged native semantic-graph generation, the coordinator dispatches a
+  certified `StageTransformDelta` to `FocusedPreviewPresenter` that updates base transforms
+  in-place, retires only the acknowledged overlay IDs, and preserves GPU textures/buffers, pooled
+  `Render Surface`s, workspace cameras, and newer queued speculative overlays. Any structural,
+  Composition, attachment, camera-projection, resource, or revision-continuity mismatch falls
+  back automatically to full focused-document replacement.
 - **Frozen Room Edit compatibility:** While `AUTHORING_WEBGL_RENDERER`'s Room adapter remains
   frozen through Phase 1, `FocusedPreviewPresenter` acknowledgments preserve the resolved
   visibility metadata (`roomResolution`) consumed by legacy Room Edit until Phase 2 retires it.
