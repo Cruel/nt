@@ -1,6 +1,6 @@
 # Make native FocusedPreviewPresenter with an opt-in C++ edit overlay the sole Stage rendering authority
 
-Status: proposed (Phase 1 spatial foundation; full Room Edit cutover completed in Phase 2).
+Status: accepted (Phase 1 spatial foundation; 2026-12-02, #664; full Room Edit cutover remains Phase 2).
 
 ## Decision
 
@@ -17,6 +17,14 @@ cameras (2D pan/zoom, 3D orbit/fly), selection outlines, and 2D/3D transform giz
 bgfx frame as `FocusedPreviewPresenter`, tracks drag gestures locally inside WASM at native frame
 rate, streams throttled readout updates to the React Inspector, and commits one semantic command
 over `MessageChannel` into the Editor's authoritative `CommandBus` on pointer release.
+
+In Electron, document-level input owns the pointer gesture without explicit pointer capture,
+forwarding lease/configuration-scoped normalized samples to WASM over the existing port.
+Native WASM remains the sole spatial evaluation and gizmo drawing authority; the input
+surface does not reconstruct presentation geometry. The Phase 1 handoff retains the
+released sample until publication and can buffer one following gesture. #669 tracks
+removing the remaining acknowledgment-dependent delay; acceptance does not claim
+that consecutive drags are latency-free.
 
 Every viewport drag is strictly a **speculative authoring interaction**, never a direct mutation
 of Project source or a second undo stack:

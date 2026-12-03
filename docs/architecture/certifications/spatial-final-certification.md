@@ -2,6 +2,12 @@
 
 ## Candidate and disposition
 
+**Accepted (2026-12-02, US Central):** the maintainer authorized Phase 1
+closure on `refactor/spatial-presentation` at implementation revision
+`4d2d4596fdcdd91fb9ba10404c8197052825a0bd`, with #669 treated as a separate
+performance optimization rather than a Phase 1 blocker. See the closing
+evidence below; earlier test results retain their original revision identities.
+
 The initial final-candidate runtime revision is
 `de34af70f2f8c73d27eb749fe5e83cb35e60061b` on
 `refactor/spatial-presentation`, including the three #663 fixes and the
@@ -35,7 +41,7 @@ Do not reuse an old distribution to certify a newly built player.
 | Unchanged Feature Lab, runtime/tooling and native viewport | Cold Feature Lab 43/43 and six targeted native regressions passed. Prior 1,148-case runtime/tooling partition is historical evidence, not a fresh full run. |
 | Linux/Web builds and package smoke, policies, headless CLI closure and release viewport exclusion | Passed: production CLI relocation, Linux Debug and Release, Web Debug player and sandbox, Web editor preview, Linux/Web policies, Web Fixture B package/structural smoke, real packaged Electron smoke and release viewport exclusion. |
 | Android | No SDK configured or installed at standard host paths; excluded, not a pass |
-| Manual editor/player acceptance | Outstanding; no manual pass claimed |
+| Manual editor/player acceptance | Maintainer accepted closure after iterative physical editor testing; see closing disposition below. Unreported individual manual steps are not recorded as passes. |
 
 The general native partition can be selected by name to avoid unstable
 CTest numbering after rebases:
@@ -230,7 +236,80 @@ the historical unaffected evidence; manual user/authorized tester
 acceptance is the outstanding closure gate. ADRs remain proposed and
 #661, #664 and #652 remain open until that acceptance is recorded.
 
-## Manual acceptance (user or authorized tester)
+## Closing evidence — 2026-12-02
+
+After the earlier automated certification, `d8a97fa03` completed basic Stage
+and Composition record/node authoring and native checkpoint owner handling;
+`4d2d4596f` stabilized physical Stage gestures and the publication handoff.
+The latter includes document-level pointer input (without explicit pointer
+grabs in Electron), first-press selection and dragging, retained workspace
+camera views, bounded pending-gesture handoff, stable structural action
+availability, and stale/rejected configuration and release handling.
+
+### Affected verification
+
+On the WSLg development host, the final implementation tree subsequently
+committed as `4d2d4596fdcdd91fb9ba10404c8197052825a0bd` passed:
+
+- `pnpm -C editor run check`, `pnpm -C editor run build`, and
+  `pnpm -C editor run test`: 341 files / 2,737 tests passed, no failures,
+  6 files / 84 tests skipped; 38 real native Save/recovery tests passed.
+  The native addon and CLI were supplied. The four native differential
+  suites (schema, YAML, Room Map and Room session; 76 cases) were skipped
+  because their certify executables were not supplied, as were the optional
+  thumbnail and transparent-video suites and other conditional cases.
+  Their earlier qualified results above remain historical, not fresh passes.
+- `cmake --build build/linux-authoring-release --target noveltea_engine`
+  and the pinned C++ formatter on changed files passed. The editor WASM
+  build from the viewport fixes and final production Electron renderer
+  were exercised together. No new full standalone native host suite,
+  player fixture/pinned 2D trial, release-symbol inspection, or packaged
+  distribution qualification is claimed at this later revision.
+- Real Electron/WASM automated input on WSLg confirmed the plane moves
+  during the first gesture; with an injected 700 ms Edit reconfiguration
+  delay and a second gesture started 500 ms after release, both transform
+  commands completed in order (local X 0.656627 then 0.328313). The structural
+  button observer reported no disabled-state transition during these commits.
+  This is a simulated-input witness, not a human mouse test or proof of
+  zero publication latency.
+
+Local verification logs: `/tmp/nt-review-final-check.log`,
+`/tmp/nt-review-final-build.log`, `/tmp/nt-review-final-tests.log`,
+`/tmp/nt-review-native-engine.log`; the live smoke log is
+`editor.log` in the disposable directory identified by
+`/tmp/nt-review-live-scratch`. These are host-local artifacts, not tracked files.
+
+### Maintainer acceptance and remaining limitation
+
+The maintainer tested the actual Electron application via X11/WSLg on
+2026-12-02, confirmed that physical dragging works following the input
+correction, and subsequently confirmed that another drag can start
+immediately. Earlier feedback confirmed position/zoom continuity after
+the camera fixes and working viewport controls. The remaining reported
+symptom was an approximately 400 ms visual pause during the next gesture
+while native acknowledgment and semantic graph/preview publication finish.
+The measured end-to-end release-to-ready range was 335–387 ms. #669 tracks
+this shared authoring optimization (incremental publication and graph,
+nonblocking speculative interaction) without relaxing native authority,
+revision checks, Undo/Redo or durable recovery.
+
+The maintainer explicitly classified #669 as optimization, asked whether
+#664 was otherwise complete, and authorized the coordinated Phase 1
+closure after the above remaining limitation was identified. This is
+recorded as **maintainer acceptance of the Phase 1 implementation and
+closure**, not as a claim that every manual checklist item below was
+independently reported as passed. Individual unreported manual steps and
+platform exclusions remain visible. Previous automated gate identities
+and conditional exclusions are retained. The closure decision does not
+certify zero acknowledgment latency or waive #669's future performance
+qualification.
+
+ADRs 0003/0004 are accepted; #661, #664 and #652 are closed together on the
+long-lived integration branch. #665–#666 remain the required cleanup
+before Phase 2 or new 3D attachment realization. #669 remains open; address
+it before substantial Phase 2 authoring work. No merge to master.
+
+## Manual reproduction checklist (retained for future regression testing)
 
 Use the freshly certified CLI, Linux Debug player and real Electron editor on
 the candidate revision. Run the reference-fixture script's `package` phase
@@ -284,9 +363,10 @@ build/linux-debug/apps/player/noveltea-player \
   --player-config build/reports/spatial-664-fixtures/b/player.json
 ```
 
-Use the normal title-screen Start action in the player. The manual checklist
-below must be completed by the user or authorized tester; no automated smoke
-can certify their sign-off.
+Use the normal title-screen Start action in the player. The checklist below remains the reproducible manual test plan. The closing
+disposition above records the maintainer's actual acceptance; unchecked
+items have no individually recorded manual result. Automated smoke is not
+a substitute for a manual pass.
 
 - [ ] In B, open Stage `foreground` (`Foreground`), select the direct `marker`
   node in the viewport, switch to Edit and use G/R/T to Move/Rotate/Scale.
@@ -331,11 +411,7 @@ can certify their sign-off.
   Feature Lab copy; verify existing Room Edit placement, selection and
   preview acknowledgments continue working without new spatial tools.
 
-Record tester, date, exact revision and pass/fail details (including any
-failed step) in #664 or this document. Automated readback, native transaction
-and Electron integration tests cannot substitute for this manual gate.
-
-Only after all required gates pass: accept ADRs 0003 and 0004, update the
-roadmap, publish and verify the integration branch, close #661, #664 and
-#652 with evidence, and leave #665–#666 as the required cleanup before new
-Phase 2 or 3D implementation.
+For subsequent regression runs, record tester, date, exact revision and
+pass/fail details (including failed steps) separately from automated
+readback, native transaction and Electron integration evidence. The Phase 1
+closure decision and its limitations are recorded above.
