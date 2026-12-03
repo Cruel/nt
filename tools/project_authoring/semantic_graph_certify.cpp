@@ -286,6 +286,11 @@ int main(int argc, char** argv)
                     graph_work.get<noveltea::authoring::WorkCounter::ParsedRml>() == 0 &&
                     graph_work.get<noveltea::authoring::WorkCounter::ParsedRcss>() == 0,
                 "Graph requests reuse source-recognizer tokens instead of a second analysis pass.");
+        if constexpr (noveltea::authoring::validation_counters_enabled)
+            require(
+                graph_work.get<noveltea::authoring::WorkCounter::GraphFullAssemblies>() == 0 &&
+                    graph_work.get<noveltea::authoring::WorkCounter::GraphTextContributions>() == 0,
+                "Exact-revision queries must not reconstruct graph contributions.");
 
         auto incremental = ProjectSession::open(fixture.root, error);
         auto cold = ProjectSession::open(fixture.root, error);
@@ -316,20 +321,100 @@ int main(int argc, char** argv)
             compare_delta(++changed_revision);
         }
         const auto script_path = "scripts/graph-oracle.lua";
-        const std::string shifted_source = "\n\nlocal message = Text.msg(\"lab.greeting\")\n";
-        require(incremental->stage_text_source(changed_revision, script_path, shifted_source)
-                        .accepted &&
-                    cold->stage_text_source(changed_revision, script_path, shifted_source).accepted,
-                "Could not shift native source occurrence coordinates.");
-        compare_delta(++changed_revision);
+        const std::string shifted_source = "\n\nlocal message = Text.msg(\"lab.greeting\")\n"
+                                           "local possible = 'graph-new-oracle'\n";
+        noveltea::authoring::ValidationWorkCounters source_graph_work;
+        {
+            noveltea::authoring::ScopedValidationWork measured(source_graph_work);
+            require(incremental->stage_text_source(changed_revision, script_path, shifted_source)
+                        .accepted,
+                    "Could not shift native source occurrence coordinates.");
+            compare_delta(changed_revision + 1);
+        }
+        require(cold->stage_text_source(changed_revision, script_path, shifted_source).accepted,
+                "Could not stage the cold source edit.");
+        ++changed_revision;
+        if constexpr (noveltea::authoring::validation_counters_enabled)
+            require(
+                source_graph_work.get<noveltea::authoring::WorkCounter::GraphFullAssemblies>() ==
+                        0 &&
+                    source_graph_work
+                            .get<noveltea::authoring::WorkCounter::GraphRecordContributions>() ==
+                        0 &&
+                    source_graph_work
+                            .get<noveltea::authoring::WorkCounter::GraphTextContributions>() == 1,
+                "A single admitted text edit must project only its own source contribution.");
+        const auto incremental_patch = [&](const std::vector<RoomPatch>& patches,
+                                           std::string_view name) {
+            noveltea::authoring::ValidationWorkCounters measured_work;
+            {
+                noveltea::authoring::ScopedValidationWork measured(measured_work);
+                const auto result = incremental->patch(changed_revision, patches);
+                require(result.accepted, std::string(name) + ": " + result.error);
+                compare_delta(changed_revision + 1);
+            }
+            require(cold->patch(changed_revision, patches).accepted,
+                    std::string("Cold patch rejected: ") + std::string(name));
+            ++changed_revision;
+            if constexpr (noveltea::authoring::validation_counters_enabled)
+                require(
+                    measured_work.get<noveltea::authoring::WorkCounter::GraphFullAssemblies>() == 0,
+                    std::string("Unexpected full graph assembly: ") + std::string(name));
+        };
+        incremental_patch(
+            {{RoomPatch::Operation::Add, "/maps/graph-new-oracle",
+              R"({"id":"graph-new-oracle","label":"New lexical target","data":{"locations":[{"id":"origin","room":"active-text"}],"connections":[]}})"}},
+            "create lexical target");
+        require(std::any_of(previous.at("occurrences").array_range().begin(),
+                            previous.at("occurrences").array_range().end(),
+                            [](const Json& item) {
+                                return item.at("value") == "graph-new-oracle" &&
+                                       item.at("classification") == "possible-lexical";
+                            }),
+                "New record identity must bind existing lexical candidates.");
+        incremental_patch({{RoomPatch::Operation::Remove, "/maps/graph-new-oracle", ""}},
+                          "delete lexical target");
+        require(
+            std::none_of(previous.at("occurrences").array_range().begin(),
+                         previous.at("occurrences").array_range().end(),
+                         [](const Json& item) { return item.at("value") == "graph-new-oracle"; }),
+            "Deleted record identity must revoke existing lexical candidates.");
+        incremental_patch(
+            {{RoomPatch::Operation::Remove,
+              "/localization/translations/fr/25700000-0000-4000-8000-000000000001", ""}},
+            "remove translation realization");
+        incremental_patch({{RoomPatch::Operation::Replace,
+                            "/scenes/localized-story/data/events/1/text/source/source",
+                            R"json("\nreturn Text.msg('lab.greeting', {name='Ada'})")json"}},
+                          "shift inline source");
+        incremental_patch({{RoomPatch::Operation::Replace,
+                            "/localization/messages/25700000-0000-4000-8000-000000000001/key",
+                            R"("lab.renamed-greeting")"}},
+                          "rename named message");
+        incremental_patch({{RoomPatch::Operation::Remove, "/maps/graph-oracle", ""}},
+                          "delete saved structural owner");
         require(graph_body(previous).to_string() ==
                     graph_body(query(*cold, changed_revision)).to_string(),
                 "Native incremental graph differs from a cold rebuild of the same working state.");
         require(Json::parse(incremental->semantic_graph(changed_revision, 999999)).at("mode") ==
                     "full",
                 "Unknown native graph generation requires a full snapshot.");
-        const auto edit = project->patch(
-            0, {{RoomPatch::Operation::Replace, "/project/name", R"("Graph certification")"}});
+        noveltea::authoring::ValidationWorkCounters scalar_work;
+        noveltea::authoring::RoomSessionResult edit;
+        {
+            noveltea::authoring::ScopedValidationWork measured(scalar_work);
+            edit = project->patch(
+                0, {{RoomPatch::Operation::Replace, "/project/name", R"("Graph certification")"}});
+            require(Json::parse(project->semantic_graph(1, base_generation)).at("mode") ==
+                        "unchanged",
+                    "Manifest scalar edit must retain exact graph generation.");
+        }
+        if constexpr (noveltea::authoring::validation_counters_enabled)
+            require(
+                scalar_work.get<noveltea::authoring::WorkCounter::GraphFullAssemblies>() == 0 &&
+                    scalar_work.get<noveltea::authoring::WorkCounter::GraphTextContributions>() ==
+                        0,
+                "A manifest scalar edit must not reconstruct unrelated graph evidence.");
         require(edit.accepted, "Could not mutate dirty native Project working revision.");
         bool stale = false;
         try {
@@ -367,6 +452,41 @@ int main(int argc, char** argv)
             external = true;
         }
         require(external, "Native graph accepted externally stale Project source.");
+        Fixture external_fixture(argv[1]);
+        auto external_project = ProjectSession::open(external_fixture.root, error);
+        require(external_project && external_project->inspect_record("rooms/active-text").accepted,
+                "Cannot inspect external graph certification owner.");
+        const auto external_base = query(*external_project, 0);
+        const auto external_path = external_fixture.root / "records/rooms/active-text.yaml";
+        std::ifstream external_input(external_path);
+        std::string external_bytes{std::istreambuf_iterator<char>{external_input}, {}};
+        external_input.close();
+        const auto label_start = external_bytes.find("label: ");
+        require(label_start != std::string::npos, "Expected fixture Room label.");
+        const auto label_end = external_bytes.find('\n', label_start);
+        external_bytes.replace(label_start, label_end - label_start, "label: Changed on disk");
+        std::ofstream(external_path, std::ios::trunc) << external_bytes;
+        external_project->observe_sources();
+        bool stale_owner = false;
+        try {
+            query(*external_project, 0);
+        } catch (const std::exception&) {
+            stale_owner = true;
+        }
+        require(stale_owner, "Native graph mixed a stale inspected owner with new disk proof.");
+        const auto reconciled = external_project->reconcile_owner("rooms/active-text");
+        require(reconciled.accepted, "Could not reconcile external graph owner.");
+        external_project->source_watch_coverage_lost();
+        external_project->observe_sources();
+        const auto resynced = Json::parse(external_project->semantic_graph(
+            reconciled.snapshot.working_revision,
+            external_base.at("graphGeneration").as<std::uint64_t>()));
+        require(resynced.at("mode") == "full",
+                "Watcher discontinuity requires full graph evidence.");
+        auto reopened = ProjectSession::open(external_fixture.root, error);
+        require(reopened &&
+                    graph_body(resynced).to_string() == graph_body(query(*reopened, 0)).to_string(),
+                "Resynchronized graph must equal a cold external-source rebuild.");
         // A structurally representable but invalid dirty sibling must not
         // erase unrelated dependency evidence; mutation preflight will reject
         // the incomplete graph instead.

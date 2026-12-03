@@ -4442,6 +4442,8 @@ RoomSessionResult ProjectSession::stage_text_source(std::uint64_t revision,
             response.affected_records.push_back("source:" + path);
         response.snapshot = snapshot();
         diagnostic_delta(response, before);
+        if (!shader && !raw_record && !rebasing_source && !recover_missing)
+            advance_semantic_graph_after_text(path);
     } catch (const std::exception& error) {
         if (recover_missing) {
             text_source_paths_.erase(path);
@@ -7087,7 +7089,13 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
     }
     if (!reuse_patch_diagnostics)
         diagnostic_delta(response, before);
-    advance_semantic_graph_after_patch(affected);
+    try {
+        advance_semantic_graph_after_patch(affected);
+    } catch (const std::exception&) {
+        // This is an optional derived index, not a reason to reject an
+        // already committed working-state mutation.
+        invalidate_semantic_graph();
+    }
     return response;
 }
 

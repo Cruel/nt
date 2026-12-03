@@ -198,9 +198,24 @@ The native session owns a monotonic graph generation independent of the working
 revision. With verified source authority, exact-revision queries reuse the resident
 serialized snapshot. Existing record edits with unchanged text-source ownership and
 inputs replace only the affected structural contributions and update missing-target
-diagnostics through a reverse edge index. Manifest, localization, source ownership,
-record membership and external changes currently use conservative reassembly,
-reusing admitted record and parsed localization contributions where possible.
+diagnostics through a reverse edge index. Text-independent record membership changes
+also rebind affected lexical candidates through a reverse literal index.
+The manifest has its own contribution and cursor consumer index. Named-message and
+translation-realization edits update localized identities and rebind only their
+named-message consumers. Existing physical text overlays and individual inline
+source changes can replace source contributions directly; shared semantic edges
+remain present until their last contributor is removed. Source projections are
+keyed by exact analyzed revision, ownership, and the specific resolved or missing
+identities they consume, not a whole-Project content hash.
+
+Source ownership retargeting, mixed structural/text edits, wider localization
+configuration changes, and external source changes still use conservative
+reassembly, retaining unaffected record, localization and source projections.
+An inspected owner whose saved baseline no longer matches the observer must
+be reconciled before the graph can be certified. The native certification suite
+compares incremental delta chains with a cold rebuild and uses observational
+`graphFullAssemblies`, `graphRecordContributions`, and `graphTextContributions`
+counters to verify the targeted paths.
 
 The Node-API boundary accepts an optional known generation:
 `semanticGraph(handle, revision, knownGeneration?)`. Replies include `mode`,

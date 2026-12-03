@@ -1,5 +1,6 @@
 #include "room_session.hpp"
 #include "semantic_graph_dependencies.hpp"
+#include "validation_work_instrumentation.hpp"
 
 #include "source_authority.hpp"
 #include "yaml_codec.hpp"
@@ -735,6 +736,7 @@ semantic_graph_record_dependencies(std::string_view owner, std::string_view norm
 
 namespace {
 struct RecordGraphContribution {
+    bool present = true;
     std::string input;
     bool valid = false;
     Json record;
@@ -745,6 +747,7 @@ struct RecordGraphContribution {
 RecordGraphContribution record_contribution(const std::string& owner,
                                             const RoomSessionSnapshot& state)
 {
+    count_validation_work<WorkCounter::GraphRecordContributions>();
     RecordGraphContribution result;
     result.valid = state.valid && !state.normalized_json.empty();
     result.input = result.valid ? state.normalized_json : state.source_json;
@@ -766,6 +769,11 @@ RecordGraphContribution record_contribution(const std::string& owner,
     walk(result.record, path, key, result.graph);
     if (family == "rooms" || family == "interactables")
         collect_nested(result.record, family, id, result.graph);
+    if (family == "rooms")
+        for (const char* field :
+             {"/settings/display", "/settings/accessibility", "/settings/text/defaultFont",
+              "/settings/text/fontStack", "/settings/ui/systemLayouts/game-hud"})
+            result.graph.edge(key, project_key(field), "/" + owner, field, "explicit-ref");
     if (result.record.contains("traits") && result.record.at("traits").is_array()) {
         std::size_t index = 0;
         for (const auto& value : result.record.at("traits").array_range()) {
@@ -822,6 +830,15 @@ std::string diagnostic_order(const Json& issue)
            issue.at("message").as<std::string>();
 }
 
+std::string occurrence_order(const Json& item)
+{
+    return item.at("sourceUrl").as<std::string>() + "|" + item.at("ownerPath").as<std::string>() +
+           "|" + item.at("target").to_string() + "|" +
+           std::to_string(item.at("line").as<std::size_t>()) + "|" +
+           std::to_string(item.at("column").as<std::size_t>()) + "|" +
+           item.at("classification").as<std::string>();
+}
+
 Json missing_target_diagnostic(const Json& edge)
 {
     Builder diagnostic;
@@ -848,6 +865,405 @@ std::optional<Json> record_source_target(const RecordGraphContribution& contribu
         return record.at("data").at("source");
     return std::nullopt;
 }
+struct ManifestGraphContribution {
+    bool valid = true;
+    Builder graph;
+    std::map<std::string, std::string> named_cursors;
+};
+
+ManifestGraphContribution manifest_contribution(const RoomSessionSnapshot& manifest)
+{
+    ManifestGraphContribution result;
+    if (!manifest.valid)
+        result.valid = false;
+    if (!manifest.source_json.empty()) {
+        try {
+            const auto manifest_json = Json::parse(
+                manifest.valid && !manifest.normalized_json.empty() ? manifest.normalized_json
+                                                                    : manifest.source_json);
+            for (const auto* field : {"settings", "project", "localization"}) {
+                if (manifest_json.contains(field)) {
+                    result.graph.node(project_key("/" + std::string(field)),
+                                      "/" + std::string(field), field);
+                    walk(manifest_json.at(field), "/" + std::string(field),
+                         project_key("/" + std::string(field)), result.graph);
+                }
+            }
+            // Every fixed Project setting has a stable path independent of
+            // whether the authored YAML explicitly includes its default.
+            for (const char* field :
+                 {"/settings/display", "/settings/accessibility", "/settings/text/defaultFont",
+                  "/settings/text/fontStack", "/settings/ui/systemLayouts/game-hud",
+                  "/settings/ui/systemLayouts/pause-menu", "/settings/inventory/defaultLayout",
+                  "/settings/interaction/defaultVerbMenuLayout", "/localization/defaultLocale",
+                  "/localization/sourceLocale"}) {
+                result.graph.node(project_key(field), field, field);
+            }
+            if (manifest_json.contains("entrypoint")) {
+                const auto& entry = manifest_json.at("entrypoint");
+                const auto family = member_string(entry, "kind");
+                const auto id = member_string(entry, "id");
+                result.graph.node(project_key("/entrypoint"), "/entrypoint", "Entry point");
+                const auto collection = family == "room"       ? "rooms"
+                                        : family == "scene"    ? "scenes"
+                                        : family == "dialogue" ? "dialogues"
+                                                               : "";
+                if (*collection && !id.empty())
+                    result.graph.edge(
+                        project_key("/entrypoint"), record_key(collection, id), "/entrypoint",
+                        "/" + std::string(collection) + "/" + escape_pointer(id), "entrypoint");
+            }
+            if (manifest_json.contains("bootstrapModule")) {
+                result.graph.node(project_key("/bootstrapModule"), "/bootstrapModule",
+                                  "Bootstrap module");
+                walk(manifest_json.at("bootstrapModule"), "/bootstrapModule",
+                     project_key("/bootstrapModule"), result.graph);
+            }
+        } catch (...) {
+            result.valid = false;
+        }
+    }
+    if (!manifest.normalized_json.empty()) {
+        const auto effective = Json::parse(manifest.normalized_json);
+        if (effective.contains("settings") && effective.at("settings").is_object()) {
+            const auto& settings = effective.at("settings");
+            if (settings.contains("cursors") && settings.at("cursors").is_object() &&
+                settings.at("cursors").contains("named") &&
+                settings.at("cursors").at("named").is_array()) {
+                const auto& named = settings.at("cursors").at("named");
+                for (std::size_t i = 0; i < named.size(); ++i) {
+                    const auto id = member_string(named[i], "id");
+                    if (id.empty())
+                        continue;
+                    const auto pointer = "/settings/cursors/named/" + std::to_string(i) + "/id";
+                    result.graph.node(project_key(pointer), pointer, id);
+                    result.named_cursors[id] = pointer;
+                }
+            }
+        }
+    }
+    return result;
+}
+
+struct TextGraphEnvironment {
+    const Builder& environment;
+    const std::map<std::string, std::string>& named_cursors;
+    const std::map<std::string, std::vector<Json>>& source_targets;
+    const std::map<std::string, std::string>& message_ids;
+    const std::set<std::string>& locales;
+    const std::string& source_locale;
+};
+
+struct TextGraphContribution {
+    std::string revision;
+    bool complete = true;
+    std::set<std::string> owners;
+    std::set<std::string> cursor_keys, path_keys, message_keys, literal_keys;
+    Json bindings;
+    Builder graph;
+    Json occurrences = Json::array();
+};
+
+// Capture only lookup results the source recognizers actually consume,
+// including absent/ambiguous targets and owner existence. This makes changes
+// to unrelated record labels, localization entries or source paths irrelevant.
+Json text_graph_bindings(const TextGraphContribution& contribution,
+                         const TextGraphEnvironment& context)
+{
+    Json bindings = Json::object();
+    for (const auto& owner : contribution.owners) {
+        const auto split = owner.find('/');
+        if (split != std::string::npos && collection_known(owner.substr(0, split)))
+            bindings["owners"][owner] = context.environment.node_keys.contains(
+                record_key(owner.substr(0, split), owner.substr(split + 1)).to_string());
+    }
+    for (const auto& name : contribution.cursor_keys)
+        if (const auto found = context.named_cursors.find(name);
+            found != context.named_cursors.end())
+            bindings["cursors"][name] = found->second;
+    for (const auto& path : contribution.path_keys)
+        if (const auto found = context.source_targets.find(path);
+            found != context.source_targets.end()) {
+            bindings["paths"][path] = Json::array();
+            for (const auto& target : found->second)
+                bindings["paths"][path].push_back(target);
+        }
+    for (const auto& name : contribution.message_keys)
+        if (const auto found = context.message_ids.find(name); found != context.message_ids.end()) {
+            bindings["messages"][name] = Json::object();
+            bindings["messages"][name]["id"] = found->second;
+            bindings["messages"][name]["realizations"] = Json::object();
+            for (const auto& locale : context.locales)
+                if (context.environment.node_keys.contains(
+                        localization_key(locale, found->second).to_string()))
+                    bindings["messages"][name]["realizations"][locale] =
+                        locale == context.source_locale;
+        }
+    for (const auto& literal : contribution.literal_keys)
+        if (const auto found = context.environment.identities.find(literal);
+            found != context.environment.identities.end()) {
+            bindings["literals"][literal] = Json::array();
+            for (const auto& target : found->second)
+                bindings["literals"][literal].push_back(target);
+        }
+    return bindings;
+}
+
+TextGraphContribution project_text_graph(const std::string& path, const SourceAnalysis& analysis,
+                                         const std::set<std::string>& owners,
+                                         const TextGraphEnvironment& context)
+{
+    count_validation_work<WorkCounter::GraphTextContributions>();
+    TextGraphContribution result;
+    result.revision = analysis.source_revision;
+    result.complete = analysis.complete;
+    result.owners = owners;
+    for (const auto& cursor : analysis.cursors)
+        result.cursor_keys.insert(cursor.name);
+    for (const auto& reference : analysis.recognized_references)
+        if (reference.collection == "cursor")
+            result.cursor_keys.insert(reference.id);
+    for (const auto& reference : analysis.references)
+        if (reference.target.starts_with("project:/"))
+            result.path_keys.insert(reference.target.substr(sizeof("project:/") - 1));
+    for (const auto& message : analysis.messages)
+        if (message.lua_call && message.kind == "named")
+            result.message_keys.insert(message.source);
+    for (const auto& literal : analysis.lua_literals)
+        result.literal_keys.insert(literal.value);
+    result.bindings = text_graph_bindings(result, context);
+    const auto& [environment, named_cursors, source_targets, message_ids, locales, source_locale] =
+        context;
+    for (const auto& cursor : analysis.cursors) {
+        const auto found = named_cursors.find(cursor.name);
+        if (found == named_cursors.end())
+            continue; // system cursors are not named Project references
+        const auto target = project_key(found->second);
+        for (const auto& owner : owners) {
+            const auto slash = owner.find('/');
+            if (slash == std::string::npos || !collection_known(owner.substr(0, slash)))
+                continue;
+            const auto source_key = record_key(owner.substr(0, slash), owner.substr(slash + 1));
+            if (!environment.node_keys.contains(source_key.to_string()))
+                continue;
+            result.graph.edge(source_key, target, "/" + owner, found->second,
+                              "source-recognized-reference");
+            Json occurrence = Json::object();
+            occurrence["ownerPath"] = "/" + owner;
+            occurrence["sourceUrl"] = "project:/" + path;
+            occurrence["sourceRevision"] = analysis.source_revision;
+            occurrence["line"] = cursor.line;
+            occurrence["column"] = cursor.column;
+            occurrence["value"] = cursor.name;
+            occurrence["classification"] = "exact-manual";
+            occurrence["recognizedBy"] = "native.rcss-named-cursor";
+            occurrence["target"] = target;
+            result.occurrences.push_back(std::move(occurrence));
+        }
+    }
+    std::set<std::size_t> recognized_literal_starts;
+    for (const auto& reference : analysis.recognized_references) {
+        if (reference.id.empty())
+            continue;
+        Json target = Json::null();
+        std::string target_path;
+        if (reference.collection == "cursor") {
+            const auto cursor = named_cursors.find(reference.id);
+            if (cursor == named_cursors.end())
+                continue;
+            target_path = cursor->second;
+            target = project_key(target_path);
+        } else if (collection_known(reference.collection)) {
+            target = record_key(reference.collection, reference.id);
+            target_path = "/" + reference.collection + "/" + escape_pointer(reference.id);
+        } else
+            continue;
+        bool recognized = false;
+        for (const auto& owner : owners) {
+            const auto slash = owner.find('/');
+            if (slash == std::string::npos || !collection_known(owner.substr(0, slash)))
+                continue;
+            if ((reference.recognized_by == "noveltea.script-module-import" ||
+                 reference.recognized_by == "noveltea.room-hook-module") &&
+                !owner.starts_with("scripts/"))
+                continue;
+            const auto source_key = record_key(owner.substr(0, slash), owner.substr(slash + 1));
+            if (!environment.node_keys.contains(source_key.to_string()))
+                continue;
+            recognized = true;
+            const bool imports = reference.recognized_by == "noveltea.script-module-import" ||
+                                 reference.recognized_by == "noveltea.room-hook-module";
+            result.graph.edge(source_key, target, "/" + owner, target_path,
+                              "lua-recognized-reference", "blocked",
+                              imports ? "lua-import" : "lua-identity");
+            Json occurrence = Json::object();
+            occurrence["ownerPath"] = "/" + owner;
+            occurrence["sourceUrl"] = "project:/" + path;
+            occurrence["sourceRevision"] = analysis.source_revision;
+            occurrence["line"] = reference.line;
+            occurrence["column"] = reference.column;
+            occurrence["startUtf16"] = reference.start_utf16;
+            occurrence["endUtf16"] = reference.end_utf16;
+            occurrence["value"] = reference.id;
+            occurrence["classification"] = "exact-manual";
+            occurrence["recognizedBy"] = reference.recognized_by;
+            occurrence["target"] = target;
+            // The existing source rewrite mutator requires exact inner
+            // UTF-16 offsets and expected text. Only unescaped text
+            // literals in a single-owned physical file are eligible.
+            if (!path.starts_with("inline/") && owners.size() == 1 && reference.expected_text &&
+                reference.end_utf16 <= analysis.source_text.size() &&
+                std::all_of(analysis.source_text.begin(),
+                            analysis.source_text.begin() + reference.end_utf16,
+                            [](unsigned char c) { return c < 128; }) &&
+                analysis.source_text.substr(reference.start_utf16,
+                                            reference.end_utf16 - reference.start_utf16) ==
+                    *reference.expected_text) {
+                occurrence["classification"] = "exact-rewriteable";
+                occurrence["rewriteRange"] = Json::object();
+                occurrence["rewriteRange"]["startUtf16"] = reference.start_utf16;
+                occurrence["rewriteRange"]["endUtf16"] = reference.end_utf16;
+                occurrence["rewriteRange"]["expectedText"] = *reference.expected_text;
+            }
+            result.occurrences.push_back(std::move(occurrence));
+        }
+        if (recognized)
+            recognized_literal_starts.insert(reference.expected_text ? reference.start_utf16 - 1
+                                                                     : reference.start_utf16);
+    }
+    for (const auto& reference : analysis.references) {
+        // A Project-absolute URL recognized by the analyzer can bind to
+        // a unique native record source. Relative RML template names
+        // and ambiguous shared paths never acquire authoritative edges.
+        if (!reference.target.starts_with("project:/"))
+            continue;
+        const auto source_path = reference.target.substr(sizeof("project:/") - 1);
+        const auto found = source_targets.find(source_path);
+        if (found == source_targets.end())
+            continue;
+        if (found->second.size() != 1) {
+            result.graph.diagnostic("/" + path, "native.graph.ambiguous_source_target",
+                                    "Recognized Project text path resolves to multiple records.");
+            continue;
+        }
+        const auto& target = found->second.front();
+        const auto target_path = "/" + member_string(target, "collection") + "/" +
+                                 escape_pointer(member_string(target, "id"));
+        for (const auto& owner : owners) {
+            const auto split = owner.find('/');
+            if (split == std::string::npos || !collection_known(owner.substr(0, split)))
+                continue;
+            const auto origin = record_key(owner.substr(0, split), owner.substr(split + 1));
+            if (!environment.node_keys.contains(origin.to_string()))
+                continue;
+            result.graph.edge(origin, target, "/" + owner, target_path,
+                              "source-recognized-reference", "blocked", reference.kind);
+            Json occurrence = Json::object();
+            occurrence["ownerPath"] = "/" + owner;
+            occurrence["sourceUrl"] = "project:/" + path;
+            occurrence["sourceRevision"] = analysis.source_revision;
+            occurrence["line"] = reference.line;
+            occurrence["column"] = reference.column;
+            occurrence["value"] = reference.target;
+            occurrence["classification"] = "exact-manual";
+            occurrence["recognizedBy"] = "native." + reference.kind;
+            occurrence["target"] = target;
+            result.occurrences.push_back(std::move(occurrence));
+        }
+    }
+    std::set<std::size_t> named_literal_starts;
+    for (const auto& message : analysis.messages) {
+        if (!message.lua_call || message.kind != "named")
+            continue;
+        const auto found = message_ids.find(message.source);
+        if (found == message_ids.end())
+            continue;
+        if (message.source_start_utf16)
+            named_literal_starts.insert(*message.source_start_utf16);
+        for (const auto& owner : owners) {
+            const auto split = owner.find('/');
+            if (split == std::string::npos || !collection_known(owner.substr(0, split)))
+                continue;
+            const auto source_key = record_key(owner.substr(0, split), owner.substr(split + 1));
+            if (!environment.node_keys.contains(source_key.to_string()))
+                continue;
+            for (const auto& locale : locales) {
+                const auto target = localization_key(locale, found->second);
+                if (!environment.node_keys.contains(target.to_string()))
+                    continue;
+                const auto target_path =
+                    locale == source_locale
+                        ? "/localization/messages/" + escape_pointer(found->second) + "/source"
+                        : "/localization/translations/" + escape_pointer(locale) + "/" +
+                              escape_pointer(found->second);
+                result.graph.edge(source_key, target, "/" + owner, target_path,
+                                  "localization-text");
+                Json occurrence = Json::object();
+                occurrence["ownerPath"] = "/" + owner;
+                occurrence["sourceUrl"] = "project:/" + path;
+                occurrence["sourceRevision"] = analysis.source_revision;
+                occurrence["line"] = message.line;
+                occurrence["column"] = message.column;
+                if (message.source_start_utf16 && message.source_end_utf16) {
+                    occurrence["startUtf16"] = *message.source_start_utf16;
+                    occurrence["endUtf16"] = *message.source_end_utf16;
+                }
+                occurrence["value"] = message.source;
+                occurrence["classification"] = "exact-manual";
+                occurrence["recognizedBy"] = "native.Text.msg";
+                // A safe rewrite range is an analyzer-owned literal in a
+                // single-owner physical source, with an exact unescaped
+                // quoted lexeme. Multi-owner/inline/Unicode-offset cases
+                // remain manual rather than guessing at YAML byte offsets.
+                if (!path.starts_with("inline/") && owners.size() == 1 &&
+                    message.source_start_utf16 && message.source_end_utf16 &&
+                    *message.source_end_utf16 <= analysis.source_text.size() &&
+                    std::all_of(analysis.source_text.begin(),
+                                analysis.source_text.begin() + *message.source_end_utf16,
+                                [](unsigned char c) { return c < 128; })) {
+                    const auto span = analysis.source_text.substr(*message.source_start_utf16,
+                                                                  *message.source_end_utf16 -
+                                                                      *message.source_start_utf16);
+                    if (span == "'" + message.source + "'" ||
+                        span == "\"" + message.source + "\"") {
+                        occurrence["classification"] = "exact-rewriteable";
+                        occurrence["rewriteRange"] = Json::object();
+                        occurrence["rewriteRange"]["startUtf16"] = *message.source_start_utf16;
+                        occurrence["rewriteRange"]["endUtf16"] = *message.source_end_utf16;
+                        occurrence["rewriteRange"]["expectedText"] = span;
+                    }
+                }
+                occurrence["target"] = target;
+                result.occurrences.push_back(std::move(occurrence));
+            }
+        }
+    }
+    for (const auto& literal : analysis.lua_literals) {
+        if (named_literal_starts.contains(literal.start_utf16) ||
+            recognized_literal_starts.contains(literal.start_utf16))
+            continue;
+        const auto targets = environment.identities.find(literal.value);
+        if (targets == environment.identities.end())
+            continue;
+        for (const auto& owner : owners)
+            for (const auto& target : targets->second) {
+                Json occurrence = Json::object();
+                occurrence["ownerPath"] = "/" + owner;
+                occurrence["sourceUrl"] = "project:/" + path;
+                occurrence["sourceRevision"] = analysis.source_revision;
+                occurrence["line"] = literal.line;
+                occurrence["column"] = literal.column;
+                occurrence["startUtf16"] = literal.start_utf16;
+                occurrence["endUtf16"] = literal.end_utf16;
+                occurrence["value"] = literal.value;
+                occurrence["classification"] = "possible-lexical";
+                occurrence["target"] = target;
+                result.occurrences.push_back(std::move(occurrence));
+            }
+    }
+    return result;
+}
+
 } // namespace
 
 struct ProjectSession::ResidentSemanticGraph {
@@ -863,22 +1279,53 @@ struct ProjectSession::ResidentSemanticGraph {
     std::string encoded_delta;
     std::map<std::string, std::string> supplemental_sources;
     std::map<std::string, RecordGraphContribution> records;
+    ManifestGraphContribution manifest_graph;
     struct LocalizationFragment {
         std::string identity;
         std::optional<Json> value;
         bool valid = false;
     };
     std::map<std::string, LocalizationFragment> localization_fragments;
+    std::map<std::string, TextGraphContribution> text_contributions;
+    std::map<std::string, std::set<std::string>> message_consumers, literal_consumers,
+        cursor_consumers;
+    Builder text_environment;
+    std::map<std::string, std::string> named_cursors, message_ids;
+    std::map<std::string, std::string> message_labels;
+    std::map<std::string, std::set<std::string>> translation_ids;
+    std::map<std::string, std::vector<Json>> source_targets;
+    std::set<std::string> locales;
+    std::string source_locale;
+    std::set<std::string> nontext_edges;
+    std::map<std::string, std::size_t> text_edge_counts;
+    // The full builder deterministically chooses the first contributor for
+    // equal edge IDs. Non-identical payload collisions require reassembly.
+    std::set<std::string> ambiguous_edges;
     // Stable keyed assembly and reverse edges are retained independently of
     // the lazily serialized full response. A changed target need only revisit
     // the edges that name it.
     std::map<std::string, Json> nodes, edges;
     std::map<std::string, std::set<std::string>> incoming_edges;
-    std::map<std::string, std::size_t> diagnostic_counts;
+    std::map<std::string, std::size_t> diagnostic_counts, occurrence_counts;
     std::set<std::string> incomplete;
     bool body_dirty = false;
     std::size_t full_body_size = 0;
     GraphProof proof;
+
+    static void index_text_keys(std::map<std::string, std::set<std::string>>& index,
+                                const std::set<std::string>& keys, const std::string& path,
+                                bool insert)
+    {
+        for (const auto& key : keys) {
+            if (insert)
+                index[key].insert(path);
+            else if (const auto found = index.find(key); found != index.end()) {
+                found->second.erase(path);
+                if (found->second.empty())
+                    index.erase(found);
+            }
+        }
+    }
 
     void initialize_indexes()
     {
@@ -886,6 +1333,12 @@ struct ProjectSession::ResidentSemanticGraph {
         edges.clear();
         incoming_edges.clear();
         diagnostic_counts.clear();
+        occurrence_counts.clear();
+        text_edge_counts.clear();
+        ambiguous_edges.clear();
+        message_consumers.clear();
+        literal_consumers.clear();
+        cursor_consumers.clear();
         incomplete.clear();
         for (const auto& node : body.at("nodes").array_range())
             nodes.emplace(node.at("keyText").as<std::string>(), node);
@@ -896,6 +1349,19 @@ struct ProjectSession::ResidentSemanticGraph {
         }
         for (const auto& item : body.at("diagnostics").array_range())
             ++diagnostic_counts[item.to_string()];
+        for (const auto& item : body.at("occurrences").array_range())
+            ++occurrence_counts[item.to_string()];
+        for (const auto& [path, contribution] : text_contributions) {
+            index_text_keys(message_consumers, contribution.message_keys, path, true);
+            index_text_keys(literal_consumers, contribution.literal_keys, path, true);
+            index_text_keys(cursor_consumers, contribution.cursor_keys, path, true);
+            for (const auto& edge : contribution.graph.edges.array_range()) {
+                const auto id = edge.at("id").as<std::string>();
+                ++text_edge_counts[id];
+                if (edges.at(id) != edge)
+                    ambiguous_edges.insert(id);
+            }
+        }
         for (const auto& owner : body.at("incompleteOwners").array_range())
             incomplete.insert(owner.as<std::string>());
         update_proof();
@@ -917,6 +1383,7 @@ struct ProjectSession::ResidentSemanticGraph {
         body["nodes"] = Json::array();
         body["edges"] = Json::array();
         body["diagnostics"] = Json::array();
+        body["occurrences"] = Json::array();
         body["incompleteOwners"] = Json::array();
         body["complete"] = incomplete.empty();
         for (const auto& [_, node] : nodes)
@@ -928,35 +1395,23 @@ struct ProjectSession::ResidentSemanticGraph {
             for (std::size_t i = 0; i < count; ++i)
                 body["diagnostics"].push_back(item);
         }
+        for (const auto& [encoded, count] : occurrence_counts) {
+            const auto item = Json::parse(encoded);
+            for (std::size_t i = 0; i < count; ++i)
+                body["occurrences"].push_back(item);
+        }
         for (const auto& owner : incomplete)
             body["incompleteOwners"].push_back(owner);
         sort_json_array(body["diagnostics"], diagnostic_order);
+        sort_json_array(body["occurrences"], occurrence_order);
         encoded_body = body.to_string();
         full_body_size = encoded_body.size();
         body_dirty = false;
     }
 
-    // Returns false before mutating anything if a contribution would collide
-    // with evidence owned by another assembly layer.
-    bool replace_records(std::map<std::string, RecordGraphContribution>& replacements)
+    // Preflight all shared indexes before committing a contribution change.
+    bool apply_index_delta(Json& delta, Json removed_diagnostics, Json added_diagnostics)
     {
-        auto delta = empty_graph_delta();
-        const auto append = [&](const char* name, const Json& changes) {
-            for (const auto* operation : {"removed", "added"})
-                for (const auto& item : changes.at(operation).array_range())
-                    delta[name][operation].push_back(item);
-        };
-        Json removed_diagnostics = Json::array(), added_diagnostics = Json::array();
-        for (const auto& [owner, next] : replacements) {
-            const auto& previous = records.at(owner);
-            append("nodes", array_delta(previous.graph.nodes, next.graph.nodes));
-            append("edges", array_delta(previous.graph.edges, next.graph.edges));
-            for (const auto& item : previous.graph.diagnostics.array_range())
-                removed_diagnostics.push_back(item);
-            for (const auto& item : next.graph.diagnostics.array_range())
-                added_diagnostics.push_back(item);
-        }
-
         const auto& removed_nodes = delta.at("nodes").at("removed");
         const auto& added_nodes = delta.at("nodes").at("added");
         const auto& removed_edges = delta.at("edges").at("removed");
@@ -1061,28 +1516,418 @@ struct ProjectSession::ResidentSemanticGraph {
         for (const auto& item : delta.at("diagnostics").at("added").array_range())
             ++diagnostic_counts[item.to_string()];
 
-        bool changed = !removed_nodes.empty() || !added_nodes.empty() || !removed_edges.empty() ||
-                       !added_edges.empty() || !delta.at("diagnostics").at("removed").empty() ||
-                       !delta.at("diagnostics").at("added").empty();
+        return true;
+    }
+
+    bool replace_records(std::map<std::string, RecordGraphContribution>& replacements,
+                         const std::map<std::string, SourceAnalysis>& analyses)
+    {
+        auto delta = empty_graph_delta();
+        const auto append = [&](const char* name, const Json& changes) {
+            for (const auto* operation : {"removed", "added"})
+                for (const auto& item : changes.at(operation).array_range())
+                    delta[name][operation].push_back(item);
+        };
+        Json removed_diagnostics = Json::array(), added_diagnostics = Json::array();
+        std::set<std::string> affected_sources;
+        for (const auto& [owner, next] : replacements) {
+            const auto found = records.find(owner);
+            const RecordGraphContribution absent{.present = false};
+            const auto& previous = found == records.end() ? absent : found->second;
+            append("nodes", array_delta(previous.graph.nodes, next.graph.nodes));
+            append("edges", array_delta(previous.graph.edges, next.graph.edges));
+            for (const auto& item : previous.graph.diagnostics.array_range())
+                removed_diagnostics.push_back(item);
+            for (const auto& item : next.graph.diagnostics.array_range())
+                added_diagnostics.push_back(item);
+            if (previous.present != next.present) {
+                const auto split = owner.find('/');
+                const auto id = owner.substr(split + 1);
+                const auto key = record_key(owner.substr(0, split), id);
+                auto& identities = text_environment.identities[id];
+                if (next.present) {
+                    text_environment.node_keys.insert(key.to_string());
+                    identities.push_back(key);
+                    std::sort(
+                        identities.begin(), identities.end(),
+                        [](const Json& a, const Json& b) { return a.to_string() < b.to_string(); });
+                } else {
+                    text_environment.node_keys.erase(key.to_string());
+                    std::erase(identities, key);
+                    if (identities.empty())
+                        text_environment.identities.erase(id);
+                }
+                if (const auto consumers = literal_consumers.find(id);
+                    consumers != literal_consumers.end())
+                    affected_sources.insert(consumers->second.begin(), consumers->second.end());
+            }
+        }
+        for (const auto* operation : {"removed", "added"})
+            for (const auto& edge : delta.at("edges").at(operation).array_range())
+                if (text_edge_counts.contains(edge.at("id").as<std::string>()))
+                    return false;
+        std::map<std::string, TextGraphContribution> text_replacements;
+        for (const auto& path : affected_sources) {
+            const auto& previous = text_contributions.at(path);
+            const auto analysis = analyses.find(path);
+            if (analysis == analyses.end() || analysis->second.source_revision != previous.revision)
+                return false;
+            if (previous.bindings != text_graph_bindings(previous, text_context()))
+                text_replacements.emplace(
+                    path,
+                    project_text_graph(path, analysis->second, previous.owners, text_context()));
+        }
+        const auto structural_edges = delta.at("edges");
+        if (!replace_texts(text_replacements, delta, std::move(removed_diagnostics),
+                           std::move(added_diagnostics)))
+            return false;
+        for (const auto& edge : structural_edges.at("removed").array_range())
+            nontext_edges.erase(edge.at("id").as<std::string>());
+        for (const auto& edge : structural_edges.at("added").array_range())
+            nontext_edges.insert(edge.at("id").as<std::string>());
+        bool changed = false;
+        for (const auto* name : {"nodes", "edges", "diagnostics", "occurrences"})
+            changed |= !delta.at(name).at("removed").empty() || !delta.at(name).at("added").empty();
         for (auto& [owner, next] : replacements) {
             const bool was_incomplete = incomplete.contains(owner);
-            if (next.valid)
+            if (next.valid || !next.present)
                 incomplete.erase(owner);
             else
                 incomplete.insert(owner);
-            changed |= was_incomplete != !next.valid;
-            records.at(owner) = std::move(next);
+            changed |= was_incomplete != (next.present && !next.valid);
+            if (next.present)
+                records.insert_or_assign(owner, std::move(next));
+            else
+                records.erase(owner);
         }
-        if (changed) {
-            delta["complete"] = incomplete.empty();
-            delta["incompleteOwners"] = Json::array();
-            for (const auto& owner : incomplete)
-                delta["incompleteOwners"].push_back(owner);
-            publish_delta(std::move(delta));
-            ++generation;
-            update_proof();
-            body_dirty = true;
+        if (changed)
+            publish_change(std::move(delta));
+        return true;
+    }
+
+    void publish_change(Json delta)
+    {
+        delta["complete"] = incomplete.empty();
+        delta["incompleteOwners"] = Json::array();
+        for (const auto& owner : incomplete)
+            delta["incompleteOwners"].push_back(owner);
+        publish_delta(std::move(delta));
+        ++generation;
+        update_proof();
+        body_dirty = true;
+    }
+
+    TextGraphEnvironment text_context() const
+    {
+        return {text_environment, named_cursors, source_targets,
+                message_ids,      locales,       source_locale};
+    }
+
+    bool replace_texts(std::map<std::string, TextGraphContribution>& replacements, Json& delta,
+                       Json old_diagnostics = Json::array(), Json new_diagnostics = Json::array())
+    {
+        // Edges can be shared between multiple sources. Accumulate the net
+        // multiplicity change across the entire transaction before deciding
+        // which aggregate edges actually appear or disappear.
+        std::map<std::string, int> count_changes;
+        std::map<std::string, Json> new_edges;
+        Json old_occurrences = Json::array(), new_occurrences = Json::array();
+        for (const auto& [path, next] : replacements) {
+            const auto& previous = text_contributions.at(path);
+            const auto changes = array_delta(previous.graph.edges, next.graph.edges);
+            for (const auto& edge : changes.at("removed").array_range()) {
+                const auto id = edge.at("id").as<std::string>();
+                if (!text_edge_counts.contains(id) || ambiguous_edges.contains(id))
+                    return false;
+                --count_changes[id];
+            }
+            for (const auto& edge : changes.at("added").array_range()) {
+                const auto id = edge.at("id").as<std::string>();
+                const auto existing = edges.find(id);
+                // Preserve the canonical winner of the full builder.
+                if ((existing != edges.end() && existing->second != edge) ||
+                    (new_edges.contains(id) && new_edges.at(id) != edge))
+                    return false;
+                ++count_changes[id];
+                new_edges.insert_or_assign(id, edge);
+            }
+            for (const auto& item : previous.occurrences.array_range())
+                old_occurrences.push_back(item);
+            for (const auto& item : next.occurrences.array_range())
+                new_occurrences.push_back(item);
+            for (const auto& item : previous.graph.diagnostics.array_range())
+                old_diagnostics.push_back(item);
+            for (const auto& item : next.graph.diagnostics.array_range())
+                new_diagnostics.push_back(item);
         }
+        for (const auto& [id, change] : count_changes) {
+            const auto previous = text_edge_counts.contains(id) ? text_edge_counts.at(id) : 0;
+            if (change < 0 && previous < static_cast<std::size_t>(-change))
+                return false;
+            const auto next = change < 0 ? previous - static_cast<std::size_t>(-change)
+                                         : previous + static_cast<std::size_t>(change);
+            if (!nontext_edges.contains(id)) {
+                if (previous != 0 && next == 0)
+                    delta["edges"]["removed"].push_back(edges.at(id));
+                if (previous == 0 && next != 0)
+                    delta["edges"]["added"].push_back(new_edges.at(id));
+            }
+        }
+        delta["occurrences"] = array_delta(old_occurrences, new_occurrences);
+        std::map<std::string, std::size_t> removed_occurrences;
+        for (const auto& item : delta.at("occurrences").at("removed").array_range())
+            ++removed_occurrences[item.to_string()];
+        for (const auto& [encoded, count] : removed_occurrences) {
+            const auto retained = occurrence_counts.find(encoded);
+            if (retained == occurrence_counts.end() || retained->second < count)
+                return false;
+        }
+        if (!apply_index_delta(delta, std::move(old_diagnostics), std::move(new_diagnostics)))
+            return false;
+        for (const auto& [id, change] : count_changes) {
+            auto& count = text_edge_counts[id];
+            if (change < 0)
+                count -= static_cast<std::size_t>(-change);
+            else
+                count += static_cast<std::size_t>(change);
+            if (count == 0)
+                text_edge_counts.erase(id);
+        }
+        for (const auto& [encoded, count] : removed_occurrences) {
+            auto retained = occurrence_counts.find(encoded);
+            retained->second -= count;
+            if (retained->second == 0)
+                occurrence_counts.erase(retained);
+        }
+        for (const auto& item : delta.at("occurrences").at("added").array_range())
+            ++occurrence_counts[item.to_string()];
+        for (auto& [path, next] : replacements) {
+            auto& previous = text_contributions.at(path);
+            if (next.complete)
+                incomplete.erase(path);
+            else
+                incomplete.insert(path);
+            if (previous.revision != next.revision) {
+                body["textSourceRevisions"][path] = next.revision;
+                delta["textSourceRevisions"]["upserted"][path] = next.revision;
+            }
+            index_text_keys(message_consumers, previous.message_keys, path, false);
+            index_text_keys(literal_consumers, previous.literal_keys, path, false);
+            index_text_keys(cursor_consumers, previous.cursor_keys, path, false);
+            index_text_keys(message_consumers, next.message_keys, path, true);
+            index_text_keys(literal_consumers, next.literal_keys, path, true);
+            index_text_keys(cursor_consumers, next.cursor_keys, path, true);
+            previous = std::move(next);
+        }
+        return true;
+    }
+
+    bool replace_text(const std::string& path, const SourceAnalysis& analysis)
+    {
+        const auto found = text_contributions.find(path);
+        if (found == text_contributions.end())
+            return false;
+        if (found->second.revision == analysis.source_revision)
+            return true;
+        std::map<std::string, TextGraphContribution> replacements;
+        replacements.emplace(
+            path, project_text_graph(path, analysis, found->second.owners, text_context()));
+        auto delta = empty_graph_delta();
+        if (!replace_texts(replacements, delta))
+            return false;
+        publish_change(std::move(delta));
+        return true;
+    }
+
+    bool replace_manifest(const RoomSessionSnapshot& state,
+                          const std::map<std::string, SourceAnalysis>& analyses)
+    {
+        auto next = manifest_contribution(state);
+        auto delta = empty_graph_delta();
+        delta["nodes"] = array_delta(manifest_graph.graph.nodes, next.graph.nodes);
+        delta["edges"] = array_delta(manifest_graph.graph.edges, next.graph.edges);
+        const auto structural_edges = delta.at("edges");
+        for (const auto* operation : {"removed", "added"})
+            for (const auto& edge : structural_edges.at(operation).array_range())
+                if (text_edge_counts.contains(edge.at("id").as<std::string>()))
+                    return false;
+        std::set<std::string> affected_sources;
+        const auto mark = [&](const std::string& name) {
+            if (const auto consumers = cursor_consumers.find(name);
+                consumers != cursor_consumers.end())
+                affected_sources.insert(consumers->second.begin(), consumers->second.end());
+        };
+        for (const auto& [name, pointer] : named_cursors)
+            if (!next.named_cursors.contains(name) || next.named_cursors.at(name) != pointer)
+                mark(name);
+        for (const auto& [name, pointer] : next.named_cursors)
+            if (!named_cursors.contains(name) || named_cursors.at(name) != pointer)
+                mark(name);
+        for (const auto& node : delta.at("nodes").at("removed").array_range())
+            text_environment.node_keys.erase(node.at("keyText").as<std::string>());
+        for (const auto& node : delta.at("nodes").at("added").array_range())
+            text_environment.node_keys.insert(node.at("keyText").as<std::string>());
+        named_cursors = next.named_cursors;
+        std::map<std::string, TextGraphContribution> replacements;
+        for (const auto& path : affected_sources) {
+            const auto& previous = text_contributions.at(path);
+            const auto analysis = analyses.find(path);
+            if (analysis == analyses.end() || analysis->second.source_revision != previous.revision)
+                return false;
+            if (previous.bindings != text_graph_bindings(previous, text_context()))
+                replacements.emplace(path, project_text_graph(path, analysis->second,
+                                                              previous.owners, text_context()));
+        }
+        if (!replace_texts(replacements, delta, manifest_graph.graph.diagnostics,
+                           next.graph.diagnostics))
+            return false;
+        for (const auto& edge : structural_edges.at("removed").array_range())
+            nontext_edges.erase(edge.at("id").as<std::string>());
+        for (const auto& edge : structural_edges.at("added").array_range())
+            nontext_edges.insert(edge.at("id").as<std::string>());
+        bool changed = manifest_graph.valid != next.valid;
+        for (const auto* name : {"nodes", "edges", "occurrences", "diagnostics"})
+            changed |= !delta.at(name).at("removed").empty() || !delta.at(name).at("added").empty();
+        if (next.valid)
+            incomplete.erase("project");
+        else
+            incomplete.insert("project");
+        manifest_graph = std::move(next);
+        if (changed)
+            publish_change(std::move(delta));
+        return true;
+    }
+
+    // A catalog or translation chunk owns localization realizations; the
+    // reverse named-message index identifies exactly which analyzed sources
+    // must be rebound when those realizations change.
+    bool replace_localization(const std::string& path,
+                              const std::optional<RoomSessionSnapshot>& state,
+                              const std::map<std::string, SourceAnalysis>& analyses)
+    {
+        const bool catalog = path == "i18n/messages.yaml";
+        constexpr std::string_view prefix = "i18n/locales/";
+        if (!catalog && (!path.starts_with(prefix) || !path.ends_with(".yaml")))
+            return false;
+        const auto locale =
+            catalog ? std::string{} : path.substr(prefix.size(), path.size() - prefix.size() - 5);
+        if ((!catalog && (!locales.contains(locale) || locale == source_locale)) ||
+            (catalog && !state) || (state && !state->valid) || incomplete.contains(path))
+            return false;
+        const auto value = state ? Json::parse(state->source_json) : Json::object();
+        if (!value.is_object())
+            return false;
+        std::set<std::string> changed_ids, changed_keys;
+        auto next_labels = message_labels;
+        auto next_ids = message_ids;
+        std::set<std::string> next_translations;
+        if (catalog) {
+            next_labels.clear();
+            next_ids.clear();
+            if (value.contains("messages") && value.at("messages").is_object())
+                for (const auto& entry : value.at("messages").object_range()) {
+                    const auto key = member_string(entry.value(), "key");
+                    if (!key.empty()) {
+                        next_labels[entry.key()] = key;
+                        next_ids[key] = entry.key();
+                    }
+                }
+            for (const auto& [id, key] : message_labels)
+                if (!next_labels.contains(id) || next_labels.at(id) != key) {
+                    changed_ids.insert(id);
+                    changed_keys.insert(key);
+                }
+            for (const auto& [id, key] : next_labels)
+                if (!message_labels.contains(id) || message_labels.at(id) != key) {
+                    changed_ids.insert(id);
+                    changed_keys.insert(key);
+                }
+            for (const auto& [key, id] : message_ids)
+                if (!next_ids.contains(key) || next_ids.at(key) != id)
+                    changed_keys.insert(key);
+            for (const auto& [key, id] : next_ids)
+                if (!message_ids.contains(key) || message_ids.at(key) != id)
+                    changed_keys.insert(key);
+        } else {
+            for (const auto& entry : value.object_range())
+                next_translations.insert(entry.key());
+            const auto previous = translation_ids.find(locale);
+            const std::set<std::string> empty;
+            const auto& old_ids = previous == translation_ids.end() ? empty : previous->second;
+            std::set_symmetric_difference(old_ids.begin(), old_ids.end(), next_translations.begin(),
+                                          next_translations.end(),
+                                          std::inserter(changed_ids, changed_ids.end()));
+            for (const auto& id : changed_ids)
+                if (message_labels.contains(id))
+                    changed_keys.insert(message_labels.at(id));
+        }
+
+        auto delta = empty_graph_delta();
+        for (const auto& id : changed_ids) {
+            for (const auto& lang : locales) {
+                if (!catalog && lang != locale)
+                    continue;
+                const auto key = localization_key(lang, id);
+                const auto identity = key.to_string();
+                const auto existing = nodes.find(identity);
+                const auto label = next_labels.find(id);
+                const auto translations = translation_ids.find(lang);
+                const bool translated = !catalog && lang == locale
+                                            ? next_translations.contains(id)
+                                            : translations != translation_ids.end() &&
+                                                  translations->second.contains(id);
+                Builder next;
+                if (label != next_labels.end() && (lang == source_locale || translated))
+                    next.node(key,
+                              lang == source_locale
+                                  ? "/localization/messages/" + escape_pointer(id) + "/source"
+                                  : "/localization/translations/" + escape_pointer(lang) + "/" +
+                                        escape_pointer(id),
+                              label->second);
+                if (existing != nodes.end() && !next.nodes.empty() &&
+                    existing->second == next.nodes[0])
+                    continue;
+                if (existing != nodes.end()) {
+                    delta["nodes"]["removed"].push_back(existing->second);
+                    text_environment.node_keys.erase(identity);
+                }
+                if (!next.nodes.empty()) {
+                    delta["nodes"]["added"].push_back(next.nodes[0]);
+                    text_environment.node_keys.insert(identity);
+                }
+            }
+        }
+        message_ids = std::move(next_ids);
+        std::set<std::string> affected_sources;
+        for (const auto& key : changed_keys)
+            if (const auto consumers = message_consumers.find(key);
+                consumers != message_consumers.end())
+                affected_sources.insert(consumers->second.begin(), consumers->second.end());
+        std::map<std::string, TextGraphContribution> replacements;
+        for (const auto& source : affected_sources) {
+            const auto& previous = text_contributions.at(source);
+            const auto analysis = analyses.find(source);
+            if (analysis == analyses.end() || analysis->second.source_revision != previous.revision)
+                return false;
+            if (previous.bindings != text_graph_bindings(previous, text_context()))
+                replacements.emplace(source, project_text_graph(source, analysis->second,
+                                                                previous.owners, text_context()));
+        }
+        if (!replace_texts(replacements, delta))
+            return false;
+        message_labels = std::move(next_labels);
+        if (!catalog)
+            translation_ids.insert_or_assign(locale, std::move(next_translations));
+        if (state)
+            localization_fragments.insert_or_assign(
+                path, LocalizationFragment{"working:" + state->source_json, value, true});
+        else
+            localization_fragments.erase(path);
+        bool changed = false;
+        for (const auto* name : {"nodes", "edges", "occurrences", "diagnostics"})
+            changed |= !delta.at(name).at("removed").empty() || !delta.at(name).at("added").empty();
+        if (changed)
+            publish_change(std::move(delta));
         return true;
     }
 
@@ -1176,8 +2021,10 @@ std::string ProjectSession::semantic_graph(std::uint64_t expected_revision,
         ++resident.generation;
         resident.body = std::move(body);
         resident.encoded_body = std::move(encoded);
-        resident.initialize_indexes();
     }
+    // Even an evidence-identical rebuild may redistribute contributor
+    // ownership. Refresh the private indexes independently of generation.
+    resident.initialize_indexes();
     resident.supplemental_sources.clear();
     const auto verified = source_authority_->scoped_revisions();
     if (!verified)
@@ -1223,11 +2070,32 @@ void ProjectSession::advance_semantic_graph_after_patch(const std::set<std::stri
         resident.valid = false;
         return;
     }
+    if (affected.size() == 1 && affected.begin()->starts_with("i18n/")) {
+        const auto& path = *affected.begin();
+        if (!source_authority_->fence() ||
+            !resident.replace_localization(path, record_snapshot(path), text_analysis_cache_)) {
+            resident.valid = false;
+            return;
+        }
+        resident.stamp(working_revision_);
+        return;
+    }
+    if (affected.size() == 1 && affected.contains("project")) {
+        if (!source_authority_->fence() ||
+            !resident.replace_manifest(source_->snapshot(), text_analysis_cache_)) {
+            resident.valid = false;
+            return;
+        }
+        resident.stamp(working_revision_);
+        return;
+    }
     // Existing records with unchanged source inputs can replace their
     // structural contribution without rebuilding text-source assembly.
     // New/deleted identities, manifest, localization and source ownership
     // changes require re-evaluation of their other contributors.
     std::map<std::string, RecordGraphContribution> replacements;
+    std::optional<std::string> changed_inline;
+    bool structural_change = false;
     for (const auto& owner : affected) {
         const auto family = owner.substr(0, owner.find('/'));
         if (!collection_known(family)) {
@@ -1237,15 +2105,37 @@ void ProjectSession::advance_semantic_graph_after_patch(const std::set<std::stri
         const auto old = resident.records.find(owner);
         const auto state = record_snapshot(owner);
         if (old == resident.records.end() || !state) {
-            resident.valid = false;
-            return;
+            // A record identity with no physical or inline source ownership
+            // can enter/leave the resident graph independently. The reverse
+            // literal index handles its lexical consumers, and incoming_edges
+            // handles the missing-target diagnostics of typed references.
+            if (family == "assets" || family == "scripts" || family == "layouts" ||
+                (old == resident.records.end() && !state) ||
+                (old != resident.records.end() &&
+                 (!old->second.record.is_object() || !old->second.text_inputs.empty()))) {
+                resident.valid = false;
+                return;
+            }
+            RecordGraphContribution next{.present = false};
+            if (state) {
+                next = record_contribution(owner, *state);
+                if (const auto inputs = graph_text_owner_inputs_.find(owner);
+                    inputs != graph_text_owner_inputs_.end())
+                    next.text_inputs = inputs->second;
+                if (!next.record.is_object() || !next.text_inputs.empty()) {
+                    resident.valid = false;
+                    return;
+                }
+            }
+            structural_change = true;
+            replacements.emplace(owner, std::move(next));
+            continue;
         }
         auto next = record_contribution(owner, *state);
         if (const auto inputs = graph_text_owner_inputs_.find(owner);
             inputs != graph_text_owner_inputs_.end())
             next.text_inputs = inputs->second;
         if (!old->second.record.is_object() || !next.record.is_object() ||
-            old->second.text_inputs != next.text_inputs ||
             ((family == "assets" || family == "scripts") &&
              (old->second.valid != next.valid ||
               record_source_target(old->second) != record_source_target(next))) ||
@@ -1253,17 +2143,112 @@ void ProjectSession::advance_semantic_graph_after_patch(const std::set<std::stri
             resident.valid = false;
             return;
         }
+        structural_change |= old->second.valid != next.valid ||
+                             old->second.graph.nodes != next.graph.nodes ||
+                             old->second.graph.edges != next.graph.edges ||
+                             old->second.graph.diagnostics != next.graph.diagnostics;
+        if (old->second.text_inputs != next.text_inputs) {
+            // Existing inline bytes are independent from the structural
+            // contribution when owner/path membership and graph evidence
+            // stay identical. Source retargeting or mixed structural edits
+            // still need the wider contribution transaction.
+            if (old->second.text_inputs.size() != next.text_inputs.size()) {
+                resident.valid = false;
+                return;
+            }
+            for (const auto& [path, content] : next.text_inputs) {
+                const auto before = old->second.text_inputs.find(path);
+                if (before == old->second.text_inputs.end()) {
+                    resident.valid = false;
+                    return;
+                }
+                if (before->second == content)
+                    continue;
+                if (!path.starts_with("inline/") || changed_inline) {
+                    resident.valid = false;
+                    return;
+                }
+                changed_inline = path;
+            }
+        }
         replacements.emplace(owner, std::move(next));
     }
-    if (!resident.replace_records(replacements)) {
+    if (changed_inline) {
+        const auto analysis = text_analysis_cache_.find(*changed_inline);
+        const auto source = inline_text_sources_.find(*changed_inline);
+        const auto owners = text_source_owners_.find(*changed_inline);
+        const auto previous = resident.text_contributions.find(*changed_inline);
+        if (structural_change || analysis == text_analysis_cache_.end() ||
+            source == inline_text_sources_.end() ||
+            analysis->second.source_text != source->second || owners == text_source_owners_.end() ||
+            previous == resident.text_contributions.end() ||
+            previous->second.owners != owners->second || !source_authority_->fence() ||
+            !resident.replace_text(*changed_inline, analysis->second)) {
+            resident.valid = false;
+            return;
+        }
+        for (auto& [owner, next] : replacements)
+            resident.records.at(owner) = std::move(next);
+        resident.stamp(working_revision_);
+        return;
+    }
+    if (!resident.replace_records(replacements, text_analysis_cache_)) {
         resident.valid = false;
         return;
     }
     resident.stamp(working_revision_);
 }
 
+void ProjectSession::advance_semantic_graph_after_text(const std::string& path)
+{
+    if (!semantic_graph_ || !semantic_graph_->valid)
+        return;
+    auto& resident = *semantic_graph_;
+    try {
+        if (resident.revision + 1 != working_revision_ ||
+            resident.source_generation != source_authority_->revision_generation() ||
+            resident.watch_epoch != source_authority_->watch_epoch() ||
+            !source_authority_->fence()) {
+            resident.valid = false;
+            return;
+        }
+        const auto* revisions = source_authority_->verified_revisions_view();
+        const auto analysis = text_analysis_cache_.find(path);
+        const auto owners = text_source_owners_.find(path);
+        const auto previous = resident.text_contributions.find(path);
+        if (!revisions || !revisions->contains(path) || analysis == text_analysis_cache_.end() ||
+            owners == text_source_owners_.end() || previous == resident.text_contributions.end() ||
+            previous->second.owners != owners->second) {
+            resident.valid = false;
+            return;
+        }
+        const bool physical = revisions->at(path).starts_with("physical:");
+        if (!text_source_overlays_.contains(path)) {
+            const auto actual = physical ? exact_source_revision(read_contained_source(root_, path))
+                                         : revisions->at(path);
+            if (actual != analysis->second.source_revision) {
+                resident.valid = false;
+                return;
+            }
+        }
+        if (!source_authority_->fence() || !resident.replace_text(path, analysis->second)) {
+            resident.valid = false;
+            return;
+        }
+        if (physical && !text_source_overlays_.contains(path))
+            resident.supplemental_sources.insert_or_assign(path, analysis->second.source_revision);
+        else
+            resident.supplemental_sources.erase(path);
+        resident.stamp(working_revision_);
+    } catch (const std::exception&) {
+        // An optional graph optimization must not reject a committed edit.
+        resident.valid = false;
+    }
+}
+
 std::string ProjectSession::rebuild_semantic_graph(std::uint64_t expected_revision)
 {
+    count_validation_work<WorkCounter::GraphFullAssemblies>();
     if (expected_revision != working_revision_)
         throw std::runtime_error("Stale native semantic graph working revision.");
     // The observer is authoritative for external mutations, independently of
@@ -1278,6 +2263,21 @@ std::string ProjectSession::rebuild_semantic_graph(std::uint64_t expected_revisi
     auto verified = source_authority_->scoped_revisions();
     if (!verified || source_authority_->uncertain())
         throw std::runtime_error("Native semantic graph has no complete source proof.");
+    // The saved-source observer can be newer than an opened editor owner.
+    // Do not combine that owner's previous working value with a newer disk
+    // proof. The normal reconciliation command must settle it first.
+    const auto require_current_baseline = [&](const RoomSession& session) {
+        const auto path = session.source_path().lexically_relative(root_).generic_string();
+        const auto observed = verified->find(path);
+        const auto revision = observed == verified->end() ? "absent" : observed->second;
+        if (session.snapshot().disk_source_revision != revision)
+            throw std::runtime_error("Native graph owner requires source reconciliation: " + path);
+    };
+    require_current_baseline(*source_);
+    for (const auto& [_, session] : records_)
+        require_current_baseline(*session);
+    for (const auto& [_, session] : deleted_records_)
+        require_current_baseline(*session);
 
     Json response = Json::object();
     response["workingRevision"] = working_revision_;
@@ -1296,6 +2296,7 @@ std::string ProjectSession::rebuild_semantic_graph(std::uint64_t expected_revisi
     std::map<std::string, Json> records;
     const auto disk_records = reconciliation_disk_record_snapshots();
     std::map<std::string, std::string> message_ids;
+    std::map<std::string, std::string> message_labels;
     std::set<std::string> locales;
     std::string source_locale;
     const auto localization_source = [&](const std::string& path,
@@ -1368,6 +2369,7 @@ std::string ProjectSession::rebuild_semantic_graph(std::uint64_t expected_revisi
                 if (key.empty())
                     continue;
                 message_ids[key] = id;
+                message_labels[id] = key;
                 for (const auto& locale : locales)
                     if (locale == source_locale || actual_translations[locale].contains(id))
                         graph.node(localization_key(locale, id),
@@ -1423,8 +2425,15 @@ std::string ProjectSession::rebuild_semantic_graph(std::uint64_t expected_revisi
     }
     // Schema-admitted Trait definitions and fixed Project fields are distinct
     // graph identities; they are not synthesized from lexical source matches.
-    if (const auto traits = records_.find("traits"); traits != records_.end()) {
-        const auto& state = traits->second->snapshot();
+    const auto trait_state = [&]() -> std::optional<RoomSessionSnapshot> {
+        if (const auto traits = records_.find("traits"); traits != records_.end())
+            return traits->second->snapshot();
+        if (const auto disk = disk_records.find("traits"); disk != disk_records.end())
+            return disk->second;
+        return std::nullopt;
+    }();
+    if (trait_state) {
+        const auto& state = *trait_state;
         if (!state.valid)
             incomplete.push_back("traits");
         if (!state.normalized_json.empty()) {
@@ -1449,14 +2458,6 @@ std::string ProjectSession::rebuild_semantic_graph(std::uint64_t expected_revisi
                     }
                 }
         }
-    } else if (const auto disk = disk_records.find("traits");
-               disk != disk_records.end() && !disk->second.normalized_json.empty()) {
-        // Disk contributor existence and shape are covered by native validation.
-        const auto value = Json::parse(disk->second.normalized_json);
-        if (value.is_object())
-            for (const auto& trait : value.object_range())
-                graph.node(trait_key(trait.key()), "/traits/" + escape_pointer(trait.key()),
-                           trait.key());
     }
     for (const auto& [owner, contribution] : contributions) {
         for (const auto& node : contribution.graph.nodes.array_range())
@@ -1469,86 +2470,18 @@ std::string ProjectSession::rebuild_semantic_graph(std::uint64_t expected_revisi
     // ProjectSession::snapshot() aggregates validation of all working records.
     // A malformed Room must not make manifest-owned references appear
     // incomplete: the manifest has its own independent validation state.
-    const auto manifest = source_->snapshot();
-    if (!manifest.valid)
+    auto manifest_graph = manifest_contribution(source_->snapshot());
+    if (!manifest_graph.valid)
         incomplete.push_back("project");
-    if (!manifest.source_json.empty()) {
-        try {
-            const auto manifest_json = Json::parse(
-                manifest.valid && !manifest.normalized_json.empty() ? manifest.normalized_json
-                                                                    : manifest.source_json);
-            for (const auto* field : {"settings", "project", "localization"}) {
-                if (manifest_json.contains(field)) {
-                    graph.node(project_key("/" + std::string(field)), "/" + std::string(field),
-                               field);
-                    walk(manifest_json.at(field), "/" + std::string(field),
-                         project_key("/" + std::string(field)), graph);
-                }
-            }
-            // Every fixed Project setting has a stable path independent of
-            // whether the authored YAML explicitly includes its default.
-            for (const char* field :
-                 {"/settings/display", "/settings/accessibility", "/settings/text/defaultFont",
-                  "/settings/text/fontStack", "/settings/ui/systemLayouts/game-hud",
-                  "/settings/ui/systemLayouts/pause-menu", "/settings/inventory/defaultLayout",
-                  "/settings/interaction/defaultVerbMenuLayout", "/localization/defaultLocale",
-                  "/localization/sourceLocale"}) {
-                graph.node(project_key(field), field, field);
-            }
-            if (manifest_json.contains("entrypoint")) {
-                const auto& entry = manifest_json.at("entrypoint");
-                const auto family = member_string(entry, "kind");
-                const auto id = member_string(entry, "id");
-                graph.node(project_key("/entrypoint"), "/entrypoint", "Entry point");
-                const auto collection = family == "room"       ? "rooms"
-                                        : family == "scene"    ? "scenes"
-                                        : family == "dialogue" ? "dialogues"
-                                                               : "";
-                if (*collection && !id.empty())
-                    graph.edge(
-                        project_key("/entrypoint"), record_key(collection, id), "/entrypoint",
-                        "/" + std::string(collection) + "/" + escape_pointer(id), "entrypoint");
-            }
-            if (manifest_json.contains("bootstrapModule")) {
-                graph.node(project_key("/bootstrapModule"), "/bootstrapModule", "Bootstrap module");
-                walk(manifest_json.at("bootstrapModule"), "/bootstrapModule",
-                     project_key("/bootstrapModule"), graph);
-            }
-            for (const auto& [owner, record] : records) {
-                if (!owner.starts_with("rooms/"))
-                    continue;
-                const auto key = record_key("rooms", owner.substr(sizeof("rooms/") - 1));
-                for (const char* field :
-                     {"/settings/display", "/settings/accessibility", "/settings/text/defaultFont",
-                      "/settings/text/fontStack", "/settings/ui/systemLayouts/game-hud"})
-                    graph.edge(key, project_key(field), "/" + owner, field, "explicit-ref");
-            }
-        } catch (...) {
-            incomplete.push_back("project");
-        }
-    }
+    for (const auto& node : manifest_graph.graph.nodes.array_range())
+        if (graph.node_keys.insert(node.at("keyText").as<std::string>()).second)
+            graph.nodes.push_back(node);
+    for (const auto& edge : manifest_graph.graph.edges.array_range())
+        if (graph.edge_ids.insert(edge.at("id").as<std::string>()).second)
+            graph.edges.push_back(edge);
     Json occurrences = Json::array();
     std::map<std::string, std::string> supplemental_sources;
-    std::map<std::string, std::string> named_cursors;
-    if (!manifest.normalized_json.empty()) {
-        const auto effective = Json::parse(manifest.normalized_json);
-        if (effective.contains("settings") && effective.at("settings").is_object()) {
-            const auto& settings = effective.at("settings");
-            if (settings.contains("cursors") && settings.at("cursors").is_object() &&
-                settings.at("cursors").contains("named") &&
-                settings.at("cursors").at("named").is_array()) {
-                const auto& named = settings.at("cursors").at("named");
-                for (std::size_t i = 0; i < named.size(); ++i) {
-                    const auto id = member_string(named[i], "id");
-                    if (id.empty())
-                        continue;
-                    const auto pointer = "/settings/cursors/named/" + std::to_string(i) + "/id";
-                    graph.node(project_key(pointer), pointer, id);
-                    named_cursors[id] = pointer;
-                }
-            }
-        }
-    }
+    const auto& named_cursors = manifest_graph.named_cursors;
     std::map<std::string, std::vector<Json>> source_targets;
     for (const auto& [owner, record] : records) {
         const auto slash = owner.find('/');
@@ -1587,6 +2520,8 @@ std::string ProjectSession::rebuild_semantic_graph(std::uint64_t expected_revisi
             response["sourceOwners"][path].push_back(owner);
     }
     const auto staged_text_sources = staged_layout_text_sources();
+    semantic_graph_->nontext_edges = graph.edge_ids;
+    std::set<std::string> admitted_text;
     for (const auto& [path, analysis] : source_analyses()) {
         const auto inlined = inline_text_sources_.find(path);
         const auto overlay = text_source_overlays_.find(path);
@@ -1620,232 +2555,23 @@ std::string ProjectSession::rebuild_semantic_graph(std::uint64_t expected_revisi
         const auto owner_it = text_source_owners_.find(path);
         if (owner_it == text_source_owners_.end())
             continue;
-        for (const auto& cursor : analysis.cursors) {
-            const auto found = named_cursors.find(cursor.name);
-            if (found == named_cursors.end())
-                continue; // system cursors are not named Project references
-            const auto target = project_key(found->second);
-            for (const auto& owner : owner_it->second) {
-                const auto slash = owner.find('/');
-                if (slash == std::string::npos || !collection_known(owner.substr(0, slash)))
-                    continue;
-                const auto source_key = record_key(owner.substr(0, slash), owner.substr(slash + 1));
-                if (!graph.node_keys.contains(source_key.to_string()))
-                    continue;
-                graph.edge(source_key, target, "/" + owner, found->second,
-                           "source-recognized-reference");
-                Json occurrence = Json::object();
-                occurrence["ownerPath"] = "/" + owner;
-                occurrence["sourceUrl"] = "project:/" + path;
-                occurrence["sourceRevision"] = analysis.source_revision;
-                occurrence["line"] = cursor.line;
-                occurrence["column"] = cursor.column;
-                occurrence["value"] = cursor.name;
-                occurrence["classification"] = "exact-manual";
-                occurrence["recognizedBy"] = "native.rcss-named-cursor";
-                occurrence["target"] = target;
-                occurrences.push_back(std::move(occurrence));
-            }
-        }
-        std::set<std::size_t> recognized_literal_starts;
-        for (const auto& reference : analysis.recognized_references) {
-            if (reference.id.empty())
-                continue;
-            Json target = Json::null();
-            std::string target_path;
-            if (reference.collection == "cursor") {
-                const auto cursor = named_cursors.find(reference.id);
-                if (cursor == named_cursors.end())
-                    continue;
-                target_path = cursor->second;
-                target = project_key(target_path);
-            } else if (collection_known(reference.collection)) {
-                target = record_key(reference.collection, reference.id);
-                target_path = "/" + reference.collection + "/" + escape_pointer(reference.id);
-            } else
-                continue;
-            bool recognized = false;
-            for (const auto& owner : owner_it->second) {
-                const auto slash = owner.find('/');
-                if (slash == std::string::npos || !collection_known(owner.substr(0, slash)))
-                    continue;
-                if ((reference.recognized_by == "noveltea.script-module-import" ||
-                     reference.recognized_by == "noveltea.room-hook-module") &&
-                    !owner.starts_with("scripts/"))
-                    continue;
-                const auto source_key = record_key(owner.substr(0, slash), owner.substr(slash + 1));
-                if (!graph.node_keys.contains(source_key.to_string()))
-                    continue;
-                recognized = true;
-                const bool imports = reference.recognized_by == "noveltea.script-module-import" ||
-                                     reference.recognized_by == "noveltea.room-hook-module";
-                graph.edge(source_key, target, "/" + owner, target_path, "lua-recognized-reference",
-                           "blocked", imports ? "lua-import" : "lua-identity");
-                Json occurrence = Json::object();
-                occurrence["ownerPath"] = "/" + owner;
-                occurrence["sourceUrl"] = "project:/" + path;
-                occurrence["sourceRevision"] = analysis.source_revision;
-                occurrence["line"] = reference.line;
-                occurrence["column"] = reference.column;
-                occurrence["startUtf16"] = reference.start_utf16;
-                occurrence["endUtf16"] = reference.end_utf16;
-                occurrence["value"] = reference.id;
-                occurrence["classification"] = "exact-manual";
-                occurrence["recognizedBy"] = reference.recognized_by;
-                occurrence["target"] = target;
-                // The existing source rewrite mutator requires exact inner
-                // UTF-16 offsets and expected text. Only unescaped text
-                // literals in a single-owned physical file are eligible.
-                if (!path.starts_with("inline/") && owner_it->second.size() == 1 &&
-                    reference.expected_text && reference.end_utf16 <= analysis.source_text.size() &&
-                    std::all_of(analysis.source_text.begin(),
-                                analysis.source_text.begin() + reference.end_utf16,
-                                [](unsigned char c) { return c < 128; }) &&
-                    analysis.source_text.substr(reference.start_utf16,
-                                                reference.end_utf16 - reference.start_utf16) ==
-                        *reference.expected_text) {
-                    occurrence["classification"] = "exact-rewriteable";
-                    occurrence["rewriteRange"] = Json::object();
-                    occurrence["rewriteRange"]["startUtf16"] = reference.start_utf16;
-                    occurrence["rewriteRange"]["endUtf16"] = reference.end_utf16;
-                    occurrence["rewriteRange"]["expectedText"] = *reference.expected_text;
-                }
-                occurrences.push_back(std::move(occurrence));
-            }
-            if (recognized)
-                recognized_literal_starts.insert(reference.expected_text ? reference.start_utf16 - 1
-                                                                         : reference.start_utf16);
-        }
-        for (const auto& reference : analysis.references) {
-            // A Project-absolute URL recognized by the analyzer can bind to
-            // a unique native record source. Relative RML template names
-            // and ambiguous shared paths never acquire authoritative edges.
-            if (!reference.target.starts_with("project:/"))
-                continue;
-            const auto source_path = reference.target.substr(sizeof("project:/") - 1);
-            const auto found = source_targets.find(source_path);
-            if (found == source_targets.end())
-                continue;
-            if (found->second.size() != 1) {
-                graph.diagnostic("/" + path, "native.graph.ambiguous_source_target",
-                                 "Recognized Project text path resolves to multiple records.");
-                continue;
-            }
-            const auto& target = found->second.front();
-            const auto target_path = "/" + member_string(target, "collection") + "/" +
-                                     escape_pointer(member_string(target, "id"));
-            for (const auto& owner : owner_it->second) {
-                const auto split = owner.find('/');
-                if (split == std::string::npos || !collection_known(owner.substr(0, split)))
-                    continue;
-                const auto origin = record_key(owner.substr(0, split), owner.substr(split + 1));
-                if (!graph.node_keys.contains(origin.to_string()))
-                    continue;
-                graph.edge(origin, target, "/" + owner, target_path, "source-recognized-reference",
-                           "blocked", reference.kind);
-                Json occurrence = Json::object();
-                occurrence["ownerPath"] = "/" + owner;
-                occurrence["sourceUrl"] = "project:/" + path;
-                occurrence["sourceRevision"] = analysis.source_revision;
-                occurrence["line"] = reference.line;
-                occurrence["column"] = reference.column;
-                occurrence["value"] = reference.target;
-                occurrence["classification"] = "exact-manual";
-                occurrence["recognizedBy"] = "native." + reference.kind;
-                occurrence["target"] = target;
-                occurrences.push_back(std::move(occurrence));
-            }
-        }
-        std::set<std::size_t> named_literal_starts;
-        for (const auto& message : analysis.messages) {
-            if (!message.lua_call || message.kind != "named")
-                continue;
-            const auto found = message_ids.find(message.source);
-            if (found == message_ids.end())
-                continue;
-            if (message.source_start_utf16)
-                named_literal_starts.insert(*message.source_start_utf16);
-            for (const auto& owner : owner_it->second) {
-                const auto split = owner.find('/');
-                if (split == std::string::npos || !collection_known(owner.substr(0, split)))
-                    continue;
-                const auto source_key = record_key(owner.substr(0, split), owner.substr(split + 1));
-                if (!graph.node_keys.contains(source_key.to_string()))
-                    continue;
-                for (const auto& locale : locales) {
-                    const auto target = localization_key(locale, found->second);
-                    if (!graph.node_keys.contains(target.to_string()))
-                        continue;
-                    const auto target_path =
-                        locale == source_locale
-                            ? "/localization/messages/" + escape_pointer(found->second) + "/source"
-                            : "/localization/translations/" + escape_pointer(locale) + "/" +
-                                  escape_pointer(found->second);
-                    graph.edge(source_key, target, "/" + owner, target_path, "localization-text");
-                    Json occurrence = Json::object();
-                    occurrence["ownerPath"] = "/" + owner;
-                    occurrence["sourceUrl"] = "project:/" + path;
-                    occurrence["sourceRevision"] = analysis.source_revision;
-                    occurrence["line"] = message.line;
-                    occurrence["column"] = message.column;
-                    if (message.source_start_utf16 && message.source_end_utf16) {
-                        occurrence["startUtf16"] = *message.source_start_utf16;
-                        occurrence["endUtf16"] = *message.source_end_utf16;
-                    }
-                    occurrence["value"] = message.source;
-                    occurrence["classification"] = "exact-manual";
-                    occurrence["recognizedBy"] = "native.Text.msg";
-                    // A safe rewrite range is an analyzer-owned literal in a
-                    // single-owner physical source, with an exact unescaped
-                    // quoted lexeme. Multi-owner/inline/Unicode-offset cases
-                    // remain manual rather than guessing at YAML byte offsets.
-                    if (!path.starts_with("inline/") && owner_it->second.size() == 1 &&
-                        message.source_start_utf16 && message.source_end_utf16 &&
-                        *message.source_end_utf16 <= analysis.source_text.size() &&
-                        std::all_of(analysis.source_text.begin(),
-                                    analysis.source_text.begin() + *message.source_end_utf16,
-                                    [](unsigned char c) { return c < 128; })) {
-                        const auto span = analysis.source_text.substr(
-                            *message.source_start_utf16,
-                            *message.source_end_utf16 - *message.source_start_utf16);
-                        if (span == "'" + message.source + "'" ||
-                            span == "\"" + message.source + "\"") {
-                            occurrence["classification"] = "exact-rewriteable";
-                            occurrence["rewriteRange"] = Json::object();
-                            occurrence["rewriteRange"]["startUtf16"] = *message.source_start_utf16;
-                            occurrence["rewriteRange"]["endUtf16"] = *message.source_end_utf16;
-                            occurrence["rewriteRange"]["expectedText"] = span;
-                        }
-                    }
-                    occurrence["target"] = target;
-                    occurrences.push_back(std::move(occurrence));
-                }
-            }
-        }
-        for (const auto& literal : analysis.lua_literals) {
-            if (named_literal_starts.contains(literal.start_utf16) ||
-                recognized_literal_starts.contains(literal.start_utf16))
-                continue;
-            const auto targets = graph.identities.find(literal.value);
-            if (targets == graph.identities.end())
-                continue;
-            for (const auto& owner : owner_it->second)
-                for (const auto& target : targets->second) {
-                    Json occurrence = Json::object();
-                    occurrence["ownerPath"] = "/" + owner;
-                    occurrence["sourceUrl"] = "project:/" + path;
-                    occurrence["sourceRevision"] = analysis.source_revision;
-                    occurrence["line"] = literal.line;
-                    occurrence["column"] = literal.column;
-                    occurrence["startUtf16"] = literal.start_utf16;
-                    occurrence["endUtf16"] = literal.end_utf16;
-                    occurrence["value"] = literal.value;
-                    occurrence["classification"] = "possible-lexical";
-                    occurrence["target"] = target;
-                    occurrences.push_back(std::move(occurrence));
-                }
-        }
+        admitted_text.insert(path);
+        const TextGraphEnvironment context{graph,       named_cursors, source_targets,
+                                           message_ids, locales,       source_locale};
+        auto& cached = semantic_graph_->text_contributions[path];
+        if (cached.revision != analysis.source_revision || cached.owners != owner_it->second ||
+            cached.bindings != text_graph_bindings(cached, context))
+            cached = project_text_graph(path, analysis, owner_it->second, context);
+        for (const auto& edge : cached.graph.edges.array_range())
+            if (graph.edge_ids.insert(edge.at("id").as<std::string>()).second)
+                graph.edges.push_back(edge);
+        for (const auto& diagnostic : cached.graph.diagnostics.array_range())
+            graph.diagnostics.push_back(diagnostic);
+        for (const auto& occurrence : cached.occurrences.array_range())
+            occurrences.push_back(occurrence);
     }
+    std::erase_if(semantic_graph_->text_contributions,
+                  [&](const auto& entry) { return !admitted_text.contains(entry.first); });
     const auto last = observe_sources();
     if (last.full_rescan || (!last.authoritative && !last.scoped_authority) ||
         !last.delta_revisions.empty() || source_authority_->scoped_revisions() != verified ||
@@ -1887,13 +2613,18 @@ std::string ProjectSession::rebuild_semantic_graph(std::uint64_t expected_revisi
                     [](const Json& node) { return node.at("keyText").as<std::string>(); });
     sort_json_array(graph.edges, [](const Json& edge) { return edge.at("id").as<std::string>(); });
     sort_json_array(graph.diagnostics, diagnostic_order);
-    sort_json_array(occurrences, [](const Json& item) {
-        return item.at("sourceUrl").as<std::string>() + "|" +
-               item.at("ownerPath").as<std::string>() + "|" + item.at("target").to_string() + "|" +
-               std::to_string(item.at("line").as<std::size_t>()) + "|" +
-               std::to_string(item.at("column").as<std::size_t>()) + "|" +
-               item.at("classification").as<std::string>();
-    });
+    sort_json_array(occurrences, occurrence_order);
+    auto& resident = *semantic_graph_;
+    resident.text_environment.node_keys = std::move(graph.node_keys);
+    resident.text_environment.identities = std::move(graph.identities);
+    resident.named_cursors = named_cursors;
+    resident.manifest_graph = std::move(manifest_graph);
+    resident.source_targets = std::move(source_targets);
+    resident.message_ids = std::move(message_ids);
+    resident.message_labels = std::move(message_labels);
+    resident.translation_ids = std::move(actual_translations);
+    resident.locales = std::move(locales);
+    resident.source_locale = std::move(source_locale);
     response["incompleteOwners"] = std::move(incomplete);
     response["nodes"] = std::move(graph.nodes);
     response["edges"] = std::move(graph.edges);

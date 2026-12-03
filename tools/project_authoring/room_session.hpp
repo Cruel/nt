@@ -531,6 +531,7 @@ private:
     std::shared_ptr<ResidentSemanticGraph> semantic_graph_;
     void invalidate_semantic_graph();
     void advance_semantic_graph_after_patch(const std::set<std::string>& affected);
+    void advance_semantic_graph_after_text(const std::string& path);
     std::string rebuild_semantic_graph(std::uint64_t expected_revision);
     struct CacheLease;
     void initialize_cache_lease();
