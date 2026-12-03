@@ -100,6 +100,35 @@ the existing realization path.
 The pinned pre-refactor performance workload and comparison contract are documented in
 `docs/architecture/certifications/spatial-2d-baseline.md`.
 
+### Stage realization ownership
+
+`StagePresentationBackend` is the sole candidate coordinator, admission and publication
+authority, revision owner and committed input sample selector. The private engine-layer
+`stage_realizers.hpp` seams operate on candidate-owned output or occurrence resources:
+
+- Canvas (`stage_canvas_realizer.cpp`) prepares flattened groups and camera target leases,
+  owns hierarchical painter ordering and composition, updates group clocks and builds
+  output batches from shared Sprite samples.
+- World (`stage_world_realizer.cpp`) lowers projected primitive/billboard attachments into
+  resource requests, prepares color/depth camera passes and builds indexed mesh commands.
+- Sprite (`stage_sprite_realizer.cpp`) prepares occurrence/attachment resources, dormant
+  epochs, raster/video playback, finite motion and track samples, and shared Material
+  uniform binding. Its tick-local `SpriteClockSample` deduplicates shared decoders across
+  retained revisions; output construction borrows those resources rather than owning a
+  second stream. Fixed and disposable preview sampling use the existing candidate leases.
+- LayoutSurface (`stage_layout_surface_realizer.cpp`) prepares one color producer and
+  optional panel Material producer per occurrence, and binds their leases into World mesh
+  commands using the same Sprite Material uniform binder.
+
+The existing `RealizedStageFrame` owns these resources and passes; the realizers cannot
+commit a frame or retain a revision. They receive only the data and services relevant to
+their work, never an Engine/Renderer or mutable publication context. A new World attachment
+can add its request and command realization beside World, reuse the Sprite and LayoutSurface
+seams when applicable, and contribute candidate-owned passes through the existing RenderHost
+contract. It need not alter Canvas painter ordering, revision retention or input admission.
+Backend-neutral evaluation and the Feature Contract dependency graph remain separate and
+authoritative. No new production library or render pass is implied by these seams.
+
 ## Agent Rules
 
 Keep backend-neutral text/layout/state separate from bgfx submission and platform windowing details.

@@ -458,6 +458,11 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/render/bgfx/web_video_texture.hpp
     engine/src/world_presentation.cpp
     engine/src/stage_presentation.cpp
+    engine/src/stage_realizers.hpp
+    engine/src/stage_sprite_realizer.cpp
+    engine/src/stage_canvas_realizer.cpp
+    engine/src/stage_world_realizer.cpp
+    engine/src/stage_layout_surface_realizer.cpp
     engine/src/stage_input.cpp
     engine/src/stage_transition.cpp
     engine/src/render/material_parameter_value.cpp

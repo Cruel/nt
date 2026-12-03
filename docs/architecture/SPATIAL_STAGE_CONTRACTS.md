@@ -187,6 +187,13 @@ and animation clocks across Camera outputs, retaining predecessor revisions, and
 all candidate viewport outputs together. The Stage snapshot travels with the presentation
 revision through the runtime port and mandatory asset collection. The Renderer submits the
 resulting affine quads in output order with per-output raster clipping and normal quad merging.
+Private Canvas, World, Sprite and LayoutSurface realizers contribute only to the existing
+candidate-owned frame and its pass plans. Sprite resource preparation, playback and Material
+binding are shared across outputs; the per-tick decoder cache is scoped to the retained
+revision traversal, not a camera. Only StagePresentationBackend can admit or publish the
+candidate, retain or retire revisions, or select the committed input sample. See
+[Stage realization ownership](../rendering/OVERVIEW.md#stage-realization-ownership).
+The backend-neutral evaluator and FeatureContractGraph are unchanged by these realization seams.
 The live Room renderer, pointer dispatch and Stage DevTools observations consume the Stage backend.
 Focused Room and authored Stage previews use an isolated StagePresentationBackend.
 The frozen Room adapter retains its resolved visibility acknowledgment while lowering

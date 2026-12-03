@@ -1,0 +1,105 @@
+#include "stage_realizers.hpp"
+
+namespace noveltea::stage_detail {
+
+core::Result<void, core::Diagnostics>
+collect_world_sprites(const core::WorldStageOutputFrame& world,
+                      std::vector<std::pair<StageSpriteKey, core::Visual>>& visuals,
+                      std::set<StageSpriteKey>& panel_material_keys, SurfacePasses& panels,
+                      SurfacePasses& materials, Rect viewport,
+                      core::PresentationSnapshotRevision revision, const SurfaceAllocator& surfaces)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    for (const auto& draw : world.draws) {
+        const StageSpriteKey key{draw.node, draw.attachment_index};
+        auto panel = prepare_layout_surface(panels, materials, draw, viewport, revision, surfaces);
+        if (!panel)
+            return Result::failure(std::move(panel).error());
+        if (const auto* visual = std::get_if<core::Visual>(&draw.attachment)) {
+            visuals.emplace_back(key, *visual);
+        } else {
+            const auto& mesh = std::get<core::Mesh>(draw.attachment);
+            if (draw.layout_surface && draw.layout_surface->material) {
+                if (mesh.material)
+                    return failure<void>(
+                        "stage.layout_surface_material_conflict",
+                        "A LayoutSurface Material and Mesh Material cannot both own the "
+                        "panel binding");
+                panel_material_keys.insert(key);
+            }
+            visuals.emplace_back(
+                key,
+                core::Visual{
+                    .source =
+                        mesh.texture
+                            ? std::optional<core::compiled::Visual>{core::compiled::ImageVisual{
+                                  *mesh.texture}}
+                            : std::nullopt,
+                    .material = draw.layout_surface && draw.layout_surface->material
+                                    ? draw.layout_surface->material
+                                    : mesh.material,
+                    .transparent = mesh.transparent,
+                    .color = std::nullopt});
+        }
+    }
+    return Result::success();
+}
+
+core::Result<void, core::Diagnostics> prepare_world(RealizedStageOutput& realized,
+                                                    core::WorldStageOutputFrame geometry,
+                                                    const core::StageOutputSnapshot& output,
+                                                    const SurfaceAllocator& depth_surfaces)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (!depth_surfaces)
+        return failure<void>("stage.surface_allocator_unavailable",
+                             "World Camera output requires a depth surface allocator");
+    auto surface = depth_surfaces(geometry.viewport);
+    if (!surface)
+        return Result::failure(std::move(surface).error());
+    if (!surface.value())
+        return failure<void>("stage.surface_allocator_invalid",
+                             "World Camera output allocator returned an empty lease");
+    if (const auto* id = std::get_if<core::RenderSurfaceId>(&output.target)) {
+        realized.surface_id = *id;
+        realized.surface = surface.value();
+    }
+    StageSurfacePass pass{std::move(surface).value(), geometry.viewport,
+                          WorldMeshBatch{geometry.matrices, {}}};
+    realized.world.emplace(output, std::move(geometry), std::move(pass));
+    return Result::success();
+}
+void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const SurfacePasses& panels,
+                   SurfacePasses& materials, const Clock& clock)
+{
+    auto& world = *output.world;
+    auto& commands = std::get<WorldMeshBatch>(world.pass.content).commands;
+    commands.clear();
+    for (const auto& draw : world.geometry.draws) {
+        const auto found = sprites.find({draw.node, draw.attachment_index});
+        if (found == sprites.end())
+            continue;
+        const auto& sprite = found->second;
+        WorldMeshCommand command{
+            .shape = draw.shape,
+            .world = draw.world,
+            .uv = sprite.visual.source_uv,
+            .color = multiply_color(sprite.visual.color.value_or(Color{}), sprite.resource.tint),
+            .transparent = draw.transparent,
+            .surface_source = std::nullopt};
+        if (const auto* texture = displayed_texture(sprite)) {
+            command.texture = Texture{texture->handle};
+            command.texture_sampler = texture->sampler;
+        }
+        bind_layout_surface(command, draw, sprite, panels, materials, clock);
+        commands.push_back(std::move(command));
+    }
+    if (!output.surface) {
+        QuadCommand composite;
+        composite.rect = world.geometry.viewport;
+        composite.surface_source = world.pass.target->surface;
+        output.batch.draw(std::move(composite));
+    }
+}
+
+} // namespace noveltea::stage_detail

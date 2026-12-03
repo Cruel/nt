@@ -1,0 +1,110 @@
+#pragma once
+
+#include "noveltea/stage_presentation.hpp"
+
+#include <set>
+
+namespace noveltea::stage_detail {
+
+using Sprites = decltype(RealizedStageFrame::sprites);
+using DormantMotions = decltype(RealizedStageFrame::dormant_motions);
+using SurfacePasses = decltype(RealizedStageFrame::layout_surfaces);
+using SurfaceAllocator = StagePresentationBackend::SurfaceAllocator;
+using Clock = std::optional<core::RuntimeClockUpdate>;
+
+template<class T> core::Result<T, core::Diagnostics> failure(std::string code, std::string message)
+{
+    return core::Result<T, core::Diagnostics>::failure(
+        {{.code = std::move(code), .message = std::move(message)}});
+}
+
+inline std::chrono::microseconds clock_time(const core::RuntimeClockUpdate& clock,
+                                            core::LayoutClockDomain domain)
+{
+    return domain == core::LayoutClockDomain::Gameplay ? clock.gameplay_time
+                                                       : clock.unscaled_presentation_time;
+}
+
+inline std::chrono::microseconds elapsed_since(std::chrono::microseconds now,
+                                               std::optional<std::chrono::microseconds> started)
+{
+    return started && now >= *started ? now - *started : std::chrono::microseconds{0};
+}
+
+const assets::TextureAsset* displayed_texture(const StageSpriteResource& sprite);
+Color multiply_color(Color a, Color b);
+// A single clock tick spans all retained revisions. The decoder cache is
+// private to the sampler and dies at the end of the tick.
+class SpriteClockSample {
+public:
+    bool advance(Sprites& sprites, const core::RuntimeClockUpdate& clock,
+                 core::Diagnostics& diagnostics);
+
+private:
+    std::map<SpriteVideoStream*, std::pair<StageSpriteResource*, bool>> m_streams;
+};
+void seed_fixed_sprite_epochs(Sprites& sprites);
+bool fixed_sprite_sample_ready(const Sprites& sprites, std::uint64_t time_ms);
+core::Result<StageMotionPosition, StageMotionControlError>
+sprite_motion_position(const StageSpriteResource& sprite, const core::RuntimeClockUpdate& clock);
+struct SpriteMotionAnchor {
+    long double phase_ms;
+    bool paused;
+    std::chrono::microseconds time;
+};
+core::Result<SpriteMotionAnchor, StageMotionControlError>
+sprite_motion_anchor(const StageSpriteResource& current, const StageMotionPosition& position,
+                     const StageMotionControl& control, const core::RuntimeClockUpdate& clock);
+void apply_sprite_motion_anchor(StageSpriteResource& sprite, const StageSpriteResource& current,
+                                const SpriteMotionAnchor& anchor);
+core::Result<void, core::Diagnostics> sample_sprite_track(Sprites& sprites, StageSpriteKey key,
+                                                          std::string_view id,
+                                                          std::uint64_t elapsed_ms,
+                                                          const core::CanvasSpriteDraw& draw,
+                                                          QuadCommand& command);
+core::Result<void, core::Diagnostics>
+append_sprite_binding_samples(QuadBatch& samples, const StageSpriteResource& resource,
+                              const core::CanvasSpriteDraw& draw, const QuadCommand& base_command);
+
+core::Result<void, core::Diagnostics>
+prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* dormant,
+               StageSpriteKey key, const core::Visual& visual, bool world, bool panel_material,
+               SpriteResourceResolver& resources, bool refresh_resources, const Clock& clock);
+void prepare_dormant_motions(DormantMotions& dormant, const Sprites& sprites,
+                             const core::StageSnapshot& snapshot, const Sprites* previous,
+                             const DormantMotions* previous_dormant);
+QuadCommand canvas_sprite(const core::CanvasSpriteDraw& draw, StageSpriteResource& sprite,
+                          const core::CanvasStageOutputFrame& geometry, Size viewport,
+                          const Clock& clock, core::Diagnostics& diagnostics, bool sample_media);
+void bind_sprite_material(QuadCommand& command, const core::Visual& visual,
+                          const StageSpriteResource& sprite, Rect viewport, float zoom,
+                          const Clock& clock, bool canvas_clocks);
+core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realized,
+                                                     const core::MountedStage& stage,
+                                                     const core::StageOutputSnapshot& output,
+                                                     std::span<const RealizedStageOutput> previous,
+                                                     SpriteResourceResolver& resources,
+                                                     const SurfaceAllocator& surfaces);
+void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, Size viewport,
+                    const Clock& clock, core::Diagnostics& diagnostics, bool sample_media);
+void sample_canvas_groups(RealizedStageOutput& output, const core::RuntimeClockUpdate& clock);
+core::Result<void, core::Diagnostics> collect_world_sprites(
+    const core::WorldStageOutputFrame& world,
+    std::vector<std::pair<StageSpriteKey, core::Visual>>& visuals,
+    std::set<StageSpriteKey>& panel_material_keys, SurfacePasses& panels, SurfacePasses& materials,
+    Rect viewport, core::PresentationSnapshotRevision revision, const SurfaceAllocator& surfaces);
+core::Result<void, core::Diagnostics> prepare_world(RealizedStageOutput& realized,
+                                                    core::WorldStageOutputFrame geometry,
+                                                    const core::StageOutputSnapshot& output,
+                                                    const SurfaceAllocator& depth_surfaces);
+void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const SurfacePasses& panels,
+                   SurfacePasses& materials, const Clock& clock);
+core::Result<void, core::Diagnostics>
+prepare_layout_surface(SurfacePasses& panels, SurfacePasses& materials, const core::WorldDraw& draw,
+                       Rect viewport, core::PresentationSnapshotRevision revision,
+                       const SurfaceAllocator& surfaces);
+void bind_layout_surface(WorldMeshCommand& command, const core::WorldDraw& draw,
+                         const StageSpriteResource& sprite, const SurfacePasses& panels,
+                         SurfacePasses& materials, const Clock& clock);
+
+} // namespace noveltea::stage_detail
