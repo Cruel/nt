@@ -2764,6 +2764,7 @@ void patch_publication_differential(const std::filesystem::path& fixture)
     require(inverse.snapshot.valid, "Undo-style inverse Patch restores the edited Room value");
 
     const auto prior = project->snapshot();
+    const auto owners_before_failure = project->record_snapshots();
     const auto failed =
         project->patch(project->working_revision(),
                        {{RoomPatch::Operation::Replace, display, "\"Must roll back\""},
@@ -2772,6 +2773,21 @@ void patch_publication_differential(const std::filesystem::path& fixture)
     require(!failed.accepted && failed.snapshot.working_revision == prior.working_revision,
             "Failed multi-owner batch is atomic");
     assert_snapshot(failed.snapshot);
+    const auto owners_after_failure = project->record_snapshots();
+    require(owners_before_failure.size() == owners_after_failure.size(),
+            "Failed Patch preserves the admitted owner set");
+    for (const auto& [owner, before] : owners_before_failure) {
+        const auto& after = owners_after_failure.at(owner);
+        require(before.source_json == after.source_json &&
+                    before.baseline_json == after.baseline_json &&
+                    before.normalized_json == after.normalized_json &&
+                    before.working_revision == after.working_revision &&
+                    before.disk_source_revision == after.disk_source_revision &&
+                    before.dirty == after.dirty &&
+                    before.conflicting_paths == after.conflicting_paths &&
+                    signature(before.diagnostics) == signature(after.diagnostics),
+                "Failed Patch preserves every admitted owner's working and saved state");
+    }
 
     // A physical mutation revokes even an otherwise eligible publication
     // baseline. The existing source CAS must reject an edit against old YAML.

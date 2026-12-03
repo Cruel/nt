@@ -45,6 +45,15 @@ session handle plus `snapshot`, `inspect`, `observe`, `hint`, `coverageLost`,
 Native handles never cross worker IPC and
 all calls are serialized by the worker event loop.
 
+Native Project patches stage owner-local copy-on-write overlays over the
+resident record and pending-deletion maps. The manifest is cloned only for
+manifest edits; an inspected record is cloned only when its owner is touched.
+Layout copy provenance can read an untouched owner without cloning it.
+The batch compares the staged owners with their original working values and
+publishes the overlay only after every operation and applicable physical
+source check succeeds. Failure discards the overlay, leaving the resident
+owners and their revisions unchanged.
+
 For native mutation results, the addon serializes the operation-produced
 Project snapshot and only the record snapshots named by `affectedRecords`.
 Deleted/nonresident owners remain absent; the main working Project merges this

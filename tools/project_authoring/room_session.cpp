@@ -6440,13 +6440,55 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
     }
     // Copy-on-write for the complete batch. A failure in any owner leaves every
     // source, diagnostic, and revision exactly as it was before the command.
-    auto manifest = source_->clone();
-    std::map<std::string, std::unique_ptr<RoomSession>> staged;
-    for (const auto& [owner, session] : records_)
-        staged.emplace(owner, session->clone());
-    std::map<std::string, std::unique_ptr<RoomSession>> staged_deletions;
-    for (const auto& [owner, session] : deleted_records_)
-        staged_deletions.emplace(owner, session->clone());
+    using Sessions = std::map<std::string, std::unique_ptr<RoomSession>>;
+    struct StagedSessions {
+        Sessions& original;
+        Sessions changes;
+
+        const RoomSession* peek(const std::string& owner) const
+        {
+            if (const auto it = changes.find(owner); it != changes.end())
+                return it->second.get();
+            if (const auto it = original.find(owner); it != original.end())
+                return it->second.get();
+            return nullptr;
+        }
+
+        bool contains(const std::string& owner) const { return peek(owner) != nullptr; }
+        Sessions::iterator end() { return changes.end(); }
+        Sessions::iterator find(const std::string& owner)
+        {
+            if (const auto it = changes.find(owner); it != changes.end())
+                return it->second ? it : end();
+            if (const auto it = original.find(owner); it != original.end())
+                return changes.emplace(owner, it->second->clone()).first;
+            return end();
+        }
+
+        std::pair<Sessions::iterator, bool> emplace(const std::string& owner,
+                                                    std::unique_ptr<RoomSession> record)
+        {
+            if (contains(owner))
+                return {find(owner), false};
+            return {changes.insert_or_assign(owner, std::move(record)).first, true};
+        }
+
+        void erase(Sessions::iterator it) { it->second.reset(); }
+        void erase(const std::string& owner) { changes.insert_or_assign(owner, nullptr); }
+
+        void commit()
+        {
+            for (auto it = changes.begin(); it != changes.end();) {
+                auto node = changes.extract(it++);
+                original.erase(node.key());
+                if (node.mapped())
+                    original.insert(std::move(node));
+            }
+        }
+    };
+    std::unique_ptr<RoomSession> manifest;
+    StagedSessions staged{records_, {}};
+    StagedSessions staged_deletions{deleted_records_, {}};
     std::set<std::string> affected;
     try {
         for (const auto& operation : patches) {
@@ -6533,6 +6575,8 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
                 // The remaining top-level paths must belong to the admitted
                 // manifest; a record-family edit must never become an unknown
                 // manifest field by accident.
+                if (!manifest)
+                    manifest = source_->clone();
                 const auto manifest_snapshot = manifest->snapshot();
                 // A sparse manifest can omit an optional top-level field
                 // (notably entrypoint), although the effective Project schema
@@ -6662,43 +6706,37 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
                         if (!companions.empty())
                             companion_origin = archive;
                     }
-                    const auto collect = [&](const auto& sources) {
-                        std::size_t matches = 0;
-                        for (const auto& [source_owner, source] : sources) {
-                            if (!source_owner.starts_with("layouts/"))
+                    const auto collect = [&](const std::string& source_owner,
+                                             const RoomSession* source) {
+                        if (!source)
+                            return false;
+                        std::map<std::string, std::string> source_companions;
+                        for (const char* extension : {"rml", "rcss", "lua"}) {
+                            const auto old_path = source->source_path().parent_path() /
+                                                  (std::string("layout.") + extension);
+                            if (!std::filesystem::exists(old_path) &&
+                                !std::filesystem::is_symlink(old_path))
                                 continue;
-                            if (hint != layout_copy_sources.end() && source_owner != hint->second)
-                                continue;
-                            std::map<std::string, std::string> source_companions;
-                            for (const char* extension : {"rml", "rcss", "lua"}) {
-                                const auto old_path = source->source_path().parent_path() /
-                                                      (std::string("layout.") + extension);
-                                if (!std::filesystem::exists(old_path) &&
-                                    !std::filesystem::is_symlink(old_path))
-                                    continue;
-                                if (std::filesystem::is_symlink(old_path) ||
-                                    !std::filesystem::is_regular_file(old_path))
-                                    throw std::runtime_error("Unsafe Layout companion: " +
-                                                             old_path.string());
-                                if (text_source_overlays_.contains(
-                                        old_path.lexically_relative(root_).generic_string()))
-                                    throw std::runtime_error(
-                                        "Cannot clone a Layout with an unsaved source companion.");
-                                source_companions.emplace(extension, read_bytes(old_path));
-                            }
-                            if (source_companions.empty())
-                                continue;
-                            if (++matches != 1)
+                            if (std::filesystem::is_symlink(old_path) ||
+                                !std::filesystem::is_regular_file(old_path))
+                                throw std::runtime_error("Unsafe Layout companion: " +
+                                                         old_path.string());
+                            if (text_source_overlays_.contains(
+                                    old_path.lexically_relative(root_).generic_string()))
                                 throw std::runtime_error(
-                                    "Ambiguous Layout companion origin; structural patch cannot "
-                                    "infer which source to copy.");
-                            companions = std::move(source_companions);
-                            companion_origin = source_owner;
+                                    "Cannot clone a Layout with an unsaved source companion.");
+                            source_companions.emplace(extension, read_bytes(old_path));
                         }
-                        return matches != 0;
+                        if (source_companions.empty())
+                            return false;
+                        companions = std::move(source_companions);
+                        companion_origin = source_owner;
+                        return true;
                     };
                     if (companions.empty() && hint != layout_copy_sources.end() &&
-                        hint->second != owner && !collect(staged_deletions) && !collect(staged)) {
+                        hint->second != owner &&
+                        !collect(hint->second, staged_deletions.peek(hint->second)) &&
+                        !collect(hint->second, staged.peek(hint->second))) {
                         std::string source_error;
                         auto original = RoomSession::open_record(
                             root_, "layouts", hint->second.substr(sizeof("layouts/") - 1),
@@ -6706,9 +6744,7 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
                         if (!original)
                             throw std::runtime_error("Cannot inspect Layout copy source: " +
                                                      source_error);
-                        std::map<std::string, std::unique_ptr<RoomSession>> source;
-                        source.emplace(hint->second, std::move(original));
-                        collect(source);
+                        collect(hint->second, original.get());
                     }
                 }
                 auto created = RoomSession::stage_new_record(
@@ -6777,22 +6813,22 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
     // A multi-step editor action can modify and restore a field in one batch.
     // Only the final working values, not transient intermediate steps, count.
     affected.clear();
-    if (manifest->snapshot().source_json != source_->snapshot().source_json)
+    if (manifest && manifest->snapshot().source_json != source_->snapshot().source_json)
         affected.insert("project");
-    for (const auto& [owner, record] : staged) {
+    for (const auto& [owner, record] : staged.changes) {
         const auto previous = records_.find(owner);
-        if (previous == records_.end()) {
-            if (record->snapshot().dirty)
+        if (!record) {
+            if (previous != records_.end())
+                affected.insert(owner);
+        } else if (previous == records_.end()) {
+            if (record->snapshot().dirty || deleted_records_.contains(owner))
                 affected.insert(owner);
         } else if (record->snapshot().source_json != previous->second->snapshot().source_json) {
             affected.insert(owner);
         }
     }
-    for (const auto& [owner, _] : records_)
-        if (!staged.contains(owner))
-            affected.insert(owner);
-    for (const auto& [owner, _] : staged_deletions)
-        if (!deleted_records_.contains(owner))
+    for (const auto& [owner, record] : staged_deletions.changes)
+        if (static_cast<bool>(record) != deleted_records_.contains(owner))
             affected.insert(owner);
     if (affected.empty()) {
         response.accepted = true;
@@ -6850,9 +6886,10 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
         // localization_semantics. No stale observed revision is made visible.
     }
     const auto before = response.snapshot;
-    source_ = std::move(manifest);
-    records_ = std::move(staged);
-    deleted_records_ = std::move(staged_deletions);
+    if (manifest)
+        source_ = std::move(manifest);
+    staged.commit();
+    staged_deletions.commit();
     for (const auto& owner : affected)
         if (indexed_text_owner(owner) && !presentation_only.contains(owner))
             index_text_owner(owner, records_.contains(owner)
