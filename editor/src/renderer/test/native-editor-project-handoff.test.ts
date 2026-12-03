@@ -329,7 +329,7 @@ describe.skipIf(!nativeAddon)('native editor lifecycle with real addon workers',
         { op: 'replace', path: '/entrypoint', value: null },
       ]);
       expect(edited.accepted).toBe(true);
-      const invalid = await current.validate(id, edited.snapshot.workingRevision);
+      const invalid = await current.validate(id, edited.workingRevision);
       expect(invalid.success).toBe(false);
       expect(invalid.diagnostics).toEqual(
         expect.arrayContaining([

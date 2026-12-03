@@ -100,7 +100,7 @@ try {
         JSON.stringify(patches.map(({ op, ...patch }) => ({ operation: op, ...patch }))),
       ),
     );
-    revision = modified.snapshot.workingRevision;
+    revision = modified.workingRevision;
   }
   assert.equal(await readFile(file('materials', materialId), 'utf8'), initialMaterial);
   assert.equal(await readFile(file('animations', animationId), 'utf8'), initialAnimation);

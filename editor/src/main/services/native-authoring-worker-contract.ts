@@ -100,6 +100,108 @@ export const nativeAuthoringResultSchema = z
   .strict();
 export type NativeAuthoringPatchResult = z.infer<typeof nativeAuthoringResultSchema>;
 
+const patchOwnerStatusSchema = z
+  .object({
+    dirty: z.boolean(),
+    diskSourceRevision: z.string(),
+    conflictingPaths: z.array(z.string()),
+    deleted: z.boolean(),
+  })
+  .strict();
+
+const patchAckFields = {
+  accepted: z.boolean(),
+  error: z.string(),
+  baseWorkingRevision: z.number().int().nonnegative(),
+  workingRevision: z.number().int().nonnegative(),
+  affectedRecords: z.array(z.string()),
+  dirtyOwnerUpdates: z.record(z.string(), patchOwnerStatusSchema),
+  projectDirty: z.boolean(),
+  projectValid: z.boolean(),
+  projectDiagnostics: z.array(nativeAuthoringDiagnosticSchema),
+  diagnosticsAdded: z.array(nativeAuthoringDiagnosticSchema),
+  diagnosticsRemoved: z.array(nativeAuthoringDiagnosticSchema),
+  commentImpacts: nativeAuthoringResultSchema.shape.commentImpacts,
+  assetTrashMoves: nativeAuthoringResultSchema.shape.assetTrashMoves,
+  graphProof: z
+    .object({
+      graphGeneration: z.number().int().nonnegative().nullable(),
+      graphComplete: z.boolean(),
+      incompleteOwners: z.array(z.string()),
+    })
+    .strict(),
+};
+
+export const nativePatchAckSchema = z
+  .object({
+    ...patchAckFields,
+    affectedSnapshots: z.record(z.string(), nativeAuthoringRecordSnapshotSchema.nullable()),
+  })
+  .strict();
+export type PatchAck = z.infer<typeof nativePatchAckSchema>;
+
+// Worker already validated the same-build native DTO. At the main boundary
+// verify the envelope, owner membership and revision continuity without
+// re-parsing every affected owner's document and diagnostic lists.
+const nativePatchAckEnvelopeSchema = z
+  .object({
+    ...patchAckFields,
+    projectDiagnostics: z.custom<PatchAck['projectDiagnostics']>(Array.isArray),
+    diagnosticsAdded: z.custom<PatchAck['diagnosticsAdded']>(Array.isArray),
+    diagnosticsRemoved: z.custom<PatchAck['diagnosticsRemoved']>(Array.isArray),
+    affectedSnapshots: z.record(
+      z.string(),
+      z.custom<PatchAck['affectedSnapshots'][string]>(
+        (value) => value === null || (typeof value === 'object' && !Array.isArray(value)),
+      ),
+    ),
+  })
+  .strict();
+
+export function assertPatchAck(ack: PatchAck, expectedRevision: number): void {
+  const owners = new Set(ack.affectedRecords);
+  if (
+    ack.baseWorkingRevision !== expectedRevision ||
+    owners.size !== ack.affectedRecords.length ||
+    Object.keys(ack.affectedSnapshots).length !== owners.size ||
+    Object.keys(ack.dirtyOwnerUpdates).length !== owners.size ||
+    (ack.accepted
+      ? ack.workingRevision !== expectedRevision + (owners.size ? 1 : 0)
+      : owners.size !== 0)
+  )
+    throw new Error('Invalid native PatchAck revision or owner coverage.');
+  for (const owner of owners) {
+    if (
+      !Object.hasOwn(ack.affectedSnapshots, owner) ||
+      !Object.hasOwn(ack.dirtyOwnerUpdates, owner)
+    )
+      throw new Error('Native PatchAck omitted affected owner evidence.');
+    const snapshot = ack.affectedSnapshots[owner];
+    const status = ack.dirtyOwnerUpdates[owner]!;
+    if (
+      status.deleted !== (snapshot === null) ||
+      (owner === 'project' && snapshot === null) ||
+      (snapshot !== null &&
+        (!snapshot ||
+          snapshot.diskSourceRevision !== status.diskSourceRevision ||
+          !Number.isSafeInteger(snapshot.workingRevision) ||
+          snapshot.workingRevision < 0 ||
+          (owner === 'project' && snapshot.workingRevision !== ack.workingRevision) ||
+          !Array.isArray(snapshot.dirtyPatches) ||
+          status.dirty !==
+            (owner === 'project' ? snapshot.dirtyPatches.length > 0 : snapshot.dirty) ||
+          !Object.hasOwn(snapshot, 'source') ||
+          !Object.hasOwn(snapshot, 'normalized') ||
+          JSON.stringify(snapshot.conflictingPaths ?? []) !==
+            JSON.stringify(status.conflictingPaths))) ||
+      (status.deleted && status.dirty !== (status.diskSourceRevision !== 'absent'))
+    )
+      throw new Error('Invalid native PatchAck owner evidence.');
+  }
+  if (ack.graphProof.graphComplete && ack.graphProof.graphGeneration === null)
+    throw new Error('Native PatchAck claimed graph completeness without a generation.');
+}
+
 export const nativeAuthoringPreparationSchema = z
   .object({
     accepted: z.boolean(),
@@ -334,6 +436,7 @@ export const nativeAuthoringEventSchema = z.discriminatedUnion('type', [
       type: z.literal('response'),
       requestId: z.number().int().positive(),
       result: z.union([
+        nativePatchAckEnvelopeSchema,
         nativeAuthoringResultSchema,
         nativeAuthoringObservationSchema,
         nativeAuthoringPreparationSchema,

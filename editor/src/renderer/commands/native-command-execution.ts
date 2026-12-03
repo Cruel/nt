@@ -6,7 +6,10 @@ import {
 } from '@/project/json-pointer';
 import { jsonValuesEqual, type JsonValue } from '@/project/json-value';
 import type { JsonPatchOperation } from '@/project/json-patch';
-import type { NativeAuthoringPatchResult } from '../../main/services/native-authoring-worker-contract';
+import type {
+  NativeAuthoringPatchResult,
+  PatchAck,
+} from '../../main/services/native-authoring-worker-contract';
 import type { CommandBusResult, CommandBusState } from './command-bus';
 import { isAuthoringCollectionKey } from '../../shared/project-schema/authoring-collections';
 
@@ -45,8 +48,19 @@ export function nativeLocalizationTarget(
   return null;
 }
 
+// Structural auto-commit additionally checks the lifecycle Save result, whose
+// snapshot contract intentionally differs from the ordinary PatchAck.
+type ProjectionEvidence = PatchAck | NativeAuthoringPatchResult;
+function affectedSnapshot(acknowledged: ProjectionEvidence, owner: string) {
+  return 'affectedSnapshots' in acknowledged
+    ? acknowledged.affectedSnapshots[owner]
+    : owner === 'project'
+      ? acknowledged.snapshot
+      : acknowledged.snapshot.recordSnapshots?.[owner];
+}
+
 function authoritativeSource(
-  acknowledged: NativeAuthoringPatchResult,
+  acknowledged: ProjectionEvidence,
   pointer: string,
 ): { owner: string; pointer: string; source: JsonValue } {
   const segments = parseJsonPointer(pointer);
@@ -69,13 +83,8 @@ function authoritativeSource(
   }
   if (!acknowledged.affectedRecords.includes(owner))
     throw new Error(`Native mutation did not acknowledge the affected owner: ${owner}`);
-  const candidate =
-    owner === 'project'
-      ? acknowledged.snapshot.source
-      : recordOwner
-        ? (acknowledged.snapshot.recordSnapshots?.[owner]?.normalized ??
-          acknowledged.snapshot.recordSnapshots?.[owner]?.source)
-        : acknowledged.snapshot.recordSnapshots?.[owner]?.source;
+  const snapshot = affectedSnapshot(acknowledged, owner);
+  const candidate = recordOwner ? (snapshot?.normalized ?? snapshot?.source) : snapshot?.source;
   if (!candidate || typeof candidate !== 'object')
     throw new Error(`Native mutation omitted the affected owner source: ${owner}`);
   return { owner, pointer: relative, source: candidate as JsonValue };
@@ -86,7 +95,7 @@ function authoritativeSource(
 export function assertNativeProjection(
   proposal: JsonValue,
   patches: readonly JsonPatchOperation[],
-  acknowledged: NativeAuthoringPatchResult,
+  acknowledged: ProjectionEvidence,
 ) {
   for (const patch of patches) {
     // JSON Patch's "-" is an append *operation*, not a readable JSON Pointer.
@@ -100,7 +109,7 @@ export function assertNativeProjection(
       const owner = `${segments[0]}/${segments[1]}`;
       if (
         acknowledged.affectedRecords.includes(owner) &&
-        !acknowledged.snapshot.recordSnapshots?.[owner] &&
+        !affectedSnapshot(acknowledged, owner) &&
         !hasJsonAtPointer(proposal, patch.path)
       )
         continue;
@@ -115,7 +124,7 @@ export function assertNativeProjection(
       if (
         owner &&
         acknowledged.affectedRecords.includes(owner) &&
-        !acknowledged.snapshot.recordSnapshots?.[owner] &&
+        !affectedSnapshot(acknowledged, owner) &&
         !hasJsonAtPointer(proposal, patch.path)
       )
         continue;
@@ -154,16 +163,14 @@ export async function confirmNativeCommand(
   patches: readonly JsonPatchOperation[],
   sessionId: string,
   workingRevision: number,
-  submit: (
-    sessionId: string,
-    revision: number,
-    patches: JsonPatchOperation[],
-  ) => Promise<NativeAuthoringPatchResult>,
+  submit: (sessionId: string, revision: number, patches: JsonPatchOperation[]) => Promise<PatchAck>,
 ): Promise<NativeCommandConfirmation> {
   if (!proposed.ok || !proposed.projectChanged) return { result: proposed, workingRevision };
   if (!proposed.document || patches.length === 0)
     throw new Error('Changed native command did not provide atomic Project patches.');
   const acknowledged = await submit(sessionId, workingRevision, [...patches]);
+  if (acknowledged.baseWorkingRevision !== workingRevision)
+    throw new Error('Native mutation acknowledgment does not match its base revision.');
   if (!acknowledged.accepted)
     return {
       result: {
@@ -177,7 +184,7 @@ export async function confirmNativeCommand(
       workingRevision,
     };
   if (
-    acknowledged.snapshot.workingRevision === workingRevision &&
+    acknowledged.workingRevision === workingRevision &&
     acknowledged.affectedRecords.length === 0
   ) {
     // The native source can recognize redundant edits that the renderer
@@ -188,8 +195,8 @@ export async function confirmNativeCommand(
       workingRevision,
     };
   }
-  if (acknowledged.snapshot.workingRevision <= workingRevision)
+  if (acknowledged.workingRevision !== workingRevision + 1 || !acknowledged.affectedRecords.length)
     throw new Error('Accepted native mutation did not advance its working revision.');
   assertNativeProjection(proposed.document, patches, acknowledged);
-  return { result: proposed, workingRevision: acknowledged.snapshot.workingRevision };
+  return { result: proposed, workingRevision: acknowledged.workingRevision };
 }

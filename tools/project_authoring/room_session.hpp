@@ -443,6 +443,8 @@ public:
     // Read only named resident owners for operation-delta publication. Absence
     // is meaningful for deleted records and is not a disk lookup.
     std::optional<RoomSessionSnapshot> record_snapshot(std::string_view owner) const;
+    // A pending deletion retains its exact saved source revision until Save.
+    std::optional<std::string> deleted_record_revision(std::string_view owner) const;
     // Resolve editor logical Save units against the resident native working
     // records. Renderer tabs select units, but do not decide physical owners.
     std::map<std::string, std::vector<std::string>>

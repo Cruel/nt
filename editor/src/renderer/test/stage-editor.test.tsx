@@ -130,8 +130,22 @@ describe('Stage editor viewport command boundary', () => {
         return {
           accepted: true,
           error: '',
+          baseWorkingRevision: revision,
+          workingRevision: revision + 1,
           affectedRecords: ['stages/hall'],
-          snapshot: { ...snapshot, recordSnapshots: { 'stages/hall': snapshot } },
+          affectedSnapshots: { 'stages/hall': snapshot },
+          dirtyOwnerUpdates: {
+            'stages/hall': {
+              dirty: true,
+              deleted: false,
+              diskSourceRevision: snapshot.diskSourceRevision,
+              conflictingPaths: [],
+            },
+          },
+          projectDirty: true,
+          projectValid: true,
+          projectDiagnostics: [],
+          graphProof: { graphGeneration: null, graphComplete: false, incompleteOwners: [] },
           diagnosticsAdded: [],
           diagnosticsRemoved: [],
         };

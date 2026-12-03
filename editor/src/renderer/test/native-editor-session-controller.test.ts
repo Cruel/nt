@@ -163,6 +163,8 @@ function fixture(projectRoot = '/trusted/project') {
     validateWorking,
     applyRevisionedPatches,
     snapshot,
+    workingRevision: () => snapshot()?.workingRevision,
+    recoverySnapshot: snapshot,
     saveUnits,
     saveOwners,
     stageTextSource,
@@ -1048,7 +1050,7 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
       expect(await readFile(physical, 'utf8')).toBe(original);
       const saved = await controller.saveUnit(
         opened.projectSessionId!,
-        patched.snapshot.workingRevision,
+        patched.workingRevision,
         'project:settings',
         {},
       );
@@ -1156,7 +1158,7 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
         expect(patched.accepted, patched.error).toBe(true);
         const savedUnit = await controller.saveUnit(
           opened.projectSessionId!,
-          patched.snapshot.workingRevision,
+          patched.workingRevision,
           'project:settings',
           {},
         );
@@ -1341,7 +1343,7 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
       expect(revised.accepted, revised.error).toBe(true);
       const savedAfterFallback = await controller.saveUnit(
         fallback.projectSessionId!,
-        revised.snapshot.workingRevision,
+        revised.workingRevision,
         'project:settings',
         {},
       );
@@ -1397,7 +1399,7 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
       const original = await readFile(shaderPath, 'utf8');
       const staged = await controller.stageText(
         id,
-        edited.snapshot.workingRevision,
+        edited.workingRevision,
         'shaders/lab-invert.fs.sc',
         bridge.sourceRevision(Buffer.from(original)),
         'THIS IS NOT VALID SHADER CODE\n',
@@ -1507,14 +1509,11 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
         },
       ]);
       expect(patched.accepted, patched.error).toBe(true);
-      expect(patched.snapshot.recordSnapshots?.['rooms/director-completion-demo']).toMatchObject({
+      expect(patched.affectedSnapshots['rooms/director-completion-demo']).toMatchObject({
         dirty: true,
         valid: false,
       });
-      const graphWhileInvalid = await controller.semanticGraph(
-        id,
-        patched.snapshot.workingRevision,
-      );
+      const graphWhileInvalid = await controller.semanticGraph(id, patched.workingRevision);
       expect(graphWhileInvalid.incompleteOwners).toEqual([
         'rooms/director-completion-demo',
         'rooms/properties-and-traits',
@@ -1684,15 +1683,13 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
         },
       ]);
       expect(dirty.accepted, dirty.error).toBe(true);
-      const graph = await controller.semanticGraph(id, dirty.snapshot.workingRevision);
+      const graph = await controller.semanticGraph(id, dirty.workingRevision);
       expect(graph.incompleteOwners).toEqual(['rooms/properties-and-traits']);
-      const unrelated = await controller.applyRevisionedPatches(
-        id,
-        dirty.snapshot.workingRevision,
-        [{ op: 'remove', path: '/rooms/director-completion-demo' }],
-      );
+      const unrelated = await controller.applyRevisionedPatches(id, dirty.workingRevision, [
+        { op: 'remove', path: '/rooms/director-completion-demo' },
+      ]);
       expect(unrelated.accepted, unrelated.error).toBe(true);
-      const savedUnrelated = await controller.saveUnit(id, unrelated.snapshot.workingRevision, [], {
+      const savedUnrelated = await controller.saveUnit(id, unrelated.workingRevision, [], {
         comments: 'remove',
         structuralPathsByOwner: { 'rooms/director-completion-demo': ['/'] },
       });
@@ -1708,12 +1705,10 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
         [{ op: 'remove', path: '/rooms/properties-and-traits' }],
       );
       expect(removedInvalid.accepted, removedInvalid.error).toBe(true);
-      const savedInvalid = await controller.saveUnit(
-        id,
-        removedInvalid.snapshot.workingRevision,
-        [],
-        { comments: 'remove', structuralPathsByOwner: { 'rooms/properties-and-traits': ['/'] } },
-      );
+      const savedInvalid = await controller.saveUnit(id, removedInvalid.workingRevision, [], {
+        comments: 'remove',
+        structuralPathsByOwner: { 'rooms/properties-and-traits': ['/'] },
+      });
       expect(savedInvalid.accepted, savedInvalid.error).toBe(true);
       await expect(
         readFile(path.join(root, 'records/rooms/properties-and-traits.yaml')),
@@ -1734,7 +1729,7 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
         ],
       );
       expect(restored.accepted, restored.error).toBe(true);
-      const savedRestored = await controller.saveUnit(id, restored.snapshot.workingRevision, [], {
+      const savedRestored = await controller.saveUnit(id, restored.workingRevision, [], {
         structuralPathsByOwner: { 'rooms/properties-and-traits': ['/'] },
       });
       expect(savedRestored.accepted, savedRestored.error).toBe(true);
@@ -1780,13 +1775,9 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
       ]);
       expect(patched.accepted, patched.error).toBe(true);
       expect((await controller.currentWorkingProject(id)).rooms['active-text']?.data).toBeDefined();
-      const invalid = await controller.validate(id, patched.snapshot.workingRevision);
+      const invalid = await controller.validate(id, patched.workingRevision);
       expect(invalid.success).toBe(false);
-      const strict = await controller.prepareRuntime(
-        id,
-        patched.snapshot.workingRevision,
-        'glsl-330',
-      );
+      const strict = await controller.prepareRuntime(id, patched.workingRevision, 'glsl-330');
       expect(strict.status).toBe('blocked');
       if (strict.status !== 'blocked') throw new Error('Invalid runtime unexpectedly prepared.');
       expect(
@@ -2173,8 +2164,10 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
         { op: 'replace', path: '/project/name', value: 'Unsaved Native Name' },
       ]);
       expect(edited.accepted, edited.error).toBe(true);
-      expect(edited.snapshot.workingRevision).toBe(1);
-      expect(edited.snapshot.source).toMatchObject({ project: { name: 'Unsaved Native Name' } });
+      expect(edited.workingRevision).toBe(1);
+      expect(edited.affectedSnapshots.project?.source).toMatchObject({
+        project: { name: 'Unsaved Native Name' },
+      });
       const beforeCommand = createInitialCommandBusState(
         toJsonValue({
           ...admitted.savedProject,

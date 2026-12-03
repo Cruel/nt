@@ -105,9 +105,7 @@ interface NovelTeaElectronApiContract {
     expectedRevision: number,
     patches: import('../renderer/project/json-patch').JsonPatchOperation[],
     layoutCopySources?: Record<string, string>,
-  ): Promise<
-    import('../main/services/native-authoring-worker-contract').NativeAuthoringPatchResult
-  >;
+  ): Promise<import('../main/services/native-authoring-worker-contract').PatchAck>;
   /** Revisioned native logical Save. The main-owned worker resolves physical
    * owners and performs the complete transactional source write. */
   nativeProjectSaveUnit(

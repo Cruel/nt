@@ -54,11 +54,20 @@ publishes the overlay only after every operation and applicable physical
 source check succeeds. Failure discards the overlay, leaving the resident
 owners and their revisions unchanged.
 
-For native mutation results, the addon serializes the operation-produced
-Project snapshot and only the record snapshots named by `affectedRecords`.
-Deleted/nonresident owners remain absent; the main working Project merges this
-delta and removes explicitly affected missing owners. The explicit `snapshot`
-operation still publishes every inspected record. A scoped Save has a distinct
+Ordinary native Patch results use the revision-bound `PatchAck` contract. The
+addon serializes only the owner snapshots named by `affectedRecords`, including
+the manifest only when `project` is affected. Explicit null owner snapshots and
+dirty-owner updates carry removal, disk revision and conflict evidence, including
+for previously unopened records. The acknowledgment includes diagnostic deltas
+and the exact aggregate Project diagnostics (preserving ordering and locations),
+comment impacts and asset moves. The graph proof slot is deliberately uncertified
+until native semantic graph generation certification is implemented. The worker
+strictly validates the native DTO; main verifies the envelope and owner/revision
+invariants without repeating the deep parse. Main merges only affected owners,
+and a no-op preserves the working revision. Lifecycle results, including Save and
+reconciliation, retain the operation-produced Project snapshot and affected-record
+snapshots. The explicit `snapshot` operation still publishes every inspected record.
+A scoped Save has a distinct
 persisted-source generation even when it follows the same logical edit; do not
 deduplicate its before/after snapshots by working revision alone. Neither an
 addon result nor a retained presentation snapshot establishes disk authority.
@@ -73,7 +82,8 @@ to stderr. The benchmark copies Feature Lab to a disposable root, performs
 real Room-name, structured Room-description and Project-title patch/Save
 cycles, verifies on-disk results and stale-CAS rejection, and reports 19 warm
 iterations per operation. Profiling is disabled by default; counters measure
-work and are never trusted for source revision or cache validity.
+work and are never trusted for source revision or cache validity. The benchmark
+also compares PatchAck bytes against the former response shape for the same state.
 
 ## Revision-pinned semantic graph query (#536)
 

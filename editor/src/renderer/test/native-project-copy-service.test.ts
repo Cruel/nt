@@ -105,7 +105,7 @@ describe('native saved Project Copy As', () => {
           },
         ]);
         expect(room.accepted, room.error).toBe(true);
-        const scene = await controller.applyRevisionedPatches(id, room.snapshot.workingRevision, [
+        const scene = await controller.applyRevisionedPatches(id, room.workingRevision, [
           {
             op: 'replace',
             path: '/scenes/background-stories/data/displayName',
@@ -115,7 +115,7 @@ describe('native saved Project Copy As', () => {
         expect(scene.accepted, scene.error).toBe(true);
         const stagedSource = await controller.stageText(
           id,
-          scene.snapshot.workingRevision,
+          scene.workingRevision,
           luaPath,
           controller.sourceRevisionFor()!(Buffer.from(beforeLua)),
           changedLua,

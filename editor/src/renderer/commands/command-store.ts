@@ -654,7 +654,7 @@ async function submitNativeCommand(
             `Native structural Save and rollback failed: ${saved.error}; ${restored.error}`,
           );
         assertNativeProjection(project.document!, inverse, restored);
-        let restoredRevision = restored.snapshot.workingRevision;
+        let restoredRevision = restored.workingRevision;
         const stagedImport =
           kind === 'command'
             ? plan.filesystemOperations.find(

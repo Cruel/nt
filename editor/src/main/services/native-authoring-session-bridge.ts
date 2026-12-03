@@ -4,6 +4,8 @@ import { createRequire } from 'node:module';
 import { Worker, type WorkerOptions } from 'node:worker_threads';
 import {
   nativeAuthoringEventSchema,
+  assertPatchAck,
+  type PatchAck,
   type NativeAuthoringCleanValidation,
   type NativeAuthoringWorkingValidation,
   type NativeAuthoringCommand,
@@ -40,7 +42,11 @@ interface OpenSession {
   requestId: number;
   pending: Map<
     number,
-    { resolve: (value: Response['result']) => void; reject: (error: Error) => void }
+    {
+      resolve: (value: Response['result']) => void;
+      reject: (error: Error) => void;
+      command: Command;
+    }
   >;
   startResolve: (event: Snapshot) => void;
   startReject: (error: Error) => void;
@@ -219,6 +225,7 @@ export class NativeAuthoringSessionBridge {
   request(
     command: Extract<Command, { operation: 'validateWorking' }>,
   ): Promise<NativeAuthoringWorkingValidation>;
+  request(command: Extract<Command, { operation: 'patch' }>): Promise<PatchAck>;
   request(
     command: Exclude<
       Command,
@@ -228,13 +235,17 @@ export class NativeAuthoringSessionBridge {
           | 'prepareCompleteWorking'
           | 'validateClean'
           | 'validateWorking'
-          | 'semanticGraph';
+          | 'semanticGraph'
+          | 'patch';
       }
     >,
   ): Promise<
     Exclude<
       Response['result'],
-      NativeAuthoringPreparation | NativeAuthoringCleanValidation | NativeAuthoringWorkingValidation
+      | NativeAuthoringPreparation
+      | NativeAuthoringCleanValidation
+      | NativeAuthoringWorkingValidation
+      | PatchAck
     >
   >;
   async request(command: Command): Promise<Response['result']> {
@@ -243,7 +254,7 @@ export class NativeAuthoringSessionBridge {
       throw new Error('Native Project session is unavailable or stale.');
     const requestId = ++state.requestId;
     return new Promise<Response['result']>((resolve, reject) => {
-      state.pending.set(requestId, { resolve, reject });
+      state.pending.set(requestId, { resolve, reject, command });
       try {
         state.worker.postMessage({ ...command, requestId });
       } catch (error) {
@@ -313,6 +324,17 @@ export class NativeAuthoringSessionBridge {
       // a stale/cross-Project payload must not be admitted merely because
       // the worker transport's outer event header is current.
       const result = event.result;
+      const patchAck = result !== null && 'baseWorkingRevision' in result;
+      if (pending.command.operation === 'patch' || patchAck) {
+        try {
+          if (pending.command.operation !== 'patch' || !patchAck)
+            throw new Error('Native worker returned an unexpected PatchAck response.');
+          assertPatchAck(result, pending.command.expectedRevision);
+        } catch (error) {
+          this.fail(state, error instanceof Error ? error : new Error(String(error)));
+          return;
+        }
+      }
       if (
         typeof result === 'object' &&
         result !== null &&

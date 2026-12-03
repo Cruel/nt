@@ -301,21 +301,17 @@ describe('AssetEditor', () => {
     const actualPatch = window.noveltea.nativeProjectPatch;
     const rejected = vi
       .spyOn(window.noveltea, 'nativeProjectPatch')
-      .mockImplementationOnce(async () => ({
+      .mockImplementationOnce(async (_id, revision) => ({
         accepted: false,
         error: 'Native rejected Asset tag update',
-        snapshot: {
-          workingRevision: 0,
-          diskSourceRevision: `sha256:${'0'.repeat(64)}`,
-          source: document,
-          normalized: document,
-          dirtyPatches: [],
-          dirty: false,
-          valid: true,
-          diagnostics: [],
-          inventory: [],
-          recordSnapshots: {},
-        },
+        baseWorkingRevision: revision,
+        workingRevision: revision,
+        affectedSnapshots: {},
+        dirtyOwnerUpdates: {},
+        projectDirty: false,
+        projectValid: true,
+        projectDiagnostics: [],
+        graphProof: { graphGeneration: null, graphComplete: false, incompleteOwners: [] },
         affectedRecords: [],
         diagnosticsAdded: [],
         diagnosticsRemoved: [],

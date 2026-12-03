@@ -128,7 +128,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       expect(patched.accepted, patched.error).toBe(true);
       const savedRoom = await controller.saveUnit(
         opened.projectSessionId!,
-        patched.snapshot.workingRevision,
+        patched.workingRevision,
         'record:rooms:start',
         {},
       );
@@ -194,7 +194,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
         { op: 'replace', path: `/rooms/${roomA}/data/displayName`, value: 'Saved only room A' },
       ]);
       expect(first.accepted, first.error).toBe(true);
-      const second = await controller.applyRevisionedPatches(id, first.snapshot.workingRevision, [
+      const second = await controller.applyRevisionedPatches(id, first.workingRevision, [
         { op: 'replace', path: `/rooms/${roomB}/data/displayName`, value: 'Recovered room B' },
       ]);
       expect(second.accepted, second.error).toBe(true);
@@ -203,7 +203,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
 
       const saved = await controller.saveUnit(
         id,
-        second.snapshot.workingRevision,
+        second.workingRevision,
         `record:rooms:${roomA}`,
         {},
       );
@@ -323,10 +323,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
           'label: Agent live repair',
         ),
       );
-      const imported = await controller.importLiveWorkingSources(
-        opened.id,
-        dirty.snapshot.workingRevision,
-      );
+      const imported = await controller.importLiveWorkingSources(opened.id, dirty.workingRevision);
       expect(imported.warnings).toEqual([]);
       expect(imported.result.affectedRecords).toContain(`rooms/${roomA}`);
       expect(imported.result.snapshot.recordSnapshots?.[`rooms/${roomA}`]?.source).toMatchObject({
@@ -346,7 +343,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
         imported.result.snapshot.workingRevision,
       );
       await expect(
-        controller.importLiveWorkingSources(opened.id, dirty.snapshot.workingRevision),
+        controller.importLiveWorkingSources(opened.id, dirty.workingRevision),
       ).rejects.toThrow(/Stale working-source import revision/);
       const save = await controller.saveUnit(
         opened.id,
@@ -387,17 +384,13 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       ]);
       expect(dirty.accepted, dirty.error).toBe(true);
       await controller.flushWorkingSources(opened.id);
-      const updated = await controller.applyRevisionedPatches(
-        opened.id,
-        dirty.snapshot.workingRevision,
-        [
-          {
-            op: 'replace',
-            path: `/rooms/${roomA}/data/displayName`,
-            value: 'Newer editor typing',
-          },
-        ],
-      );
+      const updated = await controller.applyRevisionedPatches(opened.id, dirty.workingRevision, [
+        {
+          op: 'replace',
+          path: `/rooms/${roomA}/data/displayName`,
+          value: 'Newer editor typing',
+        },
+      ]);
       expect(updated.accepted, updated.error).toBe(true);
       const agentBytes = (await readFile(proposed, 'utf8')).replace(
         'displayName: First draft',
@@ -406,7 +399,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       await writeFile(proposed, agentBytes);
       const imported = await controller.importLiveWorkingSources(
         opened.id,
-        updated.snapshot.workingRevision,
+        updated.workingRevision,
       );
       expect(imported.warnings).toEqual(
         expect.arrayContaining([
@@ -497,7 +490,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
         },
       ]);
       expect(broken.accepted, broken.error).toBe(true);
-      const before = await controller.validate(first.id, broken.snapshot.workingRevision);
+      const before = await controller.validate(first.id, broken.workingRevision);
       expect(before.diagnostics.length).toBeGreaterThan(0);
       await controller.flushWorkingSources(first.id);
       await writeFile(
@@ -507,10 +500,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
           'asset: pilot-room-backdrop',
         ),
       );
-      const repaired = await controller.importLiveWorkingSources(
-        first.id,
-        broken.snapshot.workingRevision,
-      );
+      const repaired = await controller.importLiveWorkingSources(first.id, broken.workingRevision);
       expect(repaired.warnings).toEqual([]);
       expect(repaired.result.snapshot.recordSnapshots?.[`rooms/${roomA}`]?.source).toMatchObject({
         data: { background: { asset: 'pilot-room-backdrop' } },
@@ -545,15 +535,13 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
         },
       ]);
       expect(invalid.accepted, invalid.error).toBe(true);
-      const valid = await controller.applyRevisionedPatches(
-        first.id,
-        invalid.snapshot.workingRevision,
-        [{ op: 'replace', path: `/rooms/${roomB}/data/displayName`, value: 'Valid independently' }],
-      );
+      const valid = await controller.applyRevisionedPatches(first.id, invalid.workingRevision, [
+        { op: 'replace', path: `/rooms/${roomB}/data/displayName`, value: 'Valid independently' },
+      ]);
       expect(valid.accepted, valid.error).toBe(true);
       const both = await controller.saveUnit(
         first.id,
-        valid.snapshot.workingRevision,
+        valid.workingRevision,
         [`record:rooms:${roomA}`, `record:rooms:${roomB}`],
         {},
       );
@@ -565,7 +553,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       expect(await roomBytes(root, roomB)).toBe(initialB);
       const savedValid = await controller.saveUnit(
         first.id,
-        valid.snapshot.workingRevision,
+        valid.workingRevision,
         `record:rooms:${roomB}`,
         {},
       );
@@ -603,13 +591,11 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
         },
       ]);
       expect(broken.accepted, broken.error).toBe(true);
-      const other = await controller.applyRevisionedPatches(
-        first.id,
-        broken.snapshot.workingRevision,
-        [{ op: 'replace', path: `/rooms/${roomB}/data/displayName`, value: 'Keep this draft' }],
-      );
+      const other = await controller.applyRevisionedPatches(first.id, broken.workingRevision, [
+        { op: 'replace', path: `/rooms/${roomB}/data/displayName`, value: 'Keep this draft' },
+      ]);
       expect(other.accepted, other.error).toBe(true);
-      const before = await controller.validate(first.id, other.snapshot.workingRevision);
+      const before = await controller.validate(first.id, other.workingRevision);
       expect(before.diagnostics).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ message: expect.stringContaining('missing-invalid-asset') }),
@@ -619,11 +605,11 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       // Use Disk is intentionally conflict-only; Don't Save needs explicit
       // full logical discard even when the invalid Room has no disk conflict.
       await expect(
-        controller.useDiskUnit(first.id, other.snapshot.workingRevision, `record:rooms:${roomA}`),
+        controller.useDiskUnit(first.id, other.workingRevision, `record:rooms:${roomA}`),
       ).rejects.toThrow('no unresolved native conflicts');
       const discarded = await controller.useDiskUnit(
         first.id,
-        other.snapshot.workingRevision,
+        other.workingRevision,
         `record:rooms:${roomA}`,
         true,
       );
@@ -736,11 +722,9 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       await controller.flushWorkingSources(first.id);
       // Advance the durable native checkpoint *after* the last projection.
       // The newer acknowledged edit has not yet been published to the agent file.
-      const newer = await controller.applyRevisionedPatches(
-        first.id,
-        staged.snapshot.workingRevision,
-        [{ op: 'replace', path: `/rooms/${roomA}/data/displayName`, value: 'Native newer name' }],
-      );
+      const newer = await controller.applyRevisionedPatches(first.id, staged.workingRevision, [
+        { op: 'replace', path: `/rooms/${roomA}/data/displayName`, value: 'Native newer name' },
+      ]);
       expect(newer.accepted, newer.error).toBe(true);
       const edited = (await readFile(proposed, 'utf8')).replace(
         'displayName: Native unsaved name',
@@ -978,7 +962,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
         },
       ]);
       expect(scene.accepted, scene.error).toBe(true);
-      const dialogue = await controller.applyRevisionedPatches(id, scene.snapshot.workingRevision, [
+      const dialogue = await controller.applyRevisionedPatches(id, scene.workingRevision, [
         {
           op: 'replace',
           path: '/dialogues/active-text/data/displayName',
@@ -988,7 +972,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       expect(dialogue.accepted, dialogue.error).toBe(true);
       const saved = await controller.saveUnit(
         id,
-        dialogue.snapshot.workingRevision,
+        dialogue.workingRevision,
         'record:scenes:background-stories',
         {},
       );
@@ -1030,7 +1014,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
         { op: 'replace', path: `/rooms/${roomA}/data/displayName`, value: 'My overlapping edit' },
       ]);
       expect(patchA.accepted, patchA.error).toBe(true);
-      const patchB = await controller.applyRevisionedPatches(id, patchA.snapshot.workingRevision, [
+      const patchB = await controller.applyRevisionedPatches(id, patchA.workingRevision, [
         { op: 'replace', path: `/rooms/${roomB}/data/displayName`, value: 'Second owner edit' },
       ]);
       expect(patchB.accepted, patchB.error).toBe(true);
@@ -1041,7 +1025,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
         diskA.replace('displayName: Active Text', 'displayName: External edit'),
       );
       const owners = [`record:rooms:${roomA}`, `record:rooms:${roomB}`];
-      const refused = await controller.saveUnit(id, patchB.snapshot.workingRevision, owners, {});
+      const refused = await controller.saveUnit(id, patchB.workingRevision, owners, {});
       expect(refused.accepted).toBe(false);
       expect(await roomBytes(root, roomA)).toContain('displayName: External edit');
       expect(await roomBytes(root, roomB)).toBe(diskB);
@@ -1098,7 +1082,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
         },
       ]);
       expect(first.accepted, first.error).toBe(true);
-      const second = await controller.applyRevisionedPatches(id, first.snapshot.workingRevision, [
+      const second = await controller.applyRevisionedPatches(id, first.workingRevision, [
         {
           op: 'replace',
           path: `/rooms/${roomB}/data/displayName`,
@@ -1113,7 +1097,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       );
       const refused = await controller.saveUnit(
         id,
-        second.snapshot.workingRevision,
+        second.workingRevision,
         `record:rooms:${roomA}`,
         {},
       );
@@ -1273,11 +1257,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       );
       const filename = path.join(root, `records/rooms/${roomA}.yaml`);
       await writeFile(filename, firstExternal);
-      const reconciled = await controller.reconcile(
-        id,
-        first.snapshot.workingRevision,
-        `rooms/${roomA}`,
-      );
+      const reconciled = await controller.reconcile(id, first.workingRevision, `rooms/${roomA}`);
       expect(reconciled.accepted, reconciled.error).toBe(true);
 
       // Continue Editing may revise L after the first conflict review. Keep
@@ -1358,7 +1338,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       expect(await roomBytes(root, roomA)).toBe(original);
       const saved = await controller.saveUnit(
         id,
-        patched.snapshot.workingRevision,
+        patched.workingRevision,
         `record:rooms:${roomA}`,
         {},
       );
@@ -1398,7 +1378,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       expect(await readFile(path.join(root, 'project.yaml'), 'utf8')).toBe(original);
       const saved = await controller.saveUnit(
         id,
-        changed.snapshot.workingRevision,
+        changed.workingRevision,
         'record:rooms:interaction-rules',
         {},
       );
@@ -1435,7 +1415,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
         },
       ]);
       expect(first.accepted, first.error).toBe(true);
-      const other = await controller.applyRevisionedPatches(id, first.snapshot.workingRevision, [
+      const other = await controller.applyRevisionedPatches(id, first.workingRevision, [
         {
           op: 'add',
           path: '/interactableInstances/alpha-board/editorLabel',
@@ -1445,7 +1425,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       expect(other.accepted, other.error).toBe(true);
       const saved = await controller.saveUnit(
         id,
-        other.snapshot.workingRevision,
+        other.workingRevision,
         'record:rooms:interaction-rules',
         {},
       );
@@ -1499,7 +1479,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
         },
       ]);
       expect(room.accepted, room.error).toBe(true);
-      const instance = await controller.applyRevisionedPatches(id, room.snapshot.workingRevision, [
+      const instance = await controller.applyRevisionedPatches(id, room.workingRevision, [
         {
           op: 'add',
           path: '/interactableInstances/rule-exact-target/editorLabel',
@@ -1509,7 +1489,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       expect(instance.accepted, instance.error).toBe(true);
       const saved = await controller.saveUnit(
         id,
-        instance.snapshot.workingRevision,
+        instance.workingRevision,
         'record:interactables:lab-command-target',
         {},
       );
@@ -1544,7 +1524,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
         },
       ]);
       expect(first.accepted, first.error).toBe(true);
-      const beforeRejection = first.snapshot.workingRevision;
+      const beforeRejection = first.workingRevision;
       const rejected = await controller.applyRevisionedPatches(id, beforeRejection, [
         {
           op: 'replace',
@@ -1569,7 +1549,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       expect(recovered.accepted, recovered.error).toBe(true);
       const saved = await controller.saveUnit(
         id,
-        recovered.snapshot.workingRevision,
+        recovered.workingRevision,
         `record:rooms:${roomA}`,
         {},
       );
@@ -1655,7 +1635,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       expect(edited.accepted, edited.error).toBe(true);
       const saved = await controller.saveUnit(
         recovered.id,
-        edited.snapshot.workingRevision,
+        edited.workingRevision,
         ['record:stages:new-stage', 'record:compositions:new-composition'],
         {},
       );
@@ -1705,16 +1685,14 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
         },
       ]);
       expect(pending.accepted, pending.error).toBe(true);
-      const addition = await controller.applyRevisionedPatches(
-        id,
-        pending.snapshot.workingRevision,
-        [{ op: 'add', path: `/rooms/${created}`, value: createdRoom }],
-      );
+      const addition = await controller.applyRevisionedPatches(id, pending.workingRevision, [
+        { op: 'add', path: `/rooms/${created}`, value: createdRoom },
+      ]);
       expect(addition.accepted, addition.error).toBe(true);
       await expect(readFile(createdFile, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
       const saved = await controller.saveUnit(
         id,
-        addition.snapshot.workingRevision,
+        addition.workingRevision,
         `record:rooms:${created}`,
         {},
       );
@@ -1729,7 +1707,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       expect(undone.accepted, undone.error).toBe(true);
       const deletion = await controller.saveUnit(
         id,
-        undone.snapshot.workingRevision,
+        undone.workingRevision,
         `record:rooms:${created}`,
         {},
       );
@@ -1743,7 +1721,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       expect(redone.accepted, redone.error).toBe(true);
       const final = await controller.saveUnit(
         id,
-        redone.snapshot.workingRevision,
+        redone.workingRevision,
         `record:rooms:${created}`,
         {},
       );
@@ -1763,7 +1741,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       expect(moved.accepted, moved.error).toBe(true);
       const movedSave = await controller.saveUnit(
         id,
-        moved.snapshot.workingRevision,
+        moved.workingRevision,
         [`record:rooms:${created}`, `record:rooms:${movedId}`],
         {},
       );
@@ -1810,11 +1788,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
         'displayName: External retained',
       );
       await writeFile(path.join(root, `records/rooms/${roomA}.yaml`), external);
-      const reconciled = await controller.reconcile(
-        id,
-        dirty.snapshot.workingRevision,
-        `rooms/${roomA}`,
-      );
+      const reconciled = await controller.reconcile(id, dirty.workingRevision, `rooms/${roomA}`);
       expect(reconciled.accepted, reconciled.error).toBe(true);
       expect(
         reconciled.snapshot.recordSnapshots?.[`rooms/${roomA}`]?.conflictingPaths?.length,
@@ -1903,7 +1877,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       expect(changed.accepted, changed.error).toBe(true);
       const committed = await newController.saveUnit(
         next.id,
-        changed.snapshot.workingRevision,
+        changed.workingRevision,
         `record:rooms:${roomA}`,
         {},
       );
@@ -1941,21 +1915,17 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
         { op: 'replace', path: `/rooms/${roomA}/data/displayName`, value: 'Dirty during preview' },
       ]);
       expect(changed.accepted, changed.error).toBe(true);
-      const invalidRoom = await controller.applyRevisionedPatches(
-        id,
-        changed.snapshot.workingRevision,
-        [
-          {
-            op: 'replace',
-            path: `/rooms/${roomA}/data/background/asset`,
-            value: 'missing-608-preview-asset',
-          },
-        ],
-      );
+      const invalidRoom = await controller.applyRevisionedPatches(id, changed.workingRevision, [
+        {
+          op: 'replace',
+          path: `/rooms/${roomA}/data/background/asset`,
+          value: 'missing-608-preview-asset',
+        },
+      ]);
       expect(invalidRoom.accepted, invalidRoom.error).toBe(true);
       const broken = await controller.stageText(
         id,
-        invalidRoom.snapshot.workingRevision,
+        invalidRoom.workingRevision,
         source,
         sourceRevisions[source]!,
         original + '\n-- preview should not write this staged source\n',
@@ -1995,7 +1965,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       expect(repairedRoom.accepted, repairedRoom.error).toBe(true);
       const staged = await controller.stageText(
         id,
-        repairedRoom.snapshot.workingRevision,
+        repairedRoom.workingRevision,
         source,
         sourceRevisions[source]!,
         corrected,
@@ -2041,11 +2011,11 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
         { op: 'replace', path: `/rooms/${roomA}/data/displayName`, value: 'Pending conflict room' },
       ]);
       expect(first.accepted, first.error).toBe(true);
-      const second = await controller.applyRevisionedPatches(id, first.snapshot.workingRevision, [
+      const second = await controller.applyRevisionedPatches(id, first.workingRevision, [
         { op: 'replace', path: `/rooms/${roomB}/data/displayName`, value: 'Independent room' },
       ]);
       expect(second.accepted, second.error).toBe(true);
-      const third = await controller.applyRevisionedPatches(id, second.snapshot.workingRevision, [
+      const third = await controller.applyRevisionedPatches(id, second.workingRevision, [
         { op: 'replace', path: `/scenes/${scene}/data/displayName`, value: 'Independent scene' },
       ]);
       expect(third.accepted, third.error).toBe(true);
@@ -2057,7 +2027,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
 
       const failed = await controller.saveUnit(
         id,
-        third.snapshot.workingRevision,
+        third.workingRevision,
         [`record:rooms:${roomA}`, `record:rooms:${roomB}`, `record:scenes:${scene}`],
         {},
       );
@@ -2128,30 +2098,21 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       const sourceItem = (await controller.currentWorkingProject(id)).interactableInstances[
         'builder-inventory-parcel'
       ]!;
-      const created = await controller.applyRevisionedPatches(
-        id,
-        dirtyRoom.snapshot.workingRevision,
-        [
-          {
-            op: 'add',
-            path: `/interactableInstances/${item}`,
-            value: {
-              ...structuredClone(sourceItem),
-              id: item,
-              definition: { $ref: { collection: 'interactables', id: 'lab-supply' } },
-              quantity: 2,
-            },
+      const created = await controller.applyRevisionedPatches(id, dirtyRoom.workingRevision, [
+        {
+          op: 'add',
+          path: `/interactableInstances/${item}`,
+          value: {
+            ...structuredClone(sourceItem),
+            id: item,
+            definition: { $ref: { collection: 'interactables', id: 'lab-supply' } },
+            quantity: 2,
           },
-        ],
-      );
+        },
+      ]);
       expect(created.accepted, created.error).toBe(true);
       expect(await readFile(path.join(root, 'project.yaml'), 'utf8')).toBe(originalProject);
-      const saved = await controller.saveUnit(
-        id,
-        created.snapshot.workingRevision,
-        'project:settings',
-        {},
-      );
+      const saved = await controller.saveUnit(id, created.workingRevision, 'project:settings', {});
       expect(saved.accepted, saved.error).toBe(true);
       expect(await readFile(path.join(root, 'project.yaml'), 'utf8')).not.toBe(originalProject);
       expect(await readFile(path.join(root, 'project.yaml'), 'utf8')).toContain(item);
@@ -2178,21 +2139,17 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
         },
       ]);
       expect(definition.accepted, definition.error).toBe(true);
-      const room = await controller.applyRevisionedPatches(
-        id,
-        definition.snapshot.workingRevision,
-        [
-          {
-            op: 'replace',
-            path: '/interactableInstances/rule-exact-target/editorLabel',
-            value: 'Room latest',
-          },
-        ],
-      );
+      const room = await controller.applyRevisionedPatches(id, definition.workingRevision, [
+        {
+          op: 'replace',
+          path: '/interactableInstances/rule-exact-target/editorLabel',
+          value: 'Room latest',
+        },
+      ]);
       expect(room.accepted, room.error).toBe(true);
       const saved = await controller.saveUnit(
         id,
-        room.snapshot.workingRevision,
+        room.workingRevision,
         'record:rooms:interaction-rules',
         {},
       );
@@ -2238,7 +2195,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       expect(edited.accepted, edited.error).toBe(true);
       const saved = await controller.saveUnit(
         id,
-        edited.snapshot.workingRevision,
+        edited.workingRevision,
         'record:rooms:scene-director',
         {},
       );

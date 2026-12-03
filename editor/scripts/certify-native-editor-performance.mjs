@@ -80,7 +80,7 @@ try {
     );
     return accepted(
       'saveOwners',
-      binding.saveOwners(handle, patched.snapshot.workingRevision, '["project"]', false, 'keep'),
+      binding.saveOwners(handle, patched.workingRevision, '["project"]', false, 'keep'),
     );
   });
   assert.match(

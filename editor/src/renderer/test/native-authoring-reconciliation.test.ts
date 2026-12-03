@@ -458,7 +458,7 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
         },
       ]);
       expect(edited.accepted, edited.error).toBe(true);
-      const editedData = edited.snapshot.recordSnapshots?.['rooms/new-room-2']?.normalized as {
+      const editedData = edited.affectedSnapshots['rooms/new-room-2']?.normalized as {
         data: Record<string, unknown>;
       };
       expect(editedData.data).toEqual({
@@ -482,7 +482,7 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
       expect(acknowledged.accepted, acknowledged.error).toBe(true);
       expect(
         (
-          acknowledged.snapshot.recordSnapshots?.['rooms/new-room-2']?.normalized as
+          acknowledged.affectedSnapshots['rooms/new-room-2']?.normalized as
             | { data: unknown }
             | undefined
         )?.data,

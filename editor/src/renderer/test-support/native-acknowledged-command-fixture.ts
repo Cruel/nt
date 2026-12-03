@@ -10,6 +10,7 @@ import { getJsonAtPointer, hasJsonAtPointer, parseJsonPointer } from '../project
 import { toJsonValue, type JsonValue } from '../project/json-value';
 import { useProjectStore } from '../project/project-store';
 import { nativeLocalizationTarget } from '../commands/native-command-execution';
+import { fixturePatchAck } from './patch-ack-fixture';
 
 const defaultSession = '11111111-1111-4111-8111-111111111111';
 
@@ -136,7 +137,33 @@ export function admitNativeRendererCommandFixture(
     document = applyJsonPatch(document, patches).document;
     lastPatchedPaths = patches.map((item) => item.path);
     revision++;
-    return acknowledgments(lastPatchedPaths);
+    const result = acknowledgments(lastPatchedPaths);
+    const owners = [
+      ...new Set(
+        lastPatchedPaths.map((path) => {
+          const segments = parseJsonPointer(path);
+          const collection = segments[0];
+          return collection === 'localization'
+            ? (nativeLocalizationTarget(path)?.owner ?? 'project')
+            : isAuthoringCollectionKey(collection) && segments.length > 1
+              ? `${collection}/${segments[1]}`
+              : collection === 'traits' || collection === 'editor'
+                ? collection
+                : 'project';
+        }),
+      ),
+    ];
+    return fixturePatchAck(
+      {
+        ...result,
+        affectedRecords: owners,
+        snapshot: {
+          ...result.snapshot,
+          dirtyPatches: [],
+        },
+      },
+      expected,
+    );
   });
   const save = vi.fn(
     async (

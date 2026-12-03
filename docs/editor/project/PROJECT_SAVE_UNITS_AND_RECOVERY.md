@@ -963,6 +963,14 @@ entry; linked/unsafe recovery files or directories and failed archive operations
 non-destructive errors rather than being ignored. Reopening a replacement healthy checkpoint does
 not create another archive or repeat a warning.
 
+Ordinary native Patch acknowledgments update the resident owner table and dirty
+owner index incrementally. Checkpoint capture reuses detached immutable evidence
+for untouched owners, retains exact native tombstone revisions, and captures its
+working-source publication snapshot at the same revision before persistence.
+The atomic checkpoint write and fsync still complete before the editor receives
+an accepted mutation acknowledgment; the smaller transport is not a weaker
+durability contract.
+
 Native Project Copy As copies the saved source bytes and preserves an independently acknowledged,
 unsaved native recovery checkpoint in `.noveltea/editor/native-dirty-state.json`. The checkpoint is
 rebased to the destination Project root, and the native working revision is checked before and after

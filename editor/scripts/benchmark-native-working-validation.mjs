@@ -43,7 +43,7 @@ try {
       ),
     );
     assert.equal(updated.accepted, true, JSON.stringify(updated));
-    revision = updated.snapshot.workingRevision;
+    revision = updated.workingRevision;
     const patchMs = Math.round((performance.now() - started) * 100) / 100;
     const diagnostics = observe('editor-in-memory', revision);
     snapshots.at(-1).patchMs = patchMs;

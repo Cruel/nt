@@ -6,6 +6,8 @@ import {
   nativeAuthoringCommandSchema,
   nativeAuthoringObservationSchema,
   nativeAuthoringResultSchema,
+  nativePatchAckSchema,
+  assertPatchAck,
   nativeSaveUnitPathsSchema,
   nativeAuthoringPreparationSchema,
   nativeAuthoringSnapshotSchema,
@@ -470,7 +472,7 @@ parent.on('message', (raw: unknown) => {
           ...identity,
           type: 'response',
           requestId: command.requestId,
-          result: nativeAuthoringResultSchema.parse(
+          result: nativePatchAckSchema.parse(
             JSON.parse(
               command.layoutCopySources
                 ? binding.patch(
@@ -495,6 +497,10 @@ parent.on('message', (raw: unknown) => {
             ),
           ),
         };
+        assertPatchAck(
+          result.result as import('./native-authoring-worker-contract').PatchAck,
+          command.expectedRevision,
+        );
         break;
       case 'save':
         result = {

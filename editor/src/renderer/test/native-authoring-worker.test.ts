@@ -7,6 +7,7 @@ import { NativeAuthoringSessionBridge } from '../../main/services/native-authori
 import { NativeAuthoringWorkingProject } from '../../main/services/native-authoring-working-project';
 import { createInitialCommandBusState, executeCommand } from '../commands/command-bus';
 import type { JsonValue } from '../project/json-value';
+import { fixturePatchAck } from '../test-support/patch-ack-fixture';
 
 const initial = {
   workingRevision: 0,
@@ -56,6 +57,58 @@ class FakeWorker extends EventEmitter {
 }
 
 describe('native worker session bridge (main-owned authority)', () => {
+  it.each(['wrong-base', 'skipped-revision', 'extra-owner', 'legacy-shape'])(
+    'fails closed on invalid PatchAck continuity: %s',
+    async (failure) => {
+      const worker = new FakeWorker();
+      const bridge = new NativeAuthoringSessionBridge(
+        { requireActiveProjectRoot: () => '/trusted/project', isCurrent: () => true },
+        { addonPath: '/trusted/addon.node', createWorker: () => worker },
+      );
+      const opening = bridge.open('A');
+      worker.emit('message', {
+        type: 'snapshot',
+        sessionId: 'A',
+        generation: 1,
+        sequence: 0,
+        snapshot: initial,
+      });
+      await opening;
+      const requested = bridge.request({
+        operation: 'patch',
+        expectedRevision: 0,
+        patches: [{ operation: 'replace', path: '/project/name', value: 'Changed' }],
+      });
+      const lifecycle = {
+        accepted: true,
+        error: '',
+        affectedRecords: ['project'],
+        snapshot: { ...initial, workingRevision: 1, dirty: true },
+        diagnosticsAdded: [],
+        diagnosticsRemoved: [],
+      };
+      const ack = fixturePatchAck(lifecycle, 0);
+      const invalid =
+        failure === 'wrong-base'
+          ? { ...ack, baseWorkingRevision: 3 }
+          : failure === 'skipped-revision'
+            ? { ...ack, workingRevision: 2 }
+            : failure === 'extra-owner'
+              ? { ...ack, affectedSnapshots: { ...ack.affectedSnapshots, 'rooms/untouched': null } }
+              : lifecycle;
+      worker.emit('message', {
+        type: 'response',
+        sessionId: 'A',
+        generation: 1,
+        requestId: 1,
+        result: invalid,
+      });
+      await expect(requested).rejects.toThrow(/PatchAck/);
+      expect(worker.terminated).toBe(true);
+      await bridge.closeAndWait();
+    },
+  );
+
   it('requests cooperative shutdown and waits for worker exit before cleanup', async () => {
     const worker = new FakeWorker();
     let forced = false;
@@ -435,7 +488,10 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
       expect(edited).toMatchObject({
         accepted: true,
         affectedRecords: ['maps/world', 'project', owner],
-        snapshot: { workingRevision: 1, dirty: true, valid: true },
+        baseWorkingRevision: 0,
+        workingRevision: 1,
+        projectDirty: true,
+        projectValid: true,
       });
       expect(working.snapshot()?.recordSnapshots?.[owner]?.source).toMatchObject({
         label: 'Changed in editor',
@@ -463,10 +519,10 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
         error: expect.stringContaining('Cannot partially save dirty native Project owner'),
       });
       expect(await readFile(roomPath, 'utf8')).toBe(originalRoomSource);
-      expect((await working.undo()).snapshot.workingRevision).toBe(2);
+      expect((await working.undo()).workingRevision).toBe(2);
       expect(working.snapshot()?.dirty).toBe(false);
       expect(working.historyCursor()).toBe(0);
-      expect((await working.redo()).snapshot.workingRevision).toBe(3);
+      expect((await working.redo()).workingRevision).toBe(3);
       expect(working.historyCursor()).toBe(1);
       const duplicateAdd = await working.applyAction(
         [{ op: 'add', path: roomLabel, value: 'Invalid duplicate add' }],
@@ -502,9 +558,9 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
         [{ op: 'replace', path: width, value: -1 }],
         [{ op: 'replace', path: width, value: 1920 }],
       );
-      expect(invalid).toMatchObject({ accepted: true, snapshot: { valid: false } });
-      expect(invalid.snapshot.diagnostics.some((entry) => entry.path === width)).toBe(true);
-      expect((await working.undo()).snapshot.valid).toBe(true);
+      expect(invalid).toMatchObject({ accepted: true, projectValid: false });
+      expect(invalid.projectDiagnostics.some((entry) => entry.path === width)).toBe(true);
+      expect((await working.undo()).projectValid).toBe(true);
       const beforeRejected = working.snapshot();
       const rejected = await working.applyAction(
         [
@@ -560,13 +616,21 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
       expect(fromExistingCommand).toMatchObject({
         accepted: true,
         affectedRecords: [owner],
-        snapshot: {
-          recordSnapshots: { [owner]: { source: { label: 'Existing command handler' } } },
-        },
+        affectedSnapshots: { [owner]: { source: { label: 'Existing command handler' } } },
       });
-      expect((await working.undo()).snapshot.recordSnapshots?.[owner]?.source).toMatchObject({
+      expect(Object.keys(fromExistingCommand.affectedSnapshots)).toEqual([owner]);
+      expect(fromExistingCommand).not.toHaveProperty('snapshot');
+      expect(fromExistingCommand.affectedSnapshots).not.toHaveProperty('project');
+      const captured = working.recoverySnapshot()!;
+      const priorManifestEvidence = working.dirtyCheckpoint().ownerEvidence?.project;
+      expect(priorManifestEvidence).toBeDefined();
+      expect((await working.undo()).affectedSnapshots[owner]?.source).toMatchObject({
         label: 'Changed in editor',
       });
+      expect(captured.recordSnapshots?.[owner]?.source).toMatchObject({
+        label: 'Existing command handler',
+      });
+      expect(working.dirtyCheckpoint().ownerEvidence?.project).toBe(priorManifestEvidence);
       const prepared = await working.prepareWorking();
       expect(prepared).toMatchObject({
         accepted: true,
@@ -713,7 +777,8 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
       const unchanged = bridge.request({ operation: 'observe' });
       await expect(modified).resolves.toMatchObject({
         accepted: true,
-        snapshot: { workingRevision: 1, dirty: true },
+        workingRevision: 1,
+        projectDirty: true,
       });
       await expect(unchanged).resolves.toMatchObject({
         authoritative: true,
@@ -727,7 +792,7 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
       });
       await expect(outOfDate).resolves.toMatchObject({
         accepted: false,
-        snapshot: { workingRevision: 1 },
+        workingRevision: 1,
       });
       const originalRoom = await readFile(roomPath, 'utf8');
       expect(originalRoom).toContain('direction: east');

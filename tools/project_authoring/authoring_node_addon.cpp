@@ -222,7 +222,8 @@ Json project_snapshot_json(const ProjectSession& project)
     return value;
 }
 
-Json result_json(const ProjectSession& project, const RoomSessionResult& result)
+Json result_json(const ProjectSession& project, const RoomSessionResult& result,
+                 std::optional<std::uint64_t> patch_base = std::nullopt)
 {
     noveltea::authoring::count_validation_work<
         noveltea::authoring::WorkCounter::AddonResultJsonConversions>();
@@ -232,13 +233,49 @@ Json result_json(const ProjectSession& project, const RoomSessionResult& result)
     // The serialized native operation already produced its revision-consistent
     // after-state (or failure-state) snapshot. Recomputing it here repeats
     // Project-wide dependency and localization analysis on every command.
-    auto current = snapshot_json(result.snapshot);
-    current["recordSnapshots"] = Json::object();
-    for (const auto& owner : result.affected_records) {
-        if (const auto record = project.record_snapshot(owner))
-            current["recordSnapshots"][owner] = snapshot_json(*record);
+    if (patch_base) {
+        value["baseWorkingRevision"] = *patch_base;
+        value["workingRevision"] = result.snapshot.working_revision;
+        value["projectDirty"] = result.snapshot.dirty;
+        value["projectValid"] = result.snapshot.valid;
+        value["affectedSnapshots"] = Json::object();
+        value["dirtyOwnerUpdates"] = Json::object();
+        for (const auto& owner : result.affected_records) {
+            const auto record = owner == "project"
+                                    ? std::optional<RoomSessionSnapshot>(result.snapshot)
+                                    : project.record_snapshot(owner);
+            Json status = Json::object();
+            if (record) {
+                value["affectedSnapshots"][owner] = snapshot_json(*record);
+                status["dirty"] =
+                    owner == "project" ? !record->dirty_patches.empty() : record->dirty;
+                status["diskSourceRevision"] = record->disk_source_revision;
+                status["conflictingPaths"] = json_array(record->conflicting_paths);
+                status["deleted"] = false;
+            } else {
+                const auto deleted = project.deleted_record_revision(owner);
+                value["affectedSnapshots"][owner] = Json::null();
+                status["dirty"] = deleted.has_value();
+                status["diskSourceRevision"] = deleted.value_or("absent");
+                status["conflictingPaths"] = Json::array();
+                status["deleted"] = true;
+            }
+            value["dirtyOwnerUpdates"][owner] = std::move(status);
+        }
+        Json proof = Json::object();
+        proof["graphGeneration"] = Json::null();
+        proof["graphComplete"] = false;
+        proof["incompleteOwners"] = Json::array();
+        value["graphProof"] = std::move(proof);
+    } else {
+        auto current = snapshot_json(result.snapshot);
+        current["recordSnapshots"] = Json::object();
+        for (const auto& owner : result.affected_records) {
+            if (const auto record = project.record_snapshot(owner))
+                current["recordSnapshots"][owner] = snapshot_json(*record);
+        }
+        value["snapshot"] = std::move(current);
     }
-    value["snapshot"] = std::move(current);
     value["affectedRecords"] = json_array(result.affected_records);
     auto diagnostics = [](const std::vector<noveltea::authoring::Diagnostic>& entries) {
         Json list = Json::array();
@@ -260,6 +297,10 @@ Json result_json(const ProjectSession& project, const RoomSessionResult& result)
     };
     value["diagnosticsAdded"] = diagnostics(result.diagnostics_added);
     value["diagnosticsRemoved"] = diagnostics(result.diagnostics_removed);
+    // Keep exact ordering and source locations in the resident Project view;
+    // the existing diagnostic delta compares logical identities, not locations.
+    if (patch_base)
+        value["projectDiagnostics"] = diagnostics(result.snapshot.diagnostics);
     if (!result.comment_impacts.empty()) {
         value["commentImpacts"] = Json::array();
         for (const auto& impact : result.comment_impacts) {
@@ -1119,7 +1160,9 @@ napi_value call(napi_env env, napi_callback_info info)
             }
             const auto updated = session.project->patch(
                 static_cast<std::uint64_t>(revision), patches, disk_preconditions, layout_sources);
-            return js_string(env, result_string(*session.project, updated));
+            return js_string(
+                env, serialize_result_json(result_json(*session.project, updated,
+                                                       static_cast<std::uint64_t>(revision))));
         }
         throw std::runtime_error("Unknown native Project operation.");
     } catch (const std::exception& error) {

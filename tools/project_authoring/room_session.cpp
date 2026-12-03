@@ -4703,6 +4703,14 @@ std::optional<RoomSessionSnapshot> ProjectSession::record_snapshot(std::string_v
     return found->second->snapshot();
 }
 
+std::optional<std::string> ProjectSession::deleted_record_revision(std::string_view owner) const
+{
+    const auto found = deleted_records_.find(std::string(owner));
+    if (found == deleted_records_.end())
+        return std::nullopt;
+    return found->second->snapshot().disk_source_revision;
+}
+
 std::map<std::string, std::vector<std::string>>
 ProjectSession::resolve_save_units(const std::vector<std::string>& save_unit_ids) const
 {
@@ -6460,8 +6468,10 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
         {
             if (const auto it = changes.find(owner); it != changes.end())
                 return it->second ? it : end();
-            if (const auto it = original.find(owner); it != original.end())
+            if (const auto it = original.find(owner); it != original.end()) {
+                count_validation_work<WorkCounter::ProjectPatchOwnerClones>();
                 return changes.emplace(owner, it->second->clone()).first;
+            }
             return end();
         }
 
@@ -6476,10 +6486,14 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
         void erase(Sessions::iterator it) { it->second.reset(); }
         void erase(const std::string& owner) { changes.insert_or_assign(owner, nullptr); }
 
-        void commit()
+        void commit(const std::set<std::string>& affected)
         {
             for (auto it = changes.begin(); it != changes.end();) {
                 auto node = changes.extract(it++);
+                // Intermediate edits that net to the original source must
+                // not advance the unacknowledged owner's local revision.
+                if (!affected.contains(node.key()))
+                    continue;
                 original.erase(node.key());
                 if (node.mapped())
                     original.insert(std::move(node));
@@ -6511,8 +6525,10 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
                     if (source_revision_or_absent(it->second->source_path()) !=
                         it->second->snapshot().disk_source_revision)
                         throw std::runtime_error("External localization source conflict.");
-                    if (it->second->disk_revision_ != "absent")
+                    if (it->second->disk_revision_ != "absent") {
+                        count_validation_work<WorkCounter::ProjectPatchOwnerClones>();
                         staged_deletions.emplace(destination->owner, it->second->clone());
+                    }
                     staged.erase(it);
                     affected.insert(destination->owner);
                     continue;
@@ -6575,8 +6591,10 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
                 // The remaining top-level paths must belong to the admitted
                 // manifest; a record-family edit must never become an unknown
                 // manifest field by accident.
-                if (!manifest)
+                if (!manifest) {
+                    count_validation_work<WorkCounter::ProjectPatchOwnerClones>();
                     manifest = source_->clone();
+                }
                 const auto manifest_snapshot = manifest->snapshot();
                 // A sparse manifest can omit an optional top-level field
                 // (notably entrypoint), although the effective Project schema
@@ -6623,6 +6641,7 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
                     found->second->snapshot().disk_source_revision)
                     throw std::runtime_error("External source conflict for " + owner);
                 if (found->second->snapshot().disk_source_revision != "absent") {
+                    count_validation_work<WorkCounter::ProjectPatchOwnerClones>();
                     auto deleted = found->second->clone();
                     if (family == "layouts") {
                         // Pin all owned physical companions at mutation time,
@@ -6886,10 +6905,10 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
         // localization_semantics. No stale observed revision is made visible.
     }
     const auto before = response.snapshot;
-    if (manifest)
+    if (manifest && affected.contains("project"))
         source_ = std::move(manifest);
-    staged.commit();
-    staged_deletions.commit();
+    staged.commit(affected);
+    staged_deletions.commit(affected);
     for (const auto& owner : affected)
         if (indexed_text_owner(owner) && !presentation_only.contains(owner))
             index_text_owner(owner, records_.contains(owner)

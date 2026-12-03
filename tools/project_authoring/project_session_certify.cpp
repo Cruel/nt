@@ -2718,6 +2718,9 @@ void patch_publication_differential(const std::filesystem::path& fixture)
             result = project->patch(project->working_revision(), changes);
         }
         require(result.accepted, "Patch publication fixture mutation accepted: " + result.error);
+        if constexpr (validation_counters_enabled)
+            require(work.get<WorkCounter::ProjectPatchOwnerClones>() == 1,
+                    "Single Room Patch clones only that Room, even with other admitted owners");
         if (expect_reuse && project->source_watcher_proof_available())
             require(work.get<WorkCounter::ProjectPatchBaselineReuses>() == 1,
                     "Second unsaved Patch reuses source-proven publication baseline");
@@ -2762,6 +2765,21 @@ void patch_publication_differential(const std::filesystem::path& fixture)
     const auto inverse =
         patch({{RoomPatch::Operation::Replace, description, "\"Publication two\""}}, true);
     require(inverse.snapshot.valid, "Undo-style inverse Patch restores the edited Room value");
+
+    const auto other_before = project->record_snapshots().at("rooms/feature-lab-home");
+    const auto other_label = Json::parse(other_before.source_json).at("label").to_string();
+    const auto mixed = project->patch(
+        project->working_revision(),
+        {{RoomPatch::Operation::Replace, "/rooms/feature-lab-home/label", "\"Temporary label\""},
+         {RoomPatch::Operation::Replace, "/rooms/feature-lab-home/label", other_label},
+         {RoomPatch::Operation::Replace, description, "\"Mixed batch\""}});
+    const auto other_after = project->record_snapshots().at("rooms/feature-lab-home");
+    require(mixed.accepted &&
+                mixed.affected_records == std::vector<std::string>{"rooms/properties-and-traits"} &&
+                other_before.source_json == other_after.source_json &&
+                other_before.working_revision == other_after.working_revision,
+            "Net-unchanged owners in an effective batch keep their local revision");
+    assert_snapshot(mixed.snapshot);
 
     const auto prior = project->snapshot();
     const auto owners_before_failure = project->record_snapshots();
