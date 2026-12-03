@@ -1145,14 +1145,19 @@ std::optional<std::map<std::string, std::string>> SourceAuthority::verified_revi
 
 std::optional<std::map<std::string, std::string>> SourceAuthority::scoped_revisions() const
 {
-    if (initialized_ && !uncertain_)
-        return baseline_;
+    if (const auto* view = scoped_revisions_view())
+        return *view;
     return std::nullopt;
 }
 
 const std::map<std::string, std::string>* SourceAuthority::verified_revisions_view() const noexcept
 {
-    return initialized_ && !uncertain_ && invalid_sources_.empty() ? &baseline_ : nullptr;
+    return invalid_sources_.empty() ? scoped_revisions_view() : nullptr;
+}
+
+const std::map<std::string, std::string>* SourceAuthority::scoped_revisions_view() const noexcept
+{
+    return initialized_ && !uncertain_ ? &baseline_ : nullptr;
 }
 
 const VerifiedProjectSource* SourceAuthority::verified_source(std::string_view relative) const

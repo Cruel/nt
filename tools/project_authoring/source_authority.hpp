@@ -111,6 +111,7 @@ public:
     // Synchronous callers may inspect the immutable observed map without
     // copying it. Never retain this pointer across observe()/writes.
     const std::map<std::string, std::string>* verified_revisions_view() const noexcept;
+    const std::map<std::string, std::string>* scoped_revisions_view() const noexcept;
     // Counts physical observation captures, including warm and retry captures.
     std::uint64_t source_capture_count() const noexcept { return source_capture_count_; }
     // Changes on any loss/recovery of watcher coverage, even when an offline

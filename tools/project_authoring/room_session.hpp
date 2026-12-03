@@ -530,8 +530,11 @@ private:
     struct ResidentSemanticGraph;
     std::shared_ptr<ResidentSemanticGraph> semantic_graph_;
     void invalidate_semantic_graph();
+    void ensure_semantic_graph(std::uint64_t expected_revision);
+    void advance_semantic_graph_after_inspect(const std::string& owner);
     void advance_semantic_graph_after_patch(const std::set<std::string>& affected);
     bool advance_semantic_graph_records(const std::set<std::string>& affected, bool external);
+    bool advance_semantic_graph_owners(const std::set<std::string>& affected, bool external);
     bool advance_semantic_graph_external(const std::set<std::string>& reconciled = {});
     void advance_semantic_graph_after_text(const std::string& path);
     std::string rebuild_semantic_graph(std::uint64_t expected_revision);

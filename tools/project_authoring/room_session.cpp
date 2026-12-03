@@ -3887,9 +3887,16 @@ void ProjectSession::index_text_owner(std::string_view owner, std::string_view r
     if (deleted_records_.contains(key))
         raw_json = "{}";
     auto& graph_inputs = graph_text_owner_inputs_[key];
-    for (const auto& [path, _] : graph_inputs)
-        graph_pending_text_paths_.insert(path);
+    auto previous_inputs = std::move(graph_inputs);
     graph_inputs.clear();
+    const auto mark_graph_changes = [&] {
+        for (const auto& [path, content] : previous_inputs)
+            if (!graph_inputs.contains(path) || graph_inputs.at(path) != content)
+                graph_pending_text_paths_.insert(path);
+        for (const auto& [path, content] : graph_inputs)
+            if (!previous_inputs.contains(path) || previous_inputs.at(path) != content)
+                graph_pending_text_paths_.insert(path);
+    };
     const auto previous = indexed_text_sources_.find(key);
     if (previous == indexed_text_sources_.end() || previous->second != raw_json) {
         indexed_text_sources_.insert_or_assign(key, std::string(raw_json));
@@ -3920,8 +3927,10 @@ void ProjectSession::index_text_owner(std::string_view owner, std::string_view r
             ++it;
     }
     const auto record = Json::parse(raw_json);
-    if (!record.is_object() || !record.contains("data") || !record.at("data").is_object())
+    if (!record.is_object() || !record.contains("data") || !record.at("data").is_object()) {
+        mark_graph_changes();
         return;
+    }
     const auto& data = record.at("data");
     std::map<std::string, std::string> inlined;
     collect_inline_lua(data, "/" + key + "/data", inlined);
@@ -3929,7 +3938,6 @@ void ProjectSession::index_text_owner(std::string_view owner, std::string_view r
         const auto virtual_path = "inline/" + key + pointer.substr(key.size() + 1) + ".lua";
         inline_text_sources_.insert_or_assign(virtual_path, text);
         graph_inputs.emplace(virtual_path, text);
-        graph_pending_text_paths_.insert(virtual_path);
         inline_source_diagnostic_paths_.insert_or_assign(virtual_path, pointer);
         text_source_paths_.insert(virtual_path);
         text_source_owners_[virtual_path].insert(key);
@@ -3939,7 +3947,6 @@ void ProjectSession::index_text_owner(std::string_view owner, std::string_view r
             path.find("..") == std::string_view::npos) {
             text_source_owners_[std::string(path)].insert(key);
             graph_inputs.try_emplace(std::string(path));
-            graph_pending_text_paths_.insert(std::string(path));
         }
     };
     const auto track_asset = [&](std::string_view asset_id) {
@@ -4035,6 +4042,7 @@ void ProjectSession::index_text_owner(std::string_view owner, std::string_view r
                             track_asset(ref.at("$ref").at("id").as<std::string>());
         }
     }
+    mark_graph_changes();
 }
 
 void ProjectSession::reindex_asset_consumers(std::string_view asset_id)
@@ -5007,13 +5015,17 @@ RoomSessionResult ProjectSession::inspect_record(std::string_view owner)
                 result.error = error;
             else {
                 records_.emplace(name, std::move(record));
-                invalidate_semantic_graph();
                 if (indexed_text_owner(name))
                     index_text_owner(name, records_.at(name)->snapshot().source_json);
                 if (localization_record_owner(name))
                     localization_cache_.reset();
                 if (name.starts_with("i18n/"))
                     localization_cache_.reset();
+                try {
+                    advance_semantic_graph_after_inspect(name);
+                } catch (const std::exception&) {
+                    invalidate_semantic_graph();
+                }
                 result.accepted = true;
             }
         }

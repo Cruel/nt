@@ -93,8 +93,20 @@ async function measure(count) {
       revision = record.snapshot.workingRevision;
     }
     const openAndInspectMs = performance.now() - started;
-    const initialGraph = JSON.parse(binding.semanticGraph(handle, revision));
+    const initialRawGraph = binding.semanticGraph(handle, revision);
+    const initialGraph = JSON.parse(initialRawGraph);
     assert.equal(initialGraph.mode, 'full');
+    // Independently time verbatim full replies at the same working revision.
+    // Do not include JSON parsing in the native query measurement.
+    const fullGraphTimes = [];
+    for (let i = 0; i < 55; i++) {
+      const start = performance.now();
+      const raw = binding.semanticGraph(handle, revision);
+      const elapsed = performance.now() - start;
+      assert.equal(raw, initialRawGraph);
+      if (i >= 5) fullGraphTimes.push(elapsed);
+    }
+    fullGraphTimes.sort((a, b) => a - b);
     let graphGeneration = initialGraph.graphGeneration;
     const times = [];
     const graphTimes = [];
@@ -180,6 +192,7 @@ async function measure(count) {
       p50Ms: quantile(times, 0.5),
       p95Ms: quantile(times, 0.95),
       graphQueryP95Ms: quantile(graphTimes, 0.95),
+      cachedFullGraphQueryP95Ms: quantile(fullGraphTimes, 0.95),
       maxMs: times.at(-1),
       maxAckBytes: Math.max(...bytes),
       measuredBatchCpuMs: (cpu.user + cpu.system) / 1000,

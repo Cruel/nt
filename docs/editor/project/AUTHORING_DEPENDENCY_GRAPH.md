@@ -213,9 +213,13 @@ and source contributions in a single transition. A reverse source-path index
 tracks path-dependent consumers. Trait definitions and locale membership have
 resident contributions; observed source changes within the same authority epoch
 can update affected record, text, and localization contributions directly.
-Cross-layer batches and uncertain or discontinuous source proof retain the
-conservative reassembly path. An inspected owner whose saved baseline no longer
-matches the observer must be reconciled before the graph can be certified.
+Cross-layer batches install their final owner contributions before rebinding
+affected text sources and publish one net graph transition. Equivalent record
+inspections retain the exact-revision cache. Scoped physical proof can retain
+the graph of an incomplete Project without treating it as runtime admission.
+Uncertain or discontinuous source proof and unsupported contribution collisions
+retain the conservative reassembly path. An inspected owner whose saved baseline
+no longer matches the observer must be reconciled before the graph can be certified.
 The native certification suite
 compares incremental delta chains with a cold rebuild and uses observational
 `graphFullAssemblies`, `graphRecordContributions`, and `graphTextContributions`
