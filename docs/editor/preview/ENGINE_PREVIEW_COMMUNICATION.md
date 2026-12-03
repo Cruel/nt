@@ -843,6 +843,15 @@ failure banner. The coordinator requires the resident native graph proof
 introduced by #672/#673; incomplete evidence selects full replacement. The
 multi-gesture overlay queue is supplied separately by #675.
 
+Overlay retirement acknowledges the exact dispatched IDs against their
+originating Stage transaction queue, independently of the current renderer
+Project revision. A verified older apply on the same Project, Stage, lease
+and transport remains the actual native base for the next delta even when a
+newer desired revision arrived during application. It retires only that
+apply's overlay prefix without publishing stale freshness or visibility.
+Lease/transport replacement and unverified acknowledgments cannot authorize
+retirement or reuse of that base.
+
 To certify the real optimized Web preview delta ABI and measure warm native
 application latency in Electron, build and run:
 

@@ -75,10 +75,12 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
   const configuredSelectionEpoch = useRef(-1);
   const proofRef = useRef(proof);
   proofRef.current = proof;
-  const retiredOverlayIds = useCallback(
-    (nextWorkingRevision: number) => queueRef.current?.retiredOverlayIds(nextWorkingRevision) ?? [],
-    [],
-  );
+  const prepareOverlayRetirement = useCallback((nextWorkingRevision: number) => {
+    const queue = queueRef.current;
+    if (!queue) return;
+    const ids = queue.retiredOverlayIds(nextWorkingRevision);
+    return { ids, acknowledge: () => queue.retireIds(ids) };
+  }, []);
   const handlePreviewFailure = useCallback((message: string) => {
     queueRef.current?.clear(message);
     setError(message);
@@ -86,12 +88,6 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
   const handleApplied = useCallback(
     (result: AppliedPreviewDocumentResult) => {
       if (result.disposition === 'superseded') return;
-      const state = useCommandStore.getState();
-      if (
-        state.nativeProjectionRevision === projectRevision &&
-        state.nativeWorkingRevision !== null
-      )
-        queueRef.current?.retire(state.nativeWorkingRevision);
       setProof((previous) =>
         previous?.projectRevision === projectRevision &&
         previous.result.revision === result.revision &&
@@ -418,7 +414,7 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
             inputs={inputs}
             onLease={setLease}
             onFocusedDocumentApplied={handleApplied}
-            retiredOverlayIds={retiredOverlayIds}
+            prepareOverlayRetirement={prepareOverlayRetirement}
             onFocusedDocumentFailure={handlePreviewFailure}
           />
           {edit && (

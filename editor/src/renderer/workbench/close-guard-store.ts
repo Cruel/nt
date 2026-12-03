@@ -108,6 +108,8 @@ export function tabCloseRequiresDirtyPrompt(
   return !dirty.saveUnitId || !hasRemainingViewForSaveUnit(dirty.saveUnitId, requestedTabIds);
 }
 
+const pendingCloseFlushes = new Set<string>();
+
 export const useCloseGuardStore = create<CloseGuardStoreState>()((set, get) => ({
   pendingClose: null,
   requestCloseTabs: (groupId, tabIds, reason) => {
@@ -118,6 +120,9 @@ export const useCloseGuardStore = create<CloseGuardStoreState>()((set, get) => (
       (tabId) => !!workbench.tabsById[tabId],
     );
     if (requestedTabIds.length === 0) return;
+    const projectInstanceId = useProjectStore.getState().projectInstanceId;
+    const flushKey = JSON.stringify([projectInstanceId, groupId, [...requestedTabIds].sort()]);
+    if (pendingCloseFlushes.has(flushKey)) return;
     const owners = new Set<string>();
     for (const id of requestedTabIds) {
       const resolution = resolveSaveUnitForTab(
@@ -128,8 +133,17 @@ export const useCloseGuardStore = create<CloseGuardStoreState>()((set, get) => (
     }
     cancelSpeculativeGesture();
     if (hasReleasedSpeculativeGestures(owners)) {
-      void flushSpeculativeGestures(owners).then(() =>
-        get().requestCloseTabs(groupId, requestedTabIds, reason),
+      pendingCloseFlushes.add(flushKey);
+      void flushSpeculativeGestures(owners).then(
+        () => {
+          pendingCloseFlushes.delete(flushKey);
+          if (useProjectStore.getState().projectInstanceId === projectInstanceId)
+            get().requestCloseTabs(groupId, requestedTabIds, reason);
+        },
+        () => {
+          // A failed barrier must not close the tab or leave a stuck request.
+          pendingCloseFlushes.delete(flushKey);
+        },
       );
       return;
     }

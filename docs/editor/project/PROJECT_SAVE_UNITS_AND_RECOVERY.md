@@ -938,6 +938,9 @@ The #522 manual acceptance cases remain separate and open.
 - Closing a non-final duplicate view does not prompt for shared save-unit dirtiness alone. A
   tab-local dirty draft still requires resolution before that visual view can close. Closing the
   final dirty view uses the shared Save / Don't Save / Cancel dialog for the logical save unit.
+  Identical tab-close requests share one pending speculative-gesture flush.
+  Deferred close requests resume only within their originating Project instance;
+  a failed flush does not close the requested views.
 
 In native editor sessions, metadata-only persistence uses
 `main/services/project-editor-metadata-service.ts` directly. It validates only the editor-state

@@ -17,7 +17,10 @@ import { authoredPreviewEnvironment, effectivePreviewDisplay } from '../../share
 import type { PreviewDocument, PreviewMode, PreviewTarget } from '../../shared/preview-protocol';
 import { isAuthoringProjectView } from '../../shared/project-schema/authoring-project-view';
 import { projectSettingsFromProject } from '../../shared/project-schema/authoring-project-settings';
-import { FocusedPreviewFreshnessCoordinator } from './focused-preview-coordinator';
+import {
+  FocusedPreviewFreshnessCoordinator,
+  type StageOverlayRetirement,
+} from './focused-preview-coordinator';
 import { usePreviewManagerStore } from './preview-manager-store';
 
 type FocusedProps = {
@@ -32,7 +35,7 @@ type FocusedProps = {
   hostPolicy?: PreviewPanePolicy;
   enabled?: boolean;
   onFocusedDocumentApplied?: (result: AppliedPreviewDocumentResult) => void;
-  retiredOverlayIds?: (workingRevision: number) => readonly string[];
+  prepareOverlayRetirement?: (workingRevision: number) => StageOverlayRetirement | undefined;
   onFocusedDocumentFailure?: (message: string) => void;
   onLease?: (lease: PreviewHostLease | null) => void;
   revealFocusedDocument?: boolean;
@@ -114,7 +117,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
   const previewDocument = props.previewDocument;
   const resetBeforeLoad = props.resetBeforeLoad ?? false;
   const onFocusedDocumentApplied = props.root ? props.onFocusedDocumentApplied : undefined;
-  const retiredOverlayIds = props.root ? props.retiredOverlayIds : undefined;
+  const prepareOverlayRetirement = props.root ? props.prepareOverlayRetirement : undefined;
   const onFocusedDocumentFailure = props.root ? props.onFocusedDocumentFailure : undefined;
   const revealFocusedDocument = props.root ? (props.revealFocusedDocument ?? true) : true;
   const projectSettings = useMemo(
@@ -180,7 +183,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
           : ['/'],
       graph,
       previousGraph,
-      retiredOverlayIds,
+      prepareOverlayRetirement,
       sourceAnalysis,
       root,
       inputs: effectiveInputs,
@@ -218,7 +221,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
     readyRevision,
     root,
     onFocusedDocumentApplied,
-    retiredOverlayIds,
+    prepareOverlayRetirement,
     onFocusedDocumentFailure,
     revealFocusedDocument,
   ]);

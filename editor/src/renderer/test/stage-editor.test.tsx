@@ -13,6 +13,7 @@ import { createAuthoringProject } from '../../shared/project-schema/authoring-pr
 import type { StageViewportEditConfig, ViewportTransform } from '../../shared/preview-protocol';
 import type { AppliedPreviewDocumentResult } from '../../shared/focused-preview-contracts';
 import type { PreviewHostLease } from '@/preview/preview-host-pool';
+import type { StageOverlayRetirement } from '@/preview/focused-preview-coordinator';
 
 const host = vi.hoisted(() => ({
   configure: vi
@@ -23,6 +24,7 @@ const host = vi.hoisted(() => ({
   deferApply: false,
   publish: null as (() => void) | null,
   fail: null as ((message: string) => void) | null,
+  prepareRetirement: null as ((revision: number) => StageOverlayRetirement | undefined) | null,
 }));
 
 vi.mock('@/preview/DerivedPreviewPane', () => {
@@ -40,10 +42,12 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
       onLease,
       onFocusedDocumentApplied,
       onFocusedDocumentFailure,
+      prepareOverlayRetirement,
     }: {
       onLease: (lease: PreviewHostLease) => void;
       onFocusedDocumentApplied: (result: AppliedPreviewDocumentResult) => void;
       onFocusedDocumentFailure: (message: string) => void;
+      prepareOverlayRetirement: (revision: number) => StageOverlayRetirement | undefined;
     }) => {
       const project = useProjectStore((state) => state.projectInstanceId);
       const revision = useProjectStore((state) => state.projectRevision);
@@ -51,7 +55,11 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
         onLease(lease);
       }, [onLease]);
       useEffect(() => {
-        const publish = () =>
+        const nativeRevision = useCommandStore.getState().nativeWorkingRevision;
+        const retirement =
+          nativeRevision === null ? undefined : prepareOverlayRetirement(nativeRevision);
+        const publish = () => {
+          retirement?.acknowledge();
           onFocusedDocumentApplied({
             disposition: 'applied',
             kind: 'stage-preview',
@@ -60,10 +68,18 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
             revision: `sha256:${revision.toString(16).padStart(64, '0')}`,
             resourceStageGeneration: revision,
           });
+        };
         host.publish = publish;
         host.fail = onFocusedDocumentFailure;
+        host.prepareRetirement = prepareOverlayRetirement;
         if (!host.deferApply) publish();
-      }, [onFocusedDocumentApplied, onFocusedDocumentFailure, project, revision]);
+      }, [
+        onFocusedDocumentApplied,
+        onFocusedDocumentFailure,
+        prepareOverlayRetirement,
+        project,
+        revision,
+      ]);
       return <div>Native preview</div>;
     },
   };
@@ -91,6 +107,7 @@ describe('Stage editor viewport command boundary', () => {
     host.deferApply = false;
     host.publish = null;
     host.fail = null;
+    host.prepareRetirement = null;
     const project = createAuthoringProject({ id: 'native-command', name: 'Stage fixture' });
     project.stages.hall = {
       id: 'hall',
@@ -363,6 +380,35 @@ describe('Stage editor viewport command boundary', () => {
     });
     expect(patch.mock.calls.map((call) => call[1])).toEqual([0, 1]);
     expect(useCommandStore.getState().history.entries).toHaveLength(2);
+    expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([20, 0, 0]);
+  });
+
+  it('retires the earlier applied overlay without retiring a newer acknowledged gesture', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    host.deferApply = true;
+    await act(async () => {
+      emit(config, 'one', { phase: 'begin' });
+      emit(config, 'one', { phase: 'release', position: [10, 0, 0] });
+      await flushSpeculativeGestures();
+    });
+    const earlier = host.prepareRetirement?.(1);
+    expect(earlier?.ids).toEqual(['one']);
+    await act(async () => {
+      emit(config, 'two', { phase: 'begin' });
+      emit(config, 'two', { phase: 'release', position: [20, 0, 0] });
+      await flushSpeculativeGestures();
+    });
+    expect(host.prepareRetirement?.(2)?.ids).toEqual(['one', 'two']);
+    act(() => earlier?.acknowledge());
+    expect(host.prepareRetirement?.(2)?.ids).toEqual(['two']);
+    expect(screen.getByText('20, 0, 0')).toBeTruthy();
+    act(() => earlier?.acknowledge());
+    expect(host.prepareRetirement?.(2)?.ids).toEqual(['two']);
+    act(() => host.prepareRetirement?.(2)?.acknowledge());
+    expect(host.prepareRetirement?.(2)?.ids).toEqual([]);
     expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([20, 0, 0]);
   });
 

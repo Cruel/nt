@@ -300,10 +300,12 @@ export class StageViewportTransactionQueue {
       .map((entry) => entry.id);
   }
 
-  retire(workingRevision: number): void {
-    const retired = new Set(this.retiredOverlayIds(workingRevision));
-    if (!retired.size) return;
+  retireIds(ids: readonly string[]): void {
+    if (this.disposed || !ids.length) return;
+    const retired = new Set(ids);
+    const previousLength = this.released.length;
     this.released = this.released.filter((entry) => !retired.has(entry.id));
+    if (previousLength === this.released.length) return;
     this.resetIdleBaseline();
     this.onChange();
   }
