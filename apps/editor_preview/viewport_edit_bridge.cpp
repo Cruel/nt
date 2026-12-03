@@ -322,10 +322,18 @@ void cancel()
     pending = false;
     if (g_engine) {
         const auto view = EngineTooling::focused_stage_view(*g_engine);
-        if (view && configured_generation == view->generation && !workspace_views.empty())
-            (void)apply_workspace(view->generation);
-        else
+        if (view && view->project_instance_id == workspace_project &&
+            view->record_id == workspace_record) {
+            if (configured_generation != view->generation)
+                workspace_views = EngineTooling::focused_stage_workspace_views(*g_engine);
+            if (!workspace_views.empty())
+                (void)apply_workspace(view->generation);
+            else
+                EngineTooling::clear_focused_stage_samples(*g_engine);
+        } else {
+            workspace_views.clear();
             EngineTooling::clear_focused_stage_samples(*g_engine);
+        }
     }
 }
 
@@ -388,11 +396,9 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
     if (!operation)
         return 0;
     selected_operation = *operation;
-    if (workspace_project != project || workspace_record != record) {
-        workspace_views.clear();
-        workspace_project = project;
-        workspace_record = record;
-    }
+    workspace_views = EngineTooling::focused_stage_workspace_views(*g_engine);
+    workspace_project = project;
+    workspace_record = record;
     // Keep camera navigation across selection changes and transform commits
     // when the native Camera occurrence itself is still present.
     std::erase_if(workspace_views, [&](const auto& item) {
@@ -538,9 +544,11 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
         return 0;
     const auto& snapshot = *frame->snapshot;
     const auto parsed = parse_operation(tool, axis);
-    if (!parsed || !selected_address || !selected_address->composition_instances.empty() ||
-        selected_address->terminal != ids)
+    if (!parsed)
         return 0;
+    const bool already_selected = selected_address &&
+                                  selected_address->composition_instances.empty() &&
+                                  selected_address->terminal == ids;
     auto operation = *parsed;
     // Choose the topmost visible viewport at the pointer, not an occluded one.
     for (auto output = frame->outputs.rbegin(); output != frame->outputs.rend(); ++output) {
@@ -557,51 +565,38 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
         });
         if (node == stage->nodes.end())
             return 0;
-        const auto handle = node_handle(*stage, *output, *node);
+        const auto handle = already_selected ? node_handle(*stage, *output, *node) : std::nullopt;
         const auto axis_hit =
             handle ? hit_axis(*output, *node, *handle, *point, operation) : std::nullopt;
         if (axis_hit)
             operation.axis = *axis_hit;
+        const ViewportPickOutput pick_output{
+            output->geometry, output->world ? &output->world->geometry : nullptr, false};
+        const auto* hit_node =
+            pick_viewport_node(snapshot, std::span{&pick_output, 1},
+                               {0, 0, frame->viewport.width, frame->viewport.height}, *point);
+        const bool handle_hit =
+            axis_hit || (handle && std::hypot(handle->x - point->x, handle->y - point->y) < 16);
+        if (!handle_hit && !hit_node)
+            continue;
+        if (!handle_hit && hit_node != &*node)
+            return 0;
         if (output->world) {
             const auto& geometry = output->world->geometry;
-            const auto ray = core::camera_ray(geometry.projection, geometry.camera_world,
-                                              geometry.viewport, *point);
-            const bool handle_hit =
-                axis_hit || (handle && std::hypot(handle->x - point->x, handle->y - point->y) < 16);
-            const bool hit =
-                handle_hit ||
-                (ray && std::ranges::any_of(geometry.draws, [&](const auto& draw) {
-                     if (draw.node != node->occurrence)
-                         return false;
-                     if (const auto* rect = std::get_if<Rect>(&draw.shape))
-                         return core::intersect_rectangle(*ray, draw.world, *rect).has_value();
-                     const auto& box = std::get<core::InputBox>(draw.shape);
-                     return core::intersect_box(*ray, draw.world, box.minimum, box.maximum)
-                         .has_value();
-                 }));
-            if (!hit || !overlay.begin_world_move(*stage, geometry, node->occurrence, *point,
-                                                  view->generation, operation))
+            if (!overlay.begin_world_move(*stage, geometry, node->occurrence, *point,
+                                          view->generation, operation))
                 return 0;
+            selected_address = node->key.address;
             preserve_workspace_views(*frame);
             generation = view->generation;
             return 1;
         }
         // The first vertical slice grabs a selected visual by its exact
         // projected quad. No browser-side geometry reconstruction is needed.
-        const bool hit =
-            axis_hit || (handle && std::hypot(handle->x - point->x, handle->y - point->y) < 16) ||
-            std::ranges::any_of(output->geometry.sprites, [&](const auto& draw) {
-                if (draw.node != node->occurrence)
-                    return false;
-                const auto inverse = core::inverse_affine(draw.projected);
-                if (!inverse)
-                    return false;
-                const auto local = core::transform_point(*inverse, {point->x, point->y, 0});
-                return draw.visual.bounds.contains({local.x, local.y});
-            });
-        if (!hit || !overlay.begin_canvas_move(*stage, output->geometry, node->occurrence, *point,
-                                               view->generation, operation))
+        if (!overlay.begin_canvas_move(*stage, output->geometry, node->occurrence, *point,
+                                       view->generation, operation))
             return 0;
+        selected_address = node->key.address;
         preserve_workspace_views(*frame);
         generation = view->generation;
         return 1;

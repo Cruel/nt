@@ -252,7 +252,7 @@ function createSession(server: Server): EnginePreviewSession {
   return {
     origin,
     sessionToken,
-    url: `${origin}/?sessionToken=${encodeURIComponent(sessionToken)}`,
+    url: `${origin}/?sessionToken=${encodeURIComponent(sessionToken)}${!app.isPackaged && process.env.NOVELTEA_STAGE_DRAG_TRACE === '1' ? '&stageDragTrace=1' : ''}`,
   };
 }
 

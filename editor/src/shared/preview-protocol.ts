@@ -29,7 +29,27 @@ export interface StageViewportEditConfig {
   selectionPath?: string[];
   tool?: 'move' | 'rotate' | 'scale';
   axis?: 'free' | 'x' | 'y' | 'z';
+  hostInput?: boolean;
 }
+
+// High-frequency, lease/configuration-scoped input, not an acknowledged
+// command. The host owns capture; WASM owns all spatial evaluation.
+export type StageViewportInput = {
+  configurationId: string;
+  routeId: string;
+} & (
+  | {
+      kind: 'down' | 'move' | 'up';
+      point: [number, number];
+      pointerId: number;
+      button: number;
+      buttons: number;
+      shiftKey: boolean;
+    }
+  | { kind: 'wheel'; point: [number, number]; delta: number }
+  | { kind: 'fly'; delta: [number, number, number] }
+  | { kind: 'cancel' }
+);
 
 export type ViewportTransform = {
   position?: [number, number, number];
@@ -44,7 +64,8 @@ export type StageViewportDragEvent = {
   routeId: string;
   dragId: string;
 } & (
-  | { phase: 'begin' | 'cancel' }
+  | { phase: 'begin'; nodePath?: string[] }
+  | { phase: 'cancel' }
   | { phase: 'update' | 'release'; position: [number, number, number]; transform?: never }
   | { phase: 'update' | 'release'; transform: ViewportTransform; position?: never }
 );
@@ -74,6 +95,7 @@ function isStageViewportEditConfig(value: unknown): value is StageViewportEditCo
         value.selectionPath.every(
           (id) => typeof id === 'string' && (id === 'composition:' || /^[a-z][a-z0-9-]*$/.test(id)),
         ))) &&
+    (value.hostInput === undefined || typeof value.hostInput === 'boolean') &&
     (value.tool === undefined ||
       (typeof value.tool === 'string' && ['move', 'rotate', 'scale'].includes(value.tool))) &&
     (value.axis === undefined ||
@@ -2665,7 +2687,14 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
         typeof value.configurationId === 'string' &&
         typeof value.routeId === 'string' &&
         typeof value.dragId === 'string' &&
-        (value.phase === 'begin' ||
+        ((value.phase === 'begin' &&
+          (value.nodePath === undefined ||
+            (Array.isArray(value.nodePath) &&
+              value.nodePath.length > 0 &&
+              value.nodePath.length <= 128 &&
+              value.nodePath.every(
+                (id) => typeof id === 'string' && /^[a-z][a-z0-9-]*$/.test(id),
+              )))) ||
           value.phase === 'cancel' ||
           ((value.phase === 'update' || value.phase === 'release') &&
             ((value.transform === undefined && isFiniteVec3(value.position)) ||

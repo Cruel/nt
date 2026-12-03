@@ -15,7 +15,7 @@ export function useEnginePreview({
 }: {
   embedded?: boolean;
   onReady: () => void;
-  onMessage: (message: PreviewToEditorMessage) => void;
+  onMessage: (message: PreviewToEditorMessage) => void | boolean;
   onError: (message: string) => void;
   timeoutMs?: number;
   wheelPolicy?: PreviewWheelPolicy;

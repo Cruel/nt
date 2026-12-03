@@ -43,7 +43,9 @@ public:
         assets::AssetManager& assets;
         AssetWorldPresentationResourceResolver& world_resources;
         StagePresentationBackend& stage;
-        StagePresentationBackend::Admission admit_stage;
+        std::function<core::Result<void, core::Diagnostics>(
+            StagePresentationBackend&, const core::editor::FocusedEditorDocumentRequest&)>
+            admit_stage;
         LayoutRealizer& layouts;
         script::ScriptRuntime& scripts;
         std::function<core::Result<std::function<void()>, core::Diagnostics>(

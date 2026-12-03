@@ -985,6 +985,44 @@ function createWindow(): BrowserWindow {
     }
   });
   installWindowShortcuts(mainWindow);
+  if (!app.isPackaged && process.env.NOVELTEA_STAGE_DRAG_TRACE === '1') {
+    // Compare physical input before page dispatch with the widget trace. Keep
+    // only counts for a held mouse sequence; do not log general mouse motion.
+    let mouseSequence: { button: string; startedAt: number; moves: number } | null = null;
+    mainWindow.webContents.on('before-mouse-event', (_event, mouse) => {
+      if (mouse.type === 'mouseDown' && mouse.button) {
+        mouseSequence = { button: mouse.button, startedAt: Date.now(), moves: 0 };
+      } else if (mouseSequence && mouse.type === 'mouseMove') {
+        mouseSequence.moves++;
+      } else if (
+        mouseSequence &&
+        mouse.type === 'mouseUp' &&
+        mouse.button === mouseSequence.button
+      ) {
+        console.info(
+          '[electron-mouse-trace] ' +
+            JSON.stringify({
+              button: mouseSequence.button,
+              elapsedMs: Date.now() - mouseSequence.startedAt,
+              moves: mouseSequence.moves,
+            }),
+        );
+        mouseSequence = null;
+      }
+    });
+    mainWindow.on('blur', () => {
+      mouseSequence = null;
+    });
+    mainWindow.webContents.on('console-message', (details) => {
+      if (
+        details.message.startsWith('[stage-drag-trace] ') &&
+        details.frame &&
+        enginePreviewServer.shortcutFrameMode(details.frame.url) !== 'unrelated'
+      ) {
+        console.info(details.message);
+      }
+    });
+  }
 
   if (isDev) {
     void mainWindow.loadURL(DEV_SERVER_URL!);

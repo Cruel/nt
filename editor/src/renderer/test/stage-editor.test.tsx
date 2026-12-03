@@ -9,19 +9,18 @@ import { applyJsonPatch } from '@/project/json-patch';
 import { getJsonAtPointer } from '@/project/json-pointer';
 import { toJsonValue } from '@/project/json-value';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
-import type {
-  StageViewportEditConfig,
-  StageViewportDragEvent,
-  ViewportTransform,
-} from '../../shared/preview-protocol';
+import type { StageViewportEditConfig, ViewportTransform } from '../../shared/preview-protocol';
 import type { AppliedPreviewDocumentResult } from '../../shared/focused-preview-contracts';
 import type { PreviewHostLease } from '@/preview/preview-host-pool';
 
 const host = vi.hoisted(() => ({
   configure: vi
-    .fn<(config: StageViewportEditConfig | null) => Promise<void>>()
+    .fn<(config: StageViewportEditConfig | null, resumePendingInput?: boolean) => Promise<void>>()
     .mockResolvedValue(undefined),
   finish: vi.fn().mockResolvedValue(undefined),
+  deferApply: false,
+  publish: null as (() => void) | null,
+  fail: null as ((message: string) => void) | null,
 }));
 
 vi.mock('@/preview/DerivedPreviewPane', () => {
@@ -37,9 +36,11 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
     DerivedPreviewPane: ({
       onLease,
       onFocusedDocumentApplied,
+      onFocusedDocumentFailure,
     }: {
       onLease: (lease: PreviewHostLease) => void;
       onFocusedDocumentApplied: (result: AppliedPreviewDocumentResult) => void;
+      onFocusedDocumentFailure: (message: string) => void;
     }) => {
       const project = useProjectStore((state) => state.projectInstanceId);
       const revision = useProjectStore((state) => state.projectRevision);
@@ -47,15 +48,19 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
         onLease(lease);
       }, [onLease]);
       useEffect(() => {
-        onFocusedDocumentApplied({
-          disposition: 'applied',
-          kind: 'stage-preview',
-          recordId: 'hall',
-          projectInstanceId: project!,
-          revision: `sha256:${revision.toString(16).padStart(64, '0')}`,
-          resourceStageGeneration: revision,
-        });
-      }, [onFocusedDocumentApplied, project, revision]);
+        const publish = () =>
+          onFocusedDocumentApplied({
+            disposition: 'applied',
+            kind: 'stage-preview',
+            recordId: 'hall',
+            projectInstanceId: project!,
+            revision: `sha256:${revision.toString(16).padStart(64, '0')}`,
+            resourceStageGeneration: revision,
+          });
+        host.publish = publish;
+        host.fail = onFocusedDocumentFailure;
+        if (!host.deferApply) publish();
+      }, [onFocusedDocumentApplied, onFocusedDocumentFailure, project, revision]);
       return <div>Native preview</div>;
     },
   };
@@ -79,6 +84,9 @@ describe('Stage editor viewport command boundary', () => {
   beforeEach(() => {
     host.configure.mockClear();
     host.finish.mockClear();
+    host.deferApply = false;
+    host.publish = null;
+    host.fail = null;
     const project = createAuthoringProject({ id: 'native-command', name: 'Stage fixture' });
     project.stages.hall = {
       id: 'hall',
@@ -149,7 +157,8 @@ describe('Stage editor viewport command boundary', () => {
     config: StageViewportEditConfig,
     dragId: string,
     event:
-      | Pick<Extract<StageViewportDragEvent, { phase: 'begin' | 'cancel' }>, 'phase'>
+      | { phase: 'begin'; nodePath?: string[] }
+      | { phase: 'cancel' }
       | { phase: 'update' | 'release'; position: [number, number, number] }
       | { phase: 'update' | 'release'; transform: ViewportTransform },
   ) {
@@ -194,6 +203,25 @@ describe('Stage editor viewport command boundary', () => {
     expect(useCommandStore.getState().history.entries).toHaveLength(1);
   });
 
+  it('selects and transforms a previously unselected node in one native gesture', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await waitFor(() => expect(host.configure.mock.calls.at(-1)?.[0]?.nodePath).toEqual([]));
+    const config = host.configure.mock.calls.at(-1)![0]!;
+    host.configure.mockClear();
+    act(() => emit(config, 'picked', { phase: 'begin', nodePath: ['sprite'] }));
+    expect(screen.getByRole('button', { name: 'sprite' })).toHaveAttribute('aria-pressed', 'true');
+    act(() => emit(config, 'picked', { phase: 'update', position: [20, 30, 0] }));
+    expect(screen.getByText('20, 30, 0')).toBeTruthy();
+    expect(host.configure).not.toHaveBeenCalled();
+    expect(window.noveltea.nativeProjectPatch).not.toHaveBeenCalled();
+    await act(async () => emit(config, 'picked', { phase: 'release', position: [20, 30, 0] }));
+    expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([20, 30, 0]);
+    expect(window.noveltea.nativeProjectPatch).toHaveBeenCalledTimes(1);
+    expect(useCommandStore.getState().history.entries).toHaveLength(1);
+    expect((await editConfiguration()).configurationId).not.toBe(config.configurationId);
+  });
+
   it('rejects a release when the native working revision changes during the gesture', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
@@ -209,6 +237,55 @@ describe('Stage editor viewport command boundary', () => {
     expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([0, 0, 0]);
     expect(window.noveltea.nativeProjectPatch).not.toHaveBeenCalled();
     expect(useCommandStore.getState().history.entries).toHaveLength(0);
+  });
+
+  it('keeps the gesture and final sample through delayed focused publication', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    host.configure.mockClear();
+    host.finish.mockClear();
+    act(() => emit(config, 'delayed', { phase: 'begin' }));
+    for (const x of [10, 20, 30]) {
+      act(() => emit(config, 'delayed', { phase: 'update', position: [x, 40, 0] }));
+      expect(screen.getByText(`${x}, 40, 0`)).toBeTruthy();
+      expect(window.noveltea.nativeProjectPatch).not.toHaveBeenCalled();
+      expect(host.configure).not.toHaveBeenCalled();
+      expect(host.finish).not.toHaveBeenCalled();
+    }
+    host.deferApply = true;
+    await act(async () => emit(config, 'delayed', { phase: 'release', position: [30, 40, 0] }));
+    await waitFor(() =>
+      expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([30, 40, 0]),
+    );
+    expect(window.noveltea.nativeProjectPatch).toHaveBeenCalledTimes(1);
+    expect(useCommandStore.getState().history.entries).toHaveLength(1);
+    expect(host.finish).not.toHaveBeenCalled();
+    expect(host.configure).not.toHaveBeenCalled();
+    act(() => host.publish?.());
+    await waitFor(() =>
+      expect(host.finish).toHaveBeenCalledWith(config.configurationId, 'delayed', true),
+    );
+    expect((await editConfiguration()).configurationId).not.toBe(config.configurationId);
+    expect(host.configure.mock.calls.at(-1)?.[1]).toBe(true);
+    expect(host.configure).not.toHaveBeenCalledWith(null);
+  });
+
+  it('retires a released sample when replacement fails and restores editability', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    host.deferApply = true;
+    act(() => emit(config, 'failed', { phase: 'begin' }));
+    await act(async () => emit(config, 'failed', { phase: 'release', position: [30, 40, 0] }));
+    expect(host.finish).not.toHaveBeenCalled();
+    act(() => host.fail?.('Preview build failed'));
+    expect(host.finish).toHaveBeenCalledWith(config.configurationId, 'failed', false);
+    expect(screen.getByRole('alert')).toHaveTextContent('Preview build failed');
+    act(() => host.publish?.());
+    expect((await editConfiguration()).configurationId).not.toBe(config.configurationId);
   });
 
   it('creates root and child nodes, removes only the authored subtree, and undoes removal', async () => {

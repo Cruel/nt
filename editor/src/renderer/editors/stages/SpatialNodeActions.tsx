@@ -40,7 +40,7 @@ export function SpatialNodeActions({
   onError: (message: string | null) => void;
 }) {
   const project = useProjectStore((state) => state.admittedProject);
-  const pending = useCommandStore((state) => state.nativeMutationPending);
+  const failure = useCommandStore((state) => state.nativeMutationFailure);
   const [busy, setBusy] = useState(false);
   const [kind, setKind] = useState<NodeKind>('group');
   const [reference, setReference] = useState('');
@@ -84,7 +84,7 @@ export function SpatialNodeActions({
   ];
   const extent = imageExtent.trim() ? Number(imageExtent) : stage?.space === 'world-3d' ? 1 : 256;
   const canAdd =
-    !pending &&
+    !failure &&
     !busy &&
     (!nodeId || entityIdSchema.safeParse(nodeId).success) &&
     (kind !== 'image' || (Number.isFinite(extent) && extent > 0)) &&
@@ -123,7 +123,7 @@ export function SpatialNodeActions({
         collection,
         recordId,
         nodes,
-        editSpatialChildren(nodes, parent, (siblings) => [...siblings, node]),
+        (latest) => editSpatialChildren(latest, parent, (siblings) => [...siblings, node]),
         'Add spatial node',
       );
       if (result.ok) {
@@ -137,7 +137,7 @@ export function SpatialNodeActions({
     }
   }
   async function remove() {
-    if (!selection || protectedCamera || pending || busy) return;
+    if (!selection || protectedCamera || failure || busy) return;
     const parent = selection.slice(0, -1);
     setBusy(true);
     onError(null);
@@ -146,9 +146,10 @@ export function SpatialNodeActions({
         collection,
         recordId,
         nodes,
-        editSpatialChildren(nodes, parent, (siblings) =>
-          siblings.filter((node) => node.id !== selection.at(-1)),
-        ),
+        (latest) =>
+          editSpatialChildren(latest, parent, (siblings) =>
+            siblings.filter((node) => node.id !== selection.at(-1)),
+          ),
         'Remove spatial node',
       );
       if (result.ok) onSelection(parent.length ? parent : null);
@@ -234,7 +235,7 @@ export function SpatialNodeActions({
         <Button
           size="xs"
           variant="ghost"
-          disabled={!selection || protectedCamera || busy || pending}
+          disabled={!selection || protectedCamera || busy || !!failure}
           onClick={() => void remove()}
         >
           Remove node

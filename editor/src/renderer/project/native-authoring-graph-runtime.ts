@@ -1,4 +1,5 @@
 import { useCommandStore } from '../commands/command-store';
+import { measureProjectEdit } from '../commands/project-edit-timings';
 import { nativeGraphAllowsIncompleteTargetDeletion } from '../../main/services/native-semantic-graph-queries';
 import { useProjectStore } from './project-store';
 import {
@@ -158,6 +159,7 @@ class NativeRendererGraphService {
     this.previewCurrent = null;
     const token = ++this.token;
     this.notify();
+    const startedAt = performance.now();
     return Promise.resolve()
       .then(() =>
         window.noveltea.nativeProjectSemanticGraph(identity.session, identity.nativeRevision),
@@ -198,6 +200,11 @@ class NativeRendererGraphService {
             'Native semantic graph is incomplete; unsafe editor actions are blocked.';
         }
         this.notify();
+        measureProjectEdit('native-graph-refresh', startedAt, {
+          path: '/',
+          sequence: identity.projectRevision,
+          ok: true,
+        });
       })
       .catch((error: unknown) => {
         if (token !== this.token || !sameIdentity(identity, currentIdentity())) return;

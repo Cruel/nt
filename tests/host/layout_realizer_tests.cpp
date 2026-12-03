@@ -1647,7 +1647,9 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         .world_resources = world,
         .stage = world_backend,
         .admit_stage =
-            [&](const RealizedStageFrame& frame) {
+            [&](StagePresentationBackend& prepared,
+                const core::editor::FocusedEditorDocumentRequest&) {
+                const auto& frame = *prepared.frame();
                 if (!stage_admission_succeeds)
                     return core::Result<void, core::Diagnostics>::failure(
                         {{.code = "test.stage_admission_failed",

@@ -657,16 +657,43 @@ pointer coordinates through the native fitted viewport; `ViewportEditOverlay`
 inverts the evaluated Canvas view and parent transform. Each pointer update
 samples a disposable transform in the renderer using committed resource
 leases; the committed Stage snapshot and gameplay picking remain unchanged.
+In the Electron editor, a lease-scoped transparent input surface in the
+top-level renderer owns the gesture while Stage Edit is configured. Like the
+workbench tab drag sensor, it listens on the owner document without an explicit
+pointer grab; mouse compatibility events provide an alternate input path.
+It sends normalized viewport input through the established MessageChannel,
+without per-sample acknowledgments or main-process IPC. The iframe owns the
+native overlay and renderer, not mouse capture; this avoids lost motion in
+Chromium out-of-process iframes under WSLg/X11 and window scaling differences.
+The standalone widget retains its local pointer path. Genuine focus loss and
+pointer cancellation discard an unreleased gesture.
 The widget reports `stage-viewport-drag` begin, throttled update, release,
-and cancel events with the configuration, lease and drag identities. Only
-release requests a CommandBus transaction. `finish-stage-viewport-drag`
-retires the pending disposable sample after the command result; replacement,
-resize, focus loss, concealment and cancellation invalidate it.
+and cancel events with the configuration, lease and drag identities. A native
+begin identifies its exact picked writable node; the editor changes selection
+without reconfiguring the active gesture. A click without meaningful motion
+selects without committing, and Composition children remain inspect-only. Only
+release requests a CommandBus transaction. The successful release retains its
+last disposable sample through native command acknowledgment and asynchronous
+focused document staging. The new focused document replaces that sample; a
+rejected command or failed replacement retires it explicitly. Resize, focus
+loss, concealment and cancellation still invalidate an unreleased gesture.
+The transport retains one subsequent pointer gesture (start, latest motion,
+and optional release) during this handoff. It dispatches those samples only
+after the successful command's next focused revision and matching Edit
+configuration are acknowledged; a failure, superseding revision, tool/owner
+change or cancellation discards the buffered gesture. Structural node actions
+remain available while a transform is pending and evaluate their topology
+guard against the latest acknowledged tree, preserving intervening transforms.
 
 Workspace navigation uses view-only camera overrides: middle-drag pans,
 wheel zooms, right-drag orbits a World selection, and Shift+right-drag looks
-around with WASD/QE fly movement. Reset view clears the disposable workspace
-camera. The renderer evaluates the camera with the same scene geometry and
+around. WASD/QE fly movement works when the World viewport has keyboard focus.
+Reset view clears the disposable workspace
+camera. Workspace camera views follow stable authored camera addresses within
+the same focused Project and Stage across native document generations, so the
+first frame of the replacement (including pre-publication GPU surface
+admission) uses the existing workspace lens. The renderer
+evaluates the camera with the same scene geometry and
 resources, without changing authored camera nodes, offscreen RenderSurface
 producers, gameplay picking, or Command History. Preview mode clears the
 overlay and restores authored cameras and interactive keyboard/pointer input.

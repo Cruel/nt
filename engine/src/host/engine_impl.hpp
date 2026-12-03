@@ -86,7 +86,9 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     [[nodiscard]] StageInputController& active_stage_input() noexcept;
     [[nodiscard]] const StageInputController& active_stage_input() const noexcept;
     [[nodiscard]] core::Result<void, core::Diagnostics>
-    admit_focused_stage(const RealizedStageFrame& frame, bool candidate = true);
+    admit_focused_stage(const RealizedStageFrame& frame, bool candidate,
+                        StagePresentationBackend& sampling_backend,
+                        const core::editor::FocusedEditorDocumentRequest* request = nullptr);
     void apply_pending_debug_ui_commands();
     [[nodiscard]] devtools::DevtoolsSnapshot devtools_snapshot() const;
 #if NOVELTEA_ENABLE_DEVTOOLS

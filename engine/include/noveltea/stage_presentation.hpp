@@ -250,6 +250,12 @@ public:
     [[nodiscard]] core::Result<RealizedStageFrame, core::Diagnostics>
     sample_disposable(const core::StageTransformSamples& transforms,
                       const core::StageViewOverrides& views = {});
+    // Also used to prepare a replacement or resize with an editor workspace
+    // lens before its first GPU surface submission.
+    [[nodiscard]] core::Result<RealizedStageFrame, core::Diagnostics>
+    sample_disposable(const RealizedStageFrame& source,
+                      const core::StageTransformSamples& transforms,
+                      const core::StageViewOverrides& views);
     [[nodiscard]] const RealizedStageFrame*
     frame(core::PresentationSnapshotRevision revision) const noexcept;
     [[nodiscard]] std::optional<core::PresentationSnapshotRevision> revision() const noexcept

@@ -20,6 +20,7 @@ import {
 } from '@/preview/preview-wheel-routing';
 import type { PreviewMode, PreviewToEditorMessage } from '../../shared/preview-protocol';
 import { dispatchStageViewportEvent } from './stage-viewport-events';
+import { StageViewportInputSurface } from './StageViewportInputSurface';
 import type { AppliedPreviewDocumentResult } from '../../shared/focused-preview-contracts';
 import type { ShaderVariant } from '../../shared/shader-variants';
 import type { PreviewWheelPolicy } from '../../shared/preview-wheel-routing';
@@ -353,7 +354,7 @@ function PreviewHostSlot({
         host.lease?.mode === 'stage' &&
         host.lease.visible
       )
-        dispatchStageViewportEvent(host.lease.leaseId, message);
+        return dispatchStageViewportEvent(host.lease.leaseId, message);
     },
     [activateOwningTab, host.hostId, host.lease, markHostReady, routeWheel],
   );
@@ -521,6 +522,15 @@ function PreviewHostSlot({
         onError={() => undefined}
         onWheel={handleHostWheel}
       />
+      {host.lease?.mode === 'stage' && (
+        <StageViewportInputSurface
+          controller={controller}
+          routeId={host.lease.leaseId}
+          ownerTabId={host.lease.ownerTabId}
+          visible={isVisible && !pointerEventsDisabled}
+          activate={activateOwningTab}
+        />
+      )}
     </div>
   );
 }

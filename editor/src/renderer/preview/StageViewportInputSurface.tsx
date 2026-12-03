@@ -1,0 +1,211 @@
+import { useEffect, useRef, useSyncExternalStore } from 'react';
+import type { EnginePreviewController } from '@/hooks/use-engine-preview';
+import type { StageViewportInput } from '../../shared/preview-protocol';
+
+type Input = StageViewportInput extends infer Message
+  ? Message extends StageViewportInput
+    ? Omit<Message, 'configurationId' | 'routeId'>
+    : never
+  : never;
+
+/** Own document-level mouse gestures in the top-level editor, never in the OOP iframe.
+ * Only normalized input crosses the existing preview port. */
+export function StageViewportInputSurface({
+  controller,
+  routeId,
+  ownerTabId,
+  visible,
+  activate,
+}: {
+  controller: EnginePreviewController;
+  routeId: string;
+  ownerTabId: string;
+  visible: boolean;
+  activate: () => void;
+}) {
+  const configuration = useSyncExternalStore(
+    controller.subscribeStageInputConfiguration,
+    controller.stageInputConfiguration,
+  );
+  const ref = useRef<HTMLDivElement>(null);
+  const activateRef = useRef(activate);
+  activateRef.current = activate;
+  const sendStageInput = controller.sendStageInput;
+  const active = visible && configuration?.routeId === routeId;
+  const ownerIdentity = active
+    ? JSON.stringify([configuration.projectInstanceId, configuration.recordId])
+    : null;
+  const currentConfiguration = controller.stageInputConfiguration;
+
+  useEffect(() => {
+    const element = ref.current;
+    if (!element || !ownerIdentity) return;
+    const owner = element.ownerDocument;
+    let pointer: { id: number; button: number } | null = null;
+    const send = (input: Input) => {
+      const current = currentConfiguration();
+      if (
+        current?.routeId !== routeId ||
+        JSON.stringify([current.projectInstanceId, current.recordId]) !== ownerIdentity
+      )
+        return;
+      sendStageInput({ ...input, configurationId: current.configurationId, routeId });
+    };
+    const point = (event: MouseEvent): [number, number] => {
+      const bounds = element.getBoundingClientRect();
+      return [
+        (event.clientX - bounds.left) / bounds.width,
+        (event.clientY - bounds.top) / bounds.height,
+      ];
+    };
+    const mouse = (kind: 'down' | 'move' | 'up', event: PointerEvent) =>
+      send({
+        kind,
+        point: point(event),
+        pointerId: event.pointerId,
+        button: event.button,
+        buttons: event.buttons,
+        shiftKey: event.shiftKey,
+      });
+    const stop = (event: Event) => {
+      if (event.cancelable) event.preventDefault();
+      event.stopPropagation();
+    };
+    const cancel = () => {
+      pointer = null;
+      send({ kind: 'cancel' });
+    };
+    const down = (event: PointerEvent) => {
+      if (!event.isPrimary || pointer || ![0, 1, 2].includes(event.button)) return;
+      // Match the workbench PointerSensor: do not suppress pointer-down or
+      // explicitly grab the pointer. Chromium handles the ordinary mouse
+      // sequence; document listeners continue tracking outside the surface.
+      event.stopPropagation();
+      activateRef.current();
+      element.focus({ preventScroll: true });
+      pointer = { id: event.pointerId, button: event.button };
+      mouse('down', event);
+    };
+    const move = (event: PointerEvent) => {
+      if (pointer?.id !== event.pointerId) return;
+      stop(event);
+      mouse('move', event);
+    };
+    const up = (event: PointerEvent) => {
+      if (pointer?.id !== event.pointerId || pointer.button !== event.button) return;
+      stop(event);
+      pointer = null;
+      mouse('up', event);
+    };
+    const canceled = (event: PointerEvent) => {
+      if (pointer?.id === event.pointerId) cancel();
+    };
+    // Mouse compatibility events can still be delivered when a backend
+    // drops PointerEvents. Normalize them with the original pointer identity.
+    const mouseFallback = (event: MouseEvent, kind: 'move' | 'up') => {
+      if (!pointer) return;
+      if (kind === 'up' && pointer.button !== event.button) return;
+      const mask = pointer.button === 0 ? 1 : pointer.button === 1 ? 4 : 2;
+      if (kind === 'move' && !(event.buttons & mask)) {
+        cancel();
+        return;
+      }
+      const id = pointer.id;
+      if (kind === 'up') pointer = null;
+      stop(event);
+      send({
+        kind,
+        point: point(event),
+        pointerId: id,
+        button: event.button,
+        buttons: event.buttons,
+        shiftKey: event.shiftKey,
+      });
+    };
+    const mouseMove = (event: MouseEvent) => mouseFallback(event, 'move');
+    const mouseUp = (event: MouseEvent) => mouseFallback(event, 'up');
+    const suppressNativeDrag = (event: Event) => {
+      if (pointer) event.preventDefault();
+    };
+    const visibilityChanged = () => {
+      if (owner.hidden) cancel();
+    };
+    const wheel = (event: WheelEvent) => {
+      stop(event);
+      if (pointer) return;
+      activateRef.current();
+      send({ kind: 'wheel', point: point(event), delta: event.deltaY });
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+      const key = event.key.toLowerCase();
+      if (key === 'escape') {
+        stop(event);
+        cancel();
+        return;
+      }
+      const tools = { g: 'move', r: 'rotate', t: 'scale' } as const;
+      const tool = tools[key as keyof typeof tools];
+      if (tool) {
+        stop(event);
+        if (!event.repeat)
+          window.dispatchEvent(
+            new CustomEvent('noveltea:stage-tool', { detail: { tabId: ownerTabId, tool } }),
+          );
+        return;
+      }
+      const steps: Record<string, [number, number, number]> = {
+        w: [0, 0, -1],
+        a: [-1, 0, 0],
+        s: [0, 0, 1],
+        d: [1, 0, 0],
+        q: [0, -1, 0],
+        e: [0, 1, 0],
+      };
+      if (steps[key]) {
+        stop(event);
+        send({ kind: 'fly', delta: steps[key] });
+      }
+    };
+    element.addEventListener('pointerdown', down);
+    owner.addEventListener('pointermove', move, { passive: false });
+    owner.addEventListener('pointerup', up);
+    owner.addEventListener('pointercancel', canceled);
+    owner.addEventListener('mousemove', mouseMove, { passive: false });
+    owner.addEventListener('mouseup', mouseUp);
+    owner.addEventListener('dragstart', suppressNativeDrag);
+    owner.addEventListener('visibilitychange', visibilityChanged);
+    element.addEventListener('wheel', wheel, { passive: false });
+    element.addEventListener('contextmenu', stop);
+    element.addEventListener('keydown', key);
+    element.addEventListener('blur', cancel);
+    window.addEventListener('blur', cancel);
+    return () => {
+      cancel();
+      element.removeEventListener('pointerdown', down);
+      owner.removeEventListener('pointermove', move);
+      owner.removeEventListener('pointerup', up);
+      owner.removeEventListener('pointercancel', canceled);
+      owner.removeEventListener('mousemove', mouseMove);
+      owner.removeEventListener('mouseup', mouseUp);
+      owner.removeEventListener('dragstart', suppressNativeDrag);
+      owner.removeEventListener('visibilitychange', visibilityChanged);
+      element.removeEventListener('wheel', wheel);
+      element.removeEventListener('contextmenu', stop);
+      element.removeEventListener('keydown', key);
+      element.removeEventListener('blur', cancel);
+      window.removeEventListener('blur', cancel);
+    };
+  }, [ownerIdentity, routeId, ownerTabId, sendStageInput, currentConfiguration]);
+
+  if (!active) return null;
+  return (
+    <div
+      ref={ref}
+      tabIndex={0}
+      aria-label="Stage viewport controls"
+      data-stage-viewport-input
+      className="absolute inset-0 z-10 touch-none select-none outline-none"
+    />
+  );
+}

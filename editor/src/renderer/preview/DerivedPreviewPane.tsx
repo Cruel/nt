@@ -32,6 +32,7 @@ type FocusedProps = {
   hostPolicy?: PreviewPanePolicy;
   enabled?: boolean;
   onFocusedDocumentApplied?: (result: AppliedPreviewDocumentResult) => void;
+  onFocusedDocumentFailure?: (message: string) => void;
   onLease?: (lease: PreviewHostLease | null) => void;
   revealFocusedDocument?: boolean;
 };
@@ -112,6 +113,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
   const previewDocument = props.previewDocument;
   const resetBeforeLoad = props.resetBeforeLoad ?? false;
   const onFocusedDocumentApplied = props.root ? props.onFocusedDocumentApplied : undefined;
+  const onFocusedDocumentFailure = props.root ? props.onFocusedDocumentFailure : undefined;
   const revealFocusedDocument = props.root ? (props.revealFocusedDocument ?? true) : true;
   const projectSettings = useMemo(
     () =>
@@ -189,13 +191,15 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
         onFocusedDocumentApplied?.(result);
       },
       revealOnApplied: revealFocusedDocument,
-      reportBuildFailure: (message) =>
+      reportBuildFailure: (message) => {
+        onFocusedDocumentFailure?.(message);
         usePreviewManagerStore.getState().recordPreviewDiagnostic({
           severity: 'error',
           source: 'manager',
           message,
           target: focusedPreviewTarget(root),
-        }),
+        });
+      },
     });
   }, [
     effectiveInputs,
@@ -211,6 +215,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
     readyRevision,
     root,
     onFocusedDocumentApplied,
+    onFocusedDocumentFailure,
     revealFocusedDocument,
   ]);
 

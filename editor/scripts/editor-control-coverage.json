@@ -507,6 +507,7 @@
       "onClick": 5,
       "onError": 1,
       "onFocusedDocumentApplied": 1,
+      "onFocusedDocumentFailure": 1,
       "onLease": 1,
       "onSelection": 1
     },

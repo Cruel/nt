@@ -2695,7 +2695,12 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
         *candidate.prepared_world_resources, *candidate.state.snapshot,
         {static_cast<float>(candidate.state.environment->reference_resolution.width),
          static_cast<float>(candidate.state.environment->reference_resolution.height)},
-        m_dependencies.admit_stage, candidate.state.sample_time_ms);
+        {}, candidate.state.sample_time_ms);
+    if (world_result && m_dependencies.admit_stage) {
+        auto admitted = m_dependencies.admit_stage(*world_result.value(), candidate.request);
+        if (!admitted)
+            world_result = decltype(world_result)::failure(std::move(admitted).error());
+    }
     m_dependencies.bind_candidate_materials(nullptr);
     if (!world_result) {
         m_dependencies.layouts.rollback_focused_preview();

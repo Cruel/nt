@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { EnginePreview } from '@/components/engine-preview';
 import { EnginePreviewHost } from '@/components/engine-preview-host';
 import { useEnginePreviewHost } from '@/hooks/use-engine-preview-host';
+import { usePreviewTransport } from '@/hooks/use-preview-transport';
+import type { StageViewportEditConfig, StageViewportInput } from '../../shared/preview-protocol';
 import { PRIMARY_PREVIEW_SESSION_ID } from '@/preview/preview-manager';
 import { usePreviewManagerStore } from '@/preview/preview-manager-store';
 import { usePreferencesStore } from '@/stores/preferences-store';
@@ -136,6 +138,92 @@ async function resolveLatest(editorPort: FakePort, previewPort: FakePort, type: 
 }
 
 describe('EnginePreview', () => {
+  it('buffers only accepted Stage releases and revokes a failed Edit configuration', async () => {
+    render(<iframe title="Stage transport" />);
+    const iframe = screen.getByTitle('Stage transport') as HTMLIFrameElement;
+    const onMessage = vi.fn(() => false);
+    const { result } = renderHook(() =>
+      usePreviewTransport({
+        iframeRef: { current: iframe },
+        session: {
+          url: 'http://127.0.0.1:5000/?sessionToken=test-token',
+          origin: 'http://127.0.0.1:5000',
+          sessionToken: 'test-token',
+        },
+        onMessage,
+        onReady: vi.fn(),
+        onError: vi.fn(),
+      }),
+    );
+    const { editorPort, previewPort } = await connectRenderedPreview(iframe, false);
+    const config: StageViewportEditConfig = {
+      configurationId: 'stage-edit',
+      routeId: 'stage-lease',
+      projectInstanceId: 'project',
+      recordId: 'hall',
+      revision: 'sha256:' + '1'.repeat(64),
+      nodePath: ['sprite'],
+    };
+    const configured = result.current.setStageViewportEdit(config);
+    await resolveLatest(editorPort, previewPort, 'set-stage-viewport-edit');
+    await configured;
+    expect(result.current.stageInputConfiguration()).toMatchObject({ ...config, hostInput: true });
+    const release = {
+      version: 1,
+      type: 'stage-viewport-drag',
+      phase: 'release',
+      configurationId: config.configurationId,
+      routeId: config.routeId,
+      dragId: 'first',
+      position: [1, 0, 0],
+    };
+    const input: StageViewportInput = {
+      kind: 'down',
+      configurationId: config.configurationId,
+      routeId: config.routeId,
+      pointerId: 1,
+      button: 0,
+      buttons: 1,
+      point: [0.5, 0.5],
+      shiftKey: false,
+    };
+    previewPort.postMessage(release);
+    result.current.sendStageInput(input);
+    expect(editorPort.sent.at(-1)).toMatchObject({ type: 'stage-viewport-input', ...input });
+    onMessage.mockReturnValue(true);
+    previewPort.postMessage({ ...release, dragId: 'accepted' });
+    const sent = editorPort.sent.length;
+    result.current.sendStageInput(input);
+    expect(editorPort.sent).toHaveLength(sent);
+    const replacement = {
+      ...config,
+      configurationId: 'stage-edit-2',
+      revision: 'sha256:' + '2'.repeat(64),
+    };
+    const changed = result.current.setStageViewportEdit(replacement, true);
+    await resolveLatest(editorPort, previewPort, 'set-stage-viewport-edit');
+    await changed;
+    expect(editorPort.sent.at(-1)).toMatchObject({
+      type: 'stage-viewport-input',
+      ...input,
+      configurationId: replacement.configurationId,
+    });
+    const failed = result.current.setStageViewportEdit({
+      ...replacement,
+      configurationId: 'failed',
+    });
+    const rejected = expect(failed).rejects.toThrow('stale');
+    previewPort.postMessage({
+      version: 1,
+      type: 'command-result',
+      requestId: latestRequest(editorPort, 'set-stage-viewport-edit')!.requestId,
+      ok: false,
+      error: 'stale',
+    });
+    await rejected;
+    expect(result.current.stageInputConfiguration()).toBeNull();
+  });
+
   it('marks embedded visual-only hosts so the native preview starts without audio', async () => {
     const { result } = renderHook(() =>
       useEnginePreviewHost({ embedded: true, audioEnabled: false }),

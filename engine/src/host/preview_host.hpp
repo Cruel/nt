@@ -69,7 +69,7 @@ public:
         assets::AssetManager& assets;
         AssetWorldPresentationResourceResolver* world_resources = nullptr;
         StagePresentationBackend* stage = nullptr;
-        StagePresentationBackend::Admission admit_stage;
+        decltype(FocusedPreviewPresenter::Dependencies::admit_stage) admit_stage;
         AudioSystem& audio_backend;
         LayoutRealizer& layout_realizer;
         std::function<bool(GameHostLoadRequest)> load_game;

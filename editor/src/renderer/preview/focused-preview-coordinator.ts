@@ -23,6 +23,7 @@ import type {
 import type { AuthoringProject } from '../../shared/project-schema/authoring-project';
 import type { AuthoringSourceAnalysisArtifact } from '../../shared/project-schema/authoring-lua-analysis';
 import type { PreviewHostLease } from './preview-host-pool';
+import { measureProjectEdit } from '@/commands/project-edit-timings';
 import {
   canonicalFocusedPreviewInputRevision,
   focusedPreviewAdapterFor,
@@ -323,7 +324,13 @@ export class FocusedPreviewFreshnessCoordinator {
       }
       let document: FocusedRecordPreviewDocument;
       try {
+        const startedAt = performance.now();
         document = await this.build(state, prepared);
+        if (state.root.kind === 'stage-preview')
+          measureProjectEdit('stage-focused-build', startedAt, {
+            path: `/stages/${state.root.recordId}`,
+            sequence: state.projectRevision,
+          });
       } catch (error) {
         if (
           !this.disposed &&
@@ -388,9 +395,15 @@ export class FocusedPreviewFreshnessCoordinator {
       const sequence = state.lease.nextFocusedApplySequence();
       this.currentApplySequence = sequence;
       try {
+        const startedAt = performance.now();
         const result = await state.lease.send((controller) =>
           controller.applyFocusedEditorDocument(document, sequence),
         );
+        if (state.root.kind === 'stage-preview')
+          measureProjectEdit('stage-focused-apply', startedAt, {
+            path: `/stages/${state.root.recordId}`,
+            sequence: state.projectRevision,
+          });
         if (
           this.desired?.lease.leaseId !== state.lease.leaseId ||
           sequence !== this.currentApplySequence ||

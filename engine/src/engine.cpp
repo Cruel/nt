@@ -60,6 +60,10 @@ using presentation::RuntimeLayoutProjectSource;
 
 namespace {
 
+core::StageViewOverrides
+resolve_workspace_views(const RealizedStageFrame& frame,
+                        const std::map<core::StageNodeKey, core::StageViewOverride>& keyed_views);
+
 ShaderUniformValue runtime_material_value(const core::compiled::MaterialParameterValue& value)
 {
     return std::visit(
@@ -426,7 +430,10 @@ Engine::Impl::Impl()
           .world_resources = &m_focused_stage_resources,
           .stage = &m_focused_stage,
           .admit_stage =
-              [this](const RealizedStageFrame& frame) { return admit_focused_stage(frame); },
+              [this](StagePresentationBackend& prepared,
+                     const core::editor::FocusedEditorDocumentRequest& request) {
+                  return admit_focused_stage(*prepared.frame(), true, prepared, &request);
+              },
           .audio_backend = m_audio,
           .layout_realizer = m_layout_realizer,
           .load_game =
@@ -2821,7 +2828,9 @@ void Engine::Impl::resize_host(const HostSurfaceMetrics& surface)
     resize_stage_presentation();
     auto focused_resized = m_focused_stage.resize(
         viewport, true,
-        [this](const RealizedStageFrame& frame) { return admit_focused_stage(frame, false); },
+        [this](const RealizedStageFrame& frame) {
+            return admit_focused_stage(frame, false, m_focused_stage);
+        },
         true);
     if (!focused_resized)
         append_runtime_diagnostics(std::move(focused_resized).error());
@@ -3864,7 +3873,9 @@ Engine::Impl::render_stage_layout_surface(const StageSurfacePass& pass, const st
 }
 
 core::Result<void, core::Diagnostics>
-Engine::Impl::admit_focused_stage(const RealizedStageFrame& frame, bool candidate)
+Engine::Impl::admit_focused_stage(const RealizedStageFrame& frame, bool candidate,
+                                  StagePresentationBackend& sampling_backend,
+                                  const core::editor::FocusedEditorDocumentRequest* request)
 {
     using Result = core::Result<void, core::Diagnostics>;
     DirectCanvasDemand direct;
@@ -3878,8 +3889,35 @@ Engine::Impl::admit_focused_stage(const RealizedStageFrame& frame, bool candidat
     auto replay = capture_admitted_stage_replay(m_renderer, frame);
     if (!replay)
         return Result::failure(std::move(replay).error());
+    // Admission submits World/offscreen producers before publication. The
+    // ordinary draw pass reuses those submissions for this GPU frame, so a
+    // workspace lens restored only in render() is already one frame too late.
+    // Keep the authoritative frame and replay untouched, and admit the
+    // disposable view of this exact candidate using its resource leases.
+    std::optional<RealizedStageFrame> workspace_frame;
+    if (const auto& sample = m_focused_stage_samples; sample && !sample->views.empty()) {
+        const auto& owner = m_preview_host.focused_content_owner();
+        const bool same_stage =
+            request ? request->kind == core::editor::FocusedEditorDocumentKind::Stage &&
+                          !request->room_adapter &&
+                          request->project_instance_id == sample->project_instance_id &&
+                          request->record_id == sample->record_id
+                    : owner.kind == host::FocusedContentKind::Stage && !owner.room_adapter &&
+                          owner.project_instance_id == sample->project_instance_id &&
+                          owner.record_id == sample->record_id;
+        if (same_stage) {
+            auto views = resolve_workspace_views(frame, sample->views);
+            if (!views.empty()) {
+                auto sampled = sampling_backend.sample_disposable(frame, {}, views);
+                if (!sampled)
+                    return Result::failure(std::move(sampled).error());
+                workspace_frame = std::move(sampled).value();
+            }
+        }
+    }
+    const auto& presented = workspace_frame ? *workspace_frame : frame;
     std::vector<StageSurfacePass> passes;
-    for (const auto& [node, pass] : frame.layout_surfaces) {
+    for (const auto& [node, pass] : presented.layout_surfaces) {
         auto document = m_layout_realizer.focused_surface_document(node, candidate);
         if (!document)
             return Result::failure(
@@ -3890,9 +3928,9 @@ Engine::Impl::admit_focused_stage(const RealizedStageFrame& frame, bool candidat
             return rendered;
         passes.push_back(pass);
     }
-    for (const auto& [_, pass] : frame.layout_surface_materials)
+    for (const auto& [_, pass] : presented.layout_surface_materials)
         passes.push_back(pass);
-    for (const auto& output : frame.outputs) {
+    for (const auto& output : presented.outputs) {
         if (output.world)
             passes.push_back(output.world->pass);
         else if (output.surface || !output.groups.empty()) {
@@ -4110,6 +4148,27 @@ void Engine::Impl::sync_world_hotspot_cursor()
     m_runtime_ui.set_world_hotspot_cursor(cursor, owner);
 }
 
+namespace {
+core::StageViewOverrides
+resolve_workspace_views(const RealizedStageFrame& frame,
+                        const std::map<core::StageNodeKey, core::StageViewOverride>& keyed_views)
+{
+    core::StageViewOverrides views;
+    if (frame.snapshot)
+        for (const auto& stage : frame.snapshot->stages)
+            for (const auto& node : stage.nodes) {
+                const auto found = keyed_views.find(node.key);
+                if (found == keyed_views.end())
+                    continue;
+                for (const auto& attachment : node.attachments)
+                    if (const auto* camera = std::get_if<core::Camera>(&attachment);
+                        camera && camera->projection.index() == found->second.projection.index())
+                        views.emplace(node.occurrence, found->second);
+            }
+    return views;
+}
+} // namespace
+
 void Engine::Impl::render()
 {
     if (auto capture = m_checkpoint_thumbnail_captures.take_completed(
@@ -4173,13 +4232,22 @@ void Engine::Impl::render()
     auto& tooling_stage_frame = m_focused_stage_sampled_frame;
     tooling_stage_frame.reset();
     if (m_focused_stage_samples) {
-        if (!stage_frame || &stage_backend != &m_focused_stage ||
-            m_focused_stage_samples->generation != m_focused_stage.generation() ||
-            m_preview_host.focused_content_owner().room_adapter) {
+        const auto& owner = m_preview_host.focused_content_owner();
+        if (!stage_frame || &stage_backend != &m_focused_stage || owner.room_adapter ||
+            owner.kind != host::FocusedContentKind::Stage ||
+            m_focused_stage_samples->project_instance_id != owner.project_instance_id ||
+            m_focused_stage_samples->record_id != owner.record_id) {
             m_focused_stage_samples.reset();
         } else {
-            auto sampled = stage_backend.sample_disposable(m_focused_stage_samples->transforms,
-                                                           m_focused_stage_samples->views);
+            auto& sample = *m_focused_stage_samples;
+            if (sample.generation != m_focused_stage.generation()) {
+                // Publication retires only the speculative authored transform.
+                // Rebind surviving workspace lenses before drawing the new frame.
+                sample.generation = m_focused_stage.generation();
+                sample.transforms.clear();
+            }
+            auto views = resolve_workspace_views(*stage_frame, sample.views);
+            auto sampled = stage_backend.sample_disposable(sample.transforms, views);
             if (sampled)
                 tooling_stage_frame = std::move(sampled).value();
             else
@@ -4936,9 +5004,28 @@ bool EngineTooling::set_focused_stage_samples(Engine& engine, std::uint64_t gene
     const auto view = focused_stage_view(engine);
     if (!view || view->generation != generation)
         return false;
+    std::map<core::StageNodeKey, core::StageViewOverride> keyed_views;
+    if (view->frame->snapshot)
+        for (const auto& stage : view->frame->snapshot->stages)
+            for (const auto& node : stage.nodes)
+                if (const auto found = views.find(node.occurrence); found != views.end())
+                    keyed_views.emplace(node.key, found->second);
     engine.m_impl->m_focused_stage_samples =
-        FocusedStageToolingSample{generation, std::move(samples), std::move(views)};
+        FocusedStageToolingSample{generation, view->project_instance_id, view->record_id,
+                                  std::move(samples), std::move(keyed_views)};
     return true;
+}
+
+core::StageViewOverrides EngineTooling::focused_stage_workspace_views(const Engine& engine)
+{
+    core::StageViewOverrides views;
+    const auto view = focused_stage_view(engine);
+    const auto& sample = engine.m_impl->m_focused_stage_samples;
+    if (!view || !sample || !view->frame->snapshot ||
+        sample->project_instance_id != view->project_instance_id ||
+        sample->record_id != view->record_id)
+        return views;
+    return resolve_workspace_views(*view->frame, sample->views);
 }
 
 void EngineTooling::clear_focused_stage_samples(Engine& engine) noexcept

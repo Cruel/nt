@@ -47,18 +47,27 @@ export function isOutputCameraAncestor(stage: StageData, path: readonly string[]
   });
 }
 
-/** Capture the exact tree and Project identity at the event boundary. Reject
- * a changed tree rather than overwrite an external edit or queued gesture. */
+// A queued structural action can follow a transform acknowledgment without
+// overwriting it. Any other tree edit remains a conflict.
+function structuralBaseline(nodes: StageNodeData[]): unknown {
+  return nodes.map(({ transform: _transform, children, ...node }) => ({
+    ...node,
+    ...(children ? { children: structuralBaseline(children) } : {}),
+  }));
+}
+
+/** Capture topology and Project identity at the event boundary. Apply the
+ * structural operation to the latest acknowledged tree, preserving transforms. */
 export function commitSpatialNodes(
   collection: 'stages' | 'compositions',
   id: string,
   before: StageNodeData[],
-  after: StageNodeData[],
+  edit: (nodes: StageNodeData[]) => StageNodeData[],
   label: string,
 ) {
   const initial = useProjectStore.getState();
   const initialRecord = initial.admittedProject?.[collection][id];
-  const baseline = toJsonValue(before);
+  const baseline = toJsonValue(structuralBaseline(before));
   return projectEdits.execute(() => {
     const latest = useProjectStore.getState();
     const record = latest.admittedProject?.[collection][id];
@@ -66,7 +75,7 @@ export function commitSpatialNodes(
       latest.projectInstanceId !== initial.projectInstanceId ||
       !record ||
       !initialRecord ||
-      !jsonValuesEqual(toJsonValue(record.data.nodes), baseline) ||
+      !jsonValuesEqual(toJsonValue(structuralBaseline(record.data.nodes)), baseline) ||
       (record.data.kind === 'stage' &&
         initialRecord.data.kind === 'stage' &&
         !jsonValuesEqual(toJsonValue(record.data.outputs), toJsonValue(initialRecord.data.outputs)))
@@ -78,7 +87,7 @@ export function commitSpatialNodes(
         saveUnitId: recordSaveUnitId(collection, id),
         label,
       },
-      toJsonValue(after),
+      toJsonValue(edit(record.data.nodes)),
     );
   });
 }

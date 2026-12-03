@@ -36,17 +36,53 @@
     let stageDragSequence = 0;
     let stageNavigation = null;
     let stageLastPointer = [.5,.5];
+    const stageDragTraceEnabled = typeof params !== 'undefined' && params.get('stageDragTrace') === '1';
+    let stageTrace = null;
+    let stageTraceFps = null;
+
+    function traceStageInput(event, point, sample) {
+      if (!stageTrace) return;
+      stageTrace.events[event.type] = (stageTrace.events[event.type] || 0) + 1;
+      if (stageTrace.samples.length < 16 || event.type === 'pointerup') {
+        stageTrace.samples.push({ type:event.type, t:Math.round(performance.now()-stageTrace.start),
+          buttons:event.buttons, client:[event.clientX,event.clientY], screen:[event.screenX,event.screenY],
+          point, sample, raf:stageTrace.raf });
+      }
+    }
+
+    function beginStageTrace(event) {
+      if (!stageDragTraceEnabled) return;
+      const trace = stageTrace = {start:performance.now(),events:{},samples:[],raf:0};
+      traceStageInput(event, stagePointer(event));
+      function countFrame() {
+        if (stageTrace !== trace) return;
+        trace.raf++;
+        requestAnimationFrame(countFrame);
+      }
+      requestAnimationFrame(countFrame);
+    }
+
+    function finishStageTrace(outcome) {
+      if (!stageTrace) return;
+      const trace = stageTrace;
+      stageTrace = null;
+      console.info('[stage-drag-trace] '+JSON.stringify({outcome,
+        elapsedMs:Math.round(performance.now()-trace.start),events:trace.events,raf:trace.raf,
+        fps:stageTraceFps,samples:trace.samples}));
+    }
 
     function sendStageDrag(phase, drag, transform) {
       send({
         version: protocolVersion, type: 'stage-viewport-drag',
         configurationId: drag.configurationId, routeId: drag.routeId,
         dragId: drag.dragId, phase,
+        ...(phase === 'begin' ? { nodePath: drag.nodePath } : {}),
         ...(transform ? (Array.isArray(transform) ? { position: transform } : { transform }) : {}),
       });
     }
 
     function cancelStageDrag(notify = true) {
+      finishStageTrace('canceled');
       const drag = stageDrag;
       stageDrag = null;
       const navigation=stageNavigation;
@@ -94,59 +130,118 @@
     function stagePointer(event) {
       // The host surface is the iframe viewport, not the potentially
       // overallocated canvas backing store. Native resolves the fitted bars.
-      return [event.clientX / window.innerWidth, event.clientY / window.innerHeight];
+      return event.hostPoint || [event.clientX / window.innerWidth, event.clientY / window.innerHeight];
+    }
+
+    // Captured pointer events in an out-of-process iframe can be retargeted
+    // with top-level client coordinates. The initial, uncaptured hit is local;
+    // screen-space displacement stays in the same CSS-pixel coordinate space.
+    function stagePointerOrigin(event) {
+      return { point: stagePointer(event), screenX: event.screenX, screenY: event.screenY,
+        width: window.innerWidth, height: window.innerHeight };
+    }
+
+    function capturedStagePointer(event, origin) {
+      if (event.hostPoint) return event.hostPoint;
+      if (!Number.isFinite(origin.screenX) || !Number.isFinite(origin.screenY) ||
+          !Number.isFinite(event.screenX) || !Number.isFinite(event.screenY)) return stagePointer(event);
+      const dx = event.screenX - origin.screenX;
+      const dy = event.screenY - origin.screenY;
+      const local = stagePointer(event);
+      // X11/remote compositors may report stationary global coordinates for
+      // captured motion. Use the iframe-local position when it is plausible
+      // and the global coordinates contain no displacement at all.
+      if (dx === 0 && dy === 0 && local.every(v => v >= 0 && v <= 1)) return local;
+      return [origin.point[0] + dx / origin.width,
+        origin.point[1] + dy / origin.height];
+    }
+
+    function stageDragMoved(drag, point) {
+      if (!drag.moved) drag.moved = Math.hypot(
+        (point[0] - drag.origin.point[0]) * drag.origin.width,
+        (point[1] - drag.origin.point[1]) * drag.origin.height) >= 2;
+      return drag.moved;
     }
 
     function stagePointerDown(event) {
       if (!stageEditConfiguration || !previewActivityActive || !previewActivityVisible) return;
-      document.getElementById('canvas').focus({ preventScroll: true });
+      if (!event.hostPoint) document.getElementById('canvas').focus({ preventScroll: true });
       event.preventDefault();
       event.stopImmediatePropagation();
       stageLastPointer=stagePointer(event);
       if (!stageDrag && !stageNavigation && event.isPrimary && (event.button===1||event.button===2)) {
         stageNavigation={pointerId:event.pointerId,point:stageLastPointer,
+          origin:stagePointerOrigin(event),
           mode:event.button===1?'pan':event.shiftKey?'look':'orbit'};
-        document.getElementById('canvas').setPointerCapture(event.pointerId);
+        if (!event.hostPoint) document.getElementById('canvas').setPointerCapture(event.pointerId);
+        beginStageTrace(event);
         return;
       }
       if (stageDrag || stageNavigation || event.button !== 0 || !event.isPrimary) return;
       const config = stageEditConfiguration;
       const [x, y] = stagePointer(event);
-      const started = config.nodePath.length && Module.ccall('noveltea_viewport_edit_begin', 'number',
+      let nodePath = config.nodePath;
+      const begin = (path) => path.length && Module.ccall('noveltea_viewport_edit_begin', 'number',
         ['string', 'string', 'string', 'string', 'number', 'number', 'string', 'string'],
-        [config.projectInstanceId, config.recordId, config.revision, JSON.stringify(config.nodePath), x, y, config.tool || 'move', config.axis || 'free']);
+        [config.projectInstanceId, config.recordId, config.revision, JSON.stringify(path), x, y, config.tool || 'move', config.axis || 'free']);
+      let started = begin(nodePath);
       if (!started) {
         if (nativeExportAvailable('noveltea_viewport_edit_pick')) {
           const picked=Module.ccall('noveltea_viewport_edit_pick','string',['number','number'],[x,y]);
-          if (picked) send({version:protocolVersion,type:'stage-viewport-selection',
-            configurationId:config.configurationId,routeId:config.routeId,selectionPath:JSON.parse(picked)});
+          if (picked) {
+            nodePath = JSON.parse(picked);
+            started = nodePath.length && !nodePath.includes('composition:') && begin(nodePath);
+            if (!started) send({version:protocolVersion,type:'stage-viewport-selection',
+              configurationId:config.configurationId,routeId:config.routeId,selectionPath:nodePath});
+          }
         }
-        return;
+        if (!started) return;
       }
+      // Synchronize native selection immediately without a round trip that
+      // would tear down the newly started gesture.
+      config.nodePath = nodePath;
+      config.selectionPath = nodePath;
       stageDrag = {
         configurationId: config.configurationId, routeId: config.routeId,
         dragId: String(++stageDragSequence), pointerId: event.pointerId,
-        released: false, lastReadout: 0,
+        origin: stagePointerOrigin(event),
+        nodePath,
+        moved: false, released: false, lastReadout: 0,
       };
-      document.getElementById('canvas').setPointerCapture(event.pointerId);
+      if (!event.hostPoint) document.getElementById('canvas').setPointerCapture(event.pointerId);
+      beginStageTrace(event);
       sendStageDrag('begin', stageDrag);
     }
 
     function stagePointerMove(event) {
       if (!stageEditConfiguration) return;
-      event.preventDefault();
+      if (event.cancelable !== false) event.preventDefault();
       event.stopImmediatePropagation();
       stageLastPointer=stagePointer(event);
       if (stageNavigation?.pointerId===event.pointerId) {
+        stageLastPointer=capturedStagePointer(event,stageNavigation.origin);
+        traceStageInput(event,stageLastPointer);
         const [x,y]=stageLastPointer;
         const [oldX,oldY]=stageNavigation.point;
-        navigateStageCamera(stageNavigation.mode,stageNavigation.point,x-oldX,y-oldY);
+        if (x!==oldX || y!==oldY) navigateStageCamera(stageNavigation.mode,stageNavigation.point,x-oldX,y-oldY);
         stageNavigation.point=stageLastPointer;
         return;
       }
       const drag = stageDrag;
       if (!drag || drag.released || drag.pointerId !== event.pointerId) return;
-      const json = Module.ccall('noveltea_viewport_edit_update', 'string', ['number', 'number'], stagePointer(event));
+      stageLastPointer=capturedStagePointer(event,drag.origin);
+      traceStageInput(event, stageLastPointer);
+      if (!stageDragMoved(drag, stageLastPointer)) return;
+      // Raw input may arrive before the display-aligned pointermove, notably
+      // on remote/X11 hosts. Ignore a duplicate coordinate sample.
+      if (drag.lastPoint && drag.lastPoint.every((v,i)=>v===stageLastPointer[i])) return;
+      drag.lastPoint = stageLastPointer;
+      const json = Module.ccall('noveltea_viewport_edit_update', 'string', ['number', 'number'], stageLastPointer);
+      if (stageTrace) {
+        stageTrace.events.nativeUpdate = (stageTrace.events.nativeUpdate || 0) + 1;
+        const entry = stageTrace.samples.at(-1);
+        if (entry && entry.point === stageLastPointer) entry.sample = json;
+      }
       if (!json) { cancelStageDrag(); return; }
       const now = performance.now();
       if (now - drag.lastReadout >= 50) {
@@ -160,6 +255,11 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       if (stageNavigation?.pointerId===event.pointerId) {
+        const point = capturedStagePointer(event, stageNavigation.origin);
+        const [oldX,oldY] = stageNavigation.point;
+        if (point[0]!==oldX || point[1]!==oldY) navigateStageCamera(stageNavigation.mode,stageNavigation.point,point[0]-oldX,point[1]-oldY);
+        traceStageInput(event,point);
+        finishStageTrace('navigation-released');
         const canvas=document.getElementById('canvas');
         stageNavigation=null;
         if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
@@ -167,12 +267,69 @@
       }
       const drag = stageDrag;
       if (!drag || drag.released || drag.pointerId !== event.pointerId) return;
-      const json = Module.ccall('noveltea_viewport_edit_release', 'string', ['number', 'number'], stagePointer(event));
+      stageLastPointer=capturedStagePointer(event,drag.origin);
+      traceStageInput(event, stageLastPointer);
+      if (!stageDragMoved(drag, stageLastPointer)) { cancelStageDrag(); return; }
+      const json = Module.ccall('noveltea_viewport_edit_release', 'string', ['number', 'number'], stageLastPointer);
       if (!json) { cancelStageDrag(); return; }
       drag.released = true;
+      finishStageTrace('released');
       const canvas = document.getElementById('canvas');
       if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
       sendStageDrag('release', drag, JSON.parse(json));
+    }
+
+    function stageLostPointerCapture(event) {
+      const gesture = stageNavigation || (stageDrag && !stageDrag.released ? stageDrag : null);
+      if (!gesture || event.pointerId !== gesture.pointerId) return;
+      traceStageInput(event);
+      const canvas = document.getElementById('canvas');
+      // Chromium can transiently drop OOPIF capture during a held gesture.
+      // Reacquire only this still-pressed pointer; focus loss and pointercancel
+      // remain unconditional cancellation boundaries.
+      const heldButton = stageNavigation ? (stageNavigation.mode === 'pan' ? 4 : 2) : 1;
+      if (event.buttons & heldButton) {
+        try {
+          canvas.setPointerCapture(event.pointerId);
+          if (canvas.hasPointerCapture(event.pointerId)) return;
+        } catch (_) { /* Pointer is no longer active. */ }
+      }
+      cancelStageDrag();
+    }
+
+    // Stage Edit input is captured in the top-level editor document. Do not
+    // queue motion behind asynchronous focused-document commands and do not
+    // request an acknowledgement for each input sample.
+    function applyStageHostInput(message) {
+      if (message?.type !== 'stage-viewport-input') return false;
+      const config = stageEditConfiguration;
+      if (message.version !== protocolVersion || !config?.hostInput ||
+          message.configurationId !== config.configurationId || message.routeId !== config.routeId ||
+          !runtimeReady || !previewActivityActive || !previewActivityVisible) return true;
+      if (message.kind === 'cancel') {
+        if (!stageDrag?.released) cancelStageDrag();
+        return true;
+      }
+      if (message.kind === 'fly') {
+        if (Array.isArray(message.delta) && message.delta.length === 3 && message.delta.every(v=>Number.isFinite(v)&&Math.abs(v)<=1))
+          navigateStageCamera('fly',stageNavigation?.point || stageLastPointer,...message.delta);
+        return true;
+      }
+      const point = message.point;
+      if (!Array.isArray(point) || point.length !== 2 || !point.every(Number.isFinite)) return true;
+      if (message.kind === 'wheel') {
+        if (Number.isFinite(message.delta)) navigateStageCamera('zoom',point,0,0,-Math.max(-300,Math.min(300,message.delta))*.002);
+        return true;
+      }
+      if (!['down','move','up'].includes(message.kind) || !Number.isSafeInteger(message.pointerId) ||
+          !Number.isInteger(message.button) || !Number.isInteger(message.buttons)) return true;
+      const event = {hostPoint:point,clientX:point[0]*window.innerWidth,clientY:point[1]*window.innerHeight,
+        type: 'host-pointer'+message.kind, pointerId:message.pointerId,button:message.button,buttons:message.buttons,
+        isPrimary:true,shiftKey:message.shiftKey===true,preventDefault(){},stopImmediatePropagation(){}};
+      if (message.kind === 'down') stagePointerDown(event);
+      else if (message.kind === 'move') stagePointerMove(event);
+      else stagePointerUp(event);
+      return true;
     }
     let currentRunning = true;
     let drainingCommands = false;
@@ -448,7 +605,7 @@ thead, tbody, tfoot {
       if (!showFpsCounter) setFpsCounterText(0, 0, fpsCap);
       if (typeof Module !== 'undefined') {
         if (typeof Module._noveltea_engine_set_show_fps_counter === 'function') {
-          Module._noveltea_engine_set_show_fps_counter(showFpsCounter ? 1 : 0);
+          Module._noveltea_engine_set_show_fps_counter(showFpsCounter || stageDragTraceEnabled ? 1 : 0);
         }
         applyPreviewFramePacing();
         applyRmlUiRasterSnapping();
@@ -1865,7 +2022,13 @@ thead, tbody, tfoot {
         } else if (message.type === 'load-preview-document' || message.type === 'update-preview-document') {
           await applyPreviewDocument(message);
         } else if (message.type === 'apply-focused-editor-document') {
-          cancelStageDrag();
+          // Keep a released transform visible during resource staging. Native
+          // publication replaces its generation atomically; active pointer
+          // gestures, on the other hand, must be canceled before replacement.
+          const sameStage = stageEditConfiguration && message.document.kind === 'stage-preview' &&
+            message.document.projectInstanceId === stageEditConfiguration.projectInstanceId &&
+            message.document.recordId === stageEditConfiguration.recordId;
+          if (!sameStage || (!stageDrag?.released && message.document.revision !== stageEditConfiguration.revision)) cancelStageDrag();
           if (stageEditConfiguration && message.document.kind !== 'stage-preview') setStageEditConfiguration(null);
           await applyFocusedEditorDocument(message);
         } else if (message.type === 'request-preview-state') {
@@ -1904,19 +2067,22 @@ thead, tbody, tfoot {
     }
 
     window.addEventListener('pointerdown', () => sendPreviewInteraction('pointer'), { capture: true });
-    window.addEventListener('pointerdown', stagePointerDown, { capture: true });
-    window.addEventListener('pointermove', stagePointerMove, { capture: true });
-    window.addEventListener('pointerup', stagePointerUp, { capture: true });
-    window.addEventListener('pointercancel', () => cancelStageDrag(), { capture: true });
-    window.addEventListener('lostpointercapture', () => {
-      if (stageNavigation || (stageDrag && !stageDrag.released)) cancelStageDrag();
+    window.addEventListener('pointerdown', (event) => { if (!stageEditConfiguration?.hostInput) stagePointerDown(event); }, { capture: true });
+    window.addEventListener('pointermove', (event) => { if (!stageEditConfiguration?.hostInput) stagePointerMove(event); }, { capture: true });
+    window.addEventListener('pointerrawupdate', (event) => {
+      if (!stageEditConfiguration?.hostInput && stageDrag && !stageDrag.released) stagePointerMove(event);
     }, { capture: true });
-    window.addEventListener('blur', () => cancelStageDrag());
+    window.addEventListener('pointerup', (event) => { if (!stageEditConfiguration?.hostInput) stagePointerUp(event); }, { capture: true });
+    window.addEventListener('pointercancel', () => { if (!stageEditConfiguration?.hostInput) cancelStageDrag(); }, { capture: true });
+    window.addEventListener('lostpointercapture', (event) => { if (!stageEditConfiguration?.hostInput) stageLostPointerCapture(event); }, { capture: true });
+    window.addEventListener('blur', () => {
+      if (!stageEditConfiguration?.hostInput && (stageNavigation || (stageDrag && !stageDrag.released))) cancelStageDrag();
+    });
     window.addEventListener('keydown', (event) => {
       if (stageEditConfiguration && event.key === 'Escape') {
         event.preventDefault();
         event.stopImmediatePropagation();
-        cancelStageDrag();
+        if (!stageDrag?.released) cancelStageDrag();
       }
       if (stageEditConfiguration && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing) {
         const steps={w:[0,0,-1],a:[-1,0,0],s:[0,0,1],d:[1,0,0],q:[0,-1,0],e:[0,1,0]};
@@ -1968,7 +2134,7 @@ thead, tbody, tfoot {
         transportGeneration += 1;
         lastRuntimeDebugFingerprint = '';
         port.onmessage = function(event) {
-          if (applyPreviewActivity(event.data) || applyPreviewWheelRouting(event.data)) return;
+          if (applyStageHostInput(event.data) || applyPreviewActivity(event.data) || applyPreviewWheelRouting(event.data)) return;
           enqueueCommand(event.data);
         };
         if (typeof port.start === 'function') port.start();
@@ -1986,6 +2152,7 @@ thead, tbody, tfoot {
         void drainCommands();
       },
       setFpsCounter(fps, frameTimeMs, cap) {
+        if (stageDragTraceEnabled) stageTraceFps = {fps,frameTimeMs,cap};
         setFpsCounterText(fps, frameTimeMs, cap);
       },
       focusedDocumentApplied(completion) {

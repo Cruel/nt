@@ -22,10 +22,11 @@ following the immediate-native-field migrations in #603–#606. Its machine-read
 counterpart is `editor/scripts/editor-control-coverage.json`. Every `.tsx` module
 under `editor/src/renderer/editors/` is inventoried, including nested property,
 selection, list, preview and import controls, whether or not it contains a JSX
-callback. The inventory currently covers **61 modules and 1,323 JSX callback
+callback. The inventory currently covers **61 modules and 1,324 JSX callback
 sites** (`onChange`, `onBlur`, `onClick`, `onValueChange`, custom semantic callbacks,
 etc.). This count is a *source coverage* measure, not a claim that there are
-1,323 distinct native mutations.
+1,324 distinct native mutations. The Stage focused-document failure callback
+retires a released speculative sample; it issues no Project mutation.
 
 The Play runtime startup recovery adds one non-content (`O`) Retry Play preparation
 button to `preview/FullGamePreviewEditor.tsx` (`onClick`: 34 → 35). It only

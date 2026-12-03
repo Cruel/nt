@@ -10,7 +10,7 @@ function harness() {
   expect(start).toBeGreaterThanOrEqual(0);
   expect(end).toBeGreaterThan(start);
   const send = vi.fn();
-  const ccall = vi.fn((name: string) => {
+  const ccall = vi.fn((name: string, ..._args: unknown[]): number | string | undefined => {
     if (name.endsWith('_begin') || name.endsWith('_configure') || name.endsWith('_camera'))
       return 1;
     if (name.endsWith('_update') || name.endsWith('_release')) return '{"position":[30,40,0]}';
@@ -44,7 +44,7 @@ function harness() {
   });
   vm.runInContext(
     widget.slice(start, end) +
-      '\nthis.api = { setStageEditConfiguration, stagePointerDown, stagePointerMove, stagePointerUp, cancelStageDrag };',
+      '\nthis.api = { setStageEditConfiguration, stagePointerDown, stagePointerMove, stagePointerUp, cancelStageDrag, stageLostPointerCapture, applyStageHostInput };',
     context,
   );
   const api = context.api as {
@@ -53,6 +53,8 @@ function harness() {
     stagePointerMove(event: unknown): void;
     stagePointerUp(event: unknown): void;
     cancelStageDrag(notify?: boolean): void;
+    stageLostPointerCapture(event: unknown): void;
+    applyStageHostInput(message: unknown): boolean;
   };
   const event = () => ({
     preventDefault: vi.fn(),
@@ -63,7 +65,7 @@ function harness() {
     isPrimary: true,
     pointerId: 2,
   });
-  const configure = () =>
+  const configure = (hostInput = false) =>
     api.setStageEditConfiguration({
       configurationId: 'config',
       routeId: 'lease',
@@ -71,11 +73,13 @@ function harness() {
       recordId: 'hall',
       revision: 'sha256:' + 'a'.repeat(64),
       nodePath: ['sprite'],
+      hostInput,
     });
   return {
     api,
     send,
     ccall,
+    capture,
     event,
     configure,
     advance: (ms: number) => {
@@ -85,6 +89,127 @@ function harness() {
 }
 
 describe('Stage viewport widget gesture transport', () => {
+  it('samples parent-owned input without ever capturing the pointer in the iframe', () => {
+    const h = harness();
+    h.configure(true);
+    const input = (kind: string, point: number[], button = 0, buttons = 1, shiftKey = false) => ({
+      version: 1,
+      type: 'stage-viewport-input',
+      configurationId: 'config',
+      routeId: 'lease',
+      kind,
+      point,
+      pointerId: 2,
+      button,
+      buttons,
+      shiftKey,
+    });
+    h.api.applyStageHostInput(input('down', [0.5, 0.5]));
+    h.api.applyStageHostInput({ ...input('move', [0.6, 0.5]), routeId: 'stale-lease' });
+    h.api.applyStageHostInput(input('move', [0.7, 0.6]));
+    expect(h.capture.size).toBe(0);
+    expect(h.ccall).toHaveBeenCalledWith(
+      'noveltea_viewport_edit_update',
+      'string',
+      ['number', 'number'],
+      [0.7, 0.6],
+    );
+    expect(h.ccall.mock.calls.filter(([name]) => name.endsWith('_update'))).toHaveLength(1);
+    h.api.applyStageHostInput(input('up', [0.7, 0.6], 0, 0));
+    expect(h.send.mock.calls.map(([event]) => event.phase)).toEqual(['begin', 'update', 'release']);
+    h.api.cancelStageDrag(false);
+    h.api.applyStageHostInput(input('down', [0.5, 0.5], 2, 2));
+    h.api.applyStageHostInput(input('move', [0.6, 0.5], -1, 2));
+    h.api.applyStageHostInput(input('up', [0.6, 0.5], 2, 0));
+    h.api.applyStageHostInput(input('down', [0.5, 0.5], 2, 2, true));
+    h.api.applyStageHostInput(input('move', [0.6, 0.6], -1, 2, true));
+    h.api.applyStageHostInput({ ...input('fly', [0.6, 0.6]), delta: [0, 0, -1] });
+    h.api.applyStageHostInput(input('up', [0.6, 0.6], 2, 0, true));
+    expect(
+      h.ccall.mock.calls
+        .filter(([name]) => name.endsWith('_camera'))
+        .map((call) => (call[3] as unknown[])[0]),
+    ).toEqual(['orbit', 'look', 'fly']);
+    expect(h.capture.size).toBe(0);
+    expect(h.send.mock.calls.map(([event]) => event.phase)).toEqual(['begin', 'update', 'release']);
+  });
+  it('picks an unselected writable node and immediately begins its gesture', () => {
+    const h = harness();
+    h.configure();
+    h.ccall.mockImplementation((name, ...args: unknown[]) => {
+      if (name.endsWith('_begin')) return (args[2] as unknown[])[3] === '["other"]' ? 1 : 0;
+      if (name.endsWith('_pick')) return '["other"]';
+      if (name.endsWith('_update') || name.endsWith('_release')) return '{"position":[30,40,0]}';
+      return 1;
+    });
+    h.api.stagePointerDown(h.event());
+    expect(h.send.mock.calls[0]?.[0]).toMatchObject({ phase: 'begin', nodePath: ['other'] });
+    h.api.stagePointerMove({ ...h.event(), clientX: 60 });
+    h.api.stagePointerUp({ ...h.event(), clientX: 60 });
+    expect(h.send.mock.calls.map(([event]) => event.phase)).toEqual(['begin', 'update', 'release']);
+  });
+
+  it('selects Composition children without starting a writable gesture', () => {
+    const h = harness();
+    h.configure();
+    h.ccall.mockImplementation((name) => {
+      if (name.endsWith('_begin')) return 0;
+      if (name.endsWith('_pick')) return '["instance","composition:","child"]';
+      return 1;
+    });
+    h.api.stagePointerDown(h.event());
+    expect(h.send.mock.calls[0]?.[0]).toMatchObject({
+      type: 'stage-viewport-selection',
+      selectionPath: ['instance', 'composition:', 'child'],
+    });
+    expect(h.ccall.mock.calls.filter(([name]) => name.endsWith('_begin'))).toHaveLength(1);
+    expect(h.capture.size).toBe(0);
+  });
+  it('recovers a transient capture loss only while the same pointer remains pressed', () => {
+    const h = harness();
+    h.configure();
+    h.api.stagePointerDown(h.event());
+    h.capture.delete(2);
+    h.api.stageLostPointerCapture({ pointerId: 2, buttons: 1 });
+    expect(h.capture.has(2)).toBe(true);
+    h.api.stagePointerMove({ ...h.event(), clientX: 60 });
+    h.api.stageLostPointerCapture({ pointerId: 3, buttons: 0 });
+    h.api.stagePointerUp({ ...h.event(), clientX: 60 });
+    expect(h.send.mock.calls.map(([event]) => event.phase)).toEqual(['begin', 'update', 'release']);
+    h.api.cancelStageDrag(false);
+    h.api.stagePointerDown(h.event());
+    h.capture.delete(2);
+    h.api.stageLostPointerCapture({ pointerId: 2, buttons: 0 });
+    expect(h.send.mock.calls.at(-1)?.[0].phase).toBe('cancel');
+  });
+
+  it('uses captured screen displacement even if Chromium retargets client coordinates to the parent', () => {
+    const h = harness();
+    h.configure();
+    h.api.stagePointerDown({ ...h.event(), screenX: 600, screenY: 300 });
+    h.api.stagePointerMove({
+      ...h.event(),
+      clientX: 570,
+      clientY: 270,
+      screenX: 620,
+      screenY: 310,
+    });
+    h.api.stagePointerUp({ ...h.event(), clientX: 590, clientY: 280, screenX: 640, screenY: 320 });
+    expect(h.ccall).toHaveBeenCalledWith(
+      'noveltea_viewport_edit_update',
+      'string',
+      ['number', 'number'],
+      [0.7, 0.6],
+    );
+    expect(h.ccall).toHaveBeenCalledWith(
+      'noveltea_viewport_edit_release',
+      'string',
+      ['number', 'number'],
+      [0.9, 0.7],
+    );
+    expect(h.send.mock.calls.map(([event]) => event.phase)).toEqual(['begin', 'update', 'release']);
+  });
+
   it('keeps moves local, throttles readouts, and sends exactly one correlated release', () => {
     const h = harness();
     const preview = h.event();
@@ -94,12 +219,12 @@ describe('Stage viewport widget gesture transport', () => {
     const edit = h.event();
     h.api.stagePointerDown(edit);
     expect(edit.preventDefault).toHaveBeenCalled();
-    h.api.stagePointerMove(h.event());
+    h.api.stagePointerMove({ ...h.event(), clientX: 60 });
     h.advance(10);
-    h.api.stagePointerMove(h.event());
+    h.api.stagePointerMove({ ...h.event(), clientX: 65 });
     h.advance(50);
-    h.api.stagePointerMove(h.event());
-    h.api.stagePointerUp(h.event());
+    h.api.stagePointerMove({ ...h.event(), clientX: 70 });
+    h.api.stagePointerUp({ ...h.event(), clientX: 70 });
     h.api.stagePointerUp(h.event());
     expect(h.ccall.mock.calls.filter(([name]) => name.endsWith('_update'))).toHaveLength(3);
     expect(h.send.mock.calls.map(([event]) => event.phase)).toEqual([
@@ -115,6 +240,30 @@ describe('Stage viewport widget gesture transport', () => {
     ).toBe(true);
     h.api.cancelStageDrag(false);
     expect(h.send).toHaveBeenCalledTimes(4);
+  });
+
+  it('uses local movement when a remote compositor reports stationary screen coordinates', () => {
+    const h = harness();
+    h.configure();
+    h.api.stagePointerDown({ ...h.event(), screenX: 0, screenY: 0 });
+    h.api.stagePointerMove({ ...h.event(), clientX: 65, clientY: 60, screenX: 0, screenY: 0 });
+    expect(h.ccall).toHaveBeenCalledWith(
+      'noveltea_viewport_edit_update',
+      'string',
+      ['number', 'number'],
+      [0.65, 0.6],
+    );
+    h.api.stagePointerUp({ ...h.event(), clientX: 65, clientY: 60, screenX: 0, screenY: 0 });
+    expect(h.send.mock.calls.map(([event]) => event.phase)).toEqual(['begin', 'update', 'release']);
+  });
+
+  it('keeps a click-only selection without issuing a transform release', () => {
+    const h = harness();
+    h.configure();
+    h.api.stagePointerDown(h.event());
+    h.api.stagePointerUp(h.event());
+    expect(h.send.mock.calls.map(([event]) => event.phase)).toEqual(['begin', 'cancel']);
+    expect(h.ccall.mock.calls.filter(([name]) => name.endsWith('_release'))).toHaveLength(0);
   });
 
   it('discards an active gesture without release when canceled', () => {

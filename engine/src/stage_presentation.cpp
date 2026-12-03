@@ -1355,12 +1355,23 @@ core::Result<RealizedStageFrame, core::Diagnostics>
 StagePresentationBackend::sample_disposable(const core::StageTransformSamples& transforms,
                                             const core::StageViewOverrides& views)
 {
-    using Result = core::Result<RealizedStageFrame, core::Diagnostics>;
     const auto* committed = frame();
-    if (!committed || !committed->snapshot)
+    if (!committed)
         return failure<RealizedStageFrame>("stage.preview_sample_missing",
                                            "No committed Stage frame to sample");
-    auto sampled = *committed;
+    return sample_disposable(*committed, transforms, views);
+}
+
+core::Result<RealizedStageFrame, core::Diagnostics>
+StagePresentationBackend::sample_disposable(const RealizedStageFrame& source,
+                                            const core::StageTransformSamples& transforms,
+                                            const core::StageViewOverrides& views)
+{
+    using Result = core::Result<RealizedStageFrame, core::Diagnostics>;
+    if (!source.snapshot)
+        return failure<RealizedStageFrame>("stage.preview_sample_missing",
+                                           "No Stage snapshot to sample");
+    auto sampled = source;
     const Rect viewport{0, 0, sampled.viewport.width, sampled.viewport.height};
     for (auto& output : sampled.outputs) {
         const auto& snapshot = *sampled.snapshot;
