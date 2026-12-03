@@ -1683,11 +1683,7 @@ void app.whenReady().then(async () => {
 
   guardedIpc.handle(
     IPC_CHANNELS.NATIVE_PROJECT_SEMANTIC_GRAPH,
-    (arguments_): [string, number, number | undefined] => {
-      const [session, revision, known] =
-        nativeProjectSemanticGraphArgumentsSchema.parse(arguments_);
-      return [session, revision, known];
-    },
+    (arguments_) => nativeProjectSemanticGraphArgumentsSchema.parse(arguments_),
     (projectSessionId, expectedRevision, knownGraphGeneration) => {
       if (!nativeEditorAdmission)
         throw new Error('Native Project graph queries are not enabled for this editor.');

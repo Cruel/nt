@@ -122,10 +122,7 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
       );
       registrar.handle(
         IPC_CHANNELS.NATIVE_PROJECT_SEMANTIC_GRAPH,
-        (args): [string, number, number | undefined] => {
-          const [id, revision, known] = nativeProjectSemanticGraphArgumentsSchema.parse(args);
-          return [id, revision, known];
-        },
+        (args) => nativeProjectSemanticGraphArgumentsSchema.parse(args),
         (id, revision, known) => handoff.current()!.semanticGraph(id, revision, known),
       );
       registrar.handle(
