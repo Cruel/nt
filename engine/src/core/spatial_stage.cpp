@@ -830,7 +830,7 @@ std::optional<SpatialHitResult> pick_canvas_output(const CanvasStageOutputFrame&
         const auto p = transform_point(*inverse, {pointer.x, pointer.y, 0});
         // Geometry supplies the exact source UV before consulting the owning
         // sprite's current alpha sample. Missing samples never admit input.
-        auto hit = pick_canvas_region(target.node, target.region, {p.x, p.y}, target.world, 1);
+        auto hit = pick_canvas_region(target.node, target.region, {p.x, p.y}, target.world, 1.0f);
         if (!hit)
             continue;
         if (target.region.alpha_mask || target.region.sample_visual_alpha) {

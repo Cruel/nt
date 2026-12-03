@@ -674,11 +674,18 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_rebase(const char* project, cons
         view->record_id != record || view->revision != revision)
         return 0;
     const auto ids = nlohmann::json::parse(retired, nullptr, false);
-    if (!ids.is_array() || ids.size() > 8192 ||
-        !std::ranges::all_of(ids, [](const auto& id) { return id.is_string(); }))
+    if (!ids.is_array() || ids.size() > 8192)
         return 0;
+    std::vector<std::string> retired_ids;
+    retired_ids.reserve(ids.size());
+    for (const auto& id : ids) {
+        auto value = core::json_access::get<std::string>(id);
+        if (!value)
+            return 0;
+        retired_ids.push_back(std::move(*value));
+    }
     if (!overlay.rebind(*view->frame->snapshot, *configured_generation, view->generation,
-                        ids.get<std::vector<std::string>>()))
+                        retired_ids))
         return 0;
     configured_generation = view->generation;
     if (overlay.dragging())

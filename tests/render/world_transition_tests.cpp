@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <utility>
 
 using namespace noveltea;
@@ -1762,4 +1763,24 @@ TEST_CASE("finite motion backend failure and reset leave desired realization aut
     REQUIRE(transitions.control_motion(occurrence, StageMotionPause{}, clocks));
     REQUIRE(world.frame());
     CHECK(world.frame()->outputs.front().batch.commands().front().texture.handle == 11);
+}
+
+TEST_CASE("finite Stage motion rejects the exclusive signed clock boundary")
+{
+    MotionWorldResources resources;
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
+    REQUIRE(publish_stage(world, occurrences, motion_snapshot(1), {640.0f, 360.0f}));
+    REQUIRE(world.frame());
+    REQUIRE(world.frame()->sprites.size() == 1);
+    auto policy = finite_motion_playback();
+    // The resolver supplies 100 ms of frames. At this rate their duration
+    // is exactly 2^63 ms, one beyond the representable signed duration.
+    policy.rate = std::ldexp(100.0, -63);
+    const auto prepared =
+        world.prepare_motion(*world.frame(), world.frame()->sprites.begin()->first,
+                             id<AnimationMotionId>("inspect"), policy);
+    REQUIRE_FALSE(prepared);
+    REQUIRE_FALSE(prepared.error().empty());
+    CHECK(prepared.error().front().code == "stage.motion_duration_invalid");
 }

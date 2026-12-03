@@ -822,7 +822,9 @@ StagePresentationBackend::prepare_motion(const RealizedStageFrame& current, Stag
         return failure<PreparedStageMotion>("stage.motion_duration_invalid",
                                             "Finite motion has no positive endpoint");
     const auto duration = std::ceil(static_cast<long double>(total - initial) / policy.rate);
-    if (duration > std::numeric_limits<std::int64_t>::max())
+    // The exclusive upper bound is exactly representable even on targets where
+    // long double has only double precision (INT64_MAX rounds up to 2^63).
+    if (duration >= std::ldexp(1.0L, std::numeric_limits<std::int64_t>::digits))
         return failure<PreparedStageMotion>("stage.motion_duration_invalid",
                                             "Finite motion duration exceeds the clock range");
     set_displayed(sprite, sprite.resource.texture, sprite.resource.texture_lease);
