@@ -2394,7 +2394,7 @@ void ProjectSession::advance_semantic_graph_after_inspect(const std::string& own
     // transaction, rather than discarding the entire resident index here.
     if (resident.source_generation != source_authority_->revision_generation())
         return;
-    if (!source_authority_->fence() || !graph_pending_text_paths_.empty()) {
+    if (!source_authority_->fence(false) || !graph_pending_text_paths_.empty()) {
         resident.valid = false;
         return;
     }
@@ -2435,14 +2435,15 @@ void ProjectSession::ensure_semantic_graph(std::uint64_t expected_revision)
     auto& resident = *semantic_graph_;
     if (resident.valid && resident.revision == expected_revision &&
         resident.source_generation == source_authority_->revision_generation() &&
-        resident.watch_epoch == source_authority_->watch_epoch() && source_authority_->fence()) {
+        resident.watch_epoch == source_authority_->watch_epoch() &&
+        source_authority_->fence(false)) {
         // Untracked dependencies do not inherit the monitored source proof.
         for (const auto& [path, revision] : resident.supplemental_sources)
             if (exact_source_revision(read_contained_source(root_, path)) != revision) {
                 resident.valid = false;
                 throw std::runtime_error("Native graph additional source changed: " + path);
             }
-        if (resident.supplemental_sources.empty() || source_authority_->fence())
+        if (resident.supplemental_sources.empty() || source_authority_->fence(false))
             return;
     }
     if (resident.valid && resident.revision == expected_revision &&
@@ -2454,7 +2455,7 @@ void ProjectSession::ensure_semantic_graph(std::uint64_t expected_revision)
                 resident.valid = false;
                 throw std::runtime_error("Native graph additional source changed: " + path);
             }
-        if (source_authority_->fence())
+        if (source_authority_->fence(false))
             return;
     }
     resident.valid = false;
@@ -2625,7 +2626,7 @@ bool ProjectSession::advance_semantic_graph_records(const std::set<std::string>&
             }
         }
     }
-    if (!source_authority_->fence() ||
+    if (!source_authority_->fence(false) ||
         !resident.replace_records(replacements, analyses, text_source_owners_, paths,
                                   source_updates))
         return false;
@@ -2722,7 +2723,7 @@ bool ProjectSession::advance_semantic_graph_owners(const std::set<std::string>& 
     }
     if (fixed.empty())
         return advance_semantic_graph_records(structural, external);
-    if (!source_authority_->fence())
+    if (!source_authority_->fence(false))
         return false;
     const auto* verified = external ? source_authority_->verified_revisions_view()
                                     : source_authority_->scoped_revisions_view();
@@ -2857,7 +2858,7 @@ void ProjectSession::advance_semantic_graph_after_text(const std::string& path)
         if (resident.revision + 1 != working_revision_ ||
             resident.source_generation != source_authority_->revision_generation() ||
             resident.watch_epoch != source_authority_->watch_epoch() ||
-            !source_authority_->fence()) {
+            !source_authority_->fence(false)) {
             resident.valid = false;
             return;
         }
@@ -2884,7 +2885,7 @@ void ProjectSession::advance_semantic_graph_after_text(const std::string& path)
                 return;
             }
         }
-        if (!source_authority_->fence() || !resident.replace_text(path, analysis->second)) {
+        if (!source_authority_->fence(false) || !resident.replace_text(path, analysis->second)) {
             resident.valid = false;
             return;
         }

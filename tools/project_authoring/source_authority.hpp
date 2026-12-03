@@ -90,7 +90,9 @@ public:
     // Publication fence for one already observed resident generation. Drains
     // native events without capturing source bytes or walking the inventory.
     // A relevant event or uncertainty revokes the pinned generation.
-    bool fence();
+    // Optional derived consumers can reject pending attributable changes
+    // without revoking the shared observer's ability to reconcile them.
+    bool fence(bool revoke_on_pending = true);
     // True only while the host's synchronous filesystem monitor has proven
     // coverage. An unsupported/lost monitor still permits authoritative
     // source observations, but publication must use a fresh exact scan.

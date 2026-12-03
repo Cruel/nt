@@ -1793,7 +1793,9 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
       controller = makeController();
       const { admitted } = await admitNativeSession(sessions, controller, root);
       expect(admitted.revision).toBeGreaterThan(0);
-      expect(admitted.dirtyOwnerPaths).toEqual({ project: ['/project/name'] });
+      expect(admitted.dirtyOwnerPaths).toEqual({
+        'rooms/active-text': ['/rooms/active-text/data/background/asset'],
+      });
       expect(controller.recoveredContentProject()?.rooms['active-text']?.data).toBeDefined();
       expect(
         await readFile(path.join(root, 'records/rooms/active-text.yaml'), 'utf8'),

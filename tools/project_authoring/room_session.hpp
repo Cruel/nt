@@ -642,6 +642,10 @@ private:
     std::map<std::string, std::map<std::string, std::vector<std::string>>>
         validation_reference_consumers_;
     std::set<std::string> validation_invalidated_owners_;
+    // Complete Project assembly is a separate consumer of validation. Retain
+    // invalidations until it has incorporated them, even if a graph query or
+    // another validation request consumes the current validation generation.
+    std::set<std::string> complete_project_pending_owners_;
     std::map<std::string, ValidationResult> validation_spatial_contributions_;
     std::string validation_spatial_cursor_settings_;
     std::map<std::string, std::string> shader_overlays_;

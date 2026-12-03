@@ -1979,6 +1979,7 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
               !validation_records_.at(owner)->snapshot().valid));
         const bool physically_changed =
             saved == validation_source_revisions_.end() ||
+            (verified && saved->second != verified->revision) ||
             revision != validation_pending_source_revisions_.end() || asset_source_missing ||
             (!observation.authoritative && !observation.scoped_authority);
         // Changing a referenced physical Asset invalidates its consumers and
@@ -2402,6 +2403,11 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
 #if NOVELTEA_ENABLE_VALIDATION_COUNTERS
     validation_work_.invalidated_owners = validation_invalidated_owners_;
 #endif
+    // Accumulate before the publication fence: a failed validation can have
+    // replaced contributors too, even though no result is published.
+    if (complete_project_cache_)
+        complete_project_pending_owners_.insert(validation_invalidated_owners_.begin(),
+                                                validation_invalidated_owners_.end());
     for (auto it = validation_contributions_.begin(); it != validation_contributions_.end();) {
         if (!validation_records_.contains(it->first))
             it = validation_contributions_.erase(it);
@@ -6286,6 +6292,17 @@ ProjectSession::save_owners(std::uint64_t revision, const std::vector<std::strin
             throw std::runtime_error(committed.error);
         }
         response.asset_trash_moves = std::move(asset_moves);
+        // Own-write acknowledgments advance physical proof without an external
+        // delta. Validation still needs to retire source-dependent diagnostics
+        // (for example, a Material whose shader is created by this journal).
+        for (const auto& target : prepared.targets)
+            if (target.path != "project.yaml" &&
+                (target.path.starts_with("assets/") || target.path.starts_with("support/") ||
+                 target.path.starts_with("scripts/") || target.path.starts_with("shaders/") ||
+                 target.path.starts_with("records/") || target.path.starts_with("i18n/") ||
+                 target.path == "traits.yaml" || target.path == "editor.yaml"))
+                validation_pending_source_revisions_.insert_or_assign(target.path,
+                                                                      target.after_revision);
         for (const auto& target : prepared.targets)
             if (const auto asset = std::find_if(targets.begin(), targets.end(),
                                                 [&](const auto& candidate) {

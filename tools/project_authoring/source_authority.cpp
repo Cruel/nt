@@ -1201,7 +1201,7 @@ std::set<std::string> SourceAuthority::affected_asset_records(const SourceDelta&
     return records;
 }
 
-bool SourceAuthority::fence()
+bool SourceAuthority::fence(bool revoke_on_pending)
 {
     if (!initialized_ || uncertain_)
         return false;
@@ -1221,7 +1221,10 @@ bool SourceAuthority::fence()
     // Material membership even if an inode watch was briefly unarmed or a
     // notification was not yet present in the drained event queue.
     if (material_directory_stamp() != material_directory_stamp_) {
-        coverage_lost();
+        if (revoke_on_pending)
+            coverage_lost();
+        else
+            hinted_paths_.insert("records/materials");
         return false;
     }
 #endif
@@ -1271,7 +1274,8 @@ bool SourceAuthority::fence()
             path == "shaders" || path.starts_with("shaders/") || path == "workflows" ||
             path.starts_with("workflows/") || path == "i18n" || path.starts_with("i18n/");
         if (tracked) {
-            coverage_lost();
+            if (revoke_on_pending)
+                coverage_lost();
             return false;
         }
     }
