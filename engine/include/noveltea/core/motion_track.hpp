@@ -6,6 +6,7 @@
 #include "noveltea/core/spatial_math.hpp"
 
 #include <map>
+#include <set>
 
 namespace noveltea::core {
 
@@ -164,6 +165,13 @@ struct MotionTrackSample {
 };
 
 [[nodiscard]] Result<void, Diagnostics> validate_motion_track(const MotionTrack& track);
+[[nodiscard]] Result<std::set<MotionChannel>, Diagnostics>
+motion_track_channels(const MotionTrack& track);
+// Compose a sampled non-transform channel with its preceding layer.
+[[nodiscard]] Result<MotionValue, Diagnostics> blend_motion_value(MotionProperty property,
+                                                                  const MotionValue& base,
+                                                                  const MotionValue& sample,
+                                                                  MotionBlend blend);
 [[nodiscard]] Result<MotionTrackSample, Diagnostics> evaluate_motion_track(const MotionTrack& track,
                                                                            std::int64_t time_ms);
 

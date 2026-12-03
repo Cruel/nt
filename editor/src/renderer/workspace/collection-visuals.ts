@@ -39,6 +39,7 @@ export const collectionVisuals: Record<AuthoringCollectionKey, VisualIdentity> =
   rooms: { icon: DoorOpen, colorClassName: 'text-amber-700 dark:text-amber-300' },
   stages: { icon: Layers, colorClassName: 'text-amber-700 dark:text-amber-300' },
   compositions: { icon: Box, colorClassName: 'text-purple-700 dark:text-purple-300' },
+  'motion-tracks': { icon: Clapperboard, colorClassName: 'text-cyan-700 dark:text-cyan-300' },
   scenes: { icon: Clapperboard, colorClassName: 'text-fuchsia-700 dark:text-fuchsia-300' },
   scripts: { icon: ScrollText, colorClassName: 'text-slate-700 dark:text-slate-300' },
   tests: { icon: FlaskConical, colorClassName: 'text-rose-700 dark:text-rose-300' },

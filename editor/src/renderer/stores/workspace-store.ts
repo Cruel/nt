@@ -20,6 +20,7 @@ export interface AssetNode {
     | 'room'
     | 'stage'
     | 'composition'
+    | 'motion-track'
     | 'interactable'
     | 'verb'
     | 'interaction'

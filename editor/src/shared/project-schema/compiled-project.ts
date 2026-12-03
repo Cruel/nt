@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { motionTrackSchema } from './authoring-motion-tracks';
 import { entityIdSchema, layoutContractIdSchema } from './authoring-common';
 import { imageSamplingValues } from './authoring-assets';
 import { motionPlaybackPolicySchema, animationMarkerSchema } from './authoring-animations';
@@ -2704,10 +2705,20 @@ export const compiledProjectWireSchema = strict({
         space: z.enum(['canvas-2d', 'world-3d']),
         nodes: z.array(stageNodeWireSchema),
         outputs: z.array(spatialOutputSchema).optional(),
+        motionTracks: z.array(motionTrackSchema).optional(),
       }),
     )
     .optional(),
-  compositions: z.array(strict({ id, nodes: z.array(stageNodeWireSchema) })).optional(),
+  compositions: z
+    .array(
+      strict({
+        id,
+        nodes: z.array(stageNodeWireSchema),
+        motionTracks: z.array(motionTrackSchema).optional(),
+      }),
+    )
+    .optional(),
+  motionTracks: z.array(motionTrackSchema).optional(),
   roomStageMounts: z
     .record(id, z.array(strict({ slotId: id, stage: typedReference('stage') })))
     .optional(),
@@ -2979,9 +2990,24 @@ export function computeCompiledProjectSaveContract(project: CompiledProjectWire)
       scripts: project.resources.scripts as CanonicalJson,
     },
     traits: project.traits as CanonicalJson,
-    ...(project.stages !== undefined ? { stages: project.stages as CanonicalJson } : {}),
+    ...(project.stages !== undefined
+      ? {
+          stages: project.stages.map(({ motionTracks, ...stage }) => ({
+            ...stage,
+            ...(motionTracks?.length ? { motionTracks } : {}),
+          })) as CanonicalJson,
+        }
+      : {}),
     ...(project.compositions !== undefined
-      ? { compositions: project.compositions as CanonicalJson }
+      ? {
+          compositions: project.compositions.map(({ motionTracks, ...composition }) => ({
+            ...composition,
+            ...(motionTracks?.length ? { motionTracks } : {}),
+          })) as CanonicalJson,
+        }
+      : {}),
+    ...(project.motionTracks?.length
+      ? { motionTracks: project.motionTracks as CanonicalJson }
       : {}),
     ...(project.roomStageMounts !== undefined
       ? { roomStageMounts: project.roomStageMounts as CanonicalJson }

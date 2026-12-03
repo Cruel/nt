@@ -24,6 +24,7 @@ const recordCollections = new Set([
   'rooms',
   'stages',
   'compositions',
+  'motion-tracks',
   'scenes',
   'scripts',
   'tests',

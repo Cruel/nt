@@ -1520,7 +1520,8 @@ PlatformCliResult export_preflight(const std::vector<std::string>& command, cons
         export_tools.progress("resolving-template", "Resolving and verifying the player template");
     std::set<std::string> required_features;
     if (!project.value("stages", Json::object()).empty() ||
-        !project.value("compositions", Json::object()).empty()) {
+        !project.value("compositions", Json::object()).empty() ||
+        !project.value("motion-tracks", Json::object()).empty()) {
         try {
             const auto wire = compile_native_compiled_project(project);
             auto compiled = noveltea::core::decode_compiled_project(wire, "platform-export");

@@ -956,6 +956,7 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                          "undefinedInteractionProgram",
                          "stages",
                          "compositions",
+                         "motionTracks",
                          "roomStageMounts"}))
         return Result<SharedProject, Diagnostics>::failure(decoder.take_diagnostics());
 

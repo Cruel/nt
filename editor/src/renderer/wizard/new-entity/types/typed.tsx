@@ -19,6 +19,7 @@ import { defaultCharacterData } from '../../../../shared/project-schema/authorin
 import { defaultInteractableData } from '../../../../shared/project-schema/authoring-interactables';
 import { defaultHotspotBehavior } from '../../../../shared/project-schema/authoring-hotspots';
 import { defaultDialogueData } from '../../../../shared/project-schema/authoring-dialogues';
+import { defaultMotionTrackData } from '../../../../shared/project-schema/authoring-motion-tracks';
 import {
   defaultLayoutData,
   layoutKindValues,
@@ -262,6 +263,15 @@ export const typedWizardDefinitions: NewEntityWizardTypeDefinition[] = [
     currentScope: 'Creates a Composition ready for basic node authoring.',
     ...visual('compositions'),
     buildPayload: () => ({ data: defaultCompositionData() }),
+  },
+  {
+    collection: 'motion-tracks',
+    category: 'presentation',
+    supportLevel: 'typed',
+    summary: 'Reusable deterministic spatial motion.',
+    currentScope: 'Creates a Motion Track with a stationary position keyframe.',
+    ...visual('motion-tracks'),
+    buildPayload: () => ({ data: defaultMotionTrackData() }),
   },
   {
     collection: 'archetypes',

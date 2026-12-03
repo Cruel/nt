@@ -3,9 +3,43 @@ import {
   compiledDiagnosticSchema,
   compiledMaterialApplicationParameterOverrideSchema,
   compiledProjectWireSchema,
+  computeCompiledProjectSaveContract,
   parseCompiledProjectWire,
   serializeCompiledProjectWire,
 } from '../../shared/project-schema/compiled-project';
+
+it('hashes authored motion tracks and omits empty motion collections', () => {
+  const baseline = parseCompiledProjectWire(representativeWireFixture());
+  const hash = computeCompiledProjectSaveContract(baseline);
+  expect(computeCompiledProjectSaveContract({ ...baseline, motionTracks: [] })).toBe(hash);
+  const track = {
+    id: 'bob',
+    durationMs: 1000,
+    loop: 'ping-pong',
+    root: {
+      type: 'keyframes',
+      durationMs: 1000,
+      target: 'self',
+      property: 'position',
+      frames: [
+        { timeMs: 0, value: [0, 0, 0] },
+        { timeMs: 1000, value: [0, 4, 0] },
+      ],
+    },
+  };
+  const project = parseCompiledProjectWire({ ...baseline, motionTracks: [track] });
+  expect(computeCompiledProjectSaveContract(project)).not.toBe(hash);
+  expect(
+    compiledProjectWireSchema.safeParse({
+      ...baseline,
+      motionTracks: [{ ...track, playbackRate: 0 }],
+    }).success,
+  ).toBe(false);
+  const stage = { id: 'stage', space: 'canvas-2d' as const, nodes: [{ id: 'body' }] };
+  expect(
+    computeCompiledProjectSaveContract({ ...baseline, stages: [{ ...stage, motionTracks: [] }] }),
+  ).toBe(computeCompiledProjectSaveContract({ ...baseline, stages: [stage] }));
+});
 
 it('limits compiled Material integers to the exactly representable Shader range', () => {
   const parameter = (value: number) => ({

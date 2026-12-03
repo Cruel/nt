@@ -1911,7 +1911,8 @@ Json validate(std::string_view request_text)
                 const auto first = revisions.lower_bound(prefix);
                 return first != revisions.end() && first->first.starts_with(prefix);
             };
-            if (has_records("records/stages/") || has_records("records/compositions/")) {
+            if (has_records("records/stages/") || has_records("records/compositions/") ||
+                has_records("records/motion-tracks/")) {
                 const auto prepared = state.session->prepare_complete_working(
                     state.session->working_revision(), {}, true, true);
                 if (!prepared.accepted)

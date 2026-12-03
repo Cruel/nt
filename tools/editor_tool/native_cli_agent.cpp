@@ -505,7 +505,7 @@ RepairCandidateEvidence inspect_repair_candidate(const fs::path& root)
         for (const auto* collection :
              {"animations", "archetypes", "assets", "characters", "dialogues", "interactables",
               "interactions", "layouts", "materials", "rooms", "scenes", "scripts", "tests",
-              "variables", "verbs", "stages", "compositions"}) {
+              "variables", "verbs", "stages", "compositions", "motion-tracks"}) {
             const auto folder = records / collection;
             if (!fs::is_directory(safe_status(folder)))
                 continue;

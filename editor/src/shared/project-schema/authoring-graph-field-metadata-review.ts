@@ -142,9 +142,9 @@ const REVIEWED_FIELD_EFFECT_CODES =
 const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = Object.freeze([
   // Spatial record identity and all descendants contribute to the immutable
   // Stage/Composition dependency graph; changing a Room mount changes its roots.
-  [/^\/(?:stages|compositions)\/\*\/id$/, SYMBOL],
-  [/^\/(?:stages|compositions)\/\*\/(?:label|description)$/, NONE],
-  [/^\/(?:stages|compositions)\/\*\//, OWNER],
+  [/^\/(?:stages|compositions|motion-tracks)\/\*\/id$/, SYMBOL],
+  [/^\/(?:stages|compositions|motion-tracks)\/\*\/(?:label|description)$/, NONE],
+  [/^\/(?:stages|compositions|motion-tracks)\/\*\//, OWNER],
   [/^\/rooms\/\*\/data\/stages\//, OWNER],
   // #197 replaces detached localization catalogs with canonical Message identity, locale policy,
   // and sparse target storage. Default locale preserves its prior reviewed slot; the replacement
@@ -1188,7 +1188,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     assets: '9fba5e0e',
     bootstrapModule: 'd01eb484',
     characters: '1351f59a',
-    compositions: 'e4ee36ee',
+    compositions: '63161032',
     dialogues: 'd2acb251',
     entrypoint: 'a61673d4',
     export: 'b86d4c62',
@@ -1200,6 +1200,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     localization: '3cedd4cb',
     maps: '3c378ed1',
     materials: 'ebb95c76',
+    'motion-tracks': 'a39368d4',
     prefetchHints: 'b985056c',
     project: 'da3be83d',
     rooms: 'da46d5a6',
@@ -1207,7 +1208,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     schema: '63fb9bb9',
     scripts: 'c85b2d0d',
     settings: 'f5056147',
-    stages: '15ed4a6d',
+    stages: '2d1a690d',
     tests: '2e161d16',
     traits: '371bbceb',
     undefinedInteractionProgram: 'da7c64b8',

@@ -515,6 +515,40 @@ TEST_CASE("Unreachable Composition cycles and excessive nesting fail static vali
     CHECK(graph.error().front().code == "spatial.composition_depth");
 }
 
+TEST_CASE("Feature Contract declared roots admit reusable Motion Track references", "[spatial]")
+{
+    auto source = definitions();
+    const auto track_id = id<MotionTrackId>("bob");
+    MotionTrack track{
+        track_id, 1000, {1000, MotionOscillate{{}, MotionOscillationKind::Vertical, 2, 1000}}};
+    source.motion_tracks.emplace(track_id, track);
+    auto graph = FeatureContractGraph::compile(source, {});
+    REQUIRE(graph);
+    CHECK_FALSE(graph.value().validation().reachable.contains(track_id));
+    const std::array roots{track_id};
+    graph = FeatureContractGraph::compile(source, {}, roots);
+    REQUIRE(graph);
+    CHECK(graph.value().validation().reachable.contains(track_id));
+    CHECK(graph.value().package_inclusion().reachable.contains(track_id));
+    const std::array missing{id<MotionTrackId>("missing")};
+    const auto rejected = FeatureContractGraph::compile(source, {}, missing);
+    REQUIRE_FALSE(rejected);
+    CHECK(rejected.error().front().code == "spatial.missing_dependency");
+
+    auto& stage = source.stages.begin()->second;
+    std::get<MotionOscillate>(track.root.body).target = address({"direct-a"}).terminal;
+    stage.motion_tracks.push_back(track);
+    REQUIRE(FeatureContractGraph::compile(source, {}, roots));
+    track.id = id<MotionTrackId>("another");
+    stage.motion_tracks.push_back(track);
+    CHECK_FALSE(FeatureContractGraph::compile(source, {}));
+    stage.motion_tracks.back().blend = MotionBlend::Additive;
+    CHECK(FeatureContractGraph::compile(source, {}));
+    std::get<MotionOscillate>(stage.motion_tracks.back().root.body).target =
+        address({"missing"}).terminal;
+    CHECK_FALSE(FeatureContractGraph::compile(source, {}));
+}
+
 TEST_CASE("Stage output order and Screen UI input policy precede region picking", "[spatial]")
 {
     auto source = definitions();

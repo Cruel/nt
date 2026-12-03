@@ -3,6 +3,7 @@ import {
   compositionRecordSchema,
   roomRecordSchema,
   stageRecordSchema,
+  motionTrackRecordSchema,
 } from '../../shared/project-schema/authoring-records';
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
@@ -31,6 +32,42 @@ data:
 `;
 
 describe('spatial authoring source', () => {
+  it('round-trips standalone motion track source and lowers it into compiled projects', () => {
+    const source = `id: bob
+label: Bob
+data:
+  durationMs: 1000
+  loop: ping-pong
+  root:
+    type: oscillate
+    durationMs: 1000
+    target: self
+    kind: vertical
+    amplitude: 10
+    periodMs: 1000
+`;
+    const record = motionTrackRecordSchema.parse(decodeSparseRecordYaml('motion-tracks', source));
+    expect(record.data.kind).toBe('motion-track');
+    expect(
+      motionTrackRecordSchema.parse(
+        decodeSparseRecordYaml('motion-tracks', encodeSparseRecordYaml('motion-tracks', record)),
+      ),
+    ).toEqual(record);
+    const project = createAuthoringProject();
+    project.rooms.classroom = {
+      id: 'classroom',
+      label: 'Classroom',
+      data: defaultRoomData('Classroom'),
+    };
+    project.entrypoint = { kind: 'room', id: 'classroom' };
+    project['motion-tracks'].bob = record;
+    const compiled = compileAuthoringProjectValue(project);
+    expect(compiled.ok).toBe(true);
+    if (compiled.ok)
+      expect(compiled.project.motionTracks).toMatchObject([
+        { id: 'bob', root: { kind: 'vertical' } },
+      ]);
+  });
   it('round-trips Stage nodes, typed references, and recursive children', () => {
     const stage = stageRecordSchema.parse(decodeSparseRecordYaml('stages', stageSource));
     expect(stage.data.nodes[1]?.mesh?.texture).toEqual({

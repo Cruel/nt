@@ -346,7 +346,7 @@ function compileMaterialApplicationFields(application: MaterialApplication) {
 
 export function lowerSpatialAuthoringProject(
   project: AuthoringProject,
-): Pick<CompiledProjectWire, 'stages' | 'compositions' | 'roomStageMounts'> {
+): Pick<CompiledProjectWire, 'stages' | 'compositions' | 'roomStageMounts' | 'motionTracks'> {
   const lowerApplication = (application: MaterialApplication) => {
     const fields = compileMaterialApplicationFields(application);
     return {
@@ -421,13 +421,23 @@ export function lowerSpatialAuthoringProject(
     };
   };
   const stages = sortedEntries(project.stages ?? {}).map(([id, { data }]) => {
-    const { kind: _kind, nodes, ...rest } = data;
-    return { id, ...rest, nodes: nodes.map(lowerNode) };
+    const { kind: _kind, nodes, motionTracks, ...rest } = data;
+    return {
+      id,
+      ...rest,
+      nodes: nodes.map(lowerNode),
+      ...(motionTracks?.length ? { motionTracks } : {}),
+    };
   });
   const compositions = sortedEntries(project.compositions ?? {}).map(([id, { data }]) => ({
     id,
     nodes: data.nodes.map(lowerNode),
+    ...(data.motionTracks?.length ? { motionTracks: data.motionTracks } : {}),
   }));
+  const motionTracks = sortedEntries(project['motion-tracks'] ?? {}).map(([id, { data }]) => {
+    const { kind: _kind, ...track } = data;
+    return { id, ...track };
+  });
   const roomStageMounts: NonNullable<CompiledProjectWire['roomStageMounts']> = {};
   for (const [id, record] of sortedEntries(project.rooms)) {
     const data = parseRoomData(resolveGameplayInstanceRecord(project, 'room', record)?.data);
@@ -440,6 +450,7 @@ export function lowerSpatialAuthoringProject(
   return {
     ...(stages.length ? { stages } : {}),
     ...(compositions.length ? { compositions } : {}),
+    ...(motionTracks.length ? { motionTracks } : {}),
     ...(Object.keys(roomStageMounts).length ? { roomStageMounts } : {}),
   };
 }

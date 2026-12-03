@@ -10,6 +10,7 @@ import { defaultCharacterData } from '../../shared/project-schema/authoring-char
 import { defaultDialogueData } from '../../shared/project-schema/authoring-dialogues';
 import { defaultLayoutData } from '../../shared/project-schema/authoring-layouts';
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
+import { defaultMotionTrackData } from '../../shared/project-schema/authoring-motion-tracks';
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
 import { defaultInteractableData } from '../../shared/project-schema/authoring-interactables';
 import { defaultInteractionData } from '../../shared/project-schema/authoring-interactions';
@@ -183,6 +184,7 @@ export function defaultDataForCollection(
   if (collection === 'rooms') return defaultRoomData(label) as unknown as Record<string, unknown>;
   if (collection === 'stages') return defaultStageData();
   if (collection === 'compositions') return defaultCompositionData();
+  if (collection === 'motion-tracks') return defaultMotionTrackData();
   if (collection === 'dialogues')
     return defaultDialogueData(label) as unknown as Record<string, unknown>;
   if (collection === 'scenes') return defaultSceneData(label) as unknown as Record<string, unknown>;

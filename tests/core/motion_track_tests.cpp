@@ -3,6 +3,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <twink/easing.hpp>
+#include <limits>
 
 using namespace noveltea;
 using namespace noveltea::core;
@@ -135,6 +136,69 @@ TEST_CASE("Motion tracks enforce timing and complexity bounds", "[motion-track]"
     CHECK_FALSE(validate_motion_track(motion));
 }
 
+TEST_CASE("Motion tracks reject excessive segment keyframe and stagger expansion", "[motion-track]")
+{
+    auto motion = track(translation(1000, 0, 1));
+    motion.playback_rate = std::numeric_limits<double>::infinity();
+    CHECK_FALSE(validate_motion_track(motion));
+    motion.playback_rate = 64.01;
+    CHECK_FALSE(validate_motion_track(motion));
+    motion.playback_rate = 1;
+    auto& frames = std::get<MotionKeyframes>(motion.root.body).frames;
+    frames.clear();
+    for (std::int64_t i = 0; i < 256; ++i)
+        frames.push_back({i, Vec3{1, 2, 3}});
+    CHECK(validate_motion_track(motion));
+    frames.push_back({256, Vec3{1, 2, 3}});
+    CHECK_FALSE(validate_motion_track(motion));
+
+    auto root = translation(1, 0, 1);
+    for (int i = 0; i < 15; ++i)
+        root = MotionSegment{1, MotionParallel{{std::move(root)}}};
+    CHECK(validate_motion_track(track(root)));
+    root = MotionSegment{1, MotionParallel{{std::move(root)}}};
+    CHECK_FALSE(validate_motion_track(track(root)));
+    std::vector<MotionSegment> children;
+    for (int i = 0; i < 64; ++i) {
+        auto child = translation(1, 0, 1);
+        std::get<MotionKeyframes>(child.body).channel.target = {
+            StageNodeId::create("node-" + std::to_string(i)).value()};
+        children.push_back(std::move(child));
+    }
+    CHECK_FALSE(validate_motion_track(track({1, MotionParallel{children}})));
+    children.pop_back();
+    CHECK(validate_motion_track(track({1, MotionParallel{children}})));
+    std::vector<StageNodePath> targets;
+    for (int i = 0; i < 64; ++i)
+        targets.push_back({StageNodeId::create("node-" + std::to_string(i)).value()});
+    CHECK(validate_motion_track(track({64, MotionStagger{1, {translation(1, 0, 1)}, targets}})));
+    targets.push_back({StageNodeId::create("overflow").value()});
+    CHECK_FALSE(
+        validate_motion_track(track({65, MotionStagger{1, {translation(1, 0, 1)}, targets}})));
+}
+
+TEST_CASE("Motion color parameters clamp RGBA and degenerate transform samples fail",
+          "[motion-track]")
+{
+    const MotionChannel color{{}, MotionProperty::MaterialParameter, "tint"};
+    auto motion = track({100, MotionKeyframes{color,
+                                              {{0, compiled::MaterialColorValue{-1, 0, 2, .2}},
+                                               {100, compiled::MaterialColorValue{0, 1, 3, .8}}}}});
+    auto sample = evaluate_motion_track(motion, 50);
+    REQUIRE(sample);
+    const auto value =
+        std::get<compiled::MaterialColorValue>(sample.value().channels.at(color).value);
+    CHECK(value.r == 0);
+    CHECK(value.g == Approx(.5));
+    CHECK(value.b == 1);
+    CHECK(value.a == Approx(.5));
+    motion.root.body = MotionKeyframes{{{}, MotionProperty::Scale, {}},
+                                       {{0, Vec3{1, 1, 1}}, {100, Vec3{-1, 1, 1}}}};
+    auto invalid = evaluate_motion_track(motion, 50);
+    REQUIRE_FALSE(invalid);
+    CHECK(invalid.error().front().code == "spatial.invalid_transform");
+}
+
 TEST_CASE("Motion cubic bezier solves time before evaluating value", "[motion-track]")
 {
     CHECK(evaluate_motion_easing(MotionBezier{.25, .1, .25, 1}, .5) == Approx(.8024033876));
@@ -142,6 +206,29 @@ TEST_CASE("Motion cubic bezier solves time before evaluating value", "[motion-tr
     CHECK(evaluate_motion_easing(MotionBezier{.34, 1.56, .64, 1}, .5) ==
           Approx(1.0874).margin(.002));
     CHECK_FALSE(valid_motion_easing(MotionBezier{-.1, 0, .5, 1}));
+}
+
+TEST_CASE("Motion additive numeric channels compose offsets before opacity clamping",
+          "[motion-track]")
+{
+    const MotionChannel opacity{{}, MotionProperty::Opacity, {}};
+    auto motion = track({100, MotionKeyframes{opacity, {{0, 0.}, {100, -.8}}}});
+    motion.blend = MotionBlend::Additive;
+    auto sample = evaluate_motion_track(motion, 50);
+    REQUIRE(sample);
+    auto blended =
+        blend_motion_value(MotionProperty::Opacity, .6, sample.value().channels.at(opacity).value,
+                           MotionBlend::Additive);
+    REQUIRE(blended);
+    CHECK(std::get<double>(blended.value()) == Approx(.2));
+    blended = blend_motion_value(MotionProperty::Opacity, .8, .6, MotionBlend::Additive);
+    REQUIRE(blended);
+    CHECK(std::get<double>(blended.value()) == 1);
+    blended = blend_motion_value(MotionProperty::MaterialParameter, std::array<double, 3>{2, 3, 4},
+                                 std::array<double, 3>{1, -2, .5}, MotionBlend::Additive);
+    REQUIRE(blended);
+    CHECK(std::get<std::array<double, 3>>(blended.value()) == std::array<double, 3>{3, 1, 4.5});
+    CHECK_FALSE(blend_motion_value(MotionProperty::Visible, true, false, MotionBlend::Additive));
 }
 
 TEST_CASE("All Motion Track easing presets match the pinned Twink equations", "[motion-track]")

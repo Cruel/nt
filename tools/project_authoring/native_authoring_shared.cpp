@@ -1639,10 +1639,20 @@ Json lower_spatial_authoring_project(const Json& project)
             Json lowered = record.at("data");
             lowered.erase("kind");
             lowered["id"] = id;
+            if (lowered.contains("motionTracks") && lowered.at("motionTracks").empty())
+                lowered.erase("motionTracks");
             for (auto& node : lowered["nodes"])
                 node = lower_node(lower_node, std::move(node));
             output.push_back(std::move(lowered));
         }
+    }
+    for (const auto& [id, record] : object(project, "motion-tracks").items()) {
+        Json lowered = record.at("data");
+        lowered.erase("kind");
+        lowered["id"] = id;
+        if (!result.contains("motionTracks"))
+            result["motionTracks"] = Json::array();
+        result["motionTracks"].push_back(std::move(lowered));
     }
     for (const auto& [id, record] : object(project, "rooms").items()) {
         (void)record;

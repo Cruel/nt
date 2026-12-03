@@ -43,6 +43,43 @@ void append_mounts(std::vector<FeatureDependency>& roots, std::span<const StageM
         roots.emplace_back(mount.stage);
 }
 
+bool has_local_target(const std::vector<StageNode>& roots, const StageNodePath& path)
+{
+    if (path.empty())
+        return false;
+    auto* children = &roots;
+    for (const auto& id : path) {
+        const auto found = std::ranges::find(*children, id, &StageNode::id);
+        if (found == children->end())
+            return false;
+        children = &found->children;
+    }
+    return true;
+}
+
+Result<void, Diagnostics> validate_inline_tracks(const std::vector<MotionTrack>& tracks,
+                                                 const std::vector<StageNode>& nodes)
+{
+    std::set<MotionTrackId> ids;
+    std::set<std::pair<MotionBlend, MotionChannel>> writers;
+    for (const auto& track : tracks) {
+        if (!ids.insert(track.id).second)
+            return graph_error<void>("motion.duplicate_track", "Duplicate inline Motion Track ID");
+        const auto channels = motion_track_channels(track);
+        if (!channels)
+            return Result<void, Diagnostics>::failure(channels.error());
+        for (const auto& channel : channels.value()) {
+            if (!has_local_target(nodes, channel.target))
+                return graph_error<void>("motion.missing_target",
+                                         "Unknown local Motion Track target");
+            if (!writers.emplace(track.blend, channel).second)
+                return graph_error<void>("motion.simultaneous_writers",
+                                         "Inline Motion Tracks share a writer in one blend layer");
+        }
+    }
+    return Result<void, Diagnostics>::success();
+}
+
 } // namespace
 
 FeatureResources
@@ -86,7 +123,8 @@ compiled_feature_resources(std::span<const compiled::AssetResource> assets,
 
 Result<FeatureContractGraph, Diagnostics>
 FeatureContractGraph::compile(const SpatialDefinitions& definitions,
-                              const FeatureResources& resources)
+                              const FeatureResources& resources,
+                              std::span<const MotionTrackId> extra_motion_roots)
 {
     FeatureContractGraph graph;
     std::vector<FeatureDependency> declared;
@@ -171,6 +209,9 @@ FeatureContractGraph::compile(const SpatialDefinitions& definitions,
         if (id != stage.id || !collect(collect, entry, stage.nodes, 0))
             return graph_error<FeatureContractGraph>("spatial.invalid_stage",
                                                      "Invalid Stage: " + id.text());
+        const auto tracks = validate_inline_tracks(stage.motion_tracks, stage.nodes);
+        if (!tracks)
+            return Result<FeatureContractGraph, Diagnostics>::failure(tracks.error());
     }
     for (const auto& [id, composition] : definitions.compositions) {
         declared.emplace_back(id);
@@ -178,6 +219,18 @@ FeatureContractGraph::compile(const SpatialDefinitions& definitions,
         if (id != composition.id || !collect(collect, entry, composition.nodes, 0))
             return graph_error<FeatureContractGraph>("spatial.invalid_composition",
                                                      "Invalid Composition: " + id.text());
+        const auto tracks = validate_inline_tracks(composition.motion_tracks, composition.nodes);
+        if (!tracks)
+            return Result<FeatureContractGraph, Diagnostics>::failure(tracks.error());
+    }
+    for (const auto& [id, track] : definitions.motion_tracks) {
+        if (id != track.id)
+            return graph_error<FeatureContractGraph>("motion.invalid_track",
+                                                     "Motion Track ID mismatch");
+        const auto checked = validate_motion_track(track);
+        if (!checked)
+            return Result<FeatureContractGraph, Diagnostics>::failure(checked.error());
+        graph.m_nodes.try_emplace(id);
     }
     for (const auto& [room, mounts] : definitions.room_mounts) {
         std::set<StageMountSlotId> slots;
@@ -239,6 +292,7 @@ FeatureContractGraph::compile(const SpatialDefinitions& definitions,
             return Result<FeatureContractGraph, Diagnostics>::failure(checked.error());
     }
 
+    declared.insert(declared.end(), extra_motion_roots.begin(), extra_motion_roots.end());
     auto closure = graph.closure(declared);
     if (!closure)
         return Result<FeatureContractGraph, Diagnostics>::failure(closure.error());

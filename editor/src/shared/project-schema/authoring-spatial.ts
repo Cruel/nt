@@ -9,6 +9,7 @@ import {
 } from './authoring-flow';
 import { visualSchema } from './authoring-animations';
 import { materialApplicationSchema } from './authoring-material-applications';
+import { motionTrackSchema } from './authoring-motion-tracks';
 
 const finite = z.number().finite();
 const positive = finite.positive();
@@ -155,6 +156,7 @@ export const stageDataSchema = z
     space: z.enum(['canvas-2d', 'world-3d']),
     nodes: z.array(stageNodeSchema),
     outputs: z.array(spatialOutputSchema).optional(),
+    motionTracks: z.array(motionTrackSchema).optional(),
   })
   .strict();
 
@@ -162,6 +164,7 @@ export const compositionDataSchema = z
   .object({
     kind: z.literal('composition'),
     nodes: z.array(stageNodeSchema),
+    motionTracks: z.array(motionTrackSchema).optional(),
   })
   .strict();
 

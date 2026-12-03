@@ -15,6 +15,7 @@ import { mapDataSchema } from './authoring-maps';
 import { ownerDefaultPropertiesSchema, ownerLocalPropertiesSchema } from './authoring-properties';
 import { roomDataSchema } from './authoring-rooms';
 import { compositionDataSchema, stageDataSchema } from './authoring-spatial';
+import { motionTrackDataSchema } from './authoring-motion-tracks';
 import { sceneDataSchema } from './authoring-scenes';
 import { scriptModuleDataSchema } from './authoring-script-modules';
 import { testDataSchema } from './authoring-tests';
@@ -89,6 +90,7 @@ export const characterRecordSchema = ownerLocalPropertyRecordSchema(characterDat
 export const roomRecordSchema = ownerLocalPropertyRecordSchema(roomDataSchema.strict());
 export const stageRecordSchema = recordSchema(stageDataSchema);
 export const compositionRecordSchema = recordSchema(compositionDataSchema);
+export const motionTrackRecordSchema = recordSchema(motionTrackDataSchema);
 export const interactableRecordSchema = ownerDefaultPropertyRecordSchema(
   interactableDataSchema.strict(),
 );
@@ -111,6 +113,7 @@ export const authoringRecordSchemas = {
   rooms: roomRecordSchema,
   stages: stageRecordSchema,
   compositions: compositionRecordSchema,
+  'motion-tracks': motionTrackRecordSchema,
   interactables: interactableRecordSchema,
   verbs: verbRecordSchema,
   interactions: interactionRecordSchema,
@@ -132,6 +135,7 @@ export const authoringCollectionSchemas = {
   rooms: z.record(entityIdSchema, authoringRecordSchemas.rooms),
   stages: z.record(entityIdSchema, authoringRecordSchemas.stages),
   compositions: z.record(entityIdSchema, authoringRecordSchemas.compositions),
+  'motion-tracks': z.record(entityIdSchema, authoringRecordSchemas['motion-tracks']),
   interactables: z.record(entityIdSchema, authoringRecordSchemas.interactables),
   verbs: z.record(entityIdSchema, authoringRecordSchemas.verbs),
   interactions: z.record(entityIdSchema, authoringRecordSchemas.interactions),
@@ -152,6 +156,7 @@ export type CharacterAuthoringRecord = z.infer<typeof characterRecordSchema>;
 export type RoomAuthoringRecord = z.infer<typeof roomRecordSchema>;
 export type StageAuthoringRecord = z.infer<typeof stageRecordSchema>;
 export type CompositionAuthoringRecord = z.infer<typeof compositionRecordSchema>;
+export type MotionTrackAuthoringRecord = z.infer<typeof motionTrackRecordSchema>;
 export type InteractableAuthoringRecord = z.infer<typeof interactableRecordSchema>;
 export type VerbAuthoringRecord = z.infer<typeof verbRecordSchema>;
 export type InteractionAuthoringRecord = z.infer<typeof interactionRecordSchema>;
@@ -172,6 +177,7 @@ export type AuthoringRecord =
   | RoomAuthoringRecord
   | StageAuthoringRecord
   | CompositionAuthoringRecord
+  | MotionTrackAuthoringRecord
   | InteractableAuthoringRecord
   | VerbAuthoringRecord
   | InteractionAuthoringRecord

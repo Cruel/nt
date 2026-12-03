@@ -146,6 +146,7 @@ std::optional<std::string_view> inferred_record_kind(std::string_view family)
         {"rooms", "room"},
         {"stages", "stage"},
         {"compositions", "composition"},
+        {"motion-tracks", "motion-track"},
         {"maps", "map"},
         {"characters", "character"},
         {"archetypes", "archetype"},
@@ -968,6 +969,7 @@ const std::map<std::string, std::string>& record_contracts()
         {"rooms", "RoomsRecord"},
         {"stages", "StagesRecord"},
         {"compositions", "CompositionsRecord"},
+        {"motion-tracks", "MotionTracksRecord"},
         {"scenes", "ScenesRecord"},
         {"scripts", "ScriptsRecord"},
         {"tests", "TestsRecord"},
@@ -1040,9 +1042,10 @@ std::optional<std::vector<ProjectFile>> inventory_project(const std::filesystem:
                                                           bool repairable_records = false)
 {
     static const std::set<std::string> collections{
-        "animations",   "archetypes", "assets",    "characters", "dialogues", "interactables",
-        "interactions", "layouts",    "maps",      "materials",  "rooms",     "scenes",
-        "scripts",      "tests",      "variables", "verbs",      "stages",    "compositions"};
+        "animations",    "archetypes",   "assets",       "characters",   "dialogues",
+        "interactables", "interactions", "layouts",      "maps",         "materials",
+        "rooms",         "scenes",       "scripts",      "tests",        "variables",
+        "verbs",         "stages",       "compositions", "motion-tracks"};
     static const std::set<std::string> retired{
         "project.json",       "traits.json",           "editor.json",        "i18n/project.json",
         "i18n/messages.json", "i18n/usage-notes.json", "i18n/tracking.json", "i18n/orphans.json"};
@@ -7393,7 +7396,8 @@ RoomSession::validate_source(std::string_view source_json,
         return validate_asset_source(source_json);
     if (record_family_ == "materials")
         return validate_material_source(source_json);
-    if (record_family_ == "stages" || record_family_ == "compositions")
+    if (record_family_ == "stages" || record_family_ == "compositions" ||
+        record_family_ == "motion-tracks")
         return validate_spatial_source(record_family_, source_json);
     if (record_family_ == "scripts") {
         // Workspace script YAML deliberately omits the runtime schema's

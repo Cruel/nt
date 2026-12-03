@@ -8,7 +8,7 @@
 namespace noveltea::core {
 
 using FeatureDependency =
-    std::variant<StageId, CompositionId, AssetId, AnimationId, MaterialId, LayoutId>;
+    std::variant<StageId, CompositionId, AssetId, AnimationId, MaterialId, LayoutId, MotionTrackId>;
 using FeatureResource = std::variant<AssetId, AnimationId, MaterialId, LayoutId>;
 using FeatureResources = std::map<FeatureResource, std::vector<FeatureResource>>;
 
@@ -33,7 +33,8 @@ struct FeatureClosure {
 class FeatureContractGraph {
 public:
     [[nodiscard]] static Result<FeatureContractGraph, Diagnostics>
-    compile(const SpatialDefinitions& definitions, const FeatureResources& resources);
+    compile(const SpatialDefinitions& definitions, const FeatureResources& resources,
+            std::span<const MotionTrackId> extra_motion_roots = {});
 
     [[nodiscard]] const FeatureClosure& validation() const { return m_declared; }
     [[nodiscard]] const FeatureClosure& package_inclusion() const { return m_declared; }

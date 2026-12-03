@@ -130,6 +130,55 @@ TEST_CASE("compiled spatial wire preserves mounts and derives optional features"
     CHECK(has_code(project.error(), "spatial.duplicate_mount"));
 }
 
+TEST_CASE("Compiled Motion Tracks decode standalone and inline channels strictly", "[spatial]")
+{
+    auto document = fixture("minimal");
+    const auto track = nlohmann::json::parse(R"({
+      "id":"bob","durationMs":1000,"loop":"ping-pong","blend":"additive",
+      "markers":[{"timeMs":500,"name":"middle","payload":true}],
+      "root":{"type":"keyframes","durationMs":1000,"target":"self",
+        "property":"position","frames":[{"timeMs":0,"value":[0,0,0]},
+        {"timeMs":1000,"value":[0,4,0]}]}})");
+    document["motionTracks"] = nlohmann::json::array({track});
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"canvas","space":"canvas-2d","nodes":[{"id":"body"}]}
+    ])");
+    auto inline_track = track;
+    inline_track["root"]["target"] = nlohmann::json::array({"body"});
+    document["stages"][0]["motionTracks"] = nlohmann::json::array({inline_track});
+    document["compositions"] =
+        nlohmann::json::parse(R"([{"id":"component","nodes":[{"id":"body"}]}])");
+    document["compositions"][0]["motionTracks"] = nlohmann::json::array({inline_track});
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    REQUIRE(project.value().spatial());
+    const auto& definitions = *project.value().spatial();
+    REQUIRE(definitions.motion_tracks.size() == 1);
+    REQUIRE(project.value().feature_contract());
+    CHECK(project.value().feature_contract()->package_inclusion().reachable.contains(
+        definitions.motion_tracks.begin()->first));
+    const auto sample = evaluate_motion_track(definitions.motion_tracks.begin()->second, 1500);
+    REQUIRE(sample);
+    CHECK(std::get<Vec3>(sample.value().channels.begin()->second.value) == Vec3{0, 2, 0});
+    REQUIRE(definitions.stages.begin()->second.motion_tracks.size() == 1);
+    REQUIRE(definitions.compositions.begin()->second.motion_tracks.size() == 1);
+
+    document["motionTracks"][0]["root"]["frames"][1]["timeMs"] = 0;
+    auto invalid = decode_compiled_project(document);
+    REQUIRE_FALSE(invalid);
+    CHECK(has_code(invalid.error(), "motion.invalid_keyframes"));
+    document["motionTracks"][0] = track;
+    document["stages"][0]["motionTracks"][0]["root"]["target"] = nlohmann::json::array({"missing"});
+    invalid = decode_compiled_project(document);
+    REQUIRE_FALSE(invalid);
+    CHECK(has_code(invalid.error(), "motion.missing_target"));
+    document["stages"][0]["motionTracks"][0] = inline_track;
+    document["motionTracks"][0]["root"]["unknown"] = true;
+    invalid = decode_compiled_project(document);
+    REQUIRE_FALSE(invalid);
+    CHECK(has_code(invalid.error(), "compiled_project.unknown_field"));
+}
+
 TEST_CASE("compiled Material integers preserve the exact float-backed ABI boundary")
 {
     const auto project_with_int = [](std::int64_t value) {

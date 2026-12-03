@@ -831,9 +831,17 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
                 return Result<CompiledProject, Diagnostics>::failure(
                     invalid_model("Unknown spatial mount Room: " + room.text()));
         }
+        std::vector<MotionTrackId> motion_roots;
+        motion_roots.reserve(input.spatial->motion_tracks.size());
+        for (const auto& [id, track] : input.spatial->motion_tracks) {
+            (void)track;
+            motion_roots.push_back(id);
+        }
         auto graph = FeatureContractGraph::compile(
-            *input.spatial, compiled_feature_resources(input.assets, input.animations,
-                                                       input.layouts, input.material_interfaces));
+            *input.spatial,
+            compiled_feature_resources(input.assets, input.animations, input.layouts,
+                                       input.material_interfaces),
+            motion_roots);
         if (!graph)
             return Result<CompiledProject, Diagnostics>::failure(std::move(graph.error()));
         features = std::make_shared<const FeatureContractGraph>(std::move(graph.value()));

@@ -11,6 +11,7 @@ export const authoringCollectionKeys = [
   'rooms',
   'stages',
   'compositions',
+  'motion-tracks',
   'interactables',
   'verbs',
   'interactions',
@@ -38,6 +39,7 @@ export interface AuthoringCollectionMetadata {
     | 'room'
     | 'stage'
     | 'composition'
+    | 'motion-track'
     | 'interactable'
     | 'verb'
     | 'interaction'
@@ -91,6 +93,12 @@ export const authoringCollectionMetadata: Record<
     label: 'Compositions',
     singularLabel: 'Composition',
     nodeType: 'composition',
+  },
+  'motion-tracks': {
+    key: 'motion-tracks',
+    label: 'Motion Tracks',
+    singularLabel: 'Motion Track',
+    nodeType: 'motion-track',
   },
   interactables: {
     key: 'interactables',

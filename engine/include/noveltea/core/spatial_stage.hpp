@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/core/save_state.hpp"
+#include "noveltea/core/motion_track.hpp"
 #include "noveltea/core/spatial_math.hpp"
 #include "noveltea/core/stage_node_key.hpp"
 
@@ -195,11 +196,13 @@ struct Stage {
     StageSpace space;
     std::vector<StageNode> nodes;
     std::vector<StageOutput> outputs;
+    std::vector<MotionTrack> motion_tracks = {};
 };
 
 struct Composition {
     CompositionId id;
     std::vector<StageNode> nodes;
+    std::vector<MotionTrack> motion_tracks = {};
 };
 
 struct StageMount {
@@ -466,6 +469,7 @@ struct SpatialDefinitions {
     // Missing Room entry means legacy lowering. A present empty list is
     // explicitly empty and must not synthesize a legacy Canvas.
     std::map<RoomId, std::vector<RoomStageMount>> room_mounts = {};
+    std::map<MotionTrackId, MotionTrack> motion_tracks = {};
 };
 
 inline constexpr std::size_t max_expanded_stage_nodes = 65536;

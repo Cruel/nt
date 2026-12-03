@@ -1489,6 +1489,9 @@ ValidationResult validate_spatial_source(std::string_view family, std::string_vi
     if (family == "compositions")
         return validate_sparse_record_source(source_json, family, "CompositionsRecord",
                                              "composition");
+    if (family == "motion-tracks")
+        return validate_sparse_record_source(source_json, family, "MotionTracksRecord",
+                                             "motion-track");
     return {};
 }
 
@@ -1856,7 +1859,7 @@ ValidationResult normalize_compaction_source(std::string_view family, std::strin
     }
     if (family == "rooms")
         return validate_room_source(source_json);
-    if (family == "stages" || family == "compositions")
+    if (family == "stages" || family == "compositions" || family == "motion-tracks")
         return validate_spatial_source(family, source_json);
     if (family == "maps")
         return validate_map_source(source_json);

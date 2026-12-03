@@ -460,6 +460,48 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     inner.write_text(box)
     envelope('--project', str(spatial), 'fmt')
     envelope('--project', str(spatial), 'validate')
+    motion_dir = spatial / 'records/motion-tracks'
+    motion_dir.mkdir(exist_ok=True)
+    preset = motion_dir / 'bob.yaml'
+    preset_text = (
+        'id: bob\nlabel: Bob\ndata:\n  durationMs: 1000\n  loop: ping-pong\n'
+        '  blend: additive\n  root:\n    type: oscillate\n    durationMs: 1000\n'
+        '    target: self\n    kind: vertical\n    amplitude: 4\n    periodMs: 1000\n')
+    hud_file = stages / 'hud.yaml'
+    baseline_hud = hud_file.read_text()
+    baseline_inner = inner.read_text()
+    if compiler_identity:
+        before = root / 'before-motion.ntpkg'
+        envelope('--project', str(spatial), 'package', 'export', '--output', str(before), timeout=180)
+        with zipfile.ZipFile(before) as package:
+            baseline_hash = json.loads(package.read('game'))['saveContract']
+    preset.write_text(preset_text)
+    inline = (
+        '  motionTracks:\n    - id: move\n      durationMs: 100\n      root:\n'
+        '        type: keyframes\n        durationMs: 100\n        target: [TARGET]\n'
+        '        property: position\n        frames:\n'
+        '          - {timeMs: 0, value: [0, 0, 0]}\n'
+        '          - {timeMs: 100, value: [1, 2, 0]}\n')
+    hud_file.write_text(baseline_hud + inline.replace('TARGET', 'group'))
+    inner.write_text(baseline_inner + inline.replace('TARGET', 'box'))
+    envelope('--project', str(spatial), 'fmt')
+    envelope('--project', str(spatial), 'validate')
+    if compiler_identity:
+        with_motion = root / 'with-motion.ntpkg'
+        envelope('--project', str(spatial), 'package', 'export',
+                 '--output', str(with_motion), timeout=180)
+        with zipfile.ZipFile(with_motion) as package:
+            game = json.loads(package.read('game'))
+            assert game['motionTracks'][0]['id'] == 'bob'
+            assert next(s for s in game['stages'] if s['id'] == 'hud')['motionTracks'][0]['id'] == 'move'
+            assert next(s for s in game['compositions'] if s['id'] == 'inner')['motionTracks'][0]['id'] == 'move'
+            assert game['saveContract'] != baseline_hash
+    preset.write_text(preset_text.replace('periodMs: 1000', 'periodMs: 0'))
+    rejected = envelope('--project', str(spatial), 'validate', code=4)
+    assert rejected['diagnostics'], rejected
+    preset.unlink()
+    hud_file.write_text(baseline_hud)
+    inner.write_text(baseline_inner)
     if compiler_identity:
         output = root / 'spatial.ntpkg'
         envelope('--project', str(spatial), 'package', 'export',

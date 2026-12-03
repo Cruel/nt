@@ -228,6 +228,8 @@ struct Schedule {
 
     bool add(ScheduledChannel channel)
     {
+        if (channel.channel.target.size() > 128)
+            return fail("motion.invalid_target", "Motion Track target path exceeds its limit");
         if (blend == MotionBlend::Additive && (channel.channel.property == MotionProperty::Pivot ||
                                                channel.channel.property == MotionProperty::Visible))
             return fail("motion.invalid_blend", "Pivot and visibility require replace blend");
@@ -433,7 +435,7 @@ MotionValue sample_frames(const MotionKeyframes& channel, double time)
     return interpolate(left.value, right->value, evaluate_motion_easing(left.easing, fraction));
 }
 
-MotionChannelSample sample_channel(const ScheduledChannel& channel, double phase)
+MotionChannelSample sample_channel(const ScheduledChannel& channel, double phase, MotionBlend blend)
 {
     const double time = std::clamp(phase - channel.start, 0., double(channel.end - channel.start));
     if (channel.frames) {
@@ -441,7 +443,7 @@ MotionChannelSample sample_channel(const ScheduledChannel& channel, double phase
         // The terminal value is exact even for a left-continuous visibility channel.
         if (time == channel.end - channel.start)
             value = channel.frames->frames.back().value;
-        if (channel.channel.property == MotionProperty::Opacity)
+        if (channel.channel.property == MotionProperty::Opacity && blend == MotionBlend::Replace)
             value = std::clamp(std::get<double>(value), 0., 1.);
         if (auto* color = std::get_if<compiled::MaterialColorValue>(&value)) {
             color->r = std::clamp(color->r, 0., 1.);
@@ -514,6 +516,69 @@ Result<void, Diagnostics> validate_motion_track(const MotionTrack& track)
     return Result<void, Diagnostics>::success();
 }
 
+Result<std::set<MotionChannel>, Diagnostics> motion_track_channels(const MotionTrack& track)
+{
+    auto schedule = schedule_track(track);
+    if (!schedule.errors.empty())
+        return Result<std::set<MotionChannel>, Diagnostics>::failure(std::move(schedule.errors));
+    std::set<MotionChannel> channels;
+    for (const auto& entry : schedule.channels)
+        channels.insert(entry.channel);
+    return Result<std::set<MotionChannel>, Diagnostics>::success(std::move(channels));
+}
+
+Result<MotionValue, Diagnostics> blend_motion_value(MotionProperty property,
+                                                    const MotionValue& base,
+                                                    const MotionValue& sample, MotionBlend blend)
+{
+    using R = Result<MotionValue, Diagnostics>;
+    const auto invalid = [] {
+        return R::failure({{"motion.invalid_blend", "Incompatible Motion Track channel blend"}});
+    };
+    const MotionChannel channel{
+        {}, property, property == MotionProperty::MaterialParameter ? "parameter" : ""};
+    if (base.index() != sample.index() || !valid_channel_value(channel, base) ||
+        !valid_channel_value(channel, sample) || !finite_value(base) || !finite_value(sample))
+        return invalid();
+    if (property != MotionProperty::Opacity && property != MotionProperty::Visible &&
+        property != MotionProperty::MaterialParameter)
+        return invalid();
+    MotionValue value = sample;
+    if (blend == MotionBlend::Additive) {
+        if (property == MotionProperty::Visible ||
+            std::holds_alternative<compiled::MaterialColorValue>(sample))
+            return invalid();
+        value = std::visit(
+            [&](const auto& v) -> MotionValue {
+                using T = std::decay_t<decltype(v)>;
+                if constexpr (std::is_same_v<T, double>)
+                    return v + std::get<T>(base);
+                else if constexpr (std::is_same_v<T, std::array<double, 2>> ||
+                                   std::is_same_v<T, std::array<double, 3>> ||
+                                   std::is_same_v<T, std::array<double, 4>>) {
+                    auto sum = v;
+                    for (std::size_t i = 0; i < sum.size(); ++i)
+                        sum[i] += std::get<T>(base)[i];
+                    return sum;
+                } else
+                    return v;
+            },
+            sample);
+    } else if (blend != MotionBlend::Replace)
+        return invalid();
+    if (!finite_value(value))
+        return invalid();
+    if (property == MotionProperty::Opacity)
+        value = std::clamp(std::get<double>(value), 0., 1.);
+    if (auto* c = std::get_if<compiled::MaterialColorValue>(&value)) {
+        c->r = std::clamp(c->r, 0., 1.);
+        c->g = std::clamp(c->g, 0., 1.);
+        c->b = std::clamp(c->b, 0., 1.);
+        c->a = std::clamp(c->a, 0., 1.);
+    }
+    return R::success(std::move(value));
+}
+
 Result<MotionTrackSample, Diagnostics> evaluate_motion_track(const MotionTrack& track,
                                                              std::int64_t time_ms)
 {
@@ -541,7 +606,7 @@ Result<MotionTrackSample, Diagnostics> evaluate_motion_track(const MotionTrack& 
     for (const auto& channel : schedule.channels) {
         if (phase < channel.start)
             continue;
-        auto value = sample_channel(channel, phase);
+        auto value = sample_channel(channel, phase, track.blend);
         if (!finite_value(value.value) || !valid_channel_value(channel.channel, value.value))
             return Result<MotionTrackSample, Diagnostics>::failure(
                 {{"spatial.invalid_transform", "Motion Track produced an invalid channel value"}});
