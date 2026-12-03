@@ -155,7 +155,8 @@ interface NovelTeaElectronApiContract {
   nativeProjectSemanticGraph(
     projectSessionId: string,
     expectedRevision: number,
-  ): Promise<import('../main/services/native-authoring-worker-contract').NativeSemanticGraph>;
+    knownGraphGeneration?: number,
+  ): Promise<import('../main/services/native-authoring-worker-contract').NativeSemanticGraphReply>;
   nativeProjectReconcile(
     projectSessionId: string,
     expectedRevision: number,

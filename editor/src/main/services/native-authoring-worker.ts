@@ -11,7 +11,8 @@ import {
   nativeSaveUnitPathsSchema,
   nativeAuthoringPreparationSchema,
   nativeAuthoringSnapshotSchema,
-  nativeSemanticGraphSchema,
+  nativeSemanticGraphReplySchema,
+  assertNativeSemanticGraphReply,
   type NativeAuthoringEvent,
 } from './native-authoring-worker-contract';
 
@@ -73,7 +74,7 @@ interface NativeBinding {
     testId: string,
     editorProjection: boolean,
   ): string;
-  semanticGraph(handle: unknown, revision: number): string;
+  semanticGraph(handle: unknown, revision: number, knownGraphGeneration?: number): string;
   stageTextSource(
     handle: unknown,
     revision: number,
@@ -205,18 +206,33 @@ parent.on('message', (raw: unknown) => {
     const command = nativeAuthoringCommandSchema.parse(raw);
     let result: NativeAuthoringEvent & { type: 'response' };
     switch (command.operation) {
-      case 'semanticGraph':
+      case 'semanticGraph': {
+        const graph = nativeSemanticGraphReplySchema.parse({
+          ...JSON.parse(
+            command.knownGraphGeneration === undefined
+              ? binding.semanticGraph(handle, command.expectedRevision)
+              : binding.semanticGraph(
+                  handle,
+                  command.expectedRevision,
+                  command.knownGraphGeneration,
+                ),
+          ),
+          projectSessionId: start.sessionId,
+          generation: start.generation,
+        });
+        assertNativeSemanticGraphReply(
+          graph,
+          command.expectedRevision,
+          command.knownGraphGeneration,
+        );
         result = {
           ...identity,
           type: 'response',
           requestId: command.requestId,
-          result: nativeSemanticGraphSchema.parse({
-            ...JSON.parse(binding.semanticGraph(handle, command.expectedRevision)),
-            projectSessionId: start.sessionId,
-            generation: start.generation,
-          }),
+          result: graph,
         };
         break;
+      }
       case 'validateWorking':
         result = {
           ...identity,

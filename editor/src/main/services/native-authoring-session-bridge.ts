@@ -5,6 +5,9 @@ import { Worker, type WorkerOptions } from 'node:worker_threads';
 import {
   nativeAuthoringEventSchema,
   assertPatchAck,
+  assertNativeSemanticGraphReply,
+  type NativeSemanticGraph,
+  type NativeSemanticGraphReply,
   type PatchAck,
   type NativeAuthoringCleanValidation,
   type NativeAuthoringWorkingValidation,
@@ -217,8 +220,13 @@ export class NativeAuthoringSessionBridge {
     command: Extract<Command, { operation: 'prepareCompleteWorking' }>,
   ): Promise<NativeAuthoringPreparation>;
   request(
+    command: Extract<Command, { operation: 'semanticGraph' }> & {
+      knownGraphGeneration?: undefined;
+    },
+  ): Promise<NativeSemanticGraph>;
+  request(
     command: Extract<Command, { operation: 'semanticGraph' }>,
-  ): Promise<import('./native-authoring-worker-contract').NativeSemanticGraph>;
+  ): Promise<NativeSemanticGraphReply>;
   request(
     command: Extract<Command, { operation: 'validateClean' }>,
   ): Promise<NativeAuthoringCleanValidation>;
@@ -335,17 +343,25 @@ export class NativeAuthoringSessionBridge {
           return;
         }
       }
-      if (
-        typeof result === 'object' &&
-        result !== null &&
-        'nodes' in result &&
-        'edges' in result &&
-        'occurrences' in result &&
-        'projectSessionId' in result &&
-        (result.projectSessionId !== state.sessionId || result.generation !== state.generation)
-      ) {
-        this.fail(state, new Error('Native Project semantic graph identity mismatch.'));
-        return;
+      const graphReply = result !== null && 'graphGeneration' in result && 'mode' in result;
+      if (pending.command.operation === 'semanticGraph' || graphReply) {
+        try {
+          if (
+            pending.command.operation !== 'semanticGraph' ||
+            !graphReply ||
+            result.projectSessionId !== state.sessionId ||
+            result.generation !== state.generation
+          )
+            throw new Error('Native Project semantic graph identity mismatch.');
+          assertNativeSemanticGraphReply(
+            result,
+            pending.command.expectedRevision,
+            pending.command.knownGraphGeneration,
+          );
+        } catch (error) {
+          this.fail(state, error instanceof Error ? error : new Error(String(error)));
+          return;
+        }
       }
       state.lastResponse = event.requestId;
       state.pending.delete(event.requestId);

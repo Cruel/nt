@@ -923,14 +923,28 @@ export class NativeEditorSessionController {
 
   /** Preparatory native query seam for the #521 renderer migration. Caller
    * identity and latest working revision must still match after worker I/O. */
-  async semanticGraph(projectSessionId: string, expectedRevision: number) {
+  async semanticGraph(
+    projectSessionId: string,
+    expectedRevision: number,
+    knownGraphGeneration?: undefined,
+  ): Promise<import('./native-authoring-worker-contract').NativeSemanticGraph>;
+  async semanticGraph(
+    projectSessionId: string,
+    expectedRevision: number,
+    knownGraphGeneration?: number,
+  ): Promise<import('./native-authoring-worker-contract').NativeSemanticGraphReply>;
+  async semanticGraph(
+    projectSessionId: string,
+    expectedRevision: number,
+    knownGraphGeneration?: number,
+  ) {
     if (!this.isAdmitted(projectSessionId))
       throw new Error('Native Project graph requires the active admitted session.');
     const generation = this.generation;
     this.authority.requireActiveProjectRoot(projectSessionId);
     if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native Project graph query revision.');
-    const graph = await this.working.semanticGraph();
+    const graph = await this.working.semanticGraph(knownGraphGeneration);
     if (
       generation !== this.generation ||
       !this.isAdmitted(projectSessionId) ||

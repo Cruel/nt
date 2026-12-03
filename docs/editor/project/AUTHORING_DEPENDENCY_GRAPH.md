@@ -237,16 +237,26 @@ bounded transition is retained; unknown bases, wide changes and watcher
 discontinuities require a full snapshot. A stale working revision or revoked source
 proof cannot publish any of these replies.
 
-The full-query form of the Node-API method is carried through
+The three-mode Node-API method is carried through
 `native-authoring-worker.ts`, `NativeAuthoringSessionBridge`,
-`NativeAuthoringWorkingProject.semanticGraph()`, and
-`NativeEditorSessionController.semanticGraph(projectSessionId, expectedRevision)`.
+`NativeAuthoringWorkingProject.semanticGraph(knownGraphGeneration?)`, and
+`NativeEditorSessionController.semanticGraph(projectSessionId, expectedRevision, knownGraphGeneration?)`
+to the guarded preload invocation. A reply without a requested generation must
+be full; unchanged and delta replies must match the exact requested base.
 The latter verifies the main-owned Project identity and revision both **before and after**
 the worker response. `nativeSemanticGraphSchema` is a strict immutable-result DTO with
 native node/edge identities, semantic roles, preview facets, target-impact paths,
 source occurrences, source revisions, incomplete owners, and diagnostics.
 `native-semantic-graph-queries.ts` only filters/projects that DTO; it must not use
 the retired TypeScript derivation algorithms for fallback answers.
+
+The renderer retains the last admitted graph per Project instance and session.
+An accepted ordinary patch publishes its revision-bound native graph proof with
+the command store's acknowledged projection. If generation, completeness and
+incomplete owners match the resident evidence, the graph snapshot is advanced
+synchronously without IPC or rebuilding indexes. Pending or failed commands
+never admit destructive actions. Explicit source-watcher refreshes revoke the
+fast-path proof and query native authority even at the same working revision.
 
 Native source evidence distinguishes schema-derived references from
 `exact-rewriteable` managed literals (single-owned physical text with checked

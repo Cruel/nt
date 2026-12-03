@@ -618,8 +618,10 @@ describe('ProjectExplorer', () => {
       useProjectStore.getState().projectSessionId!,
       useCommandStore.getState().nativeWorkingRevision!,
     );
-    let resolveGraph!: (value: typeof currentGraph) => void;
-    const pending = new Promise<typeof currentGraph>((resolve) => {
+    if (currentGraph.mode !== 'full') throw new Error('Expected a full native graph fixture.');
+    type FullGraph = Extract<typeof currentGraph, { mode: 'full' }>;
+    let resolveGraph!: (value: FullGraph) => void;
+    const pending = new Promise<FullGraph>((resolve) => {
       resolveGraph = resolve;
     });
     Object.defineProperty(window.noveltea, 'nativeProjectSemanticGraph', {

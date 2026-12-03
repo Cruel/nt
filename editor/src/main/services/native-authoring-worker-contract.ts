@@ -416,6 +416,55 @@ export const nativeSemanticGraphSchema = z
   .strict();
 export type NativeSemanticGraph = z.infer<typeof nativeSemanticGraphSchema>;
 
+const graphReplyIdentity = {
+  projectSessionId: nativeSemanticGraphSchema.shape.projectSessionId,
+  generation: nativeSemanticGraphSchema.shape.generation,
+  workingRevision: nativeSemanticGraphSchema.shape.workingRevision,
+  graphGeneration: nativeSemanticGraphSchema.shape.graphGeneration,
+};
+const graphArrayDelta = <T extends z.ZodType>(array: z.ZodArray<T>) =>
+  z.object({ removed: array, added: array }).strict();
+const graphMapDelta = <T extends z.ZodType>(values: T) =>
+  z.object({ removed: z.array(z.string()), upserted: values }).strict();
+export const nativeSemanticGraphReplySchema = z.discriminatedUnion('mode', [
+  nativeSemanticGraphSchema,
+  z.object({ ...graphReplyIdentity, mode: z.literal('unchanged') }).strict(),
+  z
+    .object({
+      ...graphReplyIdentity,
+      mode: z.literal('delta'),
+      baseGraphGeneration: graphReplyIdentity.graphGeneration,
+      complete: nativeSemanticGraphSchema.shape.complete,
+      incompleteOwners: nativeSemanticGraphSchema.shape.incompleteOwners,
+      nodes: graphArrayDelta(nativeSemanticGraphSchema.shape.nodes),
+      edges: graphArrayDelta(nativeSemanticGraphSchema.shape.edges),
+      occurrences: graphArrayDelta(nativeSemanticGraphSchema.shape.occurrences),
+      diagnostics: graphArrayDelta(nativeSemanticGraphSchema.shape.diagnostics),
+      sourceRevisions: graphMapDelta(nativeSemanticGraphSchema.shape.sourceRevisions),
+      textSourceRevisions: graphMapDelta(nativeSemanticGraphSchema.shape.textSourceRevisions),
+      sourceOwners: graphMapDelta(z.record(z.string(), z.array(z.string().startsWith('/')))),
+    })
+    .strict(),
+]);
+export type NativeSemanticGraphReply = z.infer<typeof nativeSemanticGraphReplySchema>;
+export type NativeSemanticGraphDelta = Extract<NativeSemanticGraphReply, { mode: 'delta' }>;
+
+export function assertNativeSemanticGraphReply(
+  reply: NativeSemanticGraphReply,
+  expectedRevision: number,
+  knownGraphGeneration?: number,
+) {
+  if (reply.workingRevision !== expectedRevision)
+    throw new Error('Native semantic graph revision mismatch.');
+  if (
+    (reply.mode === 'unchanged' && reply.graphGeneration !== knownGraphGeneration) ||
+    (reply.mode === 'delta' &&
+      (reply.baseGraphGeneration !== knownGraphGeneration ||
+        reply.graphGeneration !== reply.baseGraphGeneration + 1))
+  )
+    throw new Error('Native semantic graph generation mismatch.');
+}
+
 const base = { sessionId: z.string(), generation: z.number().int().positive() };
 export const nativeAuthoringEventSchema = z.discriminatedUnion('type', [
   z
@@ -448,7 +497,7 @@ export const nativeAuthoringEventSchema = z.discriminatedUnion('type', [
         nativeAuthoringPreparationSchema,
         nativeAuthoringCleanValidationSchema,
         nativeAuthoringWorkingValidationSchema,
-        nativeSemanticGraphSchema,
+        nativeSemanticGraphReplySchema,
         nativeSaveUnitPathsSchema,
         z.null(),
       ]),
@@ -491,6 +540,7 @@ export const nativeAuthoringCommandSchema = z.discriminatedUnion('operation', [
       requestId: z.number().int().positive(),
       operation: z.literal('semanticGraph'),
       expectedRevision: z.number().int().nonnegative(),
+      knownGraphGeneration: z.number().int().nonnegative().optional(),
     })
     .strict(),
   z

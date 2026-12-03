@@ -9,6 +9,10 @@ import {
 import type { NativeAuthoringCommand } from './native-authoring-worker-contract';
 import type { NativeAuthoringPreparation } from './native-authoring-worker-contract';
 import type { PatchAck } from './native-authoring-worker-contract';
+import type {
+  NativeSemanticGraph,
+  NativeSemanticGraphReply,
+} from './native-authoring-worker-contract';
 import type { NativeAuthoringSessionBridge } from './native-authoring-session-bridge';
 import type { z } from 'zod';
 import {
@@ -375,11 +379,17 @@ export class NativeAuthoringWorkingProject {
 
   /** Native-owned, immutable-by-publication semantic graph for the active
    * working generation. No TypeScript authoring graph is consulted. */
-  async semanticGraph(): Promise<import('./native-authoring-worker-contract').NativeSemanticGraph> {
+  async semanticGraph(knownGraphGeneration?: undefined): Promise<NativeSemanticGraph>;
+  async semanticGraph(knownGraphGeneration?: number): Promise<NativeSemanticGraphReply>;
+  async semanticGraph(knownGraphGeneration?: number): Promise<NativeSemanticGraphReply> {
     return this.serial(async () => {
       if (!this.view) throw new Error('Native working Project has not opened.');
       const expectedRevision = this.view.workingRevision;
-      const result = await this.bridge.request({ operation: 'semanticGraph', expectedRevision });
+      const result = await this.bridge.request({
+        operation: 'semanticGraph',
+        expectedRevision,
+        ...(knownGraphGeneration === undefined ? {} : { knownGraphGeneration }),
+      });
       if (
         result.workingRevision !== expectedRevision ||
         this.view.workingRevision !== expectedRevision

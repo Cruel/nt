@@ -5,9 +5,13 @@ import { useProjectStore } from '../project/project-store';
 import { useCommandStore } from '../commands/command-store';
 import { startAuthoringDependencyGraphService } from '../project/authoring-dependency-graph-runtime';
 import { nativeRendererGraphService } from '../project/native-authoring-graph-runtime';
+import type {
+  NativeSemanticGraph,
+  NativeSemanticGraphDelta,
+} from '../../main/services/native-authoring-worker-contract';
 
 const session = 'bb974e72-e2dd-43c4-b0ee-3c3b616d7418';
-function nativeGraph(revision: number) {
+function nativeGraph(revision: number): NativeSemanticGraph {
   return {
     projectSessionId: session,
     generation: 2,
@@ -18,6 +22,7 @@ function nativeGraph(revision: number) {
     mode: 'full' as const,
     graphGeneration: 1,
     textSourceRevisions: {},
+    sourceOwners: {},
     nodes: [],
     edges: [],
     occurrences: [],
@@ -50,6 +55,104 @@ afterEach(() => {
 });
 
 describe('admitted native renderer graph lifecycle', () => {
+  it('advances an acknowledged unchanged graph synchronously without IPC or replacing its indexes', async () => {
+    openNative();
+    const read = vi.fn(async () => nativeGraph(0));
+    Object.defineProperty(window.noveltea, 'nativeProjectSemanticGraph', {
+      configurable: true,
+      value: read,
+    });
+    const stop = startAuthoringDependencyGraphService();
+    try {
+      await nativeRendererGraphService.refresh();
+      const prior = nativeRendererGraphService.currentSnapshot()!;
+      read.mockClear();
+      useCommandStore.setState({ nativeMutationPending: true });
+      useProjectStore.setState({ projectRevision: prior.projectRevision + 1 });
+      useCommandStore.setState({
+        nativeMutationPending: false,
+        nativeWorkingRevision: 1,
+        nativeProjectionRevision: prior.projectRevision + 1,
+        nativeGraphPatchProof: {
+          sessionId: session,
+          instanceId: prior.projectInstanceId,
+          projectRevision: prior.projectRevision + 1,
+          baseWorkingRevision: 0,
+          workingRevision: 1,
+          proof: { graphGeneration: 1, graphComplete: true, incompleteOwners: [] },
+        },
+      });
+      const current = nativeRendererGraphService.currentSnapshot()!;
+      expect(current?.projectRevision).toBe(prior.projectRevision + 1);
+      expect(current?.nativeGraph.workingRevision).toBe(1);
+      expect(current?.graph).toBe(prior.graph);
+      expect(nativeRendererGraphService.previewSnapshot()).toBe(current);
+      expect(nativeRendererGraphService.deletionSnapshot('rooms', 'foyer')).toBe(current);
+      await Promise.resolve();
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+  });
+  it('uses the last admitted generation for delta and unchanged replies', async () => {
+    openNative();
+    const node = {
+      key: { kind: 'record' as const, collection: 'rooms', id: 'foyer' },
+      keyText: '{"kind":"record","collection":"rooms","id":"foyer"}',
+      owningPath: '/rooms/foyer',
+      label: 'Foyer',
+    };
+    const renamed = { ...node, label: 'Renamed' };
+    const delta: NativeSemanticGraphDelta = {
+      mode: 'delta',
+      projectSessionId: session,
+      generation: 2,
+      workingRevision: 1,
+      graphGeneration: 2,
+      baseGraphGeneration: 1,
+      complete: true,
+      incompleteOwners: [],
+      nodes: { removed: [node], added: [renamed] },
+      edges: { removed: [], added: [] },
+      occurrences: { removed: [], added: [] },
+      diagnostics: { removed: [], added: [] },
+      sourceRevisions: { removed: [], upserted: {} },
+      textSourceRevisions: { removed: [], upserted: {} },
+      sourceOwners: { removed: [], upserted: {} },
+    };
+    const read = vi.fn(async (_session: string, revision: number, known?: number) =>
+      known === 2
+        ? {
+            mode: 'unchanged' as const,
+            projectSessionId: session,
+            generation: 2,
+            workingRevision: revision,
+            graphGeneration: 2,
+          }
+        : known === 1 && revision === 1
+          ? delta
+          : { ...nativeGraph(revision), nodes: [node] },
+    );
+    Object.defineProperty(window.noveltea, 'nativeProjectSemanticGraph', {
+      configurable: true,
+      value: read,
+    });
+    const stop = startAuthoringDependencyGraphService();
+    try {
+      await nativeRendererGraphService.refresh();
+      useCommandStore.setState({ nativeWorkingRevision: 1 });
+      await nativeRendererGraphService.refresh();
+      expect(read).toHaveBeenCalledWith(session, 1, 1);
+      const current = nativeRendererGraphService.currentSnapshot()!;
+      expect([...current.graph.nodesByKey.values()]).toMatchObject([{ label: 'Renamed' }]);
+      expect(current.nativeGraph.nodes).toEqual([renamed]);
+      await nativeRendererGraphService.refresh();
+      expect(read).toHaveBeenCalledWith(session, 1, 2);
+      expect(nativeRendererGraphService.currentSnapshot()?.graph).toBe(current.graph);
+    } finally {
+      stop();
+    }
+  });
   it('retains presentation evidence across pending mutations without exposing it for commands or other projects', async () => {
     openNative();
     Object.defineProperty(window.noveltea, 'nativeProjectSemanticGraph', {

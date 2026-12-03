@@ -63,7 +63,7 @@ import {
   nativeProjectStageTextArgumentsSchema,
   nativeProjectSaveUnitArgumentsSchema,
   nativeProjectUseDiskUnitArgumentsSchema,
-  nativeProjectValidateArgumentsSchema,
+  nativeProjectSemanticGraphArgumentsSchema,
   nativeProjectFullValidateArgumentsSchema,
   noArgumentsSchema,
   openExternalArgumentsSchema,
@@ -1683,11 +1683,19 @@ void app.whenReady().then(async () => {
 
   guardedIpc.handle(
     IPC_CHANNELS.NATIVE_PROJECT_SEMANTIC_GRAPH,
-    (arguments_) => nativeProjectValidateArgumentsSchema.parse(arguments_),
-    (projectSessionId, expectedRevision) => {
+    (arguments_): [string, number, number | undefined] => {
+      const [session, revision, known] =
+        nativeProjectSemanticGraphArgumentsSchema.parse(arguments_);
+      return [session, revision, known];
+    },
+    (projectSessionId, expectedRevision, knownGraphGeneration) => {
       if (!nativeEditorAdmission)
         throw new Error('Native Project graph queries are not enabled for this editor.');
-      return nativeEditorAdmission.semanticGraph(projectSessionId, expectedRevision);
+      return nativeEditorAdmission.semanticGraph(
+        projectSessionId,
+        expectedRevision,
+        knownGraphGeneration,
+      );
     },
   );
 

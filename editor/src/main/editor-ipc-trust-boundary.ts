@@ -810,6 +810,11 @@ export const nativeProjectValidateArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   z.number().int().nonnegative(),
 ]);
+export const nativeProjectSemanticGraphArgumentsSchema = z.tuple([
+  projectSessionIdSchema,
+  z.number().int().nonnegative(),
+  z.number().int().nonnegative().optional(),
+]);
 export const nativeProjectFullValidateArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   z.number().int().nonnegative(),

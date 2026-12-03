@@ -25,6 +25,7 @@ import {
 } from '@/project/native-dirty-index';
 import { isAuthoringCollectionKey } from '../../shared/project-schema/authoring-collections';
 import type { NativeDirtyOwnerPaths } from '../../shared/native-dirty-owner-paths';
+import type { PatchAck } from '../../main/services/native-authoring-worker-contract';
 import { useProjectSourceStore } from '@/project/project-source-store';
 import { nativeSaveUnitForPath } from '@/project/native-external-projection';
 import { recordSaveUnitId } from '@/project/save-unit-registry';
@@ -66,6 +67,14 @@ interface CommandStoreState {
   nativeWorkingRevision: number | null;
   nativeProjectSessionId: string | null;
   nativeProjectionRevision: number | null;
+  nativeGraphPatchProof: {
+    sessionId: string;
+    instanceId: string;
+    projectRevision: number;
+    baseWorkingRevision: number;
+    workingRevision: number;
+    proof: PatchAck['graphProof'];
+  } | null;
   nativeMutationPending: boolean;
   nativeMutationFailure: string | null;
   reconcileNativeExternalAsync: (
@@ -578,7 +587,7 @@ async function submitNativeCommand(
   const generation = project.projectRevision;
   const instanceId = project.projectInstanceId;
   const historyAtSubmission = state.history;
-  useCommandStore.setState({ nativeMutationPending: true });
+  useCommandStore.setState({ nativeMutationPending: true, nativeGraphPatchProof: null });
   try {
     const confirmed = await confirmNativeCommand(
       busStateFromStores(state.history),
@@ -753,6 +762,17 @@ async function submitNativeCommand(
       history: accepted.state.history,
       nativeWorkingRevision: workingRevision,
       nativeProjectionRevision: useProjectStore.getState().projectRevision,
+      nativeGraphPatchProof:
+        !plan && confirmed.acknowledgment
+          ? {
+              sessionId: projectSessionId,
+              instanceId,
+              projectRevision: useProjectStore.getState().projectRevision,
+              baseWorkingRevision: confirmed.acknowledgment.baseWorkingRevision,
+              workingRevision,
+              proof: confirmed.acknowledgment.graphProof,
+            }
+          : null,
       nativeMutationPending: false,
       lastDiagnostics: confirmed.result.diagnostics,
     });
@@ -886,6 +906,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
   nativeWorkingRevision: null,
   nativeProjectSessionId: null,
   nativeProjectionRevision: null,
+  nativeGraphPatchProof: null,
   nativeMutationPending: false,
   nativeMutationFailure: null,
   enableNativeCommandMode: (workingRevision) => {
@@ -899,6 +920,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
       nativeProjectSessionId: projectSessionId,
       nativeWorkingRevision: workingRevision,
       nativeProjectionRevision: useProjectStore.getState().projectRevision,
+      nativeGraphPatchProof: null,
       nativeMutationPending: false,
       nativeMutationFailure: null,
     });
@@ -919,7 +941,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         get().nativeMutationFailure
       )
         return nativeOnlyResult('Native reconciliation has a stale editor projection.');
-      set({ nativeMutationPending: true });
+      set({ nativeMutationPending: true, nativeGraphPatchProof: null });
       let final:
         | import('../../main/services/native-authoring-worker-contract').NativeAuthoringPatchResult
         | null = null;
@@ -1004,7 +1026,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         get().nativeMutationFailure
       )
         return nativeOnlyResult('Native working-source import has a stale editor projection.');
-      set({ nativeMutationPending: true });
+      set({ nativeMutationPending: true, nativeGraphPatchProof: null });
       try {
         const textBuffersBeforeImport = useProjectSourceStore.getState().buffersById;
         const { result, warnings, textSources, pendingFields } =
@@ -1076,7 +1098,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         get().nativeProjectionRevision !== project.projectRevision
       )
         return nativeOnlyResult('Native Use Disk has a stale editor projection.');
-      set({ nativeMutationPending: true });
+      set({ nativeMutationPending: true, nativeGraphPatchProof: null });
       try {
         const result = await window.noveltea.nativeProjectUseDiskUnit(
           session,
@@ -1211,7 +1233,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         state.nativeProjectionRevision !== project.projectRevision
       )
         return nativeOnlyResult('Project changed before its native Save could begin.');
-      set({ nativeMutationPending: true });
+      set({ nativeMutationPending: true, nativeGraphPatchProof: null });
       try {
         const saved = await window.noveltea.nativeProjectSaveUnit(
           session,
@@ -1323,7 +1345,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         project.projectRevision !== expectedProjectRevision
       )
         return nativeOnlyResult('Project changed before its native source Save could begin.');
-      set({ nativeMutationPending: true });
+      set({ nativeMutationPending: true, nativeGraphPatchProof: null });
       try {
         const saved = await window.noveltea.nativeProjectSaveText(
           session,
@@ -1399,7 +1421,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         expectedProjectRevision !== project.projectRevision
       )
         return nativeOnlyResult('Native Project changed before source staging began.');
-      set({ nativeMutationPending: true });
+      set({ nativeMutationPending: true, nativeGraphPatchProof: null });
       try {
         const staged = await window.noveltea.nativeProjectStageText(
           session,
@@ -1586,6 +1608,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         nativeProjectSessionId: sameSession ? current.nativeProjectSessionId : null,
         nativeWorkingRevision: sameSession ? current.nativeWorkingRevision : null,
         nativeProjectionRevision: sameSession ? current.nativeProjectionRevision : null,
+        nativeGraphPatchProof: null,
         nativeMutationPending: sameSession ? current.nativeMutationPending : false,
         nativeMutationFailure: sameSession ? current.nativeMutationFailure : null,
       };

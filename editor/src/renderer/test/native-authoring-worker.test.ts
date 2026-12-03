@@ -440,6 +440,13 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
       expect(Object.isFrozen(graph)).toBe(true);
       expect(Object.isFrozen(graph.nodes)).toBe(true);
       expect(Object.isFrozen(graph.nodes[0])).toBe(true);
+      expect(await working.semanticGraph(graph.graphGeneration)).toEqual({
+        mode: 'unchanged',
+        projectSessionId: graph.projectSessionId,
+        generation: graph.generation,
+        workingRevision: 0,
+        graphGeneration: graph.graphGeneration,
+      });
       expect(graph).toMatchObject({
         projectSessionId: 'working-certification',
         workingRevision: 0,
@@ -500,6 +507,19 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
       });
       expect(working.snapshot()?.recordSnapshots?.['maps/world']?.source).toMatchObject({
         label: 'Changed Map',
+      });
+      const changedGraph = await working.semanticGraph(graph.graphGeneration);
+      expect(changedGraph.mode).not.toBe('unchanged');
+      expect(changedGraph.graphGeneration).toBeGreaterThan(graph.graphGeneration);
+      expect(changedGraph.workingRevision).toBe(1);
+      if (changedGraph.mode === 'delta')
+        expect(changedGraph.nodes.added).toEqual(
+          expect.arrayContaining([expect.objectContaining({ label: 'Changed in editor' })]),
+        );
+      expect(await working.semanticGraph(changedGraph.graphGeneration)).toMatchObject({
+        mode: 'unchanged',
+        workingRevision: 1,
+        graphGeneration: changedGraph.graphGeneration,
       });
       const dirtyValidation = await working.validateWorking();
       expect(dirtyValidation.workingRevision).toBe(1);

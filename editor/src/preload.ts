@@ -149,8 +149,13 @@ const api: NovelTeaElectronApi = {
       expectedRevision,
       fullStages ?? false,
     ),
-  nativeProjectSemanticGraph: (projectSessionId, expectedRevision) =>
-    invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_SEMANTIC_GRAPH, projectSessionId, expectedRevision),
+  nativeProjectSemanticGraph: (projectSessionId, expectedRevision, knownGraphGeneration) =>
+    invokeGuarded(
+      IPC_CHANNELS.NATIVE_PROJECT_SEMANTIC_GRAPH,
+      projectSessionId,
+      expectedRevision,
+      ...(knownGraphGeneration === undefined ? [] : [knownGraphGeneration]),
+    ),
   nativeProjectReconcile: (projectSessionId, expectedRevision, owner) =>
     invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_RECONCILE, projectSessionId, expectedRevision, owner),
   nativeProjectImportWorkingSources: (projectSessionId, expectedRevision) =>

@@ -77,6 +77,49 @@ function patchAck(name: string, revision: number, accepted = true) {
 }
 
 describe('native-backed renderer commands', () => {
+  it('publishes a matching native graph proof with the acknowledged command without graph IPC', async () => {
+    setProject();
+    useCommandStore.getState().enableNativeCommandMode(0);
+    const graph = vi.fn(async (_session: string, workingRevision: number) => ({
+      mode: 'full' as const,
+      projectSessionId: sessionId,
+      generation: 1,
+      graphGeneration: 8,
+      workingRevision,
+      complete: true,
+      incompleteOwners: [],
+      sourceRevisions: { 'project.yaml': 'sha256:' + '0'.repeat(64) },
+      textSourceRevisions: {},
+      sourceOwners: {},
+      nodes: [],
+      edges: [],
+      occurrences: [],
+      diagnostics: [],
+    }));
+    window.noveltea.nativeProjectSemanticGraph = graph;
+    const stop = startAuthoringDependencyGraphService();
+    try {
+      await nativeRendererGraphService.refresh();
+      const previous = nativeRendererGraphService.currentSnapshot()!;
+      graph.mockClear();
+      const ack = patchAck('Edited', 1);
+      ack.graphProof = { graphGeneration: 8, graphComplete: true, incompleteOwners: [] };
+      window.noveltea.nativeProjectPatch = vi.fn().mockResolvedValue(ack);
+      expect((await useCommandStore.getState().executeCommandAsync(request('Edited'))).ok).toBe(
+        true,
+      );
+      const current = nativeRendererGraphService.currentSnapshot()!;
+      expect(current.projectRevision).toBe(useProjectStore.getState().projectRevision);
+      expect(current.nativeGraph.workingRevision).toBe(1);
+      expect(current.graph).toBe(previous.graph);
+      expect(nativeRendererGraphService.previewSnapshot()).toBe(current);
+      expect(nativeRendererGraphService.deletionSnapshot('rooms', 'foyer')).toBe(current);
+      expect(graph).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+  });
+
   it.each(['stages', 'compositions'] as const)(
     'routes structural %s create and redo to the canonical native owner',
     async (collection) => {
