@@ -207,8 +207,9 @@ One reusable ending scene after both branches converge.
     routes = data['routes']
     assert routes and all(r['status'] == 'structurally-reachable' for r in routes)
     index = invoke(compact=True, extra=('--detail', 'route-index'))['detail']
-    assert index['items'] == [{k: r[k] for k in (
-        'id', 'status', 'wordCount', 'narrativeMinutes', 'explorationMinutes', 'totalMinutes')}
+    assert index['items'] == [{**{k: r[k] for k in (
+        'id', 'status', 'wordCount', 'narrativeMinutes', 'explorationMinutes', 'totalMinutes')},
+        'durationIssueCodes': sorted({issue['code'] for issue in r['durationIssues']})}
         for r in routes]
     assert index['routeCoverage'] == data['routeCoverage']
     branch = next(b for r in routes for b in r['chosenBranches'])
@@ -408,6 +409,15 @@ The shared event is one physical story segment, not two separate scenes.
                for route in overlapping['routes'] for m in route['milestones'])
     assert all(r['totalMinutes'] is None for r in overlapping['routes'])
     assert overlapping['routeBounds']['guaranteedMinutes'] is None
+    issues = overlapping['routeBounds']['durationIssues']
+    assert issues['byCode']['overlapping-milestone-events'] >= 1
+    assert any('event.inspection-permitted' in i['eventIds']
+               and i['otherMilestoneIds']
+               for i in issues['sample'] if i['code'] == 'overlapping-milestone-events')
+    overlap_index = invoke(compact=True, extra=('--detail', 'route-index'))['detail']
+    assert all('overlapping-milestone-events' in r['durationIssueCodes']
+               for r in overlap_index['items'])
+    assert overlap_index['routeBounds'] == overlapping['routeBounds']
     assert overlapping['route']['totalMinutes'] is None
     assert overlapping['coverage']['routeTotalAvailable'] is False
     last.write_text(previous_last)

@@ -1,6 +1,7 @@
 #include "native_cli_narrative_report.hpp"
 
 #include <algorithm>
+#include <set>
 #include <iterator>
 #include <sstream>
 
@@ -244,6 +245,10 @@ void select_metrics_detail(Json& detail, const Json& metrics, const NarrativeDet
             for (const auto* key : {"id", "status", "wordCount", "narrativeMinutes",
                                     "explorationMinutes", "totalMinutes"})
                 row[key] = route.at(key);
+            std::set<std::string> codes;
+            for (const auto& issue : route.at("durationIssues"))
+                codes.insert(issue.at("code").get<std::string>());
+            row["durationIssueCodes"] = codes;
             detail["items"].push_back(std::move(row));
         }
     } else if (request.kind == "route") {
