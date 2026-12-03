@@ -152,6 +152,7 @@ flowchart LR
   - Keyframes, easing curves, sequential/parallel composition, child stagger, looping/ping-pong, and reusable motion presets.
   - Plugs into the reserved `MotionTrack` evaluation slot between Desired Override and Finite Operations / Disposable layers, supporting explicit **replace** vs. **additive** composition (so ambient breathing/bobbing composes cleanly atop Scene moves without fighting).
   - Deterministic preview scrubbing at any timestamp `t`, clean semantic Skip behavior, and `Gameplay` vs. `UnscaledPresentation` clock policy.
+  - Specify editor timeline authoring for Stage Nodes and Compositions: track/property selection, keyframe editing, easing, reusable presets, playback and scrubbing against the native presentation authority. Keep the serialized authoring contract convenient for AI agents and do not introduce a separate editor-only animation model.
 - **Non-Seekable Stateful `ReactiveDriver`s:**
   - Continuous, reactive presentation feel (pointer-follow parallax, smooth-damp, spring lag, subtle breathing/drift) implemented strictly as `Disposable` evaluation state.
   - Resets cleanly on Save/Load and Rollback, snaps neutrally during static timeline scrubbing, and never leaks into Save state or undermines deterministic semantic Replay.
@@ -159,8 +160,10 @@ flowchart LR
   - Extend Phase 1's minimal `Composition` subtrees (`records/compositions/<id>.yaml`) with typed **`inputs`** (parameters bound to node transforms, visuals, materials, or `MotionTrack`s) and **`signals`** (typed events emitted outward to owning Rooms/Stages/Scenes).
   - Support authored per-instance overrides on `Composition` mounts (including viewport editing of exposed/instance overrides, lifting Phase 1's read-only constraint on Composition children where allowed by the Composition contract).
   - Focused, scrubbable `Composition` preview in `FocusedPreviewPresenter` and dedicated Composition authoring/timeline inspection UI in the Electron editor.
+  - Define how authors expose typed inputs and signals, bind them, inspect instances and edit permitted overrides in the Stage hierarchy; preserve the distinction between editing a shared Composition definition and one mounted instance. Basic record creation, direct Stage Node editing and Room Stage mount-list management are Phase 1 authoring usability prerequisites, not substitutes for the richer Phase 2 workflow.
 - **Complete Legacy Room Edit Cutover & WebGL2 Deletion (ADR `0004` Completion):**
   - Port remaining legacy flat-2D Room placement, anchor, hotspot, and marquee/selection gestures onto `ViewportEditOverlay` + `CommandBus`.
+  - Specify the unified Room authoring experience for implicit legacy Canvas presentation and explicit ordered Stage mounts: how the Room viewport previews the complete stack, selects a mounted Stage or semantic Room target, and navigates to the owning Stage or Composition for edits. Preserve Room gameplay ownership, independent Stage coordinate spaces, mount identity and list-order stacking; avoid duplicating the native renderer or creating a second transform authority.
   - Delete `AUTHORING_WEBGL_RENDERER`'s Room presentation mirror (retaining minimal WebGL2 only for isolated Material preview swatches if still justified) and remove legacy `roomResolution` bridge metadata once no consumer depends on it.
 
 **Phase 1 Seams & Existing Docs to Read Before Grilling:**
@@ -177,6 +180,8 @@ flowchart LR
 6. **`Composition` `inputs`/`signals` type system & instance overrides:** Reuse NovelTea's `State Shape` / `PersistableValue` types? Can a Stage mount override arbitrary child paths or only declared `inputs` + explicit instance transform?
 7. **`Twink` / `TweenService` upgrade boundary:** Does `MotionTrack` evaluate pure `f(t)` directly using Twink's easing curves (making scrubbing trivial), or does it need the Twink handle improvements noted in `docs/rendering/ANIMATION_AND_TWEENING.md`?
 8. **Legacy Room Edit parity bar:** Exact checklist of flat-2D Room editing tools (placement bounds, anchor handles, hotspot rect/alpha preview, marquee select) required before deleting `AUTHORING_WEBGL_RENDERER`'s Room adapter.
+9. **Unified Room/Stage/Composition authoring boundaries:** What belongs in the Room's complete-stack viewport versus the dedicated Stage or Composition editor? How do selection, navigation, mount identity, shared-definition edits and per-instance overrides behave across these surfaces? Which legacy Room fields remain convenience authoring paths? Keep basic Phase 1 creation and ordered mount management separate from this design question.
+10. **Timeline and rich Composition UX:** Which motion and binding operations require first-class editor controls, how do users target tracks and expose inputs/signals, and what is the minimum usable native scrubbing/inspection workflow? Agree on the scope during grilling before specifying the Phase 2 implementation.
 
 ---
 
