@@ -2,10 +2,11 @@ import { useCommandStore } from '../commands/command-store';
 import { measureProjectEdit } from '../commands/project-edit-timings';
 import { nativeGraphAllowsIncompleteTargetDeletion } from '../../main/services/native-semantic-graph-queries';
 import { assertNativeSemanticGraphReply } from '../../main/services/native-authoring-worker-contract';
-import { applyNativeGraphDelta } from './native-authoring-graph-delta';
+import { stampNativeGraph } from './native-authoring-graph-delta';
 import { useProjectStore } from './project-store';
 import {
   projectNativeGraphForRenderer,
+  projectNativeGraphDelta,
   type NativeRendererGraphSnapshot,
 } from './native-authoring-graph-projection';
 
@@ -59,6 +60,7 @@ class NativeRendererGraphService {
   private previous: NativeRendererGraphSnapshot | null = null;
   private resident: NativeRendererGraphSnapshot | null = null;
   private proofEligible = false;
+  private externalRefreshPending = false;
   private requested: Identity | null = null;
   private token = 0;
   private version = 0;
@@ -155,6 +157,7 @@ class NativeRendererGraphService {
       this.previewCurrent = null;
       this.previous = null;
       this.proofEligible = false;
+      this.externalRefreshPending = false;
     }
     if (
       this.displayed?.projectInstanceId !== project.projectInstanceId ||
@@ -164,6 +167,7 @@ class NativeRendererGraphService {
       this.lastError = null;
     }
     if (externalRefresh) {
+      this.externalRefreshPending = true;
       this.proofEligible = false;
       this.current = null;
       this.previewCurrent = null;
@@ -176,10 +180,7 @@ class NativeRendererGraphService {
     return Object.freeze({
       ...resident,
       projectRevision: identity.projectRevision,
-      nativeGraph: Object.freeze({
-        ...resident.nativeGraph,
-        workingRevision: identity.nativeRevision,
-      }),
+      nativeGraph: stampNativeGraph(resident.nativeGraph, identity.nativeRevision),
     });
   }
   private admit(projected: NativeRendererGraphSnapshot) {
@@ -187,16 +188,8 @@ class NativeRendererGraphService {
     this.resident = projected;
     this.proofEligible = true;
     this.previewCurrent = projected;
-    const firstIncompleteOwner = graph.incompleteOwners[0]?.split('/');
-    const recordScopedPartial =
-      firstIncompleteOwner?.length === 2 &&
-      nativeGraphAllowsIncompleteTargetDeletion(
-        graph,
-        { kind: 'record', collection: firstIncompleteOwner[0]!, id: firstIncompleteOwner[1]! },
-        true,
-      );
-    if ((graph.complete && graph.incompleteOwners.length === 0) || recordScopedPartial)
-      this.displayed = projected;
+    // Projection admission already excludes global incomplete evidence.
+    this.displayed = projected;
     if (graph.complete && graph.incompleteOwners.length === 0) {
       this.current = projected;
       this.lastError = null;
@@ -232,10 +225,10 @@ class NativeRendererGraphService {
     this.admit(this.stamp(resident, identity));
     return true;
   }
-  refresh() {
+  refresh(externalRefresh = true) {
     const identity = currentIdentity();
     if (!identity) {
-      this.suspend(true);
+      this.suspend(externalRefresh);
       return Promise.resolve();
     }
     const resident = this.residentFor(identity);
@@ -244,6 +237,7 @@ class NativeRendererGraphService {
       this.resident = null;
       this.lastError = null;
     }
+    this.externalRefreshPending ||= externalRefresh;
     this.requested = identity;
     // Re-query invalidates mutation authority, but never the visible review.
     // This also protects other commands that do not use Delete's click-time
@@ -277,18 +271,28 @@ class NativeRendererGraphService {
           resident?.nativeGraph.graphGeneration,
         );
         if (reply.mode === 'unchanged' && resident) {
-          this.admit(this.stamp(resident, identity));
+          // Asset bytes may change without changing semantic evidence. Preserve
+          // the observer-triggered preview invalidation without rebuilding indexes.
+          const stamped = this.stamp(resident, identity);
+          const externalRefresh = this.externalRefreshPending;
+          this.externalRefreshPending = false;
+          this.admit(
+            externalRefresh
+              ? Object.freeze({ ...stamped, graphRevision: ++this.graphRevision })
+              : stamped,
+          );
         } else {
           if (reply.mode !== 'full' && (!resident || reply.mode !== 'delta'))
             throw new Error('Native graph reply lacks a resident base.');
-          const graph =
-            reply.mode === 'full' ? reply : applyNativeGraphDelta(resident!.nativeGraph, reply);
-          const snapshot = projectNativeGraphForRenderer(
-            graph,
-            identity.instance,
-            identity.projectRevision,
-            { readOnlyScopedPreview: true },
-          );
+          const snapshot =
+            reply.mode === 'full'
+              ? projectNativeGraphForRenderer(reply, identity.instance, identity.projectRevision, {
+                  readOnlyScopedPreview: true,
+                })
+              : projectNativeGraphDelta(resident!, reply, identity.projectRevision, {
+                  readOnlyScopedPreview: true,
+                });
+          this.externalRefreshPending = false;
           this.admit(Object.freeze({ ...snapshot, graphRevision: ++this.graphRevision }));
         }
         measureProjectEdit('native-graph-refresh', startedAt, {
@@ -318,7 +322,7 @@ class NativeRendererGraphService {
       return;
     }
     if (!sameIdentity(identity, this.requested) && !this.advanceFromPatchProof(identity))
-      void this.refresh();
+      void this.refresh(false);
   }
 }
 

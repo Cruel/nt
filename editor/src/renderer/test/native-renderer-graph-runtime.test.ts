@@ -149,6 +149,61 @@ describe('admitted native renderer graph lifecycle', () => {
       await nativeRendererGraphService.refresh();
       expect(read).toHaveBeenCalledWith(session, 1, 2);
       expect(nativeRendererGraphService.currentSnapshot()?.graph).toBe(current.graph);
+      expect(nativeRendererGraphService.currentSnapshot()?.graphRevision).toBeGreaterThan(
+        current.graphRevision,
+      );
+    } finally {
+      stop();
+    }
+  });
+  it('revokes the zero-IPC proof when a watcher refresh arrives during a mutation', async () => {
+    openNative();
+    const read = vi.fn(async (_session: string, revision: number, known?: number) =>
+      known === 1
+        ? {
+            mode: 'unchanged' as const,
+            projectSessionId: session,
+            generation: 2,
+            workingRevision: revision,
+            graphGeneration: 1,
+          }
+        : nativeGraph(revision),
+    );
+    Object.defineProperty(window.noveltea, 'nativeProjectSemanticGraph', {
+      configurable: true,
+      value: read,
+    });
+    const stop = startAuthoringDependencyGraphService();
+    try {
+      await nativeRendererGraphService.refresh();
+      const prior = nativeRendererGraphService.currentSnapshot()!;
+      read.mockClear();
+      useCommandStore.setState({ nativeMutationPending: true });
+      await nativeRendererGraphService.refresh();
+      useProjectStore.setState({ projectRevision: prior.projectRevision + 1 });
+      useCommandStore.setState({
+        nativeMutationPending: false,
+        nativeWorkingRevision: 1,
+        nativeProjectionRevision: prior.projectRevision + 1,
+        nativeGraphPatchProof: {
+          sessionId: session,
+          instanceId: prior.projectInstanceId,
+          projectRevision: prior.projectRevision + 1,
+          baseWorkingRevision: 0,
+          workingRevision: 1,
+          proof: { graphGeneration: 1, graphComplete: true, incompleteOwners: [] },
+        },
+      });
+      expect(nativeRendererGraphService.currentSnapshot()).toBeNull();
+      expect(nativeRendererGraphService.displayedSnapshot()).toBe(prior);
+      await vi.waitFor(() =>
+        expect(nativeRendererGraphService.currentSnapshot()?.nativeGraph.workingRevision).toBe(1),
+      );
+      expect(read).toHaveBeenCalledExactlyOnceWith(session, 1, 1);
+      expect(nativeRendererGraphService.currentSnapshot()?.graph).toBe(prior.graph);
+      expect(nativeRendererGraphService.currentSnapshot()?.graphRevision).toBeGreaterThan(
+        prior.graphRevision,
+      );
     } finally {
       stop();
     }

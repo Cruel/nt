@@ -257,6 +257,43 @@ incomplete owners match the resident evidence, the graph snapshot is advanced
 synchronously without IPC or rebuilding indexes. Pending or failed commands
 never admit destructive actions. Explicit source-watcher refreshes revoke the
 fast-path proof and query native authority even at the same working revision.
+An observer-triggered unchanged reply retains the graph indexes but advances the
+renderer publication revision, so physical Asset changes not represented in
+semantic evidence still conservatively invalidate a focused preview.
+
+Full renderer admission builds native identity, owner and adjacency indexes in
+linear expected work. Bounded replies path-copy only the affected entries of
+resident immutable hash tries, including the incoming/outgoing and owner indexes;
+earlier preview snapshots retain their own roots. Source occurrence IDs encode
+the native evidence plus its duplicate ordinal instead of a global array offset,
+so unrelated occurrences are not renumbered by a text edit. Owner and target
+indexes identify the additional occurrence projections affected by node
+insertion/removal or a changed owning path. Exact-value removals and multiplicity
+are checked before publication. Complete DTO arrays, source maps and adjacency
+arrays are immutable, deterministic lazy views for consumers that enumerate
+them; neither delta publication nor revision stamping assembles an unrelated
+full collection. Find Usages uses incoming adjacency and sorts source matches
+by source path and numeric location.
+
+Renderer publication benchmark (synthetic, isolated from native IPC and
+preview rendering):
+```sh
+NOVELTEA_RENDERER_GRAPH_BENCHMARK=1 pnpm -C editor exec vp test run src/renderer/test/native-graph-delta-projection.test.ts
+```
+The probe uses 500 or 5,000 nodes and the same number of high-fan-in source
+occurrences, five measured full projections, and 100 measured bounded
+occurrence replacements and revision stamps after warmup. On the Linux
+development host (Node 24.16.0), #673 measured these p50/p95 milliseconds:
+
+| Nodes / occurrences | Full projection | Bounded delta | Revision stamp |
+| --- | ---: | ---: | ---: |
+| 500 / 500 | 7.59 / 20.43 | 0.082 / 0.103 | 0.003 / 0.006 |
+| 5,000 / 5,000 | 98.10 / 122.37 | 0.095 / 0.129 | 0.003 / 0.005 |
+
+The timings exclude explicit full-collection consumer enumeration and are
+observational, not machine-dependent timing assertions. The real native worker
+and renderer command tests separately certify full/delta equivalence and
+zero-query Stage transform/Undo/Redo publication.
 
 Native source evidence distinguishes schema-derived references from
 `exact-rewriteable` managed literals (single-owned physical text with checked

@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
@@ -8,6 +8,12 @@ import { NativeAuthoringWorkingProject } from '../../main/services/native-author
 import { createInitialCommandBusState, executeCommand } from '../commands/command-bus';
 import type { JsonValue } from '../project/json-value';
 import { fixturePatchAck } from '../test-support/patch-ack-fixture';
+import {
+  projectNativeGraphDelta,
+  projectNativeGraphForRenderer,
+  type NativeRendererGraphSnapshot,
+} from '../project/native-authoring-graph-projection';
+import { stampNativeGraph } from '../project/native-authoring-graph-delta';
 
 const initial = {
   workingRevision: 0,
@@ -399,6 +405,106 @@ const compiledWorker = path.resolve(
   'dist-electron/authoring-worker/native-authoring-worker.cjs',
 );
 describe.skipIf(!addon)('native Node-API addon through real Electron-compatible worker', () => {
+  it('projects actual native unchanged and bounded delta replies identically to fresh full snapshots', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'noveltea-graph-transport-'));
+    let bridge: NativeAuthoringSessionBridge | undefined;
+    try {
+      await cp(path.resolve(process.cwd(), '../tests/projects/feature-lab'), root, {
+        recursive: true,
+        filter: (file) => !file.split(path.sep).includes('.noveltea'),
+      });
+      await mkdir(path.join(root, 'records/stages'), { recursive: true });
+      await writeFile(
+        path.join(root, 'records/stages/graph-probe.yaml'),
+        [
+          'id: graph-probe',
+          'label: Graph probe',
+          'data:',
+          '  space: world-3d',
+          '  nodes:',
+          '    - id: camera',
+          '      camera:',
+          '        projection: perspective-3d',
+          '    - id: box',
+          '      transform:',
+          '        position: [0, 0, 0]',
+          '      mesh:',
+          '        primitive: box',
+          '',
+        ].join('\n'),
+      );
+      bridge = new NativeAuthoringSessionBridge(
+        { requireActiveProjectRoot: () => root, isCurrent: () => true },
+        { addonPath: path.resolve(addon!), workerScript: compiledWorker, pollIntervalMs: 0 },
+      );
+      const working = new NativeAuthoringWorkingProject(bridge);
+      await working.open('graph-transport');
+      const initial = await working.semanticGraph();
+      const project = (graph: typeof initial) =>
+        projectNativeGraphForRenderer(graph, 'instance', graph.workingRevision, {
+          readOnlyScopedPreview: true,
+        });
+      const contents = (snapshot: NativeRendererGraphSnapshot) => ({
+        native: snapshot.nativeGraph,
+        nodes: [...snapshot.graph.nodesByKey],
+        edges: [...snapshot.graph.edgesById],
+        incoming: [...snapshot.graph.incomingEdgeIdsByNodeKey],
+        outgoing: [...snapshot.graph.outgoingEdgeIdsByNodeKey],
+        owned: [...snapshot.graph.sourceNodeKeysByOwnedPath],
+        diagnostics: snapshot.graph.diagnostics,
+      });
+      let resident = project(initial);
+      const position = '/stages/graph-probe/data/nodes/1/transform/position';
+      const transformed = await working.applyAction(
+        [{ op: 'replace', path: position, value: [10, 20, 0] }],
+        [{ op: 'replace', path: position, value: [0, 0, 0] }],
+      );
+      expect(transformed.accepted, transformed.error).toBe(true);
+      expect(transformed.graphProof.graphGeneration).toBe(initial.graphGeneration);
+      const unchanged = await working.semanticGraph(initial.graphGeneration);
+      expect(unchanged.mode).toBe('unchanged');
+      resident = {
+        ...resident,
+        projectRevision: 1,
+        nativeGraph: stampNativeGraph(resident.nativeGraph, 1),
+      };
+      expect(contents(resident)).toEqual(contents(project(await working.semanticGraph())));
+      const label = '/stages/graph-probe/label';
+      for (const [from, to] of [
+        ['Graph probe', 'Renamed probe'],
+        ['Renamed probe', 'Graph probe'],
+      ] as const) {
+        const edited = await working.applyAction(
+          [{ op: 'replace', path: label, value: to }],
+          [{ op: 'replace', path: label, value: from }],
+        );
+        expect(edited.accepted, edited.error).toBe(true);
+        const reply = await working.semanticGraph(resident.nativeGraph.graphGeneration);
+        expect(reply.mode).toBe('delta');
+        if (reply.mode !== 'delta') throw new Error('Expected a bounded native delta.');
+        resident = projectNativeGraphDelta(resident, reply, reply.workingRevision);
+        expect(contents(resident)).toEqual(contents(project(await working.semanticGraph())));
+      }
+      const scriptPath = 'scripts/feature-lab-bootstrap.lua';
+      const original = await readFile(path.join(root, scriptPath), 'utf8');
+      const staged = await working.stageTextSource(
+        scriptPath,
+        original + '\nlocal graphProbe = "graph-probe"\n',
+      );
+      expect(staged.accepted, staged.error).toBe(true);
+      const textReply = await working.semanticGraph(resident.nativeGraph.graphGeneration);
+      expect(textReply.mode).not.toBe('unchanged');
+      resident =
+        textReply.mode === 'delta'
+          ? projectNativeGraphDelta(resident, textReply, textReply.workingRevision)
+          : project(await working.semanticGraph());
+      expect(contents(resident)).toEqual(contents(project(await working.semanticGraph())));
+    } finally {
+      await bridge?.closeAndWait();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 30000);
+
   it('mirrors existing multi-owner editor actions, undo, invalid input and conflict-safe replay', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'noveltea-working-'));
     const fixture = path.resolve(process.cwd(), '../tests/projects/feature-lab');
