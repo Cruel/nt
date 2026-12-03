@@ -57,6 +57,12 @@ struct EvaluatedTransform {
 evaluate_transform(const Transform& authored, const TransformOverride& desired,
                    const TransformOverride& finite_operation, const TransformOverride& disposable,
                    const Mat4& parent = identity_matrix);
+[[nodiscard]] std::optional<EvaluatedTransform>
+evaluate_transform(const Transform& authored, const TransformOverride& desired,
+                   const TransformOverride& motion_replace,
+                   const TransformOverride& finite_operation,
+                   const TransformOverride& motion_additive, const TransformOverride& disposable,
+                   const Mat4& parent = identity_matrix);
 
 struct Canvas2D {
     // The owning node's XY position pans relative to the reference canvas center.

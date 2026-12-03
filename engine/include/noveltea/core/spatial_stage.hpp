@@ -549,5 +549,9 @@ using StageTransformSamples = std::map<StageOccurrenceId, TransformOverride>;
 evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
                const StageTransformSamples& finite_operations,
                const StageTransformSamples& disposable);
+[[nodiscard]] Result<std::vector<EvaluatedStageNode>, Diagnostics> evaluate_stage(
+    const MountedStage& stage, const StageDesiredState& desired,
+    const StageTransformSamples& motion_replace, const StageTransformSamples& finite_operations,
+    const StageTransformSamples& motion_additive, const StageTransformSamples& disposable);
 
 } // namespace noveltea::core

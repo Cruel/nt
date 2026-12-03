@@ -218,7 +218,7 @@ private:
             const auto evaluated =
                 core::evaluate_stage(frame(stage), m_snapshot.desired, m_finite, samples());
             if (!evaluated)
-                return error(lua, "spatial.invalid_evaluation");
+                return error(lua, "spatial.invalid_transform");
             for (const auto& value : evaluated.value()) {
                 if (value.occurrence != id)
                     continue;

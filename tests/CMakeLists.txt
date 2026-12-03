@@ -227,6 +227,7 @@ add_executable(noveltea_presentation_tests
     core/presentation_coordinator_tests.cpp
     core/runtime_presentation_tests.cpp
     core/spatial_math_tests.cpp
+    core/motion_track_tests.cpp
     core/spatial_stage_tests.cpp
     core/save_state_tests.cpp
     ui/runtime_layout_manager_tests.cpp
@@ -250,6 +251,7 @@ target_link_libraries(noveltea_presentation_tests PRIVATE
     noveltea_content
     noveltea_domain
     nlohmann_json::nlohmann_json
+    twink::twink
     Catch2::Catch2WithMain
 )
 catch_discover_tests(noveltea_presentation_tests)

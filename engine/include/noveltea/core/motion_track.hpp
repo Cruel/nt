@@ -1,0 +1,170 @@
+#pragma once
+
+#include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/feature_state.hpp"
+#include "noveltea/core/motion_policy.hpp"
+#include "noveltea/core/spatial_math.hpp"
+
+#include <map>
+
+namespace noveltea::core {
+
+using MotionTrackId = StrongId<struct MotionTrackIdTag>;
+inline constexpr std::int64_t max_motion_time_ms = 86'400'000;
+
+enum class MotionTrackLoop {
+    Once,
+    Loop,
+    PingPong
+};
+enum class MotionBlend {
+    Replace,
+    Additive
+};
+enum class MotionEasingPreset {
+    Linear,
+    QuadraticIn,
+    QuadraticOut,
+    QuadraticInOut,
+    CubicIn,
+    CubicOut,
+    CubicInOut,
+    QuarticIn,
+    QuarticOut,
+    QuarticInOut,
+    QuinticIn,
+    QuinticOut,
+    QuinticInOut,
+    SineIn,
+    SineOut,
+    SineInOut,
+    ExponentialIn,
+    ExponentialOut,
+    ExponentialInOut,
+    CircularIn,
+    CircularOut,
+    CircularInOut,
+    BackIn,
+    BackOut,
+    BackInOut,
+    BounceIn,
+    BounceOut,
+    BounceInOut,
+    ElasticIn,
+    ElasticOut,
+    ElasticInOut
+};
+struct MotionBezier {
+    double x1, y1, x2, y2;
+    bool operator==(const MotionBezier&) const = default;
+};
+using MotionEasing = std::variant<MotionEasingPreset, MotionBezier>;
+[[nodiscard]] bool valid_motion_easing(const MotionEasing& easing);
+[[nodiscard]] double evaluate_motion_easing(const MotionEasing& easing, double fraction);
+
+enum class MotionProperty {
+    Position,
+    Rotation,
+    Scale,
+    Pivot,
+    Visible,
+    Opacity,
+    MaterialParameter
+};
+enum class MotionSpace {
+    Local,
+    Viewport
+};
+enum class MotionOscillationKind {
+    Horizontal,
+    Vertical,
+    Scale
+};
+
+// An empty path means self; otherwise the path is relative to the binding root.
+struct MotionChannel {
+    StageNodePath target;
+    MotionProperty property;
+    std::string parameter;
+    auto operator<=>(const MotionChannel&) const = default;
+};
+using MotionValue =
+    std::variant<Vec3, Quaternion, bool, double, std::array<double, 2>, std::array<double, 3>,
+                 std::array<double, 4>, compiled::MaterialColorValue>;
+struct MotionKeyframe {
+    std::int64_t time_ms;
+    MotionValue value;
+    MotionEasing easing = MotionEasingPreset::Linear;
+    bool operator==(const MotionKeyframe&) const = default;
+};
+struct MotionKeyframes {
+    MotionChannel channel;
+    std::vector<MotionKeyframe> frames;
+    bool operator==(const MotionKeyframes&) const = default;
+};
+struct MotionOscillate {
+    StageNodePath target;
+    MotionOscillationKind kind;
+    double amplitude;
+    std::int64_t period_ms;
+    std::int64_t phase_offset_ms = 0;
+    MotionSpace space = MotionSpace::Local;
+    LayoutClockDomain clock = LayoutClockDomain::Gameplay;
+    bool operator==(const MotionOscillate&) const = default;
+};
+struct MotionSegment;
+struct MotionSequence {
+    std::vector<MotionSegment> children;
+    bool operator==(const MotionSequence&) const = default;
+};
+struct MotionParallel {
+    std::vector<MotionSegment> children;
+    bool operator==(const MotionParallel&) const = default;
+};
+struct MotionStagger {
+    std::int64_t step_ms;
+    std::vector<MotionSegment> children;
+    // With targets, one leaf is repeated in the given order. Otherwise children
+    // are offset in their authored order.
+    std::vector<StageNodePath> targets;
+    bool operator==(const MotionStagger&) const = default;
+};
+struct MotionSegment {
+    std::int64_t duration_ms;
+    std::variant<MotionKeyframes, MotionOscillate, MotionSequence, MotionParallel, MotionStagger>
+        body;
+    bool operator==(const MotionSegment&) const = default;
+};
+struct MotionMarker {
+    std::int64_t time_ms;
+    std::string name;
+    std::optional<std::variant<bool, std::int64_t, double, std::string>> payload;
+    bool operator==(const MotionMarker&) const = default;
+};
+struct MotionTrack {
+    MotionTrackId id;
+    std::int64_t duration_ms;
+    MotionSegment root;
+    MotionTrackLoop loop = MotionTrackLoop::Once;
+    MotionBlend blend = MotionBlend::Replace;
+    double playback_rate = 1;
+    LayoutClockDomain clock = LayoutClockDomain::Gameplay;
+    std::vector<MotionMarker> markers;
+    bool operator==(const MotionTrack&) const = default;
+};
+struct MotionChannelSample {
+    MotionValue value;
+    MotionSpace space = MotionSpace::Local;
+    bool operator==(const MotionChannelSample&) const = default;
+};
+struct MotionTrackSample {
+    MotionBlend blend;
+    std::map<MotionChannel, MotionChannelSample> channels;
+    bool operator==(const MotionTrackSample&) const = default;
+};
+
+[[nodiscard]] Result<void, Diagnostics> validate_motion_track(const MotionTrack& track);
+[[nodiscard]] Result<MotionTrackSample, Diagnostics> evaluate_motion_track(const MotionTrack& track,
+                                                                           std::int64_t time_ms);
+
+} // namespace noveltea::core

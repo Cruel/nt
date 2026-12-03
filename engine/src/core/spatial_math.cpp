@@ -217,9 +217,42 @@ std::optional<EvaluatedTransform> evaluate_transform(const Transform& authored,
                                                      const TransformOverride& disposable,
                                                      const Mat4& parent)
 {
+    return evaluate_transform(authored, desired, {}, finite_operation, {}, disposable, parent);
+}
+
+std::optional<EvaluatedTransform> evaluate_transform(const Transform& authored,
+                                                     const TransformOverride& desired,
+                                                     const TransformOverride& motion_replace,
+                                                     const TransformOverride& finite_operation,
+                                                     const TransformOverride& motion_additive,
+                                                     const TransformOverride& disposable,
+                                                     const Mat4& parent)
+{
     Transform local = authored;
     apply_override(local, desired);
+    apply_override(local, motion_replace);
     apply_override(local, finite_operation);
+    if (motion_additive.pivot || motion_additive.billboard)
+        return std::nullopt;
+    if (motion_additive.position)
+        local.position = add(local.position, *motion_additive.position);
+    if (motion_additive.rotation) {
+        const auto base = unit(local.rotation);
+        const auto delta = unit(*motion_additive.rotation);
+        if (!base || !delta)
+            return std::nullopt;
+        const auto rotation = unit(product(*base, *delta));
+        if (!rotation)
+            return std::nullopt;
+        local.rotation = *rotation;
+    }
+    if (motion_additive.scale) {
+        const auto scale = *motion_additive.scale;
+        local.scale = {local.scale.x * scale.x, local.scale.y * scale.y, local.scale.z * scale.z};
+    }
+    if ((motion_additive.position || motion_additive.rotation || motion_additive.scale) &&
+        !local_matrix(local))
+        return std::nullopt;
     apply_override(local, disposable);
     const auto matrix = local_matrix(local);
     if (!matrix || !inverse_affine(parent))

@@ -34,10 +34,24 @@ within nested Compositions.
   resolves the durable key against the new mount and reports/drops missing keys.
 
 The desired sparse transform map is distinct from authored definitions, mounted snapshots,
-and evaluated transforms. The Phase 1 transform order is authored base, desired overrides,
-finite-operation samples, disposable samples, and finally parent matrix composition.
-Each override replaces only explicitly present fields. No per-frame operation sample or
-live handle is persisted by the foundation's save/restore helpers.
+and evaluated transforms. The Phase 2 domain transform order is authored base, desired
+overrides, Motion Track replace samples, finite-operation samples, Motion Track additive
+samples, disposable samples, and finally parent matrix composition. Replace layers affect
+only explicitly present fields. Additive transforms add translation, multiply normalized
+quaternions in base-then-delta order, and multiply scale components. Pivot is replace-only.
+No per-frame operation sample or live handle is persisted by the foundation's save/restore
+helpers.
+
+The pure Motion Track evaluator in `core/motion_track.hpp` accepts absolute integer
+milliseconds and produces typed channels without touching clocks, gameplay state, or marker
+dispatch. Segments are scheduled relative to their parent; a completed channel holds its
+last value until a subsequent segment writes it. Sequence boundaries admit adjacent writers
+but duplicate absolute keyframe timestamps are invalid. Target-list stagger repeats one
+leaf; child-group stagger offsets children in authored order. Internal visibility steps are
+left-continuous; the terminal sample is exact. Numeric easing preserves the pinned Twink
+equations, including their current nonstandard quintic-out and circular-in behavior; authored
+keyframe endpoints are sampled exactly. Twink is used only by engine finite operations and
+the test-only easing parity oracle, not by `noveltea_domain`.
 
 The internal Lua ergonomics probe (#660) is compiled only into the script/runtime
 test executable. Its disposable adapter augments a copy of the mounted Stage for

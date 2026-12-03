@@ -36,6 +36,23 @@ TEST_CASE("Spatial rotation is YXZ and interpolates on the quaternion short arc"
     CHECK(point.z == Approx(-1));
 }
 
+TEST_CASE("Motion replace precedes finite operations and additive follows them", "[spatial]")
+{
+    const auto evaluated = evaluate_transform(
+        Transform{.position = {1, 0, 0}}, {.position = Vec3{2, 0, 0}}, {.position = Vec3{3, 0, 0}},
+        {.position = Vec3{4, 0, 0}, .scale = Vec3{2, 3, 1}},
+        {.position = Vec3{5, 0, 0},
+         .rotation = euler_yxz_degrees({0, 0, 90}),
+         .scale = Vec3{3, 2, 1}},
+        {}, identity_matrix);
+    REQUIRE(evaluated);
+    CHECK(evaluated->local.position == Vec3{9, 0, 0});
+    CHECK(evaluated->local.scale == Vec3{6, 6, 1});
+    CHECK(transform_point(evaluated->world, {1, 0, 0}).y == Approx(6));
+    CHECK_FALSE(
+        evaluate_transform(Transform{}, {}, {}, {}, {.scale = Vec3{0, 1, 1}}, {}, identity_matrix));
+}
+
 TEST_CASE("Perspective and orthographic camera picking share the owning transform", "[spatial]")
 {
     const auto world = *local_matrix(Transform{.position = {2, 3, 4}});

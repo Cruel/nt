@@ -675,6 +675,14 @@ evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
                const StageTransformSamples& finite_operations,
                const StageTransformSamples& disposable)
 {
+    return evaluate_stage(stage, desired, {}, finite_operations, {}, disposable);
+}
+
+Result<std::vector<EvaluatedStageNode>, Diagnostics> evaluate_stage(
+    const MountedStage& stage, const StageDesiredState& desired,
+    const StageTransformSamples& motion_replace, const StageTransformSamples& finite_operations,
+    const StageTransformSamples& motion_additive, const StageTransformSamples& disposable)
+{
     std::map<StageOccurrenceId, Mat4> world;
     std::vector<EvaluatedStageNode> evaluated;
     const TransformOverride empty;
@@ -682,6 +690,8 @@ evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
         const auto d = desired.find(node.key);
         const auto f = finite_operations.find(node.occurrence);
         const auto t = disposable.find(node.occurrence);
+        const auto r = motion_replace.find(node.occurrence);
+        const auto a = motion_additive.find(node.occurrence);
         const Mat4* parent = &identity_matrix;
         if (node.parent) {
             const auto p = world.find(*node.parent);
@@ -692,10 +702,12 @@ evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
         }
         auto transform =
             evaluate_transform(node.authored_transform, d == desired.end() ? empty : d->second,
+                               r == motion_replace.end() ? empty : r->second,
                                f == finite_operations.end() ? empty : f->second,
+                               a == motion_additive.end() ? empty : a->second,
                                t == disposable.end() ? empty : t->second, *parent);
         if (!transform)
-            return fail<std::vector<EvaluatedStageNode>>("spatial.invalid_evaluation",
+            return fail<std::vector<EvaluatedStageNode>>("spatial.invalid_transform",
                                                          "Invalid evaluated Stage Node transform");
         world.emplace(node.occurrence, transform->world);
         evaluated.push_back({node.occurrence, *transform});
