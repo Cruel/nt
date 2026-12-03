@@ -115,6 +115,27 @@ describe('native-backed renderer commands', () => {
       expect(nativeRendererGraphService.previewSnapshot()).toBe(current);
       expect(nativeRendererGraphService.deletionSnapshot('rooms', 'foyer')).toBe(current);
       expect(graph).not.toHaveBeenCalled();
+      let completeProbe!: (value: unknown) => void;
+      window.noveltea.nativeProjectImportWorkingSources = vi.fn().mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            completeProbe = resolve;
+          }),
+      );
+      const probe = useCommandStore.getState().importNativeWorkingSourcesAsync(vi.fn());
+      await vi.waitFor(() => expect(completeProbe).toBeTypeOf('function'));
+      expect(nativeRendererGraphService.currentSnapshot()).toBeNull();
+      expect(nativeRendererGraphService.previewSnapshot()).toBe(current);
+      expect(nativeRendererGraphService.deletionSnapshot('rooms', 'foyer')).toBeNull();
+      completeProbe({
+        result: { ...nativeAck('Edited', 1), affectedRecords: [] },
+        warnings: [],
+        textSources: {},
+        pendingFields: {},
+      });
+      expect(await probe).toMatchObject({ ok: true, projectChanged: false });
+      expect(nativeRendererGraphService.currentSnapshot()).toBe(current);
+      expect(graph).not.toHaveBeenCalled();
     } finally {
       stop();
     }

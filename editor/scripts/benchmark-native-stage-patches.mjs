@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,11 +16,13 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const addon = path.resolve(
   process.argv[2] ?? path.join(root, 'build/native-authoring-host/noveltea-authoring-node.node'),
 );
-const recordCounts = (process.argv[3] ?? '500,5000').split(',').map(Number);
+const recordCounts = (process.argv[3] ?? 'feature-lab,500,5000')
+  .split(',')
+  .map((value) => (value === 'feature-lab' ? value : Number(value)));
 const additionalInspected = Number(process.argv[4] ?? 12);
 const workload = process.argv[5] ?? 'stage-transform';
 assert.ok(['stage-transform', 'room-label'].includes(workload));
-assert.ok(recordCounts.every((n) => Number.isSafeInteger(n) && n > 0));
+assert.ok(recordCounts.every((n) => n === 'feature-lab' || (Number.isSafeInteger(n) && n > 0)));
 assert.ok(Number.isSafeInteger(additionalInspected) && additionalInspected >= 0);
 const binding = createRequire(import.meta.url)(addon);
 const temporary = await mkdtemp(path.join(os.tmpdir(), 'noveltea-stage-patches-'));
@@ -70,8 +73,8 @@ async function measure(count) {
   const directory = path.join(project, 'records/stages');
   await mkdir(directory, { recursive: true });
   await writeFile(path.join(directory, 'patch-benchmark.yaml'), stage('patch-benchmark'));
-  const extra = count - base - 1;
-  assert.ok(extra >= additionalInspected, 'Need sufficient synthetic independent owners.');
+  const extra = count === 'feature-lab' ? 0 : count - base - 1;
+  assert.ok(extra >= 0, 'Need sufficient synthetic independent owners.');
   for (let start = 0; start < extra; start += 64) {
     await Promise.all(
       Array.from({ length: Math.min(64, extra - start) }, (_, i) => {
@@ -81,6 +84,50 @@ async function measure(count) {
     );
   }
 
+  const inspectedCount = Math.min(extra, additionalInspected);
+  // Cold means a fresh native session, not a dropped OS filesystem cache.
+  const coldOpen = [],
+    coldPatch = [],
+    coldGraph = [];
+  for (let i = 0; i < 10; i++) {
+    const t = performance.now();
+    const cold = binding.open(project);
+    try {
+      const admitted = accept(binding.inspect(cold, owner));
+      const revision = admitted.snapshot.workingRevision;
+      coldOpen.push(performance.now() - t);
+      const g = performance.now();
+      const graph = JSON.parse(binding.semanticGraph(cold, revision));
+      assert.equal(graph.mode, 'full');
+      coldGraph.push(performance.now() - g);
+      const start = performance.now();
+      accept(
+        binding.patch(
+          cold,
+          revision,
+          JSON.stringify([
+            {
+              operation: 'replace',
+              path: pointer,
+              value: workload === 'stage-transform' ? [1, 2, 3] : 'Cold benchmark label',
+            },
+          ]),
+        ),
+      );
+      coldPatch.push(performance.now() - start);
+    } finally {
+      binding.close(cold);
+    }
+  }
+  const summary = (values) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    return {
+      samples: sorted.length,
+      p50Ms: quantile(sorted, 0.5),
+      p95Ms: quantile(sorted, 0.95),
+      maxMs: sorted.at(-1),
+    };
+  };
   const started = performance.now();
   const handle = binding.open(project);
   try {
@@ -88,7 +135,7 @@ async function measure(count) {
     assert.equal(opened.valid, true, JSON.stringify(opened.diagnostics));
     const admitted = accept(binding.inspect(handle, owner));
     let revision = admitted.snapshot.workingRevision;
-    for (let i = 0; i < additionalInspected; i++) {
+    for (let i = 0; i < inspectedCount; i++) {
       const record = accept(binding.inspect(handle, 'stages/patch-extra-' + i));
       revision = record.snapshot.workingRevision;
     }
@@ -99,18 +146,25 @@ async function measure(count) {
     // Independently time verbatim full replies at the same working revision.
     // Do not include JSON parsing in the native query measurement.
     const fullGraphTimes = [];
+    const unchangedGraphTimes = [];
     for (let i = 0; i < 55; i++) {
       const start = performance.now();
       const raw = binding.semanticGraph(handle, revision);
       const elapsed = performance.now() - start;
       assert.equal(raw, initialRawGraph);
       if (i >= 5) fullGraphTimes.push(elapsed);
+      const unchangedStart = performance.now();
+      const unchangedRaw = binding.semanticGraph(handle, revision, initialGraph.graphGeneration);
+      const unchangedElapsed = performance.now() - unchangedStart;
+      assert.equal(JSON.parse(unchangedRaw).mode, 'unchanged');
+      if (i >= 5) unchangedGraphTimes.push(unchangedElapsed);
     }
     fullGraphTimes.sort((a, b) => a - b);
     let graphGeneration = initialGraph.graphGeneration;
     const times = [];
     const graphTimes = [];
     const bytes = [];
+    const graphBytes = [];
     let last;
     const sourcePath = path.join(project, 'records', owner + '.yaml');
     const original = await readFile(sourcePath, 'utf8');
@@ -144,7 +198,8 @@ async function measure(count) {
       assert.equal(ack.projectValid, true, JSON.stringify(ack.projectDiagnostics));
       assert.ok(Number.isSafeInteger(ack.graphProof.graphGeneration), 'Missing native graph proof');
       const graphStarted = performance.now();
-      const graph = JSON.parse(binding.semanticGraph(handle, ack.workingRevision, graphGeneration));
+      const rawGraph = binding.semanticGraph(handle, ack.workingRevision, graphGeneration);
+      const graph = JSON.parse(rawGraph);
       const graphElapsed = performance.now() - graphStarted;
       assert.equal(graph.graphGeneration, ack.graphProof.graphGeneration);
       assert.equal(graph.workingRevision, ack.workingRevision);
@@ -164,6 +219,7 @@ async function measure(count) {
         times.push(elapsed);
         graphTimes.push(graphElapsed);
         bytes.push(Buffer.byteLength(raw));
+        graphBytes.push(Buffer.byteLength(rawGraph));
       }
     }
     const cpu = process.cpuUsage(cpuStarted);
@@ -185,16 +241,27 @@ async function measure(count) {
     assert.equal(undone.projectDirty, false, 'Undo last dirty owner must clean Project.');
     assert.equal(await readFile(sourcePath, 'utf8'), original);
     return {
-      physicalRecords: count,
-      admittedRecords: additionalInspected + 1,
+      fixture: count,
+      physicalRecords: base + 1 + extra,
+      admittedRecords: inspectedCount + 1,
+      cold: {
+        openAndInspect: summary(coldOpen),
+        firstFullGraph: summary(coldGraph),
+        firstPatchAfterGraph: summary(coldPatch),
+      },
       openAndInspectMs,
       warmSamples: times.length,
       p50Ms: quantile(times, 0.5),
       p95Ms: quantile(times, 0.95),
       graphQueryP95Ms: quantile(graphTimes, 0.95),
+      graphQueryP50Ms: quantile(graphTimes, 0.5),
       cachedFullGraphQueryP95Ms: quantile(fullGraphTimes, 0.95),
+      cachedFullGraphQueryP50Ms: quantile(fullGraphTimes, 0.5),
+      cachedUnchangedGraph: summary(unchangedGraphTimes),
       maxMs: times.at(-1),
       maxAckBytes: Math.max(...bytes),
+      maxGraphReplyBytes: Math.max(...graphBytes),
+      cachedFullGraphBytes: Buffer.byteLength(initialRawGraph),
       measuredBatchCpuMs: (cpu.user + cpu.system) / 1000,
       measuredBatchRssDeltaBytes: memoryAfter - memoryBefore,
       fullSnapshotParity: true,
@@ -210,12 +277,36 @@ try {
   console.log(
     JSON.stringify(
       {
+        sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], {
+          cwd: root,
+          encoding: 'utf8',
+        }).trim(),
+        profileEnabled: process.env.NOVELTEA_AUTHORING_PROFILE !== undefined,
         addonSha256: createHash('sha256')
           .update(await readFile(addon))
           .digest('hex'),
-        host: { platform: process.platform, arch: process.arch, node: process.version },
+        host: {
+          platform: process.platform,
+          arch: process.arch,
+          node: process.version,
+          cpu: os.cpus()[0]?.model,
+          logicalCpus: os.cpus().length,
+          memoryBytes: os.totalmem(),
+          release: os.release(),
+        },
         workload,
         results,
+        gates: {
+          nativePatchP95: results.every((item) => item.p95Ms < 10),
+          cachedKnownGenerationP95: results.every((item) => item.cachedUnchangedGraph.p95Ms < 1),
+          graphDeltaP95: results.every(
+            (item) => item.graphQueryP95Ms < (workload === 'room-label' ? 10 : 1),
+          ),
+          // An explicit full graph transfer is a different boundary.
+          scaleInvariantAckBytes: new Set(results.map((item) => item.maxAckBytes)).size === 1,
+          scaleInvariantGraphBytes:
+            new Set(results.map((item) => item.maxGraphReplyBytes)).size === 1,
+        },
       },
       null,
       2,

@@ -122,24 +122,36 @@ also compares PatchAck bytes against the former response shape for the same stat
 For native Stage mutation scale measurements, run on an idle host:
 
 ```sh
-node editor/scripts/benchmark-native-stage-patches.mjs \
-  build/native-authoring-host/noveltea-authoring-node.node 500,5000 12
-node editor/scripts/benchmark-native-stage-patches.mjs \
-  build/native-authoring-host/noveltea-authoring-node.node 500,5000 12 room-label
+NOVELTEA_AUTHORING_PROFILE=1 node editor/scripts/benchmark-native-stage-patches.mjs \
+  build/native-authoring-host/noveltea-authoring-node.node feature-lab,500,5000 12
+NOVELTEA_AUTHORING_PROFILE=1 node editor/scripts/benchmark-native-stage-patches.mjs \
+  build/native-authoring-host/noveltea-authoring-node.node feature-lab,500,5000 12 room-label
 ```
 
-The script creates disposable Feature Lab copies with 500 and 5,000 physical
-record YAML files, admits the benchmark Stage (or Room) plus 12 unrelated Stage owners,
+The script creates disposable augmented Feature Lab copies with its original
+record count plus one Stage, 500 and 5,000 physical record YAML files, admits
+the benchmark Stage (or Room) plus up to 12 unrelated Stage owners,
 measures 50 warm patches after five warm-up operations, and verifies the final
 acknowledgment against a complete snapshot and the Undo-to-clean result.
 It also verifies each PatchAck's native graph generation against the known-generation
 query (unchanged for Stage transforms, delta for Room labels), and separately
 reports the graph-query p95. It reports addon hash, timings, serialized bytes and
-process CPU/RSS evidence.
+process CPU/RSS evidence. Ten fresh-session trials measure cold open, first
+graph query and first patch separately; they do not flush OS page caches.
+The opt-in graph-query trace separates native query time from N-API string
+conversion, including explicit cached full replies.
 With `NOVELTEA_AUTHORING_PROFILE=1`, the native counters demonstrate one
 touched-owner clone and no Project snapshot assemblies or unrelated editor
 record contribution checks per eligible warm patch. Full durable editor
-latency and real viewport acceptance remain the coordinated #676 gate.
+latency and real viewport acceptance use the [#676 certification report](SPATIAL_EDIT_PERFORMANCE_676.md).
+
+An ignored working-source filesystem event is a hint, not an external edit.
+The exact import probe remains serialized with native commands. It withholds
+mutation-ready graph authority, but preserves the already admitted preview
+and speculative gesture intent while the same session and revisions remain
+current. An actual imported change, conflict warning, or failed probe
+invalidates those intents. A verified no-op restores the same authority
+without a graph request or losing the queued gesture.
 
 ## Revision-pinned semantic graph query (#536)
 

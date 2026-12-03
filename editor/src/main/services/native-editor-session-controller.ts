@@ -24,6 +24,7 @@ import type {
 import { buildRuntimeTestCatalog } from '../../shared/runtime-test-catalog';
 import { invokeNovelTeaNativeOperation } from '../../shared/noveltea-cli-subprocess';
 import { NativeDirtyCheckpointStore } from './native-dirty-checkpoint-store';
+import { profileProjectEdit } from './project-edit-profile';
 import { patchOwner, type NativeDirtyCheckpoint } from './native-authoring-working-project';
 import { NativeAssetStagingService } from './native-asset-staging-service';
 import type { ProjectSourceStructuralRequest } from '../../shared/project-source-files';
@@ -158,6 +159,7 @@ export class NativeEditorSessionController {
     const root = this.authority.requireActiveProjectRoot(projectSessionId);
     const projectId = this.projectIdentity;
     if (!projectId) throw new Error('Native recovery Project identity is unavailable.');
+    const checkpointStarted = performance.now();
     const checkpoint = this.working.dirtyCheckpoint();
     // Capture the same revision as the checkpoint before awaiting fsync.
     const nativeSnapshot = this.working.recoverySnapshot();
@@ -167,6 +169,7 @@ export class NativeEditorSessionController {
     this.checkpointWrites = next.catch(() => undefined);
     try {
       await next;
+      profileProjectEdit('recovery-checkpoint', checkpointStarted);
     } catch (error) {
       this.recoveryFailure = `Native recovery checkpoint failed: ${error instanceof Error ? error.message : String(error)}. Reopen this Project before editing.`;
       this.activeId = null;
@@ -969,9 +972,11 @@ export class NativeEditorSessionController {
       throw new Error('Native Project is not admitted for this editor session.');
     const generation = this.generation;
     this.authority.requireActiveProjectRoot(projectSessionId);
+    const workerStarted = performance.now();
     const result = layoutCopySources
       ? await this.working.applyRevisionedPatches(expectedRevision, patches, layoutCopySources)
       : await this.working.applyRevisionedPatches(expectedRevision, patches);
+    profileProjectEdit('worker-roundtrip-and-main-merge', workerStarted);
     if (generation !== this.generation || !this.isAdmitted(projectSessionId))
       throw new Error('Native Project mutation completed for a superseded session.');
     if (result.accepted) await this.persistAcknowledged(projectSessionId, generation);

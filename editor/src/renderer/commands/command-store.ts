@@ -80,6 +80,11 @@ interface CommandStoreState {
     proof: PatchAck['graphProof'];
   } | null;
   nativeMutationPending: boolean;
+  // The working-file watcher also observes the editor's own published mirror.
+  // An exact import probe is serialized with commands but is not yet proof of
+  // an external mutation. Do not invalidate released viewport intents until
+  // the native result establishes an actual change or uncertainty.
+  nativeWorkingSourceProbePending: boolean;
   nativeMutationFailure: string | null;
   reconcileNativeExternalAsync: (
     owners: readonly string[],
@@ -377,7 +382,9 @@ async function submitNativeCommand(
   kind: 'command' | 'undo' | 'redo',
   layoutCopySources?: Record<string, string>,
   onPublishing?: (workingRevision: number, projectRevision: number) => void,
+  proposalStartedAt?: number,
 ): Promise<CommandExecutionResult> {
+  const preflightStarted = performance.now();
   const state = useCommandStore.getState();
   const revision = state.nativeWorkingRevision;
   const project = useProjectStore.getState();
@@ -595,8 +602,13 @@ async function submitNativeCommand(
   const generation = project.projectRevision;
   const instanceId = project.projectInstanceId;
   const historyAtSubmission = state.history;
+  const pendingStarted = performance.now();
+  const preflightDetail = { path: patches[0]?.path ?? '', sequence: revision };
+  measureProjectEdit('native-command-preflight', preflightStarted, preflightDetail);
   useCommandStore.setState({ nativeMutationPending: true, nativeGraphPatchProof: null });
+  measureProjectEdit('native-command-pending-publication', pendingStarted, preflightDetail);
   try {
+    const ipcStarted = performance.now();
     const confirmed = await confirmNativeCommand(
       busStateFromStores(state.history),
       effectiveProposal,
@@ -613,6 +625,13 @@ async function submitNativeCommand(
             : undefined,
         ),
     );
+    const timingDetail = {
+      path: patches[0]?.path ?? '',
+      sequence: revision,
+      ok: confirmed.result.ok,
+    };
+    measureProjectEdit('native-command-ipc', ipcStarted, timingDetail);
+    const publicationStarted = performance.now();
     // A rejected generic patch did not stage a structural change. In
     // particular, it must never fall through to the physical Save attempt.
     if (!confirmed.result.ok || !confirmed.result.projectChanged) {
@@ -785,6 +804,9 @@ async function submitNativeCommand(
       nativeMutationPending: false,
       lastDiagnostics: confirmed.result.diagnostics,
     });
+    measureProjectEdit('native-command-publication', publicationStarted, timingDetail);
+    if (proposalStartedAt !== undefined)
+      measureProjectEdit('native-command-end-to-end', proposalStartedAt, timingDetail);
     return accepted;
   } catch (error) {
     // A lost/invalid acknowledgment may follow an accepted native mutation.
@@ -917,6 +939,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
   nativeProjectionRevision: null,
   nativeGraphPatchProof: null,
   nativeMutationPending: false,
+  nativeWorkingSourceProbePending: false,
   nativeMutationFailure: null,
   enableNativeCommandMode: (workingRevision) => {
     if (!Number.isSafeInteger(workingRevision) || workingRevision < 0)
@@ -931,6 +954,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
       nativeProjectionRevision: useProjectStore.getState().projectRevision,
       nativeGraphPatchProof: null,
       nativeMutationPending: false,
+      nativeWorkingSourceProbePending: false,
       nativeMutationFailure: null,
     });
   },
@@ -1035,7 +1059,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         get().nativeMutationFailure
       )
         return nativeOnlyResult('Native working-source import has a stale editor projection.');
-      set({ nativeMutationPending: true, nativeGraphPatchProof: null });
+      set({ nativeMutationPending: true, nativeWorkingSourceProbePending: true });
       try {
         const textBuffersBeforeImport = useProjectSourceStore.getState().buffersById;
         const { result, warnings, textSources, pendingFields } =
@@ -1048,6 +1072,16 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
           throw new Error('Working-source import was superseded by an editor command or Project.');
         if (!result.accepted || result.snapshot.workingRevision < revision)
           throw new Error(result.error || 'Native working-source import rejected.');
+        const changed =
+          result.snapshot.workingRevision !== revision ||
+          result.affectedRecords.length > 0 ||
+          Object.keys(textSources).length > 0 ||
+          Object.keys(pendingFields ?? {}).length > 0 ||
+          warnings.length > 0;
+        if (changed) {
+          clearSpeculativeGestures('Stage viewport edits invalidated by working-source changes.');
+          set({ nativeWorkingSourceProbePending: false, nativeGraphPatchProof: null });
+        }
         set({ nativeWorkingRevision: result.snapshot.workingRevision });
         if (result.affectedRecords.length) {
           try {
@@ -1069,6 +1103,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         }
         set({
           nativeMutationPending: false,
+          nativeWorkingSourceProbePending: false,
           nativeProjectionRevision: useProjectStore.getState().projectRevision,
           lastDiagnostics: [],
         });
@@ -1083,7 +1118,17 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         };
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Working-source import failed.';
-        set({ nativeMutationPending: false, lastDiagnostics: [{ severity: 'error', message }] });
+        if (useProjectStore.getState().projectInstanceId === instance) {
+          clearSpeculativeGestures(
+            'Stage viewport edits invalidated by failed working-source import.',
+          );
+          set({
+            nativeMutationPending: false,
+            nativeWorkingSourceProbePending: false,
+            nativeGraphPatchProof: null,
+            lastDiagnostics: [{ severity: 'error', message }],
+          });
+        }
         return nativeOnlyResult(message);
       }
     });
@@ -1192,7 +1237,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
       useProjectStore.getState().projectInstanceId !== projectInstanceId
     )
       return nativeOnlyResult('Queued native command belongs to a superseded Project session.');
-    return queueNativeCommand(() => {
+    return queueNativeCommand(async () => {
       if (get().nativeMutationFailure)
         return Promise.resolve(nativeOnlyResult(get().nativeMutationFailure!));
       if (get().history.activeTransaction)
@@ -1215,17 +1260,30 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         return Promise.resolve(
           nativeOnlyResult('Resolve incomplete field input before changing its Save unit.'),
         );
+      const proposalStarted = performance.now();
       const proposal = executeCommandCore(
         busStateFromStores(get().history, resolvedRequest),
         resolvedRequest,
       );
-      return submitNativeCommand(
+      const timingDetail = {
+        path: proposal.historyEntry?.patches[0]?.path ?? '',
+        sequence: get().nativeWorkingRevision ?? -1,
+        ok: proposal.ok,
+      };
+      measureProjectEdit('native-command-proposal', proposalStarted, timingDetail);
+      const result = await submitNativeCommand(
         proposal,
         proposal.historyEntry?.patches ?? [],
         'command',
         layoutSourceFromRequest(resolvedRequest),
         options?.onPublishing,
+        proposalStarted,
       );
+      measureProjectEdit('native-command-completion', proposalStarted, {
+        ...timingDetail,
+        ok: result.ok,
+      });
+      return result;
     });
   },
   saveNativeUnitAsync: async (saveUnitIds, expectedProjectRevision, options, onAcknowledged) => {
@@ -1628,6 +1686,9 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         nativeProjectionRevision: sameSession ? current.nativeProjectionRevision : null,
         nativeGraphPatchProof: null,
         nativeMutationPending: sameSession ? current.nativeMutationPending : false,
+        nativeWorkingSourceProbePending: sameSession
+          ? current.nativeWorkingSourceProbePending
+          : false,
         nativeMutationFailure: sameSession ? current.nativeMutationFailure : null,
       };
     }),

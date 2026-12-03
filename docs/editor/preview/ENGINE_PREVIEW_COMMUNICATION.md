@@ -853,10 +853,15 @@ xvfb-run -a pnpm -C editor exec electron scripts/certify-stage-transform-delta.c
 
 The harness uses 100 measured applications after 10 warmups for each of a
 minimal Canvas Stage and World Stage, requiring native WASM p95 below 5 ms.
+It separately measures active native gesture sampling and requires p95 below
+1 ms. Consecutive speculative gestures can start before the prior native
+acknowledgment; a revision-preserving working-source import probe does not
+discard their samples. Confirmed external changes and uncertain import
+failures still invalidate the gesture queue.
 It also exercises widget acknowledgments, stale-base rejection, real pointer
 gesture retirement, and full replacement after rejection. This is not a
-packaged-editor or large-Project performance qualification; #669 owns that
-broader acceptance matrix.
+packaged-editor or large-Project performance qualification; see the
+[#676 scale and acceptance report](../project/SPATIAL_EDIT_PERFORMANCE_676.md).
 
 The focused native envelope is closed and versioned:
 

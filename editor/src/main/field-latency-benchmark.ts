@@ -10,6 +10,7 @@ export const FIELD_BENCHMARK_PREFIX = 'NOVELTEA_FIELD_BENCHMARK_RESULT=';
 interface BenchmarkControls {
   setAcknowledgmentDelay: (milliseconds: number) => void;
   patchCalls: () => number;
+  graphCalls: () => number;
 }
 
 interface SampleSummary {
@@ -47,6 +48,15 @@ export interface FieldBenchmarkResult {
   measurement: 'next-frame-after-React-commit-proxy';
   cases: RunResult[];
   savedReadback: boolean;
+  stage?: {
+    phases: Record<string, SampleSummary>;
+    patchCalls: number;
+    graphCalls: number;
+    pixelChange: boolean;
+    slowQueueReadoutChanged: boolean;
+    cancellationPreserved: boolean;
+    undoRedoPreserved: boolean;
+  };
   error?: string;
 }
 
@@ -132,6 +142,176 @@ export async function runPackagedFieldBenchmark(
       "document.body.textContent?.includes('Project loaded') === true",
       'Project admission',
     );
+    if (process.env.NOVELTEA_FIELD_BENCHMARK_STAGE === '1') {
+      const selector = 'button[data-explorer-node-id^="record:stages:patch-benchmark"]';
+      await evaluate(
+        window,
+        `if (!document.querySelector(${JSON.stringify(selector)})) document.querySelector('button[data-explorer-node-id="collection:stages"]')?.click(); true`,
+      );
+      await waitUntil(
+        window,
+        `Boolean(document.querySelector(${JSON.stringify(selector)}))`,
+        'benchmark Stage',
+      );
+      await evaluate(window, `document.querySelector(${JSON.stringify(selector)}).click(); true`);
+      await waitUntil(
+        window,
+        "Array.from(document.querySelectorAll('header button[aria-pressed]')).some(b=>b.textContent.trim()==='Edit')",
+        'Stage Edit button',
+      );
+      await evaluate(
+        window,
+        "Array.from(document.querySelectorAll('header button[aria-pressed]')).find(b=>b.textContent.trim()==='Edit').click(); true",
+      );
+      await waitUntil(
+        window,
+        "Boolean(document.querySelector('[data-stage-viewport-input]'))",
+        'Stage input surface',
+      );
+      await evaluate(
+        window,
+        "Array.from(document.querySelectorAll('aside button')).find(b=>b.textContent.trim()==='box').click(); true",
+      );
+      await waitUntil(
+        window,
+        "performance.getEntriesByName('noveltea.project-edit.stage-edit-configure').length > 0",
+        'native Edit configuration',
+      );
+      await sleep(500);
+      const position = () =>
+        evaluate<string>(
+          window,
+          "document.querySelector('aside dl dd')?.textContent?.trim() ?? ''",
+        );
+      const bounds = await evaluate<{ x: number; y: number; width: number; height: number }>(
+        window,
+        `(() => { const r=document.querySelector('[data-stage-viewport-input]').getBoundingClientRect(); return {x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)}; })()`,
+      );
+      const x = Math.floor(bounds.x + bounds.width / 2);
+      const y = Math.floor(bounds.y + bounds.height / 2);
+      const waitFast = async (predicate: () => Promise<boolean>, label: string) => {
+        const deadline = Date.now() + 10000;
+        while (Date.now() < deadline) {
+          if (await predicate()) return;
+          await sleep(10);
+        }
+        throw new Error('Timed out: ' + label);
+      };
+      const ackCount = () =>
+        evaluate<number>(
+          window,
+          "performance.getEntriesByName('noveltea.project-edit.stage-release-to-ack').length",
+        );
+      const drag = async (fromX: number, toX: number, cancel = false) => {
+        const prior = await position();
+        window.webContents.sendInputEvent({
+          type: 'mouseDown',
+          x: fromX,
+          y,
+          button: 'left',
+          clickCount: 1,
+        });
+        window.webContents.sendInputEvent({
+          type: 'mouseMove',
+          x: toX,
+          y,
+          modifiers: ['leftbuttondown'],
+        });
+        await waitFast(async () => (await position()) !== prior, 'live Stage Inspector transform');
+        const active = await position();
+        if (cancel) {
+          window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+          window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+        }
+        window.webContents.sendInputEvent({
+          type: 'mouseUp',
+          x: toX,
+          y,
+          button: 'left',
+          clickCount: 1,
+        });
+        return active;
+      };
+      const original = await position();
+      const beforePixels = (await window.webContents.capturePage(bounds)).toPNG();
+      await evaluate(window, 'performance.clearMeasures(); true');
+      const patchesBefore = controls.patchCalls();
+      const graphsBefore = controls.graphCalls();
+      for (let i = 0; i < 55; i++) {
+        const count = await ackCount();
+        await drag(i % 2 ? x + 12 : x, i % 2 ? x : x + 12);
+        await waitFast(async () => (await ackCount()) === count + 1, 'durable Stage ack');
+        await sleep(20);
+      }
+      // Capture production renderer measures, excluding five warmup gestures.
+      const phases = await evaluate<Record<string, number[]>>(
+        window,
+        `(() => {
+        const result={};
+        for (const entry of performance.getEntriesByType('measure')) {
+          if (!entry.name.startsWith('noveltea.project-edit.')) continue;
+          (result[entry.name] ??= []).push(entry.duration);
+        }
+        return result;
+      })()`,
+      );
+      const warmPatches = controls.patchCalls() - patchesBefore;
+      const warmGraphs = controls.graphCalls() - graphsBefore;
+      const afterWarm = await position();
+      controls.setAcknowledgmentDelay(500);
+      const slowStart = await ackCount();
+      const first = await drag(x + 12, x + 24);
+      const second = await drag(x + 24, x + 36);
+      const unacknowledged = (await ackCount()) === slowStart;
+      const afterPixels = (await window.webContents.capturePage(bounds)).toPNG();
+      await waitFast(async () => (await ackCount()) === slowStart + 2, 'FIFO slow acknowledgments');
+      controls.setAcknowledgmentDelay(0);
+      const settled = await position();
+      const callsBeforeCancel = controls.patchCalls();
+      await drag(x + 36, x + 24, true);
+      await waitFast(async () => (await position()) === settled, 'Escape cancellation');
+      const cancellationPreserved = controls.patchCalls() === callsBeforeCancel;
+      const command = async (name: string) => {
+        await evaluate(
+          window,
+          `window.dispatchEvent(new CustomEvent('noveltea-workspace-toolbar-command', {detail:${JSON.stringify(name)}})); true`,
+        );
+      };
+      await command('undo');
+      await waitFast(async () => (await position()) !== settled, 'Undo');
+      await command('redo');
+      await waitFast(async () => (await position()) === settled, 'Redo');
+      await command('save');
+      await waitFast(async () => {
+        const content = await readFile(
+          path.join(fixture, 'records/stages/patch-benchmark.yaml'),
+          'utf8',
+        );
+        return !content.includes('position: [0, 0, -4]');
+      }, 'Stage Save readback');
+      const pixelChange = !beforePixels.equals(afterPixels);
+      result.stage = {
+        phases: Object.fromEntries(
+          Object.entries(phases).map(([name, values]) => [name, summarize(values.slice(5))]),
+        ),
+        patchCalls: warmPatches,
+        graphCalls: warmGraphs,
+        pixelChange,
+        slowQueueReadoutChanged:
+          unacknowledged && first !== second && second !== afterWarm && settled === second,
+        cancellationPreserved,
+        undoRedoPreserved: true,
+      };
+      result.savedReadback = true;
+      result.success =
+        original !== settled &&
+        warmPatches === 55 &&
+        warmGraphs === 0 &&
+        pixelChange &&
+        result.stage.slowQueueReadoutChanged &&
+        cancellationPreserved;
+      return result;
+    }
     // Opt into an isolated, ordinary React controlled input in the same
     // packaged renderer. It intentionally has no Project/native work.
     await evaluate(
@@ -641,6 +821,13 @@ export async function runPackagedFieldBenchmark(
     result.success = result.cases.every((entry) => entry.exactPresentation);
   } catch (error) {
     result.error = error instanceof Error ? error.message : String(error);
+    if (process.env.NOVELTEA_FIELD_BENCHMARK_STAGE === '1') {
+      const diagnostics = await evaluate<string>(
+        window,
+        'document.body.innerText.slice(-4000)',
+      ).catch(() => '');
+      result.error += ' | Stage UI: ' + diagnostics;
+    }
   } finally {
     controls.setAcknowledgmentDelay(0);
     try {

@@ -184,7 +184,14 @@ async function main() {
     const module = frame.Module;
     const ccall = module.ccall;
     window.samples = [];
+    window.gestureSamples = [];
     module.ccall = function (name, ...args) {
+      if (name === 'noveltea_viewport_edit_update') {
+        const start = performance.now();
+        const result = ccall.call(this, name, ...args);
+        if (result) window.gestureSamples.push(performance.now() - start);
+        return result;
+      }
       if (name !== 'noveltea_preview_apply_stage_transform_delta') return ccall.call(this, name, ...args);
       const start = performance.now();
       const result = ccall.call(this, name, ...args);
@@ -255,6 +262,9 @@ async function main() {
     const [width, height] = win.getContentSize();
     const x = Math.floor(width / 2),
       y = Math.floor(height / 2);
+    // Measure the actual active native sampling ABI, independently of the
+    // Chromium event/frame scheduler and native authoring acknowledgment.
+    await evaluate(`window.gestureSamples=[]`);
     win.webContents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
     await wait(
       (m) => m.type === 'stage-viewport-drag' && m.configurationId === space && m.phase === 'begin',
@@ -271,6 +281,33 @@ async function main() {
         m.type === 'stage-viewport-drag' && m.configurationId === space && m.phase === 'update',
       space + ' update',
     );
+    // Directly sample the active gesture at alternating coordinates through
+    // the same WASM export as the widget. Restore its last pointer before up.
+    await evaluate(`(() => {
+      const frame = document.querySelector('iframe').contentWindow;
+      const module = frame.Module;
+      const canvas = frame.document.querySelector('canvas');
+      const rect = canvas.getBoundingClientRect();
+      const dx = 40 / rect.width;
+      const dy = 20 / rect.height;
+      for (let i=0;i<110;i++)
+        module.ccall('noveltea_viewport_edit_update','string',['number','number'],[0.5+dx+(i%2?0:0.001),0.5+dy]);
+      module.ccall('noveltea_viewport_edit_update','string',['number','number'],[0.5+dx,0.5+dy]);
+    })()`);
+    const sampling = (await evaluate('window.gestureSamples')).slice(10).sort((a, b) => a - b);
+    assert.ok(sampling.length >= 100);
+    const samplingP95 = sampling[Math.ceil(sampling.length * 0.95) - 1];
+    console.log(
+      JSON.stringify({
+        space,
+        phase: 'active-native-gesture-sampling',
+        samples: sampling.length,
+        p50Ms: sampling[Math.ceil(sampling.length * 0.5) - 1],
+        p95Ms: samplingP95,
+        maxMs: sampling.at(-1),
+      }),
+    );
+    assert.ok(samplingP95 < 1, space + ' active WASM gesture sampling p95 exceeded 1 ms');
     win.webContents.sendInputEvent({
       type: 'mouseUp',
       x: x + 40,

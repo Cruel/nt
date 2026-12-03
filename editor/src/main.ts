@@ -407,6 +407,7 @@ const nativeEditorObservers = new WeakMap<
 // Synthetic latency is confined to an explicitly opted-in packaged benchmark.
 let fieldBenchmarkAcknowledgmentDelayMs = 0;
 let fieldBenchmarkNativePatchCalls = 0;
+let fieldBenchmarkGraphCalls = 0;
 function createNativeEditorController(): NativeEditorSessionController {
   const addonPath =
     process.env.NOVELTEA_AUTHORING_NODE_ADDON?.trim() ||
@@ -1687,6 +1688,7 @@ void app.whenReady().then(async () => {
     (projectSessionId, expectedRevision, knownGraphGeneration) => {
       if (!nativeEditorAdmission)
         throw new Error('Native Project graph queries are not enabled for this editor.');
+      if (process.argv.includes(FIELD_BENCHMARK_FLAG)) fieldBenchmarkGraphCalls++;
       return nativeEditorAdmission.semanticGraph(
         projectSessionId,
         expectedRevision,
@@ -2584,6 +2586,7 @@ void app.whenReady().then(async () => {
         fieldBenchmarkAcknowledgmentDelayMs = milliseconds;
       },
       patchCalls: () => fieldBenchmarkNativePatchCalls,
+      graphCalls: () => fieldBenchmarkGraphCalls,
     }).then((result) => {
       process.stdout.write(`${FIELD_BENCHMARK_PREFIX}${JSON.stringify(result)}\n`);
       app.exit(result.success ? 0 : 1);

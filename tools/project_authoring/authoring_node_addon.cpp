@@ -5,6 +5,7 @@
 #include <jsoncons/json.hpp>
 
 #include <cstdint>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -993,8 +994,25 @@ napi_value call(napi_env env, napi_callback_info info)
                     throw std::runtime_error("Invalid native semantic graph generation.");
                 known_generation = static_cast<std::uint64_t>(generation);
             }
-            return js_string(env, session.project->semantic_graph(
-                                      static_cast<std::uint64_t>(revision), known_generation));
+            const auto started = std::chrono::steady_clock::now();
+            const auto graph = session.project->semantic_graph(static_cast<std::uint64_t>(revision),
+                                                               known_generation);
+            const auto query_finished = std::chrono::steady_clock::now();
+            const auto result = js_string(env, graph);
+            if (profile) {
+                const auto finished = std::chrono::steady_clock::now();
+                const auto micros = [](auto duration) {
+                    return std::chrono::duration<double, std::micro>(duration).count();
+                };
+                std::fprintf(stderr,
+                             "[native-authoring-graph-query] {\"revision\":%lld,"
+                             "\"knownGeneration\":%s,\"bytes\":%zu,"
+                             "\"nativeMicros\":%.3f,\"addonStringMicros\":%.3f}\n",
+                             static_cast<long long>(revision), known_generation ? "true" : "false",
+                             graph.size(), micros(query_finished - started),
+                             micros(finished - query_finished));
+            }
+            return result;
         }
         if (name == "prepareWorking" || name == "prepareCompleteWorking") {
             if (argc != 3 && argc != 4)

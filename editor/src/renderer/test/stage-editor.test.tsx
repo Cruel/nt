@@ -257,6 +257,32 @@ describe('Stage editor viewport command boundary', () => {
     expect(useCommandStore.getState().history.entries).toHaveLength(0);
   });
 
+  it('keeps an active gesture through a revision-preserving working-source probe', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    act(() => {
+      emit(config, 'probe', { phase: 'begin' });
+      useCommandStore.setState({
+        nativeMutationPending: true,
+        nativeWorkingSourceProbePending: true,
+      });
+      emit(config, 'probe', { phase: 'update', position: [12, 0, 0] });
+    });
+    expect(screen.getByText('12, 0, 0')).toBeTruthy();
+    await act(async () => {
+      useCommandStore.setState({
+        nativeMutationPending: false,
+        nativeWorkingSourceProbePending: false,
+      });
+      emit(config, 'probe', { phase: 'release', position: [12, 0, 0] });
+      await flushSpeculativeGestures();
+    });
+    expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([12, 0, 0]);
+    expect(window.noveltea.nativeProjectPatch).toHaveBeenCalledTimes(1);
+  });
+
   it('samples consecutive releases before native acknowledgment and drains FIFO before Undo', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));

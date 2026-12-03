@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { cp, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -58,6 +58,37 @@ try {
   if (!(await stat(fixture)).isDirectory())
     throw new Error('Feature Lab source fixture not found.');
   await cp(fixture, project, { recursive: true });
+  if (process.env.NOVELTEA_FIELD_BENCHMARK_STAGE === '1') {
+    const stageDir = path.join(project, 'records/stages');
+    await mkdir(stageDir, { recursive: true });
+    const stage = (id) => `id: ${id}
+label: ${id}
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      camera: {projection: perspective-3d, fovDeg: 60, near: 1, far: 20}
+    - id: box
+      transform: {position: [0, 0, -4]}
+      mesh: {primitive: plane, size: [2, 2, 1]}
+    - id: other
+      transform: {position: [-2, 0, -4]}
+      mesh: {primitive: plane, size: [0.5, 0.5, 1]}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}
+`;
+    await writeFile(path.join(stageDir, 'patch-benchmark.yaml'), stage('patch-benchmark'));
+    const physical = (
+      await readdir(path.join(project, 'records'), { recursive: true, withFileTypes: true })
+    ).filter((entry) => entry.isFile() && entry.name.endsWith('.yaml')).length;
+    const count = Number(process.env.NOVELTEA_FIELD_BENCHMARK_RECORDS ?? physical);
+    if (!Number.isSafeInteger(count) || count < physical)
+      throw new Error('Invalid benchmark record count');
+    for (let i = 0; i < count - physical; i++)
+      await writeFile(path.join(stageDir, 'patch-extra-' + i + '.yaml'), stage('patch-extra-' + i));
+    console.log('[stage-fixture]', JSON.stringify({ physicalRecords: count }));
+  }
 
   const useXvfb = process.platform === 'linux' && displayMode === 'xvfb';
   const args = [
@@ -89,6 +120,11 @@ try {
       if (output.length > 1_000_000) output = output.slice(-500_000);
       // Avoid leaking fixture source data or user-owned content in traces.
       if (chunk.includes(marker)) process.stdout.write(chunk);
+      if (process.env.NOVELTEA_PROJECT_EDIT_PROFILE === '1') {
+        for (const line of chunk.split(/\r?\n/)) {
+          if (line.startsWith('[project-edit-profile] ')) process.stdout.write(line + '\n');
+        }
+      }
     });
   }
   let timedOut = false;

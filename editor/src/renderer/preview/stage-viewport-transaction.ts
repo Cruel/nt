@@ -100,7 +100,7 @@ export class StageViewportTransactionQueue {
       state.nativeWorkingRevision === null ||
       state.nativeProjectSessionId !== project.projectSessionId ||
       state.nativeProjectionRevision !== project.projectRevision ||
-      state.nativeMutationPending ||
+      (state.nativeMutationPending && !state.nativeWorkingSourceProbePending) ||
       state.nativeMutationFailure
     )
       return null;
@@ -131,7 +131,9 @@ export class StageViewportTransactionQueue {
       project.projectRevision === expected.projectRevision &&
       state.nativeProjectionRevision === expected.projectRevision &&
       state.nativeWorkingRevision === expected.workingRevision &&
-      (!state.nativeMutationPending || this.submitted !== null)
+      (!state.nativeMutationPending ||
+        state.nativeWorkingSourceProbePending ||
+        this.submitted !== null)
     );
   }
 

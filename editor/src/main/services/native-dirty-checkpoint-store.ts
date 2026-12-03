@@ -4,6 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { patchOwner, type NativeDirtyCheckpoint } from './native-authoring-working-project';
+import { profileProjectEdit } from './project-edit-profile';
 
 const revision = z.union([z.literal('absent'), z.string().regex(/^xxh3-128:[a-f0-9]{32}$/)]);
 const patch = z.discriminatedUnion('operation', [
@@ -201,7 +202,9 @@ async function syncRecoveryDirectory(directory: string): Promise<void> {
   if (process.platform === 'win32') return;
   const handle = await open(directory, constants.O_RDONLY);
   try {
+    const started = performance.now();
     await handle.sync();
+    profileProjectEdit('recovery-directory-fsync', started);
   } finally {
     await handle.close();
   }
@@ -374,7 +377,9 @@ export class NativeDirtyCheckpointStore {
       );
       try {
         await file.writeFile(contents, 'utf8');
+        const started = performance.now();
         await file.sync();
+        profileProjectEdit('recovery-file-fsync', started, Buffer.byteLength(contents));
       } finally {
         await file.close();
       }

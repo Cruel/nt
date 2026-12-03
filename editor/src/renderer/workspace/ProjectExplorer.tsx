@@ -85,7 +85,7 @@ import {
   Trash2,
   WholeWord,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { parseAssetData } from '../../shared/project-schema/authoring-assets';
 import {
@@ -1284,7 +1284,7 @@ function ExplorerContextMenu({
   );
 }
 
-function ProjectExplorerItem({
+const ProjectExplorerItem = memo(function ProjectExplorerItemView({
   node,
   project,
   depth = 0,
@@ -1301,7 +1301,6 @@ function ProjectExplorerItem({
 }) {
   const selectedId = useWorkspaceStore((state) => state.selectedAssetId);
   const setSelectedId = useWorkspaceStore((state) => state.setSelectedAssetId);
-  const diagnostics = useWorkspaceStore((state) => state.diagnostics);
   const expandedNodeIds = useProjectExplorerStore((state) => state.expandedNodeIds);
   const followExpandedNodeIds = useProjectExplorerStore((state) => state.followExpandedNodeIds);
   const activeNodeId = useProjectExplorerStore((state) => state.activeNodeId);
@@ -1338,10 +1337,8 @@ function ProjectExplorerItem({
   const inertClass =
     inert && !node.dimmed ? 'text-muted-foreground/80 hover:text-muted-foreground' : '';
   const cursorClass = openable || canExpand ? 'cursor-pointer' : 'cursor-default';
-  const diagnosticSeverity = diagnosticSeverityForRecord(
-    diagnostics,
-    node.collection,
-    node.entityId,
+  const diagnosticSeverity = useWorkspaceStore((state) =>
+    diagnosticSeverityForRecord(state.diagnostics, node.collection, node.entityId),
   );
   const diagnosticClass =
     diagnosticSeverity === 'error'
@@ -1349,10 +1346,14 @@ function ProjectExplorerItem({
       : diagnosticSeverity === 'warning'
         ? 'text-amber-500'
         : '';
-  const categoryDiagnosticCounts =
-    node.kind === 'collection' || node.kind === 'collective-collection'
-      ? diagnosticCountsForCollection(diagnostics, node.collection)
-      : { warning: 0, error: 0 };
+  const isCategory = node.kind === 'collection' || node.kind === 'collective-collection';
+  const warningCount = useWorkspaceStore((state) =>
+    isCategory ? diagnosticCountsForCollection(state.diagnostics, node.collection).warning : 0,
+  );
+  const errorCount = useWorkspaceStore((state) =>
+    isCategory ? diagnosticCountsForCollection(state.diagnostics, node.collection).error : 0,
+  );
+  const categoryDiagnosticCounts = { warning: warningCount, error: errorCount };
 
   function openNode() {
     if (
@@ -1496,7 +1497,7 @@ function ProjectExplorerItem({
         : null}
     </div>
   );
-}
+});
 
 function ProjectSourceContextMenu({
   state,
@@ -1815,6 +1816,30 @@ export function ProjectExplorer(_props: { nodes: AssetNode[] }) {
   const projectSessionId = useProjectStore((state) => state.projectSessionId);
   const lastMutationPublication = useProjectStore((state) => state.lastMutationPublication);
   const project = isAuthoringProjectView(projectDocument) ? projectDocument : null;
+  const admittedProject = useProjectStore((state) => state.admittedProject);
+  // The tree consumes labels, membership and editor metadata, not Stage poses.
+  // Reuse its presentation input only across an observed, contiguous transform
+  // publication; all commands and menus still consume the current document.
+  const treeInput = useRef({ admitted: admittedProject, project });
+  const previousTreeInput = treeInput.current;
+  if (
+    admittedProject &&
+    project &&
+    previousTreeInput.project &&
+    project.editor === previousTreeInput.project.editor &&
+    (admittedProject === previousTreeInput.admitted ||
+      (lastMutationPublication?.previousProject === previousTreeInput.admitted &&
+        lastMutationPublication.project === admittedProject &&
+        lastMutationPublication.changeSet.affectedPaths.length > 0 &&
+        lastMutationPublication.changeSet.affectedPaths.every((pointer) =>
+          /^\/stages\/[^/]+\/data\/nodes\/\d+(?:\/children\/\d+)*\/transform(?:\/|$)/.test(pointer),
+        )))
+  ) {
+    treeInput.current = { admitted: admittedProject, project: previousTreeInput.project };
+  } else {
+    treeInput.current = { admitted: admittedProject, project };
+  }
+  const treeProject = treeInput.current.project;
   const nativeWorkingRevision = useCommandStore((state) => state.nativeWorkingRevision);
   const graphSnapshot = useCurrentAuthoringDependencyGraphSnapshot();
   const expandedNodeIds = useProjectExplorerStore((state) => state.expandedNodeIds);
@@ -1866,9 +1891,15 @@ export function ProjectExplorer(_props: { nodes: AssetNode[] }) {
   const lastFollowedActiveTabId = useRef<string | null>(null);
   const observedInitialActiveTab = useRef(false);
 
-  function hoverDetailsX() {
+  const hoverDetailsX = useCallback(() => {
     return treeScrollRef.current?.getBoundingClientRect().right ?? null;
-  }
+  }, []);
+  const onHoverDetails = useCallback(
+    (details: HoverDetailsState | null) => {
+      if (showInfoOnHover) setHoverDetails(details);
+    },
+    [showInfoOnHover],
+  );
 
   useEffect(() => {
     const projectKey = project ? (projectFilePath ?? project.project.id) : null;
@@ -1976,15 +2007,18 @@ export function ProjectExplorer(_props: { nodes: AssetNode[] }) {
       showTagFilter,
     ],
   );
-  const workspaceSnapshot = useMemo(
-    () => (project && graphSnapshot ? buildNativeProjectSearchIndex(project, graphSnapshot) : null),
-    [project, graphSnapshot],
-  );
   const activeFilterTags = useMemo(
     () => (showTagFilter ? filterTags : []),
     [filterTags, showTagFilter],
   );
   const isFiltering = Boolean(searchQuery.trim()) || activeFilterTags.length > 0;
+  const workspaceSnapshot = useMemo(
+    () =>
+      isFiltering && navigationMode === 'project' && project && graphSnapshot
+        ? buildNativeProjectSearchIndex(project, graphSnapshot)
+        : null,
+    [isFiltering, navigationMode, project, graphSnapshot],
+  );
   const searchResponse = useMemo(() => {
     if (!workspaceSnapshot || !isFiltering) return null;
     if (nativeWorkingRevision !== null && (!graphSnapshot || !project)) return null;
@@ -2017,13 +2051,15 @@ export function ProjectExplorer(_props: { nodes: AssetNode[] }) {
     );
   }, [searchResponse]);
   const tagSuggestions = useMemo(
-    () => (project ? collectProjectTags(project, filterTags) : []),
-    [filterTags, project],
+    () => (showTagFilter && treeProject ? collectProjectTags(treeProject, filterTags) : []),
+    [filterTags, showTagFilter, treeProject],
   );
   const tree = useMemo(
     () =>
-      project ? buildProjectExplorerTree(project, { explorer, chapters, visibleRecordKeys }) : [],
-    [chapters, explorer, project, visibleRecordKeys],
+      treeProject
+        ? buildProjectExplorerTree(treeProject, { explorer, chapters, visibleRecordKeys })
+        : [],
+    [chapters, explorer, treeProject, visibleRecordKeys],
   );
   const filteredSourceFiles = useMemo(
     () => filterProjectFiles(sourceFiles, sourceTextById, searchQuery, exactMatch),
@@ -2251,9 +2287,9 @@ export function ProjectExplorer(_props: { nodes: AssetNode[] }) {
               <ProjectExplorerItem
                 key={node.id}
                 node={node}
-                project={project}
+                project={treeProject}
                 onContextMenu={setContextMenu}
-                onHoverDetails={showInfoOnHover ? setHoverDetails : () => undefined}
+                onHoverDetails={onHoverDetails}
                 getHoverDetailsX={hoverDetailsX}
               />
             ))

@@ -17,7 +17,7 @@ interface Identity {
   nativeRevision: number;
 }
 
-function currentIdentity(): Identity | null {
+function currentIdentity(allowWorkingSourceProbe = false): Identity | null {
   const project = useProjectStore.getState();
   const commands = useCommandStore.getState();
   if (
@@ -26,7 +26,8 @@ function currentIdentity(): Identity | null {
     commands.nativeWorkingRevision === null ||
     commands.nativeProjectSessionId !== project.projectSessionId ||
     commands.nativeProjectionRevision !== project.projectRevision ||
-    commands.nativeMutationPending ||
+    (commands.nativeMutationPending &&
+      !(allowWorkingSourceProbe && commands.nativeWorkingSourceProbePending)) ||
     commands.nativeMutationFailure
   )
     return null;
@@ -89,7 +90,10 @@ class NativeRendererGraphService {
   /** Read-only preview graph. Incomplete records are checked against the
    * selected preview's dependency closure before building its document. */
   previewSnapshot(): NativeRendererGraphSnapshot | null {
-    const identity = currentIdentity();
+    // The exact import probe has not published a change. The already
+    // admitted preview may remain visible, but destructive commands still
+    // require currentSnapshot() and cannot use this exception.
+    const identity = currentIdentity(true);
     return identity &&
       this.previewCurrent?.projectInstanceId === identity.instance &&
       this.previewCurrent.nativeGraph.projectSessionId === identity.session &&
@@ -103,6 +107,7 @@ class NativeRendererGraphService {
     entityId: string,
     force = false,
   ): NativeRendererGraphSnapshot | null {
+    if (!currentIdentity()) return null;
     const complete = this.currentSnapshot();
     if (complete) return complete;
     const partial = this.previewSnapshot();
@@ -314,6 +319,15 @@ class NativeRendererGraphService {
   synchronize() {
     const identity = currentIdentity();
     if (!identity) {
+      const probeIdentity = currentIdentity(true);
+      if (
+        useCommandStore.getState().nativeWorkingSourceProbePending &&
+        probeIdentity &&
+        sameIdentity(probeIdentity, this.requested) &&
+        this.resident?.projectRevision === probeIdentity.projectRevision &&
+        this.resident.nativeGraph.workingRevision === probeIdentity.nativeRevision
+      )
+        return;
       if (
         this.requested ||
         this.resident?.projectInstanceId !== useProjectStore.getState().projectInstanceId
