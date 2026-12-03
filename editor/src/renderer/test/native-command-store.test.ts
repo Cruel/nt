@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
-import { useProjectStore } from '../project/project-store';
+import { selectProjectDirty, useProjectStore } from '../project/project-store';
+import { nativePathIsDirty } from '../project/native-dirty-index';
 import { useProjectSourceStore } from '../project/project-source-store';
 import { usePendingInputStore } from '../workbench/pending-input-store';
 import { toJsonValue, type JsonValue } from '../project/json-value';
@@ -75,6 +76,34 @@ function patchAck(name: string, revision: number, accepted = true) {
 }
 
 describe('native-backed renderer commands', () => {
+  it('publishes native dirty-owner deltas only after acknowledgment and clears a reverted field', async () => {
+    setProject();
+    useProjectStore.getState().syncNativeDirtyOwners({ editor: ['/editor/tags'] });
+    useCommandStore.getState().enableNativeCommandMode(0);
+    const dirtyAck = nativeAck('Edited', 1);
+    const first = fixturePatchAck(dirtyAck);
+    first.affectedSnapshots.project!.dirtyPatches = [
+      { operation: 'replace', path: '/project/name', value: 'Edited' },
+    ];
+    first.dirtyOwnerUpdates.project!.dirty = true;
+    window.noveltea.nativeProjectPatch = vi
+      .fn()
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(patchAck('Saved Project', 2));
+    expect((await useCommandStore.getState().executeCommandAsync(request('Edited'))).ok).toBe(true);
+    let state = useProjectStore.getState();
+    expect(state.nativeDirtyIndex?.owners).toEqual(new Set(['editor', 'project']));
+    expect(nativePathIsDirty(state.nativeDirtyIndex!, '/project')).toBe(true);
+    expect(nativePathIsDirty(state.nativeDirtyIndex!, '/editor/chapters')).toBe(false);
+    expect(
+      (await useCommandStore.getState().executeCommandAsync(request('Saved Project'))).ok,
+    ).toBe(true);
+    state = useProjectStore.getState();
+    expect(state.nativeDirtyIndex?.owners).toEqual(new Set(['editor']));
+    expect(selectProjectDirty(state)).toBe(true);
+    state.markSaved({ nativeDirtyOwnerPaths: {} });
+    expect(selectProjectDirty(useProjectStore.getState())).toBe(false);
+  });
   it('adopts a native-acknowledged live Lua working-source repair into the visible source buffer', async () => {
     setProject();
     useCommandStore.getState().enableNativeCommandMode(0);

@@ -85,6 +85,7 @@ export function tabCloseRequiresDirtyPrompt(
     pendingSaveUnitIds,
     recoveryDirtySaveUnitIds,
     unresolvedNativeFieldOwners().saveUnitIds,
+    project.nativeDirtyIndex,
   );
   // Autosaved configuration remains recoverable after its tab is closed:
   // native field intents and the project-level autosave controller outlive

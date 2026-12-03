@@ -533,6 +533,7 @@ export function WorkspacePage() {
     scriptSourcePaths: Record<string, string> | undefined,
     diagnostics: ToolDiagnostic[],
     nativeSession = false,
+    nativeDirtyOwnerPaths?: import('../../shared/native-dirty-owner-paths').NativeDirtyOwnerPaths,
   ) {
     setProjectPath(projectPathValue);
     setProjectFilePath(projectFilePathValue);
@@ -540,6 +541,7 @@ export function WorkspacePage() {
     loadProjectDocument({
       document,
       nativeSession,
+      nativeDirtyOwnerPaths,
       savedDocument,
       projectPath: projectPathValue,
       projectFilePath: projectFilePathValue,
@@ -1051,6 +1053,7 @@ export function WorkspacePage() {
         loaded.scriptSourcePaths,
         diagnostics,
         loaded.nativeWorkingRevision !== undefined,
+        loaded.nativeDirtyOwnerPaths,
       );
       if (loaded.nativeWorkingRevision !== undefined)
         useCommandStore.getState().enableNativeCommandMode(loaded.nativeWorkingRevision);
@@ -1214,6 +1217,7 @@ export function WorkspacePage() {
           savedDocument: saved,
           scriptSourcePaths: state.scriptSourcePaths,
           affectedPaths: reconciled.affectedPaths,
+          nativeDirtyOwnerPaths: result.dirtyOwnerPaths,
         })
       )
         throw new Error('Native reconciliation produced an inadmissible editor Project.');

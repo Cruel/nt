@@ -41,6 +41,7 @@ export function WorkbenchTabs({ group, tabs }: WorkbenchTabsProps) {
   });
   const project = useProjectStore((state) => state.document);
   const savedDocument = useProjectStore((state) => state.savedDocument);
+  const nativeDirtyIndex = useProjectStore((state) => state.nativeDirtyIndex);
   const projectInstanceId = useProjectStore((state) => state.projectInstanceId);
   const autosave = useConfigurationAutosaveStatus();
   const diagnostics = useWorkspaceStore((state) => state.diagnostics);
@@ -118,6 +119,8 @@ export function WorkbenchTabs({ group, tabs }: WorkbenchTabsProps) {
             draftDirtyByTabId,
             pendingSaveUnitIds,
             recoveryDirtySaveUnitIds,
+            undefined,
+            nativeDirtyIndex,
           );
           const dirty = configurationTabShowsDirty(dirtyState, autosave, projectInstanceId);
           return (

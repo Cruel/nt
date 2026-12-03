@@ -1034,6 +1034,7 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
         controller,
       );
       expect(opened.success, opened.error).toBe(true);
+      expect(opened.nativeDirtyOwnerPaths).toEqual({});
       const physical = path.join(root, 'project.yaml');
       const original = await readFile(physical, 'utf8');
       const patched = await controller.applyRevisionedPatches(
@@ -1042,6 +1043,7 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
         [{ op: 'replace', path: '/project/name', value: 'Acknowledged but not saved' }],
       );
       expect(patched.accepted, patched.error).toBe(true);
+      expect(patched.dirtyOwnerUpdates.project?.dirty).toBe(true);
       expect(await controller.flushWorkingSources(opened.projectSessionId!)).toMatchObject({
         'project.yaml': 'file',
       });
@@ -1055,6 +1057,7 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
         {},
       );
       expect(saved.accepted, saved.error).toBe(true);
+      expect(saved.dirtyOwnerPaths).toEqual({});
       expect(await controller.flushWorkingSources(opened.projectSessionId!)).not.toHaveProperty(
         'project.yaml',
       );
@@ -1790,6 +1793,7 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
       controller = makeController();
       const { admitted } = await admitNativeSession(sessions, controller, root);
       expect(admitted.revision).toBeGreaterThan(0);
+      expect(admitted.dirtyOwnerPaths).toEqual({ project: ['/project/name'] });
       expect(controller.recoveredContentProject()?.rooms['active-text']?.data).toBeDefined();
       expect(
         await readFile(path.join(root, 'records/rooms/active-text.yaml'), 'utf8'),

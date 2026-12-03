@@ -40,6 +40,7 @@ describe('authoritative project publication', () => {
   it('publishes immutable native-acknowledged old/new documents and monotonic revisions', async () => {
     const project = createAuthoringProject();
     project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: defaultRoomData('Foyer') };
+    project.rooms.hall = { id: 'hall', label: 'Hall', data: defaultRoomData('Hall') };
     admitNativeRendererCommandFixture(project);
     const load = useProjectStore.getState();
     expect(load.projectRevision).toBe(1);
@@ -64,6 +65,11 @@ describe('authoritative project publication', () => {
       },
     });
     expect(Object.isFrozen(changed.document)).toBe(true);
+    expect(changed.admittedProject?.rooms.hall).toBe(firstProject?.rooms.hall);
+    expect(changed.admittedProject?.rooms.foyer.data).toBe(firstProject?.rooms.foyer.data);
+    expect(changed.admittedProject?.assets).toBe(firstProject?.assets);
+    expect(changed.admittedProject?.editor).toBe(firstProject?.editor);
+    expect((changed.document as typeof project).rooms).toBe(changed.admittedProject?.rooms);
 
     changed.markSaved({ projectPath: '/new', projectFilePath: '/new/game.json' });
     expect(useProjectStore.getState().projectRevision).toBe(2);

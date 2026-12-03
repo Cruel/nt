@@ -98,7 +98,11 @@ export const nativeAuthoringResultSchema = z
       .optional(),
   })
   .strict();
-export type NativeAuthoringPatchResult = z.infer<typeof nativeAuthoringResultSchema>;
+export type NativeAuthoringPatchResult = z.infer<typeof nativeAuthoringResultSchema> & {
+  /** Added by the main-owned editor session after lifecycle operations, not
+   * part of the internal native worker result schema. */
+  dirtyOwnerPaths?: import('../../shared/native-dirty-owner-paths').NativeDirtyOwnerPaths;
+};
 
 const patchOwnerStatusSchema = z
   .object({

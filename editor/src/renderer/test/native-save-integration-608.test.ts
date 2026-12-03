@@ -1108,12 +1108,19 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
         `rooms/${roomA}`,
       );
       expect(reconciled.accepted, reconciled.error).toBe(true);
+      expect(reconciled.dirtyOwnerPaths).toEqual({
+        [`rooms/${roomA}`]: [`/rooms/${roomA}/data/displayName`],
+        [`rooms/${roomB}`]: [`/rooms/${roomB}/data/displayName`],
+      });
       const discarded = await controller.useDiskUnit(
         id,
         controller.currentRevision(id),
         `record:rooms:${roomA}`,
       );
       expect(discarded.accepted, discarded.error).toBe(true);
+      expect(discarded.dirtyOwnerPaths).toEqual({
+        [`rooms/${roomB}`]: [`/rooms/${roomB}/data/displayName`],
+      });
       expect((await controller.currentWorkingProject(id)).rooms[roomA]?.data.displayName).toBe(
         'Disk wins',
       );
@@ -1128,6 +1135,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       );
       expect(saved.accepted, saved.error).toBe(true);
       expect(await roomBytes(root, roomA)).toContain('displayName: Disk wins');
+      expect(saved.dirtyOwnerPaths).toEqual({});
       expect(await roomBytes(root, roomB)).toContain('Preserve this other edit');
     } finally {
       await controller.disposeAndWait();

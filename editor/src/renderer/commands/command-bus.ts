@@ -27,6 +27,8 @@ export interface CommandBusState {
 
 export interface CommandBusResult extends CommandExecutionResult {
   state: CommandBusState;
+  /** Actual changed subtrees, including arrays whose membership shifted. */
+  comparisonPaths?: JsonPointer[];
 }
 
 let nextCommandId = 1;
@@ -240,6 +242,10 @@ export function executeCommand(
       patches: [...transaction.patches, ...handled.patches],
       inversePatches: [...patched.inversePatches, ...transaction.inversePatches],
       affectedPaths: canonicalizeAffectedPaths([...transaction.affectedPaths, ...affectedPaths]),
+      comparisonPaths: canonicalizeAffectedPaths([
+        ...transaction.comparisonPaths,
+        ...patched.touchedPaths,
+      ]),
       diagnostics: [...transaction.diagnostics, ...diagnostics],
     };
     const nextState: CommandBusState = {
@@ -250,6 +256,7 @@ export function executeCommand(
     return {
       ok: true,
       affectedPaths,
+      comparisonPaths: patched.touchedPaths,
       diagnostics,
       projectChanged: true,
       document: patched.document,
@@ -290,6 +297,7 @@ export function executeCommand(
     commandId: historyEntry.id,
     historyEntry,
     affectedPaths,
+    comparisonPaths: patched.touchedPaths,
     diagnostics,
     projectChanged: true,
     document: patched.document,
@@ -324,6 +332,7 @@ export function undoCommand(state: CommandBusState): CommandBusResult {
       commandId: entry.id,
       historyEntry: entry,
       affectedPaths: entry.affectedPaths,
+      comparisonPaths: patched.touchedPaths,
       diagnostics: [],
       projectChanged: true,
       document: patched.document,
@@ -363,6 +372,7 @@ export function redoCommand(state: CommandBusState): CommandBusResult {
       commandId: entry.id,
       historyEntry: entry,
       affectedPaths: entry.affectedPaths,
+      comparisonPaths: patched.touchedPaths,
       diagnostics: [],
       projectChanged: true,
       document: patched.document,
@@ -391,10 +401,11 @@ export function beginTransaction(
     id: transactionId,
     label: request.label,
     startedAt: Date.now(),
-    baseDocument: cloneJsonValue(state.document),
+    baseDocument: state.document,
     patches: [],
     inversePatches: [],
     affectedPaths: [],
+    comparisonPaths: [],
     diagnostics: [],
     originSaveUnitId: request.originSaveUnitId,
     persistencePolicy: request.persistencePolicy,
@@ -408,7 +419,7 @@ export function cancelTransaction(state: CommandBusState): CommandBusState {
   const transaction = state.history.activeTransaction;
   if (!transaction) return state;
   return {
-    document: cloneJsonValue(transaction.baseDocument),
+    document: transaction.baseDocument,
     savedDocument: state.savedDocument,
     history: { ...state.history, activeTransaction: null },
   };
@@ -492,6 +503,7 @@ export function commitTransaction(state: CommandBusState): CommandBusResult {
     commandId: historyEntry.id,
     historyEntry,
     affectedPaths: transaction.affectedPaths,
+    comparisonPaths: transaction.comparisonPaths,
     diagnostics: commitDiagnostics,
     projectChanged: true,
     document: state.document ?? undefined,

@@ -152,6 +152,7 @@ export function assertNativeProjection(
 export interface NativeCommandConfirmation {
   result: CommandBusResult;
   workingRevision: number;
+  acknowledgment?: PatchAck;
 }
 
 /** Commit a renderer command, undo or redo only after the native worker has
@@ -198,5 +199,9 @@ export async function confirmNativeCommand(
   if (acknowledged.workingRevision !== workingRevision + 1 || !acknowledged.affectedRecords.length)
     throw new Error('Accepted native mutation did not advance its working revision.');
   assertNativeProjection(proposed.document, patches, acknowledged);
-  return { result: proposed, workingRevision: acknowledged.workingRevision };
+  return {
+    result: proposed,
+    workingRevision: acknowledged.workingRevision,
+    acknowledgment: acknowledged,
+  };
 }

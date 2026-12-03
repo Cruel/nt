@@ -87,6 +87,19 @@ invariants without repeating the deep parse. Main merges only affected owners,
 and a no-op preserves the working revision. Lifecycle results, including Save and
 reconciliation, retain the operation-produced Project snapshot and affected-record
 snapshots. The explicit `snapshot` operation still publishes every inspected record.
+
+The renderer's admitted Project is an immutable view of the acknowledged working
+document, sharing its content subtrees. Ordinary patches copy and freeze only
+the changed ancestor spine and incoming values, retain untouched record identity,
+and compare content at the canonical affected paths. The renderer's dirty-owner
+index consumes native PatchAck owner deltas and full native dirty-path evidence
+from Open, Save, Use Disk, and external reconciliation. Save-unit indicators use
+indexed logical paths within physical owners, so scoped changes in shared
+`project.yaml` or `editor.yaml` do not dirty unrelated tabs. Recovery attribution
+continues to identify dynamically owned Interactable Instances; the index is a
+presentation projection, never Save or validation authority. Non-native test
+fixtures without native evidence retain their baseline comparison.
+
 A scoped Save has a distinct
 persisted-source generation even when it follows the same logical edit; do not
 deduplicate its before/after snapshots by working revision alone. Neither an

@@ -49,6 +49,8 @@ export interface OpenProjectResponse {
   repairCandidateRecognition?: 'strong' | 'weak';
   /** Present only in explicit native-edit certification launches. */
   nativeWorkingRevision?: number;
+  /** Native-authenticated dirty source owners after Open/recovery replay. */
+  nativeDirtyOwnerPaths?: import('./native-dirty-owner-paths').NativeDirtyOwnerPaths;
   /** Native-only acknowledged working content restored from a local replay checkpoint. */
   nativeRecoveredContentProject?: unknown;
   nativeRecoveredConflicts?: Record<string, { paths: string[]; revision: string }>;

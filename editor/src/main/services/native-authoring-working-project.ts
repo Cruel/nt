@@ -2,6 +2,10 @@ import type { JsonPatchOperation } from '../../renderer/project/json-patch';
 import { diffJsonDocuments } from '../../renderer/project/project-external-reconciliation';
 import type { JsonValue } from '../../renderer/project/json-value';
 import { isAuthoringCollectionKey } from '../../shared/project-schema/authoring-collections';
+import {
+  nativeDirtyPathsForOwner,
+  type NativeDirtyOwnerPaths,
+} from '../../shared/native-dirty-owner-paths';
 import type { NativeAuthoringCommand } from './native-authoring-worker-contract';
 import type { NativeAuthoringPreparation } from './native-authoring-worker-contract';
 import type { PatchAck } from './native-authoring-worker-contract';
@@ -152,6 +156,19 @@ export class NativeAuthoringWorkingProject {
 
   workingRevision(): number | undefined {
     return this.view?.workingRevision;
+  }
+
+  /** Lifecycle-only evidence, including dirty deleted owners whose record
+   * snapshots are necessarily absent. The manifest's dirty flag is aggregate. */
+  dirtyOwnerPaths(): NativeDirtyOwnerPaths {
+    const result: Record<string, readonly string[]> = {};
+    if (this.view?.dirtyPatches.length)
+      result.project = nativeDirtyPathsForOwner('project', this.view);
+    for (const [owner, snapshot] of this.recoveryRecords)
+      if (snapshot.dirty) result[owner] = nativeDirtyPathsForOwner(owner, snapshot);
+    for (const owner of this.pendingDeletedOwners.keys())
+      result[owner] = nativeDirtyPathsForOwner(owner, null);
+    return result;
   }
 
   /** Captured publisher view contains only owners that can produce recovery

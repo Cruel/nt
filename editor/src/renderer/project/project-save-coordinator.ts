@@ -345,11 +345,14 @@ async function commitSelectedNativeSaveUnits(
               savedDocument: persisted,
               scriptSourcePaths: latest.scriptSourcePaths,
               affectedPaths: authoritative.affectedPaths,
+              nativeDirtyOwnerPaths: saved.dirtyOwnerPaths,
             })
           )
             throw new Error('Native Save produced an inadmissible external editor projection.');
         } else {
-          useProjectStore.getState().markSaved({ document: persisted });
+          useProjectStore
+            .getState()
+            .markSaved({ document: persisted, nativeDirtyOwnerPaths: saved.dirtyOwnerPaths });
         }
         setLoadedEditorProjectState(workingEditorState);
         useProjectStore.getState().markEditorMetadataPersisted(workingEditorState);

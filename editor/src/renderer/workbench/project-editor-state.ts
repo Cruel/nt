@@ -11,6 +11,7 @@ import {
   resolveSaveUnitForTab,
 } from '@/project/save-unit-registry';
 import { useProjectStore } from '@/project/project-store';
+import { nativePathIsDirty } from '@/project/native-dirty-index';
 import { useProjectSourceStore } from '@/project/project-source-store';
 import { useDraftDirtyStore, serializeDraftDirtyState } from './draft-dirty-store';
 import { serializePendingInputs, usePendingInputStore } from './pending-input-store';
@@ -570,15 +571,25 @@ export function buildCurrentEditorRecoveryState(): EditorRecoveryState {
   return buildRecoveryEntries();
 }
 
-export function currentRecoveryDirtySaveUnitIds(): Set<string> {
+/** Lightweight attribution only. Do not clone dirty recovery patch values
+ * merely to display tab indicators or classify an Instance's Save unit. */
+export function currentRecoveryDirtyPathsBySaveUnit(): Map<string, Set<string>> {
   const projectState = useProjectStore.getState();
   const current = projectState.document;
   const saved = projectState.savedDocument;
-  if (!current || !saved) return new Set();
+  if (!current || !saved) return new Map();
 
-  const dirty = new Set<string>();
+  const dirty = new Map<string, Set<string>>();
   const markIfChanged = (saveUnitId: string, path: string) => {
-    if (patchForPath(saved, current, path)) dirty.add(saveUnitId);
+    if (
+      projectState.nativeDirtyIndex
+        ? nativePathIsDirty(projectState.nativeDirtyIndex, path)
+        : patchForPath(saved, current, path)
+    ) {
+      const paths = dirty.get(saveUnitId) ?? new Set<string>();
+      paths.add(path);
+      dirty.set(saveUnitId, paths);
+    }
   };
 
   for (const [saveUnitId, entry] of Object.entries(
@@ -596,6 +607,10 @@ export function currentRecoveryDirtySaveUnitIds(): Set<string> {
   }
 
   return dirty;
+}
+
+export function currentRecoveryDirtySaveUnitIds(): Set<string> {
+  return new Set(currentRecoveryDirtyPathsBySaveUnit().keys());
 }
 
 export function buildEditorProjectStateSnapshot(

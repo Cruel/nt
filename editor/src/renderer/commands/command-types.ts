@@ -85,6 +85,7 @@ export interface ActiveCommandTransaction {
   patches: JsonPatchOperation[];
   inversePatches: JsonPatchOperation[];
   affectedPaths: JsonPointer[];
+  comparisonPaths: JsonPointer[];
   diagnostics: CommandDiagnostic[];
   originSaveUnitId: SaveUnitId;
   persistencePolicy: SaveUnitPersistencePolicy;

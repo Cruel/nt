@@ -2,22 +2,26 @@ import { create } from 'zustand';
 import type { ProjectLoadPayload, ProjectSaveMetadata } from './project-types';
 import { cloneJsonValue, jsonValuesEqual, toJsonValue, type JsonValue } from './json-value';
 import type { EditorProjectState } from '../../shared/project-schema/editor-project-state';
-import {
-  parseEditorProjectState,
-  stripLocalEditorProjectState,
-} from '../../shared/project-schema/editor-project-state';
+import { parseEditorProjectState } from '../../shared/project-schema/editor-project-state';
 import type { ProjectMutationPublication } from '../../shared/authoring-dependency-contracts';
 import type { StructurallyAdmittedAuthoringProject } from '../../shared/project-schema/structurally-admitted-authoring-project';
 import type { JsonPointer } from './json-pointer';
+import type { NativeDirtyOwnerPaths } from '../../shared/native-dirty-owner-paths';
+import { createNativeDirtyIndex, type NativeDirtyIndex } from './native-dirty-index';
 import {
   admitProjectCandidate,
+  admitPatchedProject,
   createMutationPublication,
   createProjectInstanceId,
+  deepFreeze,
+  projectContentEqualAtPaths,
   type ProjectMutationKind,
 } from './project-publication';
 
 interface ProjectStoreState {
   nativeSession: boolean;
+  nativeDirtyIndex: NativeDirtyIndex | null;
+  syncNativeDirtyOwners: (paths: NativeDirtyOwnerPaths) => void;
   document: JsonValue | null;
   admittedProject: StructurallyAdmittedAuthoringProject | null;
   savedDocument: JsonValue | null;
@@ -37,13 +41,19 @@ interface ProjectStoreState {
   replaceDocumentFromCommand: (
     document: JsonValue,
     historyCursor: number,
-    mutation?: { kind: ProjectMutationKind; affectedPaths: readonly JsonPointer[] },
+    mutation?: {
+      kind: ProjectMutationKind;
+      affectedPaths: readonly JsonPointer[];
+      dirtyIndex?: NativeDirtyIndex | null;
+      comparisonPaths?: readonly JsonPointer[];
+    },
   ) => boolean;
   publishExternalReconciliation: (payload: {
     document: JsonValue;
     savedDocument: JsonValue;
     scriptSourcePaths: Readonly<Record<string, string>>;
     affectedPaths: readonly JsonPointer[];
+    nativeDirtyOwnerPaths?: NativeDirtyOwnerPaths;
   }) => boolean;
   refreshWorkspaceSources: (payload: {
     scriptSourcePaths: Readonly<Record<string, string>>;
@@ -224,6 +234,11 @@ function remapProjectSourcePaths(
 
 export const useProjectStore = create<ProjectStoreState>()((set, get) => ({
   nativeSession: false,
+  nativeDirtyIndex: null,
+  syncNativeDirtyOwners: (paths) => {
+    if (get().nativeDirtyIndex?.ownerPaths !== paths)
+      set({ nativeDirtyIndex: createNativeDirtyIndex(paths) });
+  },
   document: null,
   admittedProject: null,
   savedDocument: null,
@@ -240,6 +255,7 @@ export const useProjectStore = create<ProjectStoreState>()((set, get) => ({
   loadProjectDocument: ({
     document,
     nativeSession = false,
+    nativeDirtyOwnerPaths,
     savedDocument,
     projectPath,
     projectFilePath,
@@ -252,9 +268,14 @@ export const useProjectStore = create<ProjectStoreState>()((set, get) => ({
     const projectRevision = 1;
     set({
       nativeSession,
+      nativeDirtyIndex:
+        nativeDirtyOwnerPaths === undefined ? null : createNativeDirtyIndex(nativeDirtyOwnerPaths),
       document: admitted.document,
       admittedProject: admitted.project,
-      savedDocument: normalizeDocument(savedDocument === undefined ? document : savedDocument),
+      savedDocument:
+        savedDocument === undefined || savedDocument === document
+          ? admitted.document
+          : deepFreeze(normalizeDocument(savedDocument)),
       projectInstanceId,
       projectRevision,
       lastMutationPublication: createMutationPublication({
@@ -285,6 +306,7 @@ export const useProjectStore = create<ProjectStoreState>()((set, get) => ({
       admittedProject: admitted.project,
       savedDocument: null,
       nativeSession: false,
+      nativeDirtyIndex: null,
       projectInstanceId,
       projectRevision,
       lastMutationPublication: createMutationPublication({
@@ -308,6 +330,7 @@ export const useProjectStore = create<ProjectStoreState>()((set, get) => ({
   clearProject: () =>
     set({
       nativeSession: false,
+      nativeDirtyIndex: null,
       document: null,
       admittedProject: null,
       savedDocument: null,
@@ -324,23 +347,37 @@ export const useProjectStore = create<ProjectStoreState>()((set, get) => ({
     }),
   replaceDocumentFromCommand: (document, historyCursor, mutation) => {
     const state = get();
-    const admitted = admitProjectCandidate(document, state.nativeSession);
-    if (!admitted || !state.projectInstanceId || !state.admittedProject) return false;
-    const contentEqual = jsonValuesEqual(
-      stripLocalEditorProjectState(state.document),
-      stripLocalEditorProjectState(admitted.document),
+    if (!state.projectInstanceId || !state.admittedProject) return false;
+    const affectedPaths = mutation?.affectedPaths ?? ['/'];
+    const comparisonPaths = mutation?.comparisonPaths ?? affectedPaths;
+    const incremental =
+      mutation &&
+      Object.isFrozen(document) &&
+      !comparisonPaths.some((path) => path === '' || path === '/');
+    const admitted = incremental
+      ? admitPatchedProject(document, state.admittedProject, comparisonPaths)
+      : admitProjectCandidate(document, state.nativeSession);
+    if (!admitted) return false;
+    const contentEqual = projectContentEqualAtPaths(
+      state.admittedProject,
+      admitted.project,
+      incremental ? comparisonPaths : ['/'],
     );
     if (contentEqual) {
-      set({ document: admitted.document, historyCursor });
+      set({
+        document: admitted.document,
+        historyCursor,
+        nativeDirtyIndex: mutation?.dirtyIndex ?? state.nativeDirtyIndex,
+      });
       return true;
     }
     const projectRevision = state.projectRevision + 1;
     const kind = mutation?.kind ?? 'replace';
-    const affectedPaths = mutation?.affectedPaths ?? ['/'];
     set({
       document: admitted.document,
       admittedProject: admitted.project,
       historyCursor,
+      nativeDirtyIndex: mutation?.dirtyIndex ?? state.nativeDirtyIndex,
       projectRevision,
       lastMutationPublication: createMutationPublication({
         previousProject: state.admittedProject,
@@ -362,6 +399,10 @@ export const useProjectStore = create<ProjectStoreState>()((set, get) => ({
       document: admitted.document,
       admittedProject: admitted.project,
       savedDocument: cloneJsonValue(payload.savedDocument),
+      nativeDirtyIndex:
+        payload.nativeDirtyOwnerPaths === undefined
+          ? state.nativeDirtyIndex
+          : createNativeDirtyIndex(payload.nativeDirtyOwnerPaths),
       projectRevision,
       lastMutationPublication: createMutationPublication({
         previousProject: state.admittedProject,
@@ -457,6 +498,10 @@ export const useProjectStore = create<ProjectStoreState>()((set, get) => ({
     set({
       document: state.document,
       savedDocument,
+      nativeDirtyIndex:
+        metadata?.nativeDirtyOwnerPaths === undefined
+          ? state.nativeDirtyIndex
+          : createNativeDirtyIndex(metadata.nativeDirtyOwnerPaths),
       projectPath: metadata?.projectPath ?? state.projectPath,
       projectFilePath: metadata?.projectFilePath ?? state.projectFilePath,
       scriptSourcePaths: metadata?.scriptSourcePaths ?? state.scriptSourcePaths,
@@ -481,7 +526,15 @@ export const useProjectStore = create<ProjectStoreState>()((set, get) => ({
       ) as JsonValue;
       const currentEditorState = toJsonValue((document as Record<string, unknown>).editor ?? null);
       if (jsonValuesEqual(currentEditorState, serializedEditorState)) return document;
-      return { ...cloneJsonValue(document), editor: serializedEditorState };
+      // Preserve immutable content identity while replacing local workbench metadata.
+      const editor = (document as Record<string, JsonValue>).editor;
+      if (editor && typeof editor === 'object' && !Array.isArray(editor)) {
+        for (const key of ['schema', 'chapters', 'tags', 'recordMetadata']) {
+          if (Object.hasOwn(editor, key))
+            (serializedEditorState as Record<string, JsonValue>)[key] = editor[key]!;
+        }
+      }
+      return Object.freeze({ ...document, editor: deepFreeze(serializedEditorState) });
     };
     set({
       document: replaceLocalEditorState(state.document),
@@ -492,10 +545,15 @@ export const useProjectStore = create<ProjectStoreState>()((set, get) => ({
   setSaveError: (lastSaveError) => set({ lastSaveError, isSaving: false }),
 }));
 
-export function selectProjectDirty(state: Pick<ProjectStoreState, 'document' | 'savedDocument'>) {
+export function selectProjectDirty(
+  state: Pick<ProjectStoreState, 'document' | 'savedDocument'> &
+    Partial<Pick<ProjectStoreState, 'nativeDirtyIndex'>>,
+) {
   return (
     state.document !== null &&
-    (state.savedDocument === null || !jsonValuesEqual(state.document, state.savedDocument))
+    (state.nativeDirtyIndex
+      ? state.nativeDirtyIndex.owners.size > 0
+      : state.savedDocument === null || !jsonValuesEqual(state.document, state.savedDocument))
   );
 }
 
