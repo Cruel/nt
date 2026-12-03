@@ -203,11 +203,73 @@ corresponding `-work.log` files, `676-packaged-stage-{295,500,5000-probe}.log`,
 `676-cli-parity.log`, `676-editor-suite.log`, `676-probe-retest.log`,
 `676-explorer-test.log`, `676-final-check.log`, and `676-final-focused.log`.
 
-**Acceptance remains open:** the final exact-source packaged build must be
-run through the complete cross-node/rejection/external-edit/close/recovery
-matrix with pixel continuity checks; the full #664 regression gate must
-be requalified, and per-phase allocation evidence remains incomplete.
-The timing evidence above is not a substitute for human display acceptance.
+### Extended packaged lifecycle certification
+
+The final lifecycle candidate was built from `435a77f6b` plus the source
+changes committed in `7fe6dff09`, app.asar SHA-256
+`0e65629aee5fffbcc186ddedc28ac535e20f6b29da7ed1abe784e992dbec4b87`.
+On the maintainer's WSL2 host under Xvfb/software display, the final
+packaged p95 results were:
+
+| Metric (ms) | 295 | 500 | 5,000 |
+| --- | ---: | ---: | ---: |
+| Durable publication | 14.56 | 10.55 | 15.66 |
+| Caller-observed completion | 22.33 | 19.46 | 29.89 |
+| Focused-delta transport | 2.29 | 6.29 | 2.74 |
+
+The isolated optimized WASM rerun measured delta application at 0.25 ms
+p95 (Canvas 2D) and 0.35 ms p95 (World 3D); gesture sampling was 0.010 ms
+p95 in both. Transport includes scheduling and is not the apply-only gate.
+All 55 warm patches and zero graph IPC checks pass at all three sizes.
+
+Reproduce the extended certification with the packaged candidate:
+
+```sh
+for count in 500 5000; do
+  NOVELTEA_FIELD_BENCHMARK_STAGE=1 \
+    NOVELTEA_FIELD_BENCHMARK_RECORDS="$count" \
+    NOVELTEA_FIELD_BENCHMARK_STAGE_CERTIFY=1 \
+    pnpm -C editor run benchmark:packaged-fields
+done
+```
+
+The prepare and recovery runs both pass at 500 and 5,000 records. They
+exercise same-node and cross-node queues, native rejection and rollback,
+Undo/Redo, save/reopen, external Stage edits during an active drag, camera
+pan continuity, forced process termination and restoration of an
+acknowledged unsaved transform. The external edit exposed an IPC allowlist
+omission for Stage and Composition owners; it was corrected using the
+shared collection registry and covered by regression tests. At 500 records
+the camera acknowledgment frames match exactly (241,794 pixels). At 5,000,
+the 22,592-pixel white scene mask matches exactly and 445 other pixels differ
+(0.184%, within the explicit 0.5% overlay tolerance); gizmo appearance is
+tracked independently in #688. The packaged offline recovery/candidate
+repair smoke test passes as well. Local logs: `/tmp/nt-676-cert295-final.log`,
+`/tmp/nt-676-cert500-5.log`, `/tmp/nt-676-cert5000-final.log`, and
+`/tmp/nt-676-final-smoke.log`. Native CTest: 51/51, focused Phase 1 regressions:
+8/8, CLI/editor parity and optimized WASM certification pass. These rerun
+the affected gates, not the entire unrelated #664 certification matrix.
+
+The native-enabled full editor suite initially passed all assertions but
+reported a late virtualizer debounce after test teardown. Commit
+`83a61160b` uses Electron's native scrollend event and models that event
+in the test harness. The focused Explorer suite (26/26), editor check,
+and final native-enabled full editor run pass: 2,838 passed, 17 skipped,
+zero failures or unhandled errors (345 passed test files, 4 skipped).
+The final suite log is `build/reports/676-closure/editor-suite-final.log`
+on dev-lawdeep. The packaged lifecycle measurements precede this narrow
+scroll-completion fix; the fix is verified by the focused and full suites.
+
+Additional allocator traces (`heaptrack`, dev-lawdeep, separate instrumented
+runs of the native harness) are in `build/reports/676-closure/alloc-{500,5000}.zst`
+with corresponding logs. Whole-process cumulative allocation counts are
+85,642,731 and 209,636,505, respectively, including session open, initial
+graph construction and all benchmark operations. They must not be interpreted
+as warm-patch allocation counts or compared to uninstrumented latency gates.
+Exact cross-process CPU/allocator attribution for every individual phase is
+not complete; #689 tracks that measurement enhancement separately from the
+passing latency, bounded-work and lifecycle gates. No new allocator budget
+is inferred from those traces.
 
 ## Human acceptance handoff
 
@@ -233,4 +295,9 @@ exercise actual mouse/keyboard input rather than relying on synthetic events:
 - [ ] Record physical WSLg durable acknowledgment and presentation evidence;
   obtain maintainer sign-off on any host-dependent variance.
 
-No physical-display checklist item is marked passed by this headless run.
+The maintainer has verified smooth movement on the physical WSLg desktop
+and the 5,000-record automated desktop timings above. The remaining
+individual physical-display checks are handed off, not represented as
+completed human tests; the extended automated evidence covers the affected
+transaction and scene-continuity cases. Gizmo/selection appearance remains
+in #688.
