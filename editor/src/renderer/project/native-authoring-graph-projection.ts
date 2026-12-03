@@ -86,8 +86,14 @@ function insert(
   edges.set(edge.id, edge);
   const source = serializeAuthoringDependencyNodeKey(edge.source);
   const target = serializeAuthoringDependencyNodeKey(edge.target);
-  outgoing.set(source, [...(outgoing.get(source) ?? []), edge.id]);
-  incoming.set(target, [...(incoming.get(target) ?? []), edge.id]);
+  appendIndex(outgoing, source, edge.id);
+  appendIndex(incoming, target, edge.id);
+}
+
+function appendIndex(index: Map<string, string[]>, key: string, value: string) {
+  const entries = index.get(key);
+  if (entries) entries.push(value);
+  else index.set(key, [value]);
 }
 
 /**
@@ -132,7 +138,7 @@ export function projectNativeGraphForRenderer(
     const resolved = key(node.key);
     const keyText = serializeAuthoringDependencyNodeKey(resolved);
     nodes.set(keyText, { key: resolved, keyText, owningPath: node.owningPath, label: node.label });
-    owned.set(node.owningPath, [...(owned.get(node.owningPath) ?? []), keyText]);
+    appendIndex(owned, node.owningPath, keyText);
   }
   for (const edge of nativeGraph.edges) {
     if (!roles.has(edge.role) || edge.facets.some((facet) => !facets.has(facet)))
@@ -157,8 +163,10 @@ export function projectNativeGraphForRenderer(
   // Source occurrences are distinct native evidence, not inferred structural
   // edges. Adapt them only for the existing Find Usages and warning panels.
   for (const [index, occurrence] of nativeGraph.occurrences.entries()) {
-    const owner = [...nodes.values()].find((node) => node.owningPath === occurrence.ownerPath);
+    const ownerKey = owned.get(occurrence.ownerPath)?.[0];
+    const owner = ownerKey === undefined ? undefined : nodes.get(ownerKey);
     if (!owner) continue;
+    const target = key(occurrence.target);
     const role =
       occurrence.classification === 'possible-lexical'
         ? 'lua-possible-reference'
@@ -166,12 +174,10 @@ export function projectNativeGraphForRenderer(
     insert(edges, incoming, outgoing, {
       id: `native-source-occurrence:${index}`,
       source: owner.key,
-      target: key(occurrence.target),
+      target,
       sourcePath: occurrence.ownerPath,
       targetPath:
-        [...nodes.values()].find(
-          (node) => node.keyText === serializeAuthoringDependencyNodeKey(key(occurrence.target)),
-        )?.owningPath ?? occurrence.ownerPath,
+        nodes.get(serializeAuthoringDependencyNodeKey(target))?.owningPath ?? occurrence.ownerPath,
       role,
       facets: ['tooling-reference'],
       targetImpactPaths: [],
@@ -191,9 +197,7 @@ export function projectNativeGraphForRenderer(
     });
   }
   const freezeIndices = (map: Map<string, string[]>) =>
-    new ImmutableGraphMap(
-      [...map].map(([key, values]) => [key, Object.freeze([...values])] as const),
-    );
+    new ImmutableGraphMap([...map].map(([key, values]) => [key, Object.freeze(values)] as const));
   const graph: AuthoringDependencyGraph = Object.freeze({
     nodesByKey: new ImmutableGraphMap(nodes),
     edgesById: new ImmutableGraphMap(edges),
