@@ -378,8 +378,11 @@ checkpoint boundary before it can affect gameplay.
 An authored Stage Node may carry an ordered `reactiveDrivers` list of up to 64 filters.
 Each entry selects a local `property` (`position`, `rotationDeg`, `scale`, `pivot`,
 or `materialParameter`) and optional `clock` (`gameplay` by default, or `unscaled`).
-Material targets additionally name one explicitly bound non-renderer-owned float
-`parameter` on the node's Material Application. Transform filter values use local
+Material targets additionally name one non-renderer-owned float `parameter` on the
+node's Material Application. Authoring lowering publishes the driven custom uniform's
+interface and supplies its resolved Material default as a literal occurrence binding
+when there is no explicit override. Ambiguous targets and nonliteral overrides are
+rejected. Transform filter values use local
 units, degrees for rotation, and scale-factor offsets for scale; scalar filter values
 use the uniform's units. Pointer parallax maps viewport X/Y to local X/Y (Z is zero)
 or horizontal X to a scalar. A magnitude clamp bounds parallax and spring displacement.

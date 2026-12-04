@@ -390,8 +390,26 @@ export function lowerSpatialAuthoringProject(
         : {}),
     };
   };
-  const lowerApplication = (application: MaterialApplication) => {
-    const fields = compileMaterialApplicationFields(application);
+  const lowerApplication = (application: MaterialApplication, node: StageNodeData) => {
+    const parameters = { ...application.parameters };
+    const drivers = (node.reactiveDrivers ?? []).filter(
+      (driver) => driver.property === 'materialParameter',
+    );
+    if (drivers.length) {
+      const material = resolveMaterialData(project, application.material.$ref.id).data;
+      for (const driver of drivers) {
+        const parameter = material?.parameters[driver.parameter];
+        if (!parameters[driver.parameter] && parameter?.type === 'float' && !parameter.binding)
+          parameters[driver.parameter] = {
+            type: 'float',
+            source: {
+              kind: 'literal',
+              value: typeof parameter.value === 'number' ? parameter.value : 0,
+            },
+          };
+      }
+    }
+    const fields = compileMaterialApplicationFields({ ...application, parameters });
     return {
       material: fields.material,
       parameters: fields.materialParameters ?? [],
@@ -416,10 +434,10 @@ export function lowerSpatialAuthoringProject(
       ...common,
       ...(visual ? { visual: compileVisual(visual)! } : {}),
       ...(materialApplication
-        ? { materialApplication: lowerApplication(materialApplication) }
+        ? { materialApplication: lowerApplication(materialApplication, node) }
         : {}),
       ...(flattenMaterialApplication
-        ? { flattenMaterialApplication: lowerApplication(flattenMaterialApplication) }
+        ? { flattenMaterialApplication: lowerApplication(flattenMaterialApplication, node) }
         : {}),
       ...(composition ? { composition: { kind: 'composition', id: composition.$ref.id } } : {}),
       ...(motion
@@ -440,7 +458,7 @@ export function lowerSpatialAuthoringProject(
                 ...geometry,
                 ...(texture ? { texture: assetRef(texture)! } : {}),
                 ...(materialApplication
-                  ? { materialApplication: lowerApplication(materialApplication) }
+                  ? { materialApplication: lowerApplication(materialApplication, node) }
                   : {}),
               };
             })(),
@@ -467,7 +485,7 @@ export function lowerSpatialAuthoringProject(
                 ...geometry,
                 layout: layoutRef(layout)!,
                 ...(materialApplication
-                  ? { materialApplication: lowerApplication(materialApplication) }
+                  ? { materialApplication: lowerApplication(materialApplication, node) }
                   : {}),
               };
             })(),
@@ -1955,6 +1973,30 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
   }
 
   const materialInterfaces: WireResources['materialInterfaces'] = [];
+  // A custom uniform driven by a spatial node must have a compiled interface
+  // declaration, even though it is not part of the preset's fixed interface.
+  const driven = new Map<string, Set<string>>();
+  const collectDriven = (node: StageNodeData) => {
+    for (const driver of node.reactiveDrivers ?? []) {
+      if (driver.property !== 'materialParameter') continue;
+      for (const application of [
+        node.materialApplication,
+        node.flattenMaterialApplication,
+        node.mesh?.materialApplication,
+        node.layoutSurface?.materialApplication,
+      ]) {
+        if (!application) continue;
+        const id = application.material.$ref.id;
+        const names = driven.get(id) ?? new Set<string>();
+        names.add(driver.parameter);
+        driven.set(id, names);
+      }
+    }
+    for (const child of node.children ?? []) collectDriven(child);
+  };
+  for (const family of [project.stages ?? {}, project.compositions ?? {}])
+    for (const record of Object.values(family))
+      for (const node of record.data.nodes) collectDriven(node);
   for (const [id] of sortedEntries(project.materials)) {
     const resolved = resolveMaterialData(project, id);
     if (!resolved.data) {
@@ -1972,6 +2014,7 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
         ...new Set([
           ...Object.keys(resolved.data.preset.uniforms),
           ...Object.keys(resolved.data.preset.standardUniforms),
+          ...(driven.get(id) ?? []),
         ]),
       ]
         .sort((left, right) => left.localeCompare(right))

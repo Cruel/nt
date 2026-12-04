@@ -4,6 +4,7 @@ import {
   roomRecordSchema,
   stageRecordSchema,
   motionTrackRecordSchema,
+  materialRecordSchema,
 } from '../../shared/project-schema/authoring-records';
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
@@ -32,6 +33,70 @@ data:
 `;
 
 describe('spatial authoring source', () => {
+  it('lowers a driven custom float Material default without changing unrelated interfaces', () => {
+    const project = createAuthoringProject();
+    project.rooms.classroom = {
+      id: 'classroom',
+      label: 'Classroom',
+      data: defaultRoomData('Classroom'),
+    };
+    project.entrypoint = { kind: 'room', id: 'classroom' };
+    const material = materialRecordSchema.parse(
+      decodeSparseRecordYaml(
+        'materials',
+        `id: driven
+label: Driven
+data:
+  base: {kind: preset, preset: engine-2d}
+  displayName: Driven
+  shader:
+    fragment: {kind: project, path: shaders/driven.fs.sc}
+  parameters:
+    u_strength: {type: float, value: 0.25}
+    u_other: {type: float, value: 0.5}
+  textures: {}
+`,
+      ),
+    );
+    project.materials.driven = material;
+    const stage = stageRecordSchema.parse(
+      decodeSparseRecordYaml(
+        'stages',
+        `id: driven-stage
+label: Driven Stage
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d}
+    - id: quad
+      materialApplication: {material: driven}
+      reactiveDrivers:
+        - {type: pointer-parallax, property: materialParameter, parameter: u_strength, axisScale: 0.25, maxOffset: 1}
+`,
+      ),
+    );
+    project.stages['driven-stage'] = stage;
+    const result = compileAuthoringProjectValue(project);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    expect(result.project.stages?.[0]?.nodes[1]?.materialApplication?.parameters).toEqual([
+      {
+        name: 'u_strength',
+        type: 'float',
+        source: { kind: 'literal', value: { type: 'float', value: 0.25 } },
+      },
+    ]);
+    const declaration = result.project.resources.materialInterfaces.find(
+      (entry) => entry.id === 'driven',
+    );
+    expect(declaration?.parameters).toContainEqual({
+      name: 'u_strength',
+      type: 'float',
+      rendererBinding: null,
+    });
+    expect(declaration?.parameters.some((entry) => entry.name === 'u_other')).toBe(false);
+  });
   it('round-trips standalone motion track source and lowers it into compiled projects', () => {
     const source = `id: bob
 label: Bob

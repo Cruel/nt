@@ -785,6 +785,22 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     hud.write_text(hud_text + numeric_visual)
     envelope('--project', str(spatial), 'fmt')
     envelope('--project', str(spatial), 'validate')
+    implicit_numeric = numeric_visual.replace(
+        '        parameters:\n'
+        '          u_strength: {type: float, source: {kind: literal, value: 0.25}}\n', '')
+    hud.write_text(hud_text + implicit_numeric)
+    envelope('--project', str(spatial), 'validate')
+    if compiler_identity:
+        driven_material = root / 'driven-material.ntpkg'
+        envelope('--project', str(spatial), 'package', 'export',
+                 '--output', str(driven_material), timeout=180)
+        with zipfile.ZipFile(driven_material) as package:
+            game = json.loads(package.read('game'))
+            node = next(n for s in game['stages'] if s['id'] == 'hud'
+                        for n in s['nodes'] if n['id'] == 'driven-material')
+            assert node['materialApplication']['parameters'] == [
+                {'name': 'u_strength', 'type': 'float',
+                 'source': {'kind': 'literal', 'value': {'type': 'float', 'value': 0.25}}}]
     hud.write_text(hud_text + numeric_visual.replace('parameter: u_strength', 'parameter: unknown'))
     rejected = envelope('--project', str(spatial), 'validate', code=4)
     assert any(d['path'].startswith('/stages/hud/data') for d in rejected['diagnostics']), rejected

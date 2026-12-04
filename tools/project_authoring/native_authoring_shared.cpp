@@ -965,8 +965,38 @@ Json map_data(const Json& project, const NativeMessageProjection& messages, cons
             {"connections", connections}};
 }
 
-Json material_interfaces(const Json& project)
+Json material_interfaces(const Json& project, Json* reactive_defaults = nullptr)
 {
+    // Publish custom uniform declarations used by spatial drivers. Keep the
+    // existing interface of unrelated Materials (and their save contracts).
+    std::map<std::string, std::set<std::string>> driven;
+    const auto scan = [&](const auto& self, const Json& node) -> void {
+        for (const auto& driver : node.value("reactiveDrivers", Json::array())) {
+            if (string(driver, "property") != "materialParameter")
+                continue;
+            const auto parameter = string(driver, "parameter");
+            const auto collect = [&](const Json& owner, const char* key) {
+                if (!owner.contains(key))
+                    return;
+                const auto material = reference(owner.at(key).at("material"), "material");
+                driven[material.at("id").get<std::string>()].insert(parameter);
+            };
+            collect(node, "materialApplication");
+            collect(node, "flattenMaterialApplication");
+            if (node.contains("mesh"))
+                collect(node.at("mesh"), "materialApplication");
+            if (node.contains("layoutSurface"))
+                collect(node.at("layoutSurface"), "materialApplication");
+        }
+        for (const auto& child : node.value("children", Json::array()))
+            self(self, child);
+    };
+    for (const auto* family : {"stages", "compositions"})
+        for (const auto& [id, record] : object(project, family).items())
+            for (const auto& node : record.at("data").at("nodes"))
+                scan(scan, node);
+    if (reactive_defaults && driven.empty())
+        return Json::array();
     // Use the same generated registry shipped to the native shader compiler.
     // This is immutable build-time input, not an authored or on-disk registry.
     static const Json registry = Json::parse(authoring::material_registry_json);
@@ -1024,12 +1054,19 @@ Json material_interfaces(const Json& project)
             names.insert(name);
         for (const auto& [name, value] : object(preset->at("shader"), "standardUniforms").items())
             names.insert(name);
+        if (const auto found = driven.find(id); found != driven.end())
+            names.insert(found->second.begin(), found->second.end());
         for (const auto& name : names)
             if (effective.contains(name) && effective.at(name).contains("type")) {
                 const auto& param = effective.at(name);
                 parameters.push_back({{"name", name},
                                       {"type", param.at("type")},
                                       {"rendererBinding", optional(param, "binding")}});
+                if (reactive_defaults && driven.contains(id) && driven.at(id).contains(name) &&
+                    param.at("type") == "float" && optional(param, "binding").is_null())
+                    (*reactive_defaults)[id][name] =
+                        param.contains("value") && param.at("value").is_number() ? param.at("value")
+                                                                                 : Json(0.0);
             }
         result.push_back({{"id", id}, {"role", preset->at("role")}, {"parameters", parameters}});
     }
@@ -1614,16 +1651,43 @@ Json lower_spatial_authoring_project(const Json& project)
                 if (marker.contains("signal") && marker["signal"].is_object())
                     lower_signal(marker["signal"]);
     };
+    Json reactive_defaults = Json::object();
+    if (!object(project, "stages").empty() || !object(project, "compositions").empty())
+        (void)material_interfaces(project, &reactive_defaults);
     const auto lower_node = [&](const auto& self, Json node) -> Json {
         if (node.contains("visual"))
             node["visual"] = visual(node.at("visual"));
-        const auto lower_application = [](Json& owner, const char* key = "materialApplication") {
+        const auto lower_application = [&](Json& owner, const char* key = "materialApplication") {
             if (!owner.contains(key))
                 return;
             const auto lowered = material_application(owner.at(key));
             owner[key] = {{"material", lowered.at("material")},
                           {"parameters", lowered.value("materialParameters", Json::array())},
                           {"textures", lowered.value("materialTextures", Json::array())}};
+            const auto id = owner[key].at("material").at("id").get<std::string>();
+            if (!reactive_defaults.contains(id))
+                return;
+            auto& parameters = owner[key]["parameters"];
+            for (const auto& driver : node.value("reactiveDrivers", Json::array())) {
+                if (string(driver, "property") != "materialParameter")
+                    continue;
+                const auto name = string(driver, "parameter");
+                if (!reactive_defaults.at(id).contains(name) ||
+                    std::ranges::any_of(parameters, [&](const auto& parameter) {
+                        return string(parameter, "name") == name;
+                    }))
+                    continue;
+                parameters.push_back(
+                    {{"name", name},
+                     {"type", "float"},
+                     {"source",
+                      {{"kind", "literal"},
+                       {"value",
+                        {{"type", "float"}, {"value", reactive_defaults.at(id).at(name)}}}}}});
+            }
+            std::sort(parameters.begin(), parameters.end(), [](const auto& a, const auto& b) {
+                return string(a, "name") < string(b, "name");
+            });
         };
         lower_application(node);
         lower_application(node, "flattenMaterialApplication");
