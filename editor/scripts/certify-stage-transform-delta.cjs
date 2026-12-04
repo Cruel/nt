@@ -1139,6 +1139,121 @@ async function main() {
       'lease loss must clear the old speculative overlay',
     );
     if (!world) {
+      // Exercise the real native hover/resize/rotation routing (not a mock
+      // of the WASM exports). Clear each disposable release before the next
+      // independent witness so the authored bounds remain the same.
+      const manipulatorDocument = makeDocument(space);
+      manipulatorDocument.revision = sha(revision + 'manipulator');
+      revision = (
+        await send({
+          type: 'apply-focused-editor-document',
+          document: manipulatorDocument,
+        })
+      ).revision;
+      const configureManipulator = () =>
+        send({
+          type: 'set-stage-viewport-edit',
+          configuration: { ...config, revision, hostInput: true, space },
+        });
+      await configureManipulator();
+      const rx = 100 / 1920,
+        ry = 100 / 1080;
+      const handles = [
+        [-rx, -ry, 'nwse-resize'],
+        [0, -ry, 'ns-resize'],
+        [rx, -ry, 'nesw-resize'],
+        [rx, 0, 'ew-resize'],
+        [rx, ry, 'nwse-resize'],
+        [0, ry, 'ns-resize'],
+        [-rx, ry, 'nesw-resize'],
+        [-rx, 0, 'ew-resize'],
+      ];
+      const postInput = (input) =>
+        evaluate('port.postMessage(' + JSON.stringify({ ...hover, ...input }) + ')');
+      let hoverEpoch = 100;
+      for (const [dx, dy, cursor] of handles) {
+        const epoch = ++hoverEpoch;
+        await postInput({ point: [0.5 + dx, 0.5 + dy], hoverEpoch: epoch });
+        const reply = await wait(
+          (m) =>
+            m.type === 'stage-viewport-hover' &&
+            m.configurationId === space &&
+            m.hoverEpoch === epoch,
+          'Canvas resize handle ' + cursor,
+        );
+        assert.equal(reply.cursor, cursor);
+      }
+      const hostDrag = async (start, end, modifiers, previous, label) => {
+        const input = { ...modifiers, pointerId: 77, button: 0 };
+        await postInput({ ...input, kind: 'down', point: start, buttons: 1 });
+        const began = await wait(
+          (m) =>
+            m.type === 'stage-viewport-drag' &&
+            m.configurationId === space &&
+            m.phase === 'begin' &&
+            Number(m.dragId) > Number(previous),
+          label + ' begin',
+        );
+        await postInput({ ...input, kind: 'move', point: end, buttons: 1 });
+        await wait(
+          (m) =>
+            m.type === 'stage-viewport-drag' && m.dragId === began.dragId && m.phase === 'update',
+          label + ' update',
+        );
+        await postInput({ ...input, kind: 'up', point: end, buttons: 0 });
+        return wait(
+          (m) =>
+            m.type === 'stage-viewport-drag' && m.dragId === began.dragId && m.phase === 'release',
+          label + ' release',
+        );
+      };
+      const edge = await hostDrag(
+        [0.5 + rx, 0.5],
+        [0.5 + rx + 40 / 1920, 0.5],
+        {},
+        abandoned.dragId,
+        'Canvas east edge',
+      );
+      assert.equal(edge.intent.kind, 'bounds');
+      assert.ok(Math.abs(edge.intent.bounds.width - 240) < 0.01);
+      assert.ok(Math.abs(edge.intent.bounds.height - 200) < 0.01);
+      await send({ type: 'set-stage-viewport-edit', configuration: null });
+      await configureManipulator();
+      const corner = await hostDrag(
+        [0.5 + rx, 0.5 + ry],
+        [0.5 + rx + 40 / 1920, 0.5 + ry + 10 / 1080],
+        { shiftKey: true, altKey: true },
+        edge.dragId,
+        'Canvas symmetric aspect lock',
+      );
+      assert.equal(corner.intent.kind, 'bounds');
+      for (const [key, expected] of Object.entries({ x: -140, y: -140, width: 280, height: 280 }))
+        assert.ok(Math.abs(corner.intent.bounds[key] - expected) < 0.01, key);
+      await send({ type: 'set-stage-viewport-edit', configuration: null });
+      await configureManipulator();
+      // Exterior rotation zones sit 18 logical pixels outward from the corner.
+      const dx = rx + 18 / Math.SQRT2 / width;
+      const dy = ry + 18 / Math.SQRT2 / height;
+      const rotation = await hostDrag(
+        [0.5 + dx, 0.5 + dy],
+        [0.5 - (dy * height) / width, 0.5 + (dx * width) / height],
+        {},
+        corner.dragId,
+        'Canvas exterior rotation',
+      );
+      assert.deepEqual(Object.keys(rotation.transform), ['rotationDeg']);
+      assert.ok(Math.abs(rotation.transform.rotationDeg[2] - 90) < 0.01);
+      console.log(
+        JSON.stringify({
+          space,
+          phase: 'canvas-manipulator',
+          handles: handles.length,
+          edge: edge.intent.bounds,
+          symmetric: corner.intent.bounds,
+          rotation: rotation.transform.rotationDeg,
+        }),
+      );
+      await send({ type: 'set-stage-viewport-edit', configuration: null });
       const pivotDocument = makeDocument(space);
       pivotDocument.revision = sha(revision + 'pivot');
       const pivotBase = await send({
@@ -1150,7 +1265,7 @@ async function main() {
         type: 'set-stage-viewport-edit',
         configuration: { ...config, revision, pivotEdit: true },
       });
-      const firstPivot = await dragAgain(x, y, 24, 12, abandoned.dragId, 'pivot first');
+      const firstPivot = await dragAgain(x, y, 24, 12, rotation.dragId, 'pivot first');
       assert.deepEqual(Object.keys(firstPivot.transform).sort(), ['pivot', 'position']);
       const secondPivot = await dragAgain(x + 24, y + 12, 12, 6, firstPivot.dragId, 'pivot queued');
       assert.deepEqual(Object.keys(secondPivot.transform).sort(), ['pivot', 'position']);

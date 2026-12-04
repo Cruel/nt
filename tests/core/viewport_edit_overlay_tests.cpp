@@ -787,11 +787,22 @@ TEST_CASE("Canvas rotation and scale are local under nonuniform parent scale", "
     });
     REQUIRE(parent != stage.nodes.end());
     parent->authored_transform.position = {70, 44, 0};
+    const auto camera = std::ranges::find_if(stage.nodes, [](const auto& node) {
+        return node.authored.path == StageNodePath{id<StageNodeId>("camera")};
+    });
+    REQUIRE(camera != stage.nodes.end());
+    camera->authored_transform.position = {3, -4, 0};
+    camera->authored_transform.rotation = euler_yxz_degrees({0, 0, 23});
+    camera->authored_transform.scale = {2, 2, 1};
+    const auto mounted_child = std::ranges::find_if(
+        stage.nodes, [&](const auto& node) { return node.key == fixture.child; });
+    REQUIRE(mounted_child != stage.nodes.end());
+    mounted_child->canvas.zpos = 30;
+    mounted_child->canvas.zzoom = false;
     const auto output =
         evaluate_canvas_output(stage, snapshot.outputs.front(), {0, 0, 100, 100}, {});
     REQUIRE(output);
-    const auto* child = fixture.occurrences.resolve(fixture.child);
-    REQUIRE(child);
+    const auto* child = &*mounted_child;
     const auto pose = std::ranges::find_if(output.value().evaluated_nodes, [&](const auto& node) {
         return node.occurrence == child->occurrence;
     });
@@ -802,11 +813,17 @@ TEST_CASE("Canvas rotation and scale are local under nonuniform parent scale", "
     REQUIRE(view);
     const auto center =
         transform_point(*view, transform_point(pose->transform.world, pose->transform.local.pivot));
+    const auto projected_basis = multiply(*view, pose->transform.world);
+    const auto along = [&](Vec3 axis, float distance) {
+        const auto direction = transform_vector(projected_basis, axis);
+        const auto length = std::hypot(direction.x, direction.y);
+        return Vec2{center.x + distance * direction.x / length,
+                    center.y + distance * direction.y / length};
+    };
     ViewportEditOverlay overlay;
     REQUIRE(overlay.begin_canvas_move(stage, output.value(), child->occurrence,
-                                      {center.x + 10, center.y}, 1,
-                                      {EditTool::Rotate, EditAxis::Z}));
-    REQUIRE(overlay.update({center.x, center.y + 10}, 1));
+                                      along({1, 0, 0}, 10), 1, {EditTool::Rotate, EditAxis::Z}));
+    REQUIRE(overlay.update(along({0, 1, 0}, 10), 1));
     const auto rotation = overlay.samples(1).at(child->occurrence);
     REQUIRE(rotation.rotation);
     CHECK_FALSE(rotation.position);
@@ -822,7 +839,7 @@ TEST_CASE("Canvas rotation and scale are local under nonuniform parent scale", "
 
     REQUIRE(overlay.begin_canvas_move(stage, output.value(), child->occurrence,
                                       {center.x, center.y}, 2, {EditTool::Scale, EditAxis::X}));
-    REQUIRE(overlay.update({center.x, center.y + 25}, 2));
+    REQUIRE(overlay.update(along({1, 0, 0}, 25), 2));
     const auto scale = overlay.samples(2).at(child->occurrence);
     REQUIRE(scale.scale);
     CHECK(scale.scale->x == Approx(std::exp(.5f)));
@@ -839,6 +856,18 @@ TEST_CASE("Canvas Pivot Edit preserves projected pixels under parallax and pendi
     Fixture fixture;
     auto snapshot = fixture.occurrences.snapshot();
     auto& stage = snapshot.stages.front();
+    const auto camera = std::ranges::find_if(stage.nodes, [](const auto& node) {
+        return node.authored.path == StageNodePath{id<StageNodeId>("camera")};
+    });
+    REQUIRE(camera != stage.nodes.end());
+    camera->authored_transform.position = {3, -4, 0};
+    camera->authored_transform.rotation = euler_yxz_degrees({0, 0, 23});
+    camera->authored_transform.scale = {2, 2, 1};
+    const auto parent = std::ranges::find_if(stage.nodes, [](const auto& node) {
+        return node.authored.path == StageNodePath{id<StageNodeId>("parent")};
+    });
+    REQUIRE(parent != stage.nodes.end());
+    parent->authored_transform.position = {70, 44, 0};
     auto child = std::ranges::find_if(stage.nodes,
                                       [&](const auto& node) { return node.key == fixture.child; });
     REQUIRE(child != stage.nodes.end());
@@ -876,6 +905,22 @@ TEST_CASE("Canvas Pivot Edit preserves projected pixels under parallax and pendi
             }
         };
         assert_anchored(moved.value());
+        const auto screen_pivot = [&](const CanvasStageOutputFrame& frame) {
+            const auto pose = std::ranges::find_if(frame.evaluated_nodes, [&](const auto& node) {
+                return node.occurrence == occurrence;
+            });
+            REQUIRE(pose != frame.evaluated_nodes.end());
+            const auto view =
+                canvas_view_matrix(frame.projection, frame.camera_world, frame.viewport,
+                                   child->canvas.zpos, child->canvas.zzoom);
+            REQUIRE(view);
+            return transform_point(
+                *view, transform_point(pose->transform.world, pose->transform.local.pivot));
+        };
+        const auto initial_pivot = screen_pivot(base.value());
+        const auto moved_pivot = screen_pivot(moved.value());
+        CHECK(moved_pivot.x - initial_pivot.x == Approx(15).margin(.0001));
+        CHECK(moved_pivot.y - initial_pivot.y == Approx(8).margin(.0001));
         const auto uncompensated = output({{occurrence, TransformOverride{.pivot = first->pivot}}});
         REQUIRE(uncompensated);
         CHECK(uncompensated.value().sprites.front().corners[0] !=
@@ -890,6 +935,9 @@ TEST_CASE("Canvas Pivot Edit preserves projected pixels under parallax and pendi
         const auto twice = output(overlay.displayed_samples(1));
         REQUIRE(twice);
         assert_anchored(twice.value());
+        const auto twice_pivot = screen_pivot(twice.value());
+        CHECK(twice_pivot.x - initial_pivot.x == Approx(30).margin(.0001));
+        CHECK(twice_pivot.y - initial_pivot.y == Approx(20).margin(.0001));
         REQUIRE(overlay.rebind(snapshot, 1, 2, {"pivot-a"}));
         CHECK(overlay.displayed_samples(2).at(occurrence) == *second);
         REQUIRE(overlay.begin_canvas_move(stage, twice.value(), occurrence, {80, 70}, 2,
