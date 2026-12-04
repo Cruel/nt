@@ -1,3 +1,4 @@
+# Runtime/player programs only. Editor preview programs have a separate manifest.
 set(NOVELTEA_SHADER_PROGRAMS
     triangle vs_triangle.sc fs_triangle.sc
     quad     vs_quad.sc     fs_quad.sc

@@ -187,7 +187,14 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     StageInputController m_focused_stage_input;
     std::optional<FocusedStageToolingSample> m_focused_stage_samples;
     std::optional<RealizedStageFrame> m_focused_stage_sampled_frame;
-    std::optional<std::pair<std::uint64_t, FocusedStageOverlayDraw>> m_focused_stage_overlay;
+    struct FocusedStageOverlayRegistration {
+        std::uint64_t generation;
+        std::string project_instance_id;
+        std::string record_id;
+        std::string lease_id;
+        FocusedStageOverlayDraw draw;
+    };
+    std::optional<FocusedStageOverlayRegistration> m_focused_stage_overlay;
     StageTransitionBackend m_stage_transitions;
     AudioSystem m_audio;
     PresentationSettings m_presentation_settings{};

@@ -1,17 +1,24 @@
 import type { StageViewportEvent } from '../../shared/preview-protocol';
 
-const listeners = new Map<string, (event: StageViewportEvent) => boolean | void>();
+type Listener = (event: StageViewportEvent) => boolean | void;
+const listeners = new Map<string, Set<Listener>>();
 
 export function subscribeStageViewportEvents(
   routeId: string,
   listener: (event: StageViewportEvent) => boolean | void,
 ) {
-  listeners.set(routeId, listener);
+  const group = listeners.get(routeId) ?? new Set<Listener>();
+  group.add(listener);
+  listeners.set(routeId, group);
   return () => {
-    if (listeners.get(routeId) === listener) listeners.delete(routeId);
+    group.delete(listener);
+    if (!group.size && listeners.get(routeId) === group) listeners.delete(routeId);
   };
 }
 
 export function dispatchStageViewportEvent(routeId: string, event: StageViewportEvent): boolean {
-  return event.routeId === routeId && listeners.get(routeId)?.(event) === true;
+  if (event.routeId !== routeId) return false;
+  let handled = false;
+  for (const listener of listeners.get(routeId) ?? []) if (listener(event) === true) handled = true;
+  return handled;
 }

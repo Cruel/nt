@@ -6,11 +6,52 @@ import {
   isPreviewDocument,
   isPreviewToEditorMessage,
   isRuntimeDebugSnapshot,
+  isStageViewportHoverInput,
   validatePreviewHandshake,
   type EnginePreviewSession,
 } from '../../shared/preview-protocol';
 
 describe('preview protocol validation', () => {
+  it('validates bounded hover samples and scoped closed-enum cursor replies', () => {
+    const sample = {
+      kind: 'hover',
+      configurationId: 'edit',
+      routeId: 'lease',
+      point: [0, 1],
+      hoverEpoch: 1,
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      spaceKey: false,
+    };
+    expect(isStageViewportHoverInput(sample)).toBe(true);
+    for (const bad of [
+      { point: [0, Infinity] },
+      { point: [1.01, 0] },
+      { hoverEpoch: -1 },
+      { hoverEpoch: 1.2 },
+      { configurationId: '' },
+      { altKey: 0 },
+    ])
+      expect(isStageViewportHoverInput({ ...sample, ...bad })).toBe(false);
+    const reply = {
+      version: 1,
+      type: 'stage-viewport-hover',
+      configurationId: 'edit',
+      routeId: 'lease',
+      hoverEpoch: 1,
+      cursor: 'nwse-resize',
+    };
+    expect(isPreviewToEditorMessage(reply)).toBe(true);
+    for (const bad of [
+      { cursor: 'pointer' },
+      { hoverEpoch: 0 },
+      { hoverEpoch: Infinity },
+      { routeId: '' },
+    ])
+      expect(isPreviewToEditorMessage({ ...reply, ...bad })).toBe(false);
+  });
   it('admits only revision-bound, unique direct Stage transform deltas', () => {
     const transform = {
       nodeAddress: { compositionInstances: [], terminal: ['sprite'] },

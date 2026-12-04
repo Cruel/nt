@@ -47,7 +47,7 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
     (key: string | undefined) => selectNodes(key ? [key] : []),
     [selectNodes],
   );
-  const [edit, setEdit] = useState(false);
+  const [edit, setEdit] = useState(true);
   const [lease, setLease] = useState<PreviewHostLease | null>(null);
   const [proof, setProof] = useState<{
     result: AppliedPreviewDocumentResult;
@@ -175,6 +175,7 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
         .catch(() => undefined);
     };
     const unsubscribe = subscribeStageViewportEvents(lease.leaseId, (event) => {
+      if (event.type === 'stage-viewport-hover') return;
       const configuration = configRef.current;
       if (disposed || !configuration || event.configurationId !== configuration.configurationId)
         return;

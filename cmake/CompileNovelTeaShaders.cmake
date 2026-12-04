@@ -1,5 +1,6 @@
 include("${CMAKE_CURRENT_LIST_DIR}/NovelTeaShaderManifest.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NovelTeaShaders.cmake")
+noveltea_select_shader_programs(NOVELTEA_SHADER_PROGRAMS)
 
 if(NOT DEFINED NOVELTEA_SHADER_SOURCE_DIR)
     set(NOVELTEA_SHADER_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../engine/shaders/bgfx")

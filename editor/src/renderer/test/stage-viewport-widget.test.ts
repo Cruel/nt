@@ -90,6 +90,57 @@ function harness() {
 }
 
 describe('Stage viewport widget gesture transport', () => {
+  it('forwards only valid scoped hover samples and emits a closed cursor reply', () => {
+    const h = harness();
+    h.configure(true);
+    h.ccall.mockReturnValue('grab');
+    const input = {
+      version: 1,
+      type: 'stage-viewport-input',
+      kind: 'hover',
+      configurationId: 'config',
+      routeId: 'lease',
+      point: [0.25, 0.75],
+      hoverEpoch: 4,
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      spaceKey: true,
+    };
+    h.ccall.mockClear();
+    for (const bad of [
+      { ...input, routeId: 'old' },
+      { ...input, configurationId: 'old' },
+      { ...input, point: [NaN, 0] },
+      { ...input, point: [-0.1, 1] },
+      { ...input, hoverEpoch: 0 },
+      { ...input, hoverEpoch: 1.5 },
+      { ...input, shiftKey: 'yes' },
+    ])
+      h.api.applyStageHostInput(bad);
+    expect(h.ccall).not.toHaveBeenCalled();
+    expect(h.send).not.toHaveBeenCalled();
+    h.api.applyStageHostInput(input);
+    expect(h.ccall).toHaveBeenLastCalledWith(
+      'noveltea_viewport_edit_hover',
+      'string',
+      ['number', 'number', 'number'],
+      [0.25, 0.75, 16],
+    );
+    expect(h.send).toHaveBeenLastCalledWith({
+      version: 1,
+      type: 'stage-viewport-hover',
+      configurationId: 'config',
+      routeId: 'lease',
+      hoverEpoch: 4,
+      cursor: 'grab',
+    });
+    h.send.mockClear();
+    h.ccall.mockReturnValue('url(unsafe)');
+    h.api.applyStageHostInput({ ...input, hoverEpoch: 5 });
+    expect(h.send).not.toHaveBeenCalled();
+  });
   it('routes Shift toggle, marquee, grouped release, and the next bounds gesture through native exports', () => {
     const h = harness();
     h.configure(true);

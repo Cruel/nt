@@ -723,9 +723,34 @@ resources, without changing authored camera nodes, offscreen RenderSurface
 producers, gameplay picking, or Command History. Preview mode clears the
 overlay and restores authored cameras and interactive keyboard/pointer input.
 
-`NOVELTEA_ENABLE_EDITOR_VIEWPORT` links the overlay and its WASM exports
-into the editor-preview application, not the player target. The native
-backend exposes a general disposable focused Stage sampling seam. The
+`StageEditor` opens in Edit. The registration at
+`EngineTooling::set_focused_stage_overlay` is the existing generic engine
+tooling seam, not a new editor renderer implementation. It is bound to the
+admitted Project, Stage, lease (route ID), and native generation. Updating the
+same registration advances its generation without canceling gameplay or Layout
+pointer state again. The bridge retains readable occurrence addresses separately
+from writable authored paths and rebinds the pending speculative suffix after
+successful focused-document publication; rejection does not replace the admitted
+selection. Leaving Edit explicitly clears the registration and workspace lens.
+
+Idle pointer motion uses the unacknowledged direct iframe MessageChannel,
+coalesced to the newest normalized point per animation frame. The
+`stage-viewport-input` hover variant carries a positive safe-integer
+`hoverEpoch`, finite coordinates in [0, 1], and modifier booleans.
+`stage-viewport-hover` returns only the scoped epoch and a closed cursor enum.
+The host surface rejects replies outside the current route, configuration, and
+epoch; pointer leave, gesture takeover, configuration changes, and Preview
+invalidate the epoch immediately. Applying a cursor updates the DOM style
+without a React render or an Electron main-process request.
+
+`NOVELTEA_ENABLE_EDITOR_VIEWPORT` links the concrete overlay and its WASM exports
+into the editor-preview application, not the player target. Release symbol
+audits distinguish the existing generic EngineTooling registration and disposable
+sampling seam from the concrete editor-preview overlay implementation and exports.
+Editor-only shader programs use the separate `NovelTeaEditorShaderManifest.cmake`,
+the `editor-shaders` cache kind, and the private editor-preview asset tree at
+`/assets/system/editor-viewport`; runtime staging copies only the runtime manifest.
+The
 Electron main process recognizes Edit using the focused preview frame's
 session origin/token and Edit marker before consuming shortcuts. Interactive
 preview frames retain keyboard input.
@@ -893,7 +918,21 @@ acknowledgment; a revision-preserving working-source import probe does not
 discard their samples. Confirmed external changes and uncertain import
 failures still invalidate the gesture queue.
 It also exercises widget acknowledgments, stale-base rejection, real pointer
-gesture retirement, and full replacement after rejection. This is not a
+gesture retirement, selection pixel readback, native hover, Preview transition,
+and full replacement after rejection. To exercise the real reference-B World
+Stage (including the Layout surface, images, and material), additionally export
+and extract a native package, and pass the extracted directory to the witness:
+
+```sh
+build/cli/linux/noveltea --project tests/projects/spatial-reference-b \
+  package export --output /tmp/reference-b.ntpackage --allow-localization-warnings
+cmake -E make_directory /tmp/reference-b
+(cd /tmp/reference-b && cmake -E tar xf /tmp/reference-b.ntpackage)
+xvfb-run -a pnpm -C editor exec electron scripts/certify-stage-transform-delta.cjs \
+  ../build/web-editor-preview/apps/editor_preview /tmp/reference-b
+```
+
+This is not a
 packaged-editor or large-Project performance qualification; see the
 [#676 scale and acceptance report](../project/SPATIAL_EDIT_PERFORMANCE_676.md).
 

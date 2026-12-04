@@ -140,6 +140,7 @@ public:
     [[nodiscard]] static core::StageViewOverrides
     focused_stage_workspace_views(const Engine& engine);
     [[nodiscard]] static bool set_focused_stage_overlay(Engine& engine, std::uint64_t generation,
+                                                        std::string_view lease_id,
                                                         FocusedStageOverlayDraw draw);
     static void clear_focused_stage_overlay(Engine& engine) noexcept;
     [[nodiscard]] static const RealizedStageFrame*

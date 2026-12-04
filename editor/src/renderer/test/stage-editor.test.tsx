@@ -116,7 +116,7 @@ describe('Stage editor viewport command boundary', () => {
     project.compositions.panel = {
       id: 'panel',
       label: 'Panel',
-      data: { kind: 'composition', nodes: [] },
+      data: { kind: 'composition', nodes: [{ id: 'leaf' }] },
     };
     project.assets.logo = {
       id: 'logo',
@@ -258,8 +258,8 @@ describe('Stage editor viewport command boundary', () => {
 
   it('commits a native projected Composition drop in one undoable Stage command', async () => {
     render(<StageEditor tab={tab} />);
+    expect(screen.getByRole('button', { name: 'Edit' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const config = await editConfiguration();
     const event = {
       version: 1 as const,
@@ -294,6 +294,28 @@ describe('Stage editor viewport command boundary', () => {
       }),
     );
     expect(useCommandStore.getState().history.entries).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'leaf (read-only)' }));
+    await waitFor(() =>
+      expect(host.configure.mock.lastCall?.[0]).toMatchObject({
+        selectionPath: ['panel', 'composition:', 'leaf'],
+        nodePath: [],
+      }),
+    );
+    const readonly = host.configure.mock.lastCall![0]!;
+    act(() =>
+      emit(readonly, 'readonly', { phase: 'begin', nodePath: ['panel', 'composition:', 'leaf'] }),
+    );
+    expect(host.finish).toHaveBeenCalledWith(readonly.configurationId, 'readonly');
+    expect(useCommandStore.getState().history.entries).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    await waitFor(() => expect(host.configure.mock.lastCall?.[0]).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await waitFor(() =>
+      expect(host.configure.mock.lastCall?.[0]).toMatchObject({
+        selectionPath: ['panel', 'composition:', 'leaf'],
+        nodePath: [],
+      }),
+    );
     await act(async () => {
       expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
     });

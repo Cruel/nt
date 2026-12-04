@@ -4572,12 +4572,10 @@ void Engine::Impl::render()
                 m_renderer.draw_stage_canvas(output.underlay, output.viewport,
                                              WorldCompositionPass::GameUiUnderlay);
         }
-        if (m_focused_stage_overlay && &stage_backend == &m_focused_stage &&
-            !m_preview_host.focused_content_owner().room_adapter &&
-            m_focused_stage_overlay->first == m_focused_stage.generation()) {
+        if (&stage_backend == &m_focused_stage && focused_stage_edit_active()) {
             const auto* frame = tooling_stage_frame ? &*tooling_stage_frame : stage_frame;
             if (frame) {
-                const auto batch = m_focused_stage_overlay->second(*frame);
+                const auto batch = m_focused_stage_overlay->draw(*frame);
                 m_renderer.draw_stage_canvas(batch,
                                              {0, 0, frame->viewport.width, frame->viewport.height},
                                              WorldCompositionPass::GameUiUnderlay);
@@ -5105,12 +5103,21 @@ void EngineTooling::clear_focused_stage_samples(Engine& engine) noexcept
 }
 
 bool EngineTooling::set_focused_stage_overlay(Engine& engine, std::uint64_t generation,
+                                              std::string_view lease_id,
                                               FocusedStageOverlayDraw draw)
 {
     const auto view = focused_stage_view(engine);
-    if (!view || view->generation != generation || !draw)
+    if (!view || view->generation != generation || lease_id.empty() || !draw)
         return false;
-    engine.m_impl->m_focused_stage_overlay.emplace(generation, std::move(draw));
+    auto& registered = engine.m_impl->m_focused_stage_overlay;
+    if (registered && registered->project_instance_id == view->project_instance_id &&
+        registered->record_id == view->record_id && registered->lease_id == lease_id) {
+        registered->generation = generation;
+        return true;
+    }
+    registered.emplace(Engine::Impl::FocusedStageOverlayRegistration{
+        generation, view->project_instance_id, view->record_id, std::string(lease_id),
+        std::move(draw)});
     engine.m_impl->m_focused_stage_input.cancel();
     engine.m_impl->m_runtime_ui.cancel_layout_surface_pointer();
     engine.m_impl->m_runtime_ui.cancel_mouse_input();
@@ -5119,10 +5126,12 @@ bool EngineTooling::set_focused_stage_overlay(Engine& engine, std::uint64_t gene
 
 bool Engine::Impl::focused_stage_edit_active() const noexcept
 {
+    const auto& owner = m_preview_host.focused_content_owner();
     return m_preview_widget && m_focused_stage_overlay &&
-           m_focused_stage_overlay->first == m_focused_stage.generation() &&
-           m_preview_host.focused_content_owner().kind == host::FocusedContentKind::Stage &&
-           !m_preview_host.focused_content_owner().room_adapter;
+           m_focused_stage_overlay->generation == m_focused_stage.generation() &&
+           m_focused_stage_overlay->project_instance_id == owner.project_instance_id &&
+           m_focused_stage_overlay->record_id == owner.record_id &&
+           owner.kind == host::FocusedContentKind::Stage && !owner.room_adapter;
 }
 
 void EngineTooling::clear_focused_stage_overlay(Engine& engine) noexcept

@@ -13,14 +13,25 @@ endif()
 cmake_path(SET NOVELTEA_ENGINE_ASSET_SOURCE NORMALIZE
            "${CMAKE_CURRENT_LIST_DIR}/../engine/assets/system")
 if(EXISTS "${NOVELTEA_ENGINE_ASSET_SOURCE}")
-    file(COPY "${NOVELTEA_ENGINE_ASSET_SOURCE}/" DESTINATION "${_tmp}/system")
+    file(COPY "${NOVELTEA_ENGINE_ASSET_SOURCE}/" DESTINATION "${_tmp}/system"
+        PATTERN "shaders" EXCLUDE PATTERN "editor-viewport" EXCLUDE)
 endif()
 
 set(_system_font_source "${NOVELTEA_ENGINE_ASSET_SOURCE}/fonts/LiberationSans.ttf")
 if(NOT EXISTS "${_system_font_source}")
     message(FATAL_ERROR "Missing required NovelTea system font: ${_system_font_source}")
 endif()
-file(COPY "${NOVELTEA_SHADER_ASSET_SOURCE}/shaders" DESTINATION "${_tmp}/system")
+include("${CMAKE_CURRENT_LIST_DIR}/StageNovelTeaShaders.cmake")
+set(NOVELTEA_SHADER_SET runtime)
+if(NOT NOVELTEA_SHADER_VARIANTS)
+    # Legacy callers stage all variants present in the prebuilt runtime tree.
+    foreach(_variant glsl-330 essl-300 metal)
+        if(IS_DIRECTORY "${NOVELTEA_SHADER_ASSET_SOURCE}/shaders/bgfx/${_variant}")
+            list(APPEND NOVELTEA_SHADER_VARIANTS "${_variant}")
+        endif()
+    endforeach()
+endif()
+noveltea_stage_shader_programs("${NOVELTEA_SHADER_ASSET_SOURCE}" "${_tmp}/system")
 
 set(_transition_template
     "${NOVELTEA_PROJECT_ASSET_SOURCE}/projects/runtime_transition_readback.template.json")

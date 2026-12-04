@@ -37,7 +37,10 @@ const stagedSystemRoot = path.join(root, 'android', 'app', 'build', 'generated',
 await stat(stagedSystemRoot).catch(() => {
   throw new Error('Build the Android player template once before packaging its staged system assets.');
 });
-await cp(stagedSystemRoot, path.join(source, 'android', 'prebuilt-system'), { recursive: true });
+await cp(stagedSystemRoot, path.join(source, 'android', 'prebuilt-system'), {
+  recursive: true,
+  filter: (entry) => !['shaders', 'editor-viewport'].includes(path.relative(stagedSystemRoot, entry).split(path.sep)[0]),
+});
 const shaderCandidates = [
   path.join(root, 'android', 'app', 'build', 'generated', 'noveltea', 'shaders'),
   path.join(root, 'build', 'prebuilt-shader-assets'),
@@ -58,7 +61,17 @@ const prebuiltShaders = await (async () => {
   }
   throw new Error('Build the Android player template once before packaging or provide build/prebuilt-shader-assets with certified essl-300 shader assets.');
 })();
-await cp(prebuiltShaders, path.join(source, 'android', 'prebuilt-shaders'), { recursive: true });
+const shaderStage = spawnSync('cmake', [
+  '-DNOVELTEA_SHADER_SET=runtime',
+  '-DNOVELTEA_SHADER_VARIANTS=essl-300',
+  `-DNOVELTEA_SHADER_ASSET_SOURCE=${prebuiltShaders}`,
+  `-DNOVELTEA_SHADER_ASSET_DESTINATION=${path.join(source, 'android', 'prebuilt-shaders')}`,
+  '-P', path.join(root, 'cmake', 'StageNovelTeaShaders.cmake'),
+], { encoding: 'utf8' });
+if (shaderStage.status !== 0) throw new Error(`Android runtime shader staging failed: ${shaderStage.stderr || shaderStage.stdout}`);
+// Packaged Android templates supply the already staged system tree to Gradle.
+await cp(path.join(source, 'android', 'prebuilt-shaders', 'shaders'),
+  path.join(source, 'android', 'prebuilt-system', 'shaders'), { recursive: true });
 await mkdir(path.join(source, 'android', 'tools'), { recursive: true });
 await cp(path.resolve(bundletoolArg), path.join(source, 'android', 'tools', 'bundletool-1.18.1.jar'));
 await chmod(path.join(source, 'android', 'gradlew'), 0o755);

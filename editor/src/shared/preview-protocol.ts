@@ -52,6 +52,16 @@ export type StageViewportInput = {
       spaceKey?: boolean;
     }
   | { kind: 'wheel'; point: [number, number]; delta: number }
+  | {
+      kind: 'hover';
+      point: [number, number];
+      hoverEpoch: number;
+      shiftKey: boolean;
+      ctrlKey: boolean;
+      altKey: boolean;
+      metaKey: boolean;
+      spaceKey: boolean;
+    }
   | { kind: 'drop'; point: [number, number]; record: CanvasDropRecord }
   | { kind: 'fly'; delta: [number, number, number] }
   | { kind: 'cancel' }
@@ -128,10 +138,52 @@ export type StageViewportDropEvent = {
   record: CanvasDropRecord;
   point: [number, number];
 };
+export const STAGE_VIEWPORT_CURSORS = [
+  'default',
+  'move',
+  'grab',
+  'grabbing',
+  'ew-resize',
+  'ns-resize',
+  'nesw-resize',
+  'nwse-resize',
+  'crosshair',
+] as const;
+export type StageViewportCursor = (typeof STAGE_VIEWPORT_CURSORS)[number];
+export type StageViewportHoverEvent = {
+  version: 1;
+  type: 'stage-viewport-hover';
+  configurationId: string;
+  routeId: string;
+  hoverEpoch: number;
+  cursor: StageViewportCursor;
+};
+export function isStageViewportHoverInput(
+  value: unknown,
+): value is Extract<StageViewportInput, { kind: 'hover' }> {
+  return (
+    isRecord(value) &&
+    value.kind === 'hover' &&
+    typeof value.configurationId === 'string' &&
+    value.configurationId.length > 0 &&
+    typeof value.routeId === 'string' &&
+    value.routeId.length > 0 &&
+    typeof value.hoverEpoch === 'number' &&
+    Number.isSafeInteger(value.hoverEpoch) &&
+    value.hoverEpoch > 0 &&
+    Array.isArray(value.point) &&
+    value.point.length === 2 &&
+    value.point.every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1) &&
+    ['shiftKey', 'ctrlKey', 'altKey', 'metaKey', 'spaceKey'].every(
+      (key) => typeof value[key] === 'boolean',
+    )
+  );
+}
 export type StageViewportEvent =
   | StageViewportDragEvent
   | StageViewportSelectionEvent
-  | StageViewportDropEvent;
+  | StageViewportDropEvent
+  | StageViewportHoverEvent;
 
 function isViewportPath(value: unknown, allowComposition = false): value is string[] {
   return (
@@ -2818,6 +2870,18 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
     return false;
   }
   switch (value.type) {
+    case 'stage-viewport-hover':
+      return (
+        typeof value.configurationId === 'string' &&
+        value.configurationId.length > 0 &&
+        typeof value.routeId === 'string' &&
+        value.routeId.length > 0 &&
+        typeof value.hoverEpoch === 'number' &&
+        Number.isSafeInteger(value.hoverEpoch) &&
+        value.hoverEpoch > 0 &&
+        typeof value.cursor === 'string' &&
+        STAGE_VIEWPORT_CURSORS.some((cursor) => cursor === value.cursor)
+      );
     case 'stage-viewport-drop':
       return (
         typeof value.configurationId === 'string' &&

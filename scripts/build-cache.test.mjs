@@ -68,6 +68,56 @@ test('dependency fingerprints survive worktree relocation and reject recipe/tool
     assert.notEqual(digest(first), digest(second));
 });
 
+test('editor shaders require opt-in, use a separate cache, and never enter runtime staging', {
+    skip: process.platform !== 'linux' || spawnSync('cmake', ['--version']).status !== 0,
+}, t => {
+    const { root, cache, build } = fixture(t);
+    const source = fileURLToPath(new URL('../', import.meta.url));
+    const compiler = join(root, 'shaderc');
+    const includes = join(root, 'include');
+    mkdirSync(includes);
+    writeFileSync(join(includes, 'bgfx_shader.sh'), '');
+    // A deterministic compiler stand-in exercises the real CMake recipes
+    // and cache publication. Native/Web builds separately compile real shaders.
+    writeFileSync(compiler, '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do\n  if [ "$1" = "-o" ]; then printf shader > "$2"; exit 0; fi\n  shift\ndone\nexit 1\n', { mode: 0o755 });
+    const materialize = (kind, enabled, output) => spawnSync(process.execPath, [
+        script, 'materialize-shaders', '--kind=' + kind, '--root=' + cache,
+        '--source=' + source, '--build=' + build, '--output=' + output,
+        '--option=-DNOVELTEA_CLI_EXECUTABLE=' + compiler,
+        '--option=-DNOVELTEA_BGFX_SHADER_INCLUDE_DIR=' + includes,
+        '--option=-DNOVELTEA_SHADER_VARIANTS=glsl-330',
+        '--option=-DNOVELTEA_ENABLE_EDITOR_VIEWPORT=' + enabled,
+    ], { encoding: 'utf8' });
+    const runtime = join(root, 'runtime');
+    const editor = join(root, 'editor');
+    const relativeShader = 'shaders/bgfx/glsl-330/editor_world_solid.fs.bin';
+    assert.notEqual(materialize('editor-shaders', 'OFF', editor).status, 0);
+    const positive = materialize('editor-shaders', 'ON', editor);
+    assert.equal(positive.status, 0, positive.stderr);
+    assert.ok(existsSync(join(editor, relativeShader)));
+    assert.ok(!existsSync(join(editor, 'shaders/bgfx/glsl-330/quad.fs.bin')));
+    const ordinary = materialize('shaders', 'OFF', runtime);
+    assert.equal(ordinary.status, 0, ordinary.stderr);
+    assert.ok(existsSync(join(runtime, 'shaders/bgfx/glsl-330/quad.fs.bin')));
+    assert.ok(!existsSync(join(runtime, relativeShader)));
+    assert.ok(existsSync(join(cache, 'dependencies', 'editor-shaders')));
+    assert.ok(existsSync(join(cache, 'dependencies', 'shaders')));
+    writeFileSync(join(runtime, relativeShader), 'stale');
+    const stage = join(root, 'stage');
+    const staged = spawnSync('cmake', [
+        '-DNOVELTEA_SHADER_SET=runtime', '-DNOVELTEA_SHADER_VARIANTS=glsl-330',
+        '-DNOVELTEA_SHADER_ASSET_SOURCE=' + runtime,
+        '-DNOVELTEA_SHADER_ASSET_DESTINATION=' + stage,
+        '-P', join(source, 'cmake', 'StageNovelTeaShaders.cmake'),
+    ], { encoding: 'utf8' });
+    assert.equal(staged.status, 0, staged.stderr);
+    assert.ok(existsSync(join(stage, 'shaders/bgfx/glsl-330/quad.fs.bin')));
+    assert.ok(!existsSync(join(stage, relativeShader)));
+    const warm = materialize('shaders', 'OFF', runtime);
+    assert.equal(warm.status, 0, warm.stderr);
+    assert.ok(!existsSync(join(runtime, relativeShader)));
+});
+
 test('publication is complete, reused, protected by references, and checked for corruption', t => {
     const { root, cache, build } = fixture(t);
     const secondBuild = join(root, 'second', 'build');

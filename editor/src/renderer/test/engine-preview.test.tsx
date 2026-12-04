@@ -190,6 +190,38 @@ describe('EnginePreview', () => {
     previewPort.postMessage(release);
     result.current.sendStageInput(input);
     expect(editorPort.sent.at(-1)).toMatchObject({ type: 'stage-viewport-input', ...input });
+    const hover: StageViewportInput = {
+      kind: 'hover',
+      configurationId: config.configurationId,
+      routeId: config.routeId,
+      point: [0.4, 0.6],
+      hoverEpoch: 3,
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      spaceKey: false,
+    };
+    const sameOwner = result.current.setStageViewportEdit({ ...config, tool: 'rotate' });
+    const pendingCount = editorPort.sent.length;
+    result.current.sendStageInput(hover);
+    expect(editorPort.sent).toHaveLength(pendingCount);
+    await resolveLatest(editorPort, previewPort, 'set-stage-viewport-edit');
+    await sameOwner;
+    result.current.sendStageInput(hover);
+    expect(editorPort.sent.at(-1)).toEqual({ version: 1, type: 'stage-viewport-input', ...hover });
+    expect(window.noveltea.getEnginePreviewSession).not.toHaveBeenCalled();
+    expect(window.noveltea.reloadEnginePreview).not.toHaveBeenCalled();
+    const cursor = {
+      version: 1,
+      type: 'stage-viewport-hover',
+      configurationId: config.configurationId,
+      routeId: config.routeId,
+      hoverEpoch: 3,
+      cursor: 'grab',
+    };
+    previewPort.postMessage(cursor);
+    expect(onMessage).toHaveBeenLastCalledWith(cursor);
     onMessage.mockReturnValue(true);
     previewPort.postMessage({ ...release, dragId: 'accepted' });
     const sent = editorPort.sent.length;

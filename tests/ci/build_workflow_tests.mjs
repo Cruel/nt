@@ -887,6 +887,19 @@ test('Web editor preview verifies the actual devtools-off and devtools-on Emscri
   );
 });
 
+test('editor-only shaders use a separate CI artifact consumed exclusively by the editor preview', () => {
+  const producer = job('shader-assets');
+  assert.match(producer, /-DNOVELTEA_ENABLE_EDITOR_VIEWPORT=ON/);
+  assert.match(producer, /-DNOVELTEA_SHADER_SET=editor/);
+  const upload = step(producer, 'Upload editor viewport shaders separately');
+  assert.match(upload, /name: noveltea-editor-shader-assets/);
+  assert.match(upload, /path: build\/generated-assets\/editor-viewport/);
+  const download = step(job('web-preview'), 'Download editor viewport shader assets');
+  assert.match(download, /name: noveltea-editor-shader-assets/);
+  assert.match(download, /path: build\/prebuilt-shader-assets\/editor-viewport/);
+  assert.equal(workflow.match(/name: noveltea-editor-shader-assets/g)?.length, 2);
+});
+
 test('Build qualifies native devtools and Release restores the exact two Linux production variants', () => {
   const linux = job('linux-native-build');
   assert.match(step(linux, 'Verify native devtools composition'),

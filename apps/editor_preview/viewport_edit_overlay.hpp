@@ -25,6 +25,8 @@ struct EditOperation {
 [[nodiscard]] Vec3 authored_euler(core::Quaternion rotation);
 [[nodiscard]] std::optional<Vec2> project_world_point(const core::WorldStageOutputFrame& output,
                                                       Vec3 world);
+[[nodiscard]] std::optional<std::array<Vec2, 2>>
+project_world_segment(const core::WorldStageOutputFrame& output, Vec3 a, Vec3 b);
 [[nodiscard]] std::optional<Vec2> project_canvas_point(const core::CanvasStageOutputFrame& output,
                                                        Vec2 reference);
 

@@ -13,6 +13,7 @@ import {
   type DevtoolsDebugReport,
   type RuntimeFastForwardResult,
   isPreviewToEditorMessage,
+  isStageViewportHoverInput,
   validatePreviewHandshake,
 } from '../../shared/preview-protocol';
 import type { AssetProfilerWirePayload } from '../../shared/asset-profiler-protocol';
@@ -76,6 +77,7 @@ export function usePreviewTransport({
   const stageConfigRef = useRef<StageViewportEditConfig | null>(null);
   const stageConfigListeners = useRef(new Set<() => void>());
   const stageConfigSequence = useRef(0);
+  const stageConfigPending = useRef(false);
   const publishStageConfiguration = useCallback((configuration: StageViewportEditConfig | null) => {
     stageConfigRef.current = configuration;
     for (const listener of stageConfigListeners.current) listener();
@@ -88,6 +90,8 @@ export function usePreviewTransport({
     };
   }, []);
   const sendStageInput = useCallback((input: StageViewportInput) => {
+    if (input.kind === 'hover' && (stageConfigPending.current || !isStageViewportHoverInput(input)))
+      return;
     const configuration = stageConfigRef.current;
     if (
       configuration?.configurationId !== input.configurationId ||
@@ -109,6 +113,7 @@ export function usePreviewTransport({
 
   const cleanupPort = useCallback(() => {
     stageConfigSequence.current++;
+    stageConfigPending.current = false;
     publishStageConfiguration(null);
     for (const pending of pendingRef.current.values()) {
       window.clearTimeout(pending.timeout);
@@ -235,6 +240,18 @@ export function usePreviewTransport({
             }
           } else {
             pending.payload = message.result;
+            const configuration = stageConfigRef.current;
+            if (
+              configuration &&
+              message.result.disposition !== 'superseded' &&
+              message.result.kind === 'stage-preview' &&
+              configuration.projectInstanceId === message.result.projectInstanceId &&
+              configuration.recordId === message.result.recordId
+            ) {
+              // Even a same-revision full application can publish a new native
+              // Stage generation. No old hover reply may cross that boundary.
+              publishStageConfiguration({ ...configuration, revision: message.result.revision });
+            }
           }
         }
         if (message.type === 'command-result' || message.type === 'runtime-fast-forward-result') {
@@ -295,7 +312,7 @@ export function usePreviewTransport({
       window.clearTimeout(timer);
       window.removeEventListener('message', handleMessage);
     };
-  }, [cleanupPort, iframeRef, session, timeoutMs]);
+  }, [cleanupPort, iframeRef, session, timeoutMs, publishStageConfiguration]);
 
   const send = useCallback(
     <TResult = void>(
@@ -499,10 +516,23 @@ export function usePreviewTransport({
         ),
       setStageViewportEdit: async (configuration: StageViewportEditConfig | null) => {
         const sequence = ++stageConfigSequence.current;
+        stageConfigPending.current = true;
         // Keep the old surface until the replacement is acknowledged, but
         // revoke input immediately when leaving Edit.
         if (!configuration) {
           publishStageConfiguration(null);
+        } else if (stageConfigRef.current) {
+          const old = stageConfigRef.current;
+          // Invalidate hover immediately, without interrupting a same-owner
+          // gesture while its replacement configuration is in flight.
+          publishStageConfiguration(
+            old.routeId === configuration.routeId &&
+              old.configurationId === configuration.configurationId &&
+              old.projectInstanceId === configuration.projectInstanceId &&
+              old.recordId === configuration.recordId
+              ? { ...old }
+              : null,
+          );
         }
         const next = configuration ? { ...configuration, hostInput: true } : null;
         const startedAt = performance.now();
@@ -515,11 +545,14 @@ export function usePreviewTransport({
             });
         } catch (error) {
           if (sequence === stageConfigSequence.current) {
-            publishStageConfiguration(null);
+            stageConfigPending.current = false;
+            // A rejected replacement leaves the native admitted registration intact.
+            publishStageConfiguration(stageConfigRef.current && { ...stageConfigRef.current });
           }
           throw error;
         }
         if (sequence === stageConfigSequence.current) {
+          stageConfigPending.current = false;
           publishStageConfiguration(next);
         }
       },

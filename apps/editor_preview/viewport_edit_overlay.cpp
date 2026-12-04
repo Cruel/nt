@@ -74,6 +74,51 @@ std::optional<Vec2> project_world_point(const core::WorldStageOutputFrame& outpu
                 output.viewport.y + (1 - projected.y / w) * output.viewport.height / 2};
 }
 
+std::optional<std::array<Vec2, 2>> project_world_segment(const core::WorldStageOutputFrame& output,
+                                                         Vec3 a, Vec3 b)
+{
+    const auto matrix = core::multiply(output.matrices.projection, output.matrices.view);
+    const auto clip = [&](Vec3 p) {
+        const auto xyz = core::transform_point(matrix, p);
+        return std::array{xyz.x, xyz.y, xyz.z,
+                          matrix[3] * p.x + matrix[7] * p.y + matrix[11] * p.z + matrix[15]};
+    };
+    const auto start = clip(a), end = clip(b);
+    if (!std::ranges::all_of(start, [](float v) { return std::isfinite(v); }) ||
+        !std::ranges::all_of(end, [](float v) { return std::isfinite(v); }))
+        return std::nullopt;
+    float lo = 0, hi = 1;
+    const auto plane = [&](float x, float y) {
+        if (x < 0 && y < 0)
+            return false;
+        if (x < 0)
+            lo = std::max(lo, x / (x - y));
+        else if (y < 0)
+            hi = std::min(hi, x / (x - y));
+        return lo <= hi;
+    };
+    // Canonical camera depth is [-w,w]. Clip before perspective division.
+    if (!plane(start[3] + start[2], end[3] + end[2]) ||
+        !plane(start[3] - start[2], end[3] - end[2]) || !plane(start[3] - 1e-6f, end[3] - 1e-6f) ||
+        !plane(start[3] + start[0], end[3] + end[0]) ||
+        !plane(start[3] - start[0], end[3] - end[0]) ||
+        !plane(start[3] + start[1], end[3] + end[1]) ||
+        !plane(start[3] - start[1], end[3] - end[1]))
+        return std::nullopt;
+    const auto screen = [&](float t) {
+        const auto x = std::lerp(start[0], end[0], t);
+        const auto y = std::lerp(start[1], end[1], t);
+        const auto w = std::lerp(start[3], end[3], t);
+        return Vec2{output.viewport.x + (x / w + 1) * output.viewport.width / 2,
+                    output.viewport.y + (1 - y / w) * output.viewport.height / 2};
+    };
+    const auto first = screen(lo), last = screen(hi);
+    if (!std::isfinite(first.x) || !std::isfinite(first.y) || !std::isfinite(last.x) ||
+        !std::isfinite(last.y))
+        return std::nullopt;
+    return std::array{first, last};
+}
+
 std::optional<Vec2> project_canvas_point(const core::CanvasStageOutputFrame& output, Vec2 reference)
 {
     if (!output.viewport.contains(reference))

@@ -1,10 +1,15 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import type { EnginePreviewController } from '@/hooks/use-engine-preview';
 import {
   CANVAS_DROP_MIME,
   isCanvasDropRecord,
   type StageViewportInput,
+  type StageViewportCursor,
 } from '../../shared/preview-protocol';
+import { subscribeStageViewportEvents } from './stage-viewport-events';
+
+// Never reuse an epoch across remounts of a retained iframe/lease.
+let hoverSequence = 0;
 
 type Input = StageViewportInput extends infer Message
   ? Message extends StageViewportInput
@@ -27,10 +32,17 @@ export function StageViewportInputSurface({
   visible: boolean;
   activate: () => void;
 }) {
-  const configuration = useSyncExternalStore(
-    controller.subscribeStageInputConfiguration,
-    controller.stageInputConfiguration,
+  const hoverResetRef = useRef<(() => void) | undefined>(undefined);
+  const subscribeConfiguration = controller.subscribeStageInputConfiguration;
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      subscribeConfiguration(() => {
+        hoverResetRef.current?.();
+        listener();
+      }),
+    [subscribeConfiguration],
   );
+  const configuration = useSyncExternalStore(subscribe, controller.stageInputConfiguration);
   const ref = useRef<HTMLDivElement>(null);
   const activateRef = useRef(activate);
   activateRef.current = activate;
@@ -47,6 +59,33 @@ export function StageViewportInputSurface({
     const owner = element.ownerDocument;
     let pointer: { id: number; button: number } | null = null;
     let spaceDown = false;
+    let hoverEpoch = ++hoverSequence;
+    let hoverFrame: number | undefined;
+    let pendingHover: Extract<Input, { kind: 'hover' }> | undefined;
+    const setCursor = (cursor: StageViewportCursor) => {
+      if (element.style.cursor !== cursor) element.style.cursor = cursor;
+    };
+    const resetHover = () => {
+      hoverEpoch = ++hoverSequence;
+      pendingHover = undefined;
+      if (hoverFrame !== undefined) window.cancelAnimationFrame(hoverFrame);
+      hoverFrame = undefined;
+      setCursor('default');
+    };
+    const unsubscribeHover = subscribeStageViewportEvents(routeId, (event) => {
+      const current = currentConfiguration();
+      if (
+        event.type === 'stage-viewport-hover' &&
+        event.configurationId === current?.configurationId &&
+        event.routeId === current.routeId &&
+        event.hoverEpoch === hoverEpoch &&
+        !pointer
+      ) {
+        setCursor(event.cursor);
+        return true;
+      }
+    });
+    hoverResetRef.current = resetHover;
     const send = (input: Input) => {
       const current = currentConfiguration();
       if (
@@ -73,17 +112,45 @@ export function StageViewportInputSurface({
         shiftKey: event.shiftKey,
         ...(spaceDown ? { spaceKey: true } : {}),
       });
+    const hover = (event: PointerEvent) => {
+      if (pointer || !event.isPrimary || event.buttons) return;
+      const normalized = point(event);
+      if (!normalized.every((v) => Number.isFinite(v) && v >= 0 && v <= 1)) {
+        resetHover();
+        return;
+      }
+      hoverEpoch = ++hoverSequence;
+      pendingHover = {
+        kind: 'hover',
+        point: normalized,
+        hoverEpoch,
+        shiftKey: event.shiftKey,
+        ctrlKey: event.ctrlKey,
+        altKey: event.altKey,
+        metaKey: event.metaKey,
+        spaceKey: spaceDown,
+      };
+      if (hoverFrame !== undefined) return;
+      hoverFrame = window.requestAnimationFrame(() => {
+        hoverFrame = undefined;
+        const latest = pendingHover;
+        pendingHover = undefined;
+        if (latest && !pointer) send(latest);
+      });
+    };
     const stop = (event: Event) => {
       if (event.cancelable) event.preventDefault();
       event.stopPropagation();
     };
     const cancel = () => {
+      resetHover();
       pointer = null;
       spaceDown = false;
       send({ kind: 'cancel' });
     };
     const down = (event: PointerEvent) => {
       if (!event.isPrimary || pointer || ![0, 1, 2].includes(event.button)) return;
+      resetHover();
       // Match the workbench PointerSensor: do not suppress pointer-down or
       // explicitly grab the pointer. Chromium handles the ordinary mouse
       // sequence; document listeners continue tracking outside the surface.
@@ -215,6 +282,8 @@ export function StageViewportInputSurface({
       if (event.code === 'Space') spaceDown = false;
     };
     element.addEventListener('pointerdown', down);
+    element.addEventListener('pointermove', hover);
+    element.addEventListener('pointerleave', resetHover);
     owner.addEventListener('pointermove', move, { passive: false });
     owner.addEventListener('pointerup', up);
     owner.addEventListener('pointercancel', canceled);
@@ -232,7 +301,11 @@ export function StageViewportInputSurface({
     window.addEventListener('blur', cancel);
     return () => {
       cancel();
+      unsubscribeHover();
+      hoverResetRef.current = undefined;
       element.removeEventListener('pointerdown', down);
+      element.removeEventListener('pointermove', hover);
+      element.removeEventListener('pointerleave', resetHover);
       owner.removeEventListener('pointermove', move);
       owner.removeEventListener('pointerup', up);
       owner.removeEventListener('pointercancel', canceled);
@@ -258,6 +331,7 @@ export function StageViewportInputSurface({
       tabIndex={0}
       aria-label="Stage viewport controls"
       data-stage-viewport-input
+      style={{ cursor: 'default' }}
       className="absolute inset-0 z-10 touch-none select-none outline-none"
     />
   );

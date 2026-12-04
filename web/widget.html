@@ -111,23 +111,25 @@
     }
 
     function setStageEditConfiguration(configuration) {
-      if (!configuration || configuration.configurationId !== stageEditConfiguration?.configurationId)
-        clearStageOverlays();
-      cancelStageDrag();
-      stageEditConfiguration=null;
+      const previous = stageEditConfiguration;
       const url = new URL(window.location.href);
       url.searchParams.delete('stageViewport');
-      window.history.replaceState(null, '', url);
       if (configuration && (!nativeExportAvailable('noveltea_viewport_edit_begin') ||
-          !nativeExportAvailable('noveltea_viewport_edit_configure')))
+          !nativeExportAvailable('noveltea_viewport_edit_configure') ||
+          !nativeExportAvailable('noveltea_viewport_edit_hover')))
         throw new Error('Native Stage viewport editing is not compiled into this preview.');
       if (runtimeReady && nativeExportAvailable('noveltea_viewport_edit_configure')) {
         const config=configuration;
         const ok=Module.ccall('noveltea_viewport_edit_configure','number',
-          ['string','string','string','string','string','string'],
-          config ? [config.projectInstanceId,config.recordId,config.revision,JSON.stringify(config.selectionPaths || config.selectionPath || config.nodePath),config.tool||'move',config.axis||'free'] : ['','','','[]','move','free']);
+          ['string','string','string','string','string','string','string'],
+          config ? [config.projectInstanceId,config.recordId,config.revision,JSON.stringify(config.selectionPaths || config.selectionPath || config.nodePath),config.tool||'move',config.axis||'free',config.routeId] : ['','','','[]','move','free','']);
         if (!ok && config) throw new Error('Native Stage revision no longer matches the Edit configuration.');
       }
+      cancelStageDrag();
+      if (!configuration || !previous || configuration.routeId !== previous.routeId ||
+          configuration.projectInstanceId !== previous.projectInstanceId ||
+          configuration.recordId !== previous.recordId)
+        stageReleasedIds = [];
       stageEditConfiguration = configuration;
       if (configuration) url.searchParams.set('stageViewport', 'edit');
       else url.searchParams.delete('stageViewport');
@@ -413,6 +415,21 @@
       }
       const point = message.point;
       if (!Array.isArray(point) || point.length !== 2 || !point.every(Number.isFinite)) return true;
+      if (message.kind === 'hover') {
+        if (stageDrag || stageNavigation || !point.every(v=>v>=0&&v<=1) ||
+            !Number.isSafeInteger(message.hoverEpoch) || message.hoverEpoch<=0 ||
+            !['shiftKey','ctrlKey','altKey','metaKey','spaceKey'].every(key=>typeof message[key]==='boolean') ||
+            !nativeExportAvailable('noveltea_viewport_edit_hover')) return true;
+        const modifiers = Number(message.shiftKey) | (Number(message.ctrlKey)<<1) |
+          (Number(message.altKey)<<2) | (Number(message.metaKey)<<3) | (Number(message.spaceKey)<<4);
+        const cursor=Module.ccall('noveltea_viewport_edit_hover','string',
+          ['number','number','number'],[...point,modifiers]);
+        if (!['default','move','grab','grabbing','ew-resize','ns-resize','nesw-resize','nwse-resize','crosshair'].includes(cursor))
+          return true;
+        send({version:protocolVersion,type:'stage-viewport-hover',configurationId:config.configurationId,
+          routeId:config.routeId,hoverEpoch:message.hoverEpoch,cursor});
+        return true;
+      }
       if (message.kind === 'drop') {
         const record=message.record;
         if (stageDrag || stageNavigation || config.space==='world-3d' || !record ||
@@ -2205,14 +2222,8 @@ thead, tbody, tfoot {
         } else if (message.type === 'load-preview-document' || message.type === 'update-preview-document') {
           await applyPreviewDocument(message);
         } else if (message.type === 'apply-focused-editor-document') {
-          // Keep a released transform visible during resource staging. Native
-          // publication replaces its generation atomically; active pointer
-          // gestures, on the other hand, must be canceled before replacement.
-          const sameStage = stageEditConfiguration && message.document.kind === 'stage-preview' &&
-            message.document.projectInstanceId === stageEditConfiguration.projectInstanceId &&
-            message.document.recordId === stageEditConfiguration.recordId;
-          if (!sameStage || (!message.retiredOverlayIds?.length && message.document.revision !== stageEditConfiguration.revision)) clearStageOverlays();
-          if (stageEditConfiguration && message.document.kind !== 'stage-preview') setStageEditConfiguration(null);
+          // Do not invalidate the admitted overlay while a candidate is staging.
+          // Successful publication is the only boundary that rebinds it.
           await applyFocusedEditorDocument(message);
         } else if (message.type === 'apply-stage-transform-delta') {
           applyStageTransformDelta(message);
@@ -2397,10 +2408,10 @@ thead, tbody, tfoot {
             completion.recordId === stageEditConfiguration.recordId) {
           const config = { ...stageEditConfiguration, revision: completion.revision };
           const retired = (pending.message.retiredOverlayIds || []).filter(id => stageReleasedIds.includes(id));
-          if (pending.message.retiredOverlayIds?.length) {
+          {
             const rebound = nativeExportAvailable('noveltea_viewport_edit_rebase') &&
-              Module.ccall('noveltea_viewport_edit_rebase', 'number', ['string','string','string','string'],
-                [config.projectInstanceId, config.recordId, config.revision, JSON.stringify(retired)]);
+              Module.ccall('noveltea_viewport_edit_rebase', 'number', ['string','string','string','string','string'],
+                [config.projectInstanceId, config.recordId, config.revision, JSON.stringify(retired), config.routeId]);
             if (!rebound) {
               clearStageOverlays();
               setStageEditConfiguration(config);
@@ -2409,10 +2420,8 @@ thead, tbody, tfoot {
             }
             stageReleasedIds = stageReleasedIds.filter(id => !retired.includes(id));
             stageEditConfiguration = config;
-          } else if (config.revision !== stageEditConfiguration.revision) {
-            setStageEditConfiguration(config);
           }
-        }
+        } else if (stageEditConfiguration) setStageEditConfiguration(null);
         hideFailure();
         send({
           version: protocolVersion,

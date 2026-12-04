@@ -4,11 +4,25 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, protocol, net } = require('electron');
+const { pathToFileURL } = require('node:url');
 
 const root = path.resolve(
   process.argv[2] ?? path.join(__dirname, '../../build/web-editor-preview/apps/editor_preview'),
 );
+assert.ok(fs.existsSync(path.join(root, 'index.html')), `Preview index.html missing in ${root}`);
+// Optional extracted native package export of tests/projects/spatial-reference-b.
+// Use the real compiled Stage, image resources and diegetic monitor, without
+// maintaining another handwritten representation of its spatial geometry.
+const fixtureRoot =
+  process.argv[3] && !process.argv[3].startsWith('--') ? path.resolve(process.argv[3]) : null;
+if (fixtureRoot)
+  protocol.registerSchemesAsPrivileged([
+    {
+      scheme: 'noveltea-asset',
+      privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+    },
+  ]);
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'noveltea-stage-delta-'));
 app.setPath('userData', userData);
 app.commandLine.appendSwitch('use-gl', 'angle');
@@ -111,8 +125,17 @@ const server = http.createServer((req, res) => {
         }
       })</script><iframe src="/index.html?sessionToken=cert"></iframe>`);
   }
-  const file = path.resolve(root, '.' + url.pathname);
-  if (!file.startsWith(root + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+  const fixtureResource = fixtureRoot && url.pathname.startsWith('/project-assets/');
+  const fileRoot = fixtureResource ? fixtureRoot : root;
+  const file = path.resolve(
+    fileRoot,
+    '.' + (fixtureResource ? url.pathname.slice('/project-assets'.length) : url.pathname),
+  );
+  if (
+    !file.startsWith(fileRoot + path.sep) ||
+    !fs.existsSync(file) ||
+    !fs.statSync(file).isFile()
+  ) {
     res.statusCode = 404;
     return res.end();
   }
@@ -130,6 +153,20 @@ const server = http.createServer((req, res) => {
 
 async function main() {
   await app.whenReady();
+  if (fixtureRoot)
+    protocol.handle('noveltea-asset', async (request) => {
+      const url = new URL(request.url);
+      const file = path.resolve(fixtureRoot, '.' + decodeURIComponent(url.pathname));
+      if (url.host !== 'source' || !file.startsWith(fixtureRoot + path.sep) || !fs.existsSync(file))
+        return new Response(null, { status: 404 });
+      const response = await net.fetch(pathToFileURL(file).href);
+      return new Response(response.body, {
+        headers: {
+          'Access-Control-Allow-Origin': '*',
+          'Cross-Origin-Resource-Policy': 'cross-origin',
+        },
+      });
+    });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const win = new BrowserWindow({
     width: 960,
@@ -138,6 +175,10 @@ async function main() {
     webPreferences: { backgroundThrottling: false },
   });
   const evaluate = (source) => win.webContents.executeJavaScript(source);
+  win.webContents.on('console-message', (event) => {
+    if (event.level === 'error' || event.level === 'warning')
+      console.error('preview:', event.message);
+  });
   await win.loadURL('http://127.0.0.1:' + server.address().port + '/parent');
   const wait = async (predicate, label) => {
     for (let i = 0; i < 600; i++) {
@@ -146,7 +187,13 @@ async function main() {
       if (match) return match;
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
-    throw new Error('Timed out: ' + label);
+    const diagnostics = await evaluate(`(() => {
+      const frame = document.querySelector('iframe').contentWindow;
+      return {messages: window.messages.slice(-10), status: frame.document.getElementById('status')?.textContent,
+        module: !!frame.Module, connected: !!window.port, isolated: frame.crossOriginIsolated,
+        href: frame.location.href, body: frame.document.body?.textContent?.slice(0, 200)};
+    })()`);
+    throw new Error('Timed out: ' + label + '\n' + JSON.stringify(diagnostics));
   };
   let sequence = 0;
   const send = async (message, accepted = true) => {
@@ -170,15 +217,36 @@ async function main() {
         (m) => m.type === 'focused-document-applied' && m.requestId === requestId,
         requestId,
       );
-      assert.equal(ack.result.disposition, 'applied');
+      assert.ok(['applied', 'unchanged'].includes(ack.result.disposition));
       assert.equal(ack.result.revision, message.delta?.nextRevision ?? message.document.revision);
-      assert.equal(ack.result.recordId, 'hall');
+      assert.equal(ack.result.recordId, message.delta?.recordId ?? message.document.recordId);
       return ack.result;
     }
     return result;
   };
   await wait((m) => m.type === 'ready', 'ready');
   await send({ type: 'set-preview-mode', mode: 'stage' });
+  // Capture compositor output (not WebGL's non-preserved drawing buffer).
+  // The fixture meshes are neutral; cyan pixels are the existing selection overlay.
+  const cyanPixels = async () => {
+    const bitmap = (await win.webContents.capturePage()).toBitmap();
+    let count = 0;
+    for (let i = 0; i < bitmap.length; i += 4) {
+      const b = bitmap[i],
+        g = bitmap[i + 1],
+        r = bitmap[i + 2];
+      if (b > 145 && g > 100 && r < g * 0.65 && b >= g) count++;
+    }
+    return count;
+  };
+  const waitForPixels = async (predicate, label, readPixels = cyanPixels) => {
+    for (let i = 0; i < 50; i++) {
+      const count = await readPixels();
+      if (predicate(count)) return count;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error(label + ': actual pixels=' + (await readPixels()));
+  };
   await evaluate(`(() => {
     const frame = document.querySelector('iframe').contentWindow;
     const module = frame.Module;
@@ -243,20 +311,57 @@ async function main() {
     assert.equal(current.resourceStageGeneration, full.resourceStageGeneration);
     // Real widget input exercises the exported release and retirement ABI.
     revision = current.revision;
-    await send({
-      type: 'set-stage-viewport-edit',
-      configuration: {
-        configurationId: space,
-        routeId: 'cert-route',
-        projectInstanceId: document.projectInstanceId,
-        recordId: document.recordId,
-        revision,
-        nodePath: ['sprite'],
-        selectionPath: ['sprite'],
-        tool: 'move',
-        axis: 'free',
-      },
-    });
+    const config = {
+      configurationId: space,
+      routeId: 'cert-route',
+      projectInstanceId: document.projectInstanceId,
+      recordId: document.recordId,
+      revision,
+      nodePath: ['sprite'],
+      selectionPath: ['sprite'],
+      tool: 'move',
+      axis: 'free',
+    };
+    const baselineCyan = await cyanPixels();
+    await send({ type: 'set-stage-viewport-edit', configuration: { ...config, hostInput: true } });
+    const selectedCyan = await waitForPixels(
+      (count) => count > baselineCyan + 40,
+      space + ' Layers selection is rendered',
+    );
+    const hover = {
+      version: 1,
+      type: 'stage-viewport-input',
+      kind: 'hover',
+      configurationId: space,
+      routeId: config.routeId,
+      point: [0.5, 0.5],
+      hoverEpoch: 1,
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      spaceKey: false,
+    };
+    await evaluate('port.postMessage(' + JSON.stringify(hover) + ')');
+    const hoverReply = await wait(
+      (m) => m.type === 'stage-viewport-hover' && m.configurationId === space && m.hoverEpoch === 1,
+      space + ' native hover',
+    );
+    assert.equal(hoverReply.cursor, 'move');
+    // Reject a candidate before admission. The currently visible overlay must remain.
+    const invalidDocument = structuredClone(document);
+    invalidDocument.revision = sha(revision + 'invalid');
+    invalidDocument.data.stages[0].outputs[0].camera.terminal = ['missing-camera'];
+    await send({ type: 'apply-focused-editor-document', document: invalidDocument }, false);
+    await waitForPixels(
+      (count) => count > baselineCyan + 40,
+      space + ' rejected candidate preserves overlay',
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    await waitForPixels((count) => count <= baselineCyan + 15, space + ' Preview hides overlay');
+    await send({ type: 'set-stage-viewport-edit', configuration: config });
+    await waitForPixels((count) => count > baselineCyan + 40, space + ' Edit restores overlay');
+    console.log(JSON.stringify({ space, phase: 'overlay-readback', baselineCyan, selectedCyan }));
     win.focus();
     await new Promise((resolve) => setTimeout(resolve, 150));
     const [width, height] = win.getContentSize();
@@ -450,6 +555,187 @@ async function main() {
       ).errorCode,
       'focused-preview.delta-rejected',
       'lease loss must clear the old speculative overlay',
+    );
+  }
+  if (fixtureRoot) {
+    const game = JSON.parse(fs.readFileSync(path.join(fixtureRoot, 'game'), 'utf8'));
+    assert.equal(game.project.id, 'spatial-reference-b');
+    const stage = game.stages.find((item) => item.id === 'world');
+    const material = JSON.parse(
+      fs.readFileSync(path.join(fixtureRoot, 'shader-materials.json'), 'utf8'),
+    );
+    const document = makeDocument('world-3d');
+    document.recordId = 'world';
+    document.projectInstanceId = 'spatial-reference-b';
+    document.data.stages = [stage];
+    document.data.mounts = ['world'];
+    document.data.shaderMaterials = material;
+    document.data.layouts = game.resources.layouts.map((layout) => ({
+      schema: 'noveltea.layout-preview',
+      contentMode: 'layout',
+      layoutId: layout.id,
+      layoutKind: layout.kind,
+      templateId: null,
+      sourceUrl: `project:/records/layouts/${layout.id}/layout.rml`,
+      defaultParent: layout.mount.defaultParent,
+      scopedStyles: layout.mount.scopedStyles,
+      script: layout.script,
+      rml: layout.rml,
+      rcss: layout.rcss,
+      lua: layout.lua,
+      scalePolicy: layout.scalePolicy,
+      contract: { inputs: [], signals: [], state: null },
+      sampleState: {},
+      environment: document.data.environment,
+      cursors: {
+        defaultCursor: 'default',
+        pointerCursor: 'pointer',
+        hotspotCursor: 'pointer',
+        named: [],
+      },
+      shaderMaterials: { schema: 'noveltea.shader-materials', shaders: {}, materials: {} },
+    }));
+    document.resources = game.resources.assets.map((asset) => {
+      const bytes = fs.readFileSync(path.join(fixtureRoot, asset.path));
+      return {
+        resourceId: `asset:${asset.id}`,
+        sourceKind: 'authoring-asset',
+        assetId: asset.id,
+        usageRoles: ['stage-preview'],
+        fetchUrl: `noveltea-asset://source/${asset.path}`,
+        logicalPath: `project:/${asset.path}`,
+        contentHash: sha(bytes),
+        byteSize: bytes.length,
+        kind: asset.kind,
+        sampling: asset.sampling,
+      };
+    });
+    for (const [shaderId, shader] of Object.entries(material.shaders)) {
+      for (const [shaderStage, stageData] of Object.entries(shader.stages)) {
+        const shaderVariant = 'essl-300';
+        const output = stageData.compiled[shaderVariant];
+        document.resources.push({
+          resourceId: `shader:${shaderId}:${shaderStage}:${shaderVariant}`,
+          sourceKind: 'shader-compiled-output',
+          shaderId,
+          shaderStage,
+          shaderVariant,
+          usageRoles: ['material-shader'],
+          fetchProjectRelativePath: output.runtimePath.slice('project:/'.length),
+          logicalPath: output.runtimePath,
+          contentHash: output.byteHash,
+          byteSize: output.byteSize,
+          kind: 'shader-binary',
+        });
+      }
+    }
+    document.resourceRevision = sha(JSON.stringify(document.resources));
+    document.revision = sha(JSON.stringify(document.data));
+    await send({ type: 'apply-focused-editor-document', document });
+    const base = await cyanPixels();
+    const redPixels = async () => {
+      const bitmap = (await win.webContents.capturePage()).toBitmap();
+      let count = 0;
+      for (let i = 0; i < bitmap.length; i += 4)
+        if (bitmap[i + 2] > 145 && bitmap[i + 1] < 80 && bitmap[i] < 80) count++;
+      return count;
+    };
+    const authoredRed = await waitForPixels(
+      (count) => count > 1000,
+      'reference B red box',
+      redPixels,
+    );
+    const config = {
+      configurationId: 'reference-b',
+      routeId: 'reference-b',
+      projectInstanceId: document.projectInstanceId,
+      recordId: document.recordId,
+      revision: document.revision,
+      nodePath: ['box'],
+      selectionPath: ['box'],
+      tool: 'move',
+      axis: 'free',
+      space: 'world-3d',
+      hostInput: true,
+    };
+    await send({ type: 'set-stage-viewport-edit', configuration: config });
+    const selected = await waitForPixels(
+      (count) => count > base + 40,
+      'reference B box Layers selection',
+    );
+    await send({ type: 'apply-focused-editor-document', document });
+    await waitForPixels(
+      (count) => count > base + 40,
+      'reference B same revision preserves selection',
+    );
+    await evaluate(
+      'port.postMessage(' +
+        JSON.stringify({
+          version: 1,
+          type: 'stage-viewport-input',
+          configurationId: config.configurationId,
+          routeId: config.routeId,
+          kind: 'wheel',
+          point: [0.5, 0.5],
+          delta: -400,
+        }) +
+        ')',
+    );
+    await waitForPixels(
+      (count) => Math.abs(count - authoredRed) > 1000,
+      'reference B workspace camera changes box coverage',
+      redPixels,
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    await waitForPixels((count) => count <= base + 15, 'reference B Preview hides selection');
+    await waitForPixels(
+      (count) => Math.abs(count - authoredRed) < 50,
+      'reference B Preview restores authored camera',
+      redPixels,
+    );
+    await send({
+      type: 'set-stage-viewport-edit',
+      configuration: { ...config, nodePath: [], selectionPath: [] },
+    });
+    const point = [0.5 - 1 / (2 * 6 * Math.tan((25 * Math.PI) / 180) * (16 / 9)), 0.5];
+    const hostInput = (kind, extra) =>
+      evaluate(
+        'port.postMessage(' +
+          JSON.stringify({
+            version: 1,
+            type: 'stage-viewport-input',
+            configurationId: config.configurationId,
+            routeId: config.routeId,
+            kind,
+            point,
+            pointerId: 17,
+            button: 0,
+            buttons: kind === 'down' ? 1 : 0,
+            shiftKey: false,
+            ...extra,
+          }) +
+          ')',
+      );
+    await hostInput('down');
+    const began = await wait(
+      (message) =>
+        message.type === 'stage-viewport-drag' &&
+        message.configurationId === config.configurationId &&
+        message.phase === 'begin',
+      'reference B viewport pick',
+    );
+    assert.deepEqual(began.nodePath, ['box']);
+    await waitForPixels((count) => count > base + 40, 'reference B viewport selection renders');
+    await hostInput('up');
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    await waitForPixels((count) => count <= base + 15, 'reference B returns to Preview');
+    console.log(
+      JSON.stringify({
+        fixture: 'spatial-reference-b/world',
+        baselineCyan: base,
+        selectedCyan: selected,
+        authoredRed,
+      }),
     );
   }
   console.log('PASS: optimized Electron/WASM Stage transform delta certification');

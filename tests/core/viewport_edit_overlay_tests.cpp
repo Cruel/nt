@@ -541,6 +541,20 @@ TEST_CASE("World transform tools preserve authored local transforms and use the 
     REQUIRE(output);
     const auto start = project_world_point(output.value(), {0, 0, 0});
     REQUIRE(start);
+    CHECK_FALSE(project_world_point(output.value(), {0, 0, 11.95f}));
+    CHECK_FALSE(project_world_point(output.value(), {0, 0, -100}));
+    const auto clipped =
+        noveltea::editor_preview::project_world_segment(output.value(), {0, 0, 11.95f}, {1, 0, 0});
+    REQUIRE(clipped);
+    CHECK(std::isfinite((*clipped)[0].x));
+    CHECK((*clipped)[1].x > start->x);
+    CHECK_FALSE(
+        noveltea::editor_preview::project_world_segment(output.value(), {0, 0, 13}, {0, 0, 14}));
+    const auto crossing =
+        noveltea::editor_preview::project_world_segment(output.value(), {-100, 0, 0}, {1, 0, 0});
+    REQUIRE(crossing);
+    CHECK((*crossing)[0].x == Approx(viewport.x).margin(.001));
+    CHECK((*crossing)[1].x > start->x);
     ViewportEditOverlay overlay;
     REQUIRE(overlay.begin_world_move(stage, output.value(), child->occurrence, *start, 1));
     REQUIRE(overlay.update({start->x + 20, start->y + 15}, 1));

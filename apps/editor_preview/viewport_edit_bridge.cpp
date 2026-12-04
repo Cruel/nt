@@ -20,7 +20,7 @@ ViewportEditOverlay overlay;
 std::optional<std::uint64_t> generation;
 std::string result_json;
 core::StageViewOverrides workspace_views;
-std::string workspace_project, workspace_record;
+std::string workspace_project, workspace_record, workspace_lease;
 std::optional<core::StageNodeAddress> selected_address;
 std::vector<core::StageNodeAddress> selected_addresses;
 bool active_group = false;
@@ -339,17 +339,18 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                         min = box.minimum;
                         max = box.maximum;
                     }
-                    std::array<std::optional<Vec2>, 8> corners;
+                    std::array<Vec3, 8> corners;
                     for (int i = 0; i < 8; ++i)
-                        corners[i] = project_world_point(
-                            geometry, core::transform_point(draw.world, {i & 1 ? max.x : min.x,
-                                                                         i & 2 ? max.y : min.y,
-                                                                         i & 4 ? max.z : min.z}));
+                        corners[i] = core::transform_point(
+                            draw.world,
+                            {i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z});
                     for (int i = 0; i < 8; ++i)
                         for (int bit : {1, 2, 4}) {
                             const int j = i ^ bit;
-                            if (j > i && corners[i] && corners[j])
-                                line(batch, *corners[i], *corners[j], color, viewport);
+                            if (j > i)
+                                if (const auto segment =
+                                        project_world_segment(geometry, corners[i], corners[j]))
+                                    line(batch, (*segment)[0], (*segment)[1], color, viewport);
                         }
                 }
             } else
@@ -523,31 +524,51 @@ extern "C" {
 EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, const char* record,
                                                           const char* revision,
                                                           const char* selection, const char* tool,
-                                                          const char* axis)
+                                                          const char* axis, const char* lease)
 {
     if (!g_engine)
         return 0;
     const auto view = EngineTooling::focused_stage_view(*g_engine);
-    const bool same = view && project && record && workspace_project == project &&
-                      workspace_record == record && configured_generation == view->generation;
-    cancel(!same);
-    EngineTooling::clear_focused_stage_overlay(*g_engine);
-    configured_generation.reset();
-    select_addresses({});
     if (!project || !*project) {
+        overlay.clear();
+        marquee.reset();
+        active_group = false;
+        generation.reset();
+        configured_generation.reset();
+        select_addresses({});
+        workspace_views.clear();
+        workspace_project.clear();
+        workspace_record.clear();
+        workspace_lease.clear();
+        EngineTooling::clear_focused_stage_overlay(*g_engine);
         EngineTooling::clear_focused_stage_samples(*g_engine);
         return 1;
     }
-    if (!view || !record || !revision || view->project_instance_id != project ||
-        view->record_id != record || view->revision != revision)
+    if (!view || !record || !revision || !lease || !*lease ||
+        view->project_instance_id != project || view->record_id != record ||
+        view->revision != revision)
         return 0;
     auto operation = parse_operation(tool, axis);
-    if (!operation)
+    if (!operation || !parse_selection(selection))
         return 0;
+    const bool same_owner =
+        workspace_project == project && workspace_record == record && workspace_lease == lease;
+    if (!same_owner) {
+        overlay.clear();
+        workspace_views.clear();
+        EngineTooling::clear_focused_stage_samples(*g_engine);
+    } else if (configured_generation != view->generation) {
+        // Normal publication uses rebase. A fallback configuration must never
+        // retain samples whose occurrence identities failed to rebind.
+        overlay.clear();
+    }
+    cancel();
     selected_operation = *operation;
-    workspace_views = EngineTooling::focused_stage_workspace_views(*g_engine);
+    if (same_owner)
+        workspace_views = EngineTooling::focused_stage_workspace_views(*g_engine);
     workspace_project = project;
     workspace_record = record;
+    workspace_lease = lease;
     // Keep camera navigation across selection changes and transform commits
     // when the native Camera occurrence itself is still present.
     std::erase_if(workspace_views, [&](const auto& item) {
@@ -555,13 +576,12 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
             return output.geometry.camera == item.first;
         });
     });
-    if (!parse_selection(selection))
-        return 0;
     configured_generation = view->generation;
     if (!workspace_views.empty() || !overlay.displayed_samples(view->generation).empty() ||
         !overlay.displayed_bounds_samples(view->generation).empty())
         (void)apply_workspace(view->generation);
-    return EngineTooling::set_focused_stage_overlay(*g_engine, view->generation, selection_overlay)
+    return EngineTooling::set_focused_stage_overlay(*g_engine, view->generation, workspace_lease,
+                                                    selection_overlay)
                ? 1
                : 0;
 }
@@ -588,6 +608,79 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_pick(float x, float y)
     }
     result_json = path.dump();
     return result_json.c_str();
+}
+
+EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, unsigned modifiers)
+{
+    // Ctrl, Alt and Meta are carried for the subsequent native manipulator slices.
+    const bool shift = (modifiers & 1u) != 0;
+    const bool space = (modifiers & 16u) != 0;
+    if (!g_engine || !configured_generation || overlay.dragging() || marquee || !std::isfinite(x) ||
+        !std::isfinite(y) || x < 0 || x > 1 || y < 0 || y > 1)
+        return "default";
+    const auto view = EngineTooling::focused_stage_view(*g_engine);
+    const auto point = EngineTooling::focused_stage_reference_point(*g_engine, {x, y});
+    const auto* frame = EngineTooling::focused_stage_sampled_frame(*g_engine);
+    if (!view || view->generation != *configured_generation || !point || !frame || !frame->snapshot)
+        return "default";
+    const char* empty_cursor = "default";
+    bool found_viewport = false;
+    for (auto output = frame->outputs.rbegin(); output != frame->outputs.rend(); ++output) {
+        if (output->surface || !output->geometry.viewport.contains(*point))
+            continue;
+        if (!found_viewport) {
+            empty_cursor = output->world ? "default" : "crosshair";
+            found_viewport = true;
+        }
+        if (space)
+            return "grab";
+        const auto stage = std::ranges::find_if(frame->snapshot->stages, [&](const auto& item) {
+            return item.key == output->geometry.stage;
+        });
+        if (stage == frame->snapshot->stages.end())
+            return "default";
+        if (const auto* node = selected_node(*stage);
+            node && node->key.address.composition_instances.empty() &&
+            std::holds_alternative<core::StageId>(node->authored.record) &&
+            selected_addresses.size() == 1 && !(shift && !output->world)) {
+            if (!output->world && selected_operation.tool == EditTool::Move &&
+                node->canvas_bounds) {
+                const auto bounds = overlay.displayed_bounds(node->occurrence, view->generation)
+                                        .value_or(*node->canvas_bounds);
+                if (const auto outline = project_canvas_bounds(output->geometry, *node, bounds)) {
+                    for (std::size_t i = 0; i < outline->size(); ++i) {
+                        if (std::hypot((*outline)[i].x - point->x, (*outline)[i].y - point->y) <
+                            8) {
+                            const auto opposite = (*outline)[(i + 2) % outline->size()];
+                            const auto dx = (*outline)[i].x - opposite.x;
+                            const auto dy = (*outline)[i].y - opposite.y;
+                            if (std::abs(dx) > 2 * std::abs(dy))
+                                return "ew-resize";
+                            if (std::abs(dy) > 2 * std::abs(dx))
+                                return "ns-resize";
+                            return dx * dy >= 0 ? "nwse-resize" : "nesw-resize";
+                        }
+                    }
+                }
+            }
+            if (const auto center = node_handle(*stage, *output, *node);
+                center && (hit_axis(*output, *node, *center, *point, selected_operation) ||
+                           std::hypot(center->x - point->x, center->y - point->y) < 16))
+                return selected_operation.tool == EditTool::Move ? "move" : "grab";
+        }
+        const ViewportPickOutput pick_output{
+            output->geometry, output->world ? &output->world->geometry : nullptr, false};
+        const auto* hit =
+            pick_viewport_node(*frame->snapshot, std::span{&pick_output, 1},
+                               {0, 0, frame->viewport.width, frame->viewport.height}, *point);
+        if (hit)
+            return hit->key.address.composition_instances.empty() &&
+                           std::holds_alternative<core::StageId>(hit->authored.record) &&
+                           !(shift && !output->world)
+                       ? "move"
+                       : "default";
+    }
+    return empty_cursor;
 }
 
 EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_set_selection(const char* selection)
@@ -979,9 +1072,11 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_discard_from(const char* id)
 }
 
 EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_rebase(const char* project, const char* record,
-                                                       const char* revision, const char* retired)
+                                                       const char* revision, const char* retired,
+                                                       const char* lease)
 {
-    if (!g_engine || !configured_generation || !project || !record || !revision || !retired)
+    if (!g_engine || !configured_generation || !project || !record || !revision || !retired ||
+        !lease || workspace_lease != lease)
         return 0;
     const auto view = EngineTooling::focused_stage_view(*g_engine);
     if (!view || !view->frame || !view->frame->snapshot || workspace_project != project ||
@@ -1014,8 +1109,9 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_rebase(const char* project, cons
     if (overlay.dragging())
         generation = view->generation;
     workspace_views = EngineTooling::focused_stage_workspace_views(*g_engine);
-    return apply_workspace(view->generation) && EngineTooling::set_focused_stage_overlay(
-                                                    *g_engine, view->generation, selection_overlay)
+    return apply_workspace(view->generation) &&
+                   EngineTooling::set_focused_stage_overlay(*g_engine, view->generation,
+                                                            workspace_lease, selection_overlay)
                ? 1
                : 0;
 }
