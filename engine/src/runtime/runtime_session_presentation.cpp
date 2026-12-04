@@ -185,11 +185,11 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_motion(MotionReque
         request.await_completion ? active_blocker<core::ScriptFlowBlocker>(*m_kernel) : nullptr;
     if (request.await_completion && !script)
         return reject("Awaited motion requires an active yield-capable Lua invocation");
-    auto candidate = m_kernel->state();
     if (request.transition_target) {
         if (request.transition_target->target !=
             core::MotionSelectionTarget{core::InteractableMotionTarget{request.interactable}})
             return reject("Transition target must select the exact requested Interactable");
+        auto candidate = m_kernel->state();
         auto changed = candidate.upsert_motion_selection(m_project, *request.transition_target);
         if (!changed)
             return changed;
@@ -205,7 +205,16 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_motion(MotionReque
     std::optional<core::RoomPresentationResolution> source_room;
     if (m_kernel->room_presentation())
         source_room = *m_kernel->room_presentation();
-    m_kernel->state() = std::move(candidate);
+    // Lua may request this motion while the Scene executor holds a borrowed
+    // frame and ScriptFlowBlocker. Replacing SessionState here invalidates
+    // those borrows and rewinds the freshly allocated completion handle.
+    // Apply the already validated selection without replacing the Flow stack.
+    if (request.transition_target) {
+        auto changed =
+            m_kernel->state().upsert_motion_selection(m_project, *request.transition_target);
+        if (!changed)
+            return changed;
+    }
     m_kernel->stage_pending_presentation(
         PendingMotionOperation{
             target, request.motion,

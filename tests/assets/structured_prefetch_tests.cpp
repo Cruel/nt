@@ -10,6 +10,9 @@
 #include "noveltea/assets/structured_prefetch.hpp"
 #include "noveltea/core/compiled_package_codec.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/core/feature_contract_graph.hpp"
+#include "noveltea/core/flow_executor.hpp"
+#include "noveltea/core/save_state_codec.hpp"
 #include "noveltea/core/player_bootstrap.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/stage_motion.hpp"
@@ -382,7 +385,7 @@ nlohmann::json package_manifest_for(const core::CompiledProject& project)
     entries.push_back({{"path", "shader-materials.json"}, {"size", 10}});
     entries.push_back({{"path", "shaders/bgfx/glsl-330/sprite.vs.bin"}, {"size", 10}});
     entries.push_back({{"path", "shaders/bgfx/glsl-330/sprite.fs.bin"}, {"size", 10}});
-    return {
+    nlohmann::json manifest = {
         {"format", "noveltea.runtime-package"},
         {"runtime_api_version", noveltea::core::player_runtime_api_version},
         {"kind", "runtime"},
@@ -402,6 +405,9 @@ nlohmann::json package_manifest_for(const core::CompiledProject& project)
           {"sources_stripped", true}}},
         {"entries", std::move(entries)},
     };
+    if (!project.required_features().empty())
+        manifest["required_features"] = project.required_features();
+    return manifest;
 }
 
 std::vector<core::RuntimePackageFile> inventory_for(const core::RuntimePackageManifest& manifest)
@@ -1883,6 +1889,153 @@ TEST_CASE("Stage readiness and Room prefetch use mounted nested Composition depe
     gate.release_previous_publication_on_owner();
     CHECK_FALSE(fixture.manager.leased_texture_on_owner(predecessor));
     CHECK(fixture.manager.leased_texture_on_owner(current));
+}
+
+TEST_CASE(
+    "Scene-only Composition resources participate in atomic mandatory lease admission and restore",
+    "[assets][mandatory-assets][composition][spatial]")
+{
+    auto document = read_comprehensive_project();
+    for (const auto* asset : {"composition-default", "composition-cue", "composition-outside"}) {
+        document["resources"]["assets"].push_back(
+            {{"aliases", nlohmann::json::array()},
+             {"id", asset},
+             {"kind", "image"},
+             {"path", "assets/images/" + std::string(asset) + ".png"},
+             {"sampling", "nearest"},
+             {"width", 16},
+             {"height", 16}});
+    }
+    document["entrypoint"] = {{"kind", "scene"}, {"scene", {{"kind", "scene"}, {"id", "opening"}}}};
+    auto& scene = document["definitions"]["scenes"][0];
+    scene["stage"] = {{"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}};
+    auto cue = scene["program"]["events"][0];
+    cue["id"] = "composition-cue";
+    cue["instruction"] = nlohmann::json::parse(R"json({
+        "id":"composition-cue","kind":"set-composition-inputs","owner":"invocation",
+        "target":{"slotId":"mounted","address":{"compositionInstances":[],"terminal":["instance"]}},
+        "set":{"image":{"kind":"asset","id":"composition-cue"}},"clear":[],"resetAll":false
+    })json");
+    scene["program"]["events"].insert(scene["program"]["events"].begin(), cue);
+    document["roomStageMounts"] = nlohmann::json::parse(
+        R"json({"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"world"}}]})json");
+    document["stages"] = nlohmann::json::parse(R"json([{
+        "id":"world","space":"world-3d","nodes":[
+            {"id":"camera","camera":{"projection":"perspective-3d"}},
+            {"id":"instance","composition":{"kind":"composition","id":"portrait"}}
+        ]
+    }])json");
+    document["compositions"] = nlohmann::json::parse(R"json([{
+        "id":"portrait","inputs":{"image":{"type":"asset","allowedKinds":["image"],
+            "default":{"kind":"asset","id":"composition-default"}}},
+        "nodes":[{"id":"sprite","visual":{"kind":"image","image":{"kind":"asset","id":"composition-default"}},
+            "bindings":{"visual.source":"image"}}]
+    }])json");
+    auto package = package_from_document(std::move(document), "composition-gate.json");
+    const auto& project = package.project();
+    REQUIRE(project.required_features().contains("spatial-3d"));
+    const auto cue_asset = id<core::AssetId>("composition-cue");
+    const auto outside_asset = id<core::AssetId>("composition-outside");
+    REQUIRE(project.feature_contract());
+    CHECK(project.feature_contract()->package_inclusion().resources.contains(
+        core::FeatureResource{cue_asset}));
+    CHECK_FALSE(project.feature_contract()->package_inclusion().resources.contains(
+        core::FeatureResource{outside_asset}));
+
+    auto state = core::SessionState::create(project);
+    REQUIRE(state);
+    const auto& frame = std::get<core::SceneFrame>(state.value().flow_stack().back());
+    const core::StageMount mount{{core::ScenePresentationOwner{frame.frame_id, frame.scene},
+                                  id<core::StageMountSlotId>("mounted")},
+                                 id<core::StageId>("world")};
+    const core::StageNodeKey key{mount.key, {{}, {id<core::StageNodeId>("instance")}}};
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(*project.spatial(), {mount}));
+    core::RuntimePresentationSnapshot source;
+    source.mode = core::PresentationRuntimeMode::Ended;
+    source.revision = core::PresentationSnapshotRevision::from_number(1);
+    source.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
+
+    PlannerFixture fixture;
+    assets::MandatoryAssetGate gate(fixture.manager);
+    REQUIRE(gate.bind_package_on_owner(package, "glsl-330",
+                                       fixture.manager.source_generation_on_owner()));
+    const assets::TextureAssetRequest default_request{
+        .path = "project:/assets/images/composition-default.png",
+        .sampler = MaterialTextureSampler::ClampNearest};
+    const assets::TextureAssetRequest cue_request{.path =
+                                                      "project:/assets/images/composition-cue.png",
+                                                  .sampler = MaterialTextureSampler::ClampNearest};
+    const auto publish = [&](const core::RuntimePresentationSnapshot& snapshot) {
+        REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+                assets::MandatoryAssetGateDisposition::Failed);
+        fixture.run_until_idle();
+        REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
+        auto transaction = gate.take_ready_transaction_on_owner();
+        REQUIRE(transaction);
+        REQUIRE(transaction->commit_on_owner(false));
+    };
+    publish(source);
+    REQUIRE(fixture.manager.leased_texture_on_owner(default_request));
+    CHECK_FALSE(fixture.manager.leased_texture_on_owner(cue_request));
+    CHECK_FALSE(
+        state.value().set_stage_composition_inputs(project, key, {{"image", outside_asset}}));
+    REQUIRE(state.value().set_stage_composition_inputs(project, key, {{"image", cue_asset}}));
+    auto candidate = occurrences.prepare_with_composition_inputs(
+        *project.spatial(), {mount}, {}, state.value().stage_composition_inputs());
+    REQUIRE(candidate);
+    auto target = source;
+    target.revision = core::PresentationSnapshotRevision::from_number(2);
+    target.stages = std::make_shared<const core::StageSnapshot>(candidate.value().snapshot());
+
+    // Failed resource preparation must not replace the already published lease set.
+    fixture.textures.rejected_path = cue_request.path;
+    auto begun = gate.begin_on_owner(target);
+    fixture.run_until_idle();
+    if (begun.disposition != assets::MandatoryAssetGateDisposition::Failed)
+        begun = gate.poll_on_owner();
+    REQUIRE(begun.disposition == assets::MandatoryAssetGateDisposition::Failed);
+    gate.rollback_candidate_on_owner();
+    CHECK(fixture.manager.leased_texture_on_owner(default_request));
+    CHECK_FALSE(fixture.manager.leased_texture_on_owner(cue_request));
+    CHECK(occurrences.resolve(key)->composition_inputs.at("image") ==
+          core::CompositionValue{id<core::AssetId>("composition-default")});
+
+    // A separate restored session must require the Scene-only operand, not the
+    // authored default. Use a fresh asset generation, as a new game load does.
+    auto save = core::make_save_state(project, state.value());
+    REQUIRE(save);
+    auto encoded = core::encode_save_state(project, save.value());
+    REQUIRE(encoded);
+    auto decoded = core::decode_save_state(project, encoded.value(), "composition-restore.json");
+    REQUIRE(decoded);
+    auto restored = core::FlowExecutor::restore_session(project, decoded.value());
+    REQUIRE(restored);
+    const auto& restored_frame = std::get<core::SceneFrame>(restored.value().flow_stack().back());
+    auto restored_mount = mount;
+    restored_mount.key.owner =
+        core::ScenePresentationOwner{restored_frame.frame_id, restored_frame.scene};
+    core::StageOccurrences restored_occurrences;
+    auto restored_candidate = restored_occurrences.prepare_with_composition_inputs(
+        *project.spatial(), {restored_mount}, {}, restored.value().stage_composition_inputs());
+    REQUIRE(restored_candidate);
+    target.revision = core::PresentationSnapshotRevision::from_number(3);
+    target.stages =
+        std::make_shared<const core::StageSnapshot>(restored_candidate.value().snapshot());
+    PlannerFixture restored_assets;
+    assets::MandatoryAssetGate restored_gate(restored_assets.manager);
+    REQUIRE(restored_gate.bind_package_on_owner(
+        package, "glsl-330", restored_assets.manager.source_generation_on_owner()));
+    REQUIRE(restored_gate.begin_on_owner(target).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    restored_assets.run_until_idle();
+    REQUIRE(restored_gate.poll_on_owner().disposition ==
+            assets::MandatoryAssetGateDisposition::Ready);
+    auto restored_transaction = restored_gate.take_ready_transaction_on_owner();
+    REQUIRE(restored_transaction);
+    REQUIRE(restored_transaction->commit_on_owner(false));
+    CHECK(restored_assets.manager.leased_texture_on_owner(cue_request));
+    CHECK_FALSE(restored_assets.manager.leased_texture_on_owner(default_request));
 }
 
 TEST_CASE("structured texture dependencies carry alpha coverage into mandatory and prefetch work",
