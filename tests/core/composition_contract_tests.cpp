@@ -185,6 +185,116 @@ TEST_CASE("Composition graph includes declared alternatives but mounts use effec
                                                             {{key, {{"unknown", alternate}}}}));
 }
 
+TEST_CASE("Composition binds typed local Visual, Material, transform and Motion fields",
+          "[composition]")
+{
+    using K = CompositionInputKind;
+    using M = compiled::MaterialParameterType;
+    SpatialDefinitions definitions;
+    const auto component = id<CompositionId>("component");
+    const auto animation = id<AnimationId>("animation");
+    const auto material = id<MaterialId>("material");
+    const auto texture = id<AssetId>("texture");
+    const auto alternate = id<AssetId>("alternate");
+    const auto track_id = id<MotionTrackId>("track");
+    definitions.motion_tracks.emplace(
+        track_id,
+        MotionTrack{
+            track_id, 1000, {1000, MotionOscillate{{}, MotionOscillationKind::Vertical, 2, 1000}}});
+    StageNode leaf{.id = id<StageNodeId>("leaf")};
+    leaf.attachments.emplace_back(Visual{
+        std::nullopt, compiled::MaterialApplication{
+                          material,
+                          {{"strength", M::Float, compiled::MaterialApplicationLiteralSource{0.0}}},
+                          {{"overlay", texture}}}});
+    leaf.attachments.emplace_back(InputRegion{
+        .id = id<InputRegionId>("hit"),
+        .shape = Rect{0, 0, 1, 1},
+        .signal = CompositionSignalEmission{"clicked",
+                                            {{"texture", CompositionInputReference{"texture"}},
+                                             {"active", CompositionValue{true}}}}});
+    leaf.bindings = {{"transform.position", "position"},
+                     {"transform.rotationDeg", "rotation"},
+                     {"transform.scale", "scale"},
+                     {"transform.pivot", "pivot"},
+                     {"visual.source", "animation"},
+                     {"visual.tint", "tint"},
+                     {"materialApplication.parameters.strength", "strength"},
+                     {"materialApplication.textures.overlay", "texture"},
+                     {"motion.track", "track"},
+                     {"motion.enabled", "enabled"},
+                     {"motion.playbackRate", "rate"}};
+    Composition composition{component, {leaf}};
+    auto& inputs = composition.contract.inputs;
+    inputs.emplace("position", CompositionInput{.type = {K::Vec2},
+                                                .default_value = Vec2{1, 2},
+                                                .label = "Position",
+                                                .group = "Transform",
+                                                .min = -10,
+                                                .max = 10,
+                                                .step = 0.5,
+                                                .viewport_handle = true});
+    inputs.emplace("rotation", CompositionInput{{K::Vec3}, Vec3{0, 0, 90}});
+    inputs.emplace("scale", CompositionInput{{K::Vec2}, Vec2{2, 3}});
+    inputs.emplace("pivot", CompositionInput{{K::Vec3}, Vec3{4, 5, 0}});
+    inputs.emplace("animation", CompositionInput{{K::Animation}, animation});
+    inputs.emplace("material", CompositionInput{{K::Material}, material});
+    inputs.emplace("tint", CompositionInput{{K::Color}, std::string("#FF000080")});
+    inputs.emplace("strength", CompositionInput{{K::Number}, 0.25});
+    inputs.emplace("texture",
+                   CompositionInput{{K::Asset, {}, {compiled::AssetKind::Image}}, texture});
+    inputs.emplace("track", CompositionInput{{K::MotionTrack}, track_id});
+    inputs.emplace("enabled", CompositionInput{{K::Boolean}, true});
+    inputs.emplace("rate", CompositionInput{{K::Integer}, std::int64_t{2}});
+    inputs.emplace("mode", CompositionInput{{K::Enum, {"day", "night"}}, std::string("day")});
+    inputs.emplace("title", CompositionInput{{K::String}, std::string("title")});
+    composition.contract.signals.emplace(
+        "clicked", CompositionSignal{{"texture", {K::Asset, {}, {compiled::AssetKind::Image}}},
+                                     {"active", {K::Boolean}}});
+    definitions.compositions.emplace(component, composition);
+    StageNode mount{.id = id<StageNodeId>("mount"), .composition = component};
+    mount.inputs = {{"position", Vec2{7, 8}}, {"texture", alternate}, {"enabled", false}};
+    const auto stage = id<StageId>("stage");
+    definitions.stages.emplace(stage, Stage{stage, StageSpace::Canvas2D, {mount}, {}});
+    StageMount root{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                     id<StageMountSlotId>("main")},
+                    stage};
+    const FeatureResources resources{
+        {animation, {}}, {material, {}}, {texture, {}}, {alternate, {}}};
+    REQUIRE(FeatureContractGraph::compile(definitions, resources));
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {root}));
+    const auto& mounted = occurrences.snapshot().stages.front().nodes[1];
+    CHECK(mounted.authored_transform.position == Vec3{7, 8, 0});
+    CHECK(mounted.authored_transform.scale == Vec3{2, 3, 1});
+    CHECK(mounted.authored_transform.pivot == Vec3{4, 5, 0});
+    CHECK(mounted.authored_transform.rotation == euler_yxz_degrees({0, 0, 90}));
+    const auto& visual = std::get<Visual>(mounted.attachments.front());
+    REQUIRE(visual.source);
+    CHECK(std::get<compiled::AnimationVisual>(*visual.source).animation == animation);
+    REQUIRE(visual.color);
+    CHECK(*visual.color == Color::from_rgba8(255, 0, 0, 128));
+    REQUIRE(visual.material);
+    CHECK(std::get<double>(std::get<compiled::MaterialApplicationLiteralSource>(
+                               visual.material->parameters.front().source)
+                               .value) == 0.25);
+    CHECK(visual.material->textures.front().source == alternate);
+    REQUIRE(mounted.motion);
+    CHECK(mounted.motion->track == track_id);
+    CHECK_FALSE(mounted.motion->enabled);
+    CHECK(mounted.motion->playback_rate == 2);
+    const auto& region = std::get<InputRegion>(mounted.attachments[1]);
+    REQUIRE(region.signal);
+    CHECK(std::get<AssetId>(std::get<CompositionValue>(region.signal->payload.at("texture"))) ==
+          alternate);
+    auto& authored = definitions.compositions.at(component);
+    // A public viewport handle cannot be shared between two properties.
+    authored.nodes.front().bindings.insert_or_assign("transform.pivot", "position");
+    auto invalid = FeatureContractGraph::compile(definitions, resources);
+    REQUIRE_FALSE(invalid);
+    CHECK(invalid.error().front().json_pointer == "/compositions/0/inputs/position/viewportHandle");
+}
+
 TEST_CASE("Selected standalone Motion Track signals require their Composition contract",
           "[composition]")
 {
