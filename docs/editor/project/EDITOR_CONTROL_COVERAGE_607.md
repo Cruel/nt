@@ -18,6 +18,12 @@ inputs use the same typed controls, but the commit is a Stage-owned semantic
 edit (S); reset removes the sparse override rather than writing a copy of the
 definition default. Composition and Stage editor tests exercise those boundaries.
 
+Composition Contract controls stage a local draft (O), registered with the
+workbench draft-dirty store. Applying that draft is one native Composition-owned
+semantic edit (S), including input declarations, defaults, signal declarations,
+and selected-node bindings and emissions. Applying a stale draft is rejected,
+and discarding it does not mutate the Project.
+
 Phase 1 spatial authoring completion adds local Stage/Composition new-node
 drafts and selection (O), with explicit root/child creation and removal (S)
 committing only the owning record's tree through the native command queue.
@@ -32,7 +38,7 @@ following the immediate-native-field migrations in #603–#606. Its machine-read
 counterpart is `editor/scripts/editor-control-coverage.json`. Every `.tsx` module
 under `editor/src/renderer/editors/` is inventoried, including nested property,
 selection, list, preview and import controls, whether or not it contains a JSX
-callback. The inventory currently covers **63 modules and 1,343 JSX callback
+callback. The inventory currently covers **64 modules and 1,374 JSX callback
 sites** (`onChange`, `onBlur`, `onClick`, `onValueChange`, custom semantic callbacks,
 etc.). This count is a *source coverage* measure, not a claim that there are
 1,324 distinct native mutations. The Stage focused-document failure callback

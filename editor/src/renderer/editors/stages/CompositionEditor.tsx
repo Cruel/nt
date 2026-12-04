@@ -9,6 +9,8 @@ import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import type { AppliedPreviewDocumentResult } from '../../../shared/focused-preview-contracts';
 import { FocusedPreviewPlayhead } from './FocusedPreviewPlayhead';
 import { CompositionInputControl, type CompositionValue } from './CompositionInputControl';
+import { CompositionContractPanel } from './CompositionContractPanel';
+import { valueMatches } from './composition-contract-editing';
 
 export function CompositionEditor({ tab }: WorkbenchEditorProps) {
   const id = tab.resource?.entityId ?? '';
@@ -21,7 +23,20 @@ export function CompositionEditor({ tab }: WorkbenchEditorProps) {
   const [lease, setLease] = useState<PreviewHostLease | null>(null);
   const [proof, setProof] = useState<AppliedPreviewDocumentResult | null>(null);
   const root = useMemo(() => ({ kind: 'composition-preview' as const, recordId: id }), [id]);
-  const inputs = useMemo(() => ({ space, testInputs, sampleTimeMs: null }), [space, testInputs]);
+  const effectiveTestInputs = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(testInputs).filter(([name, value]) => {
+          const declaration = record?.data.inputs?.[name];
+          return !!project && !!declaration && valueMatches(declaration, value, project);
+        }),
+      ),
+    [project, record, testInputs],
+  );
+  const inputs = useMemo(
+    () => ({ space, testInputs: effectiveTestInputs, sampleTimeMs: null }),
+    [space, effectiveTestInputs],
+  );
   const handleApplied = useCallback((result: AppliedPreviewDocumentResult) => {
     if (result.disposition !== 'superseded') {
       setProof(result);
@@ -109,6 +124,15 @@ export function CompositionEditor({ tab }: WorkbenchEditorProps) {
           />
         </main>
         <aside className="w-64 shrink-0 space-y-3 overflow-auto border-l p-3">
+          <CompositionContractPanel
+            key={id}
+            tabId={tab.id}
+            id={id}
+            data={record.data}
+            project={project}
+            selection={selection}
+            onError={setError}
+          />
           <h2 className="text-xs font-medium">Test inputs</h2>
           {error && (
             <p role="alert" className="text-xs text-destructive">
@@ -120,7 +144,7 @@ export function CompositionEditor({ tab }: WorkbenchEditorProps) {
               <CompositionInputControl
                 name={name}
                 declaration={declaration}
-                value={testInputs[name] ?? declaration.default}
+                value={effectiveTestInputs[name] ?? declaration.default}
                 project={project}
                 onValue={(value) => {
                   setProof(null);

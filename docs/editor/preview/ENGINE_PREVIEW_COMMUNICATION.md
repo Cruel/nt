@@ -900,6 +900,13 @@ preview). Test values and space selection are preview-only controls;
 mounted Stage Inspector overrides instead commit sparse values to the owning
 Stage via CommandBus.
 
+The Composition Contract panel authors declarations and bindings as one
+Composition-owned command. Inputs have required typed defaults, optional
+editor hints, and opt-in handles limited to exactly one direct vector position,
+scale, or pivot binding. Signal declarations and Input Region emission payloads
+support typed literals and assignable input references. The draft is isolated
+from preview test values and cannot overwrite a newer admitted Composition.
+
 For a consecutive Stage-only transform publication with the same owner, input
 revision, Shader variant, transport and native-certified semantic graph generation,
 the focused coordinator may send `apply-stage-transform-delta` instead of
