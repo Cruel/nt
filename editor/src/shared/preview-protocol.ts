@@ -37,6 +37,7 @@ export interface StageViewportEditConfig {
   axis?: 'free' | 'x' | 'y' | 'z';
   hostInput?: boolean;
   showGrid?: boolean;
+  pivotEdit?: boolean;
 }
 
 // High-frequency, lease/configuration-scoped input, not an acknowledged
@@ -52,9 +53,11 @@ export type StageViewportInput = {
       button: number;
       buttons: number;
       shiftKey: boolean;
+      altKey?: boolean;
       spaceKey?: boolean;
     }
   | { kind: 'wheel'; point: [number, number]; delta: number }
+  | { kind: 'hover-clear' }
   | {
       kind: 'hover';
       point: [number, number];
@@ -67,7 +70,6 @@ export type StageViewportInput = {
     }
   | { kind: 'drop'; point: [number, number]; record: CanvasDropRecord }
   | { kind: 'fly'; delta: [number, number, number] }
-  | { kind: 'hover-clear' }
   | { kind: 'cancel' }
 );
 
@@ -258,6 +260,7 @@ function isViewportGestureIntent(value: unknown): value is ViewportGestureIntent
         Object.keys(entry).length === 2 &&
         isViewportPath(entry.nodePath) &&
         isViewportTransform(entry.transform) &&
+        Object.keys(entry.transform).length === 1 &&
         entry.transform.position !== undefined,
     ) &&
     new Set(value.transforms.map((entry) => JSON.stringify(entry.nodePath))).size ===
@@ -286,6 +289,7 @@ function isStageViewportEditConfig(value: unknown): value is StageViewportEditCo
         ))) &&
     (value.hostInput === undefined || typeof value.hostInput === 'boolean') &&
     (value.showGrid === undefined || typeof value.showGrid === 'boolean') &&
+    (value.pivotEdit === undefined || typeof value.pivotEdit === 'boolean') &&
     (value.space === undefined || value.space === 'canvas-2d' || value.space === 'world-3d') &&
     (value.orientation === undefined ||
       value.orientation === 'local' ||
@@ -307,10 +311,11 @@ function isFiniteVec3(value: unknown): value is [number, number, number] {
   );
 }
 
-function isViewportTransform(value: unknown): value is ViewportTransform {
+export function isViewportTransform(value: unknown): value is ViewportTransform {
   return (
     isRecord(value) &&
-    Object.keys(value).length === 1 &&
+    (Object.keys(value).length === 1 ||
+      (Object.keys(value).length === 2 && 'position' in value && 'pivot' in value)) &&
     Object.entries(value).every(
       ([key, v]) => ['position', 'rotationDeg', 'scale', 'pivot'].includes(key) && isFiniteVec3(v),
     )

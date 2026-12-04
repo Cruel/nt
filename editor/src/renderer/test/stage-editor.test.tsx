@@ -948,6 +948,70 @@ describe('Stage editor viewport command boundary', () => {
     expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([10, 0, 0]);
   });
 
+  it('commits a visual-preserving pivot pair atomically across queued releases and history', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pivot Edit' }));
+    await waitFor(() => expect(host.configure.mock.calls.at(-1)?.[0]?.pivotEdit).toBe(true));
+    const config = await editConfiguration();
+    host.deferApply = true;
+    const patch = vi.mocked(window.noveltea.nativeProjectPatch);
+    const original = patch.getMockImplementation()!;
+    let acknowledge!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      acknowledge = resolve;
+    });
+    patch.mockImplementationOnce(async (...args) => {
+      await gate;
+      return original(...args);
+    });
+    const transform = '/stages/hall/data/nodes/0/transform';
+    const first: ViewportTransform = { position: [10, 20, 0], pivot: [10, 20, 0] };
+    const second: ViewportTransform = { position: [15, 25, 0], pivot: [15, 25, 0] };
+    act(() => {
+      emit(config, 'first', { phase: 'begin' });
+      emit(config, 'first', { phase: 'update', transform: first });
+    });
+    expect(patch).not.toHaveBeenCalled();
+    expect(useCommandStore.getState().history.entries).toHaveLength(0);
+    await act(async () => emit(config, 'first', { phase: 'release', transform: first }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    act(() => {
+      emit(config, 'second', { phase: 'begin' });
+      emit(config, 'second', { phase: 'release', transform: second });
+      emit(config, 'cancelled', { phase: 'begin' });
+      emit(config, 'cancelled', {
+        phase: 'update',
+        transform: { position: [99, 99, 0], pivot: [99, 99, 0] },
+      });
+      emit(config, 'cancelled', { phase: 'cancel' });
+    });
+    expect(patch).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      acknowledge();
+      await flushSpeculativeGestures();
+    });
+    await waitFor(() =>
+      expect(getJsonAtPointer(useProjectStore.getState().document, transform)).toEqual(second),
+    );
+    expect(patch.mock.calls.map((call) => call[1])).toEqual([0, 1]);
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(getJsonAtPointer(useProjectStore.getState().document, transform)).toEqual(first);
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(getJsonAtPointer(useProjectStore.getState().document, transform)).toEqual({
+      position: [0, 0, 0],
+    });
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(getJsonAtPointer(useProjectStore.getState().document, transform)).toEqual(first);
+  });
+
   it('flushes released gestures for the Stage owner, without committing an active drag', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));

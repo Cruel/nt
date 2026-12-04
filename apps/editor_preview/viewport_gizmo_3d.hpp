@@ -32,6 +32,8 @@ struct EditOperation {
     EditOrientation orientation = EditOrientation::World;
     bool geometric = false;
     float reference_radius = 72.f;
+    // Canvas-only visual-preserving Pivot Edit is distinct from a raw input handle.
+    bool compensated_pivot = false;
 };
 
 struct WorldGestureFrame {

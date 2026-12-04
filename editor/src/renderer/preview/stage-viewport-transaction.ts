@@ -8,7 +8,11 @@ import {
 import { toJsonValue } from '@/project/json-value';
 import { buildJsonPointer, hasJsonAtPointer } from '@/project/json-pointer';
 import type { JsonPatchOperation } from '@/project/json-patch';
-import type { ViewportBounds, ViewportGestureIntent } from '../../shared/preview-protocol';
+import {
+  isViewportTransform,
+  type ViewportBounds,
+  type ViewportGestureIntent,
+} from '../../shared/preview-protocol';
 import { resolveMountedInputHandle, type InputHandleField } from './composition-viewport-handles';
 import { useProjectStore } from '@/project/project-store';
 import { recordSaveUnitId } from '@/project/save-unit-registry';
@@ -64,7 +68,7 @@ function parseEdits(
     }
     return edits;
   }
-  if ('kind' in gesture) return null;
+  if ('kind' in gesture || !isViewportTransform(gesture)) return null;
   const parsed = spatialTransformSchema.safeParse(gesture);
   return parsed.success ? [{ nodePath: paths[0]!, transform: parsed.data }] : null;
 }
@@ -236,7 +240,7 @@ export class StageViewportTransactionQueue {
       new Set(paths.map((path) => JSON.stringify(path))).size !== paths.length ||
       !paths.some((path) => JSON.stringify(path) === JSON.stringify(ids)) ||
       (!handle && paths.some((path) => !directNodePath(stage.data.nodes, path))) ||
-      (kind !== 'transform' &&
+      (kind === 'bounds' &&
         (stage.data.kind === 'stage' ? stage.data.space : this.previewSpace) !== 'canvas-2d') ||
       (kind === 'bounds' && !directNodePath(stage.data.nodes, ids)?.node.bounds)
     ) {

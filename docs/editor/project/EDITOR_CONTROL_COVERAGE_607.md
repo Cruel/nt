@@ -45,6 +45,11 @@ without writing a Project field or adding Command History entries. The
 orientation selector adds one onChange callback and Grid adds one onClick;
 the existing tool callback also handles Select. The combined native
 viewport pixel and gesture certification exercises these configurations.
+#693 adds the local (O) Canvas Pivot Edit toggle to StageEditor. It changes
+the native viewport configuration only; a completed pivot drag submits one
+Stage-owned speculative CommandBus transaction (S) carrying both position
+and pivot. Cancellation creates no history. The Stage editor and viewport
+pivot-edit tests cover the atomic command and wire boundaries.
 
 Phase 1 spatial authoring completion adds local Stage/Composition new-node
 drafts and selection (O), with explicit root/child creation and removal (S)

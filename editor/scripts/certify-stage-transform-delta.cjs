@@ -957,8 +957,8 @@ async function main() {
       const dx = 40 / rect.width;
       const dy = 20 / rect.height;
       for (let i=0;i<110;i++)
-        module.ccall('noveltea_viewport_edit_update','string',['number','number'],[0.5+dx+(i%2?0:0.001),0.5+dy]);
-      module.ccall('noveltea_viewport_edit_update','string',['number','number'],[0.5+dx,0.5+dy]);
+        module.ccall('noveltea_viewport_edit_update','string',['number','number','number'],[0.5+dx+(i%2?0:0.001),0.5+dy,0]);
+      module.ccall('noveltea_viewport_edit_update','string',['number','number','number'],[0.5+dx,0.5+dy,0]);
     })()`);
     const sampling = (await evaluate('window.gestureSamples')).slice(10).sort((a, b) => a - b);
     assert.ok(sampling.length >= 100);
@@ -1138,6 +1138,48 @@ async function main() {
       'focused-preview.delta-rejected',
       'lease loss must clear the old speculative overlay',
     );
+    if (!world) {
+      const pivotDocument = makeDocument(space);
+      pivotDocument.revision = sha(revision + 'pivot');
+      const pivotBase = await send({
+        type: 'apply-focused-editor-document',
+        document: pivotDocument,
+      });
+      revision = pivotBase.revision;
+      await send({
+        type: 'set-stage-viewport-edit',
+        configuration: { ...config, revision, pivotEdit: true },
+      });
+      const firstPivot = await dragAgain(x, y, 24, 12, abandoned.dragId, 'pivot first');
+      assert.deepEqual(Object.keys(firstPivot.transform).sort(), ['pivot', 'position']);
+      const secondPivot = await dragAgain(x + 24, y + 12, 12, 6, firstPivot.dragId, 'pivot queued');
+      assert.deepEqual(Object.keys(secondPivot.transform).sort(), ['pivot', 'position']);
+      for (let axis = 0; axis < 3; axis++) {
+        assert.ok(
+          Math.abs(
+            secondPivot.transform.position[axis] -
+              basePosition[axis] -
+              secondPivot.transform.pivot[axis],
+          ) < 0.01,
+        );
+        assert.ok(
+          Math.abs(secondPivot.transform.pivot[axis] - 1.5 * firstPivot.transform.pivot[axis]) <
+            0.01,
+        );
+      }
+      const firstAck = await send(delta(firstPivot.transform, [firstPivot.dragId]));
+      revision = firstAck.revision;
+      const secondAck = await send(delta(secondPivot.transform, [secondPivot.dragId]));
+      assert.equal(secondAck.resourceStageGeneration, pivotBase.resourceStageGeneration);
+      console.log(
+        JSON.stringify({
+          space,
+          phase: 'paired-pivot-retirement',
+          transform: secondPivot.transform,
+        }),
+      );
+      await send({ type: 'set-stage-viewport-edit', configuration: null });
+    }
   }
   {
     // Exercise the actual Composition owner, sample-time export, qualified

@@ -27,6 +27,8 @@ std::optional<core::StageNodeKey> hovered_node;
 bool show_grid = true;
 std::vector<core::StageNodeAddress> selected_addresses;
 bool active_group = false;
+bool pivot_edit = false;
+std::optional<Vec2> hover_point;
 struct Marquee {
     core::StageMountKey stage;
     core::StageOccurrenceId camera;
@@ -42,6 +44,11 @@ struct GizmoHover {
     EditOperation operation;
 };
 std::optional<GizmoHover> gizmo_hover;
+
+EditOperation compensated_pivot_operation()
+{
+    return {.tool = EditTool::Pivot, .compensated_pivot = true};
+}
 
 std::optional<EditOperation> parse_operation(const char* tool, const char* axis)
 {
@@ -129,6 +136,7 @@ void select_addresses(std::vector<core::StageNodeAddress> addresses)
 {
     hovered_node.reset();
     gizmo_hover.reset();
+    hover_point.reset();
     selected_addresses = std::move(addresses);
     selected_address =
         selected_addresses.empty() ? std::nullopt : std::optional{selected_addresses.back()};
@@ -163,7 +171,7 @@ bool selected(const core::MountedStageNode& node)
     return std::ranges::find(selected_addresses, node.key.address) != selected_addresses.end();
 }
 
-void line(QuadBatch& batch, Vec2 a, Vec2 b, Color color, Rect clip)
+void line(QuadBatch& batch, Vec2 a, Vec2 b, Color color, Rect clip, float thickness = 1.5f)
 {
     // Clip before expanding the line into an affine quad.
     const float dx = b.x - a.x, dy = b.y - a.y;
@@ -187,7 +195,7 @@ void line(QuadBatch& batch, Vec2 a, Vec2 b, Color color, Rect clip)
     const float length = std::hypot(dx, dy);
     if (!std::isfinite(length) || length < 1e-4f)
         return;
-    const Vec2 normal{-dy / length * 1.5f, dx / length * 1.5f};
+    const Vec2 normal{-dy / length * thickness, dx / length * thickness};
     QuadCommand quad;
     quad.color = color;
     quad.affine_corners = std::array<Vec2, 4>{{{a.x + normal.x, a.y + normal.y},
@@ -279,7 +287,8 @@ std::vector<AxisHandle> axis_handles(const RealizedStageOutput& output,
             dx /= magnitude;
             dy /= magnitude;
         }
-        handles.push_back({axis, {center.x + dx * 42, center.y + dy * 42}, colors[i]});
+        const float radius = output.world ? 42 : 42 * EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
+        handles.push_back({axis, {center.x + dx * radius, center.y + dy * radius}, colors[i]});
     }
     return handles;
 }
@@ -289,7 +298,7 @@ std::optional<EditAxis> hit_axis(const RealizedStageOutput& output,
                                  EditOperation operation)
 {
     std::optional<EditAxis> result;
-    float nearest = 14;
+    float nearest = output.world ? 14 : 10 * EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
     for (const auto& handle : axis_handles(output, node, center, operation)) {
         const auto distance = std::hypot(handle.tip.x - pointer.x, handle.tip.y - pointer.y);
         if (distance < nearest) {
@@ -594,6 +603,74 @@ EditorWorldOverlayFrame world_overlay_frame(const RealizedStageFrame& frame)
     return {world_overlay(frame), gizmo_overlay(frame)};
 }
 
+std::optional<Vec2> group_center(const core::MountedStage& stage, const RealizedStageOutput& output)
+{
+    if (output.world || selected_addresses.size() < 2)
+        return std::nullopt;
+    Vec2 center{};
+    std::size_t count = 0;
+    for (const auto& node : stage.nodes) {
+        if (!selected(node))
+            continue;
+        if (!overlay.writable(stage, node) || !overlay.can_transform(stage, node, {EditTool::Move}))
+            return std::nullopt;
+        if (node.parent) {
+            const auto parent =
+                std::ranges::find_if(output.geometry.evaluated_nodes, [&](const auto& pose) {
+                    return pose.occurrence == *node.parent;
+                });
+            if (parent == output.geometry.evaluated_nodes.end() ||
+                !core::inverse_affine(parent->transform.world))
+                return std::nullopt;
+        }
+        const auto p = node_handle(stage, output, node);
+        if (!p)
+            return std::nullopt;
+        center.x += p->x;
+        center.y += p->y;
+        ++count;
+    }
+    if (count != selected_addresses.size())
+        return std::nullopt;
+    return Vec2{center.x / count, center.y / count};
+}
+
+bool near_point(Vec2 a, Vec2 b, float radius) { return std::hypot(a.x - b.x, a.y - b.y) < radius; }
+
+std::vector<AxisHandle> group_axis_handles(const RealizedStageOutput& output, Vec2 center)
+{
+    const auto view =
+        core::canvas_view_matrix(output.geometry.projection, output.geometry.camera_world,
+                                 output.geometry.viewport, 0, true);
+    if (!view)
+        return {};
+    std::vector<AxisHandle> handles;
+    const float radius = 42 * EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
+    for (const auto axis : {EditAxis::X, EditAxis::Y}) {
+        const auto direction =
+            core::transform_vector(*view, axis == EditAxis::X ? Vec3{1, 0, 0} : Vec3{0, 1, 0});
+        const auto magnitude = std::hypot(direction.x, direction.y);
+        if (!std::isfinite(magnitude) || magnitude < 1e-4f)
+            continue;
+        handles.push_back({axis,
+                           {center.x + direction.x * radius / magnitude,
+                            center.y + direction.y * radius / magnitude},
+                           axis == EditAxis::X ? Color{1, .3f, .3f, 1} : Color{.3f, 1, .4f, 1}});
+    }
+    return handles;
+}
+
+void handle_square(QuadBatch& batch, Vec2 point, float size, Color color, Rect viewport)
+{
+    if (viewport.contains(point))
+        batch.draw_colored_quad({point.x - size / 2, point.y - size / 2, size, size}, color);
+}
+
+Color hovered_color(Color color, Vec2 point, float radius)
+{
+    return hover_point && near_point(*hover_point, point, radius) ? Color{1, 1, 1, 1} : color;
+}
+
 QuadBatch selection_overlay(const RealizedStageFrame& frame)
 {
     QuadBatch batch;
@@ -606,6 +683,7 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
             frame.snapshot->stages, [&](const auto& s) { return s.key == output.geometry.stage; });
         if (stage == frame.snapshot->stages.end())
             continue;
+        const auto ui = output.world ? 1.f : EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
         std::set<core::StageOccurrenceId> visible_sprites;
         for (const auto& draw : output.geometry.sprites)
             if (draw.visual.base_visible)
@@ -640,7 +718,7 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                 if (const auto outline = project_canvas_bounds(output.geometry, entry, bounds)) {
                     for (std::size_t i = 0; i < outline->size(); ++i)
                         line(batch, (*outline)[i], (*outline)[(i + 1) % outline->size()], color,
-                             viewport);
+                             viewport, ui);
                     if (entry.authoring_layout_placeholder) {
                         // Crossed purple frame: a Layout placement is an
                         // authoring marker, not another rendered sprite.
@@ -649,11 +727,15 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                         line(batch, (*outline)[1], (*outline)[3], placeholder, viewport);
                     }
                     if (is_selected && writable && selected_addresses.size() == 1 &&
-                        (selected_operation.tool == EditTool::Move ||
-                         selected_operation.tool == EditTool::Select))
-                        for (const auto corner : *outline)
-                            if (viewport.contains(corner))
-                                batch.draw_colored_quad({corner.x - 4, corner.y - 4, 8, 8}, color);
+                        (selected_operation.tool == EditTool::Move || selected_operation.tool == EditTool::Select) && !pivot_edit &&
+                        canvas_resize_basis(output.geometry, entry)) {
+                        for (const auto& handle : canvas_resize_handles(*outline))
+                            handle_square(batch, handle.point, 7 * ui,
+                                          hovered_color(color, handle.point, 8 * ui), viewport);
+                        for (const auto point : canvas_rotation_handles(*outline, 18 * ui))
+                            if (hover_point && near_point(*hover_point, point, 8 * ui))
+                                handle_square(batch, point, 5 * ui, {1, 1, 1, 1}, viewport);
+                    }
                 }
             }
             if (!is_selected && !is_hovered)
@@ -673,12 +755,21 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                 continue;
             if (const auto center = node_handle(*stage, output, *node);
                 center && viewport.contains(*center)) {
-                line(batch, {center->x - 12, center->y}, {center->x + 12, center->y}, color,
-                     viewport);
-                line(batch, {center->x, center->y - 12}, {center->x, center->y + 12}, color,
-                     viewport);
+                if (!output.world && selected_addresses.size() > 1)
+                    continue;
+                const Color pivot_color =
+                    !output.world && !pivot_edit ? Color{color.r, color.g, color.b, .55f} : color;
+                line(batch, {center->x - 12 * ui, center->y}, {center->x + 12 * ui, center->y},
+                     pivot_color, viewport, output.world ? 1.5f : ui);
+                line(batch, {center->x, center->y - 12 * ui}, {center->x, center->y + 12 * ui},
+                     pivot_color, viewport, output.world ? 1.5f : ui);
                 if (!output.world && transformable && selected_addresses.size() == 1) {
-                    batch.draw_colored_quad({center->x - 4, center->y - 4, 8, 8}, color);
+                    if (pivot_edit && overlay.can_transform(*stage, *node, compensated_pivot_operation(), &frame.ambient_samples.eval)) {
+                        handle_square(batch, *center, 7 * ui,
+                                      hovered_color(color, *center, 12 * ui), viewport);
+                        continue;
+                    }
+                    handle_square(batch, *center, output.world ? 8 : 5 * ui, pivot_color, viewport);
                     for (const auto& handle :
                          axis_handles(output, *node, *center, selected_operation)) {
                         if (!overlay.can_transform(*stage, *node,
@@ -692,17 +783,54 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                                 const Color ring{handle.color.r, handle.color.g, handle.color.b,
                                                  .45f};
                                 line(batch,
-                                     {center->x + 42 * std::cos(a), center->y + 42 * std::sin(a)},
-                                     {center->x + 42 * std::cos(b), center->y + 42 * std::sin(b)},
-                                     ring, viewport);
+                                     {center->x + 42 * ui * std::cos(a),
+                                      center->y + 42 * ui * std::sin(a)},
+                                     {center->x + 42 * ui * std::cos(b),
+                                      center->y + 42 * ui * std::sin(b)},
+                                     ring, viewport, output.world ? 1.5f : ui);
                             }
                         } else
-                            line(batch, *center, handle.tip, handle.color, viewport);
-                        if (viewport.contains(handle.tip))
-                            batch.draw_colored_quad({handle.tip.x - 5, handle.tip.y - 5, 10, 10},
-                                                    handle.color);
+                            line(batch, *center, handle.tip, handle.color, viewport,
+                                 output.world ? 1.5f : ui);
+                        handle_square(batch, handle.tip, output.world ? 10 : 9 * ui,
+                                      output.world
+                                          ? handle.color
+                                          : hovered_color(handle.color, handle.tip, 10 * ui),
+                                      viewport);
                     }
                 }
+            }
+        }
+        if (const auto center = group_center(*stage, output); center) {
+            const Color group_color{.25f, .8f, 1, 1};
+            handle_square(batch, *center, 9 * ui, group_color, output.geometry.viewport);
+            for (const auto& handle : group_axis_handles(output, *center)) {
+                line(batch, *center, handle.tip, handle.color, output.geometry.viewport, ui);
+                handle_square(batch, handle.tip, 9 * ui,
+                              hovered_color(handle.color, handle.tip, 10 * ui),
+                              output.geometry.viewport);
+            }
+        }
+        if (!output.world) {
+            if (const auto arc = overlay.canvas_rotation_arc();
+                arc && output.geometry.camera == arc->camera &&
+                std::ranges::any_of(stage->nodes, [&](const auto& node) {
+                    return node.occurrence == arc->occurrence;
+                })) {
+                const float start =
+                    std::atan2(arc->start.y - arc->center.y, arc->start.x - arc->center.x);
+                const float sweep = std::clamp(arc->radians, -6.2831853f, 6.2831853f);
+                const auto radius = 42 * ui;
+                const auto point = [&](float a) {
+                    return Vec2{arc->center.x + radius * std::cos(a),
+                                arc->center.y + radius * std::sin(a)};
+                };
+                const Color color{1, .8f, .25f, 1};
+                for (int i = 0; i < 48; ++i)
+                    line(batch, point(start + sweep * i / 48), point(start + sweep * (i + 1) / 48),
+                         color, output.geometry.viewport, 1.5f * ui);
+                line(batch, arc->center, point(start), color, output.geometry.viewport, ui);
+                line(batch, arc->center, point(start + sweep), color, output.geometry.viewport, ui);
             }
         }
         if (marquee && marquee->stage == stage->key && marquee->camera == output.geometry.camera) {
@@ -746,6 +874,7 @@ void cancel(bool clear_released = false)
 {
     hovered_node.reset();
     gizmo_hover.reset();
+    hover_point.reset();
     marquee.reset();
     active_group = false;
     if (clear_released)
@@ -819,14 +948,15 @@ const char* bounds_json(const ViewportEditOverlay::BoundsSample& sample)
     return result_json.c_str();
 }
 
-bool update(float x, float y)
+bool update(float x, float y, unsigned modifiers)
 {
     if (!g_engine || !generation || !overlay.dragging())
         return false;
     const auto view = EngineTooling::focused_stage_view(*g_engine);
     const auto point = EngineTooling::focused_stage_reference_point(*g_engine, {x, y}, true);
     if (!view || !point || view->generation != *generation ||
-        !overlay.update(*point, *generation) || !apply_workspace(*generation)) {
+        !overlay.update(*point, *generation, {(modifiers & 1u) != 0, (modifiers & 2u) != 0}) ||
+        !apply_workspace(*generation)) {
         cancel();
         return false;
     }
@@ -844,7 +974,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
                                                           const char* revision,
                                                           const char* selection, const char* tool,
                                                           const char* axis, const char* lease,
-                                                          const char* orientation, int grid_enabled)
+                                                          const char* orientation, int grid_enabled, int pivot)
 {
     if (!g_engine)
         return 0;
@@ -860,6 +990,8 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
         generation.reset();
         configured_generation.reset();
         select_addresses({});
+        hover_point.reset();
+        pivot_edit = false;
         workspace_views.clear();
         workspace_project.clear();
         workspace_record.clear();
@@ -891,6 +1023,8 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
         overlay.clear();
     }
     cancel();
+    hover_point.reset();
+    pivot_edit = pivot != 0;
     selected_operation = *operation;
     composition_owner = view->composition_owner;
     overlay.set_composition_owner(composition_owner);
@@ -948,6 +1082,7 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
     // Ctrl, Alt and Meta are carried for the subsequent native manipulator slices.
     const bool shift = (modifiers & 1u) != 0;
     const bool space = (modifiers & 16u) != 0;
+    hover_point.reset();
     if (!g_engine || !configured_generation || overlay.dragging() || marquee || !std::isfinite(x) ||
         !std::isfinite(y) || x < 0 || x > 1 || y < 0 || y > 1)
         return "default";
@@ -956,6 +1091,8 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
     const auto* frame = EngineTooling::focused_stage_sampled_frame(*g_engine);
     if (!view || view->generation != *configured_generation || !point || !frame || !frame->snapshot)
         return "default";
+    hover_point = *point;
+    const auto ui = EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
     const char* empty_cursor = "default";
     bool found_viewport = false;
     for (auto output = frame->outputs.rbegin(); output != frame->outputs.rend(); ++output) {
@@ -979,45 +1116,39 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
                 return hit->tool == EditTool::Move ? "move" : "grab";
             }
         }
+        if (const auto center = group_center(*stage, *output);
+            center &&
+            (near_point(*center, *point, 12 * ui) ||
+             std::ranges::any_of(group_axis_handles(*output, *center), [&](const auto& handle) {
+                 return near_point(handle.tip, *point, 10 * ui);
+             })))
+            return "move";
         if (const auto* node = selected_node(*stage);
-            node &&
-            (overlay.writable(*stage, *node) ||
-             overlay.can_transform(*stage, *node, selected_operation,
-                                   &frame->ambient_samples.eval)) &&
-            selected_addresses.size() == 1 && !shift) {
-            if (!output->world && overlay.writable(*stage, *node) &&
-                (selected_operation.tool == EditTool::Move ||
-                 selected_operation.tool == EditTool::Select) &&
-                node->canvas_bounds) {
+            node && !output->world && (overlay.writable(*stage, *node) || overlay.can_transform(*stage, *node, selected_operation, &frame->ambient_samples.eval)) &&
+            selected_addresses.size() == 1) {
+            const auto center = node_handle(*stage, *output, *node);
+            if (!output->world && pivot_edit) {
+                if (center && overlay.can_transform(*stage, *node, compensated_pivot_operation(), &frame->ambient_samples.eval) && near_point(*center, *point, 12 * ui))
+                    return "crosshair";
+                return "default";
+            }
+            if (overlay.writable(*stage, *node) && (selected_operation.tool == EditTool::Move || selected_operation.tool == EditTool::Select) &&
+                canvas_resize_basis(output->geometry, *node)) {
                 const auto bounds = overlay.displayed_bounds(node->occurrence, view->generation)
                                         .value_or(*node->canvas_bounds);
                 if (const auto outline = project_canvas_bounds(output->geometry, *node, bounds)) {
-                    for (std::size_t i = 0; i < outline->size(); ++i) {
-                        if (std::hypot((*outline)[i].x - point->x, (*outline)[i].y - point->y) <
-                            8) {
-                            const auto opposite = (*outline)[(i + 2) % outline->size()];
-                            const auto dx = (*outline)[i].x - opposite.x;
-                            const auto dy = (*outline)[i].y - opposite.y;
-                            if (std::abs(dx) > 2 * std::abs(dy))
-                                return "ew-resize";
-                            if (std::abs(dy) > 2 * std::abs(dx))
-                                return "ns-resize";
-                            return dx * dy >= 0 ? "nwse-resize" : "nesw-resize";
-                        }
-                    }
+                    if (const auto hit = hit_canvas_resize(*outline, *point, 8 * ui))
+                        return hit->cursor;
+                    if (hit_canvas_rotation(*outline, *point, 8 * ui, 18 * ui))
+                        return "grab";
                 }
             }
-            if (const auto center =
-                    !output->world ? node_handle(*stage, *output, *node) : std::nullopt;
-                overlay.can_transform(*stage, *node, selected_operation,
-                                      &frame->ambient_samples.eval) &&
-                center &&
-                (hit_axis(*output, *node, *center, *point, selected_operation) ||
-                 std::hypot(center->x - point->x, center->y - point->y) < 16))
-                return selected_operation.tool == EditTool::Rotate ||
-                               selected_operation.tool == EditTool::Scale
-                           ? "grab"
-                           : "move";
+            if (center && overlay.can_transform(*stage, *node, selected_operation, &frame->ambient_samples.eval) && selected_operation.tool == EditTool::Rotate &&
+                std::abs(std::hypot(center->x - point->x, center->y - point->y) - 42 * ui) < 8 * ui)
+                return "grab";
+            if (center && overlay.can_transform(*stage, *node, selected_operation, &frame->ambient_samples.eval) && (hit_axis(*output, *node, *center, *point, selected_operation) ||
+                           near_point(*center, *point, output->world ? 16 : 12 * ui)))
+                return (selected_operation.tool == EditTool::Move || selected_operation.tool == EditTool::Select) ? "move" : "grab";
         }
         const ViewportPickOutput pick_output{
             output->geometry, output->world ? &output->world->geometry : nullptr, false};
@@ -1029,7 +1160,7 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
                 hovered_node = hit->key;
             return overlay.can_transform(*stage, *hit, selected_operation,
                                          &frame->ambient_samples.eval) &&
-                           !shift
+                           (!shift || (!output->world && selected(*hit)))
                        ? "move"
                        : "default";
         }
@@ -1204,10 +1335,11 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_project_canvas_point(float x,
 EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const char* record,
                                                       const char* revision, const char* path_json,
                                                       float x, float y, const char* tool,
-                                                      const char* axis)
+                                                      const char* axis, int handles_only)
 {
     if (!g_engine || overlay.dragging() || !project || !record || !revision || !path_json)
         return 0;
+    hover_point.reset();
     const auto view = EngineTooling::focused_stage_view(*g_engine);
     const auto point = EngineTooling::focused_stage_reference_point(*g_engine, {x, y});
     if (!view || !point || configured_generation != view->generation ||
@@ -1256,24 +1388,40 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
             operation = *world_hit;
         else if (operation.tool == EditTool::Select)
             operation.tool = EditTool::Move;
-        if (!output->world && overlay.writable(*stage, *node) && already_selected &&
-            selected_addresses.size() == 1 && operation.tool == EditTool::Move &&
-            node->canvas_bounds) {
+        const auto ui = EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
+        bool exterior_rotate = false;
+        if (!output->world && pivot_edit && already_selected && selected_addresses.size() == 1 &&
+            handle && overlay.can_transform(*stage, *node, compensated_pivot_operation(), &frame->ambient_samples.eval) && near_point(*handle, *point, 12 * ui)) {
+            if (!overlay.begin_canvas_move(*stage, output->geometry, node->occurrence, *point,
+                                           view->generation, compensated_pivot_operation()))
+                return 0;
+            preserve_workspace_views(*frame);
+            generation = view->generation;
+            return 1;
+        }
+        if (!output->world && overlay.writable(*stage, *node) && already_selected && selected_addresses.size() == 1 &&
+            operation.tool == EditTool::Move && !pivot_edit &&
+            canvas_resize_basis(output->geometry, *node)) {
             const auto bounds = overlay.displayed_bounds(node->occurrence, view->generation)
                                     .value_or(*node->canvas_bounds);
             if (const auto outline = project_canvas_bounds(output->geometry, *node, bounds)) {
-                const std::array corners{BoundsCorner::NorthWest, BoundsCorner::NorthEast,
-                                         BoundsCorner::SouthEast, BoundsCorner::SouthWest};
-                for (std::size_t i = 0; i < corners.size(); ++i)
-                    if (std::hypot((*outline)[i].x - point->x, (*outline)[i].y - point->y) < 8 &&
-                        overlay.begin_canvas_resize(*stage, output->geometry, node->occurrence,
-                                                    *point, corners[i], view->generation)) {
-                        preserve_workspace_views(*frame);
-                        generation = view->generation;
-                        return 2;
-                    }
+                if (const auto hit = hit_canvas_resize(*outline, *point, 8 * ui);
+                    hit && overlay.begin_canvas_resize(*stage, output->geometry, node->occurrence,
+                                                       *point, hit->corner, view->generation)) {
+                    preserve_workspace_views(*frame);
+                    generation = view->generation;
+                    return 2;
+                }
+                exterior_rotate = hit_canvas_rotation(*outline, *point, 8 * ui, 18 * ui);
+                if (exterior_rotate)
+                    operation = {EditTool::Rotate, EditAxis::Z};
             }
         }
+        if (!output->world && pivot_edit)
+            return 0;
+        const bool ring_hit =
+            !output->world && handle && operation.tool == EditTool::Rotate &&
+            std::abs(std::hypot(handle->x - point->x, handle->y - point->y) - 42 * ui) < 8 * ui;
         const auto axis_hit =
             handle ? hit_axis(*output, *node, *handle, *point, operation) : std::nullopt;
         if (axis_hit && overlay.can_transform(*stage, *node, {operation.tool, *axis_hit},
@@ -1289,9 +1437,9 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
             pick_viewport_node(snapshot, std::span{&pick_output, 1},
                                {0, 0, frame->viewport.width, frame->viewport.height}, *point);
         const bool handle_hit =
-            world_hit || axis_hit ||
-            (handle && std::hypot(handle->x - point->x, handle->y - point->y) < 16);
-        if (!handle_hit && !hit_node && output->world)
+            world_hit || exterior_rotate || ring_hit || axis_hit ||
+            (handle && near_point(*handle, *point, output->world ? 16 : 12 * ui));
+        if ((handles_only || output->world) && !handle_hit && (handles_only || !hit_node))
             return 0;
         if (!handle_hit && !hit_node)
             continue;
@@ -1326,6 +1474,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin_group(float x, float y, co
 {
     if (!g_engine || !configured_generation || overlay.dragging() || selected_addresses.size() < 2)
         return 0;
+    hover_point.reset();
     const auto view = EngineTooling::focused_stage_view(*g_engine);
     const auto point = EngineTooling::focused_stage_reference_point(*g_engine, {x, y});
     const auto* frame = EngineTooling::focused_stage_sampled_frame(*g_engine);
@@ -1356,10 +1505,24 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin_group(float x, float y, co
             output->geometry, output->world ? &output->world->geometry : nullptr, false};
         const auto* hit = pick_viewport_node(*frame->snapshot, std::span{&pick_output, 1},
                                              output->geometry.viewport, *point);
+        const auto center = group_center(*stage, *output);
+        const auto ui = EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
+        auto axis = operation->axis;
+        bool handle_hit = false;
+        if (center) {
+            handle_hit = near_point(*center, *point, 12 * ui);
+            for (const auto& handle : group_axis_handles(*output, *center)) {
+                if (near_point(handle.tip, *point, 10 * ui)) {
+                    axis = handle.axis;
+                    handle_hit = true;
+                    break;
+                }
+            }
+        }
         const auto gizmo =
             output->world ? world_handle_hit(*stage, *output, *point, frame->ambient_samples.eval)
                           : std::nullopt;
-        if (!gizmo && (!hit || !selected(*hit)))
+        if (!gizmo && !handle_hit && (!hit || !selected(*hit)))
             return 0;
         const bool started =
             output->world
@@ -1367,7 +1530,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin_group(float x, float y, co
                       *stage, output->world->geometry, occurrences, *point, view->generation,
                       gizmo ? gizmo->axis : operation->axis, gizmo.has_value())
                 : overlay.begin_canvas_group_move(*stage, output->geometry, occurrences, *point,
-                                                  view->generation, operation->axis);
+                                                  view->generation, axis);
         if (!started)
             return 0;
         preserve_workspace_views(*frame);
@@ -1378,9 +1541,9 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin_group(float x, float y, co
     return 0;
 }
 
-EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_update(float x, float y)
+EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_update(float x, float y, unsigned modifiers)
 {
-    if (!update(x, y))
+    if (!update(x, y, modifiers))
         return "";
     if (const auto bounds = overlay.bounds_sample(*generation))
         return bounds_json(*bounds);
@@ -1390,12 +1553,12 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_update(float x, float y)
     return sample_json(samples.begin()->second);
 }
 
-EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_release(float x, float y,
-                                                                const char* overlay_id)
+EMSCRIPTEN_KEEPALIVE const char*
+noveltea_viewport_edit_release(float x, float y, const char* overlay_id, unsigned modifiers)
 {
     if (!overlay_id || !*overlay_id)
         return "";
-    if (!update(x, y))
+    if (!update(x, y, modifiers))
         return "";
     if (overlay.resizing()) {
         const auto bounds = overlay.promote_bounds(overlay_id, *generation);

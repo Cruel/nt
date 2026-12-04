@@ -1,6 +1,7 @@
 #pragma once
 
 #include "viewport_gizmo_3d.hpp"
+#include "viewport_gizmo_2d.hpp"
 
 namespace noveltea::editor_preview {
 
@@ -14,7 +15,6 @@ project_world_segment(const core::WorldStageOutputFrame& output, Vec3 a, Vec3 b)
 [[nodiscard]] std::optional<Vec2> project_canvas_point(const core::CanvasStageOutputFrame& output,
                                                        Vec2 reference);
 
-using CanvasOutline = std::array<Vec2, 4>;
 [[nodiscard]] std::optional<CanvasOutline>
 project_canvas_bounds(const core::CanvasStageOutputFrame& output,
                       const core::MountedStageNode& node, Rect bounds);
@@ -24,18 +24,6 @@ marquee_canvas_nodes(const core::MountedStage& stage, const core::CanvasStageOut
 [[nodiscard]] std::vector<core::StageOccurrenceId>
 marquee_world_nodes(const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
                     Vec2 start, Vec2 end);
-
-enum class BoundsCorner {
-    NorthWest,
-    NorthEast,
-    SouthWest,
-    SouthEast
-};
-
-// Resizing is in the selected node's local rectangle coordinates; the
-// opposite corner remains anchored. Room callers can constrain normalized rects.
-[[nodiscard]] std::optional<Rect> resize_canvas_rect(Rect original, BoundsCorner corner,
-                                                     Vec2 local_delta, bool normalized = false);
 
 struct ViewportPickOutput {
     const core::CanvasStageOutputFrame& canvas;
@@ -131,7 +119,8 @@ public:
                                               Vec2 pointer, std::uint64_t generation,
                                               EditAxis axis = EditAxis::Free,
                                               bool geometric = false);
-    [[nodiscard]] bool update(Vec2 pointer, std::uint64_t generation);
+    [[nodiscard]] bool update(Vec2 pointer, std::uint64_t generation,
+                              CanvasModifiers modifiers = {});
     [[nodiscard]] core::StageTransformSamples samples(std::uint64_t generation) const;
     [[nodiscard]] std::optional<Move> release(std::uint64_t generation);
     [[nodiscard]] std::optional<core::TransformOverride> promote(std::string id,
@@ -168,6 +157,14 @@ public:
     }
     [[nodiscard]] std::optional<EditorGizmoMesh>
     rotation_sweep(const core::WorldStageOutputFrame& output) const;
+    struct CanvasRotationArc {
+        Vec2 center;
+        Vec2 start;
+        float radians;
+        core::StageOccurrenceId occurrence;
+        core::StageOccurrenceId camera;
+    };
+    [[nodiscard]] std::optional<CanvasRotationArc> canvas_rotation_arc() const;
 
 private:
     std::optional<core::CompositionId> m_composition_owner;
@@ -199,8 +196,13 @@ private:
         std::optional<WorldGestureFrame> world_frame;
         float angle_degrees = 0;
         bool grazing_rotation = false;
+        std::optional<CanvasRotationArc> arc;
+        std::optional<core::AuthoredStageNodeId> arc_camera_source;
+        float canvas_angle = 0;
+        float previous_canvas_angle = 0;
+        std::optional<Vec2> canvas_scale_direction;
     };
-    [[nodiscard]] static bool update_drag(Drag& drag, Vec2 pointer);
+    [[nodiscard]] static bool update_drag(Drag& drag, Vec2 pointer, CanvasModifiers modifiers);
     [[nodiscard]] static core::TransformOverride sample_drag(const Drag& drag);
     [[nodiscard]] static bool changed(const Drag& drag);
     [[nodiscard]] static std::vector<Drag>

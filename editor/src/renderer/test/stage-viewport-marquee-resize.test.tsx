@@ -61,6 +61,7 @@ describe('Canvas viewport marquee and resize wire boundary', () => {
       [first, { ...second, nodePath: ['instance', 'composition:', 'leaf'] }],
       [first, { ...second, transform: { position: [Infinity, 2, 0] } }],
       [first, { ...second, transform: { scale: [1, 2, 3] } }],
+      [first, { ...second, transform: { position: [1, 2, 0], pivot: [1, 2, 0] } }],
     ]) {
       expect(isPreviewToEditorMessage({ ...event, intent: { kind: 'group', transforms } })).toBe(
         false,

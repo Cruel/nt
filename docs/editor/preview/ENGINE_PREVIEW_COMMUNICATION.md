@@ -698,8 +698,16 @@ root edits as one atomic patch. World3D group translation uses a shared
 camera-facing plane through the selection centroid. World3D manipulation
 orientation is independent of Stage space; World rotation and axis scaling
 that cannot preserve authored TRS latch Local orientation at gesture admission,
-reported as `localFallback: true` on the begin event. A bounded direct node can instead emit a tagged
-bounds intent from one of four projected corner handles. Bounds edits retain
+reported as `localFallback: true` on the begin event. The group centroid offers only Move, even when
+another manipulation tool is selected. A writable bounded direct node with an
+invertible projected transform can instead emit a tagged bounds intent from
+one of eight projected corner and edge handles. The native manipulator uses
+logical-pixel-sized handles and directional cursors; crossed edges clamp to a
+positive extent, Shift locks corner aspect ratio, Alt anchors the center, and
+the two modifiers compose before clamping. Shift-drag on a free Move locks the
+dominant world axis rather than toggling selection. Exterior corner zones and
+the Rotate ring measure angular motion in the frozen parent basis; Scale axis
+drags follow their projected local directions. Bounds edits retain
 their speculative sprite geometry, outline and Inspector sample until full
 focused-document admission retires the release; they are not certified
 transform-only deltas. The disposable frame uses existing sprite leases,
@@ -745,6 +753,15 @@ after World composition, postprocess and Game UI underlays. Gizmos do not
 depend on the mask pool or allocate World surfaces. The unified hover path
 clears both states before each pick and returns on a gizmo hit before
 testing the underlying scene.
+Canvas Pivot Edit is a lease configuration flag (default off) for a single
+writable selection. Its crosshair uses the gesture-start evaluated transform
+and Canvas parallax basis. Dragging it emits the atomic pair
+`{ position, pivot }` with `position' = position + R * S * (pivot' - pivot)`,
+so the projected geometry remains stationary. The wire admits only one sparse
+transform field or that exact pair; a group intent remains position-only.
+The pair is promoted, replayed, retired, and persisted together as one
+CommandBus entry, including via the certified direct transform delta. A raw
+Inspector numeric pivot edit does not perform this compensation.
 
 The host accepts project-local Image Asset, Animation and Composition drags.
 It forwards normalized host coordinates with the record identity through
@@ -790,7 +807,8 @@ coalesced to the newest normalized point per animation frame. The
 `stage-viewport-hover` returns only the scoped epoch and a closed cursor enum.
 The host surface rejects replies outside the current route, configuration, and
 epoch; pointer leave, gesture takeover, configuration changes, and Preview
-invalidate the epoch immediately. Applying a cursor updates the DOM style
+invalidate the epoch immediately. The host's scoped hover-clear input also
+removes native handle highlighting on pointer leave. Applying a cursor updates the DOM style
 without a React render or an Electron main-process request.
 
 `NOVELTEA_ENABLE_EDITOR_VIEWPORT` links the concrete overlay and its WASM exports

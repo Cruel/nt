@@ -294,6 +294,92 @@ TEST_CASE("All four bounds corners preserve the opposite corner and clamp normal
     }
 }
 
+TEST_CASE("Canvas edge handles and symmetric aspect resizing preserve anchors", "[viewport-edit]")
+{
+    const Rect original{10, 20, 40, 20};
+    CHECK(resize_canvas_rect(original, BoundsCorner::North, {99, -5}) == Rect{10, 15, 40, 25});
+    CHECK(resize_canvas_rect(original, BoundsCorner::East, {10, 99}) == Rect{10, 20, 50, 20});
+    CHECK(resize_canvas_rect(original, BoundsCorner::South, {99, 5}) == Rect{10, 20, 40, 25});
+    CHECK(resize_canvas_rect(original, BoundsCorner::West, {-10, 99}) == Rect{0, 20, 50, 20});
+    CHECK(resize_canvas_rect(original, BoundsCorner::SouthEast, {20, 1}, false, {true, false}) ==
+          Rect{10, 20, 60, 30});
+    CHECK(resize_canvas_rect(original, BoundsCorner::SouthEast, {10, 5}, false, {true, true}) ==
+          Rect{0, 15, 60, 30});
+    const auto crossed = resize_canvas_rect(original, BoundsCorner::West, {100, 0});
+    REQUIRE(crossed);
+    CHECK(crossed->width > 0);
+    CHECK(crossed->x + crossed->width == Approx(50));
+    const auto normalized = resize_canvas_rect({.25f, .375f, .5f, .25f}, BoundsCorner::SouthEast,
+                                               {1, 1}, true, {true, true});
+    REQUIRE(normalized);
+    CHECK(*normalized == Rect{0, .25f, 1, .5f});
+}
+
+TEST_CASE("Canvas resize handles follow authored axes rather than rectangle aspect ratio",
+          "[viewport-edit]")
+{
+    using namespace noveltea::editor_preview;
+    const CanvasOutline wide{{{0, 0}, {200, 0}, {200, 40}, {0, 40}}};
+    const auto handles = canvas_resize_handles(wide);
+    REQUIRE(handles.size() == 8);
+    CHECK(handles[0].corner == BoundsCorner::NorthWest);
+    CHECK(std::string_view(handles[0].cursor) == "nwse-resize");
+    CHECK(handles[1].point == Vec2{100, 0});
+    CHECK(std::string_view(handles[1].cursor) == "ns-resize");
+    CHECK(handles[3].point == Vec2{200, 20});
+    CHECK(std::string_view(handles[3].cursor) == "ew-resize");
+    for (const auto handle : handles) {
+        const auto hit = hit_canvas_resize(wide, handle.point);
+        REQUIRE(hit);
+        CHECK(hit->corner == handle.corner);
+        CHECK_FALSE(hit_canvas_rotation(wide, handle.point));
+    }
+    for (const auto point : canvas_rotation_handles(wide)) {
+        CHECK(hit_canvas_rotation(wide, point));
+        CHECK_FALSE(hit_canvas_resize(wide, point));
+    }
+    const CanvasOutline rotated{{{0, 0}, {0, 200}, {-40, 200}, {-40, 0}}};
+    const auto turned = canvas_resize_handles(rotated);
+    CHECK(std::string_view(turned[0].cursor) == "nesw-resize");
+    CHECK(std::string_view(turned[1].cursor) == "ew-resize");
+    CHECK(std::string_view(turned[3].cursor) == "ns-resize");
+}
+
+TEST_CASE("Canvas resize admission rejects unbounded, private and singular targets",
+          "[viewport-edit]")
+{
+    using namespace noveltea::editor_preview;
+    Fixture fixture;
+    const auto& snapshot = fixture.occurrences.snapshot();
+    auto stage = snapshot.stages.front();
+    auto node = std::ranges::find_if(stage.nodes,
+                                     [&](const auto& item) { return item.key == fixture.child; });
+    auto private_node = std::ranges::find_if(
+        stage.nodes, [&](const auto& item) { return item.key == fixture.inherited; });
+    REQUIRE(node != stage.nodes.end());
+    REQUIRE(private_node != stage.nodes.end());
+    auto output = evaluate_canvas_output(stage, snapshot.outputs.front(), {0, 0, 100, 100}, {});
+    REQUIRE(output);
+    ViewportEditOverlay overlay;
+    CHECK_FALSE(canvas_resize_basis(output.value(), *node));
+    CHECK_FALSE(overlay.begin_canvas_resize(stage, output.value(), node->occurrence, {50, 50},
+                                            BoundsCorner::East, 1));
+    node->canvas_bounds = Rect{0, 0, 10, 10};
+    private_node->canvas_bounds = node->canvas_bounds;
+    CHECK_FALSE(overlay.begin_canvas_resize(stage, output.value(), private_node->occurrence,
+                                            {50, 50}, BoundsCorner::East, 1));
+    REQUIRE(canvas_resize_basis(output.value(), *node));
+    const auto pose = std::ranges::find_if(output.value().evaluated_nodes, [&](const auto& item) {
+        return item.occurrence == node->occurrence;
+    });
+    REQUIRE(pose != output.value().evaluated_nodes.end());
+    pose->transform.world[0] = pose->transform.world[1] = pose->transform.world[2] = 0;
+    CHECK_FALSE(canvas_resize_basis(output.value(), *node));
+    CHECK_FALSE(overlay.begin_canvas_resize(stage, output.value(), node->occurrence, {50, 50},
+                                            BoundsCorner::East, 1));
+    CHECK_FALSE(overlay.dragging());
+}
+
 TEST_CASE("Native viewport selects visible visuals through missed foreground outputs",
           "[viewport-edit]")
 {
@@ -493,6 +579,16 @@ TEST_CASE("Native viewport move is a disposable parent-local transform", "[viewp
     CHECK(committed->position == *sample.at(child->occurrence).position);
     CHECK(overlay.samples(7).empty());
     CHECK_FALSE(overlay.release(7));
+    REQUIRE(overlay.begin_canvas_move(stage, output.value(), child->occurrence, {50, 50}, 8));
+    REQUIRE(overlay.update({70, 60}, 8, {true, false}));
+    const auto constrained = evaluate_canvas_output(stage, snapshot.outputs.front(),
+                                                    {0, 0, 100, 100}, {}, {}, overlay.samples(8));
+    REQUIRE(constrained);
+    CHECK(constrained.value().sprites.front().corners[0].x -
+              output.value().sprites.front().corners[0].x ==
+          Approx(20));
+    CHECK(constrained.value().sprites.front().corners[0].y ==
+          Approx(output.value().sprites.front().corners[0].y));
 }
 
 TEST_CASE("Native viewport rejects inherited, canceled and superseded moves", "[viewport-edit]")
@@ -685,30 +781,48 @@ TEST_CASE("Canvas rotation and scale are local under nonuniform parent scale", "
 {
     Fixture fixture;
     const auto& snapshot = fixture.occurrences.snapshot();
-    const auto& stage = snapshot.stages.front();
+    auto stage = snapshot.stages.front();
+    auto parent = std::ranges::find_if(stage.nodes, [](const auto& node) {
+        return node.authored.path == StageNodePath{id<StageNodeId>("parent")};
+    });
+    REQUIRE(parent != stage.nodes.end());
+    parent->authored_transform.position = {70, 44, 0};
     const auto output =
         evaluate_canvas_output(stage, snapshot.outputs.front(), {0, 0, 100, 100}, {});
     REQUIRE(output);
     const auto* child = fixture.occurrences.resolve(fixture.child);
     REQUIRE(child);
+    const auto pose = std::ranges::find_if(output.value().evaluated_nodes, [&](const auto& node) {
+        return node.occurrence == child->occurrence;
+    });
+    REQUIRE(pose != output.value().evaluated_nodes.end());
+    const auto view =
+        canvas_view_matrix(output.value().projection, output.value().camera_world,
+                           output.value().viewport, child->canvas.zpos, child->canvas.zzoom);
+    REQUIRE(view);
+    const auto center =
+        transform_point(*view, transform_point(pose->transform.world, pose->transform.local.pivot));
     ViewportEditOverlay overlay;
-    REQUIRE(overlay.begin_canvas_move(stage, output.value(), child->occurrence, {50, 50}, 1,
+    REQUIRE(overlay.begin_canvas_move(stage, output.value(), child->occurrence,
+                                      {center.x + 10, center.y}, 1,
                                       {EditTool::Rotate, EditAxis::Z}));
-    REQUIRE(overlay.update({75, 50}, 1));
+    REQUIRE(overlay.update({center.x, center.y + 10}, 1));
     const auto rotation = overlay.samples(1).at(child->occurrence);
     REQUIRE(rotation.rotation);
     CHECK_FALSE(rotation.position);
     const auto angles = authored_euler(*rotation.rotation);
-    CHECK(angles.z == Approx(45));
+    CHECK(angles.z == Approx(90));
+    REQUIRE(overlay.canvas_rotation_arc());
+    CHECK(overlay.canvas_rotation_arc()->radians == Approx(1.5707963f));
     const auto committed = overlay.release(1);
     REQUIRE(committed);
     REQUIRE(committed->rotation_degrees);
-    CHECK(committed->rotation_degrees->z == Approx(45));
+    CHECK(committed->rotation_degrees->z == Approx(90));
     CHECK(child->authored_transform.rotation == Quaternion{});
 
-    REQUIRE(overlay.begin_canvas_move(stage, output.value(), child->occurrence, {50, 50}, 2,
-                                      {EditTool::Scale, EditAxis::X}));
-    REQUIRE(overlay.update({75, 50}, 2));
+    REQUIRE(overlay.begin_canvas_move(stage, output.value(), child->occurrence,
+                                      {center.x, center.y}, 2, {EditTool::Scale, EditAxis::X}));
+    REQUIRE(overlay.update({center.x, center.y + 25}, 2));
     const auto scale = overlay.samples(2).at(child->occurrence);
     REQUIRE(scale.scale);
     CHECK(scale.scale->x == Approx(std::exp(.5f)));
@@ -717,6 +831,73 @@ TEST_CASE("Canvas rotation and scale are local under nonuniform parent scale", "
     CHECK_FALSE(scale.rotation);
     REQUIRE(overlay.release(2));
     CHECK(child->authored_transform.scale == Vec3{1, 1, 1});
+}
+
+TEST_CASE("Canvas Pivot Edit preserves projected pixels under parallax and pending releases",
+          "[viewport-edit]")
+{
+    Fixture fixture;
+    auto snapshot = fixture.occurrences.snapshot();
+    auto& stage = snapshot.stages.front();
+    auto child = std::ranges::find_if(stage.nodes,
+                                      [&](const auto& node) { return node.key == fixture.child; });
+    REQUIRE(child != stage.nodes.end());
+    child->authored_transform.rotation = euler_yxz_degrees({0, 0, 35});
+    child->authored_transform.scale = {2, .5f, 1};
+    child->authored_transform.pivot = {3, 4, 0};
+    child->canvas.zpos = 30;
+    for (bool zoom : {false, true}) {
+        child->canvas.zzoom = zoom;
+        const auto output = [&](const StageTransformSamples& samples) {
+            return evaluate_canvas_output(stage, snapshot.outputs.front(), {0, 0, 100, 100}, {}, {},
+                                          samples);
+        };
+        const auto base = output({});
+        REQUIRE(base);
+        ViewportEditOverlay overlay;
+        const auto occurrence = child->occurrence;
+        REQUIRE(overlay.begin_canvas_move(stage, base.value(), occurrence, {50, 50}, 1,
+                                          {.tool = EditTool::Pivot, .compensated_pivot = true}));
+        REQUIRE(overlay.update({65, 58}, 1));
+        const auto first = overlay.promote("pivot-a", 1);
+        REQUIRE(first);
+        REQUIRE(first->position);
+        REQUIRE(first->pivot);
+        const auto moved = output(overlay.displayed_samples(1));
+        REQUIRE(moved);
+        REQUIRE(moved.value().sprites.size() == base.value().sprites.size());
+        REQUIRE_FALSE(moved.value().sprites.empty());
+        const auto assert_anchored = [&](const CanvasStageOutputFrame& frame) {
+            for (std::size_t i = 0; i < 4; ++i) {
+                CHECK(frame.sprites.front().corners[i].x ==
+                      Approx(base.value().sprites.front().corners[i].x).margin(.0001));
+                CHECK(frame.sprites.front().corners[i].y ==
+                      Approx(base.value().sprites.front().corners[i].y).margin(.0001));
+            }
+        };
+        assert_anchored(moved.value());
+        const auto uncompensated = output({{occurrence, TransformOverride{.pivot = first->pivot}}});
+        REQUIRE(uncompensated);
+        CHECK(uncompensated.value().sprites.front().corners[0] !=
+              base.value().sprites.front().corners[0]);
+        REQUIRE(overlay.begin_canvas_move(stage, moved.value(), occurrence, {65, 58}, 1,
+                                          {.tool = EditTool::Pivot, .compensated_pivot = true}));
+        REQUIRE(overlay.update({80, 70}, 1));
+        const auto second = overlay.promote("pivot-b", 1);
+        REQUIRE(second);
+        REQUIRE(second->position);
+        REQUIRE(second->pivot);
+        const auto twice = output(overlay.displayed_samples(1));
+        REQUIRE(twice);
+        assert_anchored(twice.value());
+        REQUIRE(overlay.rebind(snapshot, 1, 2, {"pivot-a"}));
+        CHECK(overlay.displayed_samples(2).at(occurrence) == *second);
+        REQUIRE(overlay.begin_canvas_move(stage, twice.value(), occurrence, {80, 70}, 2,
+                                          {.tool = EditTool::Pivot, .compensated_pivot = true}));
+        REQUIRE(overlay.update({90, 80}, 2));
+        overlay.cancel();
+        CHECK(overlay.displayed_samples(2).at(occurrence) == *second);
+    }
 }
 
 TEST_CASE("World transform tools preserve authored local transforms and use the evaluated camera",

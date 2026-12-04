@@ -97,6 +97,7 @@ export function StageEditor({
   const [showGrid, setShowGrid] = useState(true);
   const [orientation, setOrientation] =
     useState<NonNullable<StageViewportEditConfig['orientation']>>('world');
+  const [pivotEdit, setPivotEdit] = useState(false);
   useEffect(() => {
     if (!edit) return;
     const handle = (event: Event) => {
@@ -113,6 +114,7 @@ export function StageEditor({
         return;
       setTool(requested);
       setAxis('free');
+      setPivotEdit(false);
     };
     window.addEventListener('noveltea:stage-tool', handle);
     return () => window.removeEventListener('noveltea:stage-tool', handle);
@@ -216,6 +218,19 @@ export function StageEditor({
         setError(reason instanceof Error ? reason.message : String(reason)),
       );
   };
+  const pivotEligible =
+    space === 'canvas-2d' &&
+    selectedKeys.length === 1 &&
+    !!selection &&
+    !selection.compositionId &&
+    !selection.node.bindings?.['transform.position'] &&
+    !selection.node.bindings?.['transform.pivot'];
+  const pivotEnabled = pivotEdit && pivotEligible;
+  const rawPivotEligible =
+    space === 'world-3d' ||
+    (collection === 'stages' &&
+      !!selection?.compositionId &&
+      !!resolveMountedInputHandle(project, stageId, JSON.parse(selection.key), 'pivot'));
   const layersRef = useRef(layers);
   layersRef.current = layers;
   const readout = selectedKey
@@ -421,6 +436,7 @@ export function StageEditor({
     if (
       previous &&
       previous.tool === tool &&
+      previous.pivotEdit === pivotEnabled &&
       previous.axis === axis &&
       previous.space === space &&
       previous.showGrid === (space === 'world-3d' ? showGrid : undefined) &&
@@ -446,6 +462,7 @@ export function StageEditor({
       tool,
       axis,
       orientation,
+      pivotEdit: pivotEnabled,
       selectionPath,
       ...(selectedKeysRef.current.length > 1
         ? {
@@ -519,6 +536,7 @@ export function StageEditor({
     axis,
     showGrid,
     orientation,
+    pivotEnabled,
   ]);
   if (!stage || !space)
     return (
@@ -556,14 +574,17 @@ export function StageEditor({
                   Grid
                 </button>
               )}
-              {(['select', 'move', 'rotate', 'scale', 'pivot'] as const).map((value) => (
+              {(['select', 'move', 'rotate', 'scale', 'pivot'] as const)
+                .filter((value) => value !== 'pivot' || rawPivotEligible)
+                .map((value) => (
                 <button
                   key={value}
                   type="button"
-                  aria-pressed={tool === value}
+                  aria-pressed={!pivotEnabled && tool === value}
                   onClick={() => {
                     setTool(value);
                     setAxis('free');
+                    setPivotEdit(false);
                   }}
                   className="rounded px-2 py-1 capitalize aria-pressed:bg-accent"
                 >
@@ -580,6 +601,20 @@ export function StageEditor({
                   <option value="world">World</option>
                   <option value="local">Local</option>
                 </select>
+              )}
+              {space === 'canvas-2d' && (
+                <button
+                  type="button"
+                  aria-pressed={pivotEnabled}
+                  disabled={!pivotEligible}
+                  onClick={() => {
+                    if (tool === 'pivot') setTool('select');
+                    setPivotEdit(!pivotEnabled);
+                  }}
+                  className="rounded px-2 py-1 aria-pressed:bg-accent"
+                >
+                  Pivot Edit
+                </button>
               )}
               <select
                 aria-label="Manipulation axis"
@@ -711,7 +746,7 @@ export function StageEditor({
             <div className="px-2 py-1 text-xs text-muted-foreground">
               G / R / T: tools · Middle-drag: pan · Wheel: zoom
               {space === 'canvas-2d'
-                ? ' · Shift: toggle selection · Drag empty space: marquee · Space+drag: pan'
+                ? ' · Shift+click: toggle selection · Shift+drag: constrain · Alt+resize: symmetric · Drag empty space: marquee · Space+drag: pan'
                 : ''}
               {space === 'world-3d'
                 ? ' · Right-drag: orbit · Shift+right-drag: look · WASD/QE: fly (viewport focused)'
@@ -761,6 +796,12 @@ export function StageEditor({
                 <dt>Scale</dt>
                 <dd>
                   {(readout?.scale ?? selection.node.transform?.scale ?? [1, 1, 1])
+                    .map((value) => Number(value.toFixed(3)))
+                    .join(', ')}
+                </dd>
+                <dt>Pivot</dt>
+                <dd>
+                  {(readout?.pivot ?? selection.node.transform?.pivot ?? [0, 0, 0])
                     .map((value) => Number(value.toFixed(3)))
                     .join(', ')}
                 </dd>

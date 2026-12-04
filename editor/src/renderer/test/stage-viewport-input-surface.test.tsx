@@ -75,6 +75,7 @@ describe('top-level Stage viewport input capture', () => {
       button: -1,
       buttons: 1,
       shiftKey: false,
+      altKey: false,
     });
     fireEvent.mouseMove(document.body, { clientX: 360, clientY: 340, buttons: 1 });
     expect(send).toHaveBeenLastCalledWith(

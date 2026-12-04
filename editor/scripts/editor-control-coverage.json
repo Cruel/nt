@@ -536,7 +536,7 @@
     },
     "stages/StageEditor.tsx": {
       "onChange": 3,
-      "onClick": 8,
+      "onClick": 9,
       "onError": 2,
       "onFocusedDocumentApplied": 1,
       "onFocusedDocumentFailure": 1,

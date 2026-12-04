@@ -204,6 +204,20 @@ describe('Stage viewport widget gesture transport', () => {
     h.ccall.mockReturnValue('url(unsafe)');
     h.api.applyStageHostInput({ ...input, hoverEpoch: 5 });
     expect(h.send).not.toHaveBeenCalled();
+    h.api.applyStageHostInput({ ...input, kind: 'hover-clear', routeId: 'stale' });
+    expect(h.ccall).not.toHaveBeenLastCalledWith(
+      'noveltea_viewport_edit_hover',
+      'string',
+      ['number', 'number', 'number'],
+      [-1, -1, 0],
+    );
+    h.api.applyStageHostInput({ ...input, kind: 'hover-clear' });
+    expect(h.ccall).toHaveBeenLastCalledWith(
+      'noveltea_viewport_edit_hover',
+      'string',
+      ['number', 'number', 'number'],
+      [-1, -1, 0],
+    );
   });
   it('routes Shift toggle, marquee, grouped release, and the next bounds gesture through native exports', () => {
     const h = harness();
@@ -223,7 +237,7 @@ describe('Stage viewport widget gesture transport', () => {
       if (name.endsWith('_pick')) return JSON.stringify(picked);
       if (name.endsWith('_marquee'))
         return (args[2] as unknown[])[0] === 'release' ? '[["sprite"],["other"]]' : '[]';
-      if (name.endsWith('_begin_group')) return groupAdmitted ? 1 : 0;
+      if (name.endsWith('_begin_group')) return groupAdmitted && picked.length ? 1 : 0;
       if (name.endsWith('_begin')) return resizing ? 2 : 0;
       if (name.endsWith('_update') || name.endsWith('_release'))
         return JSON.stringify(resizing ? bounds : group);
@@ -247,6 +261,7 @@ describe('Stage viewport widget gesture transport', () => {
       selectionPaths: [['sprite'], ['other']],
     });
     h.api.applyStageHostInput(input('down', [0.4, 0.4], true));
+    h.api.applyStageHostInput(input('up', [0.4, 0.4], true));
     expect(h.send.mock.calls.at(-1)?.[0]).toMatchObject({ selectionPaths: [['sprite']] });
     picked = [];
     h.api.applyStageHostInput(input('down', [0.1, 0.1]));
@@ -274,6 +289,7 @@ describe('Stage viewport widget gesture transport', () => {
     expect(h.send.mock.calls.at(-1)?.[0]).toMatchObject({ phase: 'release', intent: group });
     picked = ['other'];
     h.api.applyStageHostInput(input('down', [0.4, 0.4], true));
+    h.api.applyStageHostInput(input('up', [0.4, 0.4], true));
     resizing = true;
     picked = ['sprite'];
     h.api.applyStageHostInput(input('down', [0.4, 0.4]));
@@ -284,6 +300,48 @@ describe('Stage viewport widget gesture transport', () => {
     expect(h.send.mock.calls.at(-1)?.[0]).toMatchObject({ phase: 'release', intent: bounds });
     // Neither release required a configuration update or acknowledgement.
     expect(h.ccall.mock.calls.filter(([name]) => name.endsWith('_configure'))).toHaveLength(1);
+  });
+
+  it('passes live Shift and Alt resize constraints through movement and release', () => {
+    const h = harness();
+    h.configure(true);
+    const bounds = { kind: 'bounds', bounds: { x: 0, y: 0, width: 50, height: 30 } };
+    h.ccall.mockImplementation((name) => {
+      if (name.endsWith('_pick')) return '["sprite"]';
+      if (name.endsWith('_begin')) return 2;
+      if (name.endsWith('_update') || name.endsWith('_release')) return JSON.stringify(bounds);
+      return 1;
+    });
+    const input = (kind: string, point: number[], shiftKey: boolean, altKey: boolean) => ({
+      version: 1,
+      type: 'stage-viewport-input',
+      configurationId: 'config',
+      routeId: 'lease',
+      kind,
+      point,
+      pointerId: 2,
+      button: 0,
+      buttons: kind === 'up' ? 0 : 1,
+      shiftKey,
+      altKey,
+    });
+    h.api.applyStageHostInput(input('down', [0.4, 0.4], true, false));
+    h.api.applyStageHostInput(input('move', [0.6, 0.6], true, false));
+    h.api.applyStageHostInput(input('move', [0.6, 0.6], true, true));
+    h.api.applyStageHostInput(input('up', [0.6, 0.6], false, true));
+    expect(
+      h.ccall.mock.calls.filter(([name]) => name.endsWith('_update')).map((call) => call[3]),
+    ).toEqual([
+      [0.6, 0.6, 1],
+      [0.6, 0.6, 3],
+    ]);
+    expect(h.ccall).toHaveBeenCalledWith(
+      'noveltea_viewport_edit_release',
+      'string',
+      ['number', 'number', 'string', 'number'],
+      [0.6, 0.6, '1', 2],
+    );
+    expect(h.send.mock.calls.at(-1)?.[0]).toMatchObject({ phase: 'release', intent: bounds });
   });
 
   it('projects Canvas record drops in native code and rejects stale or unprojectable input', () => {
@@ -417,8 +475,8 @@ describe('Stage viewport widget gesture transport', () => {
     expect(h.ccall).toHaveBeenCalledWith(
       'noveltea_viewport_edit_update',
       'string',
-      ['number', 'number'],
-      [0.7, 0.6],
+      ['number', 'number', 'number'],
+      [0.7, 0.6, 0],
     );
     expect(h.ccall.mock.calls.filter(([name]) => name.endsWith('_update'))).toHaveLength(1);
     h.api.applyStageHostInput(input('up', [0.7, 0.6], 0, 0));
@@ -524,14 +582,14 @@ describe('Stage viewport widget gesture transport', () => {
     expect(h.ccall).toHaveBeenCalledWith(
       'noveltea_viewport_edit_update',
       'string',
-      ['number', 'number'],
-      [0.7, 0.6],
+      ['number', 'number', 'number'],
+      [0.7, 0.6, 0],
     );
     expect(h.ccall).toHaveBeenCalledWith(
       'noveltea_viewport_edit_release',
       'string',
-      ['number', 'number', 'string'],
-      [0.9, 0.7, '1'],
+      ['number', 'number', 'string', 'number'],
+      [0.9, 0.7, '1', 0],
     );
     expect(h.send.mock.calls.map(([event]) => event.phase)).toEqual(['begin', 'update', 'release']);
   });
@@ -576,8 +634,8 @@ describe('Stage viewport widget gesture transport', () => {
     expect(h.ccall).toHaveBeenCalledWith(
       'noveltea_viewport_edit_update',
       'string',
-      ['number', 'number'],
-      [0.65, 0.6],
+      ['number', 'number', 'number'],
+      [0.65, 0.6, 0],
     );
     h.api.stagePointerUp({ ...h.event(), clientX: 65, clientY: 60, screenX: 0, screenY: 0 });
     expect(h.send.mock.calls.map(([event]) => event.phase)).toEqual(['begin', 'update', 'release']);
