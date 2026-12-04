@@ -97,6 +97,12 @@ async function run() {
     if (details.level === 'error' || details.level === 'warning') console.error(details.message);
   });
   const evaluate = (code) => win.webContents.executeJavaScript(code);
+  const metrics = () => ({
+    frames: win.webContents.mainFrame.framesInSubtree.length,
+    processes: app
+      .getAppMetrics()
+      .map(({ type, memory }) => ({ type, workingSetKiB: memory.workingSetSize })),
+  });
   const wait = async (expression, label) => {
     const end = Date.now() + 30000;
     while (Date.now() < end) {
@@ -110,13 +116,18 @@ async function run() {
     );
   };
   try {
-    const start = Date.now();
     await win.loadURL('http://127.0.0.1:' + parent.address().port);
+    await wait('!!document.querySelector("#mount")', 'lazy proof host available');
+    assert.equal(await evaluate('document.querySelectorAll("iframe").length'), 0);
+    const baselineMetrics = metrics();
+    const start = Date.now();
+    await evaluate('document.querySelector("#mount").click()');
     await wait(
       '!!document.querySelector(\'[data-builtin-viewport-ready="true"]\')',
       'built-in native document admission',
     );
     const firstReadyMs = Date.now() - start;
+    const admittedMetrics = metrics();
     const revision = () =>
       evaluate(
         'document.querySelector("[data-builtin-viewport-ready]").dataset.builtinViewportRevision',
@@ -125,6 +136,29 @@ async function run() {
     const bounds = await evaluate(
       '(() => { const r = document.querySelector("[data-stage-viewport-input]").getBoundingClientRect(); return {x:r.x,y:r.y,w:r.width,h:r.height}; })()',
     );
+    const pixels = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      return (
+        await win.webContents.capturePage({
+          x: Math.round(bounds.x),
+          y: Math.round(bounds.y),
+          width: Math.round(bounds.w),
+          height: Math.round(bounds.h),
+        })
+      ).toBitmap();
+    };
+    const changedPixels = (a, b) => {
+      assert.equal(a.length, b.length);
+      let changed = 0;
+      for (let i = 0; i < a.length; i += 4)
+        if (
+          Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) >
+          40
+        )
+          changed++;
+      return changed;
+    };
+    const initialPixels = await pixels();
     const point = (x, y) => ({
       x: Math.round(bounds.x + bounds.w * x),
       y: Math.round(bounds.y + bounds.h * y),
@@ -136,31 +170,88 @@ async function run() {
     };
     // Seek a native hit on the initial selected box; the actual cursor comes
     // back through the coalesced StageViewportInputSurface hover route.
-    let hit;
-    for (const y of [0.5, 0.45, 0.55, 0.4, 0.6]) {
-      for (const x of [0.5, 0.53, 0.47, 0.56, 0.44, 0.59, 0.41]) {
-        const cursor = await move(x, y);
-        if (cursor === 'move' || cursor === 'grab') {
-          hit = [x, y];
-          break;
+    async function seek(center = 0.5) {
+      for (const y of [0.5, 0.45, 0.55, 0.4, 0.6]) {
+        for (const dx of [0, 0.03, -0.03, 0.06, -0.06, 0.09, -0.09, 0.12, -0.12]) {
+          const x = center + dx;
+          const cursor = await move(x, y);
+          if (cursor === 'move' || cursor === 'grab') return [x, y];
         }
       }
-      if (hit) break;
+      throw new Error('No native transform handle hit in the demo');
     }
-    assert.ok(hit, 'No native transform handle hit in the demo');
-    const from = point(...hit);
-    const to = point(hit[0] + 0.09, hit[1] + 0.025);
-    win.webContents.sendInputEvent({ type: 'mouseDown', ...from, button: 'left', clickCount: 1 });
-    await new Promise((resolve) => setTimeout(resolve, 80));
-    win.webContents.sendInputEvent({ type: 'mouseMove', ...to, modifiers: ['leftButtonDown'] });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    win.webContents.sendInputEvent({ type: 'mouseUp', ...to, button: 'left', clickCount: 1 });
-    await wait(
-      `document.querySelector("[data-builtin-viewport-ready]").dataset.builtinViewportRevision !== ${JSON.stringify(firstRevision)}`,
-      'real released transform revision',
+    async function drag(hit, cancel = false) {
+      const from = point(...hit);
+      const to = point(hit[0] + 0.07, hit[1] + 0.025);
+      win.webContents.sendInputEvent({ type: 'mouseDown', ...from, button: 'left', clickCount: 1 });
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      win.webContents.sendInputEvent({ type: 'mouseMove', ...to, modifiers: ['leftButtonDown'] });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      if (cancel) {
+        win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+        win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+      }
+      win.webContents.sendInputEvent({ type: 'mouseUp', ...to, button: 'left', clickCount: 1 });
+    }
+    const releases =
+      'builtinWitness.incoming.filter(m => m.type === "stage-viewport-drag" && m.phase === "release")';
+    const deltas = 'builtinWitness.outgoing.filter(m => m.type === "apply-stage-transform-delta")';
+    await evaluate('builtinWitness.holdDelta = true');
+    await drag(await seek());
+    await wait('!!builtinWitness.held', 'first real release held before admission');
+    assert.equal(await revision(), firstRevision);
+    await drag(await seek(0.57));
+    await wait(releases + '.length === 2', 'second real release before first acknowledgment');
+    assert.equal(await evaluate(deltas + '.length'), 1);
+    assert.equal(await revision(), firstRevision);
+    const speculativePixels = await pixels();
+    const speculativeChangedPixels = changedPixels(initialPixels, speculativePixels);
+    assert.ok(
+      speculativeChangedPixels > 100,
+      'speculative gesture must affect rendered pixels before acknowledgment',
     );
+    await evaluate('builtinWitness.held()');
+    await wait(deltas + '.length === 2', 'second delta sent after first acknowledgment');
+    const secondDelta = await evaluate(deltas + '[1].delta');
+    await wait(
+      `document.querySelector("[data-builtin-viewport-ready]").dataset.builtinViewportRevision === ${JSON.stringify(secondDelta.nextRevision)}`,
+      'both real released transforms acknowledged',
+    );
+    const firstDelta = await evaluate(deltas + '[0].delta');
+    assert.equal(secondDelta.baseRevision, firstDelta.nextRevision);
+    assert.notDeepEqual(firstDelta.transforms, secondDelta.transforms);
+    assert.notDeepEqual(firstDelta.retiredOverlayIds, secondDelta.retiredOverlayIds);
     assert.ok(await revision());
     const transformedRevision = await revision();
+    await drag(await seek(0.64), true);
+    await wait(
+      'builtinWitness.incoming.some(m => m.type === "stage-viewport-drag" && m.phase === "cancel")',
+      'real gesture cancellation',
+    );
+    assert.equal(await revision(), transformedRevision);
+    assert.equal(await evaluate(deltas + '.length'), 2);
+    const beforeOrbit = await pixels();
+    const orbitFrom = point(0.5, 0.5);
+    const orbitTo = point(0.61, 0.57);
+    win.webContents.sendInputEvent({
+      type: 'mouseDown',
+      ...orbitFrom,
+      button: 'right',
+      clickCount: 1,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    win.webContents.sendInputEvent({
+      type: 'mouseMove',
+      ...orbitTo,
+      modifiers: ['rightButtonDown'],
+    });
+    win.webContents.sendInputEvent({ type: 'mouseUp', ...orbitTo, button: 'right', clickCount: 1 });
+    assert.ok(
+      changedPixels(beforeOrbit, await pixels()) > 100,
+      'native orbit changes rendered pixels',
+    );
+    assert.equal(await revision(), transformedRevision);
+    assert.equal(await evaluate(deltas + '.length'), 2);
     const builtin = await preview.getBuiltinSession('viewport-demo');
     const originalFrame = await evaluate('document.querySelector("iframe").src');
     assert.ok(originalFrame.startsWith(builtin.origin));
@@ -192,6 +283,7 @@ async function run() {
       });
       document.body.append(frame);`);
     await wait('window.projectReady', 'concurrent native Project host');
+    const concurrentMetrics = metrics();
     assert.equal(
       (
         await fetch(
@@ -202,6 +294,10 @@ async function run() {
     );
     await evaluate('document.querySelector("#visibility").click()');
     await wait('!document.querySelector("[data-stage-viewport-input]")', 'hidden input surface');
+    await wait(
+      'builtinWitness.outgoing.some(m => m.type === "set-preview-activity" && m.active === false)',
+      'native activity suspended',
+    );
     await evaluate('document.querySelector("#visibility").click()');
     await wait('!!document.querySelector("[data-stage-viewport-input]")', 'retained input surface');
     assert.equal(await revision(), transformedRevision);
@@ -223,12 +319,40 @@ async function run() {
       'reset native document',
     );
     assert.notEqual(await revision(), transformedRevision);
+    const resetRevision = await revision();
     await evaluate('document.querySelector("#mount").click()');
     await wait('!document.querySelector("[data-builtin-viewport]")', 'built-in host disposal');
+    await wait('document.querySelectorAll("iframe").length === 1', 'only Project iframe remains');
+    const teardownDeadline = Date.now() + 10000;
+    while (metrics().frames !== 2 && Date.now() < teardownDeadline)
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(metrics().frames, 2, 'built-in native frame detached');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const disposedMetrics = metrics();
+    const remountStart = Date.now();
+    await evaluate('document.querySelector("#mount").click()');
+    await wait(
+      '!!document.querySelector(\'[data-builtin-viewport-ready="true"]\')',
+      'fresh native host after remount',
+    );
+    assert.notEqual(await revision(), resetRevision);
+    assert.equal(await evaluate('builtinWitness.storesUnchanged()'), true);
+    assert.equal(await evaluate('window.projectReady'), true);
+    const remountReadyMs = Date.now() - remountStart;
     console.log(
       JSON.stringify({
         firstReadyMs,
         realGesture: true,
+        twoReleasesBeforeAck: true,
+        canceledGesture: true,
+        nativeCameraOrbit: true,
+        storesUnchanged: true,
+        remountReadyMs,
+        baselineMetrics,
+        speculativeChangedPixels,
+        admittedMetrics,
+        concurrentMetrics,
+        disposedMetrics,
         retainedRevision: true,
         concurrentProjectHost: true,
         projectRevocation: true,

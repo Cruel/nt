@@ -657,13 +657,33 @@ involved. Projection changes in the proof control also reset the temporary
 scene; the settings consumer can choose whether to expose that control.
 
 `editor/scripts/certify-builtin-viewport.cjs` runs the real Electron native
-preview witness against the supplied engine build. It checks no-Project
-admission, native pointer hover/drag and revision advance, a concurrent
-Project host on the same listener, capability revocation, retained
-visibility and disposal. Unit tests additionally delay delta acknowledgments
-and exercise reset/cancellation without a Project. Software-rendered
-Xvfb admission in the development witness was approximately 1.5–2.2 seconds;
-this is not a packaged hardware benchmark or a performance target.
+preview witness against the supplied engine build. It checks lazy no-Project
+admission, native pointer hover/drag, two real releases with the first delta
+held at the MessageChannel boundary, speculative pixel changes before
+acknowledgment, ordered retirement, cancellation, concurrent Project preview,
+capability revocation, retained visibility, reset, frame detachment and
+remount. Unit tests additionally cover visibility changes during admission
+and stale acknowledgments.
+
+`node editor/scripts/certify-packaged-builtin-viewport.mjs` runs the
+Linux packaged-editor witness using the latest package (or a supplied
+executable), its real main process, guarded preload, CSP and engine files.
+The proof host is mounted through a test-only DevTools connection until the
+Settings consumer lands; there is no production test route. The witness opens
+a real scratch Project, starts a concurrent Project preview, drags the demo
+gizmo, verifies the saved manifest and native working revision are unchanged,
+then closes the Project and disposes the demo.
+
+On the software-rendered Xvfb host using packaged engine resources, one
+run measured 509 ms from lazy mount to ready, 505 ms for remount and 15,520
+changed viewport pixels before acknowledgment. A separate packaged-app
+witness admitted the demonstration in 993 ms. The isolated witness observed
+one, two, three and two live frames before mount, after admission, alongside
+the Project preview and after disposal respectively. The demo renderer
+process exited; the shared GPU-process working set was approximately 169,
+267, 311 and 290 MiB at those boundaries. These are process-level RSS
+snapshots, not per-context GPU allocations, performance targets or hardware
+benchmarks. Chromium and the driver may retain shared caches.
 
 ### Project Stage previews
 

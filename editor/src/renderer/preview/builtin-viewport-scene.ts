@@ -263,8 +263,14 @@ export class BuiltinViewportScene {
       if (!this.current(epoch)) return;
       await this.transport.resetStageWorkspaceCamera();
       if (!this.current(epoch)) return;
-      await this.transport.setPreviewActivity(this.visible, this.visible);
-      if (!this.current(epoch)) return;
+      // Visibility may change while an activation acknowledgment is in
+      // flight. Reconcile the latest intent before publishing readiness.
+      let activated: boolean;
+      do {
+        activated = this.visible;
+        await this.transport.setPreviewActivity(activated, activated);
+        if (!this.current(epoch)) return;
+      } while (activated !== this.visible);
       this.publish({ ready: true });
       void this.flush();
     } catch (error) {

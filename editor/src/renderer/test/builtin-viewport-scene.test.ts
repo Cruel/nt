@@ -61,6 +61,30 @@ function harness() {
 }
 
 describe('built-in viewport local destination', () => {
+  it('reconciles a visibility change while initial activation is awaiting acknowledgment', async () => {
+    const h = harness();
+    let activate!: () => void;
+    h.transport.setPreviewActivity.mockImplementationOnce(async () => {});
+    h.transport.setPreviewActivity.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          activate = resolve;
+        }),
+    );
+    const reset = h.scene.reset();
+    await vi.waitFor(() => expect(h.transport.setPreviewActivity).toHaveBeenCalledTimes(2));
+    await h.scene.setVisible(false);
+    activate();
+    await reset;
+    expect(h.scene.snapshot().ready).toBe(true);
+    expect(h.transport.setPreviewActivity.mock.calls).toEqual([
+      [true, false],
+      [true, true],
+      [false, false],
+    ]);
+    h.scene.dispose();
+  });
+
   it('applies the resource-free fixture before revealing the host and configures an independent route', async () => {
     const h = harness();
     await h.scene.reset();
