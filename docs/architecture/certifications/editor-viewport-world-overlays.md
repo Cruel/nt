@@ -97,8 +97,8 @@ For the release exclusion gate:
 cmake --preset linux-release -DBUILD_TESTING=OFF
 cmake --build --preset linux-release --target noveltea-player cxx-policy
 nm -C build/linux-release/apps/player/noveltea-player | \
-  grep -E 'set_editor_world_overlays|draw_editor_world_outline|submit_editor_outline|submit_editor_grid|draw_editor_gizmos|EditorWorldOverlayFrame|EditorGizmo'
-find build/linux-release -type f \( -name 'editor_outline*.bin' -o -name 'editor_grid*.bin' -o -name 'editor_world_solid*.bin' -o -name 'editor_gizmo*.bin' \)
+  grep -E 'set_editor_world_overlays|draw_editor_world_outline|submit_editor_outline|submit_editor_bounds|create_editor_mask_surface|editor_bounds_texture|submit_editor_grid|draw_editor_gizmos|EditorWorldOverlayFrame|EditorGizmo'
+find build/linux-release -type f \( -name 'editor_outline*.bin' -o -name 'editor_bounds*.bin' -o -name 'editor_grid*.bin' -o -name 'editor_world_solid*.bin' -o -name 'editor_gizmo*.bin' \)
 ```
 
 The final two commands should produce no matches. This gate is in addition
@@ -296,12 +296,33 @@ instead of introducing another Stage pass. The configurable default silhouette
 colors are now orange (editable) and violet (read-only); the earlier pixel
 counts above describe the original cyan/amber certification.
 
-The isolated #696 Linux build passed 201 presentation cases (26,459
+The isolated #696 Linux build passed 201 presentation cases (26,618
 assertions), including 28 viewport-edit cases, and the OpenGL readback
 verifier (109 assertions). The latter covers the new silhouette colors,
 depth-tested bounds and the hidden-bounds toggle. The TypeScript preview
-protocol tests and editor check suite also passed. The Electron witness has
-been extended to exercise live style changes, bounds-only/Both, and the
-hit-region diagnostic. Its updated WebGL2 1x/2x results and the new
-gesture/performance and release-isolation evidence are required before
-superseding the previous combined certification.
+protocol tests and editor check suite also passed. The updated WebGL2 preview
+passed the 1x and 2x Electron pixel witnesses, including live style updates,
+Bounds/Both, hidden bounds, clipped hit-region visualization, rejection of
+malformed appearance at the wire and native boundaries, and a 90-degree
+Transform view-roll whose size and opacity changes defer until release.
+The full gesture witness passed: Canvas2D and World3D delta p95 were
+0.400 and 0.420 ms respectively (budget 5 ms); active native sampling p95
+was 0.010 ms in both spaces (budget 1 ms). The production host hover witness
+observed 120 samples and zero main-process IPC calls. Linux and Web C++
+policy checks passed. The shader isolation test contaminated both source
+and destination with all 12 editor program binaries, including the new
+bounds program; no editor shaders survived runtime staging.
+The exported reference-B runtime package also contained zero editor-only
+shader entries. The full Electron gesture witness with the extracted package
+passed, including the reference-B selection and LayoutSurface hover/Preview
+clearance (824 changed monitor pixels). The editor-disabled Linux Release
+player built successfully: its 60,725-line symbol listing contained zero
+editor implementation matches, and the release build tree contained zero
+editor shader binaries. Logs and the exported package are in the isolated worktree
+under `build/reports/spatial-696/`.
+
+The diagnostic draws a one-logical-pixel scanline union of clipped direct
+triangles and the picker's padded edge capsules. At ordinary camera depth
+it also samples the grazing-ring analytic capsule predicate. For depth-clipped
+grazing capsules it displays the clipped ring triangles instead of scanning
+the whole output. The diagnostic never contributes geometry to picking.

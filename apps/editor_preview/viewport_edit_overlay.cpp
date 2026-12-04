@@ -112,7 +112,8 @@ std::optional<Vec2> project_world_point(const core::WorldStageOutputFrame& outpu
 }
 
 std::optional<std::array<Vec2, 2>> project_world_segment(const core::WorldStageOutputFrame& output,
-                                                         Vec3 a, Vec3 b)
+                                                         Vec3 a, Vec3 b,
+                                                         std::array<float, 2>* clipped_parameters)
 {
     const auto matrix = core::multiply(output.matrices.projection, output.matrices.view);
     const auto clip = [&](Vec3 p) {
@@ -153,6 +154,8 @@ std::optional<std::array<Vec2, 2>> project_world_segment(const core::WorldStageO
     if (!std::isfinite(first.x) || !std::isfinite(first.y) || !std::isfinite(last.x) ||
         !std::isfinite(last.y))
         return std::nullopt;
+    if (clipped_parameters)
+        *clipped_parameters = {lo, hi};
     return std::array{first, last};
 }
 

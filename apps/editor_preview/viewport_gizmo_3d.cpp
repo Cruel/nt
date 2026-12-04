@@ -485,8 +485,9 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
                                      EditOperation operation, const WorldGizmoStyle& style,
                                      float reference_per_logical)
 {
-    if (!valid_world_gizmo_style(style) || !std::isfinite(reference_per_logical) ||
-        reference_per_logical <= 0)
+    operation.reference_radius =
+        world_gizmo_reference_radius(output.viewport, reference_per_logical, style);
+    if (!std::isfinite(operation.reference_radius) || operation.reference_radius <= 0)
         return {};
     const auto clip = core::multiply(output.matrices.projection, output.matrices.view);
     const float w = clip[3] * pivot.x + clip[7] * pivot.y + clip[11] * pivot.z + clip[15];
@@ -638,10 +639,13 @@ std::vector<GizmoPickEdge> world_gizmo_pick_edges(const GizmoHandle& handle,
     std::vector<std::optional<Vec2>> projected;
     projected.reserve(mesh.vertices.size());
     const auto clip = core::multiply(output.matrices.projection, output.matrices.view);
+    const auto clip_w = [&](Vec3 p) {
+        return clip[3] * p.x + clip[7] * p.y + clip[11] * p.z + clip[15];
+    };
     for (const auto& vertex : mesh.vertices) {
         const auto p = vertex.position;
         const auto xyz = core::transform_point(clip, p);
-        const float w = clip[3] * p.x + clip[7] * p.y + clip[11] * p.z + clip[15];
+        const float w = clip_w(p);
         if (!std::isfinite(w) || w <= 1e-6f || !std::isfinite(xyz.x) || !std::isfinite(xyz.y) ||
             !std::isfinite(xyz.z) || xyz.z < -w || xyz.z > w)
             projected.push_back(std::nullopt);
@@ -656,11 +660,15 @@ std::vector<GizmoPickEdge> world_gizmo_pick_edges(const GizmoHandle& handle,
         for (std::size_t j = 0; j < 3; ++j) {
             const auto a = mesh.indices[i + j], b = mesh.indices[i + (j + 1) % 3];
             const auto wa = mesh.vertices[a].position, wb = mesh.vertices[b].position;
+            std::array<float, 2> parameters{0, 1};
             const auto segment = projected[a] && projected[b]
                                      ? std::optional{std::array{*projected[a], *projected[b]}}
-                                     : project_world_segment(output, wa, wb);
-            if (segment)
-                edges.push_back({*segment, {wa, wb}});
+                                     : project_world_segment(output, wa, wb, &parameters);
+            if (segment) {
+                const auto first = add(wa, scaled(sub(wb, wa), parameters[0]));
+                const auto last = add(wa, scaled(sub(wb, wa), parameters[1]));
+                edges.push_back({*segment, {first, last}, {clip_w(first), clip_w(last)}});
+            }
         }
     return edges;
 }
@@ -750,12 +758,208 @@ std::optional<EditOperation> pick_world_gizmo(std::span<const GizmoHandle> handl
                     : 0.f;
             const float distance =
                 std::hypot(pointer.x - start.x - t * dx, pointer.y - start.y - t * dy);
+            // Screen interpolation is not affine in world space for perspective.
+            // Recover the point on the clipped 3D edge before comparing depth.
+            const float denominator = std::lerp(edge.clip_w[1], edge.clip_w[0], t);
+            if (denominator <= 0)
+                continue;
+            const float world_t = t * edge.clip_w[0] / denominator;
             const float depth =
-                dot(sub(add(wa, scaled(sub(wb, wa), t)), ray.origin), ray.direction);
+                dot(sub(add(wa, scaled(sub(wb, wa), world_t)), ray.origin), ray.direction);
             consider(distance, depth);
         }
     }
     return best ? std::optional{best->operation} : std::nullopt;
+}
+
+std::vector<Rect> world_gizmo_hit_regions(const GizmoHandle& handle,
+                                          const core::WorldStageOutputFrame& output,
+                                          float reference_per_logical)
+{
+    const auto viewport = output.viewport;
+    if (!std::isfinite(reference_per_logical) || reference_per_logical <= 0 ||
+        viewport.width <= 0 || viewport.height <= 0)
+        return {};
+    const float step = reference_per_logical;
+    const auto rows_float = std::ceil(viewport.height / step);
+    // Diagnostic work is bounded independently of the authored reference size.
+    const auto columns_float = std::ceil(viewport.width / step);
+    if (!std::isfinite(rows_float) || rows_float > 16384 || !std::isfinite(columns_float) ||
+        columns_float > 16384)
+        return {};
+    const auto row_count = static_cast<std::size_t>(rows_float);
+    using Interval = std::array<float, 2>;
+    std::vector<std::vector<Interval>> rows(row_count);
+    const auto scan = [&](float min_y, float max_y, const auto& sample) {
+        if (!std::isfinite(min_y) || !std::isfinite(max_y))
+            return;
+        const auto first = static_cast<std::size_t>(std::clamp(
+            std::floor((min_y - viewport.y) / step), 0.f, static_cast<float>(row_count)));
+        const auto last = static_cast<std::size_t>(
+            std::clamp(std::ceil((max_y - viewport.y) / step), 0.f, static_cast<float>(row_count)));
+        for (auto row = first; row < last; ++row) {
+            const float y = viewport.y + (static_cast<float>(row) + .5f) * step;
+            if (const auto interval = sample(y)) {
+                const auto lo = std::max((*interval)[0], viewport.x);
+                const auto hi = std::min((*interval)[1], viewport.x + viewport.width);
+                if (hi > lo)
+                    rows[row].push_back({lo, hi});
+            }
+        }
+    };
+    const auto polygon = [&](std::span<const Vec2> points) {
+        if (points.size() < 3)
+            return;
+        const auto [lo, hi] = std::ranges::minmax(points, {}, &Vec2::y);
+        scan(lo.y, hi.y, [&](float y) -> std::optional<Interval> {
+            float left = std::numeric_limits<float>::infinity(), right = -left;
+            for (std::size_t i = 0; i < points.size(); ++i) {
+                const auto a = points[i], b = points[(i + 1) % points.size()];
+                if (y < std::min(a.y, b.y) || y >= std::max(a.y, b.y))
+                    continue;
+                const auto x = std::lerp(a.x, b.x, (y - a.y) / (b.y - a.y));
+                left = std::min(left, x);
+                right = std::max(right, x);
+            }
+            return right > left ? std::optional{Interval{left, right}} : std::nullopt;
+        });
+    };
+    const auto disc = [&](Vec2 center, float radius) {
+        scan(center.y - radius, center.y + radius, [&](float y) -> std::optional<Interval> {
+            const float dy = y - center.y;
+            const float width_squared = radius * radius - dy * dy;
+            if (width_squared <= 0)
+                return std::nullopt;
+            const float width = std::sqrt(width_squared);
+            return Interval{center.x - width, center.x + width};
+        });
+    };
+
+    // Clip triangles in homogeneous camera depth before perspective division.
+    // The scanline union includes their interiors, not just tessellation edges.
+    using ClipPoint = std::array<float, 4>;
+    const auto matrix = core::multiply(output.matrices.projection, output.matrices.view);
+    std::vector<ClipPoint> vertices;
+    vertices.reserve(handle.mesh.vertices.size());
+    for (const auto& vertex : handle.mesh.vertices) {
+        const auto p = vertex.position;
+        const auto xyz = core::transform_point(matrix, p);
+        vertices.push_back({xyz.x, xyz.y, xyz.z,
+                            matrix[3] * p.x + matrix[7] * p.y + matrix[11] * p.z + matrix[15]});
+    }
+    for (std::size_t i = handle.first_pick_index; i + 2 < handle.mesh.indices.size(); i += 3) {
+        std::array<ClipPoint, 8> clipped{vertices[handle.mesh.indices[i]],
+                                         vertices[handle.mesh.indices[i + 1]],
+                                         vertices[handle.mesh.indices[i + 2]]};
+        std::size_t count = 3;
+        for (const auto plane : {0, 1, 2}) {
+            const auto distance = [plane](ClipPoint p) {
+                return plane == 0 ? p[3] - 1e-6f : plane == 1 ? p[3] + p[2] : p[3] - p[2];
+            };
+            std::array<ClipPoint, 8> next{};
+            std::size_t next_count = 0;
+            for (std::size_t j = 0; j < count; ++j) {
+                const auto a = clipped[j], b = clipped[(j + 1) % count];
+                const auto da = distance(a), db = distance(b);
+                if (da >= 0)
+                    next[next_count++] = a;
+                if ((da >= 0) != (db >= 0)) {
+                    ClipPoint crossing;
+                    const auto t = da / (da - db);
+                    for (std::size_t k = 0; k < crossing.size(); ++k)
+                        crossing[k] = std::lerp(a[k], b[k], t);
+                    next[next_count++] = crossing;
+                }
+            }
+            clipped = next;
+            count = next_count;
+        }
+        std::array<Vec2, 8> projected{};
+        std::size_t projected_count = 0;
+        for (std::size_t j = 0; j < count; ++j) {
+            const auto p = clipped[j];
+            if (p[3] > 0)
+                projected[projected_count++] = {viewport.x + (p[0] / p[3] + 1) * viewport.width / 2,
+                                                viewport.y +
+                                                    (1 - p[1] / p[3]) * viewport.height / 2};
+        }
+        polygon(std::span(projected).first(projected_count));
+    }
+    const auto padding = handle.enabled ? handle.pick_padding : 0.f;
+    if (padding > 0)
+        for (const auto& edge : world_gizmo_pick_edges(handle, output)) {
+            const auto [a, b] = edge.screen;
+            const auto length = std::hypot(b.x - a.x, b.y - a.y);
+            if (length > 0) {
+                const Vec2 n{-(b.y - a.y) * padding / length, (b.x - a.x) * padding / length};
+                const std::array<Vec2, 4> rectangle{{{a.x + n.x, a.y + n.y},
+                                                     {b.x + n.x, b.y + n.y},
+                                                     {b.x - n.x, b.y - n.y},
+                                                     {a.x - n.x, a.y - n.y}}};
+                polygon(rectangle);
+            }
+            disc(a, padding);
+            disc(b, padding);
+        }
+    // The grazing fallback is an analytic capsule, rather than its tessellated
+    // ring. Sample that same ray predicate in its projected conservative box.
+    if (handle.enabled)
+        for (const auto& capsule : handle.grazing_capsules) {
+            const auto lo = Vec3{std::min(capsule.a.x, capsule.b.x) - capsule.radius,
+                                 std::min(capsule.a.y, capsule.b.y) - capsule.radius,
+                                 std::min(capsule.a.z, capsule.b.z) - capsule.radius};
+            const auto hi = Vec3{std::max(capsule.a.x, capsule.b.x) + capsule.radius,
+                                 std::max(capsule.a.y, capsule.b.y) + capsule.radius,
+                                 std::max(capsule.a.z, capsule.b.z) + capsule.radius};
+            Vec2 minimum{std::numeric_limits<float>::infinity(),
+                         std::numeric_limits<float>::infinity()};
+            Vec2 maximum{-minimum.x, -minimum.y};
+            bool clipped = false;
+            for (int i = 0; i < 8; ++i) {
+                const auto point = project_world_point(
+                    output, {i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z});
+                if (!point) {
+                    clipped = true;
+                    break;
+                }
+                minimum = {std::min(minimum.x, point->x), std::min(minimum.y, point->y)};
+                maximum = {std::max(maximum.x, point->x), std::max(maximum.y, point->y)};
+            }
+            // A depth-clipped capsule is already represented by its clipped
+            // ring triangles. Do not scan the entire output for a diagnostic.
+            if (clipped)
+                continue;
+            scan(minimum.y, maximum.y, [&](float y) -> std::optional<Interval> {
+                float left = std::numeric_limits<float>::infinity(), right = -left;
+                const auto start = std::max(viewport.x, minimum.x);
+                const auto end = std::min(viewport.x + viewport.width, maximum.x);
+                for (float x = start + .5f * step; x < end; x += step) {
+                    const auto ray =
+                        core::camera_ray(output.projection, output.camera_world, viewport, {x, y});
+                    if (ray && capsule_hit(*ray, capsule)) {
+                        left = std::min(left, x - .5f * step);
+                        right = std::max(right, x + .5f * step);
+                    }
+                }
+                return right > left ? std::optional{Interval{left, right}} : std::nullopt;
+            });
+        }
+    std::vector<Rect> result;
+    for (std::size_t row = 0; row < row_count; ++row) {
+        auto& intervals = rows[row];
+        std::ranges::sort(intervals);
+        const float y = viewport.y + row * step;
+        const float height = std::min(step, viewport.y + viewport.height - y);
+        for (const auto& interval : intervals) {
+            if (!result.empty() && result.back().y == y &&
+                result.back().x + result.back().width >= interval[0]) {
+                auto& span = result.back();
+                span.width = std::max(span.x + span.width, interval[1]) - span.x;
+            } else
+                result.push_back({interval[0], y, interval[1] - interval[0], height});
+        }
+    }
+    return result;
 }
 
 EditorGizmoMesh world_rotation_sweep(const core::WorldStageOutputFrame& output, Vec3 pivot,

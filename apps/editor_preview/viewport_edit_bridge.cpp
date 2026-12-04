@@ -438,8 +438,6 @@ std::vector<GizmoHandle> selected_world_gizmo(const core::MountedStage& stage,
     const auto& style = current_world_style().gizmo;
     const auto reference_per_logical =
         EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
-    operation.reference_radius =
-        world_gizmo_reference_radius(geometry.viewport, reference_per_logical, style);
     if (selected_addresses.size() > 1) {
         operation.tool = EditTool::Move;
         operation.orientation = EditOrientation::World;
@@ -630,9 +628,11 @@ std::vector<EditorWorldOverlayOutput> world_overlay(const RealizedStageFrame& fr
             if (!is_selected && !is_hovered)
                 continue;
             const bool writable = overlay.writable(*stage, entry);
-            if (!is_selected || style.mode != EditorSelectionStyle::Bounds)
+            const bool silhouette_selected =
+                is_selected && style.mode != EditorSelectionStyle::Bounds;
+            if (silhouette_selected || is_hovered)
                 overlay_output.targets.push_back(
-                    {entry.occurrence, is_selected, is_hovered, !writable});
+                    {entry.occurrence, silhouette_selected, is_hovered, !writable});
             if (is_selected && style.mode != EditorSelectionStyle::Silhouette &&
                 !overlay_output.bounds.empty())
                 continue;
@@ -805,12 +805,19 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                     clips = subtract_gizmo_viewport(clips, later->geometry.viewport);
             for (const auto& handle : handles) {
                 const Color color =
-                    handle.enabled ? Color{.2f, 1, .35f, .1f} : Color{.7f, .7f, .7f, .15f};
-                const float padding = handle.enabled ? handle.pick_padding : 0.f;
-                for (const auto& edge : world_gizmo_pick_edges(handle, output.world->geometry))
-                    for (const auto clip : clips)
-                        line(batch, edge.screen[0], edge.screen[1], color, clip,
-                             std::max(.5f, padding));
+                    handle.enabled ? Color{.2f, 1, .35f, .25f} : Color{.7f, .7f, .7f, .15f};
+                const auto reference_per_logical =
+                    EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
+                for (const auto span :
+                     world_gizmo_hit_regions(handle, output.world->geometry, reference_per_logical))
+                    for (const auto clip : clips) {
+                        const auto left = std::max(span.x, clip.x);
+                        const auto right = std::min(span.x + span.width, clip.x + clip.width);
+                        const auto top = std::max(span.y, clip.y);
+                        const auto bottom = std::min(span.y + span.height, clip.y + clip.height);
+                        if (right > left && bottom > top)
+                            batch.draw_colored_quad({left, top, right - left, bottom - top}, color);
+                    }
             }
         }
         std::set<core::StageOccurrenceId> visible_sprites;

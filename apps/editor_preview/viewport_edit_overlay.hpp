@@ -11,7 +11,8 @@ namespace noveltea::editor_preview {
 [[nodiscard]] std::optional<Vec2> project_world_point(const core::WorldStageOutputFrame& output,
                                                       Vec3 world);
 [[nodiscard]] std::optional<std::array<Vec2, 2>>
-project_world_segment(const core::WorldStageOutputFrame& output, Vec3 a, Vec3 b);
+project_world_segment(const core::WorldStageOutputFrame& output, Vec3 a, Vec3 b,
+                      std::array<float, 2>* clipped_parameters = nullptr);
 [[nodiscard]] std::optional<Vec2> project_canvas_point(const core::CanvasStageOutputFrame& output,
                                                        Vec2 reference);
 

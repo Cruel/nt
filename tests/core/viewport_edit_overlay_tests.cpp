@@ -1423,6 +1423,22 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
     REQUIRE(forgiving);
     CHECK(forgiving->axis == EditAxis::X);
     CHECK_FALSE(pick(move, {240, 150}));
+    const auto x_handle = handle_at(move, EditTool::Move, EditAxis::X);
+    REQUIRE(x_handle != move.end());
+    const auto regions = world_gizmo_hit_regions(*x_handle, frame, 1);
+    const auto covers = [](const auto& spans, Vec2 point) {
+        return std::ranges::any_of(spans, [&](const auto& span) { return span.contains(point); });
+    };
+    CHECK(covers(regions, {220, 150}));
+    CHECK(covers(regions, {235, 150}));
+    CHECK_FALSE(covers(regions, {240, 150}));
+    CHECK_FALSE(covers(regions, {190, 150}));
+    for (const auto& span : regions) {
+        CHECK(span.x >= frame.viewport.x);
+        CHECK(span.y >= frame.viewport.y);
+        CHECK(span.x + span.width <= frame.viewport.x + frame.viewport.width);
+        CHECK(span.y + span.height <= frame.viewport.y + frame.viewport.height);
+    }
     WorldGizmoStyle precise_style;
     precise_style.pick_tolerance = 0;
     const auto precise =
@@ -1430,6 +1446,40 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
     CHECK_FALSE(pick(precise, {235, 150}));
     REQUIRE(pick(precise, {220, 150}));
     CHECK(pick(precise, {220, 150})->axis == EditAxis::X);
+    const auto precise_x = handle_at(precise, EditTool::Move, EditAxis::X);
+    REQUIRE(precise_x != precise.end());
+    const auto precise_regions = world_gizmo_hit_regions(*precise_x, frame, 1);
+    CHECK(covers(precise_regions, {220, 150}));
+    CHECK_FALSE(covers(precise_regions, {235, 150}));
+    // A padded region with a stronger priority cannot steal a direct hit.
+    auto proximity = *x_handle;
+    proximity.operation.axis = EditAxis::Y;
+    proximity.priority = 0;
+    proximity.hit_shapes.clear();
+    for (auto& vertex : proximity.mesh.vertices)
+        vertex.position.x -= 15.f / 30;
+    const std::array proximity_only{proximity};
+    REQUIRE(pick(proximity_only, {220, 150}));
+    const std::array overlap{proximity, *x_handle};
+    REQUIRE(pick(overlap, {220, 150}));
+    CHECK(pick(overlap, {220, 150})->axis == EditAxis::X);
+    // Among direct hits the foremost handle wins, then depth, then priority.
+    auto nearer = *x_handle;
+    nearer.operation.axis = EditAxis::Y;
+    nearer.priority = x_handle->priority + 1;
+    nearer.hit_shapes.clear();
+    for (auto& vertex : nearer.mesh.vertices)
+        vertex.position.z += .5f;
+    std::array depth_overlap{*x_handle, nearer};
+    REQUIRE(pick(depth_overlap, {220, 150}));
+    CHECK(pick(depth_overlap, {220, 150})->axis == EditAxis::Y);
+    depth_overlap[0].mesh.foremost = true;
+    CHECK(pick(depth_overlap, {220, 150})->axis == EditAxis::X);
+    depth_overlap[0].mesh.foremost = false;
+    depth_overlap[1] = *x_handle;
+    depth_overlap[1].operation.axis = EditAxis::Y;
+    depth_overlap[1].priority = x_handle->priority - 1;
+    CHECK(pick(depth_overlap, {220, 150})->axis == EditAxis::Y);
     CHECK(world_gizmo_reference_radius({0, 0, 300, 300}, 1, {}) == Approx(80));
     CHECK(world_gizmo_reference_radius({0, 0, 600, 600}, 2, {}) == Approx(160));
     CHECK(world_gizmo_reference_radius({0, 0, 100, 100}, 1, {}) == Approx(38));
@@ -1597,8 +1647,8 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
     overlay.cancel();
     // Changing the reference-to-logical scale changes the reference radius,
     // not the desired logical handle size.
-    auto compact = world_gizmo(frame, {}, identity_matrix, {},
-                               {EditTool::Move, EditAxis::Free, EditOrientation::World, false, 36});
+    auto compact = world_gizmo(frame, {}, identity_matrix, {}, {EditTool::Move},
+                               WorldGizmoStyle{.radius = 36});
     const auto compact_axis = pick(compact, {180, 150});
     REQUIRE(compact_axis);
     CHECK(compact_axis->axis == EditAxis::X);

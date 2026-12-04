@@ -500,6 +500,27 @@ async function main() {
     await send({ type: 'set-stage-viewport-edit', configuration: config });
     await settle();
     const selected = await capture();
+    // Exercise both validation boundaries, including a call that deliberately
+    // bypasses the widget's wire validation. Neither can mutate appearance.
+    await send(
+      {
+        type: 'set-stage-viewport-style',
+        style: { ...defaultStyle, gizmoSize: 121 },
+        showHitRegions: false,
+      },
+      false,
+    );
+    const nativeInvalid =
+      await evaluate(`document.querySelector('iframe').contentWindow.Module.ccall(
+      'noveltea_viewport_edit_style', 'number', ['string', 'number'],
+      [${JSON.stringify(JSON.stringify({ ...defaultStyle, editableColor: '#oops' }))}, 0])`);
+    assert.equal(nativeInvalid, 0);
+    await settle();
+    assert.equal(
+      region(await capture(), 0, 1, selected, 0, 1).changed,
+      0,
+      'rejected style does not change the admitted frame',
+    );
     const visible = region(selected, 0.365, 0.395);
     const hidden = region(selected, 0.605, 0.635);
     console.log(JSON.stringify({ phase: 'depth-feasibility', visible, hidden }));
@@ -1084,6 +1105,71 @@ async function main() {
     assert.ok(
       earlierHandle(await capture(), orthoEdit).changed > 5,
       'orthographic hover highlight',
+    );
+    // The combined Transform tool must admit its outer view-roll ring. A
+    // style update during capture must not change the admitted gizmo or
+    // cancel the gesture, and must take effect after release.
+    await style({ selectionStyle: 'silhouette' });
+    const rollConfig = { ...orthoConfig, configurationId: 'transform-roll', tool: 'select' };
+    await send({ type: 'set-stage-viewport-edit', configuration: rollConfig });
+    const startRoll = [0.5, 0.5 - 92 / 540];
+    assert.equal((await hoverAt(rollConfig, startRoll, 9)).cursor, 'grab');
+    const rollInput = async (kind, point, buttons) =>
+      evaluate(
+        'port.postMessage(' +
+          JSON.stringify({
+            version: 1,
+            type: 'stage-viewport-input',
+            kind,
+            point,
+            buttons,
+            button: 0,
+            pointerId: 72,
+            configurationId: rollConfig.configurationId,
+            routeId: rollConfig.routeId,
+            shiftKey: false,
+            ctrlKey: false,
+            altKey: false,
+            metaKey: false,
+          }) +
+          ')',
+      );
+    await rollInput('down', startRoll, 1);
+    const rollBegin = await wait(
+      (m) =>
+        m.type === 'stage-viewport-drag' &&
+        m.configurationId === rollConfig.configurationId &&
+        m.phase === 'begin',
+      'Transform view-roll begin',
+    );
+    await settle();
+    const frozen = await capture();
+    await style({ selectionStyle: 'silhouette', gizmoSize: 36, gizmoOpacity: 0.25 });
+    await settle();
+    assert.equal(
+      region(await capture(), 0, 1, frozen, 0, 1).changed,
+      0,
+      'active roll retains admitted appearance',
+    );
+    const endRoll = [0.5 + 92 / 960, 0.5];
+    await rollInput('move', endRoll, 1);
+    await rollInput('up', endRoll, 0);
+    const rollRelease = await wait(
+      (m) =>
+        m.type === 'stage-viewport-drag' && m.dragId === rollBegin.dragId && m.phase === 'release',
+      'Transform view-roll release',
+    );
+    assert.ok(
+      Math.abs(Math.abs(rollRelease.transform.rotationDeg[2]) - 90) < 0.1,
+      'style update must preserve view-roll math',
+    );
+    await settle();
+    const deferred = await capture();
+    await style({ selectionStyle: 'silhouette' });
+    await settle();
+    assert.ok(
+      region(await capture(), 0.43, 0.57, deferred, 0.3, 0.7).changed > 100,
+      'deferred appearance becomes active after release',
     );
     await send({ type: 'set-stage-viewport-edit', configuration: null });
     await settle();

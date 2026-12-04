@@ -110,9 +110,15 @@ pick_world_gizmo(std::span<const GizmoHandle> handles, const core::WorldStageOut
 struct GizmoPickEdge {
     std::array<Vec2, 2> screen;
     std::array<Vec3, 2> world;
+    std::array<float, 2> clip_w;
 };
 [[nodiscard]] std::vector<GizmoPickEdge>
 world_gizmo_pick_edges(const GizmoHandle& handle, const core::WorldStageOutputFrame& output);
+// Rasterized union of the native handle's direct geometry and padded edge
+// regions, in fitted reference coordinates at one logical pixel per row.
+[[nodiscard]] std::vector<Rect> world_gizmo_hit_regions(const GizmoHandle& handle,
+                                                        const core::WorldStageOutputFrame& output,
+                                                        float reference_per_logical);
 [[nodiscard]] EditorGizmoMesh world_rotation_sweep(const core::WorldStageOutputFrame& output,
                                                    Vec3 pivot, Vec3 axis, Vec3 start_radial,
                                                    float angle_degrees, bool view_ring,
