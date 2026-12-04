@@ -12,6 +12,15 @@ The resident Stage preview playhead is a local control (O): Live, Scrub, and
 time changes send generation-scoped preview commands, never Project patches or
 Command History entries. Stage editor tests cover the preview-only boundary.
 
+The shared Motion Track timeline extends O controls to play/pause, loop,
+zoom, row selection and preset inspection/navigation. Track structure, policies,
+keyframes and markers are S controls: one validated native CommandBus mutation
+per choice, blur/Enter or pointer release, with transient field/drag drafts
+registered for gesture cancellation. Inline edits use the Stage or Composition
+Save Unit; preset edits use the standalone Motion Track record Save Unit.
+`motion-track-timeline.test.tsx`, `stage-editor.test.tsx` and
+`composition-editor.test.tsx` cover canonical edits and owner boundaries.
+
 Composition preview space and test inputs are local controls (O), with
 numeric/vector/text drafts held until blur or Enter. Mounted Composition
 inputs use the same typed controls, but the commit is a Stage-owned semantic

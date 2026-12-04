@@ -112,6 +112,7 @@ const RECORD_EDITOR_COLLECTIONS = {
   'room-detail': 'rooms',
   'stage-detail': 'stages',
   'composition-detail': 'compositions',
+  'motion-track-detail': 'motion-tracks',
   'interactable-detail': 'interactables',
   'dialogue-detail': 'dialogues',
   'scene-detail': 'scenes',

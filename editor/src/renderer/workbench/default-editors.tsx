@@ -42,6 +42,7 @@ import { VerbEditor } from '@/editors/verbs/VerbEditor';
 import { RoomEditor } from '@/editors/rooms/RoomEditor';
 import { StageEditor } from '@/editors/stages/StageEditor';
 import { CompositionEditor } from '@/editors/stages/CompositionEditor';
+import { MotionTrackPresetEditor } from '@/editors/stages/MotionTrackTimeline';
 import { SceneEditor } from '@/editors/scenes/SceneEditor';
 import { TestsEditor } from '@/editors/tests/TestsEditor';
 import { TestSuiteEditor } from '@/editors/tests/TestSuiteEditor';
@@ -152,6 +153,14 @@ export const defaultEditorRegistrations: WorkbenchEditorRegistration[] = [
     label: 'Composition',
     icon: Layers,
     component: CompositionEditor,
+    previewHostPolicy: 'dedicated-while-open',
+    previewPersistence: 'derived',
+  },
+  {
+    type: 'motion-track-detail',
+    label: 'Motion Track',
+    icon: Clapperboard,
+    component: MotionTrackPresetEditor,
   },
   {
     type: 'interactable-detail',

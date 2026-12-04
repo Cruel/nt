@@ -73,6 +73,7 @@ describe('editor registry', () => {
       'character-detail',
       'room-detail',
       'stage-detail',
+      'composition-detail',
       'dialogue-detail',
       'scene-detail',
     ];

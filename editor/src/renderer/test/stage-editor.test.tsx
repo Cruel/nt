@@ -290,6 +290,37 @@ describe('Stage editor viewport command boundary', () => {
     expect(useCommandStore.getState().history.entries).toHaveLength(entriesBefore);
   });
 
+  it('authors timeline keyframes as single Stage-owned commands and undoes them', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add track' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Add keyframe' })).not.toBeDisabled(),
+    );
+    const tracks = () => useProjectStore.getState().admittedProject?.stages.hall?.data.motionTracks;
+    expect(tracks()).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Add keyframe' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Keyframe 1 ms' })).toBeInTheDocument(),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Add keyframe' })).not.toBeDisabled(),
+    );
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+    expect(
+      useCommandStore
+        .getState()
+        .history.entries.every((entry) => entry.originSaveUnitId === 'record:stages:hall'),
+    ).toBe(true);
+    const time = screen.getByLabelText('Keyframe time (ms)');
+    fireEvent.change(time, { target: { value: '0' } });
+    fireEvent.blur(time);
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(tracks()?.[0]?.root).toMatchObject({ frames: [{ timeMs: 0 }] });
+  });
+
   it('writes exposed vector viewport handles to one Stage mount, not private nodes or siblings', async () => {
     const project = createAuthoringProject();
     project.compositions.panel = {

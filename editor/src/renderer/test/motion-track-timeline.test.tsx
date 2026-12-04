@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vite-plus/test';
+import {
+  createInlineTrack,
+  easingPresets,
+  editFrame,
+  editSegment,
+  normalizeTrack,
+  updateMarker,
+} from '@/editors/stages/motion-track-editing';
+
+describe('canonical Motion Track edits', () => {
+  it('retimes a frame in sorted order and rejects collisions without mutating the track', () => {
+    const track = createInlineTrack('move', ['hero']);
+    const root = track.root;
+    if (root.type !== 'keyframes') throw new Error('Expected keyframes');
+    const frames = [...root.frames, { timeMs: 600, value: [1, 2, 0] as [number, number, number] }];
+    const segment = { ...root, frames };
+    expect(
+      editFrame(segment, 1, { ...frames[1]!, timeMs: 200 }).frames.map((f) => f.timeMs),
+    ).toEqual([0, 200]);
+    expect(() => editFrame(segment, 1, { ...frames[1]!, timeMs: 0 })).toThrow();
+    expect(segment.frames[1]?.timeMs).toBe(600);
+  });
+
+  it('forces replace blending on replace-only channels and derives group timing', () => {
+    const track = createInlineTrack('move', ['hero']);
+    const root = editSegment(track.root, [], () => ({
+      type: 'keyframes',
+      target: ['hero'],
+      property: 'visible',
+      durationMs: 100,
+      frames: [{ timeMs: 0, value: true }],
+    }));
+    expect(
+      normalizeTrack({
+        ...track,
+        blend: 'additive',
+        root: {
+          type: 'stagger',
+          durationMs: 0,
+          stepMs: 50,
+          children: [root],
+          targets: [['hero'], ['villain']],
+        },
+      }),
+    ).toMatchObject({ blend: 'replace', durationMs: 150 });
+  });
+
+  it('rejects duplicate marker names and supports typed primitive payloads', () => {
+    const track = createInlineTrack('move', ['hero']);
+    const next = updateMarker(track, null, { name: 'hit', timeMs: 10, payload: true });
+    expect(next.markers).toEqual([{ name: 'hit', timeMs: 10, payload: true }]);
+    expect(() => updateMarker(next, null, { name: 'hit', timeMs: 20 })).toThrow();
+    expect(updateMarker(next, 0, null).markers).toEqual([]);
+  });
+
+  it('accepts every preset easing and bounded Bezier control points, but rejects overlapping writers', () => {
+    const track = createInlineTrack('move', ['hero']);
+    const root = track.root;
+    if (root.type !== 'keyframes') throw new Error('Expected keyframes');
+    expect(easingPresets).toHaveLength(31);
+    for (const easing of [...easingPresets, { x1: 0, y1: -1, x2: 1, y2: 2 }]) {
+      expect(
+        normalizeTrack({
+          ...track,
+          root: { ...root, frames: [{ timeMs: 0, value: [0, 0, 0], easing }] },
+        }),
+      ).toBeDefined();
+    }
+    expect(() =>
+      normalizeTrack({
+        ...track,
+        root: {
+          ...root,
+          frames: [{ timeMs: 0, value: [0, 0, 0], easing: { x1: -1, y1: 0, x2: 1, y2: 1 } }],
+        },
+      }),
+    ).toThrow();
+    expect(() =>
+      normalizeTrack({
+        ...track,
+        root: { type: 'parallel', durationMs: 1000, children: [root, root] },
+      }),
+    ).toThrow(/overlapping/);
+  });
+});

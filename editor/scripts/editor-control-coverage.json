@@ -22,6 +22,7 @@
     "map-detail": "MapEditor",
     "material-detail": "MaterialEditor",
     "material-library": "MaterialsLibraryEditor",
+    "motion-track-detail": "MotionTrackPresetEditor",
     "placeholder-entity": "PlaceholderEntityEditor",
     "platform-export": "PlatformExportEditor",
     "project-chapters": "ChaptersEditor",
@@ -125,8 +126,8 @@
       "evidence": "src/renderer/test/engine-shader-source-editor.test.tsx"
     },
     "stages": {
-      "disposition": "local selection, mode, grid visibility, manipulation tool/axis/orientation, new-node drafts, Composition test inputs and preview space; resident preview-only playhead; Composition Contract drafts applied in one native owner-scoped command; native record-owned node tree and mounted Composition input mutations; speculative native transform with explicit CommandBus release",
-      "evidence": "src/renderer/test/stage-editor.test.tsx, src/renderer/test/composition-editor.test.tsx"
+      "disposition": "local selection, mode, grid visibility, manipulation tool/axis/orientation, new-node drafts, Composition test inputs and preview space; resident preview-only playhead and timeline playback; speculative timeline retiming and field drafts with atomic native owner-scoped CommandBus commits; Composition Contract drafts applied in one native owner-scoped command; native record-owned node tree and mounted Composition input mutations; speculative native transform with explicit CommandBus release",
+      "evidence": "src/renderer/test/stage-editor.test.tsx, src/renderer/test/composition-editor.test.tsx, src/renderer/test/motion-track-timeline.test.tsx"
     },
     "tests": {
       "disposition": "native test fields and semantic step edits",
@@ -509,8 +510,24 @@
       "onKeyDown": 1
     },
     "stages/FocusedPreviewPlayhead.tsx": {
-      "onChange": 1,
-      "onClick": 2
+      "onChange": 3,
+      "onClick": 4
+    },
+    "stages/MotionTrackTimeline.tsx": {
+      "onBlur": 1,
+      "onChange": 2,
+      "onClick": 14,
+      "onError": 2,
+      "onKeyDown": 2,
+      "onLostPointerCapture": 1,
+      "onMove": 2,
+      "onPointerCancel": 1,
+      "onPointerDown": 1,
+      "onPointerMove": 1,
+      "onPointerUp": 1,
+      "onSelect": 2,
+      "onValue": 26,
+      "onViewChange": 1
     },
     "stages/SpatialNodeActions.tsx": {
       "onChange": 2,

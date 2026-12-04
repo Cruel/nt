@@ -20,7 +20,7 @@ import type { StageNodeData } from '../../../shared/project-schema/authoring-spa
 import { SpatialNodeActions } from './SpatialNodeActions';
 import { commitCanvasDrop, commitMountedCompositionInput } from './spatial-record-editing';
 import { CompositionInputControl, type CompositionValue } from './CompositionInputControl';
-import { FocusedPreviewPlayhead } from './FocusedPreviewPlayhead';
+import { MotionTrackTimeline } from './MotionTrackTimeline';
 import {
   handleField,
   handleTool,
@@ -687,8 +687,13 @@ export function StageEditor({
             prepareOverlayRetirement={prepareOverlayRetirement}
             onFocusedDocumentFailure={handlePreviewFailure}
           />
-          <FocusedPreviewPlayhead
+          <MotionTrackTimeline
             key={stageId}
+            owner={{ collection, id: stageId }}
+            tracks={stage.data.motionTracks ?? []}
+            nodes={stage.data.nodes}
+            inputs={stage.data.kind === 'composition' ? stage.data.inputs : undefined}
+            edit={edit}
             lease={lease}
             generation={
               proof?.result.sampleGeneration &&

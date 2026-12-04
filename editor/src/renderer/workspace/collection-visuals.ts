@@ -84,6 +84,7 @@ export function visualForEditorType(
   if (editorType === 'room-detail') return collectionVisuals.rooms;
   if (editorType === 'stage-detail') return collectionVisuals.stages;
   if (editorType === 'composition-detail') return collectionVisuals.compositions;
+  if (editorType === 'motion-track-detail') return collectionVisuals['motion-tracks'];
   if (editorType === 'interactable-detail') return collectionVisuals.interactables;
   if (editorType === 'dialogue-detail') return collectionVisuals.dialogues;
   if (editorType === 'scene-detail') return collectionVisuals.scenes;

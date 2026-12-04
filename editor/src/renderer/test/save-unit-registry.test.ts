@@ -36,6 +36,7 @@ const representativeResources: Record<string, WorkbenchResource> = {
   'room-detail': recordResource('rooms', 'foyer'),
   'stage-detail': recordResource('stages', 'hall'),
   'composition-detail': recordResource('compositions', 'group'),
+  'motion-track-detail': recordResource('motion-tracks', 'move'),
   'interactable-detail': recordResource('interactables', 'door'),
   'dialogue-detail': recordResource('dialogues', 'intro'),
   'scene-detail': recordResource('scenes', 'opening'),

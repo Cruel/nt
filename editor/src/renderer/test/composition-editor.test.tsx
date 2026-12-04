@@ -100,6 +100,52 @@ describe('basic Composition editor', () => {
     preview.configure.mockClear();
   });
 
+  it('authors inline motion in the Composition and inspects a referenced preset without changing it', async () => {
+    const project = createAuthoringProject();
+    project['motion-tracks'].bob = {
+      id: 'bob',
+      label: 'Bob',
+      data: {
+        kind: 'motion-track',
+        durationMs: 1000,
+        root: {
+          type: 'keyframes',
+          durationMs: 1000,
+          target: 'self',
+          property: 'position',
+          frames: [{ timeMs: 0, value: [0, 0, 0] }],
+        },
+      },
+    };
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [
+          { id: 'first', motion: { track: { $ref: { collection: 'motion-tracks', id: 'bob' } } } },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<CompositionEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Bob · read-only' }));
+    expect(screen.getByRole('button', { name: 'Add keyframe' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Open preset' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add track' }));
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.compositions.panel?.data.motionTracks,
+      ).toHaveLength(1),
+    );
+    expect(useProjectStore.getState().admittedProject?.['motion-tracks'].bob).toEqual(
+      project['motion-tracks'].bob,
+    );
+    expect(useCommandStore.getState().history.entries.at(-1)?.originSaveUnitId).toBe(
+      'record:compositions:panel',
+    );
+  });
+
   it('commits standalone viewport moves, rotation, scale, groups and bounds to the Composition save unit only', async () => {
     const project = createAuthoringProject();
     project.compositions.panel = {

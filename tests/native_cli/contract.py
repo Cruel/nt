@@ -583,7 +583,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
         '        type: keyframes\n        durationMs: 100\n        target: [TARGET]\n'
         '        property: position\n        frames:\n'
         '          - {timeMs: 0, value: [0, 0, 0]}\n'
-        '          - {timeMs: 100, value: [1, 2, 0]}\n'
+        '          - {timeMs: 100, value: [1, 2, 0], easing: {x1: 0.25, y1: 0.1, x2: 0.25, y2: 1}}\n'
         '    - id: reset\n      durationMs: 200\n      root:\n'
         '        type: sequence\n        durationMs: 200\n        children:\n'
         '          - type: keyframes\n            durationMs: 100\n'
@@ -598,6 +598,9 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     inner.write_text(baseline_inner + inline.replace('TARGET', 'box'))
     envelope('--project', str(spatial), 'fmt')
     envelope('--project', str(spatial), 'validate')
+    formatted_motion = [path.read_bytes() for path in (preset, hud_file, inner)]
+    envelope('--project', str(spatial), 'fmt')
+    assert formatted_motion == [path.read_bytes() for path in (preset, hud_file, inner)]
     if compiler_identity:
         with_motion = root / 'with-motion.ntpkg'
         envelope('--project', str(spatial), 'package', 'export',

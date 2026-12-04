@@ -933,6 +933,17 @@ returns to the host clock with fresh live epochs. The Stage Editor retains the
 playhead separately from structural preview inputs and re-sends it after a new
 document acknowledgment.
 
+The shared Stage and Composition Motion Track timeline uses this resident
+transport for its play/pause, looping, zoom and deterministic scrub controls.
+Its selection, range, playhead and drag drafts are transient renderer state;
+only an accepted authoring edit enters CommandBus history. Inline tracks are
+owned by the active Stage or Composition Save Unit. Referenced reusable Motion
+Tracks are inspect-only in that timeline; Open preset navigates to their own
+record editor and Save Unit. Keyframe and marker retiming is committed once on
+release, with invalid timestamps rejected and Escape discarding the draft.
+Canonical segment trees, easing, markers and playback policies are stored in
+the existing Motion Track YAML schema, not in an editor-specific model.
+
 Standalone Composition previews use a distinct `composition-preview` owner
 and `noveltea.composition-preview` schema. The request carries reachable
 Composition and Motion Track definitions plus a `compositionContext` containing
