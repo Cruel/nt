@@ -122,7 +122,9 @@ const patchAckFields = {
   dirtyOwnerUpdates: z.record(z.string(), patchOwnerStatusSchema),
   projectDirty: z.boolean(),
   projectValid: z.boolean(),
-  projectDiagnostics: z.array(nativeAuthoringDiagnosticSchema),
+  diagnosticsGeneration: z.number().int().nonnegative(),
+  // Null is an exact proof against the caller's known diagnostics generation.
+  projectDiagnostics: z.array(nativeAuthoringDiagnosticSchema).nullable(),
   diagnosticsAdded: z.array(nativeAuthoringDiagnosticSchema),
   diagnosticsRemoved: z.array(nativeAuthoringDiagnosticSchema),
   commentImpacts: nativeAuthoringResultSchema.shape.commentImpacts,
@@ -150,7 +152,9 @@ export type PatchAck = z.infer<typeof nativePatchAckSchema>;
 const nativePatchAckEnvelopeSchema = z
   .object({
     ...patchAckFields,
-    projectDiagnostics: z.custom<PatchAck['projectDiagnostics']>(Array.isArray),
+    projectDiagnostics: z.custom<PatchAck['projectDiagnostics']>(
+      (value) => value === null || Array.isArray(value),
+    ),
     diagnosticsAdded: z.custom<PatchAck['diagnosticsAdded']>(Array.isArray),
     diagnosticsRemoved: z.custom<PatchAck['diagnosticsRemoved']>(Array.isArray),
     affectedSnapshots: z.record(
@@ -162,7 +166,13 @@ const nativePatchAckEnvelopeSchema = z
   })
   .strict();
 
-export function assertPatchAck(ack: PatchAck, expectedRevision: number): void {
+export function assertPatchAck(
+  ack: PatchAck,
+  expectedRevision: number,
+  knownDiagnosticsGeneration?: number,
+): void {
+  if (ack.projectDiagnostics === null && ack.diagnosticsGeneration !== knownDiagnosticsGeneration)
+    throw new Error('Native PatchAck claimed unchanged diagnostics without matching evidence.');
   const owners = new Set(ack.affectedRecords);
   if (
     ack.baseWorkingRevision !== expectedRevision ||
@@ -749,6 +759,7 @@ export const nativeAuthoringCommandSchema = z.discriminatedUnion('operation', [
         .max(2100),
       diskPreconditions: z.record(z.string(), z.string()).optional(),
       layoutCopySources: z.record(z.string(), z.string()).optional(),
+      knownDiagnosticsGeneration: z.number().int().nonnegative().optional(),
     })
     .strict(),
   z

@@ -480,21 +480,37 @@ void apply_patch(Json& value, const RoomPatch& patch)
     }
 }
 
-bool same_diagnostic(const Diagnostic& a, const Diagnostic& b)
-{
-    return a.path == b.path && a.code == b.code && a.message == b.message;
-}
-
 void diagnostic_delta(RoomSessionResult& result, const RoomSessionSnapshot& prior)
 {
-    for (const auto& diagnostic : result.snapshot.diagnostics)
-        if (std::none_of(prior.diagnostics.begin(), prior.diagnostics.end(),
-                         [&](const Diagnostic& old) { return same_diagnostic(old, diagnostic); }))
-            result.diagnostics_added.push_back(diagnostic);
-    for (const auto& diagnostic : prior.diagnostics)
-        if (std::none_of(result.snapshot.diagnostics.begin(), result.snapshot.diagnostics.end(),
-                         [&](const Diagnostic& now) { return same_diagnostic(now, diagnostic); }))
-            result.diagnostics_removed.push_back(diagnostic);
+    const auto& next = result.snapshot.diagnostics;
+    if (prior.diagnostics == next)
+        return;
+    // Exact multiset differences, retaining the publication order of each
+    // side. The previous nested identity scans were quadratic and ignored
+    // severity and physical provenance changes.
+    const auto key = [](const Diagnostic& issue) {
+        return std::tuple{std::string_view(issue.path),
+                          std::string_view(issue.code),
+                          std::string_view(issue.message),
+                          std::string_view(issue.severity),
+                          std::string_view(issue.source_path),
+                          issue.line,
+                          issue.column};
+    };
+    const auto difference = [&](const auto& from, const auto& against, auto& output) {
+        std::map<decltype(key(Diagnostic{})), std::size_t> counts;
+        for (const auto& issue : against)
+            ++counts[key(issue)];
+        for (const auto& issue : from) {
+            const auto found = counts.find(key(issue));
+            if (found != counts.end() && found->second)
+                --found->second;
+            else
+                output.push_back(issue);
+        }
+    };
+    difference(next, prior.diagnostics, result.diagnostics_added);
+    difference(prior.diagnostics, next, result.diagnostics_removed);
 }
 
 std::string pointer_token(std::string_view token)

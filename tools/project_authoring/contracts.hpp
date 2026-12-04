@@ -16,6 +16,7 @@ struct Diagnostic {
     std::string source_path; // physical source provenance for compiler diagnostics
     std::optional<std::size_t> line;
     std::optional<std::size_t> column;
+    bool operator==(const Diagnostic&) const = default;
 };
 struct ValidationResult {
     bool accepted = false;

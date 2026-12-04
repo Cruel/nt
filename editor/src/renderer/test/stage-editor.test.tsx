@@ -165,6 +165,7 @@ describe('Stage editor viewport command boundary', () => {
           },
           projectDirty: true,
           projectValid: true,
+          diagnosticsGeneration: 0,
           projectDiagnostics: [],
           graphProof: { graphGeneration: null, graphComplete: false, incompleteOwners: [] },
           diagnosticsAdded: [],

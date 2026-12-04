@@ -63,57 +63,62 @@ class FakeWorker extends EventEmitter {
 }
 
 describe('native worker session bridge (main-owned authority)', () => {
-  it.each(['wrong-base', 'skipped-revision', 'extra-owner', 'legacy-shape'])(
-    'fails closed on invalid PatchAck continuity: %s',
-    async (failure) => {
-      const worker = new FakeWorker();
-      const bridge = new NativeAuthoringSessionBridge(
-        { requireActiveProjectRoot: () => '/trusted/project', isCurrent: () => true },
-        { addonPath: '/trusted/addon.node', createWorker: () => worker },
-      );
-      const opening = bridge.open('A');
-      worker.emit('message', {
-        type: 'snapshot',
-        sessionId: 'A',
-        generation: 1,
-        sequence: 0,
-        snapshot: initial,
-      });
-      await opening;
-      const requested = bridge.request({
-        operation: 'patch',
-        expectedRevision: 0,
-        patches: [{ operation: 'replace', path: '/project/name', value: 'Changed' }],
-      });
-      const lifecycle = {
-        accepted: true,
-        error: '',
-        affectedRecords: ['project'],
-        snapshot: { ...initial, workingRevision: 1, dirty: true },
-        diagnosticsAdded: [],
-        diagnosticsRemoved: [],
-      };
-      const ack = fixturePatchAck(lifecycle, 0);
-      const invalid =
-        failure === 'wrong-base'
-          ? { ...ack, baseWorkingRevision: 3 }
-          : failure === 'skipped-revision'
-            ? { ...ack, workingRevision: 2 }
-            : failure === 'extra-owner'
-              ? { ...ack, affectedSnapshots: { ...ack.affectedSnapshots, 'rooms/untouched': null } }
+  it.each([
+    'wrong-base',
+    'skipped-revision',
+    'extra-owner',
+    'legacy-shape',
+    'missing-diagnostics-proof',
+  ])('fails closed on invalid PatchAck continuity: %s', async (failure) => {
+    const worker = new FakeWorker();
+    const bridge = new NativeAuthoringSessionBridge(
+      { requireActiveProjectRoot: () => '/trusted/project', isCurrent: () => true },
+      { addonPath: '/trusted/addon.node', createWorker: () => worker },
+    );
+    const opening = bridge.open('A');
+    worker.emit('message', {
+      type: 'snapshot',
+      sessionId: 'A',
+      generation: 1,
+      sequence: 0,
+      snapshot: initial,
+    });
+    await opening;
+    const requested = bridge.request({
+      operation: 'patch',
+      expectedRevision: 0,
+      patches: [{ operation: 'replace', path: '/project/name', value: 'Changed' }],
+    });
+    const lifecycle = {
+      accepted: true,
+      error: '',
+      affectedRecords: ['project'],
+      snapshot: { ...initial, workingRevision: 1, dirty: true },
+      diagnosticsAdded: [],
+      diagnosticsRemoved: [],
+    };
+    const ack = fixturePatchAck(lifecycle, 0);
+    const invalid =
+      failure === 'wrong-base'
+        ? { ...ack, baseWorkingRevision: 3 }
+        : failure === 'skipped-revision'
+          ? { ...ack, workingRevision: 2 }
+          : failure === 'extra-owner'
+            ? { ...ack, affectedSnapshots: { ...ack.affectedSnapshots, 'rooms/untouched': null } }
+            : failure === 'missing-diagnostics-proof'
+              ? { ...ack, projectDiagnostics: null }
               : lifecycle;
-      worker.emit('message', {
-        type: 'response',
-        sessionId: 'A',
-        generation: 1,
-        requestId: 1,
-        result: invalid,
-      });
-      await expect(requested).rejects.toThrow(/PatchAck/);
-      expect(worker.terminated).toBe(true);
-      await bridge.closeAndWait();
-    },
-  );
+    worker.emit('message', {
+      type: 'response',
+      sessionId: 'A',
+      generation: 1,
+      requestId: 1,
+      result: invalid,
+    });
+    await expect(requested).rejects.toThrow(/PatchAck/);
+    expect(worker.terminated).toBe(true);
+    await bridge.closeAndWait();
+  });
 
   it('requests cooperative shutdown and waits for worker exit before cleanup', async () => {
     const worker = new FakeWorker();
@@ -647,7 +652,12 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
         error: expect.stringContaining('Cannot partially save dirty native Project owner'),
       });
       expect(await readFile(roomPath, 'utf8')).toBe(originalRoomSource);
-      expect((await working.undo()).workingRevision).toBe(2);
+      const beforeUndoDiagnostics = working.snapshot()?.diagnostics;
+      const undo = await working.undo();
+      expect(undo.workingRevision).toBe(2);
+      expect(undo.diagnosticsGeneration).toBe(edited.diagnosticsGeneration);
+      expect(undo.projectDiagnostics).toBeNull();
+      expect(working.snapshot()?.diagnostics).toBe(beforeUndoDiagnostics);
       expect(working.snapshot()?.dirty).toBe(false);
       expect(working.historyCursor()).toBe(0);
       expect((await working.redo()).workingRevision).toBe(3);
@@ -687,8 +697,12 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
         [{ op: 'replace', path: width, value: 1920 }],
       );
       expect(invalid).toMatchObject({ accepted: true, projectValid: false });
-      expect(invalid.projectDiagnostics.some((entry) => entry.path === width)).toBe(true);
-      expect((await working.undo()).projectValid).toBe(true);
+      expect(invalid.projectDiagnostics?.some((entry) => entry.path === width)).toBe(true);
+      const repaired = await working.undo();
+      expect(repaired.projectValid).toBe(true);
+      expect(repaired.diagnosticsGeneration).toBeGreaterThan(invalid.diagnosticsGeneration);
+      expect(repaired.projectDiagnostics).not.toBeNull();
+      expect(working.snapshot()?.diagnostics).toEqual(repaired.projectDiagnostics);
       const beforeRejected = working.snapshot();
       const rejected = await working.applyAction(
         [

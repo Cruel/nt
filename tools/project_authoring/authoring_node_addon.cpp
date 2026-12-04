@@ -66,6 +66,8 @@ struct Session {
     std::unique_ptr<ProjectSession> project;
     std::filesystem::path root;
     std::map<std::string, std::vector<noveltea::authoring::Diagnostic>> record_diagnostics;
+    std::optional<std::vector<noveltea::authoring::Diagnostic>> patch_diagnostics;
+    std::uint64_t patch_diagnostics_generation = 0;
 };
 
 std::string string_arg(napi_env env, napi_value value)
@@ -224,7 +226,9 @@ Json project_snapshot_json(const ProjectSession& project)
 }
 
 Json result_json(ProjectSession& project, const RoomSessionResult& result,
-                 std::optional<std::uint64_t> patch_base = std::nullopt)
+                 std::optional<std::uint64_t> patch_base = std::nullopt,
+                 Session* patch_session = nullptr,
+                 std::optional<std::uint64_t> known_diagnostics_generation = std::nullopt)
 {
     noveltea::authoring::count_validation_work<
         noveltea::authoring::WorkCounter::AddonResultJsonConversions>();
@@ -299,10 +303,20 @@ Json result_json(ProjectSession& project, const RoomSessionResult& result,
     };
     value["diagnosticsAdded"] = diagnostics(result.diagnostics_added);
     value["diagnosticsRemoved"] = diagnostics(result.diagnostics_removed);
-    // Keep exact ordering and source locations in the resident Project view;
-    // the existing diagnostic delta compares logical identities, not locations.
-    if (patch_base)
-        value["projectDiagnostics"] = diagnostics(result.snapshot.diagnostics);
+    if (patch_base) {
+        // The caller may reuse only an exact, previously emitted diagnostic
+        // publication from this native handle. Never infer equality from the
+        // (order-independent) added/removed lists or the working revision.
+        auto& cached = patch_session->patch_diagnostics;
+        auto& generation = patch_session->patch_diagnostics_generation;
+        if (!cached || *cached != result.snapshot.diagnostics) {
+            cached = result.snapshot.diagnostics;
+            ++generation;
+        }
+        value["diagnosticsGeneration"] = generation;
+        value["projectDiagnostics"] =
+            known_diagnostics_generation == generation ? Json::null() : diagnostics(*cached);
+    }
     if (!result.comment_impacts.empty()) {
         value["commentImpacts"] = Json::array();
         for (const auto& impact : result.comment_impacts) {
@@ -1143,7 +1157,7 @@ napi_value call(napi_env env, napi_callback_info info)
                                                 session.project->save(string_arg(env, argv[1]))));
         }
         if (name == "patch") {
-            if (argc < 3 || argc > 5)
+            if (argc < 3 || argc > 6)
                 throw std::runtime_error("patch requires working revision and operations JSON.");
             std::int64_t revision = -1;
             if (napi_get_value_int64(env, argv[1], &revision) != napi_ok || revision < 0)
@@ -1174,7 +1188,7 @@ napi_value call(napi_env env, napi_callback_info info)
                 }
             }
             std::map<std::string, std::string> layout_sources;
-            if (argc == 5) {
+            if (argc >= 5) {
                 const auto source = Json::parse(string_arg(env, argv[4]));
                 if (!source.is_object() || source.size() > 128)
                     throw std::runtime_error("Invalid Layout copy source selection.");
@@ -1184,11 +1198,19 @@ napi_value call(napi_env env, napi_callback_info info)
                     layout_sources.emplace(entry.key(), entry.value().as<std::string>());
                 }
             }
+            std::optional<std::uint64_t> known_diagnostics_generation;
+            if (argc == 6) {
+                std::int64_t known = -1;
+                if (napi_get_value_int64(env, argv[5], &known) != napi_ok || known < 0)
+                    throw std::runtime_error("Invalid known patch diagnostics generation.");
+                known_diagnostics_generation = static_cast<std::uint64_t>(known);
+            }
             const auto updated = session.project->patch(
                 static_cast<std::uint64_t>(revision), patches, disk_preconditions, layout_sources);
             return js_string(
                 env, serialize_result_json(result_json(*session.project, updated,
-                                                       static_cast<std::uint64_t>(revision))));
+                                                       static_cast<std::uint64_t>(revision),
+                                                       &session, known_diagnostics_generation)));
         }
         throw std::runtime_error("Unknown native Project operation.");
     } catch (const std::exception& error) {

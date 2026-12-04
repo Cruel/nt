@@ -310,6 +310,7 @@ describe('AssetEditor', () => {
         dirtyOwnerUpdates: {},
         projectDirty: false,
         projectValid: true,
+        diagnosticsGeneration: 0,
         projectDiagnostics: [],
         graphProof: { graphGeneration: null, graphComplete: false, incompleteOwners: [] },
         affectedRecords: [],

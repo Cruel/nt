@@ -48,6 +48,28 @@ uses its production Stage gesture pipeline and durability path, and measures
 
 ## Results
 
+### Diagnostic-heavy PatchAck follow-up (#669)
+
+December 3, 2026, local WSL Release addon, 20 warm samples per case after
+five warm-ups; alternate transform patches with a matching diagnostic
+generation and a caller that requires a complete diagnostic publication.
+The fixture has 0, 500, or 5,000 distinct unresolved RML stylesheet warnings.
+
+| Warnings | Known generation p95 (ms) | Known max bytes | Full reply p95 (ms) | Full max bytes |
+|---:|---:|---:|---:|---:|
+| 0 | 0.19 | 1,806 | 0.19 | 1,804 |
+| 500 | 0.69 | 1,806 | 1.14 | 154,085 |
+| 5,000 | 3.08 | 1,806 | 10.73 | 1,534,586 |
+
+Matching generations avoid diagnostic serialization, transport and decoding;
+the benchmark also verifies the exact ordered findings against a full
+snapshot after moving all warning source locations. Native snapshot copies
+and exact equality comparisons can still scale with the diagnostic count.
+These timings are addon-call timings (including native publication), not
+durable editor acknowledgment timings or independent complete-validation
+query timings. The previously certified ordinary-edit scale and packaged
+viewport measurements below are unchanged.
+
 All latency pairs below are p50 / p95 in milliseconds, rounded.
 
 | Native phase | Feature Lab (295) | 500 | 5,000 |

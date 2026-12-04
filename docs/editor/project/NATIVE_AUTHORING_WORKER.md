@@ -79,8 +79,15 @@ addon serializes only the owner snapshots named by `affectedRecords`, including
 the manifest only when `project` is affected. Explicit null owner snapshots and
 dirty-owner updates carry removal, disk revision and conflict evidence, including
 for previously unopened records. The acknowledgment includes diagnostic deltas
-and the exact aggregate Project diagnostics (preserving ordering and locations),
-comment impacts and asset moves. Native ProjectSession certifies the graph proof
+and a handle-scoped aggregate diagnostic generation, comment impacts and asset
+moves. The first PatchAck (or a caller without the current generation) carries
+the exact ordered aggregate diagnostics. A matching known generation permits
+a null diagnostic payload, preserving the main process's resident array without
+serializing, parsing or transferring unchanged findings. Native equality covers
+severity, source provenance, locations, order and multiplicity; diagnostic deltas
+use exact multiset differences. A new worker handle resets the caller's cache.
+This proof describes the patch snapshot, not the independent complete Project
+validation result. Native ProjectSession certifies the graph proof
 against its resident semantic evidence and source authority; if authority is
 revoked, the proof has a null generation and is incomplete. The worker
 strictly validates the native DTO; main verifies the envelope and owner/revision
@@ -118,6 +125,14 @@ cycles, verifies on-disk results and stale-CAS rejection, and reports 19 warm
 iterations per operation. Profiling is disabled by default; counters measure
 work and are never trusted for source revision or cache validity. The benchmark
 also compares PatchAck bytes against the former response shape for the same state.
+
+To exercise diagnostic generation reuse independently of unrelated record count,
+run `node editor/scripts/benchmark-native-patch-diagnostics.mjs
+build/native-authoring-host/noveltea-authoring-node.node 0,500,5000`.
+The disposable fixture adds unresolved RML stylesheet warnings and compares
+known-generation replies with forced full replies, including a provenance-only
+change that moves warning source lines. Results are recorded in the
+[#676 / #669 certification report](SPATIAL_EDIT_PERFORMANCE_676.md).
 
 For native Stage mutation scale measurements, run on an idle host:
 

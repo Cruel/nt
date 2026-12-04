@@ -337,7 +337,11 @@ export class NativeAuthoringSessionBridge {
         try {
           if (pending.command.operation !== 'patch' || !patchAck)
             throw new Error('Native worker returned an unexpected PatchAck response.');
-          assertPatchAck(result, pending.command.expectedRevision);
+          assertPatchAck(
+            result,
+            pending.command.expectedRevision,
+            pending.command.knownDiagnosticsGeneration,
+          );
         } catch (error) {
           this.fail(state, error instanceof Error ? error : new Error(String(error)));
           return;

@@ -65,6 +65,7 @@ interface NativeBinding {
     operations: string,
     preconditions?: string,
     layoutCopySources?: string,
+    knownDiagnosticsGeneration?: number,
   ): string;
   save(handle: unknown, revision: string): string;
   prepareWorking(handle: unknown, revision: number, testId: string): string;
@@ -490,32 +491,42 @@ parent.on('message', (raw: unknown) => {
           requestId: command.requestId,
           result: nativePatchAckSchema.parse(
             JSON.parse(
-              command.layoutCopySources
+              command.knownDiagnosticsGeneration !== undefined
                 ? binding.patch(
                     handle,
                     command.expectedRevision,
                     JSON.stringify(command.patches),
                     JSON.stringify(command.diskPreconditions ?? {}),
-                    JSON.stringify(command.layoutCopySources),
+                    JSON.stringify(command.layoutCopySources ?? {}),
+                    command.knownDiagnosticsGeneration,
                   )
-                : command.diskPreconditions
+                : command.layoutCopySources
                   ? binding.patch(
                       handle,
                       command.expectedRevision,
                       JSON.stringify(command.patches),
-                      JSON.stringify(command.diskPreconditions),
+                      JSON.stringify(command.diskPreconditions ?? {}),
+                      JSON.stringify(command.layoutCopySources),
                     )
-                  : binding.patch(
-                      handle,
-                      command.expectedRevision,
-                      JSON.stringify(command.patches),
-                    ),
+                  : command.diskPreconditions
+                    ? binding.patch(
+                        handle,
+                        command.expectedRevision,
+                        JSON.stringify(command.patches),
+                        JSON.stringify(command.diskPreconditions),
+                      )
+                    : binding.patch(
+                        handle,
+                        command.expectedRevision,
+                        JSON.stringify(command.patches),
+                      ),
             ),
           ),
         };
         assertPatchAck(
           result.result as import('./native-authoring-worker-contract').PatchAck,
           command.expectedRevision,
+          command.knownDiagnosticsGeneration,
         );
         break;
       case 'save':

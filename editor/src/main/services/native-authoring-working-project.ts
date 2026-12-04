@@ -127,6 +127,7 @@ function ownerPath(owner: string, relative: string): string {
  */
 export class NativeAuthoringWorkingProject {
   private view: Snapshot | null = null;
+  private patchDiagnostics: { generation: number; entries: Snapshot['diagnostics'] } | null = null;
   // Lifecycle reads may retain a full view. Detach the record table once
   // after such a publication; subsequent ordinary patches update the
   // resident table in place until another full view is requested.
@@ -285,6 +286,7 @@ export class NativeAuthoringWorkingProject {
 
   async open(sessionId: string): Promise<Snapshot> {
     return this.serial(async () => {
+      this.patchDiagnostics = null;
       this.view = null;
       this.recoveryRecords.clear();
       this.projectSessionId = null;
@@ -887,6 +889,7 @@ export class NativeAuthoringWorkingProject {
       const evidence = new Map(this.recoveryOwnerEvidence);
       const reconciledOwners = new Set<string>();
       const unresolvedWithoutBase: Record<string, string[]> = {};
+      this.patchDiagnostics = null;
       const opened = await this.bridge.open(sessionId);
       this.view = opened.snapshot;
       this.rebuildRecoveryRecords(opened.snapshot);
@@ -1180,13 +1183,16 @@ export class NativeAuthoringWorkingProject {
         else this.pendingDeletedOwners.delete(owner);
       }
     }
+    const diagnostics = this.patchDiagnostics;
+    if (!diagnostics || diagnostics.generation !== ack.diagnosticsGeneration)
+      throw new Error('Native PatchAck diagnostics publication is unavailable.');
     this.view = {
       ...this.view,
       ...ack.affectedSnapshots.project,
       workingRevision: ack.workingRevision,
       dirty: ack.projectDirty,
       valid: ack.projectValid,
-      diagnostics: ack.projectDiagnostics,
+      diagnostics: diagnostics.entries,
       recordSnapshots: records,
     };
   }
@@ -1295,11 +1301,22 @@ export class NativeAuthoringWorkingProject {
       patches,
       ...(diskPreconditions ? { diskPreconditions } : {}),
       ...(layoutCopySources ? { layoutCopySources } : {}),
+      ...(this.patchDiagnostics
+        ? { knownDiagnosticsGeneration: this.patchDiagnostics.generation }
+        : {}),
     });
     if (!result || !('baseWorkingRevision' in result))
       throw new Error('Native Project did not return a patch result.');
     if (!result.accepted && result.workingRevision !== this.view.workingRevision)
       throw new Error('Native working Project revision diverged.');
+    if (result.projectDiagnostics !== null) {
+      this.patchDiagnostics = {
+        generation: result.diagnosticsGeneration,
+        entries: result.projectDiagnostics,
+      };
+    } else if (this.patchDiagnostics?.generation !== result.diagnosticsGeneration) {
+      throw new Error('Native PatchAck omitted the required diagnostics publication.');
+    }
     return result;
   }
 
