@@ -1,7 +1,7 @@
 # Make native FocusedPreviewPresenter with an opt-in C++ edit overlay the sole Stage rendering authority
 
 Status: accepted (Phase 1 spatial foundation; 2026-12-02, #664; full Room Edit cutover specified for Phase 2).
-Amended: 2026-12-03 (#669 — ordered local speculative overlay queue, FIFO command chaining, lifecycle flush barriers, and certified incremental transform preview deltas; Phase 2 grilling — Room Edit WebGL2 Adapter retirement, shared marquee/2D resize on `ViewportEditOverlay`, and scrubbable `CompositionEditor`).
+Amended: 2026-12-03 (#669 — ordered local speculative overlay queue, FIFO command chaining, lifecycle flush barriers, and certified incremental transform preview deltas; Phase 2 grilling — Room Edit WebGL2 Adapter retirement, shared marquee/2D resize on `ViewportEditOverlay`, and scrubbable `CompositionEditor`; #688 — first-party editor-only 3D mesh gizmos, depth-aware selection outlines gated by an Electron WebGL2 feasibility witness, 8-handle Canvas2D manipulation with atomic visual-preserving pivot edit, coalesced hover forwarding, and updated Edit-only controls).
 
 ## Decision
 
@@ -37,10 +37,15 @@ of Project source or a second undo stack:
   (instance-level override editing on Composition mounts waits for Phase 2).
 - **During pointer drag:** Applies only a local transient visual override inside WASM keyed by
   local drag identity, source record/revision, expected native working revision, and correlation
-  ID, while streaming throttled numeric readouts to the React Inspector. Rotation and scale
-  gizmos operate in local space (or restrict world-space rotation/scale strictly to uniform-scale
-  ancestors where exact shear-free local representation exists; world translation requires an
-  invertible parent transform).
+  ID, while streaming throttled numeric readouts to the React Inspector. World-space manipulation
+  must preserve an exact shear-free authored local TRS representation across the entire gesture
+  (evaluated per operation and handle and latched to Local fallback or rejected at gesture start):
+  world translation requires an invertible `parent_world`; world rotation requires a uniform-scale
+  orthogonal/similarity `parent_world` ($P_3^T P_3 = k^2 I, k > 0$, supporting mirrored similarity
+  ancestors while preserving signed local scale); uniform center scale is always eligible; and
+  world axis/planar scale requires both a similarity `parent_world` and a node world rotation that
+  is a signed axis permutation within tolerance. Any other rotate/scale gesture latches Local
+  orientation at gesture start rather than decomposing a sheared world matrix.
 - **On pointer release:** Emits one authoritative semantic command through the Editor's
   `CommandBus` and native authoring transaction boundary (one atomic Command History / Undo entry,
   participating in Save Units and three-way external-conflict reconciliation). Inside WASM,
@@ -123,6 +128,49 @@ Phase 1 introduces `ViewportEditOverlay` for all new spatial/3D Stages while fre
     invertible direct `vec2`/`vec3` transform-bound `Composition Contract` inputs while private
     internal nodes remain read-only; standalone `records/motion-tracks/` presets are inspect-only
     inside Stage/Composition timelines with navigation to the owning record for edits.
+- **First-party editor-only 2D/3D manipulator & depth-aware selection-outline architecture (#688):**
+  - Build the upgraded 2D/3D viewport manipulation and selection-feedback system natively in C++
+    behind `NOVELTEA_ENABLE_EDITOR_VIEWPORT` with **zero third-party C++ gizmo dependencies**
+    (avoiding drag-ownership conflicts with the `#669` speculative overlay queue, avoiding
+    lossy 4×4 matrix decomposition under non-uniform or rotated transforms, and keeping WebGL2 free
+    of geometry shaders).
+  - Separate manipulator/interaction state from GPU submission: `apps/editor_preview` (and its
+    Catch2-testable overlay library linked into `noveltea_presentation_tests`) owns gizmo geometry
+    generation, analytic ray/screen hit-testing, hover state, snapping, and gesture math;
+    `noveltea_engine`'s `Renderer` exposes a narrow `NOVELTEA_ENABLE_EDITOR_VIEWPORT`-gated
+    overlay seam owning bgfx views, on-demand pooled `Render Surface` targets (zero surfaces
+    allocated in Preview or release players), and a separate editor-only shader manifest gated
+    across shader compilation, build-cache materialization, staging, and export so release
+    `noveltea-player` binaries and packaged runtime assets contain zero editor-overlay symbols
+    and zero editor-only shaders.
+  - Render **World3D** selection feedback with per-output depth awareness distinguishing visible,
+    occluded, read-only `Composition` descendant, and hovered occurrences—validating per-output
+    depth provenance, retained visible + occluded coverage, stacked World output order, and alpha
+    cutouts in packaged Electron WebGL2 (`web-editor-preview`) before fixing the exact outline
+    pass count (since standard runtime World depth attachments are write-only). Bound mask
+    resource usage against the 24-slot `RenderSurfacePool` with a deterministic fallback on pool
+    exhaustion. Pair outlines with 3D helper wireframes for non-renderables (`Camera` frusta, empty
+    groups, `Input Region` attachments), a toggleable depth-write-free `XZ` reference grid, and
+    depth-cleared 3D indexed-mesh gizmos with constant apparent screen size, grazing-angle
+    fade/disable, and depth-aligned handle hit resolution.
+  - Render **Canvas2D** manipulation natively as a dedicated 2D system (8-handle corner/mid-edge
+    bounds resize on eligible bounded nodes with `Shift` aspect lock and `Alt` center-symmetric
+    resize, exterior rotation zones, axis constraints, and visual-preserving `Pivot Edit`
+    committing paired `{ position, pivot }` as one canonical atomic gesture through preview
+    samples, `StageTransformDelta`, speculative rebase, and one `CommandBus` entry).
+  - Keep `StageViewportEditConfig.space` strictly as the Stage coordinate-space discriminator
+    (`'canvas-2d' | 'world-3d'`) and introduce a distinct `orientation: 'local' | 'world'` field.
+    Coalesce normalized pointer hover `[x, y]` to latest-only animation-frame delivery over the
+    existing iframe `MessageChannel` directly to WASM (zero Electron main-process IPC, discarding
+    stale replies on pointer leave, drag takeover, lease/config change, or Preview transition).
+    Default `StageEditor` to **Edit** mode while defining **Preview** by observable behavior
+    (hide overlays, restore authored camera, restore interactive input), adopt Edit-only controls
+    (`Q` Select combined Move+Rotate, `W` Move, `E` Rotate, `R` Scale, `T` Local/World orientation
+    with operation-specific Local latching, `V` Pivot Edit, `F` Frame selection, right-mouse-held
+    `WASD`/`QE` Fly; removing `G` and reassigning `R`/`T`), preserve `#669` acknowledgement-independent
+    gesture start and p95 latency gates (`<5 ms` delta apply, `<1 ms` gesture sampling) with
+    overlays and hover active, and render the live numeric drag badge in React over
+    `StageViewportInputSurface` from the existing throttled drag readout stream.
 
 ## Considered Options
 
@@ -133,6 +181,13 @@ Phase 1 introduces `ViewportEditOverlay` for all new spatial/3D Stages while fre
 - **Render selection outlines and drag gizmos in React/DOM over the WASM preview iframe:**
   Rejected because routing pointer drag events asynchronously across the `MessageChannel` boundary
   introduces visible 1–3 frame desync between gizmos and rendered content.
+- **Adopt a third-party immediate-mode C++ gizmo library (`Im3d`, `ImGuizmo`, or `tinygizmo`):**
+  Rejected after inspecting upstream sources (`#688`) because they own frame-local active drag
+  state that conflicts with `#669`'s speculative overlay queue, rely on 4×4 matrix decomposition
+  or lack sheared-ancestor protection, lack Canvas2D manipulation and combined Select gizmos, or
+  require geometry shaders / Dear ImGui that are unsuitable for WebGL2 `apps/editor_preview`.
+  Proven grazing-angle, procedural-mesh, and bgfx outline techniques from `Im3d`, `tinygizmo`,
+  and `UnravelEngine` remain implementation references rather than runtime dependencies.
 
 ## Consequences
 
