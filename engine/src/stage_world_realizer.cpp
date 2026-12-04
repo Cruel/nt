@@ -97,6 +97,9 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const Su
                                  .color = color,
                                  .transparent = draw.transparent || color.a < 1.0f,
                                  .surface_source = std::nullopt};
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+        command.editor_occurrence = draw.node;
+#endif
         if (const auto* texture = displayed_texture(sprite)) {
             command.texture = Texture{texture->handle};
             command.texture_sampler = texture->sampler;

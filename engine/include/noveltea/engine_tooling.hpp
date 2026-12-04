@@ -13,6 +13,9 @@
 #include "noveltea/ui_render_configuration.hpp"
 #include "noveltea/render/material.hpp"
 #include "noveltea/render/quad_batch.hpp"
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+#include "noveltea/render/stage_surface_pass.hpp"
+#endif
 
 #include <cstdint>
 #include <span>
@@ -54,6 +57,10 @@ struct FocusedStageToolingSample {
     bool composition_adapter = false;
 };
 using FocusedStageOverlayDraw = std::function<QuadBatch(const RealizedStageFrame&)>;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+using FocusedStageWorldOverlayDraw =
+    std::function<std::vector<EditorWorldOverlayOutput>(const RealizedStageFrame&)>;
+#endif
 
 enum class RmlUiRasterSnapMode : std::uint8_t {
     None,
@@ -150,6 +157,13 @@ public:
                                                         std::string_view lease_id,
                                                         FocusedStageOverlayDraw draw);
     static void clear_focused_stage_overlay(Engine& engine) noexcept;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    [[nodiscard]] static bool set_focused_stage_world_overlay(Engine& engine,
+                                                              std::uint64_t generation,
+                                                              std::string_view lease_id,
+                                                              FocusedStageWorldOverlayDraw world,
+                                                              FocusedStageOverlayDraw screen);
+#endif
     [[nodiscard]] static const RealizedStageFrame*
     focused_stage_sampled_frame(const Engine& engine);
     static void clear_focused_stage_samples(Engine& engine) noexcept;

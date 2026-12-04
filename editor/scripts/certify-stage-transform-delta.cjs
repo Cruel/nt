@@ -4,19 +4,23 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { app, BrowserWindow, protocol, net } = require('electron');
+const { app, BrowserWindow, protocol, net, nativeImage } = require('electron');
 const { pathToFileURL } = require('node:url');
 
+const applicationIndex = process.argv.findIndex((arg) =>
+  /certify-(stage-transform-delta|editor-viewport-pixels)\.cjs$/.test(arg),
+);
+const positional = process.argv.slice(applicationIndex + 1).filter((arg) => !arg.startsWith('--'));
 const root = path.resolve(
-  process.argv[2] ?? path.join(__dirname, '../../build/web-editor-preview/apps/editor_preview'),
+  positional[0] ?? path.join(__dirname, '../../build/web-editor-preview/apps/editor_preview'),
 );
 assert.ok(fs.existsSync(path.join(root, 'index.html')), `Preview index.html missing in ${root}`);
 // Optional extracted native package export of tests/projects/spatial-reference-b.
 // Use the real compiled Stage, image resources and diegetic monitor, without
 // maintaining another handwritten representation of its spatial geometry.
-const fixtureRoot =
-  process.argv[3] && !process.argv[3].startsWith('--') ? path.resolve(process.argv[3]) : null;
-if (fixtureRoot)
+const fixtureRoot = positional[1] ? path.resolve(positional[1]) : null;
+const outlineMode = process.argv.includes('--outline-pixels');
+if (fixtureRoot || outlineMode)
   protocol.registerSchemesAsPrivileged([
     {
       scheme: 'noveltea-asset',
@@ -153,9 +157,24 @@ const server = http.createServer((req, res) => {
 
 async function main() {
   await app.whenReady();
-  if (fixtureRoot)
+  const cutoutPixels = Buffer.alloc(32 * 32 * 4);
+  for (let y = 0; y < 32; y++)
+    for (let x = 0; x < 32; x++)
+      if (x < 8 || x >= 24 || y < 8 || y >= 24)
+        cutoutPixels.fill(255, (y * 32 + x) * 4, (y * 32 + x + 1) * 4);
+  const cutout = nativeImage.createFromBitmap(cutoutPixels, { width: 32, height: 32 }).toPNG();
+  if (fixtureRoot || outlineMode)
     protocol.handle('noveltea-asset', async (request) => {
       const url = new URL(request.url);
+      if (outlineMode && url.host === 'source' && url.pathname === '/outline-cutout.png')
+        return new Response(cutout, {
+          headers: {
+            'Content-Type': 'image/png',
+            'Access-Control-Allow-Origin': '*',
+            'Cross-Origin-Resource-Policy': 'cross-origin',
+          },
+        });
+      if (!fixtureRoot) return new Response(null, { status: 404 });
       const file = path.resolve(fixtureRoot, '.' + decodeURIComponent(url.pathname));
       if (url.host !== 'source' || !file.startsWith(fixtureRoot + path.sep) || !fs.existsSync(file))
         return new Response(null, { status: 404 });
@@ -226,6 +245,433 @@ async function main() {
   };
   await wait((m) => m.type === 'ready', 'ready');
   await send({ type: 'set-preview-mode', mode: 'stage' });
+  if (outlineMode) {
+    const document = makeDocument('world-3d');
+    const stage = document.data.stages[0];
+    // A foreground plane covers only the right edge of the selected plane.
+    // The selected plane's left edge is outside both meshes, while the right
+    // edge lies inside the foreground mesh. Neither region contains handles.
+    stage.nodes.push({
+      id: 'occluder',
+      transform: { position: [0.7, 0, -3] },
+      mesh: { primitive: 'plane', size: [0.8, 2.4, 1] },
+    });
+    const full = await send({ type: 'apply-focused-editor-document', document });
+    const config = {
+      configurationId: 'outline-pixels',
+      routeId: 'outline-route',
+      projectInstanceId: document.projectInstanceId,
+      recordId: document.recordId,
+      revision: full.revision,
+      space: 'world-3d',
+      nodePath: ['sprite'],
+      selectionPath: ['sprite'],
+      tool: 'move',
+      axis: 'free',
+      hostInput: true,
+      showGrid: false,
+    };
+    const capture = async () => {
+      const image = await win.webContents.capturePage();
+      return { ...image.getSize(), bytes: image.toBitmap() };
+    };
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 350));
+    await settle();
+    const baseline = await capture();
+    const region = (image, x0, x1, base = baseline, y0 = 0.35, y1 = 0.65) => {
+      let changed = 0,
+        strong = 0,
+        dim = 0,
+        amber = 0,
+        dimAmber = 0;
+      const colors = {};
+      for (let y = Math.floor(image.height * y0); y < image.height * y1; y++) {
+        for (let x = Math.floor(image.width * x0); x < image.width * x1; x++) {
+          const i = (y * image.width + x) * 4;
+          const [b, g, r] = image.bytes.subarray(i, i + 3);
+          const [bb, bg, br] = base.bytes.subarray(i, i + 3);
+          if (Math.max(Math.abs(b - bb), Math.abs(g - bg), Math.abs(r - br)) < 8) continue;
+          changed++;
+          const key = `${br},${bg},${bb} -> ${r},${g},${b}`;
+          colors[key] = (colors[key] ?? 0) + 1;
+          if (b - r > 95 && g - r > 60) strong++;
+          if (b - r > 12 && b - r < 95 && g > r) dim++;
+          if (r - b > 95 && g > b) amber++;
+          if (r - b > 12 && r - b < 95 && g > b) dimAmber++;
+        }
+      }
+      return { changed, strong, dim, amber, dimAmber, colors };
+    };
+    await send({ type: 'set-stage-viewport-edit', configuration: config });
+    await settle();
+    const selected = await capture();
+    const visible = region(selected, 0.365, 0.395);
+    const hidden = region(selected, 0.605, 0.635);
+    console.log(JSON.stringify({ phase: 'depth-feasibility', visible, hidden }));
+    assert.ok(visible.strong > 80, 'visible silhouette must be solid cyan');
+    // A 2-logical-pixel outline occupies four times the area at 2× DPR.
+    const logicalCoverage = visible.strong / (selected.width / 960) ** 2;
+    assert.ok(
+      logicalCoverage >= 250 && logicalCoverage <= 420,
+      'outline logical width must be independent of DPR: ' + logicalCoverage,
+    );
+    assert.ok(hidden.dim > 30, 'occluded silhouette must retain dim cyan coverage');
+    assert.ok(hidden.strong < visible.strong / 4, 'occluded outline must not be solid');
+    const hoverAt = async (configuration, point, epoch) => {
+      await evaluate(
+        'port.postMessage(' +
+          JSON.stringify({
+            version: 1,
+            type: 'stage-viewport-input',
+            kind: 'hover',
+            configurationId: configuration.configurationId,
+            routeId: configuration.routeId,
+            point,
+            hoverEpoch: epoch,
+            shiftKey: false,
+            ctrlKey: false,
+            altKey: false,
+            metaKey: false,
+            spaceKey: false,
+          }) +
+          ')',
+      );
+      await wait(
+        (m) =>
+          m.type === 'stage-viewport-hover' &&
+          m.hoverEpoch === epoch &&
+          m.configurationId === configuration.configurationId,
+        'outline hover',
+      );
+      await settle();
+    };
+    await hoverAt(config, [0.42, 0.4], 1);
+    const combined = await capture();
+    const combinedVisible = region(combined, 0.365, 0.395, selected);
+    assert.ok(combinedVisible.changed > 80, 'selected hover must increase intensity');
+    await send({
+      type: 'set-stage-viewport-edit',
+      configuration: {
+        ...config,
+        nodePath: [],
+        selectionPath: [],
+      },
+    });
+    await hoverAt(config, [0.42, 0.4], 2);
+    const hoverOnly = region(await capture(), 0.365, 0.395);
+    assert.ok(
+      hoverOnly.changed > 80 && hoverOnly.dim > 80 && hoverOnly.strong === 0,
+      'unselected hover must retain a subtle ownership silhouette',
+    );
+    await evaluate(
+      'port.postMessage(' +
+        JSON.stringify({
+          version: 1,
+          type: 'stage-viewport-input',
+          kind: 'hover-clear',
+          configurationId: config.configurationId,
+          routeId: config.routeId,
+        }) +
+        ')',
+    );
+    await settle();
+    assert.equal(region(await capture(), 0.365, 0.395).changed, 0);
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    await settle();
+    const preview = await capture();
+    assert.equal(region(preview, 0.365, 0.395).changed, 0);
+    assert.equal(region(preview, 0.605, 0.635).changed, 0);
+
+    const nested = structuredClone(document);
+    const nestedStage = nested.data.stages[0];
+    const nestedSprite = nestedStage.nodes.find((node) => node.id === 'sprite');
+    nestedStage.nodes = nestedStage.nodes.filter((node) => node.id !== 'sprite');
+    nestedStage.nodes.push({ id: 'instance', composition: { kind: 'composition', id: 'nested' } });
+    nested.data.compositions = [{ id: 'nested', nodes: [nestedSprite] }];
+    nested.revision = sha(JSON.stringify(nested.data));
+    const nestedAck = await send({ type: 'apply-focused-editor-document', document: nested });
+    await settle();
+    const nestedBaseline = await capture();
+    const nestedConfig = {
+      ...config,
+      configurationId: 'nested-outline',
+      revision: nestedAck.revision,
+      nodePath: [],
+      selectionPath: ['instance', 'composition:', 'sprite'],
+    };
+    await send({ type: 'set-stage-viewport-edit', configuration: nestedConfig });
+    await settle();
+    const nestedSelected = await capture();
+    const amberVisible = region(nestedSelected, 0.365, 0.395, nestedBaseline);
+    const amberHidden = region(nestedSelected, 0.605, 0.635, nestedBaseline);
+    console.log(JSON.stringify({ phase: 'read-only', amberVisible, amberHidden }));
+    assert.ok(amberVisible.amber > 80 && amberHidden.dimAmber > 30 && amberHidden.amber === 0);
+    await hoverAt(nestedConfig, [0.42, 0.4], 3);
+    const amberCombined = region(await capture(), 0.365, 0.395, nestedSelected);
+    assert.ok(amberCombined.changed > 80 && amberCombined.amber > 80);
+    // Select the read-only rear plane and hover a distinct, overlapping writable
+    // foreground plane. The two occurrences must retain independent ownership.
+    await hoverAt(nestedConfig, [0.61, 0.42], 4);
+    const mixed = await capture();
+    const mixedRear = region(mixed, 0.365, 0.395, nestedBaseline);
+    const mixedFront = region(mixed, 0.667, 0.692, nestedBaseline);
+    assert.ok(mixedRear.amber > 80, 'selected rear plane must remain amber');
+    assert.ok(
+      mixedFront.dim > 20 && mixedFront.amber === 0,
+      'hovered foreground plane must be cyan: ' + JSON.stringify(mixedFront),
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+
+    // A second screen output has its own depth and covers only the right half
+    // of the first output. Its opaque plane must cover the first output's mask.
+    const stacked = structuredClone(document);
+    const stackedStage = stacked.data.stages[0];
+    stackedStage.nodes.push(
+      {
+        id: 'camera-two',
+        transform: { position: [100, 0, 0] },
+        camera: { projection: 'perspective-3d', fovDeg: 60, near: 1, far: 20 },
+      },
+      {
+        id: 'second-plane',
+        transform: { position: [100, 0, -3] },
+        mesh: { primitive: 'plane', size: [8, 8, 1] },
+      },
+    );
+    stackedStage.outputs.push({
+      camera: { compositionInstances: [], terminal: ['camera-two'] },
+      target: { kind: 'viewport', bounds: { x: 0.5, y: 0, width: 0.5, height: 1 } },
+    });
+    stacked.revision = sha(JSON.stringify(stacked.data));
+    const stackAck = await send({ type: 'apply-focused-editor-document', document: stacked });
+    await settle();
+    const stackBaseline = await capture();
+    await send({
+      type: 'set-stage-viewport-edit',
+      configuration: {
+        ...config,
+        configurationId: 'stacked-outline',
+        revision: stackAck.revision,
+      },
+    });
+    await settle();
+    const stackPixels = await capture();
+    assert.ok(region(stackPixels, 0.365, 0.395, stackBaseline).strong > 80);
+    assert.equal(
+      region(stackPixels, 0.605, 0.635, stackBaseline).changed,
+      0,
+      'later opaque World output must cover the earlier outline',
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+
+    const alpha = makeDocument('world-3d');
+    alpha.data.stages[0].nodes[1].mesh.texture = { kind: 'asset', id: 'cutout' };
+    alpha.resources = [
+      {
+        resourceId: 'asset:cutout',
+        sourceKind: 'authoring-asset',
+        assetId: 'cutout',
+        usageRoles: ['stage-preview'],
+        fetchUrl: 'noveltea-asset://source/outline-cutout.png',
+        logicalPath: 'project:/outline-cutout.png',
+        contentHash: sha(cutout),
+        byteSize: cutout.length,
+        kind: 'image',
+        sampling: 'nearest',
+      },
+    ];
+    alpha.resourceRevision = sha(JSON.stringify(alpha.resources));
+    alpha.revision = sha(JSON.stringify(alpha.data));
+    const alphaAck = await send({ type: 'apply-focused-editor-document', document: alpha });
+    await settle();
+    const alphaBaseline = await capture();
+    await send({
+      type: 'set-stage-viewport-edit',
+      configuration: {
+        ...config,
+        configurationId: 'alpha-outline',
+        revision: alphaAck.revision,
+      },
+    });
+    await settle();
+    const alphaPixels = await capture();
+    // The texture's 50%-width transparent central hole introduces a real
+    // silhouette edge at x ~= .439, away from the selected pivot and gizmo.
+    assert.ok(
+      region(alphaPixels, 0.43, 0.45, alphaBaseline, 0.41, 0.47).strong > 15,
+      'the alpha cutout must produce an internal silhouette',
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+
+    const cutoutOccluder = structuredClone(document);
+    cutoutOccluder.resources = alpha.resources;
+    cutoutOccluder.resourceRevision = alpha.resourceRevision;
+    const cutoutMesh = cutoutOccluder.data.stages[0].nodes.find((n) => n.id === 'occluder').mesh;
+    cutoutMesh.size = [0.8, 1.8, 1];
+    cutoutMesh.texture = { kind: 'asset', id: 'cutout' };
+    cutoutMesh.transparent = true;
+    cutoutOccluder.revision = sha(JSON.stringify(cutoutOccluder.data));
+    const cutoutAck = await send({
+      type: 'apply-focused-editor-document',
+      document: cutoutOccluder,
+    });
+    await settle();
+    const cutoutBase = await capture();
+    await send({
+      type: 'set-stage-viewport-edit',
+      configuration: {
+        ...config,
+        configurationId: 'cutout-occluder',
+        revision: cutoutAck.revision,
+      },
+    });
+    await settle();
+    const cutoutOutline = await capture();
+    const throughHole = region(cutoutOutline, 0.605, 0.635, cutoutBase, 0.42, 0.58);
+    const behindStripe = region(cutoutOutline, 0.605, 0.635, cutoutBase, 0.31, 0.35);
+    console.log(JSON.stringify({ phase: 'cutout-occluder', throughHole, behindStripe }));
+    assert.ok(throughHole.strong > 50, 'rear outline is visible through an alpha hole');
+    assert.ok(
+      behindStripe.dim > 15 && behindStripe.strong === 0,
+      'opaque texels in blended foreground occlude the rear outline',
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+
+    const grid = makeDocument('world-3d');
+    grid.data.stages[0].nodes[0].transform = { position: [0, 3, 0], rotationDeg: [-25, 0, 0] };
+    grid.revision = sha(JSON.stringify(grid.data));
+    const gridAck = await send({ type: 'apply-focused-editor-document', document: grid });
+    await settle();
+    const gridBaseline = await capture();
+    const gridConfig = {
+      ...config,
+      configurationId: 'grid-outline',
+      revision: gridAck.revision,
+      nodePath: [],
+      selectionPath: [],
+    };
+    await send({
+      type: 'set-stage-viewport-edit',
+      configuration: { ...gridConfig, showGrid: true },
+    });
+    await settle();
+    assert.ok(
+      region(await capture(), 0.1, 0.9, gridBaseline, 0.65, 0.95).changed > 500,
+      'visible XZ grid with an elevated camera',
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: gridConfig });
+    await settle();
+    assert.equal(
+      region(await capture(), 0.1, 0.9, gridBaseline, 0.65, 0.95).changed,
+      0,
+      'grid disabled must restore authored pixels',
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+
+    // Orthographic top-down camera keeps the grid footprint identical as its
+    // height changes. Only the distance fade should change the pixels.
+    const gridEnergy = async (height) => {
+      const doc = makeDocument('world-3d');
+      doc.data.stages[0].nodes = [
+        {
+          id: 'camera',
+          transform: { position: [0, height, 0], rotationDeg: [-90, 0, 0] },
+          camera: { projection: 'orthographic-3d', verticalSize: 12, near: 0.1, far: 120 },
+        },
+      ];
+      doc.revision = sha(JSON.stringify(doc.data));
+      const ack = await send({ type: 'apply-focused-editor-document', document: doc });
+      await settle();
+      const base = await capture();
+      await send({
+        type: 'set-stage-viewport-edit',
+        configuration: {
+          ...gridConfig,
+          configurationId: 'grid-fade-' + height,
+          revision: ack.revision,
+          showGrid: true,
+        },
+      });
+      await settle();
+      const pixels = await capture();
+      let energy = 0;
+      for (let i = 0; i < pixels.bytes.length; i += 4)
+        for (let channel = 0; channel < 3; channel++)
+          energy += Math.abs(pixels.bytes[i + channel] - base.bytes[i + channel]);
+      await send({ type: 'set-stage-viewport-edit', configuration: null });
+      return energy;
+    };
+    const nearEnergy = await gridEnergy(5);
+    const middleEnergy = await gridEnergy(45);
+    const farEnergy = await gridEnergy(85);
+    console.log(JSON.stringify({ phase: 'grid-fade', nearEnergy, middleEnergy, farEnergy }));
+    assert.ok(
+      nearEnergy > 10000 &&
+        middleEnergy > nearEnergy * 0.2 &&
+        middleEnergy < nearEnergy * 0.8 &&
+        farEnergy === 0,
+      'smooth grid distance fade',
+    );
+
+    // Non-renderable nodes and billboards are witnessed in the same native
+    // Stage overlay. Keep pixel regions away from the pivot and axis handles.
+    const helpers = makeDocument('world-3d');
+    helpers.data.stages[0].nodes = [
+      helpers.data.stages[0].nodes[0],
+      {
+        id: 'camera-helper',
+        transform: { position: [0, 0, -4] },
+        camera: { projection: 'perspective-3d', fovDeg: 60, near: 0.1, far: 20 },
+      },
+      {
+        id: 'ortho-helper',
+        transform: { position: [0, 0, -4] },
+        camera: { projection: 'orthographic-3d', verticalSize: 2, near: 0.1, far: 2 },
+      },
+      { id: 'empty', transform: { position: [0, 0, -4] } },
+      {
+        id: 'region',
+        transform: { position: [0, 0, -4] },
+        inputRegion: { shape: 'box', minimum: [-1, -1, -0.5], maximum: [1, 1, 0.5] },
+      },
+      {
+        id: 'billboard',
+        transform: { position: [0, 0, -4], rotationDeg: [0, 85, 0], billboard: 'full' },
+        mesh: { primitive: 'plane', size: [2, 2, 1] },
+      },
+    ];
+    helpers.revision = sha(JSON.stringify(helpers.data));
+    const helperAck = await send({ type: 'apply-focused-editor-document', document: helpers });
+    await settle();
+    const helperBaseline = await capture();
+    for (const [node, x0, x1, y0, y1, count] of [
+      ['camera-helper', 0.43, 0.46, 0.4, 0.6, 8],
+      ['ortho-helper', 0.3, 0.43, 0.3, 0.7, 20],
+      ['empty', 0.49, 0.51, 0.46, 0.54, 8],
+      ['region', 0.35, 0.42, 0.35, 0.65, 20],
+      ['billboard', 0.365, 0.395, 0.35, 0.65, 80],
+    ]) {
+      await send({
+        type: 'set-stage-viewport-edit',
+        configuration: {
+          ...config,
+          configurationId: 'helper-' + node,
+          revision: helperAck.revision,
+          nodePath: [node],
+          selectionPath: [node],
+        },
+      });
+      await settle();
+      const result = region(await capture(), x0, x1, helperBaseline, y0, y1);
+      assert.ok(result.changed > count, node + ' helper coverage: ' + JSON.stringify(result));
+    }
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    console.log(
+      'PASS: visible/occluded World3D outlines, hover precedence, read-only hue, stacked outputs, alpha cutouts, grid, helpers, billboard and Preview clearance',
+    );
+    win.destroy();
+    return;
+  }
   // Capture compositor output (not WebGL's non-preserved drawing buffer).
   // The fixture meshes are neutral; cyan pixels are the existing selection overlay.
   const cyanPixels = async () => {
@@ -939,12 +1385,78 @@ async function main() {
     await hostInput('up');
     await send({ type: 'set-stage-viewport-edit', configuration: null });
     await waitForPixels((count) => count <= base + 15, 'reference B returns to Preview');
+    // Hover-only on the real, material-sampled LayoutSurface: no selected
+    // Input Region helper or gizmo may account for the changed pixels.
+    const monitorBase = await win.webContents.capturePage();
+    const monitorConfig = {
+      ...config,
+      configurationId: 'reference-b-monitor',
+      nodePath: [],
+      selectionPath: [],
+      showGrid: false,
+    };
+    await send({ type: 'set-stage-viewport-edit', configuration: monitorConfig });
+    await evaluate(
+      'port.postMessage(' +
+        JSON.stringify({
+          version: 1,
+          type: 'stage-viewport-input',
+          configurationId: monitorConfig.configurationId,
+          routeId: monitorConfig.routeId,
+          kind: 'hover',
+          point: [0.68, 0.23],
+          hoverEpoch: 10000,
+          shiftKey: false,
+          ctrlKey: false,
+          altKey: false,
+          metaKey: false,
+          spaceKey: false,
+        }) +
+        ')',
+    );
+    await wait(
+      (message) =>
+        message.type === 'stage-viewport-hover' &&
+        message.configurationId === monitorConfig.configurationId &&
+        message.hoverEpoch === 10000,
+      'reference B LayoutSurface hover',
+    );
+    const monitorPixels = async () => {
+      const image = await win.webContents.capturePage();
+      const { width, height } = image.getSize();
+      const before = monitorBase.toBitmap(),
+        after = image.toBitmap();
+      let count = 0;
+      for (let y = Math.floor(height * 0.14); y < height * 0.32; y++)
+        for (let x = Math.floor(width * 0.6); x < width * 0.77; x++) {
+          const i = (y * width + x) * 4;
+          if (
+            after[i] - before[i] > 10 &&
+            after[i + 1] - before[i + 1] > 10 &&
+            after[i] > after[i + 2] + 10
+          )
+            count++;
+        }
+      return count;
+    };
+    const monitorHover = await waitForPixels(
+      (count) => count > 30,
+      'reference B LayoutSurface hover silhouette',
+      monitorPixels,
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    await waitForPixels(
+      (count) => count === 0,
+      'reference B LayoutSurface Preview clearance',
+      monitorPixels,
+    );
     console.log(
       JSON.stringify({
         fixture: 'spatial-reference-b/world',
         baselineCyan: base,
         selectedCyan: selected,
         authoredRed,
+        monitorHover,
       }),
     );
   }

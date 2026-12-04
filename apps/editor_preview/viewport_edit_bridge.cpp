@@ -23,6 +23,8 @@ core::StageViewOverrides workspace_views;
 std::string workspace_project, workspace_record, workspace_lease;
 std::optional<core::CompositionId> composition_owner;
 std::optional<core::StageNodeAddress> selected_address;
+std::optional<core::StageNodeKey> hovered_node;
+bool show_grid = true;
 std::vector<core::StageNodeAddress> selected_addresses;
 bool active_group = false;
 struct Marquee {
@@ -288,6 +290,174 @@ std::optional<EditAxis> hit_axis(const RealizedStageOutput& output,
     return result;
 }
 
+void world_helper_segment(QuadBatch& batch, const core::WorldStageOutputFrame& geometry, Vec3 a,
+                          Vec3 b, Color color, bool dashed = false)
+{
+    const auto segment = project_world_segment(geometry, a, b);
+    if (!segment)
+        return;
+    const auto start = (*segment)[0], end = (*segment)[1];
+    if (!dashed) {
+        line(batch, start, end, color, geometry.viewport);
+        return;
+    }
+    const float length = std::hypot(end.x - start.x, end.y - start.y);
+    if (!std::isfinite(length) || length < 1e-4f)
+        return;
+    const auto at = [&](float distance) {
+        const float t = distance / length;
+        return Vec2{start.x + (end.x - start.x) * t, start.y + (end.y - start.y) * t};
+    };
+    for (float distance = 0; distance < length; distance += 16)
+        line(batch, at(distance), at(std::min(distance + 8, length)), color, geometry.viewport);
+}
+
+void world_helper_box(QuadBatch& batch, const core::WorldStageOutputFrame& geometry,
+                      const core::Mat4& world, Vec3 min, Vec3 max, Color color, bool dashed)
+{
+    if (min.z == max.z) {
+        const std::array<Vec3, 4> corners{{{min.x, min.y, min.z},
+                                           {max.x, min.y, min.z},
+                                           {max.x, max.y, min.z},
+                                           {min.x, max.y, min.z}}};
+        for (std::size_t i = 0; i < corners.size(); ++i)
+            world_helper_segment(batch, geometry, core::transform_point(world, corners[i]),
+                                 core::transform_point(world, corners[(i + 1) % corners.size()]),
+                                 color, dashed);
+        return;
+    }
+    std::array<Vec3, 8> corners;
+    for (int i = 0; i < 8; ++i)
+        corners[i] = core::transform_point(
+            world, {i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z});
+    for (int i = 0; i < 8; ++i)
+        for (int bit : {1, 2, 4}) {
+            const int j = i ^ bit;
+            if (j > i && corners[i] != corners[j])
+                world_helper_segment(batch, geometry, corners[i], corners[j], color, dashed);
+        }
+}
+
+void world_node_helpers(QuadBatch& batch, const core::WorldStageOutputFrame& geometry,
+                        const core::MountedStageNode& node, Color color)
+{
+    const auto pose = std::ranges::find(geometry.evaluated_nodes, node.occurrence,
+                                        &core::EvaluatedStageNode::occurrence);
+    if (pose == geometry.evaluated_nodes.end())
+        return;
+    const auto& world = pose->transform.world;
+    const auto local_line = [&](Vec3 a, Vec3 b) {
+        world_helper_segment(batch, geometry, core::transform_point(world, a),
+                             core::transform_point(world, b), color);
+    };
+    bool has_helper = false;
+    for (const auto& attachment : node.attachments) {
+        const auto* camera = std::get_if<core::Camera>(&attachment);
+        if (!camera)
+            continue;
+        const float aspect = geometry.viewport.width / geometry.viewport.height;
+        if (const auto* perspective = std::get_if<core::Perspective3D>(&camera->projection)) {
+            // Represent the actual lens angle with a compact pyramid rather
+            // than filling the workspace with an arbitrarily distant far plane.
+            const float depth =
+                std::min(perspective->far_clip, std::max(1.f, perspective->near_clip * 2));
+            const float h = depth * std::tan(perspective->vertical_fov_degrees * 0.00872664626f);
+            const float w = h * aspect;
+            const std::array<Vec3, 4> corners{
+                {{-w, -h, -depth}, {w, -h, -depth}, {w, h, -depth}, {-w, h, -depth}}};
+            for (std::size_t i = 0; i < corners.size(); ++i) {
+                local_line({}, corners[i]);
+                local_line(corners[i], corners[(i + 1) % corners.size()]);
+            }
+            local_line({-w * .25f, h, -depth}, {0, h * 1.25f, -depth});
+            local_line({0, h * 1.25f, -depth}, {w * .25f, h, -depth});
+            has_helper = true;
+        } else if (const auto* ortho = std::get_if<core::Orthographic3D>(&camera->projection)) {
+            const float h = ortho->vertical_size / 2, w = h * aspect;
+            world_helper_box(batch, geometry, world, {-w, -h, -ortho->far_clip},
+                             {w, h, -ortho->near_clip}, color, false);
+            local_line({-w * .2f, 0, -ortho->near_clip}, {w * .2f, 0, -ortho->near_clip});
+            local_line({0, -h * .2f, -ortho->near_clip}, {0, h * .2f, -ortho->near_clip});
+            has_helper = true;
+        }
+    }
+    // Render authoring geometry independently of gameplay input admission.
+    // Non-interactive stacked outputs still show selected Input Regions.
+    for (const auto& attachment : node.attachments) {
+        const auto* region = std::get_if<core::InputRegion>(&attachment);
+        if (!region)
+            continue;
+        if (const auto* rect = std::get_if<Rect>(&region->shape))
+            world_helper_box(batch, geometry, world, {rect->x, rect->y, 0},
+                             {rect->x + rect->width, rect->y + rect->height, 0}, color, true);
+        else {
+            const auto& box = std::get<core::InputBox>(region->shape);
+            world_helper_box(batch, geometry, world, box.minimum, box.maximum, color, true);
+        }
+        has_helper = true;
+    }
+    if (has_helper || std::ranges::any_of(geometry.draws, [&](const auto& draw) {
+            return draw.node == node.occurrence;
+        }))
+        return;
+    // Empty groups get an authored local-frame triad and a compact diamond.
+    constexpr float size = .2f;
+    local_line({}, {size, 0, 0});
+    local_line({}, {0, size, 0});
+    local_line({}, {0, 0, size});
+    const std::array<Vec3, 4> diamond{
+        {{size / 2, 0, 0}, {0, size / 2, 0}, {-size / 2, 0, 0}, {0, -size / 2, 0}}};
+    for (std::size_t i = 0; i < diamond.size(); ++i)
+        local_line(diamond[i], diamond[(i + 1) % diamond.size()]);
+}
+
+std::vector<EditorWorldOverlayOutput> world_overlay(const RealizedStageFrame& frame)
+{
+    std::vector<EditorWorldOverlayOutput> result;
+    if (!frame.snapshot)
+        return result;
+    for (const auto& output : frame.outputs) {
+        if (output.surface || !output.world)
+            continue;
+        const auto stage = std::ranges::find_if(
+            frame.snapshot->stages, [&](const auto& s) { return s.key == output.geometry.stage; });
+        if (stage == frame.snapshot->stages.end())
+            continue;
+        EditorWorldOverlayOutput overlay_output{output.world->pass.target->surface, {}};
+        if (show_grid)
+            overlay_output.grid_camera = output.world->geometry.matrices;
+        for (const auto& entry : stage->nodes) {
+            const bool is_selected = selected(entry);
+            const bool is_hovered = hovered_node && *hovered_node == entry.key;
+            if (!is_selected && !is_hovered)
+                continue;
+            const bool writable = overlay.writable(*stage, entry);
+            overlay_output.targets.push_back(
+                {entry.occurrence, is_selected, is_hovered, !writable});
+            const float alpha = is_selected ? 1.f : .45f;
+            const Color color = writable ? Color{.25f, .8f, 1, alpha} : Color{1, .72f, .2f, alpha};
+            for (const auto& draw : output.world->geometry.draws) {
+                if (draw.node != entry.occurrence)
+                    continue;
+                Vec3 min, max;
+                if (const auto* rect = std::get_if<Rect>(&draw.shape)) {
+                    min = {rect->x, rect->y, 0};
+                    max = {rect->x + rect->width, rect->y + rect->height, 0};
+                } else {
+                    const auto& box = std::get<core::InputBox>(draw.shape);
+                    min = box.minimum;
+                    max = box.maximum;
+                }
+                world_helper_box(overlay_output.fallback, output.world->geometry, draw.world, min,
+                                 max, color, false);
+            }
+        }
+        if (!overlay_output.targets.empty() || overlay_output.grid_camera)
+            result.push_back(std::move(overlay_output));
+    }
+    return result;
+}
+
 QuadBatch selection_overlay(const RealizedStageFrame& frame)
 {
     QuadBatch batch;
@@ -307,22 +477,24 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
         for (const auto& entry : stage->nodes) {
             const auto* node = &entry;
             const bool is_selected = selected(entry);
+            const bool is_hovered = output.world && hovered_node && *hovered_node == entry.key;
             const auto viewport = output.geometry.viewport;
             const bool has_sprite = visible_sprites.contains(entry.occurrence);
             const bool marker = !output.world && entry.canvas_bounds &&
                                 (!has_sprite || entry.authoring_layout_placeholder) &&
                                 core::stage_node_visible(*stage, entry);
-            if (!is_selected && !marker)
+            if (!is_selected && !is_hovered && !marker)
                 continue;
             const bool writable = overlay.writable(*stage, *node);
             const bool transformable =
                 is_selected && overlay.can_transform(*stage, *node, selected_operation,
                                                      &frame.ambient_samples.eval);
-            const Color color =
-                !is_selected ? (entry.authoring_layout_placeholder ? Color{.75f, .55f, 1, .9f}
+            const Color color = !is_selected && !is_hovered ? (entry.authoring_layout_placeholder
+                                                                   ? Color{.75f, .55f, 1, .9f}
                                                                    : Color{.65f, .65f, .7f, .7f})
-                : writable || transformable ? Color{.25f, .8f, 1, 1}
-                                            : Color{1, .72f, .2f, 1};
+                                : writable || (!output.world && transformable)
+                                    ? Color{.25f, .8f, 1, is_selected ? 1.f : .45f}
+                                    : Color{1, .72f, .2f, is_selected ? 1.f : .45f};
             if (!output.world && entry.canvas_bounds) {
                 const auto bounds =
                     configured_generation
@@ -347,36 +519,12 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                                 batch.draw_colored_quad({corner.x - 4, corner.y - 4, 8, 8}, color);
                 }
             }
-            if (!is_selected)
+            if (!is_selected && !is_hovered)
                 continue;
             if (output.world) {
                 const auto& geometry = output.world->geometry;
-                for (const auto& draw : geometry.draws) {
-                    if (draw.node != node->occurrence)
-                        continue;
-                    Vec3 min, max;
-                    if (const auto* r = std::get_if<Rect>(&draw.shape)) {
-                        min = {r->x, r->y, 0};
-                        max = {r->x + r->width, r->y + r->height, 0};
-                    } else {
-                        const auto& box = std::get<core::InputBox>(draw.shape);
-                        min = box.minimum;
-                        max = box.maximum;
-                    }
-                    std::array<Vec3, 8> corners;
-                    for (int i = 0; i < 8; ++i)
-                        corners[i] = core::transform_point(
-                            draw.world,
-                            {i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z});
-                    for (int i = 0; i < 8; ++i)
-                        for (int bit : {1, 2, 4}) {
-                            const int j = i ^ bit;
-                            if (j > i)
-                                if (const auto segment =
-                                        project_world_segment(geometry, corners[i], corners[j]))
-                                    line(batch, (*segment)[0], (*segment)[1], color, viewport);
-                        }
-                }
+                if (is_selected)
+                    world_node_helpers(batch, geometry, *node, color);
             } else
                 for (const auto& draw : output.geometry.sprites) {
                     if (draw.node != node->occurrence)
@@ -384,6 +532,8 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                     for (int i = 0; i < 4; ++i)
                         line(batch, draw.corners[i], draw.corners[(i + 1) % 4], color, viewport);
                 }
+            if (!is_selected)
+                continue;
             if (const auto center = node_handle(*stage, output, *node);
                 center && viewport.contains(*center)) {
                 line(batch, {center->x - 12, center->y}, {center->x + 12, center->y}, color,
@@ -457,6 +607,7 @@ void preserve_workspace_views(const RealizedStageFrame& frame)
 
 void cancel(bool clear_released = false)
 {
+    hovered_node.reset();
     marquee.reset();
     active_group = false;
     if (clear_released)
@@ -554,7 +705,8 @@ extern "C" {
 EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, const char* record,
                                                           const char* revision,
                                                           const char* selection, const char* tool,
-                                                          const char* axis, const char* lease)
+                                                          const char* axis, const char* lease,
+                                                          int grid_enabled)
 {
     if (!g_engine)
         return 0;
@@ -562,6 +714,8 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
     if (!project || !*project) {
         composition_owner.reset();
         overlay.set_composition_owner(std::nullopt);
+        hovered_node.reset();
+        show_grid = true;
         overlay.clear();
         marquee.reset();
         active_group = false;
@@ -581,7 +735,8 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
         view->revision != revision)
         return 0;
     auto operation = parse_operation(tool, axis);
-    if (!operation || !parse_selection(selection, view->composition_owner.has_value()))
+    if (!operation || (grid_enabled != 0 && grid_enabled != 1) ||
+        !parse_selection(selection, view->composition_owner.has_value()))
         return 0;
     const bool same_owner = workspace_project == project && workspace_record == record &&
                             workspace_lease == lease &&
@@ -599,6 +754,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
     selected_operation = *operation;
     composition_owner = view->composition_owner;
     overlay.set_composition_owner(composition_owner);
+    show_grid = grid_enabled != 0;
     if (same_owner)
         workspace_views = EngineTooling::focused_stage_workspace_views(*g_engine);
     workspace_project = project;
@@ -615,8 +771,8 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
     if (!workspace_views.empty() || !overlay.displayed_samples(view->generation).empty() ||
         !overlay.displayed_bounds_samples(view->generation).empty())
         (void)apply_workspace(view->generation);
-    return EngineTooling::set_focused_stage_overlay(*g_engine, view->generation, workspace_lease,
-                                                    selection_overlay)
+    return EngineTooling::set_focused_stage_world_overlay(
+               *g_engine, view->generation, workspace_lease, world_overlay, selection_overlay)
                ? 1
                : 0;
 }
@@ -647,6 +803,7 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_pick(float x, float y)
 
 EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, unsigned modifiers)
 {
+    hovered_node.reset();
     // Ctrl, Alt and Meta are carried for the subsequent native manipulator slices.
     const bool shift = (modifiers & 1u) != 0;
     const bool space = (modifiers & 16u) != 0;
@@ -705,20 +862,26 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
                                       &frame->ambient_samples.eval) &&
                 center &&
                 (hit_axis(*output, *node, *center, *point, selected_operation) ||
-                 std::hypot(center->x - point->x, center->y - point->y) < 16))
+                 std::hypot(center->x - point->x, center->y - point->y) < 16)) {
+                if (output->world)
+                    hovered_node = node->key;
                 return selected_operation.tool == EditTool::Move ? "move" : "grab";
+            }
         }
         const ViewportPickOutput pick_output{
             output->geometry, output->world ? &output->world->geometry : nullptr, false};
         const auto* hit =
             pick_viewport_node(*frame->snapshot, std::span{&pick_output, 1},
                                {0, 0, frame->viewport.width, frame->viewport.height}, *point);
-        if (hit)
+        if (hit) {
+            if (output->world)
+                hovered_node = hit->key;
             return overlay.can_transform(*stage, *hit, selected_operation,
                                          &frame->ambient_samples.eval) &&
                            !(shift && !output->world)
                        ? "move"
                        : "default";
+        }
     }
     return empty_cursor;
 }
@@ -1161,9 +1324,9 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_rebase(const char* project, cons
     if (overlay.dragging())
         generation = view->generation;
     workspace_views = EngineTooling::focused_stage_workspace_views(*g_engine);
-    return apply_workspace(view->generation) &&
-                   EngineTooling::set_focused_stage_overlay(*g_engine, view->generation,
-                                                            workspace_lease, selection_overlay)
+    return apply_workspace(view->generation) && EngineTooling::set_focused_stage_world_overlay(
+                                                    *g_engine, view->generation, workspace_lease,
+                                                    world_overlay, selection_overlay)
                ? 1
                : 0;
 }

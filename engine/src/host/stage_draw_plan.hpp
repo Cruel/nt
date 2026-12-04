@@ -23,6 +23,9 @@ struct StageDrawOutput {
     RetainedDirectCanvasBatchLease retained_world = nullptr;
     DirectCanvasBatchLease prepared_underlay = nullptr;
     RetainedDirectCanvasBatchLease retained_underlay = nullptr;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    std::optional<RenderSurface> editor_world_surface = std::nullopt;
+#endif
 };
 struct StageOverlayDraw {
     std::int32_t order = 0;
@@ -63,8 +66,12 @@ make_stage_draw_plan(std::span<const RealizedStageOutput> outputs, Size referenc
         plan.has_direct |= draw.direct;
         if (output.world) {
             plan.surfaces.push_back(output.world->pass);
-            if (!output.surface)
+            if (!output.surface) {
                 plan.outputs.push_back({viewport, output.batch, {}});
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+                plan.outputs.back().editor_world_surface = output.world->pass.target->surface;
+#endif
+            }
             continue;
         }
         std::optional<CanvasOutputComposition> composed;

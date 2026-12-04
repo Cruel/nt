@@ -120,6 +120,32 @@ bool Renderer::retained_stage_sample() const noexcept
     return m_stage_surfaces->retained_stage_sample();
 }
 
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+void Renderer::set_editor_world_overlays(std::vector<EditorWorldOverlayOutput> outputs)
+{
+    m_stage_surfaces->set_editor_world_overlays(std::move(outputs));
+}
+
+void Renderer::draw_editor_world_grid(RenderSurface output, Rect viewport,
+                                      WorldCompositionPass pass)
+{
+    const auto [view, clip] = m_world_composition->canvas_placement(viewport, pass);
+    m_stage_surfaces->draw_editor_world_grid(output, viewport, view, clip);
+}
+
+void Renderer::draw_editor_world_outline(RenderSurface output, Rect viewport,
+                                         WorldCompositionPass pass)
+{
+    const auto [view, clip] = m_world_composition->canvas_placement(viewport, pass);
+    m_stage_surfaces->draw_editor_world_outline(output, viewport, view, clip);
+}
+
+std::span<const RenderSurface> Renderer::editor_world_outlined_outputs() const noexcept
+{
+    return m_stage_surfaces->editor_world_outlined_outputs();
+}
+#endif
+
 bool Renderer::layout_surface_slot_queued(std::uint16_t slot) const noexcept
 {
     return m_stage_surfaces->layout_surface_slot_queued(slot);

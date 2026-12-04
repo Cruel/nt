@@ -54,6 +54,16 @@ public:
                                  std::optional<RenderSurface> output);
     void submit_fullscreen_color(const QuadCommand&, std::uint16_t view);
     bool submit_world_mesh(std::uint16_t view, const WorldMeshCommand&);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    [[nodiscard]] bool editor_outline_ready() const noexcept;
+    bool submit_editor_outline_depth(std::uint16_t view, const WorldMeshCommand&);
+    bool submit_editor_outline_mask(std::uint16_t view, const WorldMeshCommand&,
+                                    const EditorWorldOutlineTarget&, bool occluded);
+    void submit_editor_outline_composite(std::uint16_t view, std::uint16_t texture, Vec2 texel_step,
+                                         const PreparedQuadGeometry&, RasterScissor clip);
+    void submit_editor_grid(std::uint16_t view, Rect viewport, RasterScissor clip,
+                            const core::CameraMatrices& camera);
+#endif
     bool prepare_promotion(const QuadCommand&, PreparedQuadGeometry&);
     bool bind_resident_promotion(const QuadCommand&) const;
     void submit_promotion(std::uint16_t view, std::uint16_t texture,
@@ -97,6 +107,16 @@ private:
     uint16_t m_quad_program = UINT16_MAX;
     uint16_t m_world_mesh_program = UINT16_MAX;
     uint16_t m_world_surface_program = UINT16_MAX;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    uint16_t m_editor_mask_program = UINT16_MAX;
+    uint16_t m_editor_outline_program = UINT16_MAX;
+    uint16_t m_editor_mask_uniform = UINT16_MAX;
+    uint16_t m_editor_outline_uniform = UINT16_MAX;
+    uint16_t m_editor_grid_program = UINT16_MAX;
+    uint16_t m_editor_grid_rotation = UINT16_MAX;
+    uint16_t m_editor_grid_camera = UINT16_MAX;
+    uint16_t m_editor_grid_lens = UINT16_MAX;
+#endif
     uint16_t m_video_alpha_program = UINT16_MAX;
     uint16_t m_video_alpha_sampler = UINT16_MAX;
     uint16_t m_premultiplied_quad_program = UINT16_MAX;

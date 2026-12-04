@@ -29,6 +29,17 @@ public:
             const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t)>& render_layout,
         bool preflight);
     [[nodiscard]] bool retained_stage_sample() const noexcept { return m_retained_stage_sample; }
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    void set_editor_world_overlays(std::vector<EditorWorldOverlayOutput> outputs);
+    void draw_editor_world_grid(RenderSurface output, Rect viewport, std::uint16_t view,
+                                RasterScissor clip);
+    void draw_editor_world_outline(RenderSurface output, Rect viewport, std::uint16_t view,
+                                   RasterScissor clip);
+    [[nodiscard]] std::span<const RenderSurface> editor_world_outlined_outputs() const noexcept
+    {
+        return m_editor_outlined_outputs;
+    }
+#endif
     [[nodiscard]] bool layout_surface_slot_queued(std::uint16_t slot) const noexcept;
     core::Result<void, core::Diagnostics> render_layout_surface_transaction(
         const StageSurfacePass&, std::uint16_t slot, bool preflight,
@@ -61,6 +72,20 @@ private:
     std::vector<LayoutSurfaceSubmission> m_layout_surface_submissions;
     std::vector<RenderSurface> m_initialized_layout_surfaces;
     std::shared_ptr<int> m_surface_lifetime;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    struct EditorMask {
+        RenderSurface output;
+        RenderSurface color;
+        RenderSurfaceExtent extent;
+        bool complete;
+    };
+    std::vector<EditorWorldOverlayOutput> m_editor_overlays;
+    std::vector<EditorMask> m_editor_masks;
+    std::vector<RenderSurface> m_editor_outlined_outputs;
+    void submit_editor_masks(std::span<const StageSurfacePass> passes,
+                             std::span<const std::optional<std::size_t>> submissions);
+    void release_editor_masks();
+#endif
 };
 
 } // namespace noveltea::bgfx_backend

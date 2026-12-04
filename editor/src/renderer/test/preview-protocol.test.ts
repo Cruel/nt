@@ -125,6 +125,22 @@ describe('preview protocol validation', () => {
     };
     expect(isEditorToPreviewMessage(command)).toBe(true);
     expect(isEditorToPreviewMessage({ ...command, configuration: null })).toBe(true);
+    for (const showGrid of [true, false]) {
+      expect(
+        isEditorToPreviewMessage({
+          ...command,
+          configuration: { ...command.configuration, space: 'world-3d', showGrid },
+        }),
+      ).toBe(true);
+    }
+    for (const showGrid of ['true', 1, null]) {
+      expect(
+        isEditorToPreviewMessage({
+          ...command,
+          configuration: { ...command.configuration, space: 'world-3d', showGrid },
+        }),
+      ).toBe(false);
+    }
     expect(
       isEditorToPreviewMessage({
         ...command,

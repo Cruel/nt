@@ -1,0 +1,269 @@
+#include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/platform.hpp"
+#include "noveltea/renderer.hpp"
+#include "render/bgfx/bgfx_renderer_internal.hpp"
+
+#include <bgfx/bgfx.h>
+#include <catch2/catch_test_macros.hpp>
+
+#include <array>
+#include <vector>
+
+namespace {
+using namespace noveltea;
+using namespace noveltea::core;
+constexpr std::uint16_t size = 128;
+constexpr Rect viewport{0, 0, size, size};
+
+struct Fixture {
+    Platform platform;
+    assets::AssetManager assets;
+    Renderer renderer;
+    bgfx::TextureHandle color = BGFX_INVALID_HANDLE;
+    bgfx::TextureHandle readback = BGFX_INVALID_HANDLE;
+    bgfx::FrameBufferHandle framebuffer = BGFX_INVALID_HANDLE;
+
+    ~Fixture()
+    {
+        if (bgfx::isValid(framebuffer))
+            bgfx::destroy(framebuffer);
+        if (bgfx::isValid(color))
+            bgfx::destroy(color);
+        if (bgfx::isValid(readback))
+            bgfx::destroy(readback);
+        renderer.shutdown();
+    }
+
+    void initialize()
+    {
+        REQUIRE(platform.initialize({.title = "Editor World outline readback",
+                                     .width = size,
+                                     .height = size,
+                                     .vsync = false}));
+        assets.mount_directory("system", NOVELTEA_TEST_RUNTIME_ASSET_ROOT "/system");
+        assets.mount_directory("system", NOVELTEA_TEST_EDITOR_ASSET_ROOT);
+        const auto handles = platform.native_window_handles();
+        const auto presentation =
+            make_presentation_metrics(platform.surface(), {.reference = {.size = {size, size}}});
+        REQUIRE(presentation);
+        REQUIRE(renderer.initialize({.native_display = handles.display,
+                                     .native_window = handles.window,
+                                     .native_window_type = handles.type,
+                                     .presentation = presentation.value(),
+                                     .vsync = false,
+                                     .assets = &assets}));
+        color = bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8,
+                                      BGFX_TEXTURE_RT);
+        readback = bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8,
+                                         BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK);
+        REQUIRE(bgfx::isValid(color));
+        REQUIRE(bgfx::isValid(readback));
+        framebuffer = bgfx::createFrameBuffer(1, &color, false);
+        REQUIRE(bgfx::isValid(framebuffer));
+    }
+
+    using Pixel = std::array<std::uint8_t, 4>;
+    std::vector<Pixel> draw(const StageSurfacePass& pass,
+                            std::vector<EditorWorldOutlineTarget> targets, bool expect_outline,
+                            bool exhaust_pool = false, QuadBatch fallback = {},
+                            bool assert_no_allocations = false,
+                            std::optional<CameraMatrices> grid_camera = std::nullopt)
+    {
+        const auto allocations_before = renderer.spatial_render_counters();
+        renderer.begin_frame();
+        bgfx::setViewFrameBuffer(bgfx_backend::ViewWorldTargetContent, framebuffer);
+        bgfx::setViewClear(bgfx_backend::ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x20242cff);
+        std::vector<RenderSurfaceLease> occupied;
+        if (exhaust_pool)
+            while (auto lease = renderer.allocate_stage_surface({0, 0, 1, 1}))
+                occupied.push_back(std::move(lease).value());
+        if (!targets.empty() || grid_camera)
+            renderer.set_editor_world_overlays(
+                {{pass.target->surface, std::move(targets), grid_camera, std::move(fallback)}});
+        REQUIRE(renderer.draw_stage_surface_passes(std::span{&pass, 1}, {}));
+        QuadBatch composite;
+        composite.draw({.rect = viewport, .surface_source = pass.target->surface});
+        renderer.draw_editor_world_grid(pass.target->surface, viewport,
+                                        WorldCompositionPass::Ordinary);
+        renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
+        renderer.draw_editor_world_outline(pass.target->surface, viewport,
+                                           WorldCompositionPass::Ordinary);
+        CHECK(renderer.editor_world_outlined_outputs().empty() == !expect_outline);
+        if (assert_no_allocations) {
+            CHECK(renderer.spatial_render_counters().color_target_allocations ==
+                  allocations_before.color_target_allocations);
+            CHECK(renderer.spatial_render_counters().depth_target_allocations ==
+                  allocations_before.depth_target_allocations);
+        }
+        renderer.end_frame();
+        bgfx::TextureRegion source, destination;
+        source.init(color, 0, 0, size, size);
+        destination.init(readback, 0, 0, size, size);
+        bgfx::blit(0, destination, source);
+        std::vector<Pixel> pixels(size * size);
+        const auto ready = bgfx::read(destination, pixels.data());
+        for (unsigned frame = 0; frame < 16; ++frame)
+            if (bgfx::frame() >= ready)
+                return pixels;
+        FAIL("Editor outline readback did not complete");
+        return {};
+    }
+};
+} // namespace
+
+TEST_CASE("World editor depth replay retains visible and hidden coverage and releases mask leases",
+          "[gpu][editor-viewport]")
+{
+    Fixture fixture;
+    fixture.initialize();
+    const auto world = fixture.renderer.allocate_stage_surface(viewport, true);
+    REQUIRE(world);
+    const auto camera = camera_matrices(Orthographic3D{4, .1f, 20}, identity_matrix, viewport);
+    REQUIRE(camera);
+    const auto selected = StageOccurrenceId::from_number(1);
+    const auto foreground = StageOccurrenceId::from_number(2);
+    const auto at = [](float x, float z) {
+        auto matrix = identity_matrix;
+        matrix[12] = x;
+        matrix[14] = z;
+        return matrix;
+    };
+    StageSurfacePass pass{
+        world.value(), viewport,
+        WorldMeshBatch{
+            *camera,
+            {{.shape = Rect{-1, -1, 2, 2}, .world = at(0, -4), .editor_occurrence = selected},
+             {.shape = Rect{-.4f, -1.5f, .8f, 3},
+              .world = at(.9f, -3),
+              .editor_occurrence = foreground}}}};
+    const auto neutral = fixture.draw(pass, {}, false);
+    const auto outline = fixture.draw(pass, {{selected, true, false, false}}, true);
+    unsigned visible = 0, hidden = 0, hidden_solid = 0;
+    for (unsigned y = 48; y < 80; ++y)
+        for (unsigned x = 28; x < 100; ++x) {
+            const auto& p = outline[y * size + x];
+            if (p == neutral[y * size + x])
+                continue;
+            const int difference = int(p[2]) - p[0];
+            if (x < 36 && difference > 95)
+                ++visible;
+            if (x > 92 && difference > 12 && difference < 95)
+                ++hidden;
+            if (x > 92 && difference > 95)
+                ++hidden_solid;
+        }
+    CHECK(visible > 20);
+    CHECK(hidden > 10);
+    CHECK(hidden_solid == 0);
+    const auto amber = fixture.draw(pass, {{selected, true, false, true}}, true);
+    const auto combined =
+        fixture.draw(pass, {{selected, true, true, true}, {foreground, false, true, false}}, true);
+    unsigned amber_visible = 0, amber_hidden = 0, brighter = 0, cyan_hover = 0;
+    for (unsigned y = 48; y < 80; ++y)
+        for (unsigned x = 28; x < 110; ++x) {
+            const auto i = y * size + x;
+            const auto& p = amber[i];
+            if (x < 36 && int(p[0]) - p[2] > 95) {
+                ++amber_visible;
+                if (combined[i][0] > p[0] && combined[i][0] > combined[i][2])
+                    ++brighter;
+            }
+            if (x > 92 && x < 100 && p != neutral[i] && int(p[0]) - p[2] > 12 &&
+                int(p[0]) - p[2] < 95)
+                ++amber_hidden;
+            if (x > 103 && combined[i] != neutral[i] && int(combined[i][2]) - combined[i][0] > 12)
+                ++cyan_hover;
+        }
+    CHECK(amber_visible > 20);
+    CHECK(amber_hidden > 10);
+    CHECK(brighter > 20);
+    CHECK(cyan_hover > 20);
+
+    // A blended foreground mesh is normally depth-write disabled, but opaque
+    // portions still conceal the rear silhouette in the presented image.
+    struct CutoutTexture {
+        bgfx::TextureHandle handle = BGFX_INVALID_HANDLE;
+        ~CutoutTexture()
+        {
+            if (bgfx::isValid(handle))
+                bgfx::destroy(handle);
+        }
+    } cutout;
+    std::array<std::uint32_t, 16 * 16> texels{};
+    for (unsigned y = 0; y < 16; ++y)
+        for (unsigned x = 0; x < 16; ++x)
+            if (x < 4 || x >= 12 || y < 4 || y >= 12)
+                texels[y * 16 + x] = 0xffffffff;
+    cutout.handle =
+        bgfx::createTexture2D(16, 16, false, 1, bgfx::TextureFormat::RGBA8, BGFX_SAMPLER_POINT,
+                              bgfx::copy(texels.data(), sizeof(texels)));
+    REQUIRE(bgfx::isValid(cutout.handle));
+    auto cutout_pass = pass;
+    auto& occluder = std::get<WorldMeshBatch>(cutout_pass.content).commands.back();
+    occluder.shape = Rect{-.4f, -1.2f, .8f, 2.4f};
+    occluder.texture = Texture{cutout.handle.idx};
+    occluder.transparent = true;
+    const auto cutout_neutral = fixture.draw(cutout_pass, {}, false);
+    const auto cutout_outline = fixture.draw(cutout_pass, {{selected, true, false, false}}, true);
+    unsigned hole_visible = 0, stripe_hidden = 0, stripe_solid = 0;
+    for (unsigned y = 36; y < 92; ++y)
+        for (unsigned x = 94; x < 100; ++x) {
+            const auto i = y * size + x;
+            if (cutout_outline[i] == cutout_neutral[i])
+                continue;
+            const int difference = int(cutout_outline[i][2]) - cutout_outline[i][0];
+            if (y >= 52 && y < 76 && difference > 95)
+                ++hole_visible;
+            // The hole begins near y=45. Leave the two-pixel silhouette
+            // dilation/filter footprint out of the opaque-interior sample.
+            if (y < 41 && difference > 12 && difference < 95)
+                ++stripe_hidden;
+            if (y < 41 && difference > 95)
+                ++stripe_solid;
+        }
+    CHECK(hole_visible > 20);
+    CHECK(stripe_hidden > 5);
+    CHECK(stripe_solid == 0);
+
+    CHECK(fixture.draw(pass, {}, false, false, {}, true) == neutral);
+    CHECK(fixture.draw(pass, {{selected, true, false, false}}, false, true) == neutral);
+    QuadBatch fallback;
+    fallback.draw_colored_quad({31, 48, 2, 32}, {.25f, .8f, 1, 1});
+    const auto fallback_pixels =
+        fixture.draw(pass, {{selected, true, false, false}}, false, true, fallback);
+    unsigned wire_pixels = 0;
+    for (unsigned y = 48; y < 80; ++y)
+        for (unsigned x = 30; x < 35; ++x)
+            if (int(fallback_pixels[y * size + x][2]) - fallback_pixels[y * size + x][0] > 95)
+                ++wire_pixels;
+    CHECK(wire_pixels > 20);
+    CHECK(fixture.draw(pass, {}, false, false, {}, true) == neutral);
+
+    // Grid-only Edit must not lease a mask. A top-down orthographic view
+    // retains its footprint as camera height changes, isolating distance fade.
+    auto empty = pass;
+    std::get<WorldMeshBatch>(empty.content).commands.clear();
+    const auto empty_pixels = fixture.draw(empty, {}, false);
+    const auto grid_energy = [&](float height) {
+        const auto pose = local_matrix(
+            Transform{.position = {0, height, 0}, .rotation = euler_yxz_degrees({-90, 0, 0})});
+        REQUIRE(pose);
+        const auto matrices = camera_matrices(Orthographic3D{12, .1f, 120}, *pose, viewport);
+        REQUIRE(matrices);
+        std::get<WorldMeshBatch>(empty.content).camera = *matrices;
+        const auto pixels = fixture.draw(empty, {}, false, false, {}, true, matrices);
+        unsigned energy = 0;
+        for (std::size_t i = 0; i < pixels.size(); ++i)
+            for (unsigned c = 0; c < 3; ++c)
+                energy += std::abs(int(pixels[i][c]) - empty_pixels[i][c]);
+        return energy;
+    };
+    const auto near_energy = grid_energy(5);
+    const auto middle_energy = grid_energy(45);
+    const auto far_energy = grid_energy(85);
+    CHECK(near_energy > 1000);
+    CHECK(middle_energy > near_energy / 5);
+    CHECK(middle_energy < near_energy * 4 / 5);
+    CHECK(far_energy == 0);
+    CHECK(fixture.draw(empty, {}, false, false, {}, true) == empty_pixels);
+}

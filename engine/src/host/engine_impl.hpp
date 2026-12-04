@@ -193,6 +193,9 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
         std::string record_id;
         std::string lease_id;
         FocusedStageOverlayDraw draw;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+        FocusedStageWorldOverlayDraw world = {};
+#endif
     };
     std::optional<FocusedStageOverlayRegistration> m_focused_stage_overlay;
     StageTransitionBackend m_stage_transitions;

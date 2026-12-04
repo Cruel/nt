@@ -94,6 +94,7 @@ export function StageEditor({
   const [, queueChanged] = useState(0);
   const [tool, setTool] = useState<NonNullable<StageViewportEditConfig['tool']>>('move');
   const [axis, setAxis] = useState<NonNullable<StageViewportEditConfig['axis']>>('free');
+  const [showGrid, setShowGrid] = useState(true);
   useEffect(() => {
     if (!edit) return;
     const handle = (event: Event) => {
@@ -419,6 +420,7 @@ export function StageEditor({
       previous.tool === tool &&
       previous.axis === axis &&
       previous.space === space &&
+      previous.showGrid === (space === 'world-3d' ? showGrid : undefined) &&
       configuredSelectionEpoch.current === selectionEpoch
     )
       return;
@@ -435,6 +437,7 @@ export function StageEditor({
       recordId: stageId,
       ...(composition ? { ownerKind: rootKind } : {}),
       space,
+      ...(space === 'world-3d' ? { showGrid } : {}),
       revision: proof.result.revision,
       tool,
       axis,
@@ -509,6 +512,7 @@ export function StageEditor({
     workingRevision,
     tool,
     axis,
+    showGrid,
   ]);
   if (!stage || !space)
     return (
@@ -536,6 +540,16 @@ export function StageEditor({
           )}
           {edit && (
             <>
+              {space === 'world-3d' && (
+                <button
+                  type="button"
+                  aria-pressed={showGrid}
+                  onClick={() => setShowGrid((value) => !value)}
+                  className="rounded px-2 py-1 aria-pressed:bg-accent"
+                >
+                  Grid
+                </button>
+              )}
               {(['move', 'rotate', 'scale', 'pivot'] as const).map((value) => (
                 <button
                   key={value}

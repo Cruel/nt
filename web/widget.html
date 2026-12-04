@@ -133,6 +133,8 @@
     }
 
     function setStageEditConfiguration(configuration) {
+      if (configuration && configuration.showGrid !== undefined && typeof configuration.showGrid !== 'boolean')
+        throw new Error('Invalid Stage grid setting.');
       const previous = stageEditConfiguration;
       const url = new URL(window.location.href);
       url.searchParams.delete('stageViewport');
@@ -143,8 +145,8 @@
       if (runtimeReady && nativeExportAvailable('noveltea_viewport_edit_configure')) {
         const config=configuration;
         const ok=Module.ccall('noveltea_viewport_edit_configure','number',
-          ['string','string','string','string','string','string','string'],
-          config ? [config.projectInstanceId,config.recordId,config.revision,JSON.stringify(config.selectionPaths || config.selectionPath || config.nodePath),config.tool||'move',config.axis||'free',config.routeId] : ['','','','[]','move','free','']);
+          ['string','string','string','string','string','string','string','number'],
+          config ? [config.projectInstanceId,config.recordId,config.revision,JSON.stringify(config.selectionPaths || config.selectionPath || config.nodePath),config.tool||'move',config.axis||'free',config.routeId,config.showGrid===false?0:1] : ['','','','[]','move','free','',1]);
         if (!ok && config) throw new Error('Native Stage revision no longer matches the Edit configuration.');
       }
       cancelStageDrag();
@@ -428,6 +430,11 @@
           !runtimeReady || !previewActivityActive || !previewActivityVisible) return true;
       if (message.kind === 'cancel') {
         cancelStageDrag();
+        return true;
+      }
+      if (message.kind === 'hover-clear') {
+        if (nativeExportAvailable('noveltea_viewport_edit_hover'))
+          Module.ccall('noveltea_viewport_edit_hover','string',['number','number','number'],[-1,-1,0]);
         return true;
       }
       if (message.kind === 'fly') {

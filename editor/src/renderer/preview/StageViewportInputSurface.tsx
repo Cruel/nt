@@ -62,6 +62,7 @@ export function StageViewportInputSurface({
     let hoverEpoch = ++hoverSequence;
     let hoverFrame: number | undefined;
     let pendingHover: Extract<Input, { kind: 'hover' }> | undefined;
+    let nativeHover = false;
     const setCursor = (cursor: StageViewportCursor) => {
       if (element.style.cursor !== cursor) element.style.cursor = cursor;
     };
@@ -71,6 +72,10 @@ export function StageViewportInputSurface({
       if (hoverFrame !== undefined) window.cancelAnimationFrame(hoverFrame);
       hoverFrame = undefined;
       setCursor('default');
+      if (nativeHover) {
+        nativeHover = false;
+        send({ kind: 'hover-clear' });
+      }
     };
     const unsubscribeHover = subscribeStageViewportEvents(routeId, (event) => {
       const current = currentConfiguration();
@@ -135,7 +140,10 @@ export function StageViewportInputSurface({
         hoverFrame = undefined;
         const latest = pendingHover;
         pendingHover = undefined;
-        if (latest && !pointer) send(latest);
+        if (latest && !pointer) {
+          nativeHover = true;
+          send(latest);
+        }
       });
     };
     const stop = (event: Event) => {

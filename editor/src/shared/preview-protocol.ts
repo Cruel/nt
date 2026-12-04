@@ -35,6 +35,7 @@ export interface StageViewportEditConfig {
   tool?: 'move' | 'rotate' | 'scale' | 'pivot';
   axis?: 'free' | 'x' | 'y' | 'z';
   hostInput?: boolean;
+  showGrid?: boolean;
 }
 
 // High-frequency, lease/configuration-scoped input, not an acknowledged
@@ -66,6 +67,7 @@ export type StageViewportInput = {
   | { kind: 'drop'; point: [number, number]; record: CanvasDropRecord }
   | { kind: 'fly'; delta: [number, number, number] }
   | { kind: 'cancel' }
+  | { kind: 'hover-clear' }
 );
 
 export type ViewportTransform = {
@@ -276,6 +278,7 @@ function isStageViewportEditConfig(value: unknown): value is StageViewportEditCo
           (id) => typeof id === 'string' && (id === 'composition:' || /^[a-z][a-z0-9-]*$/.test(id)),
         ))) &&
     (value.hostInput === undefined || typeof value.hostInput === 'boolean') &&
+    (value.showGrid === undefined || typeof value.showGrid === 'boolean') &&
     (value.space === undefined || value.space === 'canvas-2d' || value.space === 'world-3d') &&
     (value.selectionPaths === undefined || isViewportPaths(value.selectionPaths, true)) &&
     (value.tool === undefined ||

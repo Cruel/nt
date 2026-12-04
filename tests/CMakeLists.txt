@@ -719,6 +719,31 @@ noveltea_attach_generated_shaders(noveltea_render_backend_tests)
 noveltea_attach_runtime_assets(noveltea_render_backend_tests)
 catch_discover_tests(noveltea_render_backend_tests)
 
+if(NOVELTEA_ENABLE_EDITOR_VIEWPORT AND NOT EMSCRIPTEN)
+    add_executable(noveltea_editor_viewport_readback_verifier
+        render/editor_viewport_readback_verifier.cpp)
+    set(_editor_test_assets "${CMAKE_CURRENT_BINARY_DIR}/editor-viewport-test-assets")
+    add_custom_target(noveltea_editor_viewport_test_assets
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory
+            "${NOVELTEA_EDITOR_SHADER_ASSET_ROOT}" "${_editor_test_assets}/editor-viewport"
+        DEPENDS noveltea-editor-shaders
+        VERBATIM)
+    add_dependencies(noveltea_editor_viewport_readback_verifier noveltea_editor_viewport_test_assets)
+    target_include_directories(noveltea_editor_viewport_readback_verifier PRIVATE
+        "${CMAKE_SOURCE_DIR}/engine/src")
+    target_compile_definitions(noveltea_editor_viewport_readback_verifier PRIVATE
+        NOVELTEA_TEST_RUNTIME_ASSET_ROOT="${NOVELTEA_RUNTIME_ASSET_ROOT}"
+        NOVELTEA_TEST_EDITOR_ASSET_ROOT="${_editor_test_assets}")
+    target_link_libraries(noveltea_editor_viewport_readback_verifier PRIVATE
+        noveltea_engine bgfx::bgfx Catch2::Catch2WithMain)
+    noveltea_attach_generated_shaders(noveltea_editor_viewport_readback_verifier)
+    noveltea_attach_runtime_assets(noveltea_editor_viewport_readback_verifier)
+    add_test(NAME noveltea_editor_viewport_readback_verifier
+        COMMAND noveltea_editor_viewport_readback_verifier)
+    set_tests_properties(noveltea_editor_viewport_readback_verifier PROPERTIES
+        LABELS "render;editor-viewport;readback")
+endif()
+
 add_test(
     NAME noveltea_shader_verify
     COMMAND "${CMAKE_COMMAND}"
@@ -1133,6 +1158,7 @@ foreach(_noveltea_test_target IN ITEMS
         noveltea_asset_telemetry_tests
         noveltea_tween_tests
         noveltea_render_backend_tests
+        noveltea_editor_viewport_readback_verifier
         noveltea_ui_tests
         noveltea_ui_backend_tests
         noveltea_sdl_cursor_smoke_tests

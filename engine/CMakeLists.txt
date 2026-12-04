@@ -65,6 +65,9 @@ target_link_libraries(noveltea_runtime
 noveltea_module_sources(NOVELTEA_PRESENTATION_FILES noveltea_presentation)
 add_library(noveltea_presentation STATIC ${NOVELTEA_PRESENTATION_FILES})
 noveltea_configure_internal_module(noveltea_presentation)
+target_compile_definitions(noveltea_presentation PUBLIC
+    NOVELTEA_ENABLE_EDITOR_VIEWPORT=$<BOOL:${NOVELTEA_ENABLE_EDITOR_VIEWPORT}>
+)
 target_link_libraries(noveltea_presentation
     PUBLIC
         noveltea_domain
@@ -129,6 +132,7 @@ if(NOVELTEA_ENABLE_DEVTOOLS)
 endif()
 target_compile_definitions(noveltea_engine PUBLIC
     NOVELTEA_ENABLE_DEVTOOLS=${NOVELTEA_ENABLE_DEVTOOLS_VALUE}
+    NOVELTEA_ENABLE_EDITOR_VIEWPORT=$<BOOL:${NOVELTEA_ENABLE_EDITOR_VIEWPORT}>
 )
 if(NOVELTEA_ENABLE_THREADS)
     set(NOVELTEA_ENABLE_THREADS_VALUE 1)

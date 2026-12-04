@@ -345,6 +345,97 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
                                      m_world_surface_program, m_white_texture, m_sampler);
 }
 
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+bool GeometrySubmission::editor_outline_ready() const noexcept
+{
+    return bgfx::isValid(bgfx::ProgramHandle{m_editor_mask_program}) &&
+           bgfx::isValid(bgfx::ProgramHandle{m_editor_outline_program}) &&
+           bgfx::isValid(bgfx::UniformHandle{m_editor_mask_uniform}) &&
+           bgfx::isValid(bgfx::UniformHandle{m_editor_outline_uniform});
+}
+
+bool GeometrySubmission::submit_editor_outline_depth(std::uint16_t view,
+                                                     const WorldMeshCommand& command)
+{
+    // Color writes are disabled. The negative marker selects a coverage
+    // threshold for blended geometry: solid texels occlude, holes and faint
+    // translucency do not. Opaque geometry uses the silhouette threshold.
+    const float channels[4]{command.transparent ? -1.f : 0.f, 0, 0, 0};
+    bgfx::setUniform(bgfx::UniformHandle{m_editor_mask_uniform}, channels);
+    return submit_indexed_world_mesh(*m_render_host, view, command, m_editor_mask_program,
+                                     m_editor_mask_program, m_white_texture, m_sampler,
+                                     BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL);
+}
+
+bool GeometrySubmission::submit_editor_outline_mask(std::uint16_t view,
+                                                    const WorldMeshCommand& command,
+                                                    const EditorWorldOutlineTarget& target,
+                                                    bool occluded)
+{
+    float channels[4]{};
+    channels[(target.read_only ? 2 : 0) + (occluded ? 1 : 0)] =
+        target.selected ? (target.hovered ? 1.0f : .8f) : .45f;
+    bgfx::setUniform(bgfx::UniformHandle{m_editor_mask_uniform}, channels);
+    const std::uint64_t state =
+        BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
+        (occluded ? BGFX_STATE_DEPTH_TEST_GREATER : BGFX_STATE_DEPTH_TEST_LEQUAL) |
+        BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_ONE) |
+        BGFX_STATE_BLEND_EQUATION(BGFX_STATE_BLEND_EQUATION_MAX);
+    return submit_indexed_world_mesh(*m_render_host, view, command, m_editor_mask_program,
+                                     m_editor_mask_program, m_white_texture, m_sampler, state);
+}
+
+void GeometrySubmission::submit_editor_outline_composite(std::uint16_t view, std::uint16_t texture,
+                                                         Vec2 texel_step,
+                                                         const PreparedQuadGeometry& geometry,
+                                                         RasterScissor clip)
+{
+    const float step[4]{texel_step.x, texel_step.y, 0, 0};
+    bgfx::setUniform(bgfx::UniformHandle{m_editor_outline_uniform}, step);
+    bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, bgfx::TextureHandle{texture},
+                     BGFX_SAMPLER_POINT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+    bgfx::setScissor(static_cast<std::uint16_t>(clip.x), static_cast<std::uint16_t>(clip.y),
+                     static_cast<std::uint16_t>(clip.width),
+                     static_cast<std::uint16_t>(clip.height));
+    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
+                   BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
+    m_render_host->pass(view).submit_transient(bgfx::ProgramHandle{m_editor_outline_program},
+                                               geometry.vertices, geometry.indices);
+}
+
+void GeometrySubmission::submit_editor_grid(std::uint16_t view, Rect viewport, RasterScissor clip,
+                                            const core::CameraMatrices& camera)
+{
+    if (clip.empty() || !bgfx::isValid(bgfx::ProgramHandle{m_editor_grid_program}))
+        return;
+    auto rotation = core::inverse_affine(camera.view);
+    if (!rotation)
+        return;
+    const auto& p = camera.projection;
+    const bool perspective = p[11] != 0;
+    const float near_clip = perspective ? p[14] / (p[10] - 1) : (p[14] + 1) / p[10];
+    const float far_clip = perspective ? p[14] / (p[10] + 1) : (p[14] - 1) / p[10];
+    const float eye[4]{(*rotation)[12], (*rotation)[13], (*rotation)[14], perspective ? 1.f : 0.f};
+    (*rotation)[12] = (*rotation)[13] = (*rotation)[14] = 0;
+    const float lens[4]{1 / p[0], 1 / p[5], near_clip, far_clip};
+    QuadCommand quad;
+    quad.rect = viewport;
+    PreparedQuadGeometry geometry;
+    if (!prepare_promotion(quad, geometry))
+        return;
+    bgfx::setUniform(bgfx::UniformHandle{m_editor_grid_rotation}, rotation->data());
+    bgfx::setUniform(bgfx::UniformHandle{m_editor_grid_camera}, eye);
+    bgfx::setUniform(bgfx::UniformHandle{m_editor_grid_lens}, lens);
+    bgfx::setScissor(static_cast<std::uint16_t>(clip.x), static_cast<std::uint16_t>(clip.y),
+                     static_cast<std::uint16_t>(clip.width),
+                     static_cast<std::uint16_t>(clip.height));
+    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
+                   BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
+    m_render_host->pass(view).submit_transient(bgfx::ProgramHandle{m_editor_grid_program},
+                                               geometry.vertices, geometry.indices);
+}
+#endif
+
 bool GeometrySubmission::prepare_promotion(const QuadCommand& command,
                                            PreparedQuadGeometry& geometry)
 {
@@ -592,6 +683,21 @@ void GeometrySubmission::initialize(const assets::AssetManager* assets,
     m_quad_program = shader_loader.load_program(SystemShader::Quad).idx;
     m_world_mesh_program = shader_loader.load_program(SystemShader::WorldMesh).idx;
     m_world_surface_program = shader_loader.load_program(SystemShader::WorldSurface).idx;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    const std::string editor_base =
+        "system:/editor-viewport/shaders/bgfx/" + std::string(shader_loader.shader_variant()) + "/";
+    m_editor_mask_program =
+        shader_loader.load_resolved_program(editor_base + "editor_outline_mask").idx;
+    m_editor_outline_program =
+        shader_loader.load_resolved_program(editor_base + "editor_outline_composite").idx;
+    m_editor_mask_uniform = bgfx::createUniform("u_editorMask", bgfx::UniformType::Vec4).idx;
+    m_editor_outline_uniform = bgfx::createUniform("u_editorOutline", bgfx::UniformType::Vec4).idx;
+    m_editor_grid_program = shader_loader.load_resolved_program(editor_base + "editor_grid").idx;
+    m_editor_grid_rotation =
+        bgfx::createUniform("u_editorGridRotation", bgfx::UniformType::Mat4).idx;
+    m_editor_grid_camera = bgfx::createUniform("u_editorGridCamera", bgfx::UniformType::Vec4).idx;
+    m_editor_grid_lens = bgfx::createUniform("u_editorGridLens", bgfx::UniformType::Vec4).idx;
+#endif
     m_video_alpha_program = shader_loader.load_program(SystemShader::VideoAlpha).idx;
     m_premultiplied_quad_program = shader_loader.load_program(SystemShader::PremultipliedQuad).idx;
     m_hotspot_alpha_program = shader_loader.load_program(SystemShader::HotspotAlpha).idx;
@@ -665,6 +771,19 @@ void GeometrySubmission::shutdown(const assets::AssetManager* assets)
         bgfx::destroy(bgfx::ProgramHandle{m_world_mesh_program});
     if (bgfx::isValid(bgfx::ProgramHandle{m_world_surface_program}))
         bgfx::destroy(bgfx::ProgramHandle{m_world_surface_program});
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    for (auto program : {m_editor_mask_program, m_editor_outline_program, m_editor_grid_program})
+        if (bgfx::isValid(bgfx::ProgramHandle{program}))
+            bgfx::destroy(bgfx::ProgramHandle{program});
+    for (auto uniform : {m_editor_mask_uniform, m_editor_outline_uniform, m_editor_grid_rotation,
+                         m_editor_grid_camera, m_editor_grid_lens})
+        if (bgfx::isValid(bgfx::UniformHandle{uniform}))
+            bgfx::destroy(bgfx::UniformHandle{uniform});
+    m_editor_mask_program = m_editor_outline_program = UINT16_MAX;
+    m_editor_mask_uniform = m_editor_outline_uniform = UINT16_MAX;
+    m_editor_grid_program = m_editor_grid_rotation = m_editor_grid_camera = m_editor_grid_lens =
+        UINT16_MAX;
+#endif
     if (bgfx::isValid(bgfx::ProgramHandle{m_video_alpha_program}))
         bgfx::destroy(bgfx::ProgramHandle{m_video_alpha_program});
     if (bgfx::isValid(bgfx::ProgramHandle{m_premultiplied_quad_program}))

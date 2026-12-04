@@ -101,10 +101,11 @@ describe('Stage viewport hover', () => {
       expect(deliver(next)).toBe(true);
       pointer('pointerleave', 600, 400);
       expect(element.style.cursor).toBe('default');
+      expect(send.mock.lastCall![0]).toMatchObject({ kind: 'hover-clear' });
       expect(deliver(next)).toBe(false);
       pointer('pointermove', 600, 400);
       frame();
-      expect(send).toHaveBeenCalledTimes(2);
+      expect(send).toHaveBeenCalledTimes(3);
       pointer('pointermove', 300, 300);
       frame();
       const third = { ...reply, hoverEpoch: send.mock.lastCall![0].hoverEpoch };

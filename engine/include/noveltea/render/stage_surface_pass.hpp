@@ -19,7 +19,30 @@ struct WorldMeshCommand {
     MaterialTextureSampler texture_sampler = MaterialTextureSampler::ClampLinear;
     bool transparent = false;
     std::optional<RenderSurface> surface_source;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    std::optional<core::StageOccurrenceId> editor_occurrence = std::nullopt;
+#endif
 };
+
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+struct EditorWorldOutlineTarget {
+    core::StageOccurrenceId occurrence;
+    bool selected = false;
+    bool hovered = false;
+    bool read_only = false;
+};
+
+// Identifies the exact generation of a screen-bound World output. Offscreen
+// producers and unrelated Stages must never receive editor paint.
+struct EditorWorldOverlayOutput {
+    RenderSurface output;
+    std::vector<EditorWorldOutlineTarget> targets;
+    std::optional<core::CameraMatrices> grid_camera;
+    // Projected, clipped wireframes, used only when this output's mask could
+    // not be completed. Keep them in the output's ordered composition.
+    QuadBatch fallback;
+};
+#endif
 
 // Commands arrive in the evaluated Stage's draw order, not device sort order.
 struct WorldMeshBatch {

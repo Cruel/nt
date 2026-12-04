@@ -491,8 +491,170 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
         if (!initialized(submission.target->surface))
             m_initialized_stage_surfaces.push_back(submission.target->surface);
     }
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    if (!preflight && !m_retained_stage_sample)
+        submit_editor_masks(passes, submissions);
+#endif
     return Result::success();
 }
+
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+void StageSurfaceExecutor::set_editor_world_overlays(std::vector<EditorWorldOverlayOutput> outputs)
+{
+    m_editor_overlays = std::move(outputs);
+}
+
+void StageSurfaceExecutor::draw_editor_world_grid(RenderSurface output, Rect viewport,
+                                                  std::uint16_t view, RasterScissor clip)
+{
+    const auto request =
+        std::ranges::find(m_editor_overlays, output, &EditorWorldOverlayOutput::output);
+    if (request != m_editor_overlays.end() && request->grid_camera &&
+        world_transient_capacity(64 + 5 * (RenderSurfacePool::capacity + 1),
+                                 96 + 6 * (RenderSurfacePool::capacity + 1)))
+        m_geometry.submit_editor_grid(view, viewport, clip, *request->grid_camera);
+}
+
+void StageSurfaceExecutor::submit_editor_masks(
+    std::span<const StageSurfacePass> passes,
+    std::span<const std::optional<std::size_t>> submissions)
+{
+    if (m_editor_overlays.empty() || !m_geometry.editor_outline_ready())
+        return;
+    // All critical runtime submissions and promotions have reserved their
+    // resources first. Masks are disposable and never replace retained pixels.
+    for (std::size_t index = 0; index < passes.size(); ++index) {
+        const auto& pass = passes[index];
+        const auto* world = std::get_if<WorldMeshBatch>(&pass.content);
+        if (!world || !submissions[index] || m_stage_producer_count >= stage_producer_capacity)
+            continue;
+        const auto request = std::ranges::find(m_editor_overlays, pass.target->surface,
+                                               &EditorWorldOverlayOutput::output);
+        if (request == m_editor_overlays.end() || request->targets.empty())
+            continue;
+        const auto target_for = [&](const WorldMeshCommand& command) {
+            return std::ranges::find_if(request->targets, [&](const auto& target) {
+                return command.editor_occurrence == target.occurrence &&
+                       (target.selected || target.hovered);
+            });
+        };
+        if (std::ranges::none_of(world->commands, [&](const auto& command) {
+                return target_for(command) != request->targets.end();
+            }))
+            continue;
+        // Reserve room for ordinary Stage composites even if an editor mask
+        // would otherwise exhaust the transient budget.
+        std::uint64_t vertices = 64 + 5 * RenderSurfacePool::capacity;
+        std::uint64_t indices = 96 + 6 * RenderSurfacePool::capacity;
+        for (const auto& command : world->commands) {
+            const bool outlined = target_for(command) != request->targets.end();
+            const unsigned draws = 1 + (outlined ? 2 : 0);
+            const bool box = std::holds_alternative<core::InputBox>(command.shape);
+            vertices += draws * (box ? 25 : 5);
+            indices += draws * (box ? 36 : 6);
+        }
+        if (!world_transient_capacity(vertices, indices))
+            continue;
+        // WebGL2 cannot attach the runtime write-only depth renderbuffer to
+        // the mask framebuffer. Replay the exact admitted output geometry in
+        // a single sequential editor view, with alpha-tested depth first.
+        const auto mask = m_render_host->create_color_depth_surface(pass.target->extent);
+        if (!mask)
+            continue;
+        const auto view =
+            static_cast<std::uint16_t>(stage_producer_begin + 2 * m_stage_producer_count++);
+        m_editor_masks.push_back({pass.target->surface, mask.value(), pass.target->extent, false});
+        RenderPassDeclaration declaration{mask.value(), {}, view, view};
+        for (const auto& command : world->commands)
+            if (command.surface_source &&
+                std::ranges::find(declaration.inputs, *command.surface_source) ==
+                    declaration.inputs.end())
+                declaration.inputs.push_back(*command.surface_source);
+        if (!m_render_host->declare_passes(std::span{&declaration, 1}) ||
+            !m_render_host->pass(view).set_target(mask.value()))
+            continue;
+        bgfx::setViewRect(view, 0, 0, pass.target->extent.width, pass.target->extent.height);
+        bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
+        bgfx::setViewClear(view, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x00000000, 1.0f);
+        m_render_host->pass(view).set_camera(world->camera);
+        touch_spatial_view(view);
+        bool complete = true;
+        for (const auto& command : world->commands) {
+            if (!m_geometry.submit_editor_outline_depth(view, command)) {
+                bgfx::discard();
+                complete = false;
+                break;
+            }
+        }
+        if (!complete)
+            continue;
+        for (const auto& command : world->commands) {
+            const auto target = target_for(command);
+            if (target == request->targets.end())
+                continue;
+            if (!m_geometry.submit_editor_outline_mask(view, command, *target, false) ||
+                !m_geometry.submit_editor_outline_mask(view, command, *target, true)) {
+                bgfx::discard();
+                complete = false;
+                break;
+            }
+        }
+        m_editor_masks.back().complete = complete;
+    }
+}
+
+void StageSurfaceExecutor::draw_editor_world_outline(RenderSurface output, Rect viewport,
+                                                     std::uint16_t view, RasterScissor clip)
+{
+    if (clip.empty())
+        return;
+    const auto fallback = [&] {
+        const auto request =
+            std::ranges::find(m_editor_overlays, output, &EditorWorldOverlayOutput::output);
+        if (request == m_editor_overlays.end() || request->fallback.commands().empty())
+            return;
+        const auto count = request->fallback.commands().size();
+        if (world_transient_capacity(64 + 5 * (RenderSurfacePool::capacity + count),
+                                     96 + 6 * (RenderSurfacePool::capacity + count)))
+            m_geometry.submit_batch(request->fallback, view, 1, clip);
+    };
+    const auto mask = std::ranges::find(m_editor_masks, output, &EditorMask::output);
+    if (mask == m_editor_masks.end() || !mask->complete)
+        return fallback();
+    const auto texture = m_render_host->sampler_texture(mask->color, view);
+    if (!texture)
+        return fallback();
+    if (!world_transient_capacity(64 + 5 * (RenderSurfacePool::capacity + 1),
+                                  96 + 6 * (RenderSurfacePool::capacity + 1)))
+        return fallback();
+    QuadCommand quad;
+    quad.rect = viewport;
+    quad.uv = RenderHost::surface_uv();
+    PreparedQuadGeometry geometry;
+    if (!m_geometry.prepare_promotion(quad, geometry))
+        return fallback();
+    // Two logical screen pixels, independent of capped World raster or HiDPI.
+    const auto logical = m_presentation.viewport.host_logical_rect;
+    const auto reference = m_presentation.reference.size;
+    const Vec2 texel_step{
+        std::max(1.f / mask->extent.width,
+                 2.f * reference.width / (std::max(1, logical.width) * viewport.width)),
+        std::max(1.f / mask->extent.height,
+                 2.f * reference.height / (std::max(1, logical.height) * viewport.height))};
+    m_geometry.submit_editor_outline_composite(view, texture.value().idx, texel_step, geometry,
+                                               clip);
+    m_editor_outlined_outputs.push_back(output);
+}
+
+void StageSurfaceExecutor::release_editor_masks()
+{
+    for (const auto& mask : m_editor_masks)
+        (void)m_render_host->release_surface(mask.color);
+    m_editor_masks.clear();
+    m_editor_outlined_outputs.clear();
+    m_editor_overlays.clear();
+}
+#endif
 
 void StageSurfaceExecutor::touch_spatial_view(std::uint16_t view)
 {
@@ -502,6 +664,9 @@ void StageSurfaceExecutor::touch_spatial_view(std::uint16_t view)
 
 void StageSurfaceExecutor::end_frame()
 {
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    release_editor_masks();
+#endif
     m_stage_producer_count = 0;
     m_stage_surface_submissions.clear();
     std::erase_if(m_initialized_stage_surfaces,
@@ -514,6 +679,9 @@ void StageSurfaceExecutor::end_frame()
 
 void StageSurfaceExecutor::shutdown()
 {
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    release_editor_masks();
+#endif
     m_stage_producer_count = 0;
     m_stage_surface_submissions.clear();
     m_initialized_stage_surfaces.clear();

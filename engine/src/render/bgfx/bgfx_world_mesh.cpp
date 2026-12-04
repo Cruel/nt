@@ -24,7 +24,12 @@ bgfx::VertexLayout mesh_vertex_layout()
 
 bool submit_indexed_world_mesh(RenderHost& host, bgfx::ViewId view, const WorldMeshCommand& command,
                                std::uint16_t mesh_program, std::uint16_t surface_program,
-                               std::uint16_t white_texture, std::uint16_t sampler)
+                               std::uint16_t white_texture, std::uint16_t sampler
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+                               ,
+                               std::optional<std::uint64_t> editor_state
+#endif
+)
 {
     auto texture =
         bgfx::TextureHandle{command.texture.valid() ? command.texture.handle : white_texture};
@@ -87,6 +92,10 @@ bool submit_indexed_world_mesh(RenderHost& host, bgfx::ViewId view, const WorldM
         state |= BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA);
     else
         state |= BGFX_STATE_WRITE_Z;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    if (editor_state)
+        state = *editor_state;
+#endif
     bgfx::setState(state);
     bgfx::setScissor(UINT16_MAX);
     host.pass(view).submit_transient(program, tvb, tib);
