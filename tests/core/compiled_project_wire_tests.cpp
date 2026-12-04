@@ -157,6 +157,23 @@ TEST_CASE("Compiled Composition contracts decode and reject private overrides", 
     CHECK(std::ranges::any_of(project.error(), [](const Diagnostic& d) {
         return d.json_pointer == "/stages/0/nodes/0/inputs/body.visible";
     }));
+    // Wire record order is not a semantic constraint. The domain sorts IDs,
+    // but errors still identify the actual offending wire array position.
+    document["stages"].push_back(
+        {{"id", "before"}, {"space", "canvas-2d"}, {"nodes", nlohmann::json::array()}});
+    project = decode_compiled_project(document);
+    REQUIRE_FALSE(project);
+    CHECK(std::ranges::any_of(project.error(), [](const Diagnostic& d) {
+        return d.json_pointer == "/stages/0/nodes/0/inputs/body.visible";
+    }));
+    document["stages"][0]["nodes"][0]["inputs"].erase("body.visible");
+    document["compositions"][0]["inputs"]["shown"]["default"] = "not a boolean";
+    document["compositions"].push_back({{"id", "before"}, {"nodes", nlohmann::json::array()}});
+    project = decode_compiled_project(document);
+    REQUIRE_FALSE(project);
+    CHECK(std::ranges::any_of(project.error(), [](const Diagnostic& d) {
+        return d.json_pointer == "/compositions/0/inputs/shown/default";
+    }));
 }
 
 TEST_CASE("Compiled Motion Tracks decode standalone and inline channels strictly", "[spatial]")
