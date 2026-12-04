@@ -100,7 +100,6 @@ export function StageViewportInputSurface({
         return;
       sendStageInput({ ...input, configurationId: current.configurationId, routeId });
     };
-    const leave = resetHover;
     const point = (event: MouseEvent): [number, number] => {
       const bounds = element.getBoundingClientRect();
       return [
@@ -294,7 +293,7 @@ export function StageViewportInputSurface({
     };
     element.addEventListener('pointerdown', down);
     element.addEventListener('pointermove', hover);
-    element.addEventListener('pointerleave', leave);
+    element.addEventListener('pointerleave', resetHover);
     owner.addEventListener('pointermove', move, { passive: false });
     owner.addEventListener('pointerup', up);
     owner.addEventListener('pointercancel', canceled);
@@ -316,7 +315,7 @@ export function StageViewportInputSurface({
       hoverResetRef.current = undefined;
       element.removeEventListener('pointerdown', down);
       element.removeEventListener('pointermove', hover);
-      element.removeEventListener('pointerleave', leave);
+      element.removeEventListener('pointerleave', resetHover);
       owner.removeEventListener('pointermove', move);
       owner.removeEventListener('pointerup', up);
       owner.removeEventListener('pointercancel', canceled);
