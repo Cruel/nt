@@ -784,6 +784,8 @@ Idle Edit keys Q/W/E/R select tools, T changes orientation, V changes Canvas
 Pivot Edit, F frames selection (or visible nodes), and Escape cancels or clears
 selection. Multi-selection uses a World-oriented Move gesture only.
 Frame fits native evaluated bounds with a 15% inset on each viewport edge;
+empty-selection fitting honors sampled motion visibility, including hidden
+ancestors. An explicitly selected occurrence remains eligible for framing.
 Canvas Reset view fits the reference canvas with unit zoom and zero
 pan/rotation, and World Reset view restores the authored camera. Workspace
 camera views follow stable authored camera addresses within
@@ -824,7 +826,9 @@ The optional snap configuration carries enabled, moveStep, rotateStepDeg,
 and scaleStep (strictly positive finite native floats). Ctrl/Cmd inverts
 snapping for the current sample. The native overlay applies precision,
 quantization, constraints and bounds/scale clamping to the disposable
-gesture. Drag begin and throttled updates carry optional handle, deltaSummary
+gesture. Normalized bounds convert their dimensionless deltas through the
+evaluated Canvas axes to logical snap units before applying constraints.
+Drag begin and throttled updates carry optional handle, deltaSummary
 and localFallback metadata; the React input surface displays these without
 main-process IPC or an engine text overlay.
 

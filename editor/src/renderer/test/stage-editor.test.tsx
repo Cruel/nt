@@ -1262,6 +1262,43 @@ describe('Stage editor viewport command boundary', () => {
     expect(useCommandStore.getState().history.entries).toHaveLength(0);
   });
 
+  it.each(['canvas-2d', 'world-3d'] as const)(
+    'restores Rotate, Scale and Pivot after a multi-selection in %s',
+    async (space) => {
+      const project = createAuthoringProject();
+      project.stages.hall = {
+        id: 'hall',
+        label: 'Hall',
+        data: {
+          kind: 'stage',
+          space,
+          nodes: [{ id: 'sprite' }, { id: 'other' }],
+        },
+      };
+      admitNativeRendererCommandFixture(project);
+      render(<StageEditor tab={tab} />);
+      fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      await editConfiguration();
+      for (const tool of ['rotate', 'scale', space === 'canvas-2d' ? 'Pivot Edit' : 'pivot']) {
+        fireEvent.click(screen.getByRole('button', { name: tool }));
+        expect(screen.getByRole('button', { name: tool }).getAttribute('aria-pressed')).toBe(
+          'true',
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'other' }), { shiftKey: true });
+        expect(screen.getByRole('button', { name: 'move' }).getAttribute('aria-pressed')).toBe(
+          'true',
+        );
+        expect(screen.getByRole('button', { name: tool })).toBeDisabled();
+        fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+        expect(screen.getByRole('button', { name: tool }).getAttribute('aria-pressed')).toBe(
+          'true',
+        );
+      }
+      expect(useCommandStore.getState().history.entries).toHaveLength(0);
+    },
+  );
+
   it('commits rotation and scale as independent undoable local transform changes', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));

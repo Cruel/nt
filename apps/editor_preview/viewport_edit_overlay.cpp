@@ -536,10 +536,27 @@ bool frame_workspace(core::StageViewOverride& view, Rect viewport, std::span<con
 
 namespace {
 bool frame_node(const core::MountedStage& stage, const core::MountedStageNode& node,
-                std::span<const core::StageNodeAddress> selection)
+                std::span<const core::StageNodeAddress> selection,
+                const std::map<core::StageOccurrenceId, bool>& visibility)
 {
-    return selection.empty() ? core::stage_node_visible(stage, node)
-                             : std::ranges::find(selection, node.key.address) != selection.end();
+    if (!selection.empty())
+        return std::ranges::find(selection, node.key.address) != selection.end();
+    // The sampled motion visibility overrides authoring visibility at every
+    // ancestor, exactly as evaluate_canvas_output/evaluate_world_output do.
+    const auto* current = &node;
+    while (current) {
+        const auto override = visibility.find(current->occurrence);
+        if (!(override == visibility.end() ? current->visible : override->second))
+            return false;
+        if (!current->parent)
+            return true;
+        const auto parent =
+            std::ranges::find(stage.nodes, *current->parent, &core::MountedStageNode::occurrence);
+        if (parent == stage.nodes.end())
+            return false;
+        current = &*parent;
+    }
+    return false;
 }
 
 void append_box(std::vector<Vec3>& points, const core::Mat4& world, Vec3 lo, Vec3 hi)
@@ -580,7 +597,8 @@ void ensure_extent(std::vector<Vec3>& points, const core::EvaluatedStageNode& po
 
 std::optional<core::StageViewOverride>
 frame_canvas_selection(const core::MountedStage& stage, const core::CanvasStageOutputFrame& output,
-                       std::span<const core::StageNodeAddress> selection)
+                       std::span<const core::StageNodeAddress> selection,
+                       const std::map<core::StageOccurrenceId, bool>& visibility)
 {
     struct Point {
         Vec3 world;
@@ -590,7 +608,7 @@ frame_canvas_selection(const core::MountedStage& stage, const core::CanvasStageO
     std::vector<Point> points;
     const auto& lens = output.projection;
     for (const auto& node : stage.nodes) {
-        if (!frame_node(stage, node, selection))
+        if (!frame_node(stage, node, selection, visibility))
             continue;
         const auto pose = std::ranges::find(output.evaluated_nodes, node.occurrence,
                                             &core::EvaluatedStageNode::occurrence);
@@ -663,11 +681,12 @@ frame_canvas_selection(const core::MountedStage& stage, const core::CanvasStageO
 
 std::optional<core::StageViewOverride>
 frame_world_selection(const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
-                      std::span<const core::StageNodeAddress> selection)
+                      std::span<const core::StageNodeAddress> selection,
+                      const std::map<core::StageOccurrenceId, bool>& visibility)
 {
     std::vector<Vec3> points;
     for (const auto& node : stage.nodes) {
-        if (!frame_node(stage, node, selection))
+        if (!frame_node(stage, node, selection, visibility))
             continue;
         const auto pose = std::ranges::find(output.evaluated_nodes, node.occurrence,
                                             &core::EvaluatedStageNode::occurrence);
@@ -1052,13 +1071,29 @@ bool ViewportEditOverlay::begin_canvas_resize(const core::MountedStage& stage,
     const auto bounds = displayed_bounds(occurrence, generation).value_or(*node->canvas_bounds);
     if (!inverse || !resize_canvas_rect(bounds, corner, {}, normalized))
         return false;
+    Vec2 snap_units_per_local{1, 1};
+    if (normalized) {
+        // A normalized rectangle is dimensionless. Convert its local axes
+        // to logical Canvas units before quantizing the pointer displacement.
+        const auto pose = std::ranges::find(output.evaluated_nodes, occurrence,
+                                            &core::EvaluatedStageNode::occurrence);
+        if (pose == output.evaluated_nodes.end())
+            return false;
+        const auto x = core::transform_vector(pose->transform.world, {1, 0, 0});
+        const auto y = core::transform_vector(pose->transform.world, {0, 1, 0});
+        snap_units_per_local = {std::hypot(x.x, x.y), std::hypot(y.x, y.y)};
+        if (!std::isfinite(snap_units_per_local.x) || snap_units_per_local.x <= 0 ||
+            !std::isfinite(snap_units_per_local.y) || snap_units_per_local.y <= 0)
+            return false;
+    }
     m_resize = Resize{{node->authored, occurrence, bounds},
                       bounds,
                       pointer,
                       *inverse,
                       corner,
                       generation,
-                      normalized};
+                      normalized,
+                      snap_units_per_local};
     return true;
 }
 
@@ -1245,8 +1280,10 @@ std::optional<ViewportEditOverlay::Readout> ViewportEditOverlay::readout() const
     char summary[192];
     if (m_resize) {
         const auto& r = m_resize->sample.bounds;
+        constexpr std::array corners{"NW", "NE", "SW", "SE", "N", "E", "S", "W"};
         std::snprintf(summary, sizeof(summary), "%.2f × %.2f", r.width, r.height);
-        return Readout{"Resize", summary, false};
+        return Readout{std::string("Resize · ") + corners[static_cast<int>(m_resize->corner)],
+                       summary, false};
     }
     if (m_drags.empty())
         return std::nullopt;
@@ -1255,7 +1292,7 @@ std::optional<ViewportEditOverlay::Readout> ViewportEditOverlay::readout() const
     constexpr std::array axes{"Free", "X", "Y", "Z", "XY", "XZ", "YZ", "View"};
     constexpr std::array tools{"Select", "Move", "Rotate", "Scale", "Pivot"};
     auto handle = std::string(tools[static_cast<int>(operation.tool)]) + " · " +
-                  axes[static_cast<int>(operation.axis)];
+                  axes[static_cast<int>(d.readout_axis.value_or(operation.axis))];
     if (operation.tool == EditTool::Rotate)
         std::snprintf(summary, sizeof(summary), "%+.2f°", d.angle_degrees);
     else if (operation.tool == EditTool::Scale) {
@@ -1282,8 +1319,17 @@ bool ViewportEditOverlay::update(Vec2 pointer, std::uint64_t generation, CanvasM
             m_resize->reference_to_local,
             {pointer.x - m_resize->start.x, pointer.y - m_resize->start.y, 0});
         const auto snap = m_snap.value_or(ViewportSnapConfig{false, 8, 15, .1f});
-        if (snap.enabled != modifiers.ctrl_or_cmd && !m_resize->normalized)
-            delta = quantize(delta, snap.move_step);
+        if (snap.enabled != modifiers.ctrl_or_cmd) {
+            const auto snap_axis = [&](float value, float units) {
+                // Keep the unit conversion in double so tiny positive steps
+                // and large evaluated axes cannot overflow the ratio.
+                return static_cast<float>(
+                    std::round(static_cast<double>(value) * units / snap.move_step) *
+                    snap.move_step / units);
+            };
+            delta.x = snap_axis(delta.x, m_resize->snap_units_per_local.x);
+            delta.y = snap_axis(delta.y, m_resize->snap_units_per_local.y);
+        }
         const auto bounds = resize_canvas_rect(m_resize->original, m_resize->corner,
                                                {delta.x, delta.y}, m_resize->normalized, modifiers);
         if (!bounds)
@@ -1331,6 +1377,7 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer, CanvasModifiers mod
     const bool snapping = snap.enabled != modifiers.ctrl_or_cmd;
     const bool fine = modifiers.shift && (d.operation.tool == EditTool::Rotate ||
                                           (d.world && d.operation.axis != EditAxis::Free));
+    d.readout_axis.reset();
     if (d.operation.compensated_pivot) {
         if (d.world)
             return false;
@@ -1551,6 +1598,7 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer, CanvasModifiers mod
         auto axis = d.operation.axis;
         if (!d.world && axis == EditAxis::Free && modifiers.shift)
             axis = std::abs(components.x) >= std::abs(components.y) ? EditAxis::X : EditAxis::Y;
+        d.readout_axis = axis;
         if (axis == EditAxis::X || axis == EditAxis::XZ || axis == EditAxis::Z)
             components.y = 0;
         if (axis == EditAxis::Y || axis == EditAxis::YZ || axis == EditAxis::Z)

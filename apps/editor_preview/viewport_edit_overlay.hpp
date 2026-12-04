@@ -56,10 +56,12 @@ struct ViewportSnapConfig {
                                    std::span<const Vec3> points);
 [[nodiscard]] std::optional<core::StageViewOverride>
 frame_canvas_selection(const core::MountedStage& stage, const core::CanvasStageOutputFrame& output,
-                       std::span<const core::StageNodeAddress> selection);
+                       std::span<const core::StageNodeAddress> selection,
+                       const std::map<core::StageOccurrenceId, bool>& visibility = {});
 [[nodiscard]] std::optional<core::StageViewOverride>
 frame_world_selection(const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
-                      std::span<const core::StageNodeAddress> selection);
+                      std::span<const core::StageNodeAddress> selection,
+                      const std::map<core::StageOccurrenceId, bool>& visibility = {});
 [[nodiscard]] bool navigate_workspace(core::StageViewOverride& view, Rect viewport,
                                       WorkspaceCameraAction action, Vec3 delta,
                                       std::optional<Vec3> orbit_target = std::nullopt,
@@ -233,6 +235,7 @@ private:
         float canvas_angle = 0;
         float previous_canvas_angle = 0;
         std::optional<Vec2> canvas_scale_direction;
+        std::optional<EditAxis> readout_axis;
     };
     [[nodiscard]] bool update_drag(Drag& drag, Vec2 pointer, CanvasModifiers modifiers);
     [[nodiscard]] static core::TransformOverride sample_drag(const Drag& drag);
@@ -249,6 +252,7 @@ private:
         BoundsCorner corner;
         std::uint64_t generation;
         bool normalized;
+        Vec2 snap_units_per_local{1, 1};
     };
     std::optional<Resize> m_resize;
 };

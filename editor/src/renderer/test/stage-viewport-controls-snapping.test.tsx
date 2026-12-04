@@ -128,4 +128,44 @@ describe('Stage Edit controls and native snapping', () => {
     hide();
     expect(screen.queryByText('Move · Free')).toBeNull();
   });
+
+  it.each(['blur', 'pointercancel', 'visibilitychange'] as const)(
+    'clears Fly ownership and its scheduled animation on %s',
+    (reason) => {
+      const { send, element, pointer, hide } = setup();
+      const cancelled = vi.spyOn(window, 'cancelAnimationFrame');
+      const onTool = vi.fn();
+      window.addEventListener('noveltea:stage-tool', onTool);
+      try {
+        pointer('pointerdown', 2, 2);
+        fireEvent.keyDown(element, { key: 'w' });
+        expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'fly' }));
+        if (reason === 'blur') fireEvent.blur(element);
+        else if (reason === 'pointercancel') pointer('pointercancel', 2, 0);
+        else {
+          const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+          fireEvent(document, new Event('visibilitychange'));
+          hidden.mockRestore();
+        }
+        expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'cancel' }));
+        expect(cancelled).toHaveBeenCalled();
+        // The same keys now choose tools; no stale held movement is emitted.
+        fireEvent.keyDown(element, { key: 'e' });
+        expect(onTool).toHaveBeenCalledWith(
+          expect.objectContaining({
+            detail: expect.objectContaining({ tool: 'rotate' }),
+          }),
+        );
+        pointer('pointerdown', 2, 2);
+        fireEvent.keyDown(element, { key: 'd' });
+        expect(send).toHaveBeenLastCalledWith(
+          expect.objectContaining({ kind: 'fly', delta: [1, 0, 0] }),
+        );
+        hide();
+      } finally {
+        cancelled.mockRestore();
+        window.removeEventListener('noveltea:stage-tool', onTool);
+      }
+    },
+  );
 });

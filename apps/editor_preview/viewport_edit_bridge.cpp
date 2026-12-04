@@ -1344,8 +1344,10 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_camera(const char* action, float x, f
                 continue;
             auto fitted =
                 output.world
-                    ? frame_world_selection(*stage, output.world->geometry, selected_addresses)
-                    : frame_canvas_selection(*stage, output.geometry, selected_addresses);
+                    ? frame_world_selection(*stage, output.world->geometry, selected_addresses,
+                                            frame->ambient_samples.eval.visibility)
+                    : frame_canvas_selection(*stage, output.geometry, selected_addresses,
+                                             frame->ambient_samples.eval.visibility);
             if (fitted)
                 workspace_views.insert_or_assign(output.geometry.camera, std::move(*fitted));
             else if (selected_addresses.empty())

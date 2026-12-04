@@ -278,6 +278,8 @@ TEST_CASE("Canvas marquee and bounds resize share projected authored geometry", 
     const auto start = (*outline)[2];
     REQUIRE(overlay.begin_canvas_resize(stage, output.value(), node.occurrence, start,
                                         BoundsCorner::SouthEast, 1));
+    REQUIRE(overlay.readout());
+    CHECK(overlay.readout()->handle == "Resize · SE");
     REQUIRE(overlay.update({start.x + 10, start.y + 10}, 1));
     const auto release = overlay.promote_bounds("bounds", 1);
     REQUIRE(release);
@@ -667,7 +669,7 @@ TEST_CASE("Canvas move snaps in world and local frames before dominant-axis lock
     REQUIRE(overlay.update({70, 62}, 7, {true, false, false}));
     check_displacement(16, 0);
     REQUIRE(overlay.readout());
-    CHECK(overlay.readout()->handle == "Move · Free");
+    CHECK(overlay.readout()->handle == "Move · X");
     overlay.cancel();
     REQUIRE(overlay.begin_canvas_move(stage, output.value(), child->occurrence, {50, 50}, 7,
                                       {EditTool::Move, EditAxis::X, EditOrientation::Local}));
@@ -932,6 +934,23 @@ TEST_CASE("Canvas rotation and scale are local under nonuniform parent scale", "
     CHECK_FALSE(scale.rotation);
     REQUIRE(overlay.release(2));
     CHECK(child->authored_transform.scale == Vec3{1, 1, 1});
+
+    REQUIRE(
+        overlay.set_snap_config(noveltea::editor_preview::ViewportSnapConfig{true, 8, 15, .1f}));
+    REQUIRE(overlay.begin_canvas_move(stage, output.value(), child->occurrence,
+                                      along({1, 0, 0}, 10), 3, {EditTool::Rotate, EditAxis::Z}));
+    REQUIRE(overlay.update(along({0, 1, 0}, 10), 3, {.shift = true}));
+    CHECK(authored_euler(*overlay.samples(3).at(child->occurrence).rotation).z == Approx(15));
+    REQUIRE(overlay.update(along({0, 1, 0}, 10), 3, {.shift = true, .ctrl_or_cmd = true}));
+    CHECK(authored_euler(*overlay.samples(3).at(child->occurrence).rotation).z == Approx(9));
+    overlay.cancel();
+    REQUIRE(overlay.begin_canvas_move(stage, output.value(), child->occurrence,
+                                      {center.x, center.y}, 4, {EditTool::Scale, EditAxis::X}));
+    REQUIRE(overlay.update(along({1, 0, 0}, 25), 4));
+    CHECK(overlay.samples(4).at(child->occurrence).scale->x == Approx(1.6f));
+    REQUIRE(overlay.update(along({1, 0, 0}, 25), 4, {.ctrl_or_cmd = true}));
+    CHECK(overlay.samples(4).at(child->occurrence).scale->x == Approx(std::exp(.5f)));
+    overlay.cancel();
 }
 
 TEST_CASE("Canvas Pivot Edit preserves projected pixels under parallax and pending releases",
@@ -1482,6 +1501,144 @@ TEST_CASE("Frame selection fits points behind the camera with a fifteen percent 
     CHECK(transform_point(*view, {20, 10, 0}).x == Approx(30));
     CHECK(transform_point(*view, {60, 30, 0}).x == Approx(170));
     CHECK_FALSE(frame_workspace(canvas, viewport, {}));
+}
+
+TEST_CASE("Frame selection consumes evaluated bounds, parallax and sampled visibility",
+          "[viewport-edit]")
+{
+    using noveltea::editor_preview::frame_canvas_selection;
+    using noveltea::editor_preview::frame_world_selection;
+    const Rect viewport{10, 20, 200, 100};
+    Fixture fixture;
+    auto snapshot = fixture.occurrences.snapshot();
+    auto& stage = snapshot.stages.front();
+    auto child = std::ranges::find(stage.nodes, fixture.child, &MountedStageNode::key);
+    REQUIRE(child != stage.nodes.end());
+    auto camera = std::ranges::find(stage.nodes, snapshot.outputs.front().camera,
+                                    &MountedStageNode::occurrence);
+    REQUIRE(camera != stage.nodes.end());
+    auto& visual = std::get<Visual>(child->attachments.front());
+    visual.bounds = {-50, -30, 100, 60};
+    child->canvas.zpos = 70;
+    child->canvas.zzoom = false;
+    auto output = evaluate_canvas_output(stage, snapshot.outputs.front(), viewport, {});
+    REQUIRE(output);
+    const std::array selection{child->key.address};
+    const auto fitted = frame_canvas_selection(stage, output.value(), selection);
+    REQUIRE(fitted);
+    auto reframed =
+        evaluate_canvas_output(stage, snapshot.outputs.front(), viewport, {}, {}, {}, &*fitted);
+    REQUIRE(reframed);
+    REQUIRE(reframed.value().sprites.size() == 1);
+    for (auto p : reframed.value().sprites.front().corners) {
+        CHECK(p.x >= viewport.x + .15f * viewport.width - .001f);
+        CHECK(p.x <= viewport.x + .85f * viewport.width + .001f);
+        CHECK(p.y >= viewport.y + .15f * viewport.height - .001f);
+        CHECK(p.y <= viewport.y + .85f * viewport.height + .001f);
+    }
+    const std::array group{child->key.address, camera->key.address};
+    REQUIRE(frame_canvas_selection(stage, output.value(), group));
+    // A Camera with no renderable bounds has the deterministic 64-unit radius.
+    const std::array camera_only{camera->key.address};
+    const auto camera_fit = frame_canvas_selection(stage, output.value(), camera_only);
+    REQUIRE(camera_fit);
+    CHECK(std::get<Canvas2D>(camera_fit->projection).zoom == Approx(70.f / 128.f));
+    // Motion visibility, including inherited hiding, determines empty-selection
+    // framing; an explicit selection still remains frameable.
+    StageEvaluationSamples samples;
+    for (const auto& node : stage.nodes)
+        samples.visibility[node.occurrence] = false;
+    output = evaluate_canvas_output(stage, snapshot.outputs.front(), viewport, {}, samples);
+    REQUIRE(output);
+    CHECK_FALSE(frame_canvas_selection(stage, output.value(), {}, samples.visibility));
+    REQUIRE(frame_canvas_selection(stage, output.value(), camera_only, samples.visibility));
+
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("frame-world");
+    StageNode world_camera{.id = id<StageNodeId>("camera")};
+    StageNode mesh{.id = id<StageNodeId>("mesh")};
+    mesh.transform.position = {40, 20, 100};
+    mesh.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Box, .size = {4, 8, 6}});
+    const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("main")},
+                           stage_id};
+    for (const CameraProjection projection : {CameraProjection{Perspective3D{60, .1f, 10}},
+                                              CameraProjection{Orthographic3D{10, .1f, 10}}}) {
+        world_camera.attachments = {Camera{projection}};
+        source.stages.insert_or_assign(stage_id,
+                                       Stage{stage_id,
+                                             StageSpace::World3D,
+                                             {world_camera, mesh},
+                                             {{{{}, {world_camera.id}}, ViewportOutput{}}}});
+        StageOccurrences occurrences;
+        REQUIRE(occurrences.recompose(source, {mount}));
+        const auto& world_snapshot = occurrences.snapshot();
+        const auto& world_stage = world_snapshot.stages.front();
+        const auto* mounted_mesh = occurrences.resolve(StageNodeKey{mount.key, {{}, {mesh.id}}});
+        REQUIRE(mounted_mesh);
+        const auto world_output =
+            evaluate_world_output(world_stage, world_snapshot.outputs.front(), viewport, {});
+        REQUIRE(world_output);
+        const std::array world_selection{mounted_mesh->key.address};
+        const auto world_fit =
+            frame_world_selection(world_stage, world_output.value(), world_selection);
+        REQUIRE(world_fit);
+        const auto framed = evaluate_world_output(world_stage, world_snapshot.outputs.front(),
+                                                  viewport, {}, {}, {}, &*world_fit);
+        REQUIRE(framed);
+        for (int i = 0; i < 8; ++i) {
+            const Vec3 point{40 + (i & 1 ? 2.f : -2.f), 20 + (i & 2 ? 4.f : -4.f),
+                             100 + (i & 4 ? 3.f : -3.f)};
+            const auto p = project_world_point(framed.value(), point);
+            REQUIRE(p);
+            CHECK(p->x >= viewport.x + .15f * viewport.width - .001f);
+            CHECK(p->x <= viewport.x + .85f * viewport.width + .001f);
+            CHECK(p->y >= viewport.y + .15f * viewport.height - .001f);
+            CHECK(p->y <= viewport.y + .85f * viewport.height + .001f);
+        }
+        std::map<StageOccurrenceId, bool> invisible;
+        for (const auto& node : world_stage.nodes)
+            invisible[node.occurrence] = false;
+        CHECK_FALSE(frame_world_selection(world_stage, world_output.value(), {}, invisible));
+    }
+}
+
+TEST_CASE("Normalized bounds snap in logical units before constraints and clamping",
+          "[viewport-edit]")
+{
+    Fixture fixture;
+    auto snapshot = fixture.occurrences.snapshot();
+    auto& stage = snapshot.stages.front();
+    auto node = std::ranges::find_if(stage.nodes, [](const auto& n) {
+        return n.authored.path == StageNodePath{id<StageNodeId>("instance")};
+    });
+    REQUIRE(node != stage.nodes.end());
+    node->canvas_bounds = Rect{.2f, .2f, .3f, .3f};
+    node->authored_transform.scale = {100, 100, 1};
+    const auto output =
+        evaluate_canvas_output(stage, snapshot.outputs.front(), {0, 0, 100, 100}, {});
+    REQUIRE(output);
+    const auto outline = project_canvas_bounds(output.value(), *node, *node->canvas_bounds);
+    REQUIRE(outline);
+    const auto start = (*outline)[2];
+    ViewportEditOverlay overlay;
+    REQUIRE(
+        overlay.set_snap_config(noveltea::editor_preview::ViewportSnapConfig{true, 8, 15, .1f}));
+    REQUIRE(overlay.begin_canvas_resize(stage, output.value(), node->occurrence, start,
+                                        BoundsCorner::SouthEast, 1, true));
+    REQUIRE(overlay.update({start.x + 20, start.y + 20}, 1));
+    REQUIRE(overlay.bounds_sample(1));
+    CHECK(overlay.bounds_sample(1)->bounds.width == Approx(.38f));
+    CHECK(overlay.bounds_sample(1)->bounds.height == Approx(.38f));
+    REQUIRE(overlay.update({start.x + 20, start.y + 20}, 1, {.ctrl_or_cmd = true}));
+    CHECK(overlay.bounds_sample(1)->bounds.width == Approx(.4f));
+    REQUIRE(overlay.update({start.x + 20, start.y + 2}, 1, {.shift = true, .alt = true}));
+    CHECK(overlay.bounds_sample(1)->bounds.width == Approx(.46f));
+    CHECK(overlay.bounds_sample(1)->bounds.height == Approx(.46f));
+    REQUIRE(overlay.update({start.x + 1000, start.y + 1000}, 1));
+    CHECK(overlay.bounds_sample(1)->bounds.width == Approx(.8f));
+    CHECK(overlay.bounds_sample(1)->bounds.height == Approx(.8f));
+    overlay.cancel();
 }
 
 TEST_CASE("An authored Camera can move without moving its workspace lens", "[viewport-edit]")
