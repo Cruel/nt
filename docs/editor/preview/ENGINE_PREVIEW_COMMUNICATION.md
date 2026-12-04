@@ -653,8 +653,23 @@ acknowledged node and sending certified StageTransformDelta messages. Reset
 invalidates outstanding local operations, clears overlays and reapplies the
 fixture before restoring the workspace camera. No Project CommandBus,
 undo, Save Unit, graph refresh, asset staging or authoring diagnostics are
-involved. Projection changes in the proof control also reset the temporary
-scene; the settings consumer can choose whether to expose that control.
+involved. The demo includes an independently selectable read-only nested
+Composition, dark mesh, editable box and occluder. Projection changes also
+reset the temporary scene; Reset scene restores perspective, Transform,
+World orientation, initial selection and camera without resetting preferences.
+
+Editor Settings → 3D Viewport owns the demo and the application-wide
+`worldViewportStyle` preference. The existing user-config service normalizes
+and saves it in `config.json`; style-only writes coalesce over 150 ms, while
+native delivery coalesces at animation-frame boundaries. Both the demo and
+resident Stage/Composition preview hosts consume the same style over
+`set-stage-viewport-style`, independently of focused-document publication,
+leases and camera state. The native bridge defers style admission during a
+gesture. Hit-region visibility is local to the Settings component and never
+sent as true to a project host or serialized. The tolerance label reports
+nominal logical-pixel padding; the native effective radius can be reduced in
+constrained outputs and is not currently exposed as renderer telemetry.
+Room adoption belongs to #684, not the legacy Room adapter.
 
 `editor/scripts/certify-builtin-viewport.cjs` runs the real Electron native
 preview witness against the supplied engine build. It checks lazy no-Project
@@ -662,8 +677,11 @@ admission, native pointer hover/drag, two real releases with the first delta
 held at the MessageChannel boundary, speculative pixel changes before
 acknowledgment, ordered retirement, cancellation, concurrent Project preview,
 capability revocation, retained visibility, reset, frame detachment and
-remount. Unit tests additionally cover visibility changes during admission
-and stale acknowledgments.
+remount. It mounts the real Settings controls and additionally verifies
+native pixel changes from the size slider and hit-region toggle, default
+restoration and unchanged focused-document revision/publication count.
+Unit tests additionally cover visibility changes during admission, stale
+acknowledgments, shared preferences and retained Stage/Composition delivery.
 
 `node editor/scripts/certify-packaged-builtin-viewport.mjs` runs the
 Linux packaged-editor witness using the latest package (or a supplied

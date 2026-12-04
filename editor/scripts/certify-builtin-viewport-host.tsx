@@ -1,8 +1,9 @@
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
-import { BuiltinViewportPreview } from '../src/renderer/preview/BuiltinViewportPreview';
+import { WorldViewportSettings } from '../src/renderer/components/WorldViewportSettings';
 import { useProjectStore } from '../src/renderer/project/project-store';
 import { usePreviewManagerStore } from '../src/renderer/preview/preview-manager-store';
+import { initEditorI18n } from '../src/renderer/i18n';
 
 // Hold only the first released delta at the real MessageChannel boundary.
 // Native pointer handling and speculative overlays continue independently.
@@ -51,9 +52,11 @@ function Witness() {
       <button id="mount" onClick={() => setMounted((v) => !v)}>
         Mount
       </button>
-      {mounted && <BuiltinViewportPreview visible={visible} />}
+      {mounted && <WorldViewportSettings visible={visible} />}
     </>
   );
 }
 
-createRoot(document.getElementById('host')!).render(<Witness />);
+void initEditorI18n({ language: 'en-US' }).then(() => {
+  createRoot(document.getElementById('host')!).render(<Witness />);
+});

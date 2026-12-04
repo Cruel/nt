@@ -284,6 +284,10 @@ headless pass does not satisfy this checklist.
 | Rapid consecutive Q/W/E/R drags, T Local/World, Ctrl snap inversion, Shift precision; live readout, one Ctrl+Z per gesture and Esc cancellation without history. | Pending | Pending |
 | RMB Fly: WASD/QE and Shift boost; release/blur stops movement; F frames box with comfortable inset. | Pending | Pending |
 | Canvas2D: corner Shift, Alt and combined resize, mid-edge resize, exterior rotation, V pivot remains visually anchored and Ctrl+Z undoes the pair atomically. | Pending | Pending |
+| With no Project, open Settings → 3D Viewport: orbit/fly the demo; exercise Transform, Move, Rotate, Scale and Local/World; verify stable axes and full view-roll ring across camera angles. | Pending | Pending |
+| Change size, thickness, opacity and pick tolerance; use Show hit regions to verify actual arrowhead body, planes, cubes, rings and free center (not guide shafts). Try zero and maximum tolerance, off-center picks and a drag after an orbit. | Pending | Pending |
+| Select bright/dark editable meshes and nested read-only mesh; inspect silhouette, bounds, Both, both colors, outline width, visible and occluded edges; resize the Settings pane and verify usable preview. | Pending | Pending |
+| Keep a Stage and standalone Composition open, change preferences, switch tabs and verify native viewports update without document edits, camera resets or diagnostic hit regions. Restore defaults independently of Reset scene; restart the editor and verify persistence, no-Project startup and no changes to Play/Preview. | Pending | Pending |
 
 Keep #695 and #688 open and #684 blocked until all automated gates and
 both maintainer sign-offs are recorded.
@@ -326,3 +330,42 @@ triangles and the picker's padded edge capsules. At ordinary camera depth
 it also samples the grazing-ring analytic capsule predicate. For depth-clipped
 grazing capsules it displays the clipped ring triangles instead of scanning
 the whole output. The diagnostic never contributes geometry to picking.
+
+### Application-wide viewport settings (#698)
+
+The Settings category and built-in preview consume the same existing native
+style contract; #698 changes the editor renderer and user-preference schema,
+not native geometry, picking or player code. The combined revision was
+tested using the native binaries from integrated #696 (`f1f9acddc`), with
+the current editor sources. The default values and ranges are unchanged.
+Projection switching is retained; it explicitly resets the temporary scene.
+The padding readout is nominal because the bridge does not expose actual
+effective gizmo radius to the editor; native picking remains authoritative.
+
+Automated evidence (software-rendered Xvfb, Linux):
+
+- Editor check and build (including bundle-policy validation) passed. The
+  complete editor suite passed 2,711 tests across 341 files (223 tests and
+  15 files skipped); subsequent focused rerun passed the 25 Settings tests
+  and the new disk-backed user-config round-trip test. The pooled-host test
+  checks coalesced latest-style delivery to two resident Stage/Composition
+  hosts including a retained off-screen host, without replacing iframes.
+- Presentation suite: 201 cases, 26,618 assertions; native readback passed.
+- Electron native pixel witness passed at 1x and 2x DPR (2x requires the
+  documented 2400x1600 Xvfb screen so Chromium does not shrink the viewport).
+- Reference-B gesture/IPC witness passed: Canvas/World delta p95
+  0.415/0.935 ms; active sampling p95 0.015/0.015 ms; 120 coalesced hover
+  samples and zero main-process IPC. Real monitor hover changed 824 pixels.
+- Actual Settings controls in `certify-builtin-viewport.cjs`: no-Project
+  native admission 638 ms; remount 507 ms; size slider changed 20,900 pixels;
+  toggling diagnostic at the same size changed 40,150 pixels. Style changes
+  and restore did not change the document revision/publication count.
+  Native gestures, cancellation, orbit, speculative release ordering,
+  concurrent Project host isolation, capability revocation and disposal
+  passed. The concurrent Project witness checks isolation; the pooled-host
+  test checks Stage/Composition propagation. The combined physical-display
+  and packaged-editor checks still require final execution/sign-off.
+
+Existing #696 release-player symbol/shader isolation and Feature Lab parity
+evidence remains applicable to the unchanged native source; these expensive
+build/export/benchmark gates were not repeated for the editor-only change.

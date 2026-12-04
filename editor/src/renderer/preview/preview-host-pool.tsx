@@ -13,6 +13,7 @@ import {
 } from 'react';
 import { EnginePreviewHost } from '@/components/engine-preview-host';
 import { useEnginePreview, type EnginePreviewController } from '@/hooks/use-engine-preview';
+import { useWorldViewportStyle } from '@/preview/use-world-viewport-style';
 import { usePreferencesStore } from '@/stores/preferences-store';
 import {
   routePreviewWheelToScrollAncestors,
@@ -318,6 +319,7 @@ function PreviewHostSlot({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useRef<EnginePreviewController | null>(null);
   const readyRef = useRef(false);
+  const [styleGeneration, setStyleGeneration] = useState<string | null>(null);
   const previousMeasuredRectRef = useRef<{ leaseId: string | null; renderable: boolean }>({
     leaseId: null,
     renderable: false,
@@ -343,6 +345,7 @@ function PreviewHostSlot({
       if (message.type === 'ready') {
         markHostReady(host.hostId, message);
         readyRef.current = true;
+        setStyleGeneration(`${message.hostGeneration}:${message.transportGeneration}`);
         void controllerRef.current
           ?.setEngineSettings(previewSettingsRef.current)
           .catch(() => undefined);
@@ -391,6 +394,16 @@ function PreviewHostSlot({
     onError: () => undefined,
   });
   controllerRef.current = controller;
+  const retainedKind = host.committedFocusedResult?.kind;
+  const spatialHost = host.lease
+    ? host.lease.mode === 'stage'
+    : retainedKind === 'stage-preview' || retainedKind === 'composition-preview';
+  useWorldViewportStyle(
+    spatialHost && styleGeneration ? controller.setStageViewportStyle : null,
+    false,
+    undefined,
+    styleGeneration,
+  );
   const { iframeRef, iframeKey, iframeSrc, loadSession } = controller;
 
   useEffect(() => {

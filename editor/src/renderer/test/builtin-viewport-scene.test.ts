@@ -143,6 +143,36 @@ describe('built-in viewport local destination', () => {
     h.scene.dispose();
   });
 
+  it('admits read-only nested selections without accepting writes and resets local controls', async () => {
+    const h = harness();
+    await h.scene.reset();
+    const path = ['small-box', 'composition:', 'box'];
+    expect(
+      h.scene.handle({
+        version: 1,
+        type: 'stage-viewport-selection',
+        routeId: h.scene.routeId,
+        configurationId: h.config().configurationId,
+        selectionPath: path,
+      }),
+    ).toBe(true);
+    h.scene.setTool('rotate');
+    await vi.waitFor(() =>
+      expect(h.config()).toMatchObject({ nodePath: [], selectionPath: path, tool: 'rotate' }),
+    );
+    expect(h.scene.handle({ ...h.event('readonly'), phase: 'begin', nodePath: path })).toBe(false);
+    expect(h.transport.applyStageTransformDelta).not.toHaveBeenCalled();
+    h.scene.toggleOrientation();
+    await h.scene.reset();
+    expect(h.scene.snapshot()).toMatchObject({
+      tool: 'select',
+      orientation: 'world',
+      projection: 'perspective-3d',
+      selection: [['box']],
+    });
+    h.scene.dispose();
+  });
+
   it('cancels without mutation and rejects old releases after reset', async () => {
     const h = harness();
     await h.scene.reset();

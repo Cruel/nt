@@ -24,6 +24,7 @@ function isEditorSettingsCategory(value: unknown): value is EditorSettingsCatego
     value === 'window' ||
     value === 'workspace' ||
     value === 'preview' ||
+    value === 'viewport3d' ||
     value === 'export' ||
     value === 'comfyui'
   );

@@ -37,7 +37,7 @@ function initialNodes(projection: BuiltinViewportProjection): StageNodeWire[] {
     {
       id: 'small-box',
       transform: { position: [-2, -0.35, -5], rotationDeg: [0, 30, 0] },
-      mesh: { primitive: 'box', size: [0.9, 0.9, 0.9] },
+      composition: { kind: 'composition', id: 'readonly-box' },
     },
     {
       id: 'occluder',
@@ -45,9 +45,9 @@ function initialNodes(projection: BuiltinViewportProjection): StageNodeWire[] {
       mesh: { primitive: 'plane', size: [0.65, 1.6, 1] },
     },
     {
-      id: 'dark-plane',
+      id: 'dark-box',
       transform: { position: [2, 0, -5] },
-      mesh: { primitive: 'plane', size: [1.2, 1.6, 1], transparent: true },
+      mesh: { primitive: 'box', size: [1.2, 1.6, 1], transparent: true },
       motion: { track: { kind: 'motion-track', id: 'dark-opacity' } },
     },
   ];
@@ -91,7 +91,12 @@ async function makeDocument(
       },
     ],
     mounts: [BUILTIN_VIEWPORT_STAGE],
-    compositions: [],
+    compositions: [
+      {
+        id: 'readonly-box',
+        nodes: [{ id: 'box', mesh: { primitive: 'box', size: [0.9, 0.9, 0.9] } }],
+      },
+    ],
     animations: [],
     layouts: [],
     shaderMaterials: { schema: 'noveltea.shader-materials', shaders: {}, materials: {} },
@@ -216,7 +221,7 @@ export class BuiltinViewportScene {
       projectInstanceId: this.identity,
       recordId: BUILTIN_VIEWPORT_STAGE,
       revision: this.state.revision!,
-      nodePath: primary,
+      nodePath: this.writablePath(primary) ? primary : [],
       selectionPath: primary,
       selectionPaths: selection,
       space: 'world-3d',
@@ -231,7 +236,7 @@ export class BuiltinViewportScene {
     await this.transport.setStageViewportEdit(this.configuration());
   }
 
-  async reset(projection = this.state.projection) {
+  async reset(projection: BuiltinViewportProjection = 'perspective-3d') {
     if (this.disposed) return;
     const epoch = ++this.epoch;
     const oldConfiguration = this.configurationId;
@@ -242,7 +247,15 @@ export class BuiltinViewportScene {
     this.pumping = false;
     this.configuring = false;
     this.nodes = initialNodes(projection);
-    this.publish({ ready: false, error: null, revision: null, selection: [['box']], projection });
+    this.publish({
+      ready: false,
+      error: null,
+      revision: null,
+      selection: [['box']],
+      projection,
+      tool: 'select',
+      orientation: 'world',
+    });
     try {
       // Leave the host active while the unpublished native candidate is finalized.
       await this.transport.setPreviewActivity(true, false);
@@ -303,10 +316,18 @@ export class BuiltinViewportScene {
     void this.flush();
   }
 
-  private validPaths(paths: string[][]) {
+  private writablePath(path: string[]) {
+    return path.length === 1 && this.nodes.some((node) => node.id === path[0]);
+  }
+
+  private validPaths(paths: string[][], writable = false) {
     return (
-      paths.every((path) => path.length === 1 && this.nodes.some((node) => node.id === path[0])) &&
-      new Set(paths.map((path) => path[0])).size === paths.length
+      paths.every(
+        (path) =>
+          this.writablePath(path) ||
+          (!writable &&
+            JSON.stringify(path) === JSON.stringify(['small-box', 'composition:', 'box'])),
+      ) && new Set(paths.map((path) => JSON.stringify(path))).size === paths.length
     );
   }
 
@@ -338,7 +359,7 @@ export class BuiltinViewportScene {
         !this.visible ||
         this.active ||
         !paths.length ||
-        !this.validPaths(paths) ||
+        !this.validPaths(paths, true) ||
         event.intentKind === 'bounds'
       ) {
         void this.transport
@@ -381,7 +402,10 @@ export class BuiltinViewportScene {
           ? [{ nodePath: paths[0]!, transform: event.transform ?? { position: event.position! } }]
           : [];
     return transforms.length === paths.length &&
-      this.validPaths(transforms.map((t) => t.nodePath)) &&
+      this.validPaths(
+        transforms.map((t) => t.nodePath),
+        true,
+      ) &&
       transforms.every((t) => paths.some((path) => path[0] === t.nodePath[0]))
       ? transforms
       : null;

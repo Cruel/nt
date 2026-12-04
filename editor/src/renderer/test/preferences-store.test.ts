@@ -43,6 +43,51 @@ describe('preferences-store', () => {
     expect(usePreferencesStore.getState().theme).toBe('dark');
   });
 
+  it('normalizes viewport preferences and resets only their category', () => {
+    const state = usePreferencesStore.getState();
+    state.setTheme('dark');
+    state.setWorldViewportStyle({ gizmoSize: 999, pickTolerance: -1, editableColor: 'invalid' });
+    expect(usePreferencesStore.getState().worldViewportStyle).toMatchObject({
+      gizmoSize: 120,
+      pickTolerance: 0,
+      editableColor: '#ff9d32',
+    });
+    expect(
+      JSON.parse(localStorage.getItem('noveltea-preferences')!).state.worldViewportStyle,
+    ).toBeUndefined();
+    state.resetWorldViewportStyle();
+    expect(usePreferencesStore.getState().worldViewportStyle.gizmoSize).toBe(80);
+    expect(usePreferencesStore.getState().theme).toBe('dark');
+  });
+
+  it('restores viewport style and coalesces its durable writes', async () => {
+    vi.mocked(window.noveltea.loadUserPreferences).mockResolvedValueOnce({
+      worldViewportStyle: {
+        gizmoOpacity: 0.5,
+        outlineWidth: 99,
+        readOnlyColor: '#ABCDEF',
+        showHitRegions: true,
+      },
+    });
+    const dispose = await initializeSharedPreferencesPersistence();
+    const save = vi.mocked(window.noveltea.saveUserPreferences);
+    save.mockClear();
+    expect(usePreferencesStore.getState().worldViewportStyle).toMatchObject({
+      gizmoOpacity: 0.5,
+      outlineWidth: 4,
+      readOnlyColor: '#abcdef',
+    });
+    expect(usePreferencesStore.getState().worldViewportStyle).not.toHaveProperty('showHitRegions');
+    for (const gizmoSize of [85, 90, 100])
+      usePreferencesStore.getState().setWorldViewportStyle({ gizmoSize });
+    expect(save).not.toHaveBeenCalled();
+    dispose();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ worldViewportStyle: expect.objectContaining({ gizmoSize: 100 }) }),
+    );
+  });
+
   it('detects defaults and resets all preferences without clearing the recent project', () => {
     expect(selectEditorPreferencesAreDefaults(usePreferencesStore.getState())).toBe(true);
     usePreferencesStore.getState().setTheme('dark');

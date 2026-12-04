@@ -14,6 +14,9 @@ import {
   type EditorPreviewLayoutPreference,
 } from '@/components/editor-preview-layout';
 import {
+  defaultWorldViewportStyle,
+  normalizeWorldViewportStyle,
+  type WorldViewportStyle,
   normalizeRmlUiRasterSnapMode,
   type RmlUiRasterSnapMode,
 } from '../../shared/preview-protocol';
@@ -129,6 +132,7 @@ function sharedPreferencesSnapshot(state: ResettableEditorPreferences): NovelTea
     showEmptyRmlUiContexts: state.showEmptyRmlUiContexts,
     previewFpsCap: state.previewFpsCap,
     previewRmlUiRasterSnap: state.previewRmlUiRasterSnap,
+    worldViewportStyle: state.worldViewportStyle,
     defaultProjectDirectory: state.defaultProjectDirectory,
     comfyUi: editorLocalComfyUiPreferences(state.comfyUiConfig),
     previewDisplay: state.previewDisplay,
@@ -174,6 +178,7 @@ function sharedPreferencesState(
     previewRmlUiRasterSnap: normalizeRmlUiRasterSnapMode(
       candidate.previewRmlUiRasterSnap ?? current.previewRmlUiRasterSnap,
     ),
+    worldViewportStyle: normalizeWorldViewportStyle(candidate.worldViewportStyle),
     ...(candidate.defaultProjectDirectory === null ||
     typeof candidate.defaultProjectDirectory === 'string'
       ? { defaultProjectDirectory: candidate.defaultProjectDirectory }
@@ -215,6 +220,7 @@ export interface ResettableEditorPreferences {
   showEmptyRmlUiContexts: boolean;
   previewFpsCap: number;
   previewRmlUiRasterSnap: RmlUiRasterSnapMode;
+  worldViewportStyle: WorldViewportStyle;
   defaultProjectDirectory: string | null;
   comfyUiConfig: ComfyUiConfig;
   previewDisplay: PreviewDisplayPreference;
@@ -239,6 +245,8 @@ interface PreferencesState extends ResettableEditorPreferences {
   setShowEmptyRmlUiContexts: (show: boolean) => void;
   setPreviewFpsCap: (cap: number) => void;
   setPreviewRmlUiRasterSnap: (mode: RmlUiRasterSnapMode) => void;
+  setWorldViewportStyle: (patch: Partial<WorldViewportStyle>) => void;
+  resetWorldViewportStyle: () => void;
   setLastProjectPath: (projectPath: string | null) => void;
   setCategorizedEditorSidebarCollapsed: (collapsed: boolean) => void;
   setDefaultProjectDirectory: (projectDirectory: string | null) => void;
@@ -269,6 +277,7 @@ export function createDefaultEditorPreferences(): ResettableEditorPreferences {
     showEmptyRmlUiContexts: false,
     previewFpsCap: 0,
     previewRmlUiRasterSnap: 'all',
+    worldViewportStyle: defaultWorldViewportStyle(),
     defaultProjectDirectory: null,
     comfyUiConfig: defaultComfyUiConfig(),
     previewDisplay: { ...DEFAULT_PREVIEW_DISPLAY_PREFERENCE },
@@ -294,6 +303,7 @@ export function selectEditorPreferencesAreDefaults(state: ResettableEditorPrefer
     state.showEmptyRmlUiContexts === defaults.showEmptyRmlUiContexts &&
     state.previewFpsCap === defaults.previewFpsCap &&
     state.previewRmlUiRasterSnap === defaults.previewRmlUiRasterSnap &&
+    JSON.stringify(state.worldViewportStyle) === JSON.stringify(defaults.worldViewportStyle) &&
     state.defaultProjectDirectory === defaults.defaultProjectDirectory &&
     state.editorPreviewLayout === defaults.editorPreviewLayout &&
     state.showCategorizedEditorHeaders === defaults.showCategorizedEditorHeaders &&
@@ -325,6 +335,14 @@ export const usePreferencesStore = create<PreferencesState>()(
         set({ previewFpsCap: normalizePreviewFpsCap(previewFpsCap) }),
       setPreviewRmlUiRasterSnap: (previewRmlUiRasterSnap) =>
         set({ previewRmlUiRasterSnap: normalizeRmlUiRasterSnapMode(previewRmlUiRasterSnap) }),
+      setWorldViewportStyle: (patch) =>
+        set((state) => ({
+          worldViewportStyle: normalizeWorldViewportStyle({
+            ...state.worldViewportStyle,
+            ...patch,
+          }),
+        })),
+      resetWorldViewportStyle: () => set({ worldViewportStyle: defaultWorldViewportStyle() }),
       setLastProjectPath: (lastProjectPath) => set({ lastProjectPath }),
       setCategorizedEditorSidebarCollapsed: (categorizedEditorSidebarCollapsed) =>
         set({ categorizedEditorSidebarCollapsed }),
@@ -415,11 +433,35 @@ export async function initializeSharedPreferencesPersistence(): Promise<() => vo
   if (JSON.stringify(persisted) !== serialized)
     void window.noveltea.saveUserPreferences(initialSnapshot);
 
-  return usePreferencesStore.subscribe((state) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let pending: NovelTeaUserPreferences | undefined;
+  const flush = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    if (pending) {
+      void window.noveltea.saveUserPreferences(pending);
+      pending = undefined;
+    }
+  };
+  const unsubscribe = usePreferencesStore.subscribe((state, previous) => {
     const snapshot = sharedPreferencesSnapshot(state);
     const next = JSON.stringify(snapshot);
     if (next === serialized) return;
     serialized = next;
-    void window.noveltea.saveUserPreferences(snapshot);
+    pending = snapshot;
+    if (
+      state.worldViewportStyle !== previous.worldViewportStyle &&
+      JSON.stringify({ ...snapshot, worldViewportStyle: undefined }) ===
+        JSON.stringify({ ...sharedPreferencesSnapshot(previous), worldViewportStyle: undefined })
+    ) {
+      clearTimeout(timer);
+      timer = setTimeout(flush, 150);
+    } else flush();
   });
+  window.addEventListener('pagehide', flush);
+  return () => {
+    unsubscribe();
+    window.removeEventListener('pagehide', flush);
+    flush();
+  };
 }

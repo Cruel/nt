@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useWorldViewportStyle } from './use-world-viewport-style';
 import { EnginePreviewHost } from '@/components/engine-preview-host';
 import { useEnginePreview } from '@/hooks/use-engine-preview';
 import { usePreferencesStore } from '@/stores/preferences-store';
@@ -16,7 +18,14 @@ const noop = () => {};
 
 /** Mount only while the owning category is open. Visibility suspends the
  * retained host; unmounting releases the iframe and its native context. */
-export function BuiltinViewportPreview({ visible = true }: { visible?: boolean }) {
+export function BuiltinViewportPreview({
+  visible = true,
+  showHitRegions = false,
+}: {
+  visible?: boolean;
+  showHitRegions?: boolean;
+}) {
+  const { t } = useTranslation('settings');
   const sceneRef = useRef<BuiltinViewportScene | null>(null);
   const [state, setState] = useState<BuiltinViewportState | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -52,6 +61,11 @@ export function BuiltinViewportPreview({ visible = true }: { visible?: boolean }
     onError: setError,
   });
   const { loadSession } = controller;
+  const sendStyle = useMemo(
+    () => (readyGeneration && state?.ready ? controller.setStageViewportStyle : null),
+    [controller, readyGeneration, state?.ready],
+  );
+  useWorldViewportStyle(sendStyle, showHitRegions, setError, readyGeneration);
   useEffect(() => {
     let disposed = false;
     void loadSession().catch((e) => {
@@ -84,9 +98,13 @@ export function BuiltinViewportPreview({ visible = true }: { visible?: boolean }
   }, [active]);
   useEffect(() => {
     if (!readyGeneration) return;
+    let disposed = false;
     void controller.setEngineSettings({ showFpsCounter, fpsCap, rmluiRasterSnap }).catch((e) => {
-      setError(e instanceof Error ? e.message : String(e));
+      if (!disposed) setError(e instanceof Error ? e.message : String(e));
     });
+    return () => {
+      disposed = true;
+    };
   }, [controller, readyGeneration, showFpsCounter, fpsCap, rmluiRasterSnap]);
   const onShortcut = (tool: string) => {
     if (tool === 'orientation') sceneRef.current?.toggleOrientation();
@@ -106,7 +124,7 @@ export function BuiltinViewportPreview({ visible = true }: { visible?: boolean }
             onClick={() => sceneRef.current?.setTool(tool)}
             className="rounded px-2 py-1 capitalize aria-pressed:bg-accent"
           >
-            {tool}
+            {t(`viewport.tools.${tool}`)}
           </button>
         ))}
         <button
@@ -115,7 +133,7 @@ export function BuiltinViewportPreview({ visible = true }: { visible?: boolean }
           onClick={() => sceneRef.current?.toggleOrientation()}
           className="rounded px-2 py-1 capitalize"
         >
-          {state?.orientation ?? 'world'}
+          {t(`viewport.tools.${state?.orientation ?? 'world'}`)}
         </button>
         <button
           type="button"
@@ -127,15 +145,22 @@ export function BuiltinViewportPreview({ visible = true }: { visible?: boolean }
           }
           className="rounded px-2 py-1"
         >
-          {state?.projection === 'orthographic-3d' ? 'Orthographic' : 'Perspective'}
+          {t(
+            state?.projection === 'orthographic-3d'
+              ? 'viewport.tools.orthographic'
+              : 'viewport.tools.perspective',
+          )}
         </button>
         <button
           type="button"
           disabled={!sceneRef.current}
-          onClick={() => void sceneRef.current?.reset()}
+          onClick={() => {
+            setError(null);
+            void sceneRef.current?.reset();
+          }}
           className="rounded px-2 py-1"
         >
-          Reset
+          {t('viewport.resetScene')}
         </button>
       </div>
       <div
@@ -164,8 +189,11 @@ export function BuiltinViewportPreview({ visible = true }: { visible?: boolean }
           />
         )}
         {(!state?.ready || failure || !active) && (
-          <div className="absolute inset-0 z-20 grid place-items-center bg-background text-xs text-muted-foreground">
-            {failure ?? (active ? 'Loading viewport…' : '')}
+          <div
+            role={failure ? 'alert' : 'status'}
+            className="absolute inset-0 z-20 grid place-items-center bg-background text-xs text-muted-foreground"
+          >
+            {failure ?? (active ? t('viewport.loading') : '')}
           </div>
         )}
       </div>

@@ -72,10 +72,10 @@ async function run() {
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
     res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
     if (req.url === '/bundle.js') {
-      res.setHeader('Content-Type', 'text/javascript');
+      res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
       return res.end(parentBundle);
     }
-    res.setHeader('Content-Type', 'text/html');
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.end(`<!doctype html><style>
       body{margin:0;background:#222;color:white;font:14px sans-serif}
       [data-builtin-viewport-ready]{position:relative;width:640px;height:360px;overflow:hidden}
@@ -158,6 +158,50 @@ async function run() {
           changed++;
       return changed;
     };
+    const styleMessages =
+      'builtinWitness.outgoing.filter(m => m.type === "set-stage-viewport-style")';
+    await wait(styleMessages + '.length > 0', 'initial native style');
+    const beforeStyle = await pixels();
+    const documentCount = await evaluate(
+      'builtinWitness.outgoing.filter(m => m.type === "apply-focused-editor-document").length',
+    );
+    await evaluate(`document.querySelector('input[aria-label="Gizmo size"]').focus()`);
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'End' });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'End' });
+    await wait(
+      styleMessages + '.at(-1)?.style.gizmoSize === 120',
+      'slider publishes live native size',
+    );
+    const sizedPixels = await pixels();
+    const styleChangedPixels = changedPixels(beforeStyle, sizedPixels);
+    assert.ok(styleChangedPixels > 100, 'size preference changes real native pixels');
+    assert.equal(await revision(), firstRevision);
+    await evaluate(
+      `Array.from(document.querySelectorAll('label')).find(l => l.textContent.trim() === 'Show hit regions').querySelector('input').click()`,
+    );
+    await wait(styleMessages + '.at(-1)?.showHitRegions === true', 'native hit region diagnostic');
+    const diagnosticChangedPixels = changedPixels(await pixels(), sizedPixels);
+    assert.ok(diagnosticChangedPixels > 100);
+    await evaluate(
+      `Array.from(document.querySelectorAll('label')).find(l => l.textContent.trim() === 'Show hit regions').querySelector('input').click()`,
+    );
+    await evaluate(
+      `Array.from(document.querySelectorAll('button')).find(b => b.textContent === 'Restore defaults').click()`,
+    );
+    await wait(
+      styleMessages +
+        '.at(-1)?.style.gizmoSize === 80 && !' +
+        styleMessages +
+        '.at(-1)?.showHitRegions',
+      'restore viewport defaults',
+    );
+    assert.equal(await revision(), firstRevision);
+    assert.equal(
+      await evaluate(
+        'builtinWitness.outgoing.filter(m => m.type === "apply-focused-editor-document").length',
+      ),
+      documentCount,
+    );
     const initialPixels = await pixels();
     const point = (x, y) => ({
       x: Math.round(bounds.x + bounds.w * x),
@@ -312,7 +356,7 @@ async function run() {
     );
     assert.equal(await evaluate('document.querySelector("iframe").src'), originalFrame);
     await evaluate(
-      'Array.from(document.querySelectorAll("button")).find(b => b.textContent === "Reset").click()',
+      'Array.from(document.querySelectorAll("button")).find(b => b.textContent === "Reset scene").click()',
     );
     await wait(
       '!!document.querySelector(\'[data-builtin-viewport-ready="true"]\')',
@@ -350,6 +394,8 @@ async function run() {
         remountReadyMs,
         baselineMetrics,
         speculativeChangedPixels,
+        styleChangedPixels,
+        diagnosticChangedPixels,
         admittedMetrics,
         concurrentMetrics,
         disposedMetrics,

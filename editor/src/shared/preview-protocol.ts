@@ -75,6 +75,40 @@ export function defaultWorldViewportStyle(): WorldViewportStyle {
   };
 }
 
+export const WORLD_VIEWPORT_STYLE_RANGES = {
+  gizmoSize: [36, 120],
+  gizmoThickness: [0.75, 2.5],
+  gizmoOpacity: [0.25, 1],
+  pickTolerance: [0, 0.25],
+  outlineWidth: [1, 4],
+} as const;
+
+export function normalizeWorldViewportStyle(value: unknown): WorldViewportStyle {
+  const defaults = defaultWorldViewportStyle();
+  if (!isRecord(value)) return defaults;
+  for (const key of Object.keys(
+    WORLD_VIEWPORT_STYLE_RANGES,
+  ) as (keyof typeof WORLD_VIEWPORT_STYLE_RANGES)[]) {
+    const number = value[key];
+    const [min, max] = WORLD_VIEWPORT_STYLE_RANGES[key];
+    if (typeof number === 'number' && Number.isFinite(number))
+      defaults[key] = Math.min(max, Math.max(min, number));
+  }
+  for (const key of ['editableColor', 'readOnlyColor'] as const) {
+    const color = value[key];
+    if (typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color))
+      defaults[key] = color.toLowerCase();
+  }
+  if (
+    value.selectionStyle === 'silhouette' ||
+    value.selectionStyle === 'bounds' ||
+    value.selectionStyle === 'both'
+  )
+    defaults.selectionStyle = value.selectionStyle;
+  if (typeof value.occludedBounds === 'boolean') defaults.occludedBounds = value.occludedBounds;
+  return defaults;
+}
+
 export function isWorldViewportStyle(value: unknown): value is WorldViewportStyle {
   if (!isRecord(value) || Object.keys(value).length !== 9) return false;
   const within = (key: string, min: number, max: number) => {
@@ -84,11 +118,9 @@ export function isWorldViewportStyle(value: unknown): value is WorldViewportStyl
   const color = (key: string) =>
     typeof value[key] === 'string' && /^#[0-9a-f]{6}$/i.test(value[key]);
   return (
-    within('gizmoSize', 36, 120) &&
-    within('gizmoThickness', 0.75, 2.5) &&
-    within('gizmoOpacity', 0.25, 1) &&
-    within('pickTolerance', 0, 0.25) &&
-    within('outlineWidth', 1, 4) &&
+    Object.entries(WORLD_VIEWPORT_STYLE_RANGES).every(([key, [min, max]]) =>
+      within(key, min, max),
+    ) &&
     (value.selectionStyle === 'silhouette' ||
       value.selectionStyle === 'bounds' ||
       value.selectionStyle === 'both') &&
