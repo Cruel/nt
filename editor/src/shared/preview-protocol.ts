@@ -69,7 +69,6 @@ export type StageViewportInput = {
   | { kind: 'fly'; delta: [number, number, number] }
   | { kind: 'hover-clear' }
   | { kind: 'cancel' }
-  | { kind: 'hover-clear' }
 );
 
 export type ViewportTransform = {

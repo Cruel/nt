@@ -278,19 +278,19 @@
             ['number','number','string'],[x,y,config.axis||'free'])) {
           groupPaths=paths;
         } else {
-        const picked=pick();
-        if (picked.length && paths.some(path=>stagePathEqual(path,picked))) {
-          // A failed group admission must never fall back to moving just one member.
-          if (worldGroup || (config.tool && config.tool!=='move' && config.tool!=='select')) return;
-          if (!Module.ccall('noveltea_viewport_edit_begin_group','number',
-              ['number','number','string'],[x,y,config.axis||'free'])) return;
-          groupPaths=paths;
-        } else if (!picked.length) {
-          beginMarquee();
-          return;
-        } else {
-          nodePath=picked;
-        }
+          const picked=pick();
+          if (picked.length && paths.some(path=>stagePathEqual(path,picked))) {
+            // A failed group admission must never fall back to moving just one member.
+            if (worldGroup || (config.tool && config.tool!=='move' && config.tool!=='select')) return;
+            if (!Module.ccall('noveltea_viewport_edit_begin_group','number',
+                ['number','number','string'],[x,y,config.axis||'free'])) return;
+            groupPaths=paths;
+          } else if (!picked.length) {
+            beginMarquee();
+            return;
+          } else {
+            nodePath=picked;
+          }
         }
       }
       const begin = (path) => path.length && Module.ccall('noveltea_viewport_edit_begin', 'number',
