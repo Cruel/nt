@@ -1030,7 +1030,11 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
                  node.flatten_material, node.ambient_motion, node.composition, entry.mount_inputs,
                  node.motion, node.reactive_drivers, node.authoring_layout_placeholder});
             if (const auto* id = std::get_if<CompositionId>(&entry.authored.record)) {
-                const auto& contract = definitions.compositions.at(*id).contract;
+                const auto composition = definitions.compositions.find(*id);
+                if (composition == definitions.compositions.end())
+                    return fail<StageOccurrences>("spatial.missing_composition",
+                                                  "Unknown Composition: " + id->text());
+                const auto& contract = composition->second.contract;
                 for (const auto& [target, name] : entry.definition->bindings) {
                     if (!target.starts_with("transform."))
                         continue;

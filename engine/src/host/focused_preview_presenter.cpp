@@ -2102,7 +2102,11 @@ FocusedPreviewPresenter::prepare_stage_state(
         auto validated = core::validate_stage_definition(*definitions, stage);
         if (!validated)
             return Result::failure(std::move(validated).error());
-        definitions->stages.emplace(stage_id, std::move(stage));
+        auto [preview_stage, inserted] = definitions->stages.emplace(stage_id, std::move(stage));
+        if (!inserted)
+            return Result::failure(
+                {error("editor_preview.composition_context",
+                       "Composition preview cannot contain a conflicting transient Stage.")});
         if (context.space == core::StageSpace::World3D) {
             // Frame the effective, bound geometry, not the authored defaults.
             // This temporary expansion has no resource or presentation leases.
@@ -2141,7 +2145,7 @@ FocusedPreviewPresenter::prepare_stage_state(
                                            std::max(maximum.z, p.z)};
                             }
                 }
-                auto& framed = definitions->stages.at(stage_id).nodes.front();
+                auto& framed = preview_stage->second.nodes.front();
                 auto& lens = std::get<core::Perspective3D>(
                     std::get<core::Camera>(framed.attachments.front()).projection);
                 const float aspect = static_cast<float>(reference.width) / reference.height;
