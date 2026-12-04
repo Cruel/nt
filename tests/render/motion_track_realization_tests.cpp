@@ -657,7 +657,9 @@ TEST_CASE("Reactive LayoutSurface Material follows finite Motion Track before pr
     auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
     const auto occ = snapshot->stages.front().nodes[1].occurrence;
     const auto revision = PresentationSnapshotRevision::from_number(1);
+    const auto target_revision = PresentationSnapshotRevision::from_number(2);
     REQUIRE(stages.reconcile(snapshot, revision, {100, 100}));
+    REQUIRE(stages.reconcile(snapshot, target_revision, {100, 100}));
     const auto uniform = [](const StageSurfacePass& paint) {
         return std::get<float>(std::get<LayoutSurfaceMaterialBatch>(paint.content)
                                    .batch.commands()
@@ -679,7 +681,7 @@ TEST_CASE("Reactive LayoutSurface Material follows finite Motion Track before pr
                                               .duration = std::chrono::milliseconds{400},
                                               .skippable = true,
                                               .clock = LayoutClockDomain::Gameplay,
-                                              .revisions = {revision, revision},
+                                              .revisions = {revision, target_revision},
                                               .easing = PresentationEasing::Linear},
                                    .target = StageNodeOperationTarget{{{}, {panel.id}}, mount},
                                    .track = track,
@@ -693,13 +695,13 @@ TEST_CASE("Reactive LayoutSurface Material follows finite Motion Track before pr
         std::get<PresentationOperationId>(lifecycle.value().metadata.operation));
     REQUIRE(delivery);
     REQUIRE(transitions.realize(*delivery));
-    const auto initial = transitions.compose(revision);
+    const auto initial = transitions.compose(target_revision);
     REQUIRE(initial);
     REQUIRE(
         stages.sample_reactive(*stages.frame(), initial.value(), make_clock(0, 0), Vec2{90, 50}));
     stages.realize(make_clock(200, 200, 200, 200));
     transitions.advance(make_clock(200, 200, 200, 200));
-    const auto neutral = transitions.compose(revision);
+    const auto neutral = transitions.compose(target_revision);
     REQUIRE(neutral);
     const auto& paints = neutral.value().front().world->layout_material_samples;
     REQUIRE(paints.contains(occ));
