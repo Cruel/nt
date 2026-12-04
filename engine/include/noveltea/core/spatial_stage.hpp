@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/core/save_state.hpp"
+#include "noveltea/core/composition_contract.hpp"
 #include "noveltea/core/motion_track.hpp"
 #include "noveltea/core/spatial_math.hpp"
 #include "noveltea/core/stage_node_key.hpp"
@@ -132,6 +133,7 @@ struct InputRegion {
     bool include_max_x = true;
     bool include_max_y = true;
     std::optional<compiled::ResolvedHotspotTarget> target = std::nullopt;
+    std::optional<CompositionSignalEmission> signal = std::nullopt;
     bool operator==(const InputRegion&) const = default;
 };
 
@@ -150,6 +152,13 @@ struct CanvasGridMesh {
     bool operator==(const CanvasGridMesh&) const = default;
 };
 
+struct StageNodeMotionBinding {
+    std::optional<MotionTrackId> track;
+    bool enabled = true;
+    double playback_rate = 1;
+    bool operator==(const StageNodeMotionBinding&) const = default;
+};
+
 struct StageNode {
     StageNodeId id;
     Transform transform{};
@@ -163,6 +172,9 @@ struct StageNode {
     std::optional<CanvasGridMesh> grid_mesh = std::nullopt;
     std::optional<compiled::MaterialApplication> flatten_material = std::nullopt;
     std::optional<MotionTrack> ambient_motion = std::nullopt;
+    CompositionInputs inputs = {};
+    CompositionBindings bindings = {};
+    std::optional<StageNodeMotionBinding> motion = std::nullopt;
 };
 
 struct ViewportOutput {
@@ -191,6 +203,7 @@ struct Composition {
     CompositionId id;
     std::vector<StageNode> nodes;
     std::vector<MotionTrack> motion_tracks = {};
+    CompositionContract contract = {};
 };
 
 struct StageMount {
@@ -217,6 +230,9 @@ struct MountedStageNode {
     std::optional<CanvasGridMesh> grid_mesh = std::nullopt;
     std::optional<compiled::MaterialApplication> flatten_material = std::nullopt;
     std::optional<MotionTrack> ambient_motion = std::nullopt;
+    std::optional<CompositionId> composition = std::nullopt;
+    CompositionInputs composition_inputs = {};
+    std::optional<StageNodeMotionBinding> motion = std::nullopt;
     bool operator==(const MountedStageNode&) const = default;
 };
 
@@ -491,6 +507,15 @@ inline constexpr std::size_t max_expanded_stage_nodes = 65536;
 validate_stage_node(const StageNode& node, std::optional<StageSpace> space = std::nullopt);
 [[nodiscard]] Result<void, Diagnostics>
 validate_stage_definition(const SpatialDefinitions& definitions, const Stage& stage);
+[[nodiscard]] Result<void, Diagnostics>
+validate_composition_definition(const SpatialDefinitions& definitions,
+                                const Composition& composition,
+                                const CompositionAssetKinds* assets = nullptr);
+using EffectiveStageNodeVisitor = std::function<void(const StageNode&, const CompositionInputs&)>;
+[[nodiscard]] Result<void, Diagnostics>
+visit_effective_stage_nodes(const SpatialDefinitions& definitions, const Stage& stage,
+                            const EffectiveStageNodeVisitor& visitor,
+                            const CompositionAssetKinds* assets = nullptr);
 
 class StageOccurrences {
 public:

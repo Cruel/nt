@@ -1,0 +1,229 @@
+#include "noveltea/core/composition_contract.hpp"
+#include "noveltea/core/feature_contract_graph.hpp"
+#include "noveltea/core/spatial_stage.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+using namespace noveltea;
+using namespace noveltea::core;
+
+namespace {
+template<class T> T id(const char* value) { return T::create(value).value(); }
+} // namespace
+
+TEST_CASE("Composition inputs resolve sparse overrides without changing defaults", "[composition]")
+{
+    CompositionContract contract;
+    contract.inputs.emplace("position", CompositionInput{.type = {CompositionInputKind::Vec3},
+                                                         .default_value = Vec3{1, 2, 3}});
+    contract.inputs.emplace("visible", CompositionInput{.type = {CompositionInputKind::Boolean},
+                                                        .default_value = true});
+    const auto effective =
+        resolve_composition_inputs(contract, {{"visible", false}}, {{"position", Vec3{4, 5, 6}}});
+    REQUIRE(effective);
+    CHECK(std::get<bool>(effective.value().at("visible")) == false);
+    CHECK(std::get<Vec3>(effective.value().at("position")) == Vec3{4, 5, 6});
+    CHECK(std::get<Vec3>(contract.inputs.at("position").default_value) == Vec3{1, 2, 3});
+    const auto rejected = resolve_composition_inputs(contract, {{"private", false}});
+    REQUIRE_FALSE(rejected);
+    CHECK(rejected.error().front().json_pointer == "/inputs/private");
+}
+
+TEST_CASE("Composition types reject invalid enum, color and asset kind", "[composition]")
+{
+    CompositionInputType mode{.kind = CompositionInputKind::Enum, .enum_values = {"day", "night"}};
+    CHECK(validate_composition_value(mode, std::string("day")));
+    CHECK_FALSE(validate_composition_value(mode, std::string("dusk")));
+    mode.enum_values.push_back("day");
+    CHECK_FALSE(validate_composition_value(mode, std::string("day")));
+    CHECK_FALSE(validate_composition_value({CompositionInputKind::Color}, Color{2, 0, 0, 1}));
+    CompositionInputType image{.kind = CompositionInputKind::Asset,
+                               .allowed_kinds = {compiled::AssetKind::Image}};
+    CompositionAssetKinds assets{{id<AssetId>("music"), compiled::AssetKind::Audio}};
+    CHECK_FALSE(validate_composition_value(image, id<AssetId>("music"), "", &assets));
+}
+
+TEST_CASE("Composition mount binds each occurrence independently", "[composition]")
+{
+    SpatialDefinitions definitions;
+    const auto component = id<CompositionId>("component");
+    StageNode leaf{.id = id<StageNodeId>("leaf")};
+    leaf.bindings = {{"transform.position", "position"}, {"visible", "visible"}};
+    Composition composition{component, {leaf}};
+    composition.contract.inputs.emplace(
+        "position",
+        CompositionInput{.type = {CompositionInputKind::Vec3}, .default_value = Vec3{1, 2, 0}});
+    composition.contract.inputs.emplace(
+        "visible",
+        CompositionInput{.type = {CompositionInputKind::Boolean}, .default_value = true});
+    definitions.compositions.emplace(component, composition);
+    StageNode first{.id = id<StageNodeId>("first"), .composition = component};
+    first.inputs.emplace("position", Vec3{4, 5, 0});
+    StageNode second{.id = id<StageNodeId>("second"), .composition = component};
+    second.inputs.emplace("visible", false);
+    const auto stage = id<StageId>("stage");
+    definitions.stages.emplace(stage, Stage{stage, StageSpace::Canvas2D, {first, second}, {}});
+    StageOccurrences occurrences;
+    StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                      id<StageMountSlotId>("main")},
+                     stage};
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    const auto& nodes = occurrences.snapshot().stages.front().nodes;
+    REQUIRE(nodes.size() == 4);
+    CHECK(nodes[1].authored_transform.position == Vec3{4, 5, 0});
+    CHECK(nodes[1].visible);
+    CHECK(nodes[3].authored_transform.position == Vec3{1, 2, 0});
+    CHECK_FALSE(nodes[3].visible);
+}
+
+TEST_CASE("Composition graph includes declared alternatives but mounts use effective inputs",
+          "[composition]")
+{
+    SpatialDefinitions definitions;
+    const auto leaf_id = id<CompositionId>("leaf");
+    const auto outer_id = id<CompositionId>("outer");
+    const auto stage_id = id<StageId>("stage");
+    const auto fallback = id<AssetId>("fallback");
+    const auto selected = id<AssetId>("selected");
+    const auto alternate = id<AssetId>("alternate");
+    const CompositionInputType image{.kind = CompositionInputKind::Asset,
+                                     .allowed_kinds = {compiled::AssetKind::Image}};
+    StageNode leaf{.id = id<StageNodeId>("visual")};
+    leaf.attachments.emplace_back(Visual{});
+    leaf.bindings.emplace("visual.source", "image");
+    Composition inner{leaf_id, {leaf}};
+    inner.contract.inputs.emplace("image", CompositionInput{image, fallback});
+    definitions.compositions.emplace(leaf_id, inner);
+    StageNode nested{.id = id<StageNodeId>("nested"), .composition = leaf_id};
+    nested.bindings.emplace("inputs.image", "image");
+    Composition outer{outer_id, {nested}};
+    outer.contract.inputs.emplace("image", CompositionInput{image, fallback});
+    definitions.compositions.emplace(outer_id, outer);
+    StageNode root{.id = id<StageNodeId>("root"), .composition = outer_id};
+    root.inputs.emplace("image", selected);
+    definitions.stages.emplace(stage_id, Stage{stage_id, StageSpace::Canvas2D, {root}, {}});
+    const FeatureResources catalog{{fallback, {}}, {selected, {}}, {alternate, {}}};
+    const CompositionAssetKinds kinds{{fallback, compiled::AssetKind::Image},
+                                      {selected, compiled::AssetKind::Image},
+                                      {alternate, compiled::AssetKind::Image}};
+    const std::array roots{CompositionOverrideRoot{outer_id, "image", alternate}};
+    auto graph =
+        FeatureContractGraph::compile(definitions, catalog, {}, roots, &kinds, {alternate});
+    REQUIRE(graph);
+    CHECK(graph.value().validation().resources.size() == 3);
+    CHECK(graph.value().package_inclusion().resources.contains(alternate));
+    CHECK(graph.value().required_features().contains("spatial-3d"));
+    const std::array predicted{stage_id};
+    const auto prefetch = graph.value().speculative_prefetch(predicted);
+    REQUIRE(prefetch);
+    CHECK(prefetch.value().resources.contains(alternate));
+    CHECK(prefetch.value().required_features.contains("spatial-3d"));
+    const std::array mounts{
+        StageMount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                    id<StageMountSlotId>("main")},
+                   stage_id}};
+    const auto mandatory = graph.value().mandatory_readiness(mounts);
+    REQUIRE(mandatory);
+    CHECK(mandatory.value().resources == std::set<FeatureResource>{selected});
+    CHECK(mandatory.value().required_features.empty());
+    const auto residency = graph.value().residency(mounts, mounts, {});
+    REQUIRE(residency);
+    CHECK(residency.value().resources == mandatory.value().resources);
+    const std::array<FeatureDependency, 1> demand{stage_id};
+    const auto runtime = graph.value().runtime_demand(demand);
+    REQUIRE(runtime);
+    CHECK(runtime.value().resources == mandatory.value().resources);
+}
+
+TEST_CASE("Composition signal payloads resolve public inputs and reject missing fields",
+          "[composition]")
+{
+    CompositionContract contract;
+    contract.inputs.emplace(
+        "name", CompositionInput{{CompositionInputKind::String}, std::string("default")});
+    contract.signals.emplace("selected",
+                             CompositionSignal{{"name", {CompositionInputKind::String}}});
+    auto inputs = resolve_composition_inputs(contract, {{"name", std::string("selected")}});
+    REQUIRE(inputs);
+    CompositionSignalEmission signal{"selected", {{"name", CompositionInputReference{"name"}}}};
+    const auto payload = resolve_composition_signal(contract, inputs.value(), signal, "/signal");
+    REQUIRE(payload);
+    CHECK(std::get<std::string>(payload.value().at("name")) == "selected");
+    signal.payload.clear();
+    auto invalid = resolve_composition_signal(contract, inputs.value(), signal, "/signal");
+    REQUIRE_FALSE(invalid);
+    CHECK(invalid.error().front().json_pointer == "/signal/payload/name");
+}
+
+TEST_CASE("Composition forwarding respects the exact spatial expansion limits", "[composition]")
+{
+    SpatialDefinitions definitions;
+    const auto stage_id = id<StageId>("limits");
+    const auto root_id = id<StageNodeId>("root");
+    Stage stage{stage_id, StageSpace::Canvas2D, {}, {}};
+    SECTION("Sixteen nested instances are valid; seventeen are not")
+    {
+        const auto build = [&](std::size_t count) {
+            definitions.compositions.clear();
+            for (std::size_t i = 0; i < count; ++i) {
+                const auto key = CompositionId::create("component-" + std::to_string(i)).value();
+                StageNode node{.id = root_id};
+                if (i + 1 < count) {
+                    node.composition =
+                        CompositionId::create("component-" + std::to_string(i + 1)).value();
+                    node.bindings.emplace("inputs.shown", "shown");
+                } else {
+                    node.bindings.emplace("visible", "shown");
+                }
+                Composition composition{key, {std::move(node)}};
+                composition.contract.inputs.emplace(
+                    "shown", CompositionInput{{CompositionInputKind::Boolean}, true});
+                definitions.compositions.emplace(key, std::move(composition));
+            }
+            StageNode root{.id = root_id, .composition = id<CompositionId>("component-0")};
+            root.inputs.emplace("shown", false);
+            stage.nodes = {std::move(root)};
+        };
+        build(max_composition_depth);
+        CHECK(validate_stage_definition(definitions, stage));
+        build(max_composition_depth + 1);
+        const auto rejected = validate_stage_definition(definitions, stage);
+        REQUIRE_FALSE(rejected);
+        CHECK(rejected.error().front().code == "spatial.composition_depth");
+    }
+    SECTION("Root counts as level one")
+    {
+        StageNode node{.id = root_id};
+        for (std::size_t i = 1; i < max_stage_node_depth; ++i) {
+            StageNode parent{.id = root_id};
+            parent.children.push_back(std::move(node));
+            node = std::move(parent);
+        }
+        stage.nodes.push_back(std::move(node));
+        CHECK(validate_stage_definition(definitions, stage));
+        StageNode parent{.id = root_id};
+        parent.children = std::move(stage.nodes);
+        stage.nodes.push_back(std::move(parent));
+        const auto rejected = validate_stage_definition(definitions, stage);
+        REQUIRE_FALSE(rejected);
+        CHECK(rejected.error().front().code == "spatial.node_depth");
+    }
+    SECTION("Mount nodes count toward the expanded node budget")
+    {
+        const auto component = id<CompositionId>("component");
+        Composition leaf{component, {}};
+        for (std::size_t i = 0; i < 255; ++i)
+            leaf.nodes.push_back(
+                StageNode{.id = StageNodeId::create("leaf-" + std::to_string(i)).value()});
+        definitions.compositions.emplace(component, std::move(leaf));
+        for (std::size_t i = 0; i < max_expanded_stage_nodes / 256; ++i)
+            stage.nodes.push_back(
+                StageNode{.id = StageNodeId::create("mount-" + std::to_string(i)).value(),
+                          .composition = component});
+        CHECK(validate_stage_definition(definitions, stage));
+        stage.nodes.push_back(StageNode{.id = root_id});
+        const auto rejected = validate_stage_definition(definitions, stage);
+        REQUIRE_FALSE(rejected);
+        CHECK(rejected.error().front().code == "spatial.node_limit");
+    }
+}

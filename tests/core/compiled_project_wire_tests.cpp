@@ -130,6 +130,35 @@ TEST_CASE("compiled spatial wire preserves mounts and derives optional features"
     CHECK(has_code(project.error(), "spatial.duplicate_mount"));
 }
 
+TEST_CASE("Compiled Composition contracts decode and reject private overrides", "[spatial]")
+{
+    auto document = fixture("minimal");
+    document["compositions"] = nlohmann::json::parse(R"([
+      {"id":"component","inputs":{"offset":{"type":"vec3","default":[1,2,0]},
+         "shown":{"type":"boolean","default":true}},
+       "signals":{"selected":{"shown":{"type":"boolean"}}},
+       "nodes":[{"id":"body","bindings":{"transform.position":"offset","visible":"shown"},
+          "inputRegion":{"shape":"bounds","signal":{"name":"selected",
+             "payload":{"shown":{"input":"shown"}}}}}]}
+    ])");
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"canvas","space":"canvas-2d","nodes":[
+         {"id":"mount","composition":{"kind":"composition","id":"component"},
+          "inputs":{"shown":false}}]}
+    ])");
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    const auto& definitions = *project.value().spatial();
+    CHECK(definitions.compositions.begin()->second.contract.inputs.size() == 2);
+    CHECK(definitions.compositions.begin()->second.contract.signals.size() == 1);
+    document["stages"][0]["nodes"][0]["inputs"]["body.visible"] = false;
+    project = decode_compiled_project(document);
+    REQUIRE_FALSE(project);
+    CHECK(std::ranges::any_of(project.error(), [](const Diagnostic& d) {
+        return d.json_pointer == "/stages/0/nodes/0/inputs/body.visible";
+    }));
+}
+
 TEST_CASE("Compiled Motion Tracks decode standalone and inline channels strictly", "[spatial]")
 {
     auto document = fixture("minimal");

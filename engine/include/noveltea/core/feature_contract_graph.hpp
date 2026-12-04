@@ -31,13 +31,22 @@ struct FeatureClosure {
     std::set<std::string> required_features;
 };
 
+struct CompositionOverrideRoot {
+    CompositionId composition;
+    std::string input;
+    CompositionValue value;
+};
+
 // The graph is compiled once from immutable Stage/Composition and resource declarations.
 // Consumers differ by their roots, not by independent dependency walkers.
 class FeatureContractGraph {
 public:
     [[nodiscard]] static Result<FeatureContractGraph, Diagnostics>
     compile(const SpatialDefinitions& definitions, const FeatureResources& resources,
-            std::span<const MotionTrackId> extra_motion_roots = {});
+            std::span<const MotionTrackId> extra_motion_roots = {},
+            std::span<const CompositionOverrideRoot> extra_composition_roots = {},
+            const CompositionAssetKinds* assets = nullptr,
+            const std::set<FeatureResource>& spatial_3d_resources = {});
 
     [[nodiscard]] const FeatureClosure& validation() const { return m_declared; }
     [[nodiscard]] const FeatureClosure& package_inclusion() const { return m_declared; }
@@ -66,9 +75,12 @@ private:
     };
     std::map<FeatureDependency, Node> m_nodes;
     FeatureClosure m_declared;
+    std::map<StageId, FeatureClosure> m_effective_stages;
 
     [[nodiscard]] Result<FeatureClosure, Diagnostics>
     closure(std::span<const FeatureDependency> roots) const;
+    [[nodiscard]] Result<FeatureClosure, Diagnostics>
+    effective_closure(std::span<const FeatureDependency> roots) const;
 };
 
 } // namespace noveltea::core

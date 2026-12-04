@@ -187,16 +187,224 @@ std::optional<ResolvedHotspotTarget> target(Decoder& decoder, const Json& value,
     return std::nullopt;
 }
 
+std::optional<CompositionValue> composition_value(Decoder& decoder, const Json& value,
+                                                  const std::string& path)
+{
+    if (value.is_boolean())
+        return CompositionValue{*decoder.boolean(value, path)};
+    if (value.is_number_integer()) {
+        if (auto v = decoder.integer<std::int64_t>(value, path))
+            return CompositionValue{*v};
+    } else if (value.is_number()) {
+        if (auto v = decoder.finite_number(value, path))
+            return CompositionValue{*v};
+    } else if (value.is_string()) {
+        if (auto v = decoder.string(value, path))
+            return CompositionValue{std::move(*v)};
+    } else if (value.is_array() && value.size() == 2) {
+        return CompositionValue{Vec2{number(decoder, value[0], pointer_index(path, 0)),
+                                     number(decoder, value[1], pointer_index(path, 1))}};
+    } else if (value.is_array() && value.size() == 3) {
+        return CompositionValue{vector3(decoder, value, path)};
+    } else if (value.is_object()) {
+        const auto* kind = decoder.member(value, "kind", path);
+        if (kind == nullptr)
+            return std::nullopt;
+        if (*kind == "asset") {
+            if (auto id = decode_reference<AssetId>(decoder, value, path, "asset"))
+                return CompositionValue{*id};
+        } else if (*kind == "animation") {
+            if (auto id = decode_reference<AnimationId>(decoder, value, path, "animation"))
+                return CompositionValue{*id};
+        } else if (*kind == "material") {
+            if (auto id = decode_reference<MaterialId>(decoder, value, path, "material"))
+                return CompositionValue{*id};
+        } else if (*kind == "motion-track") {
+            if (auto id = decode_reference<MotionTrackId>(decoder, value, path, "motion-track"))
+                return CompositionValue{*id};
+        }
+    }
+    decoder.error(k_code_type, "Invalid Composition value.", path);
+    return std::nullopt;
+}
+
+std::optional<CompositionInputType> composition_type(Decoder& decoder, const Json& value,
+                                                     const std::string& path)
+{
+    using K = CompositionInputKind;
+    const auto* entry = decoder.member(value, "type", path);
+    if (!entry)
+        return std::nullopt;
+    auto kind = decoder.enumeration<K>(*entry, pointer_child(path, "type"),
+                                       {{"boolean", K::Boolean},
+                                        {"integer", K::Integer},
+                                        {"number", K::Number},
+                                        {"string", K::String},
+                                        {"enum", K::Enum},
+                                        {"color", K::Color},
+                                        {"vec2", K::Vec2},
+                                        {"vec3", K::Vec3},
+                                        {"asset", K::Asset},
+                                        {"animation", K::Animation},
+                                        {"material", K::Material},
+                                        {"motion-track", K::MotionTrack}});
+    if (!kind)
+        return std::nullopt;
+    CompositionInputType result{*kind};
+    if (const auto* values = field(value, "values")) {
+        auto decoded = decoder.array<std::string>(
+            *values, pointer_child(path, "values"),
+            [&](const Json& v, const std::string& p) { return decoder.string(v, p, true); });
+        if (decoded)
+            result.enum_values = std::move(*decoded);
+    }
+    if (const auto* values = field(value, "allowedKinds")) {
+        auto decoded = decoder.array<AssetKind>(
+            *values, pointer_child(path, "allowedKinds"), [&](const Json& v, const std::string& p) {
+                return decoder.enumeration<AssetKind>(v, p,
+                                                      {{"image", AssetKind::Image},
+                                                       {"font", AssetKind::Font},
+                                                       {"audio", AssetKind::Audio},
+                                                       {"video", AssetKind::Video},
+                                                       {"text", AssetKind::Text},
+                                                       {"data", AssetKind::Data},
+                                                       {"binary", AssetKind::Binary}});
+            });
+        if (decoded)
+            result.allowed_kinds = std::move(*decoded);
+    }
+    if (auto valid = validate_composition_type(result, path); !valid)
+        for (const auto& diagnostic : valid.error())
+            decoder.error(diagnostic.code, diagnostic.message, diagnostic.json_pointer);
+    return result;
+}
+
+CompositionContract composition_contract(Decoder& decoder, const Json& value,
+                                         const std::string& path)
+{
+    CompositionContract result;
+    if (const auto* declarations = field(value, "inputs")) {
+        const auto p = pointer_child(path, "inputs");
+        if (!declarations->is_object())
+            decoder.error(k_code_type, "Expected Composition input declarations.", p);
+        else
+            for (const auto& [name, declaration] : declarations->items()) {
+                const auto ip = pointer_child(p, name);
+                if (!decoder.object(declaration, ip,
+                                    {"type", "values", "allowedKinds", "default", "label", "group",
+                                     "min", "max", "step", "viewportHandle"}))
+                    continue;
+                auto type = composition_type(decoder, declaration, ip);
+                const auto* raw = decoder.member(declaration, "default", ip);
+                auto default_value =
+                    raw ? composition_value(decoder, *raw, pointer_child(ip, "default"))
+                        : std::nullopt;
+                if (!type || !default_value)
+                    continue;
+                CompositionInput input{*type, *default_value};
+                for (const auto& [key, target] :
+                     {std::pair{"label", &input.label}, std::pair{"group", &input.group}})
+                    if (const auto* v = field(declaration, key))
+                        *target = decoder.string(*v, pointer_child(ip, key));
+                for (const auto& [key, target] :
+                     {std::pair{"min", &input.min}, std::pair{"max", &input.max},
+                      std::pair{"step", &input.step}})
+                    if (const auto* v = field(declaration, key))
+                        *target = decoder.finite_number(*v, pointer_child(ip, key));
+                input.viewport_handle =
+                    boolean_field(decoder, declaration, ip, "viewportHandle", false);
+                result.inputs.emplace(name, std::move(input));
+            }
+    }
+    if (const auto* signals = field(value, "signals")) {
+        const auto p = pointer_child(path, "signals");
+        if (!signals->is_object())
+            decoder.error(k_code_type, "Expected Composition Signal declarations.", p);
+        else
+            for (const auto& [name, fields] : signals->items()) {
+                const auto sp = pointer_child(p, name);
+                if (!fields.is_object()) {
+                    decoder.error(k_code_type, "Expected Composition Signal payload fields.", sp);
+                    continue;
+                }
+                auto& signal = result.signals[name];
+                for (const auto& [key, type] : fields.items()) {
+                    const auto fp = pointer_child(sp, key);
+                    if (decoder.object(type, fp, {"type", "values", "allowedKinds"}))
+                        if (auto decoded = composition_type(decoder, type, fp))
+                            signal.emplace(key, std::move(*decoded));
+                }
+            }
+    }
+    if (auto valid = validate_composition_contract(result, path); !valid)
+        for (const auto& diagnostic : valid.error())
+            decoder.error(diagnostic.code, diagnostic.message, diagnostic.json_pointer);
+    return result;
+}
+
+std::optional<CompositionSignalEmission> composition_signal(Decoder& decoder, const Json& value,
+                                                            const std::string& path)
+{
+    if (!decoder.object(value, path, {"name", "payload"}))
+        return std::nullopt;
+    const auto* name = decoder.member(value, "name", path);
+    const auto* payload = decoder.member(value, "payload", path);
+    auto decoded_name =
+        name ? decoder.string(*name, pointer_child(path, "name"), true) : std::nullopt;
+    if (!decoded_name || !payload)
+        return std::nullopt;
+    CompositionSignalEmission result{*decoded_name, {}};
+    const auto pp = pointer_child(path, "payload");
+    if (!payload->is_object()) {
+        decoder.error(k_code_type, "Expected a Composition Signal payload mapping.", pp);
+        return std::nullopt;
+    }
+    for (const auto& [key, source] : payload->items()) {
+        const auto p = pointer_child(pp, key);
+        if (!decoder.object(source, p, {"literal", "input"}))
+            continue;
+        const auto* literal = field(source, "literal");
+        const auto* input = field(source, "input");
+        if (static_cast<bool>(literal) == static_cast<bool>(input)) {
+            decoder.error(k_code_variant, "Expected exactly one literal or input source.", p);
+            continue;
+        }
+        if (literal) {
+            if (auto v = composition_value(decoder, *literal, pointer_child(p, "literal")))
+                result.payload.emplace(key, std::move(*v));
+        } else if (auto ref = decoder.string(*input, pointer_child(p, "input"), true)) {
+            result.payload.emplace(key, CompositionInputReference{std::move(*ref)});
+        }
+    }
+    return result;
+}
+
 std::vector<StageNode> nodes(Decoder&, const Json&, const std::string&, std::size_t, std::size_t&);
 
 std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::string& path,
                               std::size_t depth, std::size_t& count)
 {
     if (!decoder.object(value, path,
-                        {"id", "transform", "visible", "bounds", "zpos", "zzoom", "flatten",
-                         "gridMesh", "flattenMaterialApplication", "visual", "materialApplication",
-                         "mesh", "camera", "inputRegion", "layoutSurface", "composition",
-                         "children"}))
+                        {"id",
+                         "transform",
+                         "visible",
+                         "bounds",
+                         "zpos",
+                         "zzoom",
+                         "flatten",
+                         "gridMesh",
+                         "flattenMaterialApplication",
+                         "visual",
+                         "materialApplication",
+                         "mesh",
+                         "camera",
+                         "inputRegion",
+                         "layoutSurface",
+                         "composition",
+                         "children",
+                         "inputs",
+                         "bindings",
+                         "motion"}))
         return std::nullopt;
     const auto* id_value = decoder.member(value, "id", path);
     auto id =
@@ -229,7 +437,38 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
         result.canvas_bounds = rectangle(decoder, *item, pointer_child(path, "bounds"));
     result.composition =
         reference_field<CompositionId>(decoder, value, path, "composition", "composition");
-    if (field(value, "visual") || field(value, "materialApplication")) {
+    if (const auto* values = field(value, "inputs")) {
+        const auto p = pointer_child(path, "inputs");
+        if (!values->is_object())
+            decoder.error(k_code_type, "Expected Composition input overrides.", p);
+        else
+            for (const auto& [name, raw] : values->items())
+                if (auto decoded = composition_value(decoder, raw, pointer_child(p, name)))
+                    result.inputs.emplace(name, std::move(*decoded));
+    }
+    if (const auto* values = field(value, "bindings")) {
+        const auto p = pointer_child(path, "bindings");
+        if (!values->is_object())
+            decoder.error(k_code_type, "Expected Composition input bindings.", p);
+        else
+            for (const auto& [target, raw] : values->items())
+                if (auto decoded = decoder.string(raw, pointer_child(p, target), true))
+                    result.bindings.emplace(target, std::move(*decoded));
+    }
+    if (const auto* motion = field(value, "motion")) {
+        const auto p = pointer_child(path, "motion");
+        if (decoder.object(*motion, p, {"track", "enabled", "playbackRate"})) {
+            result.motion.emplace();
+            result.motion->track =
+                reference_field<MotionTrackId>(decoder, *motion, p, "track", "motion-track", true);
+            result.motion->enabled = boolean_field(decoder, *motion, p, "enabled", true);
+            if (const auto* rate = field(*motion, "playbackRate"))
+                result.motion->playback_rate =
+                    decoder.finite_number(*rate, pointer_child(p, "playbackRate")).value_or(0);
+        }
+    }
+    if (field(value, "visual") || field(value, "materialApplication") ||
+        result.bindings.contains("visual.source") || result.bindings.contains("visual.tint")) {
         core::Visual visual;
         if (const auto* item = field(value, "visual"))
             visual.source = decode_visual(decoder, *item, pointer_child(path, "visual"));
@@ -267,7 +506,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
         const auto p = pointer_child(path, "inputRegion");
         if (decoder.object(*item, p,
                            {"shape", "rect", "minimum", "maximum", "alphaMask", "alphaThreshold",
-                            "sampleVisualAlpha", "target"})) {
+                            "sampleVisualAlpha", "target", "signal"})) {
             const auto* shape_value = decoder.member(*item, "shape", p);
             const auto shape = shape_value ? decoder.string(*shape_value, pointer_child(p, "shape"))
                                            : std::nullopt;
@@ -304,6 +543,8 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                 boolean_field(decoder, *item, p, "sampleVisualAlpha", false);
             if (const auto* entry = field(*item, "target"))
                 region.target = target(decoder, *entry, pointer_child(p, "target"));
+            if (const auto* entry = field(*item, "signal"))
+                region.signal = composition_signal(decoder, *entry, pointer_child(p, "signal"));
             result.attachments.emplace_back(std::move(region));
         }
     }
@@ -721,6 +962,9 @@ std::optional<MotionTrack> motion_track(Decoder& decoder, const Json& value,
                     else
                         decoder.error(k_code_type, "Expected a scalar marker payload.", pp);
                 }
+                if (const auto* signal = field(marker, "signal"))
+                    result.signal =
+                        composition_signal(decoder, *signal, pointer_child(p, "signal"));
                 return result;
             });
         if (decoded)
@@ -870,7 +1114,8 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
         auto compositions = decoder.array<Composition>(
             *values, "/compositions",
             [&](const Json& value, const std::string& path) -> std::optional<Composition> {
-                if (!decoder.object(value, path, {"id", "nodes", "motionTracks"}))
+                if (!decoder.object(value, path,
+                                    {"id", "nodes", "motionTracks", "inputs", "signals"}))
                     return std::nullopt;
                 const auto* id_value = decoder.member(value, "id", path);
                 const auto* node_values = decoder.member(value, "nodes", path);
@@ -881,7 +1126,8 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                 std::size_t count = 0;
                 return Composition{
                     *id, nodes(decoder, *node_values, pointer_child(path, "nodes"), 0, count),
-                    motion_tracks(decoder, value, path)};
+                    motion_tracks(decoder, value, path),
+                    composition_contract(decoder, value, path)};
             });
         if (compositions)
             for (auto& composition : *compositions)

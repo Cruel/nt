@@ -10,6 +10,12 @@ import {
 import { visualSchema } from './authoring-animations';
 import { materialApplicationSchema } from './authoring-material-applications';
 import { motionTrackSchema } from './authoring-motion-tracks';
+import {
+  compositionSchemas,
+  compositionSignalsSchema,
+  compositionBindingsSchema,
+  motionTrackRefSchema,
+} from './authoring-composition-contract';
 
 const finite = z.number().finite();
 const positive = finite.positive();
@@ -88,6 +94,7 @@ const inputRegion = z
     alphaThreshold: finite.min(0).max(1).optional(),
     sampleVisualAlpha: z.boolean().optional(),
     target: inputTarget.optional(),
+    signal: compositionSchemas.emission.optional(),
   })
   .strict();
 const layoutSurface = z
@@ -120,6 +127,16 @@ const nodeFields = z
     inputRegion: inputRegion.optional(),
     layoutSurface: layoutSurface.optional(),
     composition: compositionRefSchema.optional(),
+    inputs: compositionSchemas.values.optional(),
+    bindings: compositionBindingsSchema.optional(),
+    motion: z
+      .object({
+        track: motionTrackRefSchema,
+        playbackRate: positive.max(64).optional(),
+        enabled: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type StageNodeData = z.infer<typeof nodeFields> & { children?: StageNodeData[] };
@@ -165,6 +182,8 @@ export const compositionDataSchema = z
     kind: z.literal('composition'),
     nodes: z.array(stageNodeSchema),
     motionTracks: z.array(motionTrackSchema).optional(),
+    inputs: compositionSchemas.inputs.optional(),
+    signals: compositionSignalsSchema.optional(),
   })
   .strict();
 

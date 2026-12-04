@@ -1591,6 +1591,29 @@ Json effective_room_authoring_data(const Json& project, const std::string& id, b
 Json lower_subject_selector(const Json& source) { return selector(source); }
 Json lower_spatial_authoring_project(const Json& project)
 {
+    const auto lower_composition_value = [](Json& value) {
+        if (!value.is_object() || !value.contains("$ref"))
+            return;
+        const auto& collection = value.at("$ref").at("collection");
+        for (const auto& [family, kind] :
+             {std::pair{"assets", "asset"}, std::pair{"animations", "animation"},
+              std::pair{"materials", "material"}, std::pair{"motion-tracks", "motion-track"}})
+            if (collection == family) {
+                value = reference(value, kind);
+                return;
+            }
+    };
+    const auto lower_signal = [&](Json& signal) {
+        for (auto& source : signal.at("payload"))
+            if (source.contains("literal"))
+                lower_composition_value(source["literal"]);
+    };
+    const auto lower_track = [&](Json& track) {
+        if (track.contains("markers"))
+            for (auto& marker : track["markers"])
+                if (marker.contains("signal"))
+                    lower_signal(marker["signal"]);
+    };
     const auto lower_node = [&](const auto& self, Json node) -> Json {
         if (node.contains("visual"))
             node["visual"] = visual(node.at("visual"));
@@ -1606,6 +1629,11 @@ Json lower_spatial_authoring_project(const Json& project)
         lower_application(node, "flattenMaterialApplication");
         if (node.contains("composition"))
             node["composition"] = reference(node.at("composition"), "composition");
+        if (node.contains("motion"))
+            node["motion"]["track"] = reference(node["motion"].at("track"), "motion-track");
+        if (node.contains("inputs"))
+            for (auto& value : node["inputs"])
+                lower_composition_value(value);
         if (node.contains("mesh")) {
             auto& mesh = node["mesh"];
             if (mesh.contains("texture"))
@@ -1623,6 +1651,8 @@ Json lower_spatial_authoring_project(const Json& project)
                 region["alphaMask"] = reference(region.at("alphaMask"), "asset");
             if (region.contains("target"))
                 region["target"]["room"] = reference(region.at("target").at("room"), "room");
+            if (region.contains("signal"))
+                lower_signal(region["signal"]);
         }
         if (node.contains("children"))
             for (auto& child : node["children"])
@@ -1641,6 +1671,17 @@ Json lower_spatial_authoring_project(const Json& project)
             lowered["id"] = id;
             if (lowered.contains("motionTracks") && lowered.at("motionTracks").empty())
                 lowered.erase("motionTracks");
+            if (lowered.contains("motionTracks"))
+                for (auto& track : lowered["motionTracks"])
+                    lower_track(track);
+            if (lowered.contains("inputs")) {
+                for (auto& input : lowered["inputs"])
+                    lower_composition_value(input.at("default"));
+                if (lowered["inputs"].empty())
+                    lowered.erase("inputs");
+            }
+            if (lowered.contains("signals") && lowered["signals"].empty())
+                lowered.erase("signals");
             for (auto& node : lowered["nodes"])
                 node = lower_node(lower_node, std::move(node));
             output.push_back(std::move(lowered));
@@ -1650,6 +1691,7 @@ Json lower_spatial_authoring_project(const Json& project)
         Json lowered = record.at("data");
         lowered.erase("kind");
         lowered["id"] = id;
+        lower_track(lowered);
         if (!result.contains("motionTracks"))
             result["motionTracks"] = Json::array();
         result["motionTracks"].push_back(std::move(lowered));

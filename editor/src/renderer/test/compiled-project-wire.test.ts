@@ -41,6 +41,36 @@ it('hashes authored motion tracks and omits empty motion collections', () => {
   ).toBe(computeCompiledProjectSaveContract({ ...baseline, stages: [stage] }));
 });
 
+it('hashes non-empty Composition contracts and omits empty contracts', () => {
+  const baseline = parseCompiledProjectWire({
+    ...representativeWireFixture(),
+    compositions: [{ id: 'component', nodes: [{ id: 'body' }] }],
+  });
+  const hash = computeCompiledProjectSaveContract(baseline);
+  expect(
+    computeCompiledProjectSaveContract(
+      parseCompiledProjectWire({
+        ...baseline,
+        compositions: [{ ...baseline.compositions![0], inputs: {}, signals: {} }],
+      }),
+    ),
+  ).toBe(hash);
+  expect(
+    computeCompiledProjectSaveContract(
+      parseCompiledProjectWire({
+        ...baseline,
+        compositions: [
+          {
+            ...baseline.compositions![0],
+            inputs: { shown: { type: 'boolean', default: true } },
+            signals: { clicked: { shown: { type: 'boolean' } } },
+          },
+        ],
+      }),
+    ),
+  ).not.toBe(hash);
+});
+
 it('limits compiled Material integers to the exactly representable Shader range', () => {
   const parameter = (value: number) => ({
     name: 'u_index',

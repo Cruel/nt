@@ -127,6 +127,22 @@ compiled content adapter; attachment edges are derived centrally. Missing reacha
 dependencies and Composition cycles fail validation, including unused declared
 Compositions. Expansion is bounded to 16 nested Composition instances, 128 node levels,
 and 65,536 expanded nodes per Stage to prevent pathological recursion and expansion.
+Each mounted Composition adds one to the instance depth, including repeated instances
+of the same record on separate branches. The Stage root node is level one; both
+ordinary child nodes and roots of mounted Compositions consume one level. Every
+expanded node, including the mount node itself, counts toward the per-Stage node
+budget. A reference to a Composition already on the active mount chain is a cycle.
+
+Composition records may declare named, typed `inputs` (each with a required
+`default`) and `signals` (maps from payload field names to input types). A mount's
+local `inputs` map is sparse and overrides only public inputs. A node inside the
+Composition can bind local fields through `bindings`, for example
+`{ "transform.position": "offset", "inputs.tint": "accent" }`. The latter
+forwards a parent input to a nested mount's declared input. Desired overrides take
+precedence over authored mount values, which take precedence over defaults.
+Private descendant paths are not writable through this contract. Signal emissions
+name a declared signal and construct each payload field with either
+`{ literal: value }` or `{ input: name }`.
 
 The same closure supports validation and package inclusion (all declared Stage and
 Composition roots), mandatory readiness (mounted roots), speculative prefetch (predicted

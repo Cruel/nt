@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/composition_contract.hpp"
 #include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/motion_policy.hpp"
 #include "noveltea/core/spatial_math.hpp"
@@ -139,7 +140,7 @@ struct MotionMarker {
     std::int64_t time_ms;
     std::string name;
     std::optional<std::variant<bool, std::int64_t, double, std::string>> payload;
-    std::optional<std::string> signal = std::nullopt;
+    std::optional<CompositionSignalEmission> signal = std::nullopt;
     bool operator==(const MotionMarker&) const = default;
 };
 struct MotionMarkerCrossing {

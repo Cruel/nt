@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { motionTrackSchema } from './authoring-motion-tracks';
+import { compiledMotionTrackSchema } from './authoring-motion-tracks';
+import {
+  compositionBindingsSchema,
+  compiledCompositionSchemas,
+  compositionSignalsSchema,
+} from './authoring-composition-contract';
 import { entityIdSchema, layoutContractIdSchema } from './authoring-common';
 import { imageSamplingValues } from './authoring-assets';
 import { motionPlaybackPolicySchema, animationMarkerSchema } from './authoring-animations';
@@ -2725,6 +2730,7 @@ const stageNodeWireFields = strict({
     alphaMask: assetReferenceSchema.optional(),
     alphaThreshold: finiteNumber.min(0).max(1).optional(),
     sampleVisualAlpha: z.boolean().optional(),
+    signal: compiledCompositionSchemas.emission.optional(),
     target: z
       .discriminatedUnion('kind', [
         strict({ kind: z.literal('feature'), room: roomReferenceSchema, feature: id }),
@@ -2738,6 +2744,13 @@ const stageNodeWireFields = strict({
     materialApplication: spatialMaterialApplicationSchema.optional(),
   }).optional(),
   composition: typedReference('composition').optional(),
+  inputs: compiledCompositionSchemas.values.optional(),
+  bindings: compositionBindingsSchema.optional(),
+  motion: strict({
+    track: typedReference('motion-track'),
+    playbackRate: positiveFiniteNumber.max(64).optional(),
+    enabled: z.boolean().optional(),
+  }).optional(),
 });
 export type StageNodeWire = z.infer<typeof stageNodeWireFields> & { children?: StageNodeWire[] };
 const stageNodeWireSchema: z.ZodType<StageNodeWire> = z.lazy(() =>
@@ -2751,7 +2764,7 @@ export const compiledProjectWireSchema = strict({
         space: z.enum(['canvas-2d', 'world-3d']),
         nodes: z.array(stageNodeWireSchema),
         outputs: z.array(spatialOutputSchema).optional(),
-        motionTracks: z.array(motionTrackSchema).optional(),
+        motionTracks: z.array(compiledMotionTrackSchema).optional(),
       }),
     )
     .optional(),
@@ -2760,11 +2773,13 @@ export const compiledProjectWireSchema = strict({
       strict({
         id,
         nodes: z.array(stageNodeWireSchema),
-        motionTracks: z.array(motionTrackSchema).optional(),
+        motionTracks: z.array(compiledMotionTrackSchema).optional(),
+        inputs: compiledCompositionSchemas.inputs.optional(),
+        signals: compositionSignalsSchema.optional(),
       }),
     )
     .optional(),
-  motionTracks: z.array(motionTrackSchema).optional(),
+  motionTracks: z.array(compiledMotionTrackSchema).optional(),
   roomStageMounts: z
     .record(id, z.array(strict({ slotId: id, stage: typedReference('stage') })))
     .optional(),
@@ -3046,10 +3061,14 @@ export function computeCompiledProjectSaveContract(project: CompiledProjectWire)
       : {}),
     ...(project.compositions !== undefined
       ? {
-          compositions: project.compositions.map(({ motionTracks, ...composition }) => ({
-            ...composition,
-            ...(motionTracks?.length ? { motionTracks } : {}),
-          })) as CanonicalJson,
+          compositions: project.compositions.map(
+            ({ motionTracks, inputs, signals, ...composition }) => ({
+              ...composition,
+              ...(motionTracks?.length ? { motionTracks } : {}),
+              ...(inputs && Object.keys(inputs).length ? { inputs } : {}),
+              ...(signals && Object.keys(signals).length ? { signals } : {}),
+            }),
+          ) as CanonicalJson,
         }
       : {}),
     ...(project.motionTracks?.length

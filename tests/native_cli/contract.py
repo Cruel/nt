@@ -460,6 +460,42 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     inner.write_text(box)
     envelope('--project', str(spatial), 'fmt')
     envelope('--project', str(spatial), 'validate')
+    # Phase 2 contracts must preserve Phase 1 save hashes when empty, and
+    # compile typed defaults, local bindings and sparse overrides natively.
+    original_inner = inner.read_text()
+    outer_path = compositions / 'outer.yaml'
+    original_outer = outer_path.read_text()
+    inner.write_text(box.replace('  nodes:', '  inputs: {}\n  signals: {}\n  nodes:'))
+    envelope('--project', str(spatial), 'validate')
+    if compiler_identity:
+        empty_package = root / 'empty-composition-contract.ntpkg'
+        envelope('--project', str(spatial), 'package', 'export', '--output',
+                 str(empty_package), timeout=180)
+    inner.write_text(box.replace(
+        '  nodes:',
+        '  inputs:\n    shown: {type: boolean, default: true}\n'
+        '  signals: {selected: {shown: {type: boolean}}}\n  nodes:'
+    ).replace('      mesh:', '      bindings: {visible: shown}\n      mesh:'))
+    outer_path.write_text(
+        'id: outer\nlabel: Outer\ndata:\n  nodes:\n    - id: inner\n'
+        '      composition: inner\n      inputs: {shown: false}\n')
+    envelope('--project', str(spatial), 'validate')
+    if compiler_identity:
+        typed_package = root / 'typed-composition-contract.ntpkg'
+        envelope('--project', str(spatial), 'package', 'export', '--output',
+                 str(typed_package), timeout=180)
+        with zipfile.ZipFile(empty_package) as empty, zipfile.ZipFile(typed_package) as typed:
+            empty_game = json.loads(empty.read('game'))
+            typed_game = json.loads(typed.read('game'))
+            assert empty_game['saveContract'] != typed_game['saveContract']
+            assert 'inputs' not in next(c for c in empty_game['compositions'] if c['id'] == 'inner')
+            assert next(c for c in typed_game['compositions'] if c['id'] == 'inner')['inputs']['shown']['default'] is True
+    outer_path.write_text(outer_path.read_text().replace('shown: false', 'private: false'))
+    failed = envelope('--project', str(spatial), 'validate', code=4)
+    assert any('/inputs/private' in diagnostic.get('path', '')
+               for diagnostic in failed['diagnostics']), failed
+    inner.write_text(original_inner)
+    outer_path.write_text(original_outer)
     motion_dir = spatial / 'records/motion-tracks'
     motion_dir.mkdir(exist_ok=True)
     preset = motion_dir / 'bob.yaml'

@@ -378,7 +378,7 @@ Schedule schedule_track(const MotionTrack& track)
     for (const auto& marker : track.markers) {
         if (!valid_time(marker.time_ms) || marker.time_ms > track.duration_ms ||
             marker.name.empty() || !names.insert(marker.name).second ||
-            (marker.signal && marker.signal->empty()) ||
+            (marker.signal && (track.loop != MotionTrackLoop::Once || marker.payload)) ||
             (marker.payload && std::holds_alternative<double>(*marker.payload) &&
              !std::isfinite(std::get<double>(*marker.payload)))) {
             schedule.fail("motion.invalid_marker", "Invalid Motion Track marker");

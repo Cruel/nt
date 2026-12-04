@@ -11,6 +11,7 @@ import type {
   StageNodeWire,
 } from './project-schema/compiled-project';
 import type { StageNodeData } from './project-schema/authoring-spatial';
+import type { MotionTrackData } from './project-schema/authoring-motion-tracks';
 import {
   COMPILED_PROJECT_SCHEMA,
   COMPILED_PROJECT_FORMAT_VERSION,
@@ -347,6 +348,46 @@ function compileMaterialApplicationFields(application: MaterialApplication) {
 export function lowerSpatialAuthoringProject(
   project: AuthoringProject,
 ): Pick<CompiledProjectWire, 'stages' | 'compositions' | 'roomStageMounts' | 'motionTracks'> {
+  type AuthoredCompositionValue = NonNullable<StageNodeData['inputs']>[string];
+  type CompiledCompositionValue = NonNullable<StageNodeWire['inputs']>[string];
+  const lowerCompositionValue = (value: AuthoredCompositionValue): CompiledCompositionValue => {
+    if (typeof value !== 'object' || Array.isArray(value)) return value;
+    const { collection, id } = value.$ref;
+    switch (collection) {
+      case 'assets':
+        return { kind: 'asset', id };
+      case 'animations':
+        return { kind: 'animation', id };
+      case 'materials':
+        return { kind: 'material', id };
+      case 'motion-tracks':
+        return { kind: 'motion-track', id };
+    }
+  };
+  type AuthoredSignal = NonNullable<NonNullable<StageNodeData['inputRegion']>['signal']>;
+  const lowerSignal = (signal: AuthoredSignal) => ({
+    name: signal.name,
+    payload: Object.fromEntries(
+      Object.entries(signal.payload).map(([name, source]) => [
+        name,
+        'literal' in source ? { literal: lowerCompositionValue(source.literal) } : source,
+      ]),
+    ),
+  });
+  const lowerTrack = <T extends Omit<MotionTrackData, 'kind'>>(track: T) => {
+    const { markers, ...rest } = track;
+    return {
+      ...rest,
+      ...(markers
+        ? {
+            markers: markers.map(({ signal, ...marker }) => ({
+              ...marker,
+              ...(signal ? { signal: lowerSignal(signal) } : {}),
+            })),
+          }
+        : {}),
+    };
+  };
   const lowerApplication = (application: MaterialApplication) => {
     const fields = compileMaterialApplicationFields(application);
     return {
@@ -364,6 +405,8 @@ export function lowerSpatialAuthoringProject(
       inputRegion,
       layoutSurface,
       composition,
+      inputs,
+      motion,
       children,
       ...common
     } = node;
@@ -377,6 +420,16 @@ export function lowerSpatialAuthoringProject(
         ? { flattenMaterialApplication: lowerApplication(flattenMaterialApplication) }
         : {}),
       ...(composition ? { composition: { kind: 'composition', id: composition.$ref.id } } : {}),
+      ...(motion
+        ? { motion: { ...motion, track: { kind: 'motion-track', id: motion.track.$ref.id } } }
+        : {}),
+      ...(inputs
+        ? {
+            inputs: Object.fromEntries(
+              Object.entries(inputs).map(([name, value]) => [name, lowerCompositionValue(value)]),
+            ),
+          }
+        : {}),
       ...(mesh
         ? {
             mesh: (() => {
@@ -394,11 +447,12 @@ export function lowerSpatialAuthoringProject(
       ...(inputRegion
         ? {
             inputRegion: (() => {
-              const { alphaMask, target, ...geometry } = inputRegion;
+              const { alphaMask, target, signal, ...geometry } = inputRegion;
               return {
                 ...geometry,
                 ...(alphaMask ? { alphaMask: assetRef(alphaMask)! } : {}),
                 ...(target ? { target: { ...target, room: roomRef(target.room.$ref.id) } } : {}),
+                ...(signal ? { signal: lowerSignal(signal) } : {}),
               };
             })(),
           }
@@ -426,17 +480,28 @@ export function lowerSpatialAuthoringProject(
       id,
       ...rest,
       nodes: nodes.map(lowerNode),
-      ...(motionTracks?.length ? { motionTracks } : {}),
+      ...(motionTracks?.length ? { motionTracks: motionTracks.map(lowerTrack) } : {}),
     };
   });
   const compositions = sortedEntries(project.compositions ?? {}).map(([id, { data }]) => ({
     id,
     nodes: data.nodes.map(lowerNode),
-    ...(data.motionTracks?.length ? { motionTracks: data.motionTracks } : {}),
+    ...(data.motionTracks?.length ? { motionTracks: data.motionTracks.map(lowerTrack) } : {}),
+    ...(data.inputs && Object.keys(data.inputs).length
+      ? {
+          inputs: Object.fromEntries(
+            Object.entries(data.inputs).map(([name, input]) => [
+              name,
+              { ...input, default: lowerCompositionValue(input.default) },
+            ]),
+          ),
+        }
+      : {}),
+    ...(data.signals && Object.keys(data.signals).length ? { signals: data.signals } : {}),
   }));
   const motionTracks = sortedEntries(project['motion-tracks'] ?? {}).map(([id, { data }]) => {
     const { kind: _kind, ...track } = data;
-    return { id, ...track };
+    return { id, ...lowerTrack(track) };
   });
   const roomStageMounts: NonNullable<CompiledProjectWire['roomStageMounts']> = {};
   for (const [id, record] of sortedEntries(project.rooms)) {

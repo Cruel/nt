@@ -840,11 +840,14 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
             if (std::ranges::find(motion_roots, id) == motion_roots.end())
                 motion_roots.push_back(id);
         }
+        CompositionAssetKinds asset_kinds;
+        for (const auto& asset : input.assets)
+            asset_kinds.emplace(asset.id, asset.kind);
         auto graph = FeatureContractGraph::compile(
             spatial,
             compiled_feature_resources(input.assets, input.animations, input.layouts,
                                        input.material_interfaces),
-            motion_roots);
+            motion_roots, {}, &asset_kinds);
         if (!graph)
             return Result<CompiledProject, Diagnostics>::failure(std::move(graph.error()));
         features = std::make_shared<const FeatureContractGraph>(std::move(graph.value()));

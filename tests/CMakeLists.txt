@@ -138,6 +138,7 @@ endif()
 # --- Module-owned tests (always built) ---
 
 add_executable(noveltea_domain_tests
+    core/composition_contract_tests.cpp
     core/compiled_project_model_tests.cpp
     core/loading_progress_tests.cpp
     core/result_tests.cpp

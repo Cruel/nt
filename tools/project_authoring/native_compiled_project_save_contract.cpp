@@ -121,9 +121,14 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
         projection["motionTracks"] = compiled_project.at("motionTracks");
     for (const auto* field : {"stages", "compositions"})
         if (projection.contains(field))
-            for (auto& record : projection[field])
+            for (auto& record : projection[field]) {
                 if (record.contains("motionTracks") && record.at("motionTracks").empty())
                     record.erase("motionTracks");
+                if (std::string_view(field) == "compositions")
+                    for (const auto* key : {"inputs", "signals"})
+                        if (record.contains(key) && record.at(key).empty())
+                            record.erase(key);
+            }
     const auto serialized =
         canonical(std::move(projection)).dump(-1, ' ', false, Json::error_handler_t::strict);
     std::array<std::uint32_t, 4> hash{2166136261u, 2246822507u, 3266489909u, 668265263u};

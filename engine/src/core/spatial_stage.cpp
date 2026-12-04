@@ -91,23 +91,210 @@ struct ExpandedNode {
     AuthoredStageNodeId authored;
     std::optional<std::size_t> parent_index;
     const StageNode* definition;
+    std::optional<StageNode> bound = std::nullopt;
+    CompositionInputs mount_inputs = {};
+
+    const StageNode& effective() const { return bound ? *bound : *definition; }
 };
+
+template<class Map, class Id>
+std::string record_path(const Map& records, const Id& id, const char* family)
+{
+    const auto found = records.find(id);
+    return std::string("/") + family + "/" +
+           (found == records.end() ? id.text()
+                                   : std::to_string(std::distance(records.begin(), found)));
+}
+
+std::optional<std::pair<compiled::MaterialParameterType, compiled::MaterialParameterValue>>
+material_parameter(const CompositionInputType& type, const CompositionValue& value)
+{
+    using K = CompositionInputKind;
+    using M = compiled::MaterialParameterType;
+    using P = compiled::MaterialParameterValue;
+    switch (type.kind) {
+    case K::Boolean:
+        return std::pair{M::Bool, P{std::get<bool>(value)}};
+    case K::Integer: {
+        const auto integer = std::get<std::int64_t>(value);
+        if (!compiled::material_int_is_exact(integer))
+            return std::nullopt;
+        return std::pair{M::Int, P{integer}};
+    }
+    case K::Number:
+        return std::pair{M::Float, P{std::holds_alternative<double>(value)
+                                         ? std::get<double>(value)
+                                         : static_cast<double>(std::get<std::int64_t>(value))}};
+    case K::Vec2: {
+        const auto v = std::get<Vec2>(value);
+        return std::pair{M::Vec2, P{std::array<double, 2>{v.x, v.y}}};
+    }
+    case K::Vec3: {
+        const auto v = std::get<Vec3>(value);
+        return std::pair{M::Vec3, P{std::array<double, 3>{v.x, v.y, v.z}}};
+    }
+    case K::Color: {
+        const auto v = std::get<Color>(value);
+        return std::pair{M::Color, P{compiled::MaterialColorValue{v.r, v.g, v.b, v.a}}};
+    }
+    default:
+        return std::nullopt;
+    }
+}
+
+bool bind_material(compiled::MaterialApplication& application, std::string_view field,
+                   const CompositionInputType& type, const CompositionValue& value)
+{
+    if (field == "material" && type.kind == CompositionInputKind::Material) {
+        application.material = std::get<MaterialId>(value);
+        return true;
+    }
+    if (field.starts_with("parameters.")) {
+        const auto parameter = field.substr(11);
+        const auto converted = material_parameter(type, value);
+        const auto found = std::ranges::find(application.parameters, parameter,
+                                             &compiled::MaterialApplicationParameterOverride::name);
+        if (!converted || found == application.parameters.end() || found->type != converted->first)
+            return false;
+        found->source = compiled::MaterialApplicationLiteralSource{converted->second};
+        return true;
+    }
+    if (field.starts_with("textures.") && type.kind == CompositionInputKind::Asset &&
+        type.allowed_kinds == std::vector{compiled::AssetKind::Image}) {
+        const auto found = std::ranges::find(application.textures, field.substr(9),
+                                             &compiled::MaterialApplicationTextureOverride::name);
+        if (found == application.textures.end())
+            return false;
+        found->source = std::get<AssetId>(value);
+        return true;
+    }
+    return false;
+}
+
+Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
+                                                     const CompositionContract* contract,
+                                                     const CompositionInputs& inputs,
+                                                     const CompositionContract* nested,
+                                                     const std::string& path)
+{
+    using K = CompositionInputKind;
+    for (const auto& [target, name] : node.bindings) {
+        const auto p = composition_pointer_child(path + "/bindings", target);
+        const auto reject = [&](std::string message) {
+            return Result<void, Diagnostics>::failure({Diagnostic{
+                .code = "composition.binding", .message = std::move(message), .json_pointer = p}});
+        };
+        if (!contract)
+            return reject("Binding must name an input of its owning Composition");
+        const auto declared = contract->inputs.find(name);
+        const auto effective = inputs.find(name);
+        if (declared == contract->inputs.end() || effective == inputs.end())
+            return reject("Binding must name an input of its owning Composition");
+        const auto& type = declared->second.type;
+        const auto& value = effective->second;
+        if (target == "visible" && type.kind == K::Boolean) {
+            node.visible = std::get<bool>(value);
+        } else if (target.starts_with("motion.")) {
+            if (!node.motion)
+                node.motion.emplace();
+            if (target == "motion.track" && type.kind == K::MotionTrack)
+                node.motion->track = std::get<MotionTrackId>(value);
+            else if (target == "motion.enabled" && type.kind == K::Boolean)
+                node.motion->enabled = std::get<bool>(value);
+            else if (target == "motion.playbackRate" &&
+                     (type.kind == K::Integer || type.kind == K::Number))
+                node.motion->playback_rate =
+                    std::holds_alternative<double>(value)
+                        ? std::get<double>(value)
+                        : static_cast<double>(std::get<std::int64_t>(value));
+            else
+                return reject("Invalid Motion Track input binding");
+        } else if (target.starts_with("inputs.") && nested) {
+            const auto child = target.substr(7);
+            const auto found = nested->inputs.find(child);
+            if (found == nested->inputs.end() ||
+                !composition_type_assignable(type, found->second.type) ||
+                node.inputs.contains(child))
+                return reject("Invalid or multiply authored nested Composition input binding");
+            node.inputs.emplace(child, value);
+        } else if (target.starts_with("transform.") &&
+                   (type.kind == K::Vec2 || type.kind == K::Vec3)) {
+            const auto update = [&](Vec3& field) {
+                if (const auto* v = std::get_if<Vec3>(&value))
+                    field = *v;
+                else {
+                    const auto& planar = std::get<Vec2>(value);
+                    field.x = planar.x;
+                    field.y = planar.y;
+                }
+            };
+            if (target == "transform.position")
+                update(node.transform.position);
+            else if (target == "transform.scale")
+                update(node.transform.scale);
+            else if (target == "transform.pivot")
+                update(node.transform.pivot);
+            else if (target == "transform.rotationDeg" && type.kind == K::Vec3 &&
+                     !declared->second.viewport_handle)
+                node.transform.rotation = euler_yxz_degrees(std::get<Vec3>(value));
+            else
+                return reject("Invalid transform input binding");
+        } else if (target.starts_with("materialApplication.") ||
+                   target.starts_with("flattenMaterialApplication.")) {
+            const bool flatten = target.starts_with("flattenMaterialApplication.");
+            compiled::MaterialApplication* application = nullptr;
+            if (flatten && node.flatten_material)
+                application = &*node.flatten_material;
+            if (!flatten)
+                for (auto& attachment : node.attachments)
+                    if (auto* visual = std::get_if<Visual>(&attachment); visual && visual->material)
+                        application = &*visual->material;
+            const auto field = std::string_view(target).substr(flatten ? 27 : 20);
+            if (!application || !bind_material(*application, field, type, value))
+                return reject("Invalid local Material Application binding");
+        } else if (target == "visual.source" || target == "visual.tint") {
+            auto it = std::ranges::find_if(node.attachments, [](const auto& attachment) {
+                return std::holds_alternative<Visual>(attachment);
+            });
+            if (it == node.attachments.end())
+                return reject("Visual binding requires a local Visual attachment");
+            auto& visual = std::get<Visual>(*it);
+            if (target == "visual.tint" && type.kind == K::Color)
+                visual.color = std::get<Color>(value);
+            else if (target == "visual.source" && type.kind == K::Animation)
+                visual.source = compiled::AnimationVisual{std::get<AnimationId>(value), {}};
+            else if (target == "visual.source" && type.kind == K::Asset &&
+                     type.allowed_kinds == std::vector{compiled::AssetKind::Image})
+                visual.source = compiled::ImageVisual{std::get<AssetId>(value)};
+            else
+                return reject("Invalid Visual input binding");
+        } else {
+            return reject("Unknown or incompatible Composition binding target");
+        }
+        if (declared->second.viewport_handle && target != "transform.position" &&
+            target != "transform.scale" && target != "transform.pivot")
+            return reject("Viewport handle must bind a direct invertible transform field");
+    }
+    return Result<void, Diagnostics>::success();
+}
 
 class StageExpansion {
 public:
-    StageExpansion(const SpatialDefinitions& definitions, StageSpace space)
-        : m_definitions(definitions), m_space(space)
+    StageExpansion(const SpatialDefinitions& definitions, std::optional<StageSpace> space,
+                   const CompositionAssetKinds* assets = nullptr)
+        : m_definitions(definitions), m_space(space), m_assets(assets)
     {
     }
 
     Result<std::vector<ExpandedNode>, Diagnostics> expand(const Stage& stage)
     {
-        if (!visit(stage.nodes, stage.id, {}, {}, std::nullopt, 0))
+        if (!visit(stage.nodes, stage.id, {}, {}, std::nullopt, 0, nullptr, {},
+                   record_path(m_definitions.stages, stage.id, "stages") + "/nodes"))
             return Result<std::vector<ExpandedNode>, Diagnostics>::failure(std::move(m_errors));
         std::set<StageNodeAddress> cameras;
         for (const auto& node : m_nodes)
-            if (std::any_of(node.definition->attachments.begin(),
-                            node.definition->attachments.end(),
+            if (std::any_of(node.effective().attachments.begin(),
+                            node.effective().attachments.end(),
                             [](const auto& a) { return std::holds_alternative<Camera>(a); }))
                 cameras.insert(node.address);
         std::set<RenderSurfaceId> surfaces;
@@ -129,6 +316,44 @@ public:
         return Result<std::vector<ExpandedNode>, Diagnostics>::success(std::move(m_nodes));
     }
 
+    Result<void, Diagnostics> validate_composition(const Composition& composition)
+    {
+        const auto path = record_path(m_definitions.compositions, composition.id, "compositions");
+        auto contract = validate_composition_contract(composition.contract, path, m_assets);
+        if (!contract)
+            return contract;
+        auto inputs =
+            resolve_composition_inputs(composition.contract, {}, {}, path + "/inputs", m_assets);
+        if (!inputs)
+            return Result<void, Diagnostics>::failure(inputs.error());
+        std::map<std::string, std::size_t> handle_bindings;
+        const auto count_handles = [&](const auto& self, const std::vector<StageNode>& nodes,
+                                       std::size_t depth) -> void {
+            if (depth >= max_stage_node_depth)
+                return;
+            for (const auto& node : nodes) {
+                for (const auto& [target, name] : node.bindings) {
+                    (void)target;
+                    ++handle_bindings[name];
+                }
+                self(self, node.children, depth + 1);
+            }
+        };
+        count_handles(count_handles, composition.nodes, 0);
+        for (const auto& [name, input] : composition.contract.inputs)
+            if (input.viewport_handle && handle_bindings[name] != 1)
+                return Result<void, Diagnostics>::failure({Diagnostic{
+                    .code = "composition.viewport_handle",
+                    .message = "Viewport handle requires exactly one direct transform binding",
+                    .json_pointer =
+                        composition_pointer_child(path + "/inputs", name) + "/viewportHandle"}});
+        m_active_compositions.insert(composition.id);
+        if (!visit(composition.nodes, composition.id, {}, {}, std::nullopt, 0,
+                   &composition.contract, inputs.value(), path + "/nodes"))
+            return Result<void, Diagnostics>::failure(std::move(m_errors));
+        return Result<void, Diagnostics>::success();
+    }
+
 private:
     bool error(std::string code, std::string message)
     {
@@ -139,20 +364,85 @@ private:
     bool visit(const std::vector<StageNode>& nodes,
                const std::variant<StageId, CompositionId>& record,
                const std::vector<StageNodePath>& instances, const StageNodePath& prefix,
-               std::optional<std::size_t> parent, std::size_t depth)
+               std::optional<std::size_t> parent, std::size_t depth,
+               const CompositionContract* contract, const CompositionInputs& inputs,
+               const std::string& nodes_path)
     {
         if (nodes.empty())
             return true;
         if (depth >= max_stage_node_depth)
             return error("spatial.node_depth", "Stage Node hierarchy exceeds its depth limit");
         std::set<StageNodeId> siblings;
-        for (const auto& node : nodes) {
+        for (std::size_t i = 0; i < nodes.size(); ++i) {
+            const auto& node = nodes[i];
+            const auto node_path = nodes_path + "/" + std::to_string(i);
             if (!siblings.insert(node.id).second)
                 return error("spatial.duplicate_node",
                              "Duplicate sibling Stage Node: " + node.id.text());
             if (m_nodes.size() >= max_expanded_stage_nodes)
                 return error("spatial.node_limit", "Expanded Stage exceeds its node limit");
-            auto checked = validate_stage_node(node, m_space);
+            const auto nested = node.composition
+                                    ? m_definitions.compositions.find(*node.composition)
+                                    : m_definitions.compositions.end();
+            const auto* nested_contract =
+                nested == m_definitions.compositions.end() ? nullptr : &nested->second.contract;
+            std::optional<StageNode> bound;
+            const bool emits = std::ranges::any_of(node.attachments, [](const auto& attachment) {
+                const auto* region = std::get_if<InputRegion>(&attachment);
+                return region && region->signal.has_value();
+            });
+            if (!node.bindings.empty() || emits) {
+                bound.emplace(StageNode{node.id,
+                                        node.transform,
+                                        node.canvas,
+                                        node.attachments,
+                                        node.composition,
+                                        {},
+                                        node.visible,
+                                        node.canvas_bounds,
+                                        node.flatten,
+                                        node.grid_mesh,
+                                        node.flatten_material,
+                                        node.inputs,
+                                        node.bindings,
+                                        node.motion});
+                auto applied = apply_composition_bindings(*bound, contract, inputs, nested_contract,
+                                                          node_path);
+                if (!applied) {
+                    m_errors = std::move(applied.error());
+                    return false;
+                }
+                for (auto& attachment : bound->attachments) {
+                    auto* region = std::get_if<InputRegion>(&attachment);
+                    if (!region || !region->signal)
+                        continue;
+                    const auto signal_path = node_path + "/inputRegion/signal";
+                    if (!contract || region->target) {
+                        m_errors.push_back(
+                            Diagnostic{.code = "composition.signal",
+                                       .message = "Composition Signal requires an internal Input "
+                                                  "Region without a direct target",
+                                       .json_pointer = signal_path});
+                        return false;
+                    }
+                    auto payload = resolve_composition_signal(*contract, inputs, *region->signal,
+                                                              signal_path, m_assets);
+                    if (!payload) {
+                        m_errors = std::move(payload.error());
+                        return false;
+                    }
+                    for (const auto& [name, value] : payload.value())
+                        region->signal->payload.insert_or_assign(name, value);
+                }
+            }
+            const auto& effective = bound ? *bound : node;
+            if (!effective.composition && !effective.inputs.empty()) {
+                m_errors.push_back(Diagnostic{.code = "composition.inputs_without_mount",
+                                              .message = "Inputs require a Composition mount",
+                                              .json_pointer = node_path + "/inputs"});
+                return false;
+            }
+            auto checked = validate_stage_node(effective, m_space);
             if (!checked) {
                 m_errors = std::move(checked.error());
                 return false;
@@ -160,7 +450,8 @@ private:
             auto path = prefix;
             path.push_back(node.id);
             const auto index = m_nodes.size();
-            m_nodes.push_back({{instances, path}, {record, path}, parent, &node});
+            auto overrides = effective.inputs;
+            m_nodes.push_back({{instances, path}, {record, path}, parent, &node, std::move(bound)});
             if (node.composition) {
                 if (instances.size() >= max_composition_depth)
                     return error("spatial.composition_depth",
@@ -168,25 +459,36 @@ private:
                 if (!m_active_compositions.insert(*node.composition).second)
                     return error("spatial.composition_cycle",
                                  "Composition cycle: " + node.composition->text());
-                const auto found = m_definitions.compositions.find(*node.composition);
+                const auto found = nested;
                 if (found == m_definitions.compositions.end() || found->second.id != found->first)
                     return error("spatial.missing_composition",
                                  "Unknown Composition: " + node.composition->text());
                 auto nested_instances = instances;
                 nested_instances.push_back(path);
+                auto resolved = resolve_composition_inputs(found->second.contract, overrides, {},
+                                                           node_path + "/inputs", m_assets);
+                if (!resolved) {
+                    m_errors = std::move(resolved.error());
+                    return false;
+                }
+                m_nodes[index].mount_inputs = resolved.value();
                 if (!visit(found->second.nodes, found->first, nested_instances, {}, index,
-                           depth + 1))
+                           depth + 1, &found->second.contract, resolved.value(),
+                           record_path(m_definitions.compositions, found->first, "compositions") +
+                               "/nodes"))
                     return false;
                 m_active_compositions.erase(*node.composition);
             }
-            if (!visit(node.children, record, instances, path, index, depth + 1))
+            if (!visit(node.children, record, instances, path, index, depth + 1, contract, inputs,
+                       node_path + "/children"))
                 return false;
         }
         return true;
     }
 
     const SpatialDefinitions& m_definitions;
-    StageSpace m_space;
+    std::optional<StageSpace> m_space;
+    const CompositionAssetKinds* m_assets;
     std::set<CompositionId> m_active_compositions;
     std::vector<ExpandedNode> m_nodes;
     Diagnostics m_errors;
@@ -202,6 +504,9 @@ SavedStageNodeKey project_key(const StageNodeKey& key, const SavedPresentationOw
 Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                                               std::optional<StageSpace> space)
 {
+    if (node.motion && (!node.motion->track || !std::isfinite(node.motion->playback_rate) ||
+                        node.motion->playback_rate <= 0 || node.motion->playback_rate > 64))
+        return fail<void>("composition.invalid_motion", "Invalid Stage Node Motion Track binding");
     if (!local_matrix(node.transform))
         return fail<void>("spatial.invalid_transform",
                           "Invalid Stage Node transform: " + node.id.text());
@@ -282,6 +587,26 @@ Result<void, Diagnostics> validate_stage_definition(const SpatialDefinitions& de
     auto expanded = StageExpansion(definitions, stage.space).expand(stage);
     return expanded ? Result<void, Diagnostics>::success()
                     : Result<void, Diagnostics>::failure(std::move(expanded.error()));
+}
+
+Result<void, Diagnostics> validate_composition_definition(const SpatialDefinitions& definitions,
+                                                          const Composition& composition,
+                                                          const CompositionAssetKinds* assets)
+{
+    return StageExpansion(definitions, std::nullopt, assets).validate_composition(composition);
+}
+
+Result<void, Diagnostics> visit_effective_stage_nodes(const SpatialDefinitions& definitions,
+                                                      const Stage& stage,
+                                                      const EffectiveStageNodeVisitor& visitor,
+                                                      const CompositionAssetKinds* assets)
+{
+    auto expanded = StageExpansion(definitions, stage.space, assets).expand(stage);
+    if (!expanded)
+        return Result<void, Diagnostics>::failure(std::move(expanded.error()));
+    for (const auto& node : expanded.value())
+        visitor(node.effective(), node.mount_inputs);
+    return Result<void, Diagnostics>::success();
 }
 
 CanvasRasterFit fit_canvas_raster(Size viewport, Size texture, compiled::BackgroundFit fit) noexcept
@@ -521,13 +846,13 @@ StageOccurrences::prepare(const SpatialDefinitions& definitions,
             if (!occurrence)
                 return fail<StageOccurrences>("spatial.occurrence_exhausted",
                                               "Stage occurrence IDs exhausted");
-            const auto& node = *entry.definition;
+            const auto& node = entry.effective();
             keys.emplace(key, *occurrence);
             indices.emplace(*occurrence, std::pair{stage_index, mounted.nodes.size()});
-            mounted.nodes.push_back({key, entry.authored, *occurrence, parent, node.transform,
-                                     node.canvas, node.attachments, node.visible,
-                                     node.canvas_bounds, node.flatten, node.grid_mesh,
-                                     node.flatten_material, node.ambient_motion});
+            mounted.nodes.push_back(
+                {key, entry.authored, *occurrence, parent, node.transform, node.canvas,
+                 node.attachments, node.visible, node.canvas_bounds, node.flatten, node.grid_mesh,
+                 node.flatten_material, node.ambient_motion, node.composition, entry.mount_inputs, node.motion});
         }
         for (const auto& output : stage.outputs) {
             const auto camera = keys.find(StageNodeKey{mount.key, output.camera});

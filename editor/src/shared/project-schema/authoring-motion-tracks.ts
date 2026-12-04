@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { entityIdSchema } from './authoring-common';
+import { compositionSchemas, compiledCompositionSchemas } from './authoring-composition-contract';
 
 const strict = <Shape extends z.ZodRawShape>(shape: Shape) => z.object(shape).strict();
 const finite = z.number().finite();
@@ -119,21 +120,35 @@ const trackFields = {
   blend: z.enum(['replace', 'additive']).optional(),
   playbackRate: finite.positive().max(64).optional(),
   clock: clock.optional(),
-  markers: z
+};
+const markers = <T extends z.ZodType>(signal: T) =>
+  z
     .array(
       strict({
         timeMs,
         name: z.string().min(1),
         payload: z.union([z.boolean(), finite, z.string()]).optional(),
-        signal: z.string().min(1).optional(),
+        signal: z.union([z.string().min(1), signal]).optional(),
       }),
     )
     .max(32)
-    .optional(),
-};
+    .optional();
 
-export const motionTrackSchema = strict({ id: entityIdSchema, ...trackFields });
-export const motionTrackDataSchema = strict({ kind: z.literal('motion-track'), ...trackFields });
+export const motionTrackSchema = strict({
+  id: entityIdSchema,
+  ...trackFields,
+  markers: markers(compositionSchemas.emission),
+});
+export const compiledMotionTrackSchema = strict({
+  id: entityIdSchema,
+  ...trackFields,
+  markers: markers(compiledCompositionSchemas.emission),
+});
+export const motionTrackDataSchema = strict({
+  kind: z.literal('motion-track'),
+  ...trackFields,
+  markers: markers(compositionSchemas.emission),
+});
 export type MotionTrackData = z.infer<typeof motionTrackDataSchema>;
 
 export function defaultMotionTrackData(): MotionTrackData {
