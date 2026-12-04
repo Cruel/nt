@@ -41,6 +41,22 @@ const emptyNodes: StageNodeData[] = [];
 const emptyTracks: InlineTrack[] = [];
 const targetName = (target: Target) => (target === 'self' ? 'self' : target.join(' / '));
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const parameterValueKind = (value: Frame['value']) =>
+  Array.isArray(value) ? `vec${value.length}` : typeof value === 'object' ? 'color' : 'number';
+function parameterDefault(kind: string): Frame['value'] {
+  switch (kind) {
+    case 'color':
+      return { r: 1, g: 1, b: 1, a: 1 };
+    case 'vec2':
+      return [0, 0];
+    case 'vec3':
+      return [0, 0, 0];
+    case 'vec4':
+      return [0, 0, 0, 0];
+    default:
+      return 1;
+  }
+}
 const TimelineError = createContext<(message: string) => void>(() => undefined);
 const TimelineRange = createContext<TimelineView>({ start: 0, end: 1000, sample: null });
 
@@ -84,6 +100,47 @@ function Lane({ children }: { children: ReactNode }) {
         />
       )}
       {children}
+    </div>
+  );
+}
+
+/** A repeated stagger occurrence shares the authored template. Display its
+ * scheduled interval without introducing a second independently editable track. */
+function ScheduledLane({
+  segment,
+  target,
+  offset,
+}: {
+  segment: Extract<MotionSegmentData, { target: Target }>;
+  target: Target;
+  offset: number;
+}) {
+  const { start, end } = useContext(TimelineRange);
+  const span = Math.max(1, end - start);
+  const left = (time: number) => `${((time - start) / span) * 100}%`;
+  const label =
+    segment.type === 'oscillate'
+      ? `${targetName(target)} · ${segment.kind} oscillation`
+      : `${targetName(target)} · ${segment.property}${segment.parameter ? ` / ${segment.parameter}` : ''}`;
+  return (
+    <div className="grid grid-cols-[minmax(100px,1fr)_3fr] items-center gap-3" title={label}>
+      <span className="truncate text-xs">{label}</span>
+      <Lane>
+        <div
+          className="absolute inset-y-1 rounded bg-primary/25"
+          style={{ left: left(offset), width: `${(segment.durationMs / span) * 100}%` }}
+          title={`${offset}–${offset + segment.durationMs} ms`}
+        />
+        {segment.type === 'keyframes' &&
+          segment.frames.map((frame) => (
+            <span
+              key={frame.timeMs}
+              className="absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rotate-45 bg-primary/70"
+              style={{ left: left(offset + frame.timeMs) }}
+              title={`${offset + frame.timeMs} ms · shared stagger template`}
+            />
+          ))}
+      </Lane>
     </div>
   );
 }
@@ -272,6 +329,7 @@ function FrameDot({
   const { start, end } = useContext(TimelineRange);
   const span = Math.max(1, end - start);
   const [draft, setDraft] = useState<number | null>(null);
+  const suppressClick = useRef(false);
   const gesture = useRef<{
     release: () => void;
     startX: number;
@@ -305,8 +363,14 @@ function FrameDot({
         left: `${(((draft ?? time) - start) / span) * 100}%`,
         visibility: visible ? 'visible' : 'hidden',
       }}
-      onClick={onSelect}
+      onClick={(event) => {
+        // A synthesized click after retime must not select the obsolete
+        // timestamp again while the native command is being acknowledged.
+        if (!suppressClick.current || event.detail === 0) onSelect();
+        suppressClick.current = false;
+      }}
       onPointerDown={(event) => {
+        suppressClick.current = false;
         if (disabled || event.button !== 0) return;
         const release = beginTimelineGesture(cancel);
         if (!release) return;
@@ -351,7 +415,10 @@ function FrameDot({
             )
           : time;
         cancel();
-        if (!disabled && next !== active.time) active.move(next);
+        if (!disabled && next !== active.time) {
+          suppressClick.current = true;
+          active.move(next);
+        }
       }}
       onPointerCancel={(event) => {
         if (event.pointerId === gesture.current?.pointerId) cancel();
@@ -378,6 +445,7 @@ function SegmentRows({
   remove,
   duration,
   offset = 0,
+  displayTarget,
 }: {
   segment: MotionSegmentData;
   path: number[];
@@ -387,6 +455,7 @@ function SegmentRows({
   remove?: () => void;
   duration: number;
   offset?: number;
+  displayTarget?: Target;
 }) {
   const [selectedTime, setSelectedTime] = useState<number | null>(null);
   const { sample } = useContext(TimelineRange);
@@ -444,7 +513,7 @@ function SegmentRows({
             Remove segment
           </button>
         )}
-        {'target' in segment && (
+        {'target' in segment && !displayTarget && (
           <Choice
             label="Node"
             value={JSON.stringify(segment.target)}
@@ -458,7 +527,7 @@ function SegmentRows({
             onValue={(value) => change((old) => ({ ...old, target: JSON.parse(value) as Target }))}
           />
         )}
-        {'target' in segment && targets.includes('self') && (
+        {'target' in segment && !displayTarget && targets.includes('self') && (
           <Field
             label="Relative node path (JSON)"
             value={JSON.stringify(segment.target)}
@@ -500,8 +569,8 @@ function SegmentRows({
                 />
                 <Choice
                   label="Parameter value type"
-                  value={typeof segment.frames[0]?.value === 'object' ? 'color' : 'number'}
-                  options={['number', 'color']}
+                  value={parameterValueKind(segment.frames[0]!.value)}
+                  options={['number', 'vec2', 'vec3', 'vec4', 'color']}
                   disabled={disabled}
                   onValue={(value) =>
                     change((old) =>
@@ -510,7 +579,7 @@ function SegmentRows({
                             ...old,
                             frames: old.frames.map((item) => ({
                               ...item,
-                              value: value === 'color' ? { r: 1, g: 1, b: 1, a: 1 } : 1,
+                              value: parameterDefault(value),
                             })),
                           }
                         : old,
@@ -526,7 +595,7 @@ function SegmentRows({
         <>
           <div className="grid grid-cols-[minmax(100px,1fr)_3fr] items-center gap-3">
             <span className="truncate">
-              {targetName(segment.target)} · {segment.property}
+              {targetName(displayTarget ?? segment.target)} · {segment.property}
               {segment.parameter ? ` / ${segment.parameter}` : ''}
             </span>
             <Lane>
@@ -658,8 +727,10 @@ function SegmentRows({
               change((old) => ({ ...old, clock: value as 'gameplay' | 'unscaled' }))
             }
           />
-          <div className="h-2 min-w-24 flex-1 rounded bg-primary/30" title="Analytic oscillation" />
         </div>
+      )}
+      {segment.type === 'oscillate' && (
+        <ScheduledLane segment={segment} target={displayTarget ?? segment.target} offset={offset} />
       )}
       {'children' in segment && (
         <>
@@ -696,6 +767,7 @@ function SegmentRows({
               disabled={disabled}
               edit={edit}
               duration={duration}
+              displayTarget={segment.type === 'stagger' ? segment.targets?.[0] : undefined}
               offset={
                 offset +
                 (segment.type === 'sequence'
@@ -716,6 +788,20 @@ function SegmentRows({
               }
             />
           ))}
+          {segment.type === 'stagger' &&
+            segment.targets &&
+            segment.children.length === 1 &&
+            'target' in segment.children[0]! &&
+            segment.targets
+              .slice(1)
+              .map((target, i) => (
+                <ScheduledLane
+                  key={i}
+                  segment={segment.children[0] as Extract<MotionSegmentData, { target: Target }>}
+                  target={target}
+                  offset={offset + (i + 1) * segment.stepMs}
+                />
+              ))}
           <button
             type="button"
             className={action}

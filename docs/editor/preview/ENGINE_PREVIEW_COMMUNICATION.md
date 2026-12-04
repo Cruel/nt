@@ -948,6 +948,22 @@ or a changed native working revision. Released commands remain registered for
 Save/Undo flush until acknowledgment, even if their editor tab unmounts.
 Playback coalesces the latest requested sample into one scheduled frame rather
 than canceling a pending dispatch on every renderer update.
+Analytic oscillations display their scheduled interval. An ordered-target stagger
+displays each occurrence at its actual offset, while editing the first lane
+changes the single canonical template shared by every occurrence.
+
+The native round-trip witness runs automatically in the editor test job with
+the qualified CLI and native authoring addon. To run it locally with built
+binaries, set `NOVELTEA_CLI_PATH` and `NOVELTEA_AUTHORING_NODE_ADDON` to their
+absolute paths and run:
+
+```sh
+pnpm -C editor run test src/renderer/test/motion-track-native-roundtrip.test.tsx
+```
+
+It replays the actual timeline's CommandBus patches through C++ ProjectSession,
+asserts that each Save writes only its owning record, and checks CLI validation,
+formatting idempotence, and inspection of the reopened physical YAML.
 
 Standalone Composition previews use a distinct `composition-preview` owner
 and `noveltea.composition-preview` schema. The request carries reachable

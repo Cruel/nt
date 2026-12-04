@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { FocusedPreviewPlayhead } from '@/editors/stages/FocusedPreviewPlayhead';
 import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import {
@@ -89,41 +89,72 @@ describe('canonical Motion Track edits', () => {
 });
 
 describe('resident timeline transport', () => {
-  it('plays, pauses, loops, coalesces scrubs, and clears the resident clock on exit', async () => {
+  it('plays, pauses, loops, coalesces scrubs, and clears the resident clock on exit', () => {
+    let now = 0;
+    let nextFrame = 0;
+    const frames = new Map<number, FrameRequestCallback>();
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const request = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((callback) => {
+      frames.set(++nextFrame, callback);
+      return nextFrame;
+    });
+    const cancel = vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation((id) => {
+      frames.delete(id);
+    });
+    const advance = (ms: number) => {
+      now += ms;
+      const pending = [...frames];
+      act(() => {
+        for (const [id, callback] of pending) {
+          if (frames.delete(id)) callback(now);
+        }
+      });
+    };
     const sample = vi.fn().mockResolvedValue(undefined);
     const lease = {
       send: (action: (controller: unknown) => Promise<unknown>) =>
         action({ setFocusedPreviewSampleTime: sample }),
     } as unknown as PreviewHostLease;
     const error = vi.fn();
-    const { unmount } = render(
+    const view = render(
       <FocusedPreviewPlayhead lease={lease} generation={7} durationMs={80} onError={error} />,
     );
-    await waitFor(() => expect(sample).toHaveBeenCalledWith(7, expect.any(Number), null));
-    fireEvent.click(screen.getByRole('button', { name: 'Loop' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
-    await waitFor(() =>
-      expect(
-        sample.mock.calls.filter((call) => typeof call[2] === 'number').length,
-      ).toBeGreaterThan(2),
-    );
-    expect(
-      sample.mock.calls
+    try {
+      advance(0);
+      expect(sample).toHaveBeenCalledWith(7, expect.any(Number), null);
+      fireEvent.click(screen.getByRole('button', { name: 'Loop' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+      for (let i = 0; i < 8; i++) advance(16);
+      const numericSamples = sample.mock.calls
         .filter((call) => typeof call[2] === 'number')
-        .every((call) => call[2] >= 0 && call[2] < 80),
-    ).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
-    expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
-    const input = screen.getByRole('spinbutton');
-    act(() => {
-      fireEvent.change(input, { target: { value: '20' } });
-      fireEvent.change(input, { target: { value: '40' } });
-    });
-    await waitFor(() => expect(sample.mock.calls.at(-1)).toEqual([7, expect.any(Number), 40]));
-    const seqs = sample.mock.calls.map((call) => call[1] as number);
-    expect(seqs.every((seq, i) => i === 0 || seq > seqs[i - 1]!)).toBe(true);
-    unmount();
-    expect(sample.mock.calls.at(-1)).toEqual([7, expect.any(Number), null]);
-    expect(error).not.toHaveBeenCalled();
+        .map((call) => call[2]);
+      expect(numericSamples.length).toBeGreaterThan(2);
+      expect(numericSamples.every((value) => value >= 0 && value < 80)).toBe(true);
+      expect(numericSamples.some((value, i) => i > 0 && value < numericSamples[i - 1]!)).toBe(true);
+      fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+      expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+      advance(16);
+      const pausedCount = sample.mock.calls.length;
+      advance(16);
+      expect(sample.mock.calls).toHaveLength(pausedCount);
+      const input = screen.getByRole('spinbutton');
+      act(() => {
+        fireEvent.change(input, { target: { value: '20' } });
+        fireEvent.change(input, { target: { value: '40' } });
+      });
+      advance(16);
+      expect(sample.mock.calls.at(-1)).toEqual([7, expect.any(Number), 40]);
+      expect(sample.mock.calls).toHaveLength(pausedCount + 1);
+      const seqs = sample.mock.calls.map((call) => call[1] as number);
+      expect(seqs.every((seq, i) => i === 0 || seq > seqs[i - 1]!)).toBe(true);
+      view.unmount();
+      expect(sample.mock.calls.at(-1)).toEqual([7, expect.any(Number), null]);
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      clock.mockRestore();
+      request.mockRestore();
+      cancel.mockRestore();
+    }
   });
 });

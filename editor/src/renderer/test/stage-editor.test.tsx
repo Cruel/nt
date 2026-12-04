@@ -342,7 +342,9 @@ describe('Stage editor viewport command boundary', () => {
     fireEvent.pointerDown(dot, { button: 0, clientX: 0, pointerId: 1 });
     fireEvent.pointerMove(dot, { clientX: 250, pointerId: 1 });
     fireEvent.pointerUp(dot, { button: 0, clientX: 250, pointerId: 1 });
+    fireEvent.click(dot, { detail: 1 });
     await waitFor(() => expect(frames()).toMatchObject({ frames: [{ timeMs: 250 }] }));
+    expect(screen.getByLabelText('Keyframe time (ms)')).toHaveValue(250);
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Add keyframe' })).not.toBeDisabled(),
     );
@@ -375,6 +377,40 @@ describe('Stage editor viewport command boundary', () => {
     expect(useCommandStore.getState().history.entries).toHaveLength(entries);
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
     expect(screen.getByRole('button', { name: 'Add keyframe' })).toBeDisabled();
+  });
+
+  it('shows stagger occurrences and analytic segments on the shared time axis', async () => {
+    render(<StageEditor tab={tab} />);
+    const enabled = async () =>
+      waitFor(() => expect(screen.getByLabelText('Segment')).not.toBeDisabled());
+    const setField = (label: string, value: string) => {
+      const field = screen.getByLabelText(label);
+      fireEvent.change(field, { target: { value } });
+      fireEvent.blur(field);
+    };
+    fireEvent.click(screen.getByRole('button', { name: 'Add track' }));
+    await enabled();
+    fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'stagger' } });
+    await waitFor(() => expect(screen.getByLabelText('Ordered targets (JSON)')).not.toBeDisabled());
+    setField('Ordered targets (JSON)', '[ ["sprite"], ["other"] ]');
+    await waitFor(() => expect(screen.getByTitle('other · position')).toBeInTheDocument());
+    expect(screen.getByTitle('100–1100 ms')).toHaveStyle({ left: '9.090909090909092%' });
+    expect(screen.getByTitle('100 ms · shared stagger template')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Keyframe 0 ms' })).toHaveLength(1);
+    const segments = screen.getAllByLabelText('Segment');
+    fireEvent.change(segments[1]!, { target: { value: 'oscillate' } });
+    await waitFor(() =>
+      expect(screen.getByTitle('other · vertical oscillation')).toBeInTheDocument(),
+    );
+    expect(screen.getByTitle('sprite · vertical oscillation')).toBeInTheDocument();
+    expect(
+      useProjectStore.getState().admittedProject?.stages.hall?.data.motionTracks?.[0]?.root,
+    ).toMatchObject({
+      type: 'stagger',
+      targets: [['sprite'], ['other']],
+      children: [{ type: 'oscillate' }],
+    });
+    expect(screen.queryByTitle('100 ms · shared stagger template')).not.toBeInTheDocument();
   });
 
   it('writes exposed vector viewport handles to one Stage mount, not private nodes or siblings', async () => {
