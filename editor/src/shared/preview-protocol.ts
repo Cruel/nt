@@ -33,6 +33,7 @@ export interface StageViewportEditConfig {
   selectionPaths?: string[][];
   space?: 'canvas-2d' | 'world-3d';
   tool?: 'move' | 'rotate' | 'scale' | 'pivot';
+  orientation?: 'local' | 'world';
   axis?: 'free' | 'x' | 'y' | 'z';
   hostInput?: boolean;
   showGrid?: boolean;
@@ -89,7 +90,13 @@ export type StageViewportDragEvent = {
   routeId: string;
   dragId: string;
 } & (
-  | { phase: 'begin'; nodePath?: string[]; nodePaths?: never; intentKind?: 'bounds' }
+  | {
+      phase: 'begin';
+      nodePath?: string[];
+      nodePaths?: never;
+      intentKind?: 'bounds';
+      localFallback?: true;
+    }
   | { phase: 'begin'; nodePaths: string[][]; nodePath?: never; intentKind: 'group' }
   | { phase: 'cancel' }
   | {
@@ -280,6 +287,9 @@ function isStageViewportEditConfig(value: unknown): value is StageViewportEditCo
     (value.hostInput === undefined || typeof value.hostInput === 'boolean') &&
     (value.showGrid === undefined || typeof value.showGrid === 'boolean') &&
     (value.space === undefined || value.space === 'canvas-2d' || value.space === 'world-3d') &&
+    (value.orientation === undefined ||
+      value.orientation === 'local' ||
+      value.orientation === 'world') &&
     (value.selectionPaths === undefined || isViewportPaths(value.selectionPaths, true)) &&
     (value.tool === undefined ||
       (typeof value.tool === 'string' &&
@@ -2959,6 +2969,7 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
         typeof value.routeId === 'string' &&
         typeof value.dragId === 'string' &&
         ((value.phase === 'begin' &&
+          (value.localFallback === undefined || value.localFallback === true) &&
           ((value.intentKind === 'group' &&
             value.nodePath === undefined &&
             isViewportPaths(value.nodePaths) &&

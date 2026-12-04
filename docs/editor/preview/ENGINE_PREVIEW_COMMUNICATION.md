@@ -686,13 +686,19 @@ cancel the active gesture without discarding already released transforms.
 Save and close barriers await released commands before inspecting dirty state;
 Undo and Redo additionally clear speculative samples before history traversal.
 
-Canvas2D selection additionally supports Shift-toggle and a native marquee over
-projected bounds. Selection events carry ordered occurrence paths; the last
+Canvas2D and World3D selection support Shift-toggle and a native marquee over
+projected bounds. World3D projects bounds clipped to the camera depth range,
+uses projected pivots for non-renderable nodes, and admits partial overlap
+without a visibility-depth test. Selection events carry ordered occurrence paths; the last
 path identifies the Inspector selection. A group begin binds the full selection,
 and its tagged group release carries one position edit per selected hierarchy
 root. The native overlay validates every selected member before moving anything,
 including members whose ancestors are also selected. CommandBus submits the
-root edits as one atomic patch. A bounded direct node can instead emit a tagged
+root edits as one atomic patch. World3D group translation uses a shared
+camera-facing plane through the selection centroid. World3D manipulation
+orientation is independent of Stage space; World rotation and axis scaling
+that cannot preserve authored TRS latch Local orientation at gesture admission,
+reported as `localFallback: true` on the begin event. A bounded direct node can instead emit a tagged
 bounds intent from one of four projected corner handles. Bounds edits retain
 their speculative sprite geometry, outline and Inspector sample until full
 focused-document admission retires the release; they are not certified

@@ -239,7 +239,8 @@ add_executable(noveltea_presentation_tests
 if(NOVELTEA_ENABLE_EDITOR_VIEWPORT)
     target_sources(noveltea_presentation_tests PRIVATE
         core/viewport_edit_overlay_tests.cpp
-        "${CMAKE_SOURCE_DIR}/apps/editor_preview/viewport_edit_overlay.cpp")
+        "${CMAKE_SOURCE_DIR}/apps/editor_preview/viewport_edit_overlay.cpp"
+        "${CMAKE_SOURCE_DIR}/apps/editor_preview/viewport_gizmo_3d.cpp")
     target_include_directories(noveltea_presentation_tests PRIVATE
         "${CMAKE_SOURCE_DIR}/apps/editor_preview")
 endif()

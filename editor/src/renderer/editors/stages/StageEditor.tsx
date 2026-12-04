@@ -95,6 +95,8 @@ export function StageEditor({
   const [tool, setTool] = useState<NonNullable<StageViewportEditConfig['tool']>>('move');
   const [axis, setAxis] = useState<NonNullable<StageViewportEditConfig['axis']>>('free');
   const [showGrid, setShowGrid] = useState(true);
+  const [orientation, setOrientation] =
+    useState<NonNullable<StageViewportEditConfig['orientation']>>('world');
   useEffect(() => {
     if (!edit) return;
     const handle = (event: Event) => {
@@ -421,6 +423,7 @@ export function StageEditor({
       previous.axis === axis &&
       previous.space === space &&
       previous.showGrid === (space === 'world-3d' ? showGrid : undefined) &&
+      previous.orientation === orientation &&
       configuredSelectionEpoch.current === selectionEpoch
     )
       return;
@@ -441,6 +444,7 @@ export function StageEditor({
       revision: proof.result.revision,
       tool,
       axis,
+      orientation,
       selectionPath,
       ...(selectedKeysRef.current.length > 1
         ? {
@@ -513,6 +517,7 @@ export function StageEditor({
     tool,
     axis,
     showGrid,
+    orientation,
   ]);
   if (!stage || !space)
     return (
@@ -564,6 +569,17 @@ export function StageEditor({
                   {value}
                 </button>
               ))}
+              {stage.data.space === 'world-3d' && (
+                <select
+                  aria-label="Manipulation orientation"
+                  value={orientation}
+                  onChange={(event) => setOrientation(event.target.value as typeof orientation)}
+                  className="rounded bg-background px-1 py-1"
+                >
+                  <option value="world">World</option>
+                  <option value="local">Local</option>
+                </select>
+              )}
               <select
                 aria-label="Manipulation axis"
                 value={axis}

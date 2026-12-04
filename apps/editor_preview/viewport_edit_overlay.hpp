@@ -1,25 +1,8 @@
 #pragma once
 
-#include "noveltea/core/spatial_stage.hpp"
+#include "viewport_gizmo_3d.hpp"
 
 namespace noveltea::editor_preview {
-
-enum class EditTool {
-    Move,
-    Rotate,
-    Scale,
-    Pivot
-};
-enum class EditAxis {
-    Free,
-    X,
-    Y,
-    Z
-};
-struct EditOperation {
-    EditTool tool = EditTool::Move;
-    EditAxis axis = EditAxis::Free;
-};
 
 // Canonical authored YXZ angles for a native quaternion. Rotation gestures
 // compose in node-local space, never decompose a sheared world matrix.
@@ -38,6 +21,9 @@ project_canvas_bounds(const core::CanvasStageOutputFrame& output,
 [[nodiscard]] std::vector<core::StageOccurrenceId>
 marquee_canvas_nodes(const core::MountedStage& stage, const core::CanvasStageOutputFrame& output,
                      Vec2 start, Vec2 end);
+[[nodiscard]] std::vector<core::StageOccurrenceId>
+marquee_world_nodes(const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
+                    Vec2 start, Vec2 end);
 
 enum class BoundsCorner {
     NorthWest,
@@ -138,6 +124,11 @@ public:
                                         const core::WorldStageOutputFrame& output,
                                         core::StageOccurrenceId occurrence, Vec2 pointer,
                                         std::uint64_t generation, EditOperation operation = {});
+    [[nodiscard]] bool begin_world_group_move(const core::MountedStage& stage,
+                                              const core::WorldStageOutputFrame& output,
+                                              std::span<const core::StageOccurrenceId> occurrences,
+                                              Vec2 pointer, std::uint64_t generation,
+                                              EditAxis axis = EditAxis::Free);
     [[nodiscard]] bool update(Vec2 pointer, std::uint64_t generation);
     [[nodiscard]] core::StageTransformSamples samples(std::uint64_t generation) const;
     [[nodiscard]] std::optional<Move> release(std::uint64_t generation);
@@ -168,6 +159,11 @@ public:
         m_resize.reset();
     }
     [[nodiscard]] bool dragging() const noexcept { return !m_drags.empty() || resizing(); }
+    [[nodiscard]] bool local_fallback() const noexcept
+    {
+        return !m_drags.empty() && m_drags.front().world_frame &&
+               m_drags.front().world_frame->local_fallback;
+    }
 
 private:
     std::optional<core::CompositionId> m_composition_owner;
@@ -196,10 +192,14 @@ private:
         core::Mat4 reference_to_world = core::identity_matrix;
         std::optional<core::Quaternion> rotation;
         bool planar_handle = false;
+        std::optional<WorldGestureFrame> world_frame;
     };
     [[nodiscard]] static bool update_drag(Drag& drag, Vec2 pointer);
     [[nodiscard]] static core::TransformOverride sample_drag(const Drag& drag);
     [[nodiscard]] static bool changed(const Drag& drag);
+    [[nodiscard]] static std::vector<Drag>
+    group_roots(const core::MountedStage& stage,
+                std::span<const core::StageOccurrenceId> occurrences, std::vector<Drag> candidates);
     std::vector<Drag> m_drags;
     struct Resize {
         BoundsSample sample;

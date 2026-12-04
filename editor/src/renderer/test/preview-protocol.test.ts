@@ -141,6 +141,20 @@ describe('preview protocol validation', () => {
         }),
       ).toBe(false);
     }
+    for (const orientation of ['world', 'local']) {
+      expect(
+        isEditorToPreviewMessage({
+          ...command,
+          configuration: { ...command.configuration, space: 'world-3d', orientation },
+        }),
+      ).toBe(true);
+    }
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        configuration: { ...command.configuration, orientation: 'world-3d' },
+      }),
+    ).toBe(false);
     expect(
       isEditorToPreviewMessage({
         ...command,
@@ -166,6 +180,17 @@ describe('preview protocol validation', () => {
     expect(isPreviewToEditorMessage({ ...event, position: [3, Infinity, 0] })).toBe(false);
     expect(isPreviewToEditorMessage({ ...event, position: [3, 5] })).toBe(false);
     expect(isPreviewToEditorMessage({ ...event, configurationId: undefined })).toBe(false);
+    const begin = {
+      version: 1,
+      type: 'stage-viewport-drag',
+      configurationId: 'config',
+      routeId: 'lease',
+      dragId: '1',
+      phase: 'begin',
+      nodePath: ['parent', 'sprite'],
+    };
+    expect(isPreviewToEditorMessage({ ...begin, localFallback: true })).toBe(true);
+    expect(isPreviewToEditorMessage({ ...begin, localFallback: 'true' })).toBe(false);
   });
   it('accepts a direct public input handle but rejects malformed and nested write paths', () => {
     const configuration = {

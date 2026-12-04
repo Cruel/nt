@@ -240,7 +240,23 @@ std::vector<AxisHandle> axis_handles(const RealizedStageOutput& output,
         if (operation.axis != EditAxis::Free && operation.axis != axis)
             continue;
         Vec3 direction{i == 0 ? 1.0f : 0, i == 1 ? 1.0f : 0, i == 2 ? 1.0f : 0};
-        if (operation.tool != EditTool::Move)
+        if (output.world) {
+            auto parent = core::identity_matrix;
+            if (node.parent) {
+                const auto p = std::ranges::find_if(
+                    evaluated, [&](const auto& item) { return item.occurrence == *node.parent; });
+                if (p == evaluated.end())
+                    continue;
+                parent = p->transform.world;
+            }
+            auto handle_operation = operation;
+            handle_operation.axis = axis;
+            const auto gesture =
+                world_gesture_frame(parent, pose->transform.local, handle_operation);
+            if (!gesture)
+                continue;
+            direction = gesture->world_axis;
+        } else if (operation.tool != EditTool::Move)
             direction = core::transform_vector(pose->transform.world, direction);
         if (operation.tool == EditTool::Pivot)
             direction = {-direction.x, -direction.y, -direction.z};
@@ -706,7 +722,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
                                                           const char* revision,
                                                           const char* selection, const char* tool,
                                                           const char* axis, const char* lease,
-                                                          int grid_enabled)
+                                                          const char* orientation, int grid_enabled)
 {
     if (!g_engine)
         return 0;
@@ -735,9 +751,11 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
         view->revision != revision)
         return 0;
     auto operation = parse_operation(tool, axis);
-    if (!operation || (grid_enabled != 0 && grid_enabled != 1) ||
+    const std::string_view o = orientation ? orientation : "world";
+    if (!operation || (o != "local" && o != "world") || (grid_enabled != 0 && grid_enabled != 1) ||
         !parse_selection(selection, view->composition_owner.has_value()))
         return 0;
+    operation->orientation = o == "local" ? EditOrientation::Local : EditOrientation::World;
     const bool same_owner = workspace_project == project && workspace_record == record &&
                             workspace_lease == lease &&
                             composition_owner == view->composition_owner;
@@ -821,7 +839,7 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
         if (output->surface || !output->geometry.viewport.contains(*point))
             continue;
         if (!found_viewport) {
-            empty_cursor = output->world ? "default" : "crosshair";
+            empty_cursor = "crosshair";
             found_viewport = true;
         }
         if (space)
@@ -836,7 +854,7 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
             (overlay.writable(*stage, *node) ||
              overlay.can_transform(*stage, *node, selected_operation,
                                    &frame->ambient_samples.eval)) &&
-            selected_addresses.size() == 1 && !(shift && !output->world)) {
+            selected_addresses.size() == 1 && !shift) {
             if (!output->world && overlay.writable(*stage, *node) &&
                 selected_operation.tool == EditTool::Move && node->canvas_bounds) {
                 const auto bounds = overlay.displayed_bounds(node->occurrence, view->generation)
@@ -878,7 +896,7 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
                 hovered_node = hit->key;
             return overlay.can_transform(*stage, *hit, selected_operation,
                                          &frame->ambient_samples.eval) &&
-                           !(shift && !output->world)
+                           !shift
                        ? "move"
                        : "default";
         }
@@ -912,8 +930,6 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_marquee(const char* acti
         for (auto it = frame->outputs.rbegin(); it != frame->outputs.rend(); ++it) {
             if (it->surface || !it->geometry.viewport.contains(*point))
                 continue;
-            if (it->world)
-                return "";
             marquee = Marquee{it->geometry.stage, it->geometry.camera, *point, *point};
             return "[]";
         }
@@ -927,7 +943,7 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_marquee(const char* acti
     const auto selection = std::exchange(marquee, std::nullopt);
     nlohmann::json paths = nlohmann::json::array();
     for (const auto& output : frame->outputs) {
-        if (output.surface || output.world || output.geometry.stage != selection->stage ||
+        if (output.surface || output.geometry.stage != selection->stage ||
             output.geometry.camera != selection->camera)
             continue;
         const auto stage = std::ranges::find_if(frame->snapshot->stages, [&](const auto& item) {
@@ -936,7 +952,10 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_marquee(const char* acti
         if (stage == frame->snapshot->stages.end())
             return "";
         const auto occurrences =
-            marquee_canvas_nodes(*stage, output.geometry, selection->start, selection->end);
+            output.world
+                ? marquee_world_nodes(*stage, output.world->geometry, selection->start,
+                                      selection->end)
+                : marquee_canvas_nodes(*stage, output.geometry, selection->start, selection->end);
         for (const auto& node : stage->nodes)
             if (std::ranges::find(occurrences, node.occurrence) != occurrences.end()) {
                 auto path = address_json(node.key.address);
@@ -1070,6 +1089,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
         return 0;
     const bool already_selected = selected_address && *selected_address == *address;
     auto operation = *parsed;
+    operation.orientation = selected_operation.orientation;
     // Choose the topmost visible viewport at the pointer, not an occluded one.
     for (auto output = frame->outputs.rbegin(); output != frame->outputs.rend(); ++output) {
         if (output->surface || !output->geometry.viewport.contains(*point))
@@ -1134,7 +1154,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
             select_addresses({node->key.address});
             preserve_workspace_views(*frame);
             generation = view->generation;
-            return 1;
+            return overlay.local_fallback() ? 3 : 1;
         }
         // The first vertical slice grabs a selected visual by its exact
         // projected quad. No browser-side geometry reconstruction is needed.
@@ -1162,8 +1182,6 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin_group(float x, float y, co
     for (auto output = frame->outputs.rbegin(); output != frame->outputs.rend(); ++output) {
         if (output->surface || !output->geometry.viewport.contains(*point))
             continue;
-        if (output->world)
-            return 0;
         const auto stage = std::ranges::find_if(frame->snapshot->stages, [&](const auto& item) {
             return item.key == output->geometry.stage &&
                    item.stage.text() ==
@@ -1179,12 +1197,19 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin_group(float x, float y, co
                 return 0;
             occurrences.push_back(node->occurrence);
         }
-        const ViewportPickOutput pick_output{output->geometry, nullptr, false};
+        const ViewportPickOutput pick_output{
+            output->geometry, output->world ? &output->world->geometry : nullptr, false};
         const auto* hit = pick_viewport_node(*frame->snapshot, std::span{&pick_output, 1},
                                              output->geometry.viewport, *point);
-        if (!hit || !selected(*hit) ||
-            !overlay.begin_canvas_group_move(*stage, output->geometry, occurrences, *point,
-                                             view->generation, operation->axis))
+        if (!hit || !selected(*hit))
+            return 0;
+        const bool started =
+            output->world
+                ? overlay.begin_world_group_move(*stage, output->world->geometry, occurrences,
+                                                 *point, view->generation, operation->axis)
+                : overlay.begin_canvas_group_move(*stage, output->geometry, occurrences, *point,
+                                                  view->generation, operation->axis);
+        if (!started)
             return 0;
         preserve_workspace_views(*frame);
         generation = view->generation;
@@ -1314,9 +1339,9 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_rebase(const char* project, cons
         return 0;
     // An acknowledged bounds edit can publish a new focused document while
     // the next marquee is still captured. Keep the rectangle in reference
-    // space as long as its native Canvas output survived that publication.
+    // space as long as its native viewport output survived that publication.
     if (marquee && std::ranges::none_of(view->frame->outputs, [](const auto& output) {
-            return !output.surface && !output.world && output.geometry.stage == marquee->stage &&
+            return !output.surface && output.geometry.stage == marquee->stage &&
                    output.geometry.camera == marquee->camera;
         }))
         marquee.reset();

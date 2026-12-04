@@ -235,6 +235,115 @@ marquee_canvas_nodes(const core::MountedStage& stage, const core::CanvasStageOut
     return result;
 }
 
+std::vector<core::StageOccurrenceId> marquee_world_nodes(const core::MountedStage& stage,
+                                                         const core::WorldStageOutputFrame& output,
+                                                         Vec2 start, Vec2 end)
+{
+    if (stage.space != core::StageSpace::World3D || stage.key != output.stage ||
+        !std::isfinite(start.x) || !std::isfinite(start.y) || !std::isfinite(end.x) ||
+        !std::isfinite(end.y))
+        return {};
+    const float left = std::max(output.viewport.x, std::min(start.x, end.x));
+    const float top = std::max(output.viewport.y, std::min(start.y, end.y));
+    const float right =
+        std::min(output.viewport.x + output.viewport.width, std::max(start.x, end.x));
+    const float bottom =
+        std::min(output.viewport.y + output.viewport.height, std::max(start.y, end.y));
+    if (left > right || top > bottom)
+        return {};
+    const auto clip = core::multiply(output.matrices.projection, output.matrices.view);
+    using ClipPoint = std::array<float, 4>;
+    const auto homogeneous = [&](Vec3 p) {
+        const auto xyz = core::transform_point(clip, p);
+        return ClipPoint{xyz.x, xyz.y, xyz.z,
+                         clip[3] * p.x + clip[7] * p.y + clip[11] * p.z + clip[15]};
+    };
+    std::vector<core::StageOccurrenceId> result;
+    for (const auto& node : stage.nodes) {
+        if (!core::stage_node_visible(stage, node))
+            continue;
+        bool has_bounds = false;
+        float x0 = std::numeric_limits<float>::infinity(), y0 = x0;
+        float x1 = -x0, y1 = -y0;
+        const auto include = [&](ClipPoint p) {
+            if (p[3] <= 0 || !std::ranges::all_of(p, [](float v) { return std::isfinite(v); }))
+                return;
+            const float x = output.viewport.x + (p[0] / p[3] + 1) * output.viewport.width / 2;
+            const float y = output.viewport.y + (1 - p[1] / p[3]) * output.viewport.height / 2;
+            if (!std::isfinite(x) || !std::isfinite(y))
+                return;
+            x0 = std::min(x0, x);
+            y0 = std::min(y0, y);
+            x1 = std::max(x1, x);
+            y1 = std::max(y1, y);
+        };
+        for (const auto& draw : output.draws) {
+            if (draw.node != node.occurrence)
+                continue;
+            has_bounds = true;
+            Vec3 minimum, maximum;
+            if (const auto* rect = std::get_if<Rect>(&draw.shape)) {
+                minimum = {rect->x, rect->y, 0};
+                maximum = {rect->x + rect->width, rect->y + rect->height, 0};
+            } else {
+                const auto& box = std::get<core::InputBox>(draw.shape);
+                minimum = box.minimum;
+                maximum = box.maximum;
+            }
+            std::array<ClipPoint, 8> corners;
+            for (int i = 0; i < 8; ++i)
+                corners[i] = homogeneous(core::transform_point(
+                    draw.world, {i & 1 ? maximum.x : minimum.x, i & 2 ? maximum.y : minimum.y,
+                                 i & 4 ? maximum.z : minimum.z}));
+            // Clip only depth before projecting. Side clipping would lose the
+            // projected AABB of a box which completely encloses the viewport.
+            for (int i = 0; i < 8; ++i)
+                for (int bit : {1, 2, 4}) {
+                    const int j = i ^ bit;
+                    if (j <= i)
+                        continue;
+                    const auto& a = corners[i];
+                    const auto& b = corners[j];
+                    if (!std::ranges::all_of(a, [](float v) { return std::isfinite(v); }) ||
+                        !std::ranges::all_of(b, [](float v) { return std::isfinite(v); }))
+                        continue;
+                    float lo = 0, hi = 1;
+                    const auto plane = [&](float u, float v) {
+                        if (u < 0 && v < 0)
+                            return false;
+                        if (u < 0)
+                            lo = std::max(lo, u / (u - v));
+                        else if (v < 0)
+                            hi = std::min(hi, u / (u - v));
+                        return lo <= hi;
+                    };
+                    if (!plane(a[3] + a[2], b[3] + b[2]) || !plane(a[3] - a[2], b[3] - b[2]))
+                        continue;
+                    for (float t : {lo, hi}) {
+                        ClipPoint p;
+                        for (std::size_t k = 0; k < p.size(); ++k)
+                            p[k] = std::lerp(a[k], b[k], t);
+                        include(p);
+                    }
+                }
+        }
+        if (!has_bounds) {
+            const auto pose = std::ranges::find_if(output.evaluated_nodes, [&](const auto& item) {
+                return item.occurrence == node.occurrence;
+            });
+            if (pose != output.evaluated_nodes.end()) {
+                const auto p = homogeneous(
+                    core::transform_point(pose->transform.world, pose->transform.local.pivot));
+                if (p[2] >= -p[3] && p[2] <= p[3])
+                    include(p);
+            }
+        }
+        if (x0 <= right && x1 >= left && y0 <= bottom && y1 >= top)
+            result.push_back(node.occurrence);
+    }
+    return result;
+}
+
 std::optional<Rect> resize_canvas_rect(Rect original, BoundsCorner corner, Vec2 delta,
                                        bool normalized)
 {
@@ -624,6 +733,15 @@ bool ViewportEditOverlay::begin_canvas_group_move(
                 candidates, [&](const auto& drag) { return drag.move.occurrence == occurrence; }))
             candidates.push_back(std::move(candidate.m_drags.front()));
     }
+    m_drags = group_roots(stage, occurrences, std::move(candidates));
+    return dragging();
+}
+
+std::vector<ViewportEditOverlay::Drag>
+ViewportEditOverlay::group_roots(const core::MountedStage& stage,
+                                 std::span<const core::StageOccurrenceId> occurrences,
+                                 std::vector<Drag> candidates)
+{
     std::vector<Drag> roots;
     for (const auto& candidate : candidates) {
         auto node = std::ranges::find_if(stage.nodes, [&](const auto& item) {
@@ -642,8 +760,7 @@ bool ViewportEditOverlay::begin_canvas_group_move(
         if (!covered)
             roots.push_back(candidate);
     }
-    m_drags = std::move(roots);
-    return dragging();
+    return roots;
 }
 
 bool ViewportEditOverlay::begin_canvas_resize(const core::MountedStage& stage,
@@ -754,6 +871,9 @@ bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
     if (!inverse)
         return false;
     const auto local = pose->transform.local;
+    const auto gesture_frame = world_gesture_frame(parent, local, operation);
+    if (!gesture_frame)
+        return false;
     const auto anchor = operation.tool == EditTool::Pivot
                             ? core::transform_point(pose->transform.world, {})
                             : core::transform_point(parent, local.position);
@@ -777,7 +897,44 @@ bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
                            parent});
     if (const auto* binding = input_handle(stage, *node, operation))
         m_drags.back().planar_handle = binding->kind == core::CompositionInputKind::Vec2;
+    m_drags.back().world_frame = gesture_frame;
     return true;
+}
+
+bool ViewportEditOverlay::begin_world_group_move(
+    const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
+    std::span<const core::StageOccurrenceId> occurrences, Vec2 pointer, std::uint64_t generation,
+    EditAxis axis)
+{
+    if (dragging() || occurrences.empty())
+        return false;
+    std::vector<Drag> candidates;
+    Vec3 centroid{};
+    for (const auto occurrence : occurrences) {
+        if (std::ranges::any_of(
+                candidates, [&](const auto& drag) { return drag.move.occurrence == occurrence; }))
+            continue;
+        const auto node=std::ranges::find(stage.nodes,occurrence,&core::MountedStageNode::occurrence);
+        if(node==stage.nodes.end()||!writable(stage,*node))
+            return false;
+        ViewportEditOverlay candidate(m_composition_owner);
+        if (!candidate.begin_world_move(stage, output, occurrence, pointer, generation,
+                                        {EditTool::Move, axis}))
+            return false;
+        centroid = add(centroid, candidate.m_drags.front().world_anchor);
+        candidates.push_back(std::move(candidate.m_drags.front()));
+    }
+    centroid = mul(centroid, 1.f / static_cast<float>(candidates.size()));
+    const auto normal = candidates.front().world_normal;
+    const auto hit = plane_hit(output, pointer, centroid, normal);
+    if (!hit)
+        return false;
+    for (auto& drag : candidates) {
+        drag.world_anchor = centroid;
+        drag.initial_hit = *hit;
+    }
+    m_drags = group_roots(stage, occurrences, std::move(candidates));
+    return dragging();
 }
 
 bool ViewportEditOverlay::update(Vec2 pointer, std::uint64_t generation)
@@ -820,21 +977,35 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer)
     if (d.operation.tool == EditTool::Rotate) {
         const auto axis = axis_vector(d.operation.axis);
         const auto angle = (dx - dy) * 180.0f / d.viewport_height;
-        d.rotation =
-            product(d.original_transform.rotation, core::euler_yxz_degrees(mul(axis, angle)));
+        if (d.world_frame && d.world_frame->operation.orientation == EditOrientation::World) {
+            const auto half = angle / degrees / 2;
+            const auto v = mul(d.world_frame->local_rotation_axis, std::sin(half));
+            d.rotation = product({v.x, v.y, v.z, std::cos(half)}, d.original_transform.rotation);
+        } else
+            d.rotation =
+                product(d.original_transform.rotation, core::euler_yxz_degrees(mul(axis, angle)));
         d.move.rotation_degrees = authored_euler(*d.rotation);
         return true;
     }
     if (d.operation.tool == EditTool::Scale) {
         const auto factor = std::exp(std::clamp((dx - dy) * 2.0f / d.viewport_height, -8.0f, 8.0f));
         auto scale = d.original_transform.scale;
-        const auto axis = d.operation.axis;
+        const auto axis = d.world_frame ? d.world_frame->local_scale_axis : d.operation.axis;
         if (axis == EditAxis::Free || axis == EditAxis::X)
             scale.x *= factor;
         if (axis == EditAxis::Free || axis == EditAxis::Y)
             scale.y *= factor;
         if (!d.planar_handle && ((d.world && axis == EditAxis::Free) || axis == EditAxis::Z))
             scale.z *= factor;
+        const auto clamp_axis = [](float value) {
+            return std::copysign(std::max(std::abs(value), 1e-6f), value);
+        };
+        if (axis == EditAxis::Free || axis == EditAxis::X)
+            scale.x = clamp_axis(scale.x);
+        if (axis == EditAxis::Free || axis == EditAxis::Y)
+            scale.y = clamp_axis(scale.y);
+        if ((d.world && axis == EditAxis::Free) || axis == EditAxis::Z)
+            scale.z = clamp_axis(scale.z);
         if (!finite(scale) || !core::local_matrix(core::Transform{.scale = scale}))
             return false;
         d.move.scale = scale;
@@ -849,7 +1020,7 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer)
         if (d.operation.axis != EditAxis::Free && d.operation.tool != EditTool::Pivot) {
             // Project the screen-plane displacement onto the selected world axis
             // and convert the resulting world displacement through the parent inverse.
-            auto axis = axis_vector(d.operation.axis);
+            auto axis = d.world_frame ? d.world_frame->world_axis : axis_vector(d.operation.axis);
             auto direction = axis;
             const auto projected =
                 sub(direction, mul(d.world_normal, dot(direction, d.world_normal)));

@@ -92,6 +92,31 @@ function harness() {
 }
 
 describe('Stage viewport widget gesture transport', () => {
+  it('forwards orientation and reports native Local fallback on gesture admission', () => {
+    const h = harness();
+    h.api.setStageEditConfiguration({
+      configurationId: 'config',
+      routeId: 'lease',
+      projectInstanceId: 'project',
+      recordId: 'hall',
+      revision: 'sha256:' + 'a'.repeat(64),
+      nodePath: ['sprite'],
+      space: 'world-3d',
+      tool: 'rotate',
+      orientation: 'world',
+    });
+    expect(h.ccall.mock.calls.find(([name]) => name.endsWith('_configure'))?.[3]).toEqual(
+      expect.arrayContaining(['world']),
+    );
+    h.ccall.mockImplementation((name) => (name.endsWith('_begin') ? 3 : 1));
+    h.api.stagePointerDown(h.event());
+    expect(h.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        phase: 'begin',
+        localFallback: true,
+      }),
+    );
+  });
   it('clears unproven releases only after a changed full document is published', () => {
     const h = harness();
     h.configure();

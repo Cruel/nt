@@ -403,6 +403,52 @@ TEST_CASE("Native viewport World selection favors the later exact depth tie", "[
     REQUIRE(selected);
     CHECK(selected->key.address.terminal == StageNodePath{later.id});
     CHECK_FALSE(pick_world_output(world.value(), {50, 50}));
+    const auto marquee = noveltea::editor_preview::marquee_world_nodes(
+        snapshot.stages.front(), world.value(), {50, 50}, {51, 51});
+    CHECK(marquee.size() == 3); // Both overlapping planes and the occluded plane.
+    CHECK(std::ranges::find(marquee, selected->occurrence) != marquee.end());
+    ViewportEditOverlay overlay;
+    REQUIRE(overlay.begin_world_group_move(snapshot.stages.front(), world.value(), marquee,
+                                           {50, 50}, 1));
+    REQUIRE(overlay.update({60, 55}, 1));
+    const auto samples = overlay.group_samples(1);
+    REQUIRE(samples.size() == 3);
+    REQUIRE(samples.front().transform.position);
+    for (const auto& sample : samples) {
+        REQUIRE(sample.transform.position);
+        CHECK(sample.transform.position->x == Approx(samples.front().transform.position->x));
+        CHECK(sample.transform.position->y == Approx(samples.front().transform.position->y));
+    }
+    overlay.cancel();
+    auto readonly = snapshot.stages.front();
+    auto member = std::ranges::find(readonly.nodes, marquee.back(), &MountedStageNode::occurrence);
+    REQUIRE(member != readonly.nodes.end());
+    member->key.address.composition_instances.push_back({first.id});
+    CHECK_FALSE(overlay.begin_world_group_move(readonly, world.value(), marquee, {50, 50}, 1));
+    CHECK_FALSE(overlay.dragging());
+
+    const auto first_node = std::ranges::find_if(snapshot.stages.front().nodes, [&](const auto& n) {
+        return n.key.address.terminal == StageNodePath{first.id};
+    });
+    REQUIRE(first_node != snapshot.stages.front().nodes.end());
+    const auto first_id = first_node->occurrence;
+    auto clipped = world.value();
+    const auto draw = std::ranges::find(clipped.draws, first_id, &WorldDraw::node);
+    REQUIRE(draw != clipped.draws.end());
+    draw->shape = InputBox{{.01f, -.02f, -.2f}, {.03f, .02f, .2f}};
+    draw->world = identity_matrix;
+    draw->world[14] = 4.95f;
+    auto crossing = noveltea::editor_preview::marquee_world_nodes(snapshot.stages.front(), clipped,
+                                                                  {72, 49}, {73, 51});
+    CHECK(std::ranges::find(crossing, first_id) != crossing.end());
+    draw->world[14] = 5.5f;
+    auto behind = noveltea::editor_preview::marquee_world_nodes(snapshot.stages.front(), clipped,
+                                                                {0, 0}, {100, 100});
+    CHECK(std::ranges::find(behind, first_id) == behind.end());
+    std::erase_if(clipped.draws, [&](const auto& d) { return d.node == first_id; });
+    auto pivot = noveltea::editor_preview::marquee_world_nodes(snapshot.stages.front(), clipped,
+                                                               {49, 49}, {51, 51});
+    CHECK(std::ranges::find(pivot, first_id) != pivot.end());
 }
 
 TEST_CASE("Native viewport move is a disposable parent-local transform", "[viewport-edit]")
@@ -728,6 +774,7 @@ TEST_CASE("World transform tools preserve authored local transforms and use the 
     for (auto axis : {EditAxis::X, EditAxis::Y, EditAxis::Z}) {
         REQUIRE(overlay.begin_world_move(stage, output.value(), child->occurrence, *start, 2,
                                          {EditTool::Rotate, axis}));
+        CHECK(overlay.local_fallback());
         REQUIRE(overlay.update({start->x + 25, start->y}, 2));
         const auto rotation = overlay.samples(2).at(child->occurrence).rotation;
         REQUIRE(rotation);
@@ -742,6 +789,7 @@ TEST_CASE("World transform tools preserve authored local transforms and use the 
             CHECK((*a)[i] == Approx((*b)[i]).margin(1e-5));
         REQUIRE(overlay.begin_world_move(stage, output.value(), child->occurrence, *start, 3,
                                          {EditTool::Scale, axis}));
+        CHECK(overlay.local_fallback());
         REQUIRE(overlay.update({start->x + 25, start->y}, 3));
         const auto scale = overlay.samples(3).at(child->occurrence).scale;
         REQUIRE(scale);
@@ -752,6 +800,49 @@ TEST_CASE("World transform tools preserve authored local transforms and use the 
     }
     CHECK(child->authored_transform.rotation == mesh.transform.rotation);
     CHECK(child->authored_transform.scale == Vec3{1, 1, 1});
+}
+
+TEST_CASE("World TRS eligibility is operation-specific, including reflected ancestors",
+          "[viewport-edit]")
+{
+    using namespace noveltea::editor_preview;
+    const auto nonuniform = local_matrix(Transform{.scale = {2, 1, 1}});
+    REQUIRE(nonuniform);
+    const auto move = world_gesture_frame(*nonuniform, {}, {EditTool::Move, EditAxis::Z});
+    REQUIRE(move);
+    CHECK_FALSE(move->local_fallback);
+    const auto rotate = world_gesture_frame(*nonuniform, {}, {EditTool::Rotate, EditAxis::Z});
+    REQUIRE(rotate);
+    CHECK(rotate->local_fallback);
+    CHECK(rotate->operation.orientation == EditOrientation::Local);
+    const auto uniform = world_gesture_frame(*nonuniform, {}, {EditTool::Scale, EditAxis::Free});
+    REQUIRE(uniform);
+    CHECK_FALSE(uniform->local_fallback);
+
+    Transform rotated{.rotation = euler_yxz_degrees({0, 0, 45}), .scale = {-1, 2, -3}};
+    const auto scale =
+        world_gesture_frame(identity_matrix, rotated, {EditTool::Scale, EditAxis::X});
+    REQUIRE(scale);
+    CHECK(scale->local_fallback);
+    CHECK(scale->local_scale_axis == EditAxis::X);
+    rotated.rotation = euler_yxz_degrees({0, 0, 90});
+    const auto permutation =
+        world_gesture_frame(identity_matrix, rotated, {EditTool::Scale, EditAxis::X});
+    REQUIRE(permutation);
+    CHECK_FALSE(permutation->local_fallback);
+    CHECK(permutation->local_scale_axis == EditAxis::Y);
+
+    const auto reflected = local_matrix(Transform{.scale = {-2, 2, 2}});
+    REQUIRE(reflected);
+    const auto mirrored = world_gesture_frame(*reflected, rotated, {EditTool::Rotate, EditAxis::Z});
+    REQUIRE(mirrored);
+    CHECK_FALSE(mirrored->local_fallback);
+    CHECK(mirrored->local_rotation_axis.z == Approx(-1));
+    CHECK(mirrored->local_rotation_axis.x == Approx(0));
+    CHECK(mirrored->local_rotation_axis.y == Approx(0));
+    auto singular = identity_matrix;
+    singular[0] = 0;
+    CHECK_FALSE(world_gesture_frame(singular, {}, {EditTool::Move, EditAxis::Free}));
 }
 
 TEST_CASE("Workspace cameras are view-only and orbit around a fixed target", "[viewport-edit]")

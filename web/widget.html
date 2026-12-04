@@ -80,6 +80,7 @@
         dragId: drag.dragId, phase,
         ...(phase === 'begin' ? (drag.nodePaths ? {nodePaths:drag.nodePaths,intentKind:'group'}
           : { nodePath: drag.nodePath, ...(drag.intentKind ? {intentKind:drag.intentKind} : {}) }) : {}),
+        ...(phase === 'begin' && drag.localFallback ? {localFallback:true} : {}),
         ...(transform ? (transform.kind ? {intent:transform}
           : Array.isArray(transform) ? { position: transform } : { transform }) : {}),
       });
@@ -145,8 +146,8 @@
       if (runtimeReady && nativeExportAvailable('noveltea_viewport_edit_configure')) {
         const config=configuration;
         const ok=Module.ccall('noveltea_viewport_edit_configure','number',
-          ['string','string','string','string','string','string','string','number'],
-          config ? [config.projectInstanceId,config.recordId,config.revision,JSON.stringify(config.selectionPaths || config.selectionPath || config.nodePath),config.tool||'move',config.axis||'free',config.routeId,config.showGrid===false?0:1] : ['','','','[]','move','free','',1]);
+          ['string','string','string','string','string','string','string','string','number'],
+          config ? [config.projectInstanceId,config.recordId,config.revision,JSON.stringify(config.selectionPaths || config.selectionPath || config.nodePath),config.tool||'move',config.axis||'free',config.routeId,config.orientation||'world',config.showGrid===false?0:1] : ['','','','[]','move','free','','world',1]);
         if (!ok && config) throw new Error('Native Stage revision no longer matches the Edit configuration.');
       }
       cancelStageDrag();
@@ -264,7 +265,7 @@
         if (!event.hostPoint) document.getElementById('canvas').setPointerCapture(event.pointerId);
         return true;
       };
-      if (event.shiftKey && config.space!=='world-3d') {
+      if (event.shiftKey) {
         const picked=pick();
         if (!picked.length) { beginMarquee(); return; }
         publishStageSelection(paths.some(path=>stagePathEqual(path,picked))
@@ -317,6 +318,7 @@
         nodePath,
         nodePaths:groupPaths,
         intentKind:started===2?'bounds':undefined,
+        localFallback:started===3,
         moved: false, released: false, lastReadout: 0,
       };
       if (!event.hostPoint) document.getElementById('canvas').setPointerCapture(event.pointerId);
