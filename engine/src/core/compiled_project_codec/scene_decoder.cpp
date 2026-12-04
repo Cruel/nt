@@ -1664,6 +1664,75 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
                          std::move(material_parameters), std::move(material_textures)})
                    : std::nullopt;
     }
+    if (*kind == "set-composition-inputs") {
+        SCENE_FIELDS("owner", "target", "set", "clear", "resetAll");
+        const auto* owner_value = decoder.member(value, "owner", pointer);
+        const auto* target_value = decoder.member(value, "target", pointer);
+        const auto* set_value = decoder.member(value, "set", pointer);
+        const auto* clear_value = decoder.member(value, "clear", pointer);
+        const auto* reset_value = decoder.member(value, "resetAll", pointer);
+        auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
+                                                                   pointer_child(pointer, "owner"))
+                                 : std::nullopt;
+        const auto target_path = pointer_child(pointer, "target");
+        if (!target_value || !decoder.object(*target_value, target_path, {"slotId", "address"}))
+            return std::nullopt;
+        const auto* slot_value = decoder.member(*target_value, "slotId", target_path);
+        const auto* address_value = decoder.member(*target_value, "address", target_path);
+        auto slot = slot_value ? decoder.id<StageMountSlotId>(*slot_value,
+                                                              pointer_child(target_path, "slotId"))
+                               : std::nullopt;
+        const auto address_path = pointer_child(target_path, "address");
+        if (!address_value ||
+            !decoder.object(*address_value, address_path, {"compositionInstances", "terminal"}))
+            return std::nullopt;
+        const auto* instances =
+            decoder.member(*address_value, "compositionInstances", address_path);
+        const auto* terminal = decoder.member(*address_value, "terminal", address_path);
+        if (!instances || !instances->is_array() || !instances->empty() || !terminal ||
+            !terminal->is_array() || terminal->empty() || terminal->size() > max_stage_node_depth) {
+            decoder.error(k_code_type,
+                          "Composition input cues require a public Stage mount address.",
+                          address_path);
+            return std::nullopt;
+        }
+        auto path =
+            decoder.array<StageNodeId>(*terminal, pointer_child(address_path, "terminal"),
+                                       [&](const auto& entry, const auto& entry_path) {
+                                           return decoder.id<StageNodeId>(entry, entry_path);
+                                       });
+        auto clear =
+            clear_value
+                ? decoder.array<std::string>(*clear_value, pointer_child(pointer, "clear"),
+                                             [&](const auto& entry, const auto& entry_path) {
+                                                 return decoder.string(entry, entry_path);
+                                             })
+                : std::nullopt;
+        auto reset = reset_value ? decoder.boolean(*reset_value, pointer_child(pointer, "resetAll"))
+                                 : std::nullopt;
+        if (!set_value || !set_value->is_object()) {
+            decoder.error(k_code_type, "Expected a Composition input map.",
+                          pointer_child(pointer, "set"));
+            return std::nullopt;
+        }
+        CompositionInputs set;
+        for (const auto& [name, input] : set_value->items()) {
+            auto decoded = decode_composition_value(
+                decoder, input, pointer_child(pointer_child(pointer, "set"), name));
+            if (!decoded)
+                return std::nullopt;
+            set.emplace(name, std::move(*decoded));
+        }
+        if (!owner || !slot || !path || !clear || !reset)
+            return std::nullopt;
+        return SceneInstruction{SetCompositionInputsInstruction{std::move(*id),
+                                                                std::move(condition),
+                                                                *owner,
+                                                                {*slot, {{}, std::move(*path)}},
+                                                                std::move(set),
+                                                                std::move(*clear),
+                                                                *reset}};
+    }
     if (*kind == "stage-motion") {
         const auto* mode_value = decoder.member(value, "mode", pointer);
         auto mode =

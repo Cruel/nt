@@ -1199,6 +1199,8 @@ void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) 
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_stage_motion,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
+    std::erase_if(m_stage_composition_inputs,
+                  [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_motion_selections,
                   [&owner](const auto& value) { return value.owner == owner; });
     std::erase_if(m_stage_features,
@@ -1276,6 +1278,42 @@ SessionState::set_stage_node_motion(const CompiledProject& project, StageNodeKey
                               "Unknown standalone Motion Track: " + bound->track.id.text()));
     }
     m_stage_motion.insert_or_assign(std::move(key), std::move(*value));
+    return Result<void, Diagnostics>::success();
+}
+
+Result<void, Diagnostics> SessionState::set_stage_composition_inputs(const CompiledProject& project,
+                                                                     StageNodeKey key,
+                                                                     CompositionInputs inputs)
+{
+    auto owner = validate_presentation_owner(project, key.mount.owner);
+    if (!owner)
+        return owner;
+    const auto room = std::visit(
+        [&](const auto& value) -> std::optional<RoomId> {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, CurrentRoomPresentationOwner> ||
+                          std::is_same_v<T, RoomPresentationOwner>)
+                return value.room;
+            else if constexpr (std::is_same_v<T, ScenePresentationOwner>) {
+                if (const auto* scene = project.find_scene(value.scene))
+                    if (const auto* staged =
+                            std::get_if<compiled::StagedRoomSceneStage>(&scene->stage))
+                        return staged->room;
+            }
+            return std::nullopt;
+        },
+        key.mount.owner);
+    if (!room)
+        return Result<void, Diagnostics>::failure(feature_error(
+            "composition.invalid_desired_target", "Composition inputs require a Room Stage owner"));
+    auto checked =
+        validate_composition_mount_inputs(project, *room, key.mount.slot, key.address, inputs);
+    if (!checked)
+        return checked;
+    if (inputs.empty())
+        m_stage_composition_inputs.erase(key);
+    else
+        m_stage_composition_inputs.insert_or_assign(std::move(key), std::move(inputs));
     return Result<void, Diagnostics>::success();
 }
 

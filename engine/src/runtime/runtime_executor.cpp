@@ -2636,6 +2636,31 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         return fault(changed.error());
                     }
                     return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
+                } else if constexpr (std::is_same_v<
+                                         T, core::compiled::SetCompositionInputsInstruction>) {
+                    auto owner = resolve_scene_presentation_owner(m_state, *frame, value.owner);
+                    if (!owner)
+                        return fault(owner.error());
+                    const core::StageNodeKey key{{*owner.value_if(), value.target.slot},
+                                                 value.target.address};
+                    core::CompositionInputs next;
+                    if (!value.reset_all) {
+                        const auto& previous = m_state.stage_composition_inputs();
+                        if (auto it = previous.find(key); it != previous.end())
+                            next = it->second;
+                    }
+                    for (const auto& name : value.clear)
+                        next.erase(name);
+                    for (const auto& [name, input] : value.set)
+                        next.insert_or_assign(name, input);
+                    auto changed =
+                        m_state.set_stage_composition_inputs(m_project, key, std::move(next));
+                    if (!changed)
+                        return fault(changed.error());
+                    if (auto advanced =
+                            commit(frame->scene, step, {sequential, core::SceneStepReady{}}))
+                        return advanced;
+                    return core::FlowPresentationBoundaryOutcome{};
                 } else if constexpr (std::is_same_v<T, core::compiled::StageMotionInstruction>) {
                     auto resolved_owner =
                         resolve_scene_presentation_owner(m_state, *frame, value.owner);

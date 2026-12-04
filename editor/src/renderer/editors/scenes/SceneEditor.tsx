@@ -157,6 +157,7 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
       | 'material-parameter'
       | 'postprocess-effect'
       | 'stage-motion'
+      | 'set-composition-inputs'
       | 'transition-group';
   }
 > {
@@ -168,6 +169,7 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
     step.type === 'material-parameter' ||
     step.type === 'postprocess-effect' ||
     step.type === 'stage-motion' ||
+    step.type === 'set-composition-inputs' ||
     step.type === 'transition-group'
   );
 }
@@ -1312,13 +1314,20 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                 Presentation ownership
                 <Select
                   value={selected.owner}
-                  onValueChange={(owner) =>
-                    replaceStep({ ...selected, owner: owner as typeof selected.owner })
-                  }
+                  onValueChange={(owner) => {
+                    if (selected.type === 'set-composition-inputs') {
+                      if (owner === 'invocation' || owner === 'active-room')
+                        replaceStep({ ...selected, owner });
+                    } else {
+                      replaceStep({ ...selected, owner: owner as typeof selected.owner });
+                    }
+                  }}
                 >
                   <SelectItem value="invocation">Scene Invocation</SelectItem>
                   <SelectItem value="active-room">Active Room</SelectItem>
-                  <SelectItem value="runtime-session">Runtime Session</SelectItem>
+                  {selected.type !== 'set-composition-inputs' && (
+                    <SelectItem value="runtime-session">Runtime Session</SelectItem>
+                  )}
                 </Select>
               </Label>
             )}

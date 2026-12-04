@@ -2259,7 +2259,8 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
         const SpatialDefinitions empty_spatial;
         const auto* authored = project.spatial();
         auto candidate = RoomStageProjection::prepare(stages->previous, project, world, sources,
-                                                      authored ? *authored : empty_spatial);
+                                                      authored ? *authored : empty_spatial,
+                                                      state.stage_composition_inputs());
         if (!candidate)
             return Result<PresentationLoweringDraft, Diagnostics>::failure(candidate.error());
         auto desired = candidate.value_if()->bind_desired(state.stage_desired_state());

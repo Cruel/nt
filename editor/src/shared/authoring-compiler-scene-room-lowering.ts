@@ -754,6 +754,30 @@ function compileSceneStep(
         order: step.order,
         clock: step.clock,
       };
+    case 'set-composition-inputs': {
+      const kinds = {
+        assets: 'asset',
+        animations: 'animation',
+        materials: 'material',
+        'motion-tracks': 'motion-track',
+      } as const;
+      return {
+        ...base,
+        kind: 'set-composition-inputs',
+        owner: step.owner,
+        target: step.target,
+        set: Object.fromEntries(
+          Object.entries(step.set).map(([name, value]) => [
+            name,
+            typeof value === 'object' && !Array.isArray(value) && '$ref' in value
+              ? { kind: kinds[value.$ref.collection], id: value.$ref.id }
+              : value,
+          ]),
+        ),
+        clear: step.clear,
+        resetAll: step.resetAll,
+      };
+    }
     case 'stage-motion': {
       const target = {
         slotId: step.target.slotId,

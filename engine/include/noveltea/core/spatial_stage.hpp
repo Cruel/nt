@@ -213,10 +213,6 @@ struct StageMount {
     StageId stage;
 };
 
-// Candidate-scoped public input overrides. Session/Flow ownership and persistence
-// are separate; callers pass only keys admitted for the candidate's mounted Stages.
-using CompositionDesiredInputs = std::map<StageNodeKey, CompositionInputs>;
-
 struct RoomStageMount {
     StageMountSlotId slot;
     StageId stage;
@@ -507,6 +503,16 @@ struct SpatialDefinitions {
     std::map<RoomId, std::vector<RoomStageMount>> room_mounts = {};
     std::map<MotionTrackId, MotionTrack> motion_tracks = {};
 };
+
+// Runtime overrides address public Stage mounts, not private Composition descendants.
+[[nodiscard]] const StageNode* find_public_composition_mount(const SpatialDefinitions& spatial,
+                                                             const RoomId& room,
+                                                             const StageMountSlotId& slot,
+                                                             const StageNodeAddress& address);
+[[nodiscard]] Result<void, Diagnostics>
+validate_composition_mount_inputs(const CompiledProject& project, const RoomId& room,
+                                  const StageMountSlotId& slot, const StageNodeAddress& address,
+                                  const CompositionInputs& overrides);
 
 inline constexpr std::size_t max_expanded_stage_nodes = 65536;
 

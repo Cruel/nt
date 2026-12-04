@@ -217,6 +217,62 @@ collect_scene_motion_track_roots(std::span<const compiled::SceneDefinition> scen
     return {roots.begin(), roots.end()};
 }
 
+Result<std::vector<CompositionOverrideRoot>, Diagnostics>
+collect_scene_composition_override_roots(const SpatialDefinitions& definitions,
+                                         std::span<const compiled::SceneDefinition> scenes)
+{
+    std::vector<CompositionOverrideRoot> roots;
+    for (const auto& scene : scenes) {
+        for (const auto& instruction : scene.program.instructions) {
+            const auto* cue = std::get_if<compiled::SetCompositionInputsInstruction>(&instruction);
+            if (!cue)
+                continue;
+            const auto path = "/scenes/" + scene.identity.id.text() + "/program/" + cue->id.text();
+            std::set<CompositionId> targets;
+            auto collect = [&](const RoomId& room) {
+                if (const auto* node = find_public_composition_mount(
+                        definitions, room, cue->target.slot, cue->target.address))
+                    targets.insert(*node->composition);
+            };
+            if (cue->owner == compiled::ScenePresentationOwner::Invocation) {
+                if (const auto* staged = std::get_if<compiled::StagedRoomSceneStage>(&scene.stage))
+                    collect(staged->room);
+            } else if (cue->owner == compiled::ScenePresentationOwner::ActiveRoom) {
+                for (const auto& [room, mounts] : definitions.room_mounts) {
+                    (void)mounts;
+                    collect(room);
+                }
+            }
+            if (targets.empty())
+                return graph_error<std::vector<CompositionOverrideRoot>>(
+                    "composition.invalid_desired_target",
+                    "Scene cue must address a public Composition mount", path);
+            std::set<std::string> cleared;
+            for (const auto& name : cue->clear) {
+                if (!cleared.insert(name).second || cue->set.contains(name))
+                    return graph_error<std::vector<CompositionOverrideRoot>>(
+                        "composition.conflicting_override",
+                        "Duplicate or conflicting cleared Composition input", path);
+            }
+            for (const auto& target : targets) {
+                const auto composition = definitions.compositions.find(target);
+                if (composition == definitions.compositions.end())
+                    return graph_error<std::vector<CompositionOverrideRoot>>(
+                        "composition.invalid_desired_target", "Unknown Composition mount contract",
+                        path);
+                for (const auto& name : cleared)
+                    if (!composition->second.contract.inputs.contains(name))
+                        return graph_error<std::vector<CompositionOverrideRoot>>(
+                            "composition.unknown_override_input",
+                            "Unknown cleared Composition input: " + name, path);
+                for (const auto& [name, value] : cue->set)
+                    roots.push_back({target, name, value});
+            }
+        }
+    }
+    return Result<std::vector<CompositionOverrideRoot>, Diagnostics>::success(std::move(roots));
+}
+
 Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
     const SpatialDefinitions& definitions, const FeatureResources& resources,
     std::span<const MotionTrackId> extra_motion_roots,

@@ -72,7 +72,7 @@ SpatialDefinitions definitions()
     return result;
 }
 
-CompiledProject scene_project()
+CompiledProject scene_project(bool composition_mounts = false, bool composition_cue = false)
 {
     std::ifstream input(
         std::string(NOVELTEA_SOURCE_DIR) +
@@ -80,8 +80,43 @@ CompiledProject scene_project()
     REQUIRE(input.good());
     const std::string text((std::istreambuf_iterator<char>(input)),
                            std::istreambuf_iterator<char>());
-    auto decoded =
-        decode_compiled_project(nlohmann::json::parse(text, nullptr, false), "scene-program.json");
+    auto document = nlohmann::json::parse(text, nullptr, false);
+    if (composition_mounts) {
+        for (auto& scene : document["definitions"]["scenes"])
+            if (scene["id"] == "opening") {
+                scene["stage"] = {{"kind", "staged-room"},
+                                  {"room", {{"kind", "room"}, {"id", "hall"}}}};
+                if (composition_cue) {
+                    scene["program"]["events"] = nlohmann::json::parse(R"json([
+                      {"id":"cue","timeline":{"trackId":"main","startMs":0,"durationMs":0},"completionDependencies":[],
+                       "instruction":{"kind":"set-composition-inputs","id":"cue","owner":"invocation",
+                       "target":{"slotId":"main","address":{"compositionInstances":[],"terminal":["instance-a"]}},
+                       "set":{"image":{"kind":"asset","id":"data-config"}},"clear":[],"resetAll":false}}
+                    ])json");
+                }
+            }
+        document["stages"] = nlohmann::json::parse(R"json([
+            {"id":"canvas","space":"canvas-2d","nodes":[
+                {"id":"instance-a","composition":{"kind":"composition","id":"badge"}},
+                {"id":"instance-b","composition":{"kind":"composition","id":"badge"},
+                 "inputs":{"image":{"kind":"asset","id":"image-arrival-dialogue"}}},
+                {"id":"camera","camera":{"projection":"canvas-2d"}}
+            ]}
+        ])json");
+        document["compositions"] = nlohmann::json::parse(R"json([
+            {"id":"badge","inputs":{
+                "visible":{"type":"boolean","default":true},
+                "offset":{"type":"vec2","default":[0,0]},
+                "image":{"type":"asset","allowedKinds":["image","data"],
+                         "default":{"kind":"asset","id":"image-main"}},
+                "tint":{"type":"color","default":"#ffffff"}
+            },"nodes":[{"id":"child","bindings":{"visible":"visible"}}]}
+        ])json");
+        document["roomStageMounts"] = nlohmann::json::parse(R"json(
+            {"hall":[{"slotId":"main","stage":{"kind":"stage","id":"canvas"}}]}
+        )json");
+    }
+    auto decoded = decode_compiled_project(document, "scene-program.json");
     REQUIRE(decoded);
     return std::move(decoded).value();
 }
@@ -807,11 +842,32 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     extra_key["presentation"]["stageNodes"][0]["unexpected"] = true;
     CHECK_FALSE(decode_save_state_wire(extra_key, "extra-key-stage-node.json"));
 
-    // Reject non-null compositionInputs.
+    // Reject empty compositionInputs, which must instead be null.
     auto non_null_inputs = encoded.value();
     non_null_inputs["presentation"]["stageNodes"][0]["compositionInputs"] =
         nlohmann::json::object();
     CHECK_FALSE(decode_save_state_wire(non_null_inputs, "non-null-composition-inputs.json"));
+
+    // A composition-inputs-only row has the same seven keys. Resource references
+    // use their distinct typed wire representation rather than a bare string ID.
+    auto inputs_only = encoded.value();
+    auto& inputs_row = inputs_only["presentation"]["stageNodes"][0];
+    inputs_row["motion"] = nullptr;
+    inputs_row["compositionInputs"] = {
+        {"visible", false},
+        {"offset", {1.0, 2.0}},
+        {"image", {{"kind", "resource"}, {"type", "asset"}, {"id", "image-main"}}}};
+    auto inputs_decoded = decode_save_state_wire(inputs_only, "composition-inputs-only.json");
+    REQUIRE(inputs_decoded);
+    REQUIRE(inputs_decoded.value().stage_composition_inputs.size() == 1);
+    const auto& inputs = inputs_decoded.value().stage_composition_inputs.begin()->second;
+    CHECK(std::get<bool>(inputs.at("visible")) == false);
+    CHECK(std::get<Vec2>(inputs.at("offset")) == Vec2{1, 2});
+    CHECK(std::get<AssetId>(inputs.at("image")) == id<AssetId>("image-main"));
+    // This fixture has no mounted Composition contract, so project-aware decoding rejects it.
+    CHECK_FALSE(decode_save_state(project, inputs_only, "composition-inputs-only.json"));
+    inputs_row["compositionInputs"]["image"]["type"] = "layout";
+    CHECK_FALSE(decode_save_state_wire(inputs_only, "invalid-composition-resource.json"));
 
     // Reject all-null payload row.
     auto all_null = encoded.value();
@@ -829,6 +885,94 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     auto bad_mode = encoded.value();
     bad_mode["presentation"]["stageNodes"][0]["motion"] = {{"mode", "paused"}};
     CHECK_FALSE(decode_save_state_wire(bad_mode, "bad-motion-mode.json"));
+}
+
+TEST_CASE("Desired Composition inputs survive a save independently per public mount",
+          "[spatial][save][composition]")
+{
+    const auto project = scene_project(true);
+    auto state = SessionState::create(project);
+    REQUIRE(state);
+    const auto& frame = std::get<SceneFrame>(state.value().flow_stack().back());
+    const auto stage = mount(ScenePresentationOwner{frame.frame_id, frame.scene}, "main", "canvas");
+    const StageNodeKey a{stage.key, address({"instance-a"})};
+    const StageNodeKey b{stage.key, address({"instance-b"})};
+    const CompositionInputs overrides{{"visible", false},
+                                      {"offset", Vec2{1, 2}},
+                                      {"tint", std::string("#123456")},
+                                      {"image", id<AssetId>("image-arrival-dialogue")}};
+    REQUIRE(state.value().set_stage_composition_inputs(project, a, overrides));
+    CHECK_FALSE(state.value().set_stage_composition_inputs(project, a, {{"visible", 2.0}}));
+    CHECK_FALSE(state.value().set_stage_composition_inputs(project, a, {{"private", true}}));
+    CHECK_FALSE(state.value().set_stage_composition_inputs(
+        project, a, {{"image", id<AssetId>("data-config")}}));
+    CHECK_FALSE(state.value().set_stage_composition_inputs(
+        project, a, {{"image", id<AssetId>("audio-voice")}}));
+    CHECK(state.value().stage_composition_inputs().at(a) == overrides);
+    REQUIRE(state.value().set_stage_composition_inputs(project, b, {{"offset", Vec2{4, 5}}}));
+    REQUIRE(state.value().set_stage_node_motion(project, a, DisabledStageNodeMotion{}));
+
+    StageOccurrences previous;
+    auto candidate = previous.prepare_with_composition_inputs(
+        *project.spatial(), {stage}, {}, state.value().stage_composition_inputs());
+    REQUIRE(candidate);
+    CHECK_FALSE(candidate.value().resolve(a)->composition_inputs.at("visible") ==
+                CompositionValue{true});
+    CHECK(candidate.value().resolve(b)->composition_inputs.at("visible") == CompositionValue{true});
+
+    auto saved = make_save_state(project, state.value());
+    REQUIRE(saved);
+    auto encoded = encode_save_state(project, saved.value());
+    REQUIRE(encoded);
+    const auto& rows = encoded.value()["presentation"]["stageNodes"];
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0].size() == 7);
+    CHECK(rows[0]["motion"]["mode"] == "disabled");
+    CHECK(
+        rows[0]["compositionInputs"]["image"] ==
+        nlohmann::json{{"kind", "resource"}, {"type", "asset"}, {"id", "image-arrival-dialogue"}});
+    CHECK(rows[1]["motion"].is_null());
+    CHECK(rows[1]["compositionInputs"]["offset"] == nlohmann::json::array({4.0, 5.0}));
+    auto decoded = decode_save_state(project, encoded.value(), "composition-save.json");
+    REQUIRE(decoded);
+    auto restored = FlowExecutor::restore_session(project, decoded.value());
+    REQUIRE(restored);
+    auto resaved = make_save_state(project, restored.value());
+    REQUIRE(resaved);
+    CHECK(resaved.value().stage_composition_inputs == saved.value().stage_composition_inputs);
+
+    auto invalid = encoded.value();
+    invalid["presentation"]["stageNodes"][0]["compositionInputs"]["image"]["type"] = "material";
+    CHECK_FALSE(decode_save_state(project, invalid, "wrong-resource-type.json"));
+    invalid = encoded.value();
+    invalid["presentation"]["stageNodes"][0]["compositionInputs"]["image"]["id"] = "data-config";
+    CHECK_FALSE(decode_save_state(project, invalid, "outside-closure.json"));
+    REQUIRE(state.value().set_stage_composition_inputs(project, a, {}));
+    CHECK_FALSE(state.value().stage_composition_inputs().contains(a));
+    CHECK(state.value().stage_composition_inputs().contains(b));
+}
+
+TEST_CASE("Scene-only Composition cue operands extend the declared resource closure",
+          "[spatial][composition]")
+{
+    const auto project = scene_project(true, true);
+    REQUIRE(project.feature_contract());
+    const auto asset = id<AssetId>("data-config");
+    CHECK(
+        project.feature_contract()->package_inclusion().resources.contains(FeatureResource{asset}));
+    auto state = SessionState::create(project);
+    REQUIRE(state);
+    const auto& frame = std::get<SceneFrame>(state.value().flow_stack().back());
+    const auto stage = mount(ScenePresentationOwner{frame.frame_id, frame.scene}, "main", "canvas");
+    const StageNodeKey key{stage.key, address({"instance-a"})};
+    REQUIRE(state.value().set_stage_composition_inputs(project, key, {{"image", asset}}));
+    auto saved = make_save_state(project, state.value());
+    REQUIRE(saved);
+    auto encoded = encode_save_state(project, saved.value());
+    REQUIRE(encoded);
+    auto decoded = decode_save_state(project, encoded.value(), "scene-only-resource.json");
+    REQUIRE(decoded);
+    CHECK(decoded.value().stage_composition_inputs == saved.value().stage_composition_inputs);
 }
 
 TEST_CASE("FeatureContractGraph wires Scene stage-motion standalone track roots and rejects "

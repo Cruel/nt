@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { compositionSchemas } from './authoring-composition-contract';
 import { narrativeRefsField } from './authoring-narrative-references';
 import { nativeOperation } from './native-schema-operations';
 import { parseAssetData } from './authoring-assets';
@@ -69,6 +70,7 @@ export const sceneStepTypeValues = [
   'material-parameter',
   'postprocess-effect',
   'stage-motion',
+  'set-composition-inputs',
   'transition-group',
   'comment',
 ] as const;
@@ -482,6 +484,21 @@ const stageMotionTargetSchema = strict({
     terminal: z.array(entityIdSchema).min(1).max(128),
   }),
 });
+const setCompositionInputsStepSchema = strict({
+  ...commonRuntimeStep,
+  type: z.literal('set-composition-inputs'),
+  owner: z.enum(['invocation', 'active-room']),
+  target: strict({
+    slotId: entityIdSchema,
+    address: strict({
+      compositionInstances: z.array(z.array(entityIdSchema).min(1)).max(0),
+      terminal: z.array(entityIdSchema).min(1).max(128),
+    }),
+  }),
+  set: compositionSchemas.values.default({}),
+  clear: z.array(z.string().min(1)).default([]),
+  resetAll: z.boolean().default(false),
+});
 const stageMotionStepSchema = z.discriminatedUnion('mode', [
   strict({
     ...commonRuntimeStep,
@@ -588,6 +605,7 @@ export const sceneStepDataSchema = z.discriminatedUnion('type', [
   materialParameterStepSchema,
   postprocessEffectStepSchema,
   stageMotionStepSchema,
+  setCompositionInputsStepSchema,
   transitionGroupStepSchema,
   commentStepSchema,
 ]);
@@ -855,6 +873,16 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         scope: 'world',
         order: 0,
         clock: 'gameplay',
+      };
+    case 'set-composition-inputs':
+      return {
+        ...common,
+        type,
+        owner: 'invocation',
+        target: { slotId: 'default', address: { compositionInstances: [], terminal: ['node'] } },
+        set: {},
+        clear: [],
+        resetAll: true,
       };
     case 'stage-motion':
       return {

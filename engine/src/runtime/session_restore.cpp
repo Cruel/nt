@@ -591,6 +591,17 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
             return Result<SessionState, Diagnostics>::failure(restored.error());
     }
 
+    state->m_stage_composition_inputs.clear();
+    for (const auto& [key, inputs] : save.stage_composition_inputs) {
+        auto owner = restore_presentation_owner(key.owner, frame_ids, *state);
+        if (!owner)
+            return Result<SessionState, Diagnostics>::failure(owner.error());
+        auto restored = state->set_stage_composition_inputs(
+            project, StageNodeKey{{std::move(owner).value(), key.slot}, key.address}, inputs);
+        if (!restored)
+            return Result<SessionState, Diagnostics>::failure(restored.error());
+    }
+
     state->m_stage_features.clear();
     state->m_motion_selections.clear();
     state->m_material_selections.clear();

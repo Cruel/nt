@@ -1,4 +1,5 @@
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/stage_motion.hpp"
 
 #include <algorithm>
@@ -854,6 +855,87 @@ StageOccurrences::recompose(const SpatialDefinitions& definitions,
     if (!candidate)
         return Result<void, Diagnostics>::failure(std::move(candidate.error()));
     *this = std::move(candidate).value();
+    return Result<void, Diagnostics>::success();
+}
+
+const StageNode* find_public_composition_mount(const SpatialDefinitions& spatial,
+                                               const RoomId& room, const StageMountSlotId& slot,
+                                               const StageNodeAddress& address)
+{
+    if (!valid_stage_node_address(address) || !address.composition_instances.empty())
+        return nullptr;
+    const auto room_mounts = spatial.room_mounts.find(room);
+    if (room_mounts == spatial.room_mounts.end())
+        return nullptr;
+    const auto mount = std::ranges::find(room_mounts->second, slot, &RoomStageMount::slot);
+    if (mount == room_mounts->second.end())
+        return nullptr;
+    const auto stage = spatial.stages.find(mount->stage);
+    if (stage == spatial.stages.end())
+        return nullptr;
+    const auto* nodes = &stage->second.nodes;
+    const StageNode* target = nullptr;
+    for (const auto& id : address.terminal) {
+        const auto node = std::ranges::find(*nodes, id, &StageNode::id);
+        if (node == nodes->end())
+            return nullptr;
+        target = &*node;
+        nodes = &target->children;
+    }
+    return target && target->composition ? target : nullptr;
+}
+
+Result<void, Diagnostics> validate_composition_mount_inputs(const CompiledProject& project,
+                                                            const RoomId& room,
+                                                            const StageMountSlotId& slot,
+                                                            const StageNodeAddress& address,
+                                                            const CompositionInputs& overrides)
+{
+    const auto invalid_target = [] {
+        return fail<void>("composition.invalid_desired_target",
+                          "Desired inputs require a public Stage Composition mount");
+    };
+    const auto* spatial = project.spatial();
+    const auto* target =
+        spatial ? find_public_composition_mount(*spatial, room, slot, address) : nullptr;
+    if (!target)
+        return invalid_target();
+    const auto composition = spatial->compositions.find(*target->composition);
+    if (composition == spatial->compositions.end())
+        return invalid_target();
+    CompositionAssetKinds kinds;
+    for (const auto& asset : project.assets())
+        kinds.emplace(asset.id, asset.kind);
+    auto resolved = resolve_composition_inputs(composition->second.contract, target->inputs,
+                                               overrides, "/compositionInputs", &kinds);
+    if (!resolved)
+        return Result<void, Diagnostics>::failure(std::move(resolved.error()));
+
+    std::vector<FeatureDependency> resources;
+    for (const auto& [name, value] : overrides) {
+        (void)name;
+        // Persist the authored color spelling; the effective value is a float Color.
+        if (std::holds_alternative<Color>(value))
+            return fail<void>("composition.invalid_desired_value",
+                              "Desired Composition colors must use a hexadecimal string");
+        std::visit(
+            [&](const auto& item) {
+                using T = std::decay_t<decltype(item)>;
+                if constexpr (std::is_same_v<T, AssetId> || std::is_same_v<T, AnimationId> ||
+                              std::is_same_v<T, MaterialId> || std::is_same_v<T, MotionTrackId>)
+                    resources.emplace_back(item);
+            },
+            value);
+    }
+    if (!resources.empty()) {
+        const auto* graph = project.feature_contract();
+        if (!graph)
+            return fail<void>("spatial.unadmitted_dependency",
+                              "Composition resources require a declared Feature Contract");
+        auto demand = graph->runtime_demand(resources);
+        if (!demand)
+            return Result<void, Diagnostics>::failure(std::move(demand.error()));
+    }
     return Result<void, Diagnostics>::success();
 }
 

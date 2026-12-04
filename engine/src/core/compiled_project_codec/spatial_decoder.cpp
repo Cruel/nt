@@ -1145,6 +1145,12 @@ std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std
 
 } // namespace
 
+std::optional<CompositionValue> decode_composition_value(Decoder& decoder, const Json& value,
+                                                         const std::string& path)
+{
+    return composition_value(decoder, value, path);
+}
+
 Transform decode_spatial_transform(Decoder& decoder, const Json& value, const std::string& path)
 {
     return transform(decoder, value, path);

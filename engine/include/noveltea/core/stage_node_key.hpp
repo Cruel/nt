@@ -1,5 +1,6 @@
 #pragma once
 
+#include "noveltea/core/composition_value.hpp"
 #include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/spatial_math.hpp"
 
@@ -38,6 +39,7 @@ struct StageNodeKey {
 
 using StageDesiredState = std::map<StageNodeKey, TransformOverride>;
 using StageMotionState = std::map<StageNodeKey, DesiredStageNodeMotion>;
+using CompositionDesiredInputs = std::map<StageNodeKey, CompositionInputs>;
 
 // Semantic feature state belongs to the same durable node address as spatial
 // overrides. There is exactly one desired feature record per addressed node.

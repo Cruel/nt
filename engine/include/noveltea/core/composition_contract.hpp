@@ -1,7 +1,7 @@
 #pragma once
 
 #include "noveltea/core/compiled_project.hpp"
-#include "noveltea/math/geometry.hpp"
+#include "noveltea/core/composition_value.hpp"
 
 #include <map>
 #include <string_view>
@@ -30,9 +30,6 @@ struct CompositionInputType {
     bool operator==(const CompositionInputType&) const = default;
 };
 
-using CompositionValue = std::variant<bool, std::int64_t, double, std::string, Color, Vec2, Vec3,
-                                      AssetId, AnimationId, MaterialId, MotionTrackId>;
-using CompositionInputs = std::map<std::string, CompositionValue>;
 using CompositionAssetKinds = std::map<AssetId, compiled::AssetKind>;
 
 struct CompositionInput {

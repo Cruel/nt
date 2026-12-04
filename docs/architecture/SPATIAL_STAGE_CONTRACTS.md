@@ -144,6 +144,14 @@ The occurrence registry's `prepare_with_composition_inputs` takes candidate-scop
 desired values keyed by public Stage mount node address. It rejects stale and private
 targets and preserves committed occurrence identity; the Feature Contract graph
 checks the resulting candidate snapshot before publication.
+The `set-composition-inputs` Scene cue addresses a public mount by `owner`
+(`invocation` for a staged Room or `active-room`), `target.slotId`, and
+`target.address` (empty `compositionInstances`, non-empty `terminal`). It applies
+`resetAll` first, removes the input names in `clear`, then inserts the values in
+`set`. Clearing restores authored mount/default precedence, not a second override.
+Conflicting set/clear names and unknown input names are rejected during compilation.
+All enumerable cue operands participate in the declared Feature Contract closure;
+runtime candidate readiness still uses the effective mounted values.
 Private descendant paths are not writable through this contract. Signal emissions
 name a declared signal and construct each payload field with either
 `{ literal: value }` or `{ input: name }`.
@@ -215,9 +223,15 @@ against mounted occurrences; missing nodes under mounted owners are dropped with
 after successful runtime publication. Overrides under dormant owners are retained. The Stage
 snapshot exposes the resolved desired state and changes to it advance the presentation revision.
 V1 presentation state stores these records in `stageNodes` using the canonical 7-key row shape
-(`owner`, `slot`, `address`, `transform`, `feature`, `motion`, `compositionInputs: null`),
+(`owner`, `slot`, `address`, `transform`, `feature`, `motion`, `compositionInputs`),
 requiring at least one payload field to be non-null and persisting desired ambient Motion Track
-bindings without elapsed phase. The strict V1 codec rejects retired 5-key rows, unknown keys,
+bindings without elapsed phase. Composition overrides are sparse, per public mount and durable
+owner; `compositionInputs` is null or a non-empty map of declared input names to primitive,
+vector, hexadecimal color, or typed resource values (`kind: resource`, `type`, `id`). Restore
+validates the exact authored mount and its contract, including the admitted resource closure,
+before reconstructing the desired state. Only currently mounted keys enter the candidate Stage
+expansion; dormant owners retain their desired values.
+The strict V1 codec rejects retired 5-key rows, unknown keys,
 all-null rows, and former family arrays.
 
 Canvas output evaluation uses the same camera/parallax and hierarchical transform matrices

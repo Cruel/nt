@@ -92,6 +92,7 @@ Json references(const Json& source)
               std::pair{"interactableDefinitions", "interactable-definition"},
               std::pair{"verbs", "verb"}, std::pair{"traits", "trait"},
               std::pair{"materials", "material"}, std::pair{"assets", "asset"},
+              std::pair{"animations", "animation"}, std::pair{"motion-tracks", "motion-track"},
               std::pair{"layouts", "layout"}, std::pair{"archetypes", "archetype"},
               std::pair{"variables", "property"}, std::pair{"scripts", "script"}})
             if (collection == name)
@@ -466,6 +467,14 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
     } else if (type == "postprocess-effect") {
         result.update(fields(step, {"owner", "action", "instanceId", "scope", "order", "clock"}));
         result.update(material_application(optional(step, "materialApplication")));
+    } else if (type == "set-composition-inputs") {
+        result.update(fields(step, {"owner", "target", "set", "clear", "resetAll"}));
+        if (!result.contains("set"))
+            result["set"] = Json::object();
+        if (!result.contains("clear"))
+            result["clear"] = Json::array();
+        if (!result.contains("resetAll"))
+            result["resetAll"] = false;
     } else if (type == "stage-motion") {
         result["owner"] = step.at("owner");
         result["target"] = step.at("target");

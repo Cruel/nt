@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/core/motion_policy.hpp"
+#include "noveltea/core/composition_value.hpp"
 
 #include "noveltea/core/execution_primitives.hpp"
 #include "noveltea/core/gameplay_references.hpp"
@@ -1762,6 +1763,15 @@ struct StageMotionInstruction {
     bool skippable = true;
     LayoutClockDomain clock;
 };
+struct SetCompositionInputsInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner = ScenePresentationOwner::Invocation;
+    StageMotionInstructionTarget target;
+    CompositionInputs set;
+    std::vector<std::string> clear;
+    bool reset_all = false;
+};
 struct TransitionGroupSetBackgroundMutation {
     TransitionGroupChildId id;
     BackgroundPresentation background;
@@ -1813,7 +1823,8 @@ using SceneInstruction =
                  WaitInputInstruction, WaitConditionInstruction, WaitOperationInstruction,
                  WaitAudioInstruction, WaitLayoutSignalInstruction, ConditionalBranchInstruction,
                  ChoiceSceneInstruction, SetLayoutInstruction, MaterialParameterInstruction,
-                 PostprocessEffectInstruction, StageMotionInstruction, TransitionGroupInstruction>;
+                 PostprocessEffectInstruction, StageMotionInstruction,
+                 SetCompositionInputsInstruction, TransitionGroupInstruction>;
 struct SceneEventTimeline {
     std::string track_id;
     std::uint64_t start_ms = 0;

@@ -64,6 +64,8 @@ public:
 std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder&,
                                                                      const nlohmann::json&);
 Transform decode_spatial_transform(Decoder&, const nlohmann::json&, const std::string&);
+std::optional<CompositionValue> decode_composition_value(Decoder&, const nlohmann::json&,
+                                                         const std::string&);
 
 template<class T> bool assign(std::optional<T>& source, T& destination)
 {

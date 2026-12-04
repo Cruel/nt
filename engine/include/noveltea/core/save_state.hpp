@@ -201,6 +201,7 @@ struct SavedStageNodeKey {
 
 using SavedStageDesiredState = std::map<SavedStageNodeKey, TransformOverride>;
 using SavedStageMotionState = std::map<SavedStageNodeKey, DesiredStageNodeMotion>;
+using SavedStageCompositionInputs = std::map<SavedStageNodeKey, CompositionInputs>;
 
 using SavedFrameMap = std::unordered_map<std::uint64_t, SavedFlowFrameId>;
 using RestoredFrameMap = std::unordered_map<std::uint64_t, FlowFrameId>;
@@ -441,6 +442,7 @@ struct SaveState {
     SavedStageDesiredState stage_desired;
     SavedStageFeatureState stage_features;
     SavedStageMotionState stage_motion;
+    SavedStageCompositionInputs stage_composition_inputs;
     std::vector<SavedMotionSelection> motion_selections;
     std::vector<SavedMaterialSelection> material_selections;
     std::vector<SavedMaterialParameter> material_parameters;

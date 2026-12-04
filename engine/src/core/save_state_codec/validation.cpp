@@ -2309,6 +2309,29 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
         }
     }
 
+    for (const auto& [key, inputs] : save.stage_composition_inputs) {
+        const auto room = std::visit(
+            [&](const auto& owner) -> std::optional<RoomId> {
+                using T = std::decay_t<decltype(owner)>;
+                if constexpr (std::is_same_v<T, SavedCurrentRoomPresentationOwner> ||
+                              std::is_same_v<T, SavedRoomPresentationOwner>)
+                    return owner.room;
+                else if constexpr (std::is_same_v<T, SavedScenePresentationOwner>) {
+                    if (const auto* scene = project.find_scene(owner.scene))
+                        if (const auto* staged =
+                                std::get_if<compiled::StagedRoomSceneStage>(&scene->stage))
+                            return staged->room;
+                }
+                return std::nullopt;
+            },
+            key.owner);
+        if (inputs.empty() || !valid_saved_owner(project, save, key.owner) || !room ||
+            !validate_composition_mount_inputs(project, *room, key.slot, key.address, inputs))
+            error("save_codec.invalid_presentation_record",
+                  "Composition input overrides have a stale owner, invalid mount, or "
+                  "value outside the declared contract.");
+    }
+
     std::unordered_set<std::string> background_owners;
     for (const auto& background : stage_features<SavedBackgroundOverride>(save.stage_features)) {
         if (!background_owners.insert(saved_owner_key(background.owner)).second)

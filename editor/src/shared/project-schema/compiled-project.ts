@@ -1928,6 +1928,21 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     order: z.number().int(),
     clock: z.enum(['gameplay', 'unscaled-presentation']),
   }),
+  strict({
+    ...sceneInstructionCommon,
+    kind: z.literal('set-composition-inputs'),
+    owner: z.enum(['invocation', 'active-room']),
+    target: strict({
+      slotId: id,
+      address: strict({
+        compositionInstances: z.array(z.array(id).min(1)).max(0),
+        terminal: z.array(id).min(1).max(128),
+      }),
+    }),
+    set: compiledCompositionSchemas.values,
+    clear: z.array(z.string().min(1)),
+    resetAll: z.boolean(),
+  }),
   z.discriminatedUnion('mode', [
     strict({
       ...sceneInstructionCommon,

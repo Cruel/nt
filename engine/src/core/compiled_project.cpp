@@ -825,9 +825,12 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
 
     std::shared_ptr<const FeatureContractGraph> features;
     const auto scene_motion_roots = collect_scene_motion_track_roots(input.scenes);
+    const SpatialDefinitions empty_spatial;
+    const auto& spatial = input.spatial ? *input.spatial : empty_spatial;
+    auto composition_roots = collect_scene_composition_override_roots(spatial, input.scenes);
+    if (!composition_roots)
+        return Result<CompiledProject, Diagnostics>::failure(std::move(composition_roots.error()));
     if (input.spatial || !scene_motion_roots.empty()) {
-        const SpatialDefinitions empty_spatial;
-        const auto& spatial = input.spatial ? *input.spatial : empty_spatial;
         for (const auto& [room, mounts] : spatial.room_mounts) {
             (void)mounts;
             if (!rooms_index.contains(room))
@@ -847,7 +850,7 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
             spatial,
             compiled_feature_resources(input.assets, input.animations, input.layouts,
                                        input.material_interfaces),
-            motion_roots, {}, &asset_kinds);
+            motion_roots, composition_roots.value(), &asset_kinds);
         if (!graph)
             return Result<CompiledProject, Diagnostics>::failure(std::move(graph.error()));
         features = std::make_shared<const FeatureContractGraph>(std::move(graph.value()));

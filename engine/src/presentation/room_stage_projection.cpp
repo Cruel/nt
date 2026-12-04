@@ -577,11 +577,10 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
 
 } // namespace
 
-Result<StageOccurrences, Diagnostics>
-RoomStageProjection::prepare(const StageOccurrences& previous, const CompiledProject& project,
-                             const runtime::RuntimeWorld& world,
-                             const std::vector<RoomStageSource>& rooms,
-                             const SpatialDefinitions& authored)
+Result<StageOccurrences, Diagnostics> RoomStageProjection::prepare(
+    const StageOccurrences& previous, const CompiledProject& project,
+    const runtime::RuntimeWorld& world, const std::vector<RoomStageSource>& rooms,
+    const SpatialDefinitions& authored, const CompositionDesiredInputs& composition_inputs)
 {
     const auto& reference = project.settings().display.reference_resolution;
     const RoomStageCatalog catalog{
@@ -610,13 +609,14 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const CompiledPro
                 return &definition->presentation;
             return nullptr;
         }};
-    return prepare(previous, catalog, rooms, authored);
+    return prepare(previous, catalog, rooms, authored, composition_inputs);
 }
 
 Result<StageOccurrences, Diagnostics>
 RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCatalog& catalog,
                              const std::vector<RoomStageSource>& rooms,
-                             const SpatialDefinitions& authored)
+                             const SpatialDefinitions& authored,
+                             const CompositionDesiredInputs& composition_inputs)
 {
     std::vector<StageMount> mounts;
     std::map<StageMountKey, Stage> resolved;
@@ -751,7 +751,12 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
             }
         }
     }
-    auto candidate = previous.prepare(authored, mounts, resolved);
+    CompositionDesiredInputs mounted_inputs;
+    for (const auto& [key, inputs] : composition_inputs)
+        if (std::ranges::find(mounts, key.mount, &StageMount::key) != mounts.end())
+            mounted_inputs.emplace(key, inputs);
+    auto candidate =
+        previous.prepare_with_composition_inputs(authored, mounts, resolved, mounted_inputs);
     if (candidate) {
         candidate.value_if()->bind_operation_aliases(std::move(aliases));
         candidate.value_if()->bind_material_selectors(std::move(selectors));

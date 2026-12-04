@@ -36,6 +36,9 @@ struct CompositionOverrideRoot {
     std::string input;
     CompositionValue value;
 };
+[[nodiscard]] Result<std::vector<CompositionOverrideRoot>, Diagnostics>
+collect_scene_composition_override_roots(const SpatialDefinitions& definitions,
+                                         std::span<const compiled::SceneDefinition> scenes);
 
 // The graph is compiled once from immutable Stage/Composition and resource declarations.
 // Consumers differ by their roots, not by independent dependency walkers.

@@ -2077,6 +2077,121 @@ std::optional<DesiredStageNodeMotion> decode_stage_motion(Decoder& d, const nloh
     return std::nullopt;
 }
 
+nlohmann::json encode_composition_value(const CompositionValue& value)
+{
+    return std::visit(
+        [](const auto& item) -> nlohmann::json {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, Vec2>)
+                return nlohmann::json::array({item.x, item.y});
+            else if constexpr (std::is_same_v<T, Vec3>)
+                return nlohmann::json::array({item.x, item.y, item.z});
+            else if constexpr (std::is_same_v<T, Color>) {
+                // Desired colors use the authored hex spelling, not the effective float color.
+                return nullptr;
+            } else if constexpr (std::is_same_v<T, AssetId> || std::is_same_v<T, AnimationId> ||
+                                 std::is_same_v<T, MaterialId> ||
+                                 std::is_same_v<T, MotionTrackId>) {
+                constexpr auto type = std::is_same_v<T, AssetId>       ? "asset"
+                                      : std::is_same_v<T, AnimationId> ? "animation"
+                                      : std::is_same_v<T, MaterialId>  ? "material"
+                                                                       : "motion-track";
+                return {{"kind", "resource"}, {"type", type}, {"id", item.text()}};
+            } else
+                return item;
+        },
+        value);
+}
+
+std::optional<CompositionValue> decode_composition_value(Decoder& d, const nlohmann::json& value,
+                                                         std::string_view pointer)
+{
+    if (value.is_object()) {
+        if (!d.object(value, pointer, {"kind", "type", "id"}))
+            return std::nullopt;
+        const auto* kind = d.member(value, "kind", pointer);
+        const auto* type = d.member(value, "type", pointer);
+        const auto* id = d.member(value, "id", pointer);
+        if (!kind || !type || !id)
+            return std::nullopt;
+        if (*kind == "resource") {
+            if (*type == "asset") {
+                if (auto parsed = d.id<AssetId>(*id, child(pointer, "id")))
+                    return CompositionValue{std::move(*parsed)};
+            } else if (*type == "animation") {
+                if (auto parsed = d.id<AnimationId>(*id, child(pointer, "id")))
+                    return CompositionValue{std::move(*parsed)};
+            } else if (*type == "material") {
+                if (auto parsed = d.id<MaterialId>(*id, child(pointer, "id")))
+                    return CompositionValue{std::move(*parsed)};
+            } else if (*type == "motion-track") {
+                if (auto parsed = d.id<MotionTrackId>(*id, child(pointer, "id")))
+                    return CompositionValue{std::move(*parsed)};
+            }
+        }
+        d.error(k_variant, "Invalid typed Composition resource reference.", std::string(pointer));
+        return std::nullopt;
+    }
+    if (value.is_array() && (value.size() == 2 || value.size() == 3)) {
+        std::array<float, 3> components{};
+        for (std::size_t i = 0; i < value.size(); ++i) {
+            const auto component = decode_number(d, value[i], child(pointer, std::to_string(i)));
+            if (!component || std::abs(*component) > std::numeric_limits<float>::max()) {
+                d.error(k_value, "Invalid Composition vector component.", std::string(pointer));
+                return std::nullopt;
+            }
+            components[i] = static_cast<float>(*component);
+        }
+        if (value.size() == 2)
+            return CompositionValue{Vec2{components[0], components[1]}};
+        return CompositionValue{Vec3{components[0], components[1], components[2]}};
+    }
+    if (value.is_boolean() || value.is_number() || value.is_string()) {
+        auto parsed = decode_persistable_value(d, value, pointer);
+        if (!parsed)
+            return std::nullopt;
+        if (auto* item = std::get_if<bool>(&parsed->value))
+            return CompositionValue{*item};
+        if (auto* item = std::get_if<std::int64_t>(&parsed->value))
+            return CompositionValue{*item};
+        if (auto* item = std::get_if<double>(&parsed->value))
+            return CompositionValue{*item};
+        if (auto* item = std::get_if<std::string>(&parsed->value))
+            return CompositionValue{std::move(*item)};
+    }
+    d.error(k_type, "Invalid persisted Composition input value.", std::string(pointer));
+    return std::nullopt;
+}
+
+nlohmann::json encode_composition_inputs(const CompositionInputs& inputs)
+{
+    auto result = nlohmann::json::object();
+    for (const auto& [name, value] : inputs)
+        result[name] = encode_composition_value(value);
+    return result;
+}
+
+std::optional<CompositionInputs> decode_composition_inputs(Decoder& d, const nlohmann::json& value,
+                                                           std::string_view pointer)
+{
+    if (!value.is_object() || value.empty()) {
+        d.error(k_type, "Expected a non-empty Composition inputs object.", std::string(pointer));
+        return std::nullopt;
+    }
+    CompositionInputs result;
+    for (const auto& [name, item] : value.items()) {
+        if (name.empty()) {
+            d.error(k_value, "Empty Composition input name.", std::string(pointer));
+            return std::nullopt;
+        }
+        auto decoded = decode_composition_value(d, item, child(pointer, name));
+        if (!decoded)
+            return std::nullopt;
+        result.emplace(name, std::move(*decoded));
+    }
+    return result;
+}
+
 nlohmann::json encode_stage_nodes(const SaveState& save)
 {
     std::set<SavedStageNodeKey> keys;
@@ -2086,11 +2201,14 @@ nlohmann::json encode_stage_nodes(const SaveState& save)
         keys.insert(key);
     for (const auto& [key, value] : save.stage_motion)
         keys.insert(key);
+    for (const auto& [key, value] : save.stage_composition_inputs)
+        keys.insert(key);
     auto records = nlohmann::json::array();
     for (const auto& key : keys) {
         const auto transform = save.stage_desired.find(key);
         const auto feature = save.stage_features.find(key);
         const auto motion = save.stage_motion.find(key);
+        const auto inputs = save.stage_composition_inputs.find(key);
         records.push_back(
             {{"owner", encode_presentation_owner(key.owner)},
              {"slot", key.slot.text()},
@@ -2103,7 +2221,9 @@ nlohmann::json encode_stage_nodes(const SaveState& save)
                              : encode_stage_feature(feature->second)},
              {"motion", motion == save.stage_motion.end() ? nlohmann::json(nullptr)
                                                           : encode_stage_motion(motion->second)},
-             {"compositionInputs", nullptr}});
+             {"compositionInputs", inputs == save.stage_composition_inputs.end()
+                                       ? nlohmann::json(nullptr)
+                                       : encode_composition_inputs(inputs->second)}});
     }
     return records;
 }
@@ -2112,6 +2232,7 @@ struct SavedStageRecords {
     SavedStageDesiredState desired;
     SavedStageFeatureState features;
     SavedStageMotionState motion;
+    SavedStageCompositionInputs inputs;
 };
 
 std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const nlohmann::json& value,
@@ -2140,11 +2261,6 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const nlohmann::
         if (!owner_value || !slot_value || !address_value || !transform_value || !feature_value ||
             !motion_value || !composition_inputs_value)
             return std::nullopt;
-        if (!composition_inputs_value->is_null()) {
-            d.error(k_type, "Stage Node compositionInputs must be null.",
-                    child(path, "compositionInputs"));
-            return std::nullopt;
-        }
         auto owner = decode_presentation_owner(d, *owner_value, child(path, "owner"));
         auto slot = d.id<StageMountSlotId>(*slot_value, child(path, "slot"));
         auto address = decode_stage_address(d, *address_value, child(path, "address"));
@@ -2178,7 +2294,14 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const nlohmann::
             auto motion = decode_stage_motion(d, *motion_value, child(path, "motion"));
             if (!motion)
                 return std::nullopt;
-            result.motion.emplace(std::move(key), std::move(*motion));
+            result.motion.emplace(key, std::move(*motion));
+        }
+        if (!composition_inputs_value->is_null()) {
+            auto inputs = decode_composition_inputs(d, *composition_inputs_value,
+                                                    child(path, "compositionInputs"));
+            if (!inputs)
+                return std::nullopt;
+            result.inputs.emplace(std::move(key), std::move(*inputs));
         }
     }
     return result;
@@ -2781,13 +2904,19 @@ decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string
         !postprocess_effects || !layouts || !layout_state_slots || !desired_audio ||
         !presented_text || !active_choice)
         return std::nullopt;
-    return SavedPresentationRecords{
-        std::move(stage_records->desired), std::move(stage_records->features),
-        std::move(stage_records->motion),  std::move(*motion_selections),
-        std::move(*material_selections),   std::move(*material_parameters),
-        std::move(*postprocess_effects),   std::move(*layouts),
-        std::move(*layout_state_slots),    std::move(*desired_audio),
-        std::move(*presented_text),        std::move(*active_choice)};
+    return SavedPresentationRecords{std::move(stage_records->desired),
+                                    std::move(stage_records->features),
+                                    std::move(stage_records->motion),
+                                    std::move(stage_records->inputs),
+                                    std::move(*motion_selections),
+                                    std::move(*material_selections),
+                                    std::move(*material_parameters),
+                                    std::move(*postprocess_effects),
+                                    std::move(*layouts),
+                                    std::move(*layout_state_slots),
+                                    std::move(*desired_audio),
+                                    std::move(*presented_text),
+                                    std::move(*active_choice)};
 }
 
 } // namespace noveltea::core::save_state_codec

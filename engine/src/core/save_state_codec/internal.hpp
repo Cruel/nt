@@ -110,6 +110,7 @@ struct SavedPresentationRecords {
     SavedStageDesiredState stage_desired;
     SavedStageFeatureState stage_features;
     SavedStageMotionState stage_motion;
+    SavedStageCompositionInputs stage_composition_inputs;
     std::vector<SavedMotionSelection> motion_selections;
     std::vector<SavedMaterialSelection> material_selections;
     std::vector<SavedMaterialParameter> material_parameters;

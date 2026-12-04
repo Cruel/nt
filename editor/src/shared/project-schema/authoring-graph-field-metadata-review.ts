@@ -358,6 +358,7 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
     /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:mode|persistence|playbackRate|await)$|^\/scenes\/\*\/data\/(?:steps|events)\/\*\/track(?:\/|$)/,
     OWNER,
   ],
+  [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:set|clear|resetAll)(?:\/|$)/, OWNER],
   // #91 replaces the provisional Character pose/expression sprite pair with named Presentation
   // Profiles, ordered Layers, profile-local Poses, semantic Expression overrides, and optional
   // Appearance at the preserved authoring schema version. These fields all contribute to the
@@ -1195,7 +1196,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     assets: '9fba5e0e',
     bootstrapModule: 'd01eb484',
     characters: '1351f59a',
-    compositions: 'f6143d48',
+    compositions: '669e334e',
     dialogues: 'd2acb251',
     entrypoint: 'a61673d4',
     export: 'b86d4c62',
@@ -1211,11 +1212,11 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     prefetchHints: 'b985056c',
     project: 'da3be83d',
     rooms: 'da46d5a6',
-    scenes: '39947fa8',
+    scenes: '3bb97196',
     schema: '63fb9bb9',
     scripts: 'c85b2d0d',
     settings: 'f5056147',
-    stages: '0cdc0983',
+    stages: '427483e1',
     tests: '2e161d16',
     traits: '371bbceb',
     undefinedInteractionProgram: 'da7c64b8',

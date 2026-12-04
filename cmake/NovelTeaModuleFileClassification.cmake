@@ -15,6 +15,7 @@ set(NOVELTEA_MODULE_CLASSIFICATION_TARGETS
 set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/compiled_project.hpp
     engine/include/noveltea/core/composition_contract.hpp
+    engine/include/noveltea/core/composition_value.hpp
     engine/include/noveltea/core/data_asset.hpp
     engine/include/noveltea/core/compiler_policy.hpp
     engine/include/noveltea/core/diagnostic.hpp

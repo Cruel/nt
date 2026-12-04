@@ -169,6 +169,7 @@ protected:
     StageDesiredState m_stage_desired;
     StageFeatureState m_stage_features;
     StageMotionState m_stage_motion;
+    CompositionDesiredInputs m_stage_composition_inputs;
     std::vector<DesiredMotionSelection> m_motion_selections;
     std::vector<DesiredMaterialSelection> m_material_selections;
     std::vector<DesiredMaterialParameter> m_material_parameters;
@@ -390,6 +391,13 @@ public:
     {
         return m_stage_motion;
     }
+    [[nodiscard]] const CompositionDesiredInputs& stage_composition_inputs() const noexcept
+    {
+        return m_stage_composition_inputs;
+    }
+    [[nodiscard]] Result<void, Diagnostics>
+    set_stage_composition_inputs(const CompiledProject& project, StageNodeKey key,
+                                 CompositionInputs inputs);
     [[nodiscard]] Result<void, Diagnostics> set_stage_node_transform(const CompiledProject& project,
                                                                      StageNodeKey key,
                                                                      TransformOverride value);
