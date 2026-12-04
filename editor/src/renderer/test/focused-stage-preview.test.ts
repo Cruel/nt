@@ -1,10 +1,58 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { DEFAULT_PREVIEW_DISPLAY_PREFERENCE } from '../../shared/preview-display';
-import { stagePreviewInputsSchema } from '../../shared/focused-preview-contracts';
+import {
+  compositionPreviewInputsSchema,
+  stagePreviewInputsSchema,
+} from '../../shared/focused-preview-contracts';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { focusedPreviewAdapterFor } from '../preview/focused-preview-adapters';
 
 describe('focused Stage preview', () => {
+  it('sends standalone Composition context without synthesizing authored Stage data', async () => {
+    const project = createAuthoringProject();
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [{ id: 'node', bindings: { 'transform.position': 'offset' } }],
+        inputs: { offset: { type: 'vec2', default: [1, 2] } },
+      },
+    };
+    const inputs = compositionPreviewInputsSchema.parse({
+      displayPreference: DEFAULT_PREVIEW_DISPLAY_PREFERENCE,
+      testInputs: { offset: [12, 34] },
+    });
+    const context = {
+      project,
+      projectSessionId: '11111111-1111-4111-8111-111111111111',
+      projectInstanceId: 'project-instance',
+      projectRevision: 1,
+      root: { kind: 'composition-preview' as const, recordId: 'panel' },
+      inputs,
+      inputRevision: `sha256:${'0'.repeat(64)}` as const,
+      graph: null,
+      sourceAnalysis: [],
+      hostCapabilities: { activeShaderVariant: 'glsl-330' as const },
+    };
+    const adapter = focusedPreviewAdapterFor('composition-preview');
+    const first = await adapter.build(context);
+    expect(await adapter.build(context)).toEqual(first);
+    expect(first.kind).toBe('composition-preview');
+    expect(first.data).toMatchObject({
+      schema: 'noveltea.composition-preview',
+      compositionContext: {
+        compositionId: 'panel',
+        space: 'canvas-2d',
+        inputs: { offset: [12, 34] },
+      },
+      compositions: [{ id: 'panel', inputs: { offset: { type: 'vec2', default: [1, 2] } } }],
+    });
+    expect(first.data).not.toHaveProperty('stages');
+    expect(first.data).not.toHaveProperty('mounts');
+    expect(project.stages).toEqual({});
+    expect(project.compositions.panel.data.inputs?.offset.default).toEqual([1, 2]);
+  });
   it('lowers authored Stage and only reachable Composition definitions', async () => {
     const project = createAuthoringProject();
     project.stages.world = {

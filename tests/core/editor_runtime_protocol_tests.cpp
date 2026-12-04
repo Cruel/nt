@@ -1009,6 +1009,29 @@ TEST_CASE("focused Layout Shader and Stage envelopes preserve kind-specific nati
     auto foreign_schema = stage_data;
     foreign_schema["schema"] = "noveltea.room-preview";
     CHECK_FALSE(decode_editor_stage_preview_document_text(foreign_schema.dump()));
+    auto composition_data = stage_data;
+    composition_data["schema"] = "noveltea.composition-preview";
+    composition_data.erase("stages");
+    composition_data.erase("mounts");
+    composition_data["compositions"] =
+        nlohmann::json::array({{{"id", "fixture-record"}, {"nodes", nlohmann::json::array()}}});
+    composition_data["compositionContext"] = {{"compositionId", "fixture-record"},
+                                              {"space", "canvas-2d"},
+                                              {"inputs", nlohmann::json::object()}};
+    auto composition_request = decode_focused_editor_document_request_text(
+        envelope("composition-preview", composition_data).dump());
+    REQUIRE(composition_request);
+    CHECK(composition_request.value().composition_adapter);
+    CHECK_FALSE(composition_request.value().room_adapter);
+    auto composition =
+        decode_editor_stage_preview_document_text(composition_request.value().data_json, {}, true);
+    REQUIRE(composition);
+    REQUIRE(composition.value().composition_context);
+    CHECK(composition.value().definitions->stages.empty());
+    CHECK(composition.value().stages.empty());
+    CHECK_FALSE(decode_editor_stage_preview_document_text(composition_data.dump()));
+    composition_data["stages"] = stage_data["stages"];
+    CHECK_FALSE(decode_editor_stage_preview_document_text(composition_data.dump(), {}, true));
 }
 
 TEST_CASE("focused preview manifest image sampling is explicit and discriminated")

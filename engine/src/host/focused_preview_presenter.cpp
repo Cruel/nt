@@ -14,6 +14,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
+#include <numbers>
 #include <set>
 #include <unordered_set>
 #include <utility>
@@ -2069,13 +2071,111 @@ FocusedPreviewPresenter::prepare_stage_state(
     std::vector<core::editor::TypedFocusedRoomLayoutDefinition>& mounted_layouts)
 {
     using Result = core::Result<FocusedState, core::Diagnostics>;
+    if (document.composition_context) {
+        const auto& context = *document.composition_context;
+        if (!request.composition_adapter || context.composition.text() != request.record_id)
+            return Result::failure(
+                {error("editor_preview.composition_owner",
+                       "Composition preview owner does not match its context.")});
+        // The synthetic Stage exists only in this candidate. The Composition
+        // mount goes through the same native input binding/expansion as gameplay.
+        auto definitions = std::make_shared<core::SpatialDefinitions>(*document.definitions);
+        const auto stage_id = decoded_id<core::StageId>("preview-composition");
+        core::StageNode camera{.id = decoded_id<core::StageNodeId>("preview-camera")};
+        const auto reference = document.environment.project_display.reference_resolution;
+        if (context.space == core::StageSpace::Canvas2D)
+            camera.attachments.emplace_back(core::Camera{core::Canvas2D{
+                {static_cast<float>(reference.width), static_cast<float>(reference.height)},
+                1,
+                1000}});
+        else {
+            camera.transform.position.z = 10;
+            camera.attachments.emplace_back(core::Camera{core::Perspective3D{}});
+        }
+        core::StageNode instance{.id = decoded_id<core::StageNodeId>("preview-instance"),
+                                 .composition = context.composition,
+                                 .inputs = context.inputs};
+        core::Stage stage{stage_id,
+                          context.space,
+                          {camera, instance},
+                          {{{{}, {camera.id}}, core::ViewportOutput{}}}};
+        auto validated = core::validate_stage_definition(*definitions, stage);
+        if (!validated)
+            return Result::failure(std::move(validated).error());
+        definitions->stages.emplace(stage_id, std::move(stage));
+        if (context.space == core::StageSpace::World3D) {
+            // Frame the effective, bound geometry, not the authored defaults.
+            // This temporary expansion has no resource or presentation leases.
+            core::StageOccurrences framing;
+            auto mounted = framing.recompose(
+                *definitions,
+                {{{core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+                   decoded_id<core::StageMountSlotId>("preview-composition")},
+                  stage_id}});
+            if (!mounted)
+                return Result::failure(std::move(mounted).error());
+            const auto& snapshot = framing.snapshot();
+            auto geometry = core::evaluate_world_output(
+                snapshot.stages.front(), snapshot.outputs.front(),
+                {0, 0, static_cast<float>(reference.width), static_cast<float>(reference.height)},
+                snapshot.desired);
+            if (!geometry)
+                return Result::failure(std::move(geometry).error());
+            if (!geometry.value().draws.empty()) {
+                const float inf = std::numeric_limits<float>::infinity();
+                Vec3 minimum{inf, inf, inf}, maximum{-inf, -inf, -inf};
+                for (const auto& draw : geometry.value().draws) {
+                    core::InputBox bounds;
+                    if (const auto* rect = std::get_if<Rect>(&draw.shape))
+                        bounds = {{rect->x, rect->y, 0},
+                                  {rect->x + rect->width, rect->y + rect->height, 0}};
+                    else
+                        bounds = std::get<core::InputBox>(draw.shape);
+                    for (const float x : {bounds.minimum.x, bounds.maximum.x})
+                        for (const float y : {bounds.minimum.y, bounds.maximum.y})
+                            for (const float z : {bounds.minimum.z, bounds.maximum.z}) {
+                                const auto p = core::transform_point(draw.world, {x, y, z});
+                                minimum = {std::min(minimum.x, p.x), std::min(minimum.y, p.y),
+                                           std::min(minimum.z, p.z)};
+                                maximum = {std::max(maximum.x, p.x), std::max(maximum.y, p.y),
+                                           std::max(maximum.z, p.z)};
+                            }
+                }
+                auto& framed = definitions->stages.at(stage_id).nodes.front();
+                auto& lens = std::get<core::Perspective3D>(
+                    std::get<core::Camera>(framed.attachments.front()).projection);
+                const float aspect = static_cast<float>(reference.width) / reference.height;
+                const float half_x = (maximum.x - minimum.x) / 2;
+                const float half_y = (maximum.y - minimum.y) / 2;
+                const float tangent =
+                    std::tan(lens.vertical_fov_degrees * std::numbers::pi_v<float> / 360);
+                const float distance =
+                    std::max(1.0f, 1.2f * std::max(half_y, half_x / aspect) / tangent);
+                framed.transform.position = {minimum.x + half_x, minimum.y + half_y,
+                                             maximum.z + distance};
+                lens.far_clip = std::max(lens.far_clip, maximum.z - minimum.z + distance + 1);
+                if (!std::isfinite(framed.transform.position.x) ||
+                    !std::isfinite(framed.transform.position.y) ||
+                    !std::isfinite(framed.transform.position.z) || !std::isfinite(lens.far_clip))
+                    return Result::failure(
+                        {error("editor_preview.composition_framing",
+                               "Composition bounds exceed the preview camera range.")});
+            }
+        }
+        auto wrapped = document;
+        wrapped.definitions = std::move(definitions);
+        wrapped.stages = {stage_id};
+        wrapped.composition_context.reset();
+        return prepare_stage_state(request, wrapped, mounted_layouts);
+    }
     FocusedState state;
     state.resource_stage_generation = request.resource_stage_generation;
     state.owner = {.kind = FocusedContentKind::Stage,
                    .project_instance_id = request.project_instance_id,
                    .record_id = request.record_id,
                    .revision = request.revision,
-                   .apply_sequence = request.apply_sequence};
+                   .apply_sequence = request.apply_sequence,
+                   .composition_adapter = request.composition_adapter};
     state.environment = core::editor::TypedFocusedRoomPreviewEnvironment{
         .profile_name = document.environment.profile_name,
         .native_resolution = document.environment.native_resolution,
@@ -2268,7 +2368,8 @@ bool FocusedPreviewPresenter::apply_transform_delta(
     const auto& delta = request.delta;
     auto& owner = m_committed.owner;
     if (m_candidate || m_non_room_candidate || owner.kind != FocusedContentKind::Stage ||
-        owner.room_adapter || owner.project_instance_id != delta.project_instance_id ||
+        owner.room_adapter || owner.composition_adapter ||
+        owner.project_instance_id != delta.project_instance_id ||
         owner.record_id != delta.record_id || owner.revision != delta.base_revision ||
         delta.next_revision.empty() || delta.next_revision == delta.base_revision ||
         request.apply_sequence <= m_latest_apply_sequence ||
@@ -2409,8 +2510,8 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
     std::optional<core::editor::TypedEditorRoomPreviewDocument> room_document;
     auto prepared = [&]() -> core::Result<FocusedState, core::Diagnostics> {
         if (!request.room_adapter) {
-            auto decoded =
-                core::editor::decode_editor_stage_preview_document_text(request.data_json);
+            auto decoded = core::editor::decode_editor_stage_preview_document_text(
+                request.data_json, {}, request.composition_adapter);
             if (!decoded)
                 return core::Result<FocusedState, core::Diagnostics>::failure(
                     std::move(decoded).error());

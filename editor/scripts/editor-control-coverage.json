@@ -125,7 +125,7 @@
       "evidence": "src/renderer/test/engine-shader-source-editor.test.tsx"
     },
     "stages": {
-      "disposition": "local selection, mode and new-node drafts; resident preview-only playhead; native record-owned node tree mutations and speculative native transform with explicit CommandBus release",
+      "disposition": "local selection, mode, new-node drafts, Composition test inputs and preview space; resident preview-only playhead; native record-owned node tree and mounted Composition input mutations; speculative native transform with explicit CommandBus release",
       "evidence": "src/renderer/test/stage-editor.test.tsx, src/renderer/test/composition-editor.test.tsx"
     },
     "tests": {
@@ -494,9 +494,19 @@
       "onClick": 9
     },
     "stages/CompositionEditor.tsx": {
-      "onClick": 1,
-      "onError": 1,
-      "onSelection": 1
+      "onChange": 1,
+      "onClick": 2,
+      "onError": 2,
+      "onFocusedDocumentApplied": 1,
+      "onFocusedDocumentFailure": 1,
+      "onLease": 1,
+      "onSelection": 1,
+      "onValue": 1
+    },
+    "stages/CompositionInputControl.tsx": {
+      "onBlur": 1,
+      "onChange": 3,
+      "onKeyDown": 1
     },
     "stages/FocusedPreviewPlayhead.tsx": {
       "onChange": 1,
@@ -509,12 +519,13 @@
     },
     "stages/StageEditor.tsx": {
       "onChange": 1,
-      "onClick": 5,
+      "onClick": 6,
       "onError": 2,
       "onFocusedDocumentApplied": 1,
       "onFocusedDocumentFailure": 1,
       "onLease": 1,
-      "onSelection": 1
+      "onSelection": 1,
+      "onValue": 1
     },
     "tests/TestSuiteEditor.tsx": {
       "onClick": 4

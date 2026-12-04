@@ -1228,7 +1228,7 @@ thead, tbody, tfoot {
       const kind = document && document.kind ? document.kind : 'unknown';
       const data = document && document.data ? document.data : {};
       emitDocumentDiagnostics(document);
-      if (kind === 'layout-preview' || kind === 'shader-preview' || kind === 'room-preview' || kind === 'stage-preview') {
+      if (kind === 'layout-preview' || kind === 'shader-preview' || kind === 'room-preview' || kind === 'stage-preview' || kind === 'composition-preview') {
         failCommand(message, `${kind} must use the focused preview protocol.`, { code: 'focused-preview.protocol-required' });
       } else {
         if (!(await stagePreviewProjectAssets(message, data))) return;

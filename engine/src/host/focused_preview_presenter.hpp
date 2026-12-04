@@ -35,6 +35,7 @@ struct FocusedContentOwnerState {
     std::string revision;
     std::uint64_t apply_sequence = 0;
     bool room_adapter = false;
+    bool composition_adapter = false;
 };
 
 class FocusedPreviewPresenter final {

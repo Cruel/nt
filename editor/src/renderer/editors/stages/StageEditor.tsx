@@ -18,7 +18,8 @@ import { useProjectStore } from '@/project/project-store';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
 import type { StageNodeData } from '../../../shared/project-schema/authoring-spatial';
 import { SpatialNodeActions } from './SpatialNodeActions';
-import { commitCanvasDrop } from './spatial-record-editing';
+import { commitCanvasDrop, commitMountedCompositionInput } from './spatial-record-editing';
+import { CompositionInputControl, type CompositionValue } from './CompositionInputControl';
 import { FocusedPreviewPlayhead } from './FocusedPreviewPlayhead';
 
 interface Layer {
@@ -140,6 +141,22 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
     return result;
   }, [project, stage]);
   const selection = layers.find((layer) => layer.key === selectedKey);
+  const mountedComposition =
+    selection &&
+    !selection.compositionId &&
+    selection.node.composition &&
+    project?.compositions[selection.node.composition.$ref.id];
+  const setMountedInput = (name: string, value: CompositionValue | undefined) => {
+    if (!selection || selection.compositionId || !edit) return;
+    void commitMountedCompositionInput(
+      stageId,
+      JSON.parse(selection.key) as string[],
+      name,
+      value,
+    ).catch((reason: unknown) =>
+      setError(reason instanceof Error ? reason.message : String(reason)),
+    );
+  };
   const layersRef = useRef(layers);
   layersRef.current = layers;
   const readout = selectedKey
@@ -605,6 +622,36 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
                   </>
                 )}
               </dl>
+              {mountedComposition && project && (
+                <div className="mt-4 space-y-3">
+                  <h3 className="font-medium">Composition inputs</h3>
+                  {Object.entries(mountedComposition.data.inputs ?? {}).map(
+                    ([name, declaration]) => (
+                      <div key={name} className="space-y-1">
+                        <CompositionInputControl
+                          key={selection.key + name}
+                          name={name}
+                          declaration={declaration}
+                          value={selection.node.inputs?.[name] ?? declaration.default}
+                          project={project}
+                          disabled={!edit}
+                          onValue={(value) => setMountedInput(name, value)}
+                        />
+                        {Object.hasOwn(selection.node.inputs ?? {}, name) && (
+                          <button
+                            type="button"
+                            disabled={!edit}
+                            className="text-muted-foreground"
+                            onClick={() => setMountedInput(name, undefined)}
+                          >
+                            Reset {declaration.label ?? name}
+                          </button>
+                        )}
+                      </div>
+                    ),
+                  )}
+                </div>
+              )}
             </>
           ) : (
             <p className="text-muted-foreground">Select a node in Layers.</p>

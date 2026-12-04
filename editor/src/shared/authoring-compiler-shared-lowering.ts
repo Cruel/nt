@@ -345,25 +345,25 @@ function compileMaterialApplicationFields(application: MaterialApplication) {
   };
 }
 
+type AuthoredCompositionValue = NonNullable<StageNodeData['inputs']>[string];
+type CompiledCompositionValue = NonNullable<StageNodeWire['inputs']>[string];
+export function lowerCompositionValue(value: AuthoredCompositionValue): CompiledCompositionValue {
+  if (typeof value !== 'object' || Array.isArray(value)) return value;
+  const { collection, id } = value.$ref;
+  switch (collection) {
+    case 'assets':
+      return { kind: 'asset', id };
+    case 'animations':
+      return { kind: 'animation', id };
+    case 'materials':
+      return { kind: 'material', id };
+    case 'motion-tracks':
+      return { kind: 'motion-track', id };
+  }
+}
 export function lowerSpatialAuthoringProject(
   project: AuthoringProject,
 ): Pick<CompiledProjectWire, 'stages' | 'compositions' | 'roomStageMounts' | 'motionTracks'> {
-  type AuthoredCompositionValue = NonNullable<StageNodeData['inputs']>[string];
-  type CompiledCompositionValue = NonNullable<StageNodeWire['inputs']>[string];
-  const lowerCompositionValue = (value: AuthoredCompositionValue): CompiledCompositionValue => {
-    if (typeof value !== 'object' || Array.isArray(value)) return value;
-    const { collection, id } = value.$ref;
-    switch (collection) {
-      case 'assets':
-        return { kind: 'asset', id };
-      case 'animations':
-        return { kind: 'animation', id };
-      case 'materials':
-        return { kind: 'material', id };
-      case 'motion-tracks':
-        return { kind: 'motion-track', id };
-    }
-  };
   type AuthoredSignal = NonNullable<NonNullable<StageNodeData['inputRegion']>['signal']>;
   const lowerSignal = (signal: AuthoredSignal) => ({
     name: signal.name,

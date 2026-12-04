@@ -72,6 +72,7 @@ struct FocusedEditorDocumentRequest {
     std::string data_json;
     // Room Edit is a frozen transport adapter, not a separate presenter kind.
     bool room_adapter = true;
+    bool composition_adapter = false;
 };
 
 struct StageTransformDelta {
@@ -534,6 +535,12 @@ struct TypedEditorStagePreviewDocument {
     std::vector<TypedEditorLayoutPreviewDocument> layouts;
     ShaderMaterialProject shader_materials;
     std::optional<std::uint64_t> sample_time_ms;
+    struct CompositionContext {
+        CompositionId composition;
+        StageSpace space;
+        CompositionInputs inputs;
+    };
+    std::optional<CompositionContext> composition_context;
 };
 
 using TypedEditorPreviewDocument =

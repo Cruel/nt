@@ -4,6 +4,7 @@ import { assetKindValues, imageSamplingValues } from './project-schema/authoring
 import { shaderVariantSchema, type ShaderVariant } from './shader-variants';
 import { entityIdSchema } from './project-schema/authoring-common';
 import { spatialTransformSchema } from './project-schema/authoring-spatial';
+import { compositionSchemas } from './project-schema/authoring-composition-contract';
 
 const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
 export const sha256Schema = z.string().regex(/^sha256:[0-9a-f]{64}$/);
@@ -42,6 +43,7 @@ export const focusedPreviewDocumentKindValues = [
   'shader-preview',
   'room-preview',
   'stage-preview',
+  'composition-preview',
 ] as const;
 export const focusedPreviewDocumentKindSchema = z.enum(focusedPreviewDocumentKindValues);
 export type FocusedPreviewDocumentKind = (typeof focusedPreviewDocumentKindValues)[number];
@@ -79,6 +81,10 @@ export const layoutPreviewInputsSchema = strict({
 export const stagePreviewInputsSchema = strict({
   displayPreference: previewDisplayPreferenceSchema,
   sampleTimeMs: z.number().int().nonnegative().max(86_400_000).nullable().default(null),
+});
+export const compositionPreviewInputsSchema = stagePreviewInputsSchema.extend({
+  space: z.enum(['canvas-2d', 'world-3d']).default('canvas-2d'),
+  testInputs: compositionSchemas.values.default({}),
 });
 export type LayoutPreviewInputs = z.infer<typeof layoutPreviewInputsSchema>;
 export const shaderPreviewInputsSchema = strict({});

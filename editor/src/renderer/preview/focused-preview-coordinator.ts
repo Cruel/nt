@@ -126,7 +126,9 @@ export class FocusedPreviewFreshnessCoordinator {
         ? 'layouts'
         : state.root.kind === 'stage-preview'
           ? 'stages'
-          : 'rooms';
+          : state.root.kind === 'composition-preview'
+            ? 'compositions'
+            : 'rooms';
     return serializeAuthoringDependencyNodeKey(recordNodeKey(collection, state.root.recordId));
   }
 

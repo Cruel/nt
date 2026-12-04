@@ -2155,6 +2155,107 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     REQUIRE(presenter.committed_room_resolution_for_testing() != nullptr);
     CHECK(presenter.committed_room_resolution_for_testing()->presentation.hotspots.empty());
 
+    SECTION("Standalone Composition uses native mount bindings and transient camera")
+    {
+        nlohmann::json document = {
+            {"schema", "noveltea.composition-preview"},
+            {"environment", environment},
+            {"shaderMaterials", shader["shaderMaterials"]},
+            {"compositionContext",
+             {{"compositionId", "record"},
+              {"space", "canvas-2d"},
+              {"inputs", {{"offset", {12, 34}}}}}},
+            {"compositions",
+             nlohmann::json::array(
+                 {{{"id", "record"},
+                   {"inputs", {{"offset", {{"type", "vec2"}, {"default", {1, 2}}}}}},
+                   {"nodes",
+                    nlohmann::json::array(
+                        {{{"id", "bound"}, {"bindings", {{"transform.position", "offset"}}}}})}}})},
+            {"sampleTimeMs", 0}};
+        auto submit = [&](nlohmann::json data, std::uint64_t seq) {
+            auto request = make_request(core::editor::FocusedEditorDocumentKind::Stage,
+                                        "composition", std::move(data), seq);
+            request.room_adapter = false;
+            request.composition_adapter = true;
+            return presenter.apply(std::move(request));
+        };
+        REQUIRE(submit(document, 6));
+        presenter.update();
+        INFO(last_diagnostic);
+        REQUIRE(completions.back().second == "applied");
+        REQUIRE(presenter.committed_owner().composition_adapter);
+        REQUIRE(world_backend.frame());
+        const auto& stage = world_backend.frame()->snapshot->stages.front();
+        CHECK(stage.stage.text() == "preview-composition");
+        CHECK(stage.space == core::StageSpace::Canvas2D);
+        REQUIRE(stage.nodes.size() == 3);
+        CHECK(stage.nodes.back().authored_transform.position == Vec3{12, 34, 0});
+        REQUIRE(presenter.set_sample_time({6, 1, 250}));
+        const auto* committed = world_backend.frame();
+        auto invalid = document;
+        invalid["compositionContext"]["inputs"]["offset"] = true;
+        CHECK_FALSE(submit(invalid, 7));
+        CHECK(world_backend.frame() == committed);
+        invalid = document;
+        invalid["compositions"][0]["nodes"][0]["mesh"] = {{"primitive", "box"}};
+        CHECK_FALSE(submit(invalid, 8));
+        CHECK(world_backend.frame() == committed);
+        document["compositionContext"]["space"] = "world-3d";
+        document["compositionContext"]["inputs"] = nlohmann::json::object();
+        document["compositions"][0]["nodes"][0]["mesh"] = {{"primitive", "box"},
+                                                           {"size", {4, 2, 2}}};
+        REQUIRE(submit(document, 9));
+        presenter.update();
+        REQUIRE(completions.back().second == "applied");
+        REQUIRE(world_backend.frame()->outputs.front().world);
+        const auto& framed_camera = world_backend.frame()->snapshot->stages.front().nodes.front();
+        CHECK(framed_camera.authored_transform.position.x == 1);
+        CHECK(framed_camera.authored_transform.position.y == 2);
+        CHECK(framed_camera.authored_transform.position.z > 2);
+        CHECK(world_backend.frame()
+                  ->snapshot->stages.front()
+                  .nodes.back()
+                  .authored_transform.position == Vec3{1, 2, 0});
+        CHECK_FALSE(presenter.set_sample_time({6, 2, 10}));
+
+        // A real authored Stage must retain sibling instance overrides when
+        // the shared Composition definition's default changes.
+        document["schema"] = "noveltea.stage-preview";
+        document.erase("compositionContext");
+        document["mounts"] = nlohmann::json::array({"record"});
+        document["stages"] = nlohmann::json::array(
+            {{{"id", "record"},
+              {"space", "world-3d"},
+              {"nodes",
+               nlohmann::json::array(
+                   {{{"id", "camera"}, {"camera", {{"projection", "perspective-3d"}}}},
+                    {{"id", "first"}, {"composition", {{"kind", "composition"}, {"id", "record"}}}},
+                    {{"id", "second"},
+                     {"composition", {{"kind", "composition"}, {"id", "record"}}},
+                     {"inputs", {{"offset", {5, 6}}}}}})}}});
+        auto submit_stage = [&](std::uint64_t seq) {
+            auto request = make_request(core::editor::FocusedEditorDocumentKind::Stage, "stage",
+                                        document, seq);
+            request.room_adapter = false;
+            REQUIRE(presenter.apply(std::move(request)));
+            presenter.update();
+            REQUIRE(completions.back().second == "applied");
+        };
+        submit_stage(10);
+        const auto check_siblings = [&](Vec3 inherited) {
+            const auto& nodes = world_backend.frame()->snapshot->stages.front().nodes;
+            REQUIRE(nodes.size() == 5);
+            CHECK(nodes[2].authored_transform.position == inherited);
+            CHECK(nodes[4].authored_transform.position == Vec3{5, 6, 0});
+        };
+        check_siblings({1, 2, 0});
+        document["compositions"][0]["inputs"]["offset"]["default"] = {7, 8};
+        submit_stage(11);
+        check_siblings({7, 8, 0});
+        return;
+    }
+
     SECTION("Authored Canvas and World share atomic publication and retain the prior frame")
     {
         auto canvas = nlohmann::json{

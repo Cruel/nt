@@ -123,7 +123,11 @@ describe('Stage editor viewport command boundary', () => {
     project.compositions.panel = {
       id: 'panel',
       label: 'Panel',
-      data: { kind: 'composition', nodes: [{ id: 'leaf' }] },
+      data: {
+        kind: 'composition',
+        nodes: [{ id: 'leaf' }],
+        inputs: { offset: { type: 'vec2', default: [1, 2] } },
+      },
     };
     project.assets.logo = {
       id: 'logo',
@@ -345,6 +349,34 @@ describe('Stage editor viewport command boundary', () => {
         nodePath: [],
       }),
     );
+    fireEvent.click(screen.getByRole('button', { name: /^panel$/ }));
+    const offset = screen.getByRole('textbox', { name: 'offset' });
+    expect(offset).toHaveValue('1, 2');
+    fireEvent.change(offset, { target: { value: '5, 6' } });
+    fireEvent.blur(offset);
+    await waitFor(() =>
+      expect(
+        getJsonAtPointer(
+          useProjectStore.getState().document,
+          '/stages/hall/data/nodes/2/inputs/offset',
+        ),
+      ).toEqual([5, 6]),
+    );
+    expect(
+      useProjectStore.getState().admittedProject?.compositions.panel?.data.inputs?.offset.default,
+    ).toEqual([1, 2]);
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset offset' }));
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2]?.inputs,
+      ).toBeUndefined(),
+    );
+    expect(useCommandStore.getState().history.entries).toHaveLength(3);
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
     await act(async () => {
       expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
     });

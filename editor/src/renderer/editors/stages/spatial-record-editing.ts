@@ -6,6 +6,7 @@ import { buildJsonPointer } from '@/project/json-pointer';
 import { jsonValuesEqual, toJsonValue } from '@/project/json-value';
 import { recordSaveUnitId } from '@/project/save-unit-registry';
 import type { StageData, StageNodeData } from '../../../shared/project-schema/authoring-spatial';
+import type { CompositionValue } from './CompositionInputControl';
 
 export function uniqueSpatialId(base: string, ids: readonly string[]): string {
   if (!ids.includes(base)) return base;
@@ -168,4 +169,46 @@ export function commitSpatialNodes(
       toJsonValue(edit(record.data.nodes)),
     );
   });
+}
+
+/** Sparse overrides belong to the mount's authored Stage, never its definition. */
+export function commitMountedCompositionInput(
+  stageId: string,
+  path: string[],
+  name: string,
+  value: CompositionValue | undefined,
+) {
+  const project = useProjectStore.getState().admittedProject;
+  const stage = project?.stages[stageId];
+  const mount =
+    stage &&
+    spatialChildren(stage.data.nodes, path.slice(0, -1))?.find((node) => node.id === path.at(-1));
+  const compositionId = mount?.composition?.$ref.id;
+  const declaration = compositionId && project?.compositions[compositionId]?.data.inputs?.[name];
+  if (!stage || !compositionId || !declaration)
+    return Promise.reject(new Error('Composition input no longer exists.'));
+  return commitSpatialNodes(
+    'stages',
+    stageId,
+    stage.data.nodes,
+    (nodes) => {
+      const latest =
+        useProjectStore.getState().admittedProject?.compositions[compositionId]?.data.inputs?.[
+          name
+        ];
+      if (!latest || !jsonValuesEqual(toJsonValue(latest), toJsonValue(declaration)))
+        throw new Error('Composition input changed before this edit was applied.');
+      return editSpatialChildren(nodes, path.slice(0, -1), (children) =>
+        children.map((node) => {
+          if (node.id !== path.at(-1)) return node;
+          const inputs = { ...node.inputs };
+          if (value === undefined) delete inputs[name];
+          else inputs[name] = value;
+          const { inputs: _previous, ...rest } = node;
+          return Object.keys(inputs).length ? { ...rest, inputs } : rest;
+        }),
+      );
+    },
+    value === undefined ? 'Reset Composition input' : 'Set Composition input',
+  );
 }

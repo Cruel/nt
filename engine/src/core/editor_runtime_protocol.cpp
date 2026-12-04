@@ -2423,9 +2423,10 @@ decode_focused_editor_document_request_text(std::string_view request_text,
             result.kind = FocusedEditorDocumentKind::Shader;
         else if (*kind == "room-preview")
             result.kind = FocusedEditorDocumentKind::Stage;
-        else if (*kind == "stage-preview") {
+        else if (*kind == "stage-preview" || *kind == "composition-preview") {
             result.kind = FocusedEditorDocumentKind::Stage;
             result.room_adapter = false;
+            result.composition_adapter = *kind == "composition-preview";
         } else
             diagnostics.push_back(error("editor_preview.invalid_kind",
                                         "Focused preview document kind is unsupported.", "/kind"));
@@ -2800,9 +2801,8 @@ decode_stage_transform_delta_request_text(std::string_view request_text,
     return ResultType::success(std::move(request));
 }
 
-Result<TypedEditorStagePreviewDocument, Diagnostics>
-decode_editor_stage_preview_document_text(std::string_view data_text,
-                                          const FocusedEditorDocumentLimits& limits)
+Result<TypedEditorStagePreviewDocument, Diagnostics> decode_editor_stage_preview_document_text(
+    std::string_view data_text, const FocusedEditorDocumentLimits& limits, bool composition_preview)
 {
     using ResultType = Result<TypedEditorStagePreviewDocument, Diagnostics>;
     if (data_text.size() > limits.max_request_bytes)
@@ -2813,13 +2813,20 @@ decode_editor_stage_preview_document_text(std::string_view data_text,
         return ResultType::failure(
             {error("editor_preview.malformed_json", "Malformed Stage preview JSON.")});
     Diagnostics diagnostics;
-    exact_fields(document,
-                 {"schema", "environment", "stages", "compositions", "mounts", "animations",
-                  "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks"},
-                 diagnostics, "/");
-    if (json_access::member_as<std::string>(document, "schema") != "noveltea.stage-preview")
-        diagnostics.push_back(
-            error("editor_preview.invalid_schema", "Expected noveltea.stage-preview.", "/schema"));
+    if (composition_preview)
+        exact_fields(document,
+                     {"schema", "environment", "compositionContext", "compositions", "animations",
+                      "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks"},
+                     diagnostics, "/");
+    else
+        exact_fields(document,
+                     {"schema", "environment", "stages", "compositions", "mounts", "animations",
+                      "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks"},
+                     diagnostics, "/");
+    if (json_access::member_as<std::string>(document, "schema") !=
+        (composition_preview ? "noveltea.composition-preview" : "noveltea.stage-preview"))
+        diagnostics.push_back(error("editor_preview.invalid_schema",
+                                    "Unexpected spatial preview schema.", "/schema"));
     const EditorRuntimeProtocolLimits nested_limits{.max_document_bytes = limits.max_request_bytes,
                                                     .max_string_bytes = limits.max_string_bytes};
     TypedEditorStagePreviewDocument result;
@@ -2828,7 +2835,39 @@ decode_editor_stage_preview_document_text(std::string_view data_text,
     namespace wire = compiled::wire::detail;
     wire::Decoder decoder("focused-stage");
     result.definitions = wire::decode_spatial_definitions(decoder, document);
-    if (!result.definitions || result.definitions->stages.empty())
+    if (composition_preview) {
+        const auto* context = decoder.member(document, "compositionContext", "/");
+        const std::string path = "/compositionContext";
+        if (context && decoder.object(*context, path, {"compositionId", "space", "inputs"})) {
+            const auto* id = decoder.member(*context, "compositionId", path);
+            const auto* space = decoder.member(*context, "space", path);
+            const auto* inputs = decoder.member(*context, "inputs", path);
+            auto composition =
+                id ? decoder.id<CompositionId>(*id, path + "/compositionId") : std::nullopt;
+            auto stage_space =
+                space ? decoder.enumeration<StageSpace>(*space, path + "/space",
+                                                        {{"canvas-2d", StageSpace::Canvas2D},
+                                                         {"world-3d", StageSpace::World3D}})
+                      : std::nullopt;
+            CompositionInputs values;
+            if (inputs && inputs->is_object()) {
+                for (const auto& [name, value] : inputs->items())
+                    if (auto decoded = wire::decode_composition_value(
+                            decoder, value, wire::pointer_child(path + "/inputs", name)))
+                        values.emplace(name, std::move(*decoded));
+            } else
+                decoder.error(wire::k_code_type, "Expected test input mapping.", path + "/inputs");
+            if (composition && stage_space)
+                result.composition_context = TypedEditorStagePreviewDocument::CompositionContext{
+                    *composition, *stage_space, std::move(values)};
+        }
+        if (!result.composition_context || !result.definitions ||
+            !result.definitions->compositions.contains(result.composition_context->composition))
+            diagnostics.push_back(error("editor_preview.composition_missing",
+                                        "Composition preview requires a declared Composition.",
+                                        path));
+    }
+    if (!composition_preview && (!result.definitions || result.definitions->stages.empty()))
         diagnostics.push_back(error("editor_preview.stage_missing",
                                     "Stage preview requires at least one Stage.", "/stages"));
     if (const auto* mounts = json_access::member(document, "mounts")) {
@@ -2845,7 +2884,7 @@ decode_editor_stage_preview_document_text(std::string_view data_text,
             diagnostics.push_back(error("editor_preview.stage_mount_invalid",
                                         "Missing or duplicate mounted Stage: " + id.text(),
                                         "/mounts"));
-    if (result.stages.empty())
+    if (!composition_preview && result.stages.empty())
         diagnostics.push_back(error("editor_preview.stage_mount_missing",
                                     "Stage preview requires a nonempty mounts array.", "/mounts"));
     if (const auto* animations = json_access::member(document, "animations"))

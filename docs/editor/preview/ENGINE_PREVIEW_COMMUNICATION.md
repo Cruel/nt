@@ -887,6 +887,19 @@ returns to the host clock with fresh live epochs. The Stage Editor retains the
 playhead separately from structural preview inputs and re-sends it after a new
 document acknowledgment.
 
+Standalone Composition previews use a distinct `composition-preview` owner
+and `noveltea.composition-preview` schema. The request carries reachable
+Composition and Motion Track definitions plus a `compositionContext` containing
+the Composition ID, preview space, and sparse ephemeral input values. It does
+not carry authored Stages or mounts. The native presenter constructs the
+transient Stage and primary camera, and validates and expands the Composition
+mount using the runtime binding pipeline. The Canvas camera uses the Project
+reference resolution; the World camera uses the default perspective projection
+and frames the expanded geometry after input evaluation (Z=10 for an empty
+preview). Test values and space selection are preview-only controls;
+mounted Stage Inspector overrides instead commit sparse values to the owning
+Stage via CommandBus.
+
 For a consecutive Stage-only transform publication with the same owner, input
 revision, Shader variant, transport and native-certified semantic graph generation,
 the focused coordinator may send `apply-stage-transform-delta` instead of
