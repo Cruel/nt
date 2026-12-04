@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { CompositionEditor } from '@/editors/stages/CompositionEditor';
+import { MotionTrackPresetEditor } from '@/editors/stages/MotionTrackTimeline';
+import { useWorkbenchStore } from '@/workbench/workbench-store';
 import { useProjectStore } from '@/project/project-store';
 import { useCommandStore } from '@/commands/command-store';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
@@ -94,6 +96,7 @@ const tab = {
 
 describe('basic Composition editor', () => {
   afterEach(() => {
+    useWorkbenchStore.getState().resetWorkbench();
     useProjectStore.getState().clearProject();
     useCommandStore.getState().resetCommandHistory();
     useDraftDirtyStore.getState().resetDraftDirty();
@@ -128,10 +131,14 @@ describe('basic Composition editor', () => {
       },
     };
     admitNativeRendererCommandFixture(project);
-    render(<CompositionEditor tab={tab} />);
+    const view = render(<CompositionEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'Bob · read-only' }));
     expect(screen.getByRole('button', { name: 'Add keyframe' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Open preset' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open preset' }));
+    const presetTab =
+      useWorkbenchStore.getState().tabsById['tab:motion-track-detail:motion-tracks:bob']!;
+    expect(presetTab.editorType).toBe('motion-track-detail');
     fireEvent.click(screen.getByRole('button', { name: 'Add track' }));
     await waitFor(() =>
       expect(
@@ -143,6 +150,21 @@ describe('basic Composition editor', () => {
     );
     expect(useCommandStore.getState().history.entries.at(-1)?.originSaveUnitId).toBe(
       'record:compositions:panel',
+    );
+    const compositionBefore = useProjectStore.getState().admittedProject?.compositions.panel;
+    view.unmount();
+    render(<MotionTrackPresetEditor tab={presetTab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add keyframe' }));
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.['motion-tracks'].bob?.data.root,
+      ).toMatchObject({ frames: [{ timeMs: 0 }, { timeMs: 1 }] }),
+    );
+    expect(useCommandStore.getState().history.entries.at(-1)?.originSaveUnitId).toBe(
+      'record:motion-tracks:bob',
+    );
+    expect(useProjectStore.getState().admittedProject?.compositions.panel).toEqual(
+      compositionBefore,
     );
   });
 

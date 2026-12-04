@@ -321,6 +321,62 @@ describe('Stage editor viewport command boundary', () => {
     expect(tracks()?.[0]?.root).toMatchObject({ frames: [{ timeMs: 0 }] });
   });
 
+  it('commits a pointer retime once, cancels Escape and superseded drafts, and supports redo', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add track' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Add keyframe' })).not.toBeDisabled(),
+    );
+    const frames = () =>
+      useProjectStore.getState().admittedProject?.stages.hall?.data.motionTracks?.[0]?.root;
+    const dot = screen.getByRole('button', { name: 'Keyframe 0 ms' });
+    vi.spyOn(dot.parentElement!, 'getBoundingClientRect').mockReturnValue({
+      width: 1000,
+    } as DOMRect);
+    fireEvent.pointerDown(dot, { button: 0, clientX: 0, pointerId: 1 });
+    fireEvent.pointerMove(dot, { clientX: 200, pointerId: 1 });
+    expect(frames()).toMatchObject({ frames: [{ timeMs: 0 }] });
+    fireEvent.keyDown(dot, { key: 'Escape' });
+    fireEvent.pointerUp(dot, { button: 0, clientX: 200, pointerId: 1 });
+    expect(useCommandStore.getState().history.entries).toHaveLength(1);
+    fireEvent.pointerDown(dot, { button: 0, clientX: 0, pointerId: 1 });
+    fireEvent.pointerMove(dot, { clientX: 250, pointerId: 1 });
+    fireEvent.pointerUp(dot, { button: 0, clientX: 250, pointerId: 1 });
+    await waitFor(() => expect(frames()).toMatchObject({ frames: [{ timeMs: 250 }] }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Add keyframe' })).not.toBeDisabled(),
+    );
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+    const moved = screen.getByRole('button', { name: 'Keyframe 250 ms' });
+    fireEvent.pointerDown(moved, { button: 0, clientX: 250, pointerId: 1 });
+    fireEvent.pointerMove(moved, { clientX: 400, pointerId: 1 });
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    fireEvent.pointerUp(moved, { button: 0, clientX: 400, pointerId: 1 });
+    expect(frames()).toMatchObject({ frames: [{ timeMs: 0 }] });
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(frames()).toMatchObject({ frames: [{ timeMs: 250 }] });
+    const superseded = screen.getByRole('button', { name: 'Keyframe 250 ms' });
+    fireEvent.pointerDown(superseded, { button: 0, clientX: 250, pointerId: 1 });
+    fireEvent.pointerMove(superseded, { clientX: 700, pointerId: 1 });
+    const entries = useCommandStore.getState().history.entries.length;
+    // As in the viewport #669 reconciliation witness, advance the native
+    // working revision before the stale pointer release is delivered.
+    act(() =>
+      useCommandStore.setState({
+        nativeWorkingRevision: useCommandStore.getState().nativeWorkingRevision! + 1,
+      }),
+    );
+    fireEvent.pointerUp(superseded, { button: 0, clientX: 700, pointerId: 1 });
+    expect(frames()).toMatchObject({ frames: [{ timeMs: 250 }] });
+    expect(useCommandStore.getState().history.entries).toHaveLength(entries);
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    expect(screen.getByRole('button', { name: 'Add keyframe' })).toBeDisabled();
+  });
+
   it('writes exposed vector viewport handles to one Stage mount, not private nodes or siblings', async () => {
     const project = createAuthoringProject();
     project.compositions.panel = {

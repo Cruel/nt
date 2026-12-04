@@ -3,6 +3,7 @@ import {
   registerSpeculativeGesture,
   registerSpeculativeQueue,
 } from '@/commands/speculative-gesture';
+import { useCommandStore } from '@/commands/command-store';
 import { recordSaveUnitId } from '@/project/save-unit-registry';
 import { useProjectStore } from '@/project/project-store';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
@@ -42,6 +43,34 @@ const targetName = (target: Target) => (target === 'self' ? 'self' : target.join
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const TimelineError = createContext<(message: string) => void>(() => undefined);
 const TimelineRange = createContext<TimelineView>({ start: 0, end: 1000, sample: null });
+
+/** A draft may not cross an acknowledged Project revision, session switch,
+ * or window focus loss, even when its specific track happens to be unchanged. */
+function beginTimelineGesture(cancel: () => void): (() => void) | null {
+  const project = useProjectStore.getState();
+  const working = useCommandStore.getState().nativeWorkingRevision;
+  const unregister = registerSpeculativeGesture(cancel);
+  if (!unregister) return null;
+  const check = () => {
+    const current = useProjectStore.getState();
+    if (
+      current.projectInstanceId !== project.projectInstanceId ||
+      current.projectSessionId !== project.projectSessionId ||
+      current.projectRevision !== project.projectRevision ||
+      useCommandStore.getState().nativeWorkingRevision !== working
+    )
+      cancel();
+  };
+  const unsubProject = useProjectStore.subscribe(check);
+  const unsubCommand = useCommandStore.subscribe(check);
+  window.addEventListener('blur', cancel);
+  return () => {
+    unregister();
+    unsubProject();
+    unsubCommand();
+    window.removeEventListener('blur', cancel);
+  };
+}
 
 function Lane({ children }: { children: ReactNode }) {
   const { start, end, sample } = useContext(TimelineRange);
@@ -94,7 +123,8 @@ function Field({
         onChange={(event) => {
           const input = event.currentTarget;
           if (release.current) return;
-          release.current = registerSpeculativeGesture(() => {
+          release.current = beginTimelineGesture(() => {
+            release.current?.();
             release.current = null;
             input.value = String(value);
           });
@@ -102,11 +132,12 @@ function Field({
         }}
         onBlur={(event) => {
           const next = event.currentTarget.value;
+          const hadDraft = release.current !== null;
           release.current?.();
           release.current = null;
           if (next !== String(value)) {
             event.currentTarget.value = String(value);
-            if (!disabled) {
+            if (!disabled && hadDraft) {
               try {
                 onValue(next);
               } catch (error) {
@@ -248,6 +279,7 @@ function FrameDot({
     move: (time: number) => void;
     span: number;
     width: number;
+    pointerId: number;
   } | null>(null);
   const cancel = () => {
     gesture.current?.release();
@@ -255,6 +287,13 @@ function FrameDot({
     setDraft(null);
   };
   useEffect(() => () => gesture.current?.release(), []);
+  useEffect(() => {
+    if (disabled) {
+      gesture.current?.release();
+      gesture.current = null;
+      setDraft(null);
+    }
+  }, [disabled]);
   const visible = (draft ?? time) >= start && (draft ?? time) <= end;
   return (
     <button
@@ -269,7 +308,7 @@ function FrameDot({
       onClick={onSelect}
       onPointerDown={(event) => {
         if (disabled || event.button !== 0) return;
-        const release = registerSpeculativeGesture(cancel);
+        const release = beginTimelineGesture(cancel);
         if (!release) return;
         gesture.current = {
           release,
@@ -278,13 +317,14 @@ function FrameDot({
           move: onMove,
           span,
           width: event.currentTarget.parentElement?.getBoundingClientRect().width ?? 0,
+          pointerId: event.pointerId,
         };
         onSelect();
         event.currentTarget.setPointerCapture?.(event.pointerId);
       }}
       onPointerMove={(event) => {
         const active = gesture.current;
-        if (!active) return;
+        if (!active || event.pointerId !== active.pointerId) return;
         const width = active.width;
         if (width > 0)
           setDraft(
@@ -299,7 +339,7 @@ function FrameDot({
       }}
       onPointerUp={(event) => {
         const active = gesture.current;
-        if (!active) return;
+        if (!active || event.pointerId !== active.pointerId || event.button !== 0) return;
         const width = active.width;
         const next = width
           ? Math.max(
@@ -313,10 +353,17 @@ function FrameDot({
         cancel();
         if (!disabled && next !== active.time) active.move(next);
       }}
-      onPointerCancel={cancel}
-      onLostPointerCapture={cancel}
+      onPointerCancel={(event) => {
+        if (event.pointerId === gesture.current?.pointerId) cancel();
+      }}
+      onLostPointerCapture={(event) => {
+        if (event.pointerId === gesture.current?.pointerId) cancel();
+      }}
       onKeyDown={(event) => {
-        if (event.key === 'Escape') cancel();
+        if (event.key === 'Escape') {
+          cancel();
+          event.stopPropagation();
+        }
       }}
     />
   );
@@ -726,26 +773,29 @@ export function MotionTrackTimeline({
   );
   const [view, setView] = useState<TimelineView>({ start: 0, end: duration, sample: null });
   const disabled = !edit || busy || !!referenced;
-  useEffect(
-    () =>
-      registerSpeculativeQueue({
-        saveUnitId: recordSaveUnitId(owner.collection, owner.id),
-        pending: () => !!pending.current,
-        flush: async () => {
-          await pending.current;
-        },
-        clear: () => {},
-      }),
-    [owner.collection, owner.id],
-  );
+  useEffect(() => {
+    const unregister = registerSpeculativeQueue({
+      saveUnitId: recordSaveUnitId(owner.collection, owner.id),
+      pending: () => !!pending.current,
+      flush: async () => {
+        await pending.current;
+      },
+      clear: () => {},
+    });
+    return () => {
+      // Released edits remain flushable by Save/Undo even after the tab
+      // unmounts. The native command owns their final acknowledgment.
+      if (pending.current) void pending.current.then(unregister, unregister);
+      else unregister();
+    };
+  }, [owner.collection, owner.id]);
   function commit(label: string, change: () => InlineTrack[]) {
     if (!edit || busy || pending.current) return;
     try {
       const next = change();
       setBusy(true);
       const request = commitMotionTracks(owner, tracks, next, label);
-      pending.current = request;
-      void request
+      pending.current = request
         .then(
           () => onError(null),
           (error: unknown) => onError(errorText(error)),

@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { FocusedPreviewPlayhead } from '@/editors/stages/FocusedPreviewPlayhead';
+import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import {
   createInlineTrack,
   easingPresets,
@@ -82,5 +85,45 @@ describe('canonical Motion Track edits', () => {
         root: { type: 'parallel', durationMs: 1000, children: [root, root] },
       }),
     ).toThrow(/overlapping/);
+  });
+});
+
+describe('resident timeline transport', () => {
+  it('plays, pauses, loops, coalesces scrubs, and clears the resident clock on exit', async () => {
+    const sample = vi.fn().mockResolvedValue(undefined);
+    const lease = {
+      send: (action: (controller: unknown) => Promise<unknown>) =>
+        action({ setFocusedPreviewSampleTime: sample }),
+    } as unknown as PreviewHostLease;
+    const error = vi.fn();
+    const { unmount } = render(
+      <FocusedPreviewPlayhead lease={lease} generation={7} durationMs={80} onError={error} />,
+    );
+    await waitFor(() => expect(sample).toHaveBeenCalledWith(7, expect.any(Number), null));
+    fireEvent.click(screen.getByRole('button', { name: 'Loop' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    await waitFor(() =>
+      expect(
+        sample.mock.calls.filter((call) => typeof call[2] === 'number').length,
+      ).toBeGreaterThan(2),
+    );
+    expect(
+      sample.mock.calls
+        .filter((call) => typeof call[2] === 'number')
+        .every((call) => call[2] >= 0 && call[2] < 80),
+    ).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+    const input = screen.getByRole('spinbutton');
+    act(() => {
+      fireEvent.change(input, { target: { value: '20' } });
+      fireEvent.change(input, { target: { value: '40' } });
+    });
+    await waitFor(() => expect(sample.mock.calls.at(-1)).toEqual([7, expect.any(Number), 40]));
+    const seqs = sample.mock.calls.map((call) => call[1] as number);
+    expect(seqs.every((seq, i) => i === 0 || seq > seqs[i - 1]!)).toBe(true);
+    unmount();
+    expect(sample.mock.calls.at(-1)).toEqual([7, expect.any(Number), null]);
+    expect(error).not.toHaveBeenCalled();
   });
 });

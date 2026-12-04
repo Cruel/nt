@@ -943,6 +943,11 @@ record editor and Save Unit. Keyframe and marker retiming is committed once on
 release, with invalid timestamps rejected and Escape discarding the draft.
 Canonical segment trees, easing, markers and playback policies are stored in
 the existing Motion Track YAML schema, not in an editor-specific model.
+The timeline cancels active drafts on focus loss, project/session replacement,
+or a changed native working revision. Released commands remain registered for
+Save/Undo flush until acknowledgment, even if their editor tab unmounts.
+Playback coalesces the latest requested sample into one scheduled frame rather
+than canceling a pending dispatch on every renderer update.
 
 Standalone Composition previews use a distinct `composition-preview` owner
 and `noveltea.composition-preview` schema. The request carries reachable

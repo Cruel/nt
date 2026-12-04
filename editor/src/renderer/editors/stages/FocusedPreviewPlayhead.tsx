@@ -29,6 +29,11 @@ export function FocusedPreviewPlayhead({
   const [zoom, setZoom] = useState(1);
   const positionRef = useRef(position);
   positionRef.current = position;
+  const latestSample = useRef(sampleTimeMs);
+  latestSample.current = sampleTimeMs;
+  const latestError = useRef(onError);
+  latestError.current = onError;
+  const scheduleSample = useRef<(() => void) | null>(null);
   const total = Math.max(1, durationMs, position);
   const width = Math.max(1, Math.ceil(total / zoom));
   const start = Math.max(0, Math.min(total - width, Math.floor(position / width) * width));
@@ -55,33 +60,45 @@ export function FocusedPreviewPlayhead({
   useEffect(() => {
     if (!lease || !generation) return;
     let current = true;
-    const sequence = ++nextSampleRequest;
-    // Coalesce rapid input to one command per animation frame. Changing the
-    // playhead never changes the focused document's structural input hash.
-    const frame = requestAnimationFrame(() => {
-      void lease
-        .send((controller) =>
-          controller.setFocusedPreviewSampleTime(generation, sequence, sampleTimeMs),
-        )
-        .catch((error: unknown) => {
-          if (current) onError(error instanceof Error ? error.message : String(error));
-        });
-    });
+    let frame: number | null = null;
+    let lastSent: number | null | undefined;
+    let lastSequence = 0;
+    // Keep an already-scheduled frame alive during continuous playback. Each
+    // dispatch reads the latest sample, not a stale render closure.
+    const schedule = () => {
+      if (frame !== null || !current) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        const sample = latestSample.current;
+        if (sample === lastSent) return;
+        lastSent = sample;
+        const sequence = ++nextSampleRequest;
+        lastSequence = sequence;
+        void lease
+          .send((controller) =>
+            controller.setFocusedPreviewSampleTime(generation, sequence, sample),
+          )
+          .catch((error: unknown) => {
+            if (current && sequence === lastSequence && sample === latestSample.current)
+              latestError.current(error instanceof Error ? error.message : String(error));
+          });
+      });
+    };
+    scheduleSample.current = schedule;
+    schedule();
     return () => {
       current = false;
-      cancelAnimationFrame(frame);
-    };
-  }, [lease, generation, sampleTimeMs, onError]);
-
-  useEffect(() => {
-    if (!lease || !generation) return;
-    return () => {
+      scheduleSample.current = null;
+      if (frame !== null) cancelAnimationFrame(frame);
       const sequence = ++nextSampleRequest;
       void lease
         .send((controller) => controller.setFocusedPreviewSampleTime(generation, sequence, null))
         .catch(() => undefined);
     };
   }, [lease, generation]);
+  useEffect(() => {
+    scheduleSample.current?.();
+  }, [sampleTimeMs]);
 
   const disabled = !lease || !generation;
   return (
