@@ -410,7 +410,8 @@ private:
                                         node.ambient_motion,
                                         node.inputs,
                                         node.bindings,
-                                        node.motion});
+                                        node.motion,
+                                        node.reactive_drivers});
                 auto applied = apply_composition_bindings(*bound, contract, inputs, nested_contract,
                                                           node_path);
                 if (!applied) {
