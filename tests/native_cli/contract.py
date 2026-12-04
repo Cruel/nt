@@ -664,9 +664,10 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
             game = json.loads(package.read('game'))
             assert [t['id'] for t in game['motionTracks']] == ['scene-only']
             assert game['motionTracks'][0]['markers'][0]['signal'] == 'cue.reached'
-            compiled_scene = next(s for s in game['scenes'] if s['id'] == 'motion-cue')
+            compiled_scene = next(s for s in game['definitions']['scenes'] if s['id'] == 'motion-cue')
             stage_motion_inst = next(
-                i for i in compiled_scene['instructions'] if i['kind'] == 'stage-motion')
+                e['instruction'] for e in compiled_scene['program']['events'] if e['id'] == 'cue')
+            assert stage_motion_inst['kind'] == 'stage-motion'
             assert stage_motion_inst['mode'] == 'once'
             assert stage_motion_inst['persistence'] == 'commit'
             assert stage_motion_inst['track'] == {'kind': 'record', 'id': 'scene-only'}
