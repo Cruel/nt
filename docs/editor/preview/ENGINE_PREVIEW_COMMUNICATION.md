@@ -753,15 +753,19 @@ after World composition, postprocess and Game UI underlays. Gizmos do not
 depend on the mask pool or allocate World surfaces. The unified hover path
 clears both states before each pick and returns on a gizmo hit before
 testing the underlying scene.
+
 Canvas Pivot Edit is a lease configuration flag (default off) for a single
-writable selection. Its crosshair uses the gesture-start evaluated transform
+writable Canvas2D Stage or standalone Composition selection. Both position
+and pivot must be unbound and writable, including during speculative replay.
+Its crosshair uses the gesture-start evaluated transform
 and Canvas parallax basis. Dragging it emits the atomic pair
 `{ position, pivot }` with `position' = position + R * S * (pivot' - pivot)`,
 so the projected geometry remains stationary. The wire admits only one sparse
 transform field or that exact pair; a group intent remains position-only.
 The pair is promoted, replayed, retired, and persisted together as one
-CommandBus entry, including via the certified direct transform delta. A raw
-Inspector numeric pivot edit does not perform this compensation.
+CommandBus entry, including via the certified direct transform delta. The raw
+pivot tool remains available for mounted Composition pivot inputs and World3D;
+those gestures and numeric Inspector pivot edits do not perform compensation.
 
 The host accepts project-local Image Asset, Animation and Composition drags.
 It forwards normalized host coordinates with the record identity through

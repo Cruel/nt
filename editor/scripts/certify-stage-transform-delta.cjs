@@ -1153,7 +1153,7 @@ async function main() {
       const configureManipulator = () =>
         send({
           type: 'set-stage-viewport-edit',
-          configuration: { ...config, revision, hostInput: true, space },
+          configuration: { ...config, revision, hostInput: true, space, tool: 'select' },
         });
       await configureManipulator();
       const rx = 100 / 1920,

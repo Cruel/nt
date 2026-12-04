@@ -107,10 +107,45 @@ TEST_CASE("Standalone Composition scope edits only its own authored subtree", "[
     REQUIRE(overlay.begin_canvas_resize(stage, output.value(), direct, {50, 50},
                                         BoundsCorner::SouthEast, 2));
     overlay.cancel();
+    const noveltea::editor_preview::EditOperation compensated{.tool = EditTool::Pivot,
+                                                              .compensated_pivot = true};
+    CHECK(overlay.can_transform(stage, stage.nodes[2], compensated));
+    CHECK_FALSE(overlay.can_transform(stage, stage.nodes[2], {EditTool::Pivot}));
+    CHECK_FALSE(overlay.can_transform(stage, stage.nodes[4], compensated));
+    REQUIRE(overlay.begin_canvas_move(stage, output.value(), direct, {50, 50}, 2, compensated));
+    REQUIRE(overlay.update({60, 55}, 2));
+    const auto pair = overlay.promote("paired", 2);
+    REQUIRE(pair);
+    CHECK(pair->position == Vec3{10, 5, 0});
+    CHECK(pair->pivot == Vec3{10, 5, 0});
+    for (const auto* field : {"transform.position", "transform.pivot"}) {
+        auto rejected = snapshot;
+        auto& bound = rejected.stages.front().nodes[2];
+        bound.transform_bindings.emplace(
+            field, CompositionTransformBinding{"input", CompositionInputKind::Vec2});
+        CHECK_FALSE(overlay.can_transform(rejected.stages.front(), bound, compensated));
+        CHECK_FALSE(overlay.begin_canvas_move(rejected.stages.front(), output.value(), direct,
+                                              {50, 50}, 2, compensated));
+        CHECK_FALSE(overlay.rebind(rejected, 2, 3, {}));
+        CHECK(overlay.displayed_samples(2).at(direct) == *pair);
+    }
+    REQUIRE(overlay.rebind(snapshot, 2, 3, {}));
+    REQUIRE(overlay.begin_canvas_move(stage, output.value(), direct, {50, 50}, 3, compensated));
+    REQUIRE(overlay.update({65, 55}, 3));
+    for (const auto* field : {"transform.position", "transform.pivot"}) {
+        auto rejected = snapshot;
+        rejected.stages.front().nodes[2].transform_bindings.emplace(
+            field, CompositionTransformBinding{"input", CompositionInputKind::Vec2});
+        CHECK_FALSE(overlay.rebind(rejected, 3, 4, {"paired"}));
+        CHECK(overlay.dragging());
+        CHECK(overlay.samples(3).contains(direct));
+    }
+    REQUIRE(overlay.rebind(snapshot, 3, 4, {"paired"}));
+    overlay.cancel();
     const std::array mixed{direct, private_node};
-    CHECK_FALSE(overlay.begin_canvas_group_move(stage, output.value(), mixed, {50, 50}, 2));
+    CHECK_FALSE(overlay.begin_canvas_group_move(stage, output.value(), mixed, {50, 50}, 4));
     const std::array owned{direct, stage.nodes[3].occurrence};
-    REQUIRE(overlay.begin_canvas_group_move(stage, output.value(), owned, {50, 50}, 2));
+    REQUIRE(overlay.begin_canvas_group_move(stage, output.value(), owned, {50, 50}, 4));
     overlay.set_composition_owner(std::nullopt);
     CHECK_FALSE(overlay.dragging());
     CHECK_FALSE(overlay.writable(stage, stage.nodes[2]));
@@ -169,6 +204,8 @@ TEST_CASE("Mounted vector input handles preserve private-node and sibling identi
     REQUIRE(output);
     ViewportEditOverlay overlay;
     CHECK_FALSE(overlay.writable(stage, bound));
+    CHECK_FALSE(
+        overlay.can_transform(stage, bound, {.tool = EditTool::Pivot, .compensated_pivot = true}));
     REQUIRE(overlay.input_handle(stage, bound, {EditTool::Move, EditAxis::Free}));
     CHECK(overlay.can_transform(stage, bound, {EditTool::Select, EditAxis::Free}));
     CHECK_FALSE(overlay.can_transform(stage, bound, {EditTool::Move, EditAxis::XZ}));
@@ -215,6 +252,7 @@ TEST_CASE("Mounted vector input handles preserve private-node and sibling identi
     const auto pivot = overlay.promote("pivot", 2);
     REQUIRE(pivot);
     CHECK(pivot->pivot == Vec3{-10, -5, 4});
+    CHECK_FALSE(pivot->position);
     CHECK(overlay.displayed_samples(2).at(bound.occurrence).pivot == pivot->pivot);
 }
 

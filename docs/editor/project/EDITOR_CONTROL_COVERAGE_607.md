@@ -47,8 +47,10 @@ the existing tool callback also handles Select. The combined native
 viewport pixel and gesture certification exercises these configurations.
 #693 adds the local (O) Canvas Pivot Edit toggle to StageEditor. It changes
 the native viewport configuration only; a completed pivot drag submits one
-Stage-owned speculative CommandBus transaction (S) carrying both position
-and pivot. Cancellation creates no history. The Stage editor and viewport
+Stage- or standalone Composition-owned speculative CommandBus transaction (S)
+carrying both position and pivot. Both fields must be writable. Mounted
+Composition pivot-input handles and World3D retain raw pivot manipulation.
+Cancellation creates no history. The Stage editor and viewport
 pivot-edit tests cover the atomic command and wire boundaries.
 
 Phase 1 spatial authoring completion adds local Stage/Composition new-node

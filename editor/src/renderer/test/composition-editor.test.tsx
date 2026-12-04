@@ -15,6 +15,7 @@ import type { AppliedPreviewDocumentResult } from '../../shared/focused-preview-
 import type { StageViewportEditConfig } from '../../shared/preview-protocol';
 import type { StageOverlayRetirement } from '@/preview/focused-preview-coordinator';
 import { dispatchStageViewportEvent } from '@/preview/stage-viewport-events';
+import { StageViewportTransactionQueue } from '@/preview/stage-viewport-transaction';
 import {
   commitCompositionData,
   handleEligible,
@@ -101,6 +102,42 @@ describe('basic Composition editor', () => {
     useCommandStore.getState().resetCommandHistory();
     useDraftDirtyStore.getState().resetDraftDirty();
     preview.configure.mockClear();
+  });
+
+  it('rejects a compensated pivot gesture when either authored field is input-bound', async () => {
+    const project = createAuthoringProject();
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        inputs: {
+          offset: { type: 'vec2', default: [0, 0] },
+          origin: { type: 'vec2', default: [0, 0] },
+        },
+        nodes: [
+          { id: 'position-bound', bindings: { 'transform.position': 'offset' } },
+          { id: 'pivot-bound', bindings: { 'transform.pivot': 'origin' } },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    const queue = new StageViewportTransactionQueue('panel', undefined, undefined, 'compositions');
+    try {
+      for (const id of ['position-bound', 'pivot-bound']) {
+        const drag = queue.begin([id], id);
+        expect(drag).not.toBeNull();
+        expect(await drag!.commit({ position: [5, 6, 0], pivot: [5, 6, 0] })).toMatchObject({
+          ok: false,
+        });
+      }
+      expect(useCommandStore.getState().history.entries).toHaveLength(0);
+      expect(useProjectStore.getState().admittedProject?.compositions.panel).toEqual(
+        project.compositions.panel,
+      );
+    } finally {
+      queue.dispose();
+    }
   });
 
   it('authors inline motion in the Composition and inspects a referenced preset without changing it', async () => {
@@ -249,6 +286,17 @@ describe('basic Composition editor', () => {
     await waitFor(() => expect(config().tool).toBe('scale'));
     await gesture('scale', { nodePath: ['first'] }, { transform: { scale: [2, 2, 1] } });
     await waitFor(() => expect(nodes()[0]?.transform?.scale).toEqual([2, 2, 1]));
+    expect(screen.queryByRole('button', { name: /^pivot$/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Pivot Edit' }));
+    await waitFor(() => expect(config().pivotEdit).toBe(true));
+    await gesture(
+      'pivot',
+      { nodePath: ['first'] },
+      { transform: { position: [16, 38, 0], pivot: [2, 2, 0] } },
+    );
+    await waitFor(() =>
+      expect(nodes()[0]?.transform).toMatchObject({ position: [16, 38, 0], pivot: [2, 2, 0] }),
+    );
     fireEvent.click(screen.getByRole('button', { name: 'move' }));
     await gesture(
       'group',
@@ -281,7 +329,7 @@ describe('basic Composition editor', () => {
       project.compositions.child,
     );
     expect(useProjectStore.getState().admittedProject?.stages.panel).toEqual(project.stages.panel);
-    expect(useCommandStore.getState().history.entries).toHaveLength(5);
+    expect(useCommandStore.getState().history.entries).toHaveLength(6);
     expect(
       useCommandStore
         .getState()
@@ -295,7 +343,7 @@ describe('basic Composition editor', () => {
       emit('stale', { phase: 'release', position: [99, 99, 0] });
     });
     expect(nodes()[0]?.transform?.position).toEqual([20, 30, 0]);
-    expect(useCommandStore.getState().history.entries).toHaveLength(5);
+    expect(useCommandStore.getState().history.entries).toHaveLength(6);
   });
 
   it('authors a typed input, direct handle, signal and payload in one Composition-owned transaction', async () => {

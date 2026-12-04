@@ -603,10 +603,12 @@ bool ViewportEditOverlay::can_transform(const core::MountedStage& stage,
                                         const core::StageEvaluationSamples* samples) const
 {
     if (operation.compensated_pivot)
-        return stage.space == core::StageSpace::Canvas2D &&
-               operation.tool == EditTool::Pivot && writable(stage, node) &&
-               !node.transform_bindings.contains("transform.position") &&
+        return stage.space == core::StageSpace::Canvas2D && operation.tool == EditTool::Pivot &&
+               writable(stage, node) && !node.transform_bindings.contains("transform.position") &&
                !node.transform_bindings.contains("transform.pivot");
+    if (stage.space == core::StageSpace::Canvas2D && operation.tool == EditTool::Pivot &&
+        writable(stage, node))
+        return false; // Direct Canvas2D handles must use the compensated operation.
     if (operation.tool == EditTool::Select) {
         operation.tool = EditTool::Move;
         if (can_transform(stage, node, operation, samples))
@@ -1215,7 +1217,8 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer, CanvasModifiers mod
         }
     } else {
         delta = core::transform_vector(d.reference_to_parent, {dx, dy, 0});
-        if (d.operation.tool != EditTool::Pivot && (d.operation.axis != EditAxis::Free || modifiers.shift)) {
+        if (d.operation.tool != EditTool::Pivot &&
+            (d.operation.axis != EditAxis::Free || modifiers.shift)) {
             auto world_delta = core::transform_vector(d.reference_to_world, {dx, dy, 0});
             const auto axis = d.operation.axis != EditAxis::Free ? d.operation.axis
                               : std::abs(world_delta.x) >= std::abs(world_delta.y) ? EditAxis::X
@@ -1444,10 +1447,10 @@ bool ViewportEditOverlay::rebind(const core::StageSnapshot& snapshot, std::uint6
                               : sample.transform.rotation ? EditTool::Rotate
                               : sample.transform.scale    ? EditTool::Scale
                                                           : EditTool::Pivot;
-            const auto operation = sample.transform.position && sample.transform.pivot
-                                       ? EditOperation{.tool = EditTool::Pivot,
-                                                       .compensated_pivot = true}
-                                       : EditOperation{tool, EditAxis::Free};
+            const auto operation =
+                sample.transform.position && sample.transform.pivot
+                    ? EditOperation{.tool = EditTool::Pivot, .compensated_pivot = true}
+                    : EditOperation{tool, EditAxis::Free};
             auto occurrence = resolve(sample.source, sample.occurrence, operation);
             if (!occurrence)
                 return false;
@@ -1471,9 +1474,8 @@ bool ViewportEditOverlay::rebind(const core::StageSnapshot& snapshot, std::uint6
             // The synthetic standalone Composition camera is not writable;
             // resolve it within the same mounted stage as the active target.
             const auto owner = std::ranges::find_if(snapshot.stages, [&](const auto& stage) {
-                return std::ranges::any_of(stage.nodes, [&](const auto& node) {
-                    return node.occurrence == *occurrence;
-                });
+                return std::ranges::any_of(
+                    stage.nodes, [&](const auto& node) { return node.occurrence == *occurrence; });
             });
             if (owner == snapshot.stages.end())
                 return false;

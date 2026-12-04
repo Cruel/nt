@@ -366,6 +366,17 @@ export class StageViewportTransactionQueue {
               }
               const target = directNodePath(record.data.nodes, edit.nodePath)!;
               const bounds = 'bounds' in edit;
+              if ('transform' in edit && edit.transform.pivot) {
+                const canvas =
+                  (record.data.kind === 'stage' ? record.data.space : this.previewSpace) ===
+                  'canvas-2d';
+                if (canvas !== Boolean(edit.transform.position))
+                  throw new Error(
+                    canvas
+                      ? 'Direct Canvas2D Pivot Edit requires both position and pivot.'
+                      : 'Compensated Pivot Edit requires a Canvas2D node.',
+                  );
+              }
               if (
                 bounds &&
                 ((record.data.kind === 'stage' ? record.data.space : this.previewSpace) !==

@@ -231,6 +231,7 @@ export function StageEditor({
     (collection === 'stages' &&
       !!selection?.compositionId &&
       !!resolveMountedInputHandle(project, stageId, JSON.parse(selection.key), 'pivot'));
+  const viewportTool = tool === 'pivot' && !rawPivotEligible ? 'select' : tool;
   const layersRef = useRef(layers);
   layersRef.current = layers;
   const readout = selectedKey
@@ -435,7 +436,7 @@ export function StageEditor({
     const previous = configRef.current;
     if (
       previous &&
-      previous.tool === tool &&
+      previous.tool === viewportTool &&
       previous.pivotEdit === pivotEnabled &&
       previous.axis === axis &&
       previous.space === space &&
@@ -459,7 +460,7 @@ export function StageEditor({
       space,
       ...(space === 'world-3d' ? { showGrid } : {}),
       revision: proof.result.revision,
-      tool,
+      tool: viewportTool,
       axis,
       orientation,
       pivotEdit: pivotEnabled,
@@ -479,7 +480,7 @@ export function StageEditor({
               useProjectStore.getState().admittedProject,
               stageId,
               selectionPath,
-              handleField(tool),
+              handleField(viewportTool),
             )))
           ? selectionPath
           : [],
@@ -532,7 +533,7 @@ export function StageEditor({
     composition,
     collection,
     workingRevision,
-    tool,
+    viewportTool,
     axis,
     showGrid,
     orientation,
@@ -577,20 +578,20 @@ export function StageEditor({
               {(['select', 'move', 'rotate', 'scale', 'pivot'] as const)
                 .filter((value) => value !== 'pivot' || rawPivotEligible)
                 .map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  aria-pressed={!pivotEnabled && tool === value}
-                  onClick={() => {
-                    setTool(value);
-                    setAxis('free');
-                    setPivotEdit(false);
-                  }}
-                  className="rounded px-2 py-1 capitalize aria-pressed:bg-accent"
-                >
-                  {value}
-                </button>
-              ))}
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={!pivotEnabled && viewportTool === value}
+                    onClick={() => {
+                      setTool(value);
+                      setAxis('free');
+                      setPivotEdit(false);
+                    }}
+                    className="rounded px-2 py-1 capitalize aria-pressed:bg-accent"
+                  >
+                    {value}
+                  </button>
+                ))}
               {space === 'world-3d' && (
                 <select
                   aria-label="Manipulation orientation"

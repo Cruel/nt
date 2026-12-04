@@ -100,10 +100,7 @@ export function StageViewportInputSurface({
         return;
       sendStageInput({ ...input, configurationId: current.configurationId, routeId });
     };
-    const leave = () => {
-      resetHover();
-      send({ kind: 'hover-clear' });
-    };
+    const leave = resetHover;
     const point = (event: MouseEvent): [number, number] => {
       const bounds = element.getBoundingClientRect();
       return [

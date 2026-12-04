@@ -101,7 +101,6 @@ describe('Stage viewport hover', () => {
       expect(deliver(next)).toBe(true);
       pointer('pointerleave', 600, 400);
       expect(element.style.cursor).toBe('default');
-      expect(send.mock.lastCall![0]).toMatchObject({ kind: 'hover-clear' });
       expect(deliver(next)).toBe(false);
       expect(send).toHaveBeenLastCalledWith({
         kind: 'hover-clear',

@@ -186,11 +186,27 @@ describe('preview protocol validation', () => {
     expect(isPreviewToEditorMessage({ ...event, position: [3, 5] })).toBe(false);
     expect(isPreviewToEditorMessage({ ...event, configurationId: undefined })).toBe(false);
     const { position, ...release } = event;
-    expect(isPreviewToEditorMessage({ ...release, transform: { position, pivot: [1, 2, 0] } })).toBe(true);
-    expect(isPreviewToEditorMessage({ ...release, transform: { position, scale: [1, 2, 1] } })).toBe(false);
-    expect(isPreviewToEditorMessage({ ...release, transform: { position, pivot: [1, Infinity, 0] } })).toBe(false);
-    expect(isEditorToPreviewMessage({ ...command, configuration: { ...command.configuration, pivotEdit: true } })).toBe(true);
-    expect(isEditorToPreviewMessage({ ...command, configuration: { ...command.configuration, pivotEdit: 'true' } })).toBe(false);
+    expect(
+      isPreviewToEditorMessage({ ...release, transform: { position, pivot: [1, 2, 0] } }),
+    ).toBe(true);
+    expect(
+      isPreviewToEditorMessage({ ...release, transform: { position, scale: [1, 2, 1] } }),
+    ).toBe(false);
+    expect(
+      isPreviewToEditorMessage({ ...release, transform: { position, pivot: [1, Infinity, 0] } }),
+    ).toBe(false);
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        configuration: { ...command.configuration, pivotEdit: true },
+      }),
+    ).toBe(true);
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        configuration: { ...command.configuration, pivotEdit: 'true' },
+      }),
+    ).toBe(false);
     const begin = {
       version: 1,
       type: 'stage-viewport-drag',
