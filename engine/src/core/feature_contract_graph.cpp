@@ -273,7 +273,7 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
             return Result<FeatureContractGraph, Diagnostics>::failure(tracks.error());
         for (const auto& track : stage.motion_tracks)
             for (const auto& marker : track.markers)
-                if (marker.signal)
+                if (marker.composition_signal)
                     return graph_error<FeatureContractGraph>(
                         "composition.signal_owner", "Signal markers must have a Composition owner");
     }
@@ -303,16 +303,17 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         for (std::size_t t = 0; t < composition.motion_tracks.size(); ++t)
             for (std::size_t m = 0; m < composition.motion_tracks[t].markers.size(); ++m) {
                 const auto& marker = composition.motion_tracks[t].markers[m];
-                if (marker.signal) {
+                if (marker.composition_signal) {
                     const auto signal = resolve_composition_signal(
-                        composition.contract, defaults.value(), *marker.signal,
+                        composition.contract, defaults.value(), *marker.composition_signal,
                         path + "/motionTracks/" + std::to_string(t) + "/markers/" +
                             std::to_string(m) + "/signal",
                         assets);
                     if (!signal)
                         return Result<FeatureContractGraph, Diagnostics>::failure(signal.error());
-                    append_signal_values(entry.edges, *marker.signal);
-                    append_signal_values(graph.m_composition_signal_roots[id], *marker.signal);
+                    append_signal_values(entry.edges, *marker.composition_signal);
+                    append_signal_values(graph.m_composition_signal_roots[id],
+                                         *marker.composition_signal);
                 }
             }
     }
@@ -325,8 +326,8 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
             return Result<FeatureContractGraph, Diagnostics>::failure(checked.error());
         auto& entry = graph.m_nodes[id];
         for (const auto& marker : track.markers)
-            if (marker.signal)
-                append_signal_values(entry.edges, *marker.signal);
+            if (marker.composition_signal)
+                append_signal_values(entry.edges, *marker.composition_signal);
     }
     for (const auto& [room, mounts] : definitions.room_mounts) {
         std::set<StageMountSlotId> slots;
@@ -440,8 +441,9 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
                     if (owner != definitions.compositions.end())
                         for (const auto& track : owner->second.motion_tracks)
                             for (const auto& marker : track.markers)
-                                if (marker.signal)
-                                    append_signal_values(effective.edges, *marker.signal);
+                                if (marker.composition_signal)
+                                    append_signal_values(effective.edges,
+                                                         *marker.composition_signal);
                 }
                 for (const auto& [name, value] : mounted) {
                     (void)name;
@@ -558,6 +560,13 @@ FeatureContractGraph::mounted_readiness(const StageSnapshot& snapshot) const
         effective.requires_spatial_3d |= stage.space == StageSpace::World3D;
         for (const auto& node : stage.nodes) {
             collect_node(effective, node, node.authored_transform);
+            if (const auto desired = snapshot.desired_motion.find(node.key);
+                desired != snapshot.desired_motion.end()) {
+                if (const auto* binding = std::get_if<BoundStageNodeMotion>(&desired->second);
+                    binding && binding->enabled &&
+                    binding->track.kind == MotionTrackRefKind::Record)
+                    effective.edges.insert(binding->track.id);
+            }
             if (node.composition) {
                 identities.reachable.insert(*node.composition);
                 const auto contract = m_composition_contracts.find(*node.composition);

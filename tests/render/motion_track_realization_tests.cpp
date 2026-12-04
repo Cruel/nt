@@ -232,6 +232,12 @@ TEST_CASE("Ambient Motion Tracks animate transforms, visibility, opacity, and ma
 
     SpatialDefinitions defs;
     const auto stage_id = id<StageId>("stage-ambient");
+    // The authored Composition-compatible record binding must realize exactly
+    // like the inline legacy ambient track, including its clock selection.
+    const auto unscaled_track = *unscaled_node.ambient_motion;
+    defs.motion_tracks.emplace(unscaled_track.id, unscaled_track);
+    unscaled_node.ambient_motion.reset();
+    unscaled_node.motion = StageNodeMotionBinding{unscaled_track.id};
     defs.stages.emplace(stage_id, Stage{stage_id,
                                         StageSpace::Canvas2D,
                                         {camera, gameplay_node, unscaled_node},

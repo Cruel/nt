@@ -407,6 +407,7 @@ private:
                                         node.flatten,
                                         node.grid_mesh,
                                         node.flatten_material,
+                                        node.ambient_motion,
                                         node.inputs,
                                         node.bindings,
                                         node.motion});
@@ -465,7 +466,7 @@ private:
                 for (std::size_t marker_index = 0; marker_index < track->second.markers.size();
                      ++marker_index) {
                     const auto& marker = track->second.markers[marker_index];
-                    if (!marker.signal)
+                    if (!marker.composition_signal)
                         continue;
                     const auto signal_path =
                         record_path(m_definitions.motion_tracks, track->first, "motionTracks") +
@@ -477,8 +478,8 @@ private:
                                        .json_pointer = signal_path});
                         return false;
                     }
-                    auto payload = resolve_composition_signal(*contract, inputs, *marker.signal,
-                                                              signal_path, m_assets);
+                    auto payload = resolve_composition_signal(
+                        *contract, inputs, *marker.composition_signal, signal_path, m_assets);
                     if (!payload) {
                         m_errors = std::move(payload.error());
                         return false;
@@ -914,10 +915,11 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
             const auto& node = entry.effective();
             keys.emplace(key, *occurrence);
             indices.emplace(*occurrence, std::pair{stage_index, mounted.nodes.size()});
-            mounted.nodes.push_back(
-                {key, entry.authored, *occurrence, parent, node.transform, node.canvas,
-                 node.attachments, node.visible, node.canvas_bounds, node.flatten, node.grid_mesh,
-                 node.flatten_material, node.ambient_motion, node.composition, entry.mount_inputs, node.motion});
+            mounted.nodes.push_back({key, entry.authored, *occurrence, parent, node.transform,
+                                     node.canvas, node.attachments, node.visible,
+                                     node.canvas_bounds, node.flatten, node.grid_mesh,
+                                     node.flatten_material, node.ambient_motion, node.composition,
+                                     entry.mount_inputs, node.motion});
         }
         for (const auto& output : stage.outputs) {
             const auto camera = keys.find(StageNodeKey{mount.key, output.camera});

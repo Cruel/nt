@@ -1611,7 +1611,7 @@ Json lower_spatial_authoring_project(const Json& project)
     const auto lower_track = [&](Json& track) {
         if (track.contains("markers"))
             for (auto& marker : track["markers"])
-                if (marker.contains("signal"))
+                if (marker.contains("signal") && marker["signal"].is_object())
                     lower_signal(marker["signal"]);
     };
     const auto lower_node = [&](const auto& self, Json node) -> Json {

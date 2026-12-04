@@ -99,11 +99,20 @@ resolve_node_ambient_motion(const core::StageSnapshot& snapshot, const core::Mou
     using Result =
         core::Result<std::optional<std::pair<core::MotionTrack, core::MotionTrackRefKind>>,
                      core::Diagnostics>;
+    std::optional<core::BoundStageNodeMotion> binding;
     if (const auto desired = snapshot.desired_motion.find(node.key);
         desired != snapshot.desired_motion.end()) {
         if (std::holds_alternative<core::DisabledStageNodeMotion>(desired->second))
             return Result::success(std::nullopt);
-        const auto& bound = std::get<core::BoundStageNodeMotion>(desired->second);
+        binding = std::get<core::BoundStageNodeMotion>(desired->second);
+    } else if (node.motion && node.motion->track) {
+        binding =
+            core::BoundStageNodeMotion{{core::MotionTrackRefKind::Record, *node.motion->track},
+                                       node.motion->enabled,
+                                       node.motion->playback_rate};
+    }
+    if (binding) {
+        const auto& bound = *binding;
         if (!bound.enabled)
             return Result::success(std::nullopt);
         std::optional<core::MotionTrack> track;

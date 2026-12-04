@@ -378,7 +378,9 @@ Schedule schedule_track(const MotionTrack& track)
     for (const auto& marker : track.markers) {
         if (!valid_time(marker.time_ms) || marker.time_ms > track.duration_ms ||
             marker.name.empty() || !names.insert(marker.name).second ||
-            (marker.signal && (track.loop != MotionTrackLoop::Once || marker.payload)) ||
+            (marker.signal && marker.signal->empty()) ||
+            (marker.composition_signal &&
+             (track.loop != MotionTrackLoop::Once || marker.payload || marker.signal)) ||
             (marker.payload && std::holds_alternative<double>(*marker.payload) &&
              !std::isfinite(std::get<double>(*marker.payload)))) {
             schedule.fail("motion.invalid_marker", "Invalid Motion Track marker");
@@ -634,7 +636,8 @@ Result<MotionTrackSample, Diagnostics> evaluate_motion_track(const MotionTrack& 
 bool motion_track_has_routable_markers(const MotionTrack& track) noexcept
 {
     return std::ranges::any_of(track.markers, [](const MotionMarker& marker) {
-        return marker.signal.has_value() && !marker.signal->empty();
+        return (marker.signal.has_value() && !marker.signal->empty()) ||
+               marker.composition_signal.has_value();
     });
 }
 
@@ -646,7 +649,7 @@ std::vector<MotionMarkerCrossing> collect_motion_marker_crossings(const MotionTr
     std::vector<MotionMarkerCrossing> crossings;
     for (std::size_t index = 0; index < track.markers.size(); ++index) {
         const auto& marker = track.markers[index];
-        if (!marker.signal || marker.signal->empty())
+        if ((!marker.signal || marker.signal->empty()) && !marker.composition_signal)
             continue;
         const bool in_window = include_start
                                    ? (marker.time_ms >= 0 && marker.time_ms <= current_ms)

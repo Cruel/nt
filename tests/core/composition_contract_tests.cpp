@@ -308,10 +308,15 @@ TEST_CASE("Selected standalone Motion Track signals require their Composition co
         {500,
          "halfway",
          {},
+         {},
          CompositionSignalEmission{"finished", {{"value", CompositionInputReference{"value"}}}}});
+    CHECK(motion_track_has_routable_markers(track));
+    const auto crossings = collect_motion_marker_crossings(track, 0, 500, false);
+    REQUIRE(crossings.size() == 1);
+    CHECK(crossings.front().marker.composition_signal == track.markers.front().composition_signal);
     definitions.motion_tracks.emplace(regular, track);
     track.id = invalid;
-    track.markers.front().signal->name = "unknown";
+    track.markers.front().composition_signal->name = "unknown";
     definitions.motion_tracks.emplace(invalid, track);
     StageNode node{.id = id<StageNodeId>("body")};
     node.bindings.emplace("motion.track", "motion");

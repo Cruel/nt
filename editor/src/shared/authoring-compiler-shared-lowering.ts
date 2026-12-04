@@ -382,7 +382,9 @@ export function lowerSpatialAuthoringProject(
         ? {
             markers: markers.map(({ signal, ...marker }) => ({
               ...marker,
-              ...(signal ? { signal: lowerSignal(signal) } : {}),
+              ...(signal
+                ? { signal: typeof signal === 'string' ? signal : lowerSignal(signal) }
+                : {}),
             })),
           }
         : {}),

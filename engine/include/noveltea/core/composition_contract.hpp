@@ -8,8 +8,6 @@
 
 namespace noveltea::core {
 
-using MotionTrackId = StrongId<struct MotionTrackIdTag>;
-
 enum class CompositionInputKind {
     Boolean,
     Integer,

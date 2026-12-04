@@ -939,10 +939,16 @@ std::optional<MotionTrack> motion_track(Decoder& decoder, const Json& value,
                     motion_time(decoder, marker, p, "timeMs"), std::move(*name), {}, std::nullopt};
                 if (const auto* signal = field(marker, "signal")) {
                     const auto sp = pointer_child(p, "signal");
-                    auto decoded_signal = decoder.string(*signal, sp, true);
-                    if (!decoded_signal)
-                        return std::nullopt;
-                    result.signal = std::move(*decoded_signal);
+                    if (signal->is_string()) {
+                        auto decoded_signal = decoder.string(*signal, sp, true);
+                        if (!decoded_signal)
+                            return std::nullopt;
+                        result.signal = std::move(*decoded_signal);
+                    } else {
+                        result.composition_signal = composition_signal(decoder, *signal, sp);
+                        if (!result.composition_signal)
+                            return std::nullopt;
+                    }
                 }
                 if (const auto* payload = field(marker, "payload")) {
                     const auto pp = pointer_child(p, "payload");
@@ -962,9 +968,6 @@ std::optional<MotionTrack> motion_track(Decoder& decoder, const Json& value,
                     else
                         decoder.error(k_code_type, "Expected a scalar marker payload.", pp);
                 }
-                if (const auto* signal = field(marker, "signal"))
-                    result.signal =
-                        composition_signal(decoder, *signal, pointer_child(p, "signal"));
                 return result;
             });
         if (decoded)

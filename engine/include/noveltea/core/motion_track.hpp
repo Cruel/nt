@@ -140,7 +140,10 @@ struct MotionMarker {
     std::int64_t time_ms;
     std::string name;
     std::optional<std::variant<bool, std::int64_t, double, std::string>> payload;
-    std::optional<CompositionSignalEmission> signal = std::nullopt;
+    // Legacy Stage Motion cue route from #679. Typed Composition emissions
+    // retain their payload construction separately until signal routing.
+    std::optional<std::string> signal = std::nullopt;
+    std::optional<CompositionSignalEmission> composition_signal = std::nullopt;
     bool operator==(const MotionMarker&) const = default;
 };
 struct MotionMarkerCrossing {
