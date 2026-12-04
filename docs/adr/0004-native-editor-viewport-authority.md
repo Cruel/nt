@@ -172,6 +172,46 @@ Phase 1 introduces `ViewportEditOverlay` for all new spatial/3D Stages while fre
     overlays and hover active, and render the live numeric drag badge in React over
     `StageViewportInputSurface` from the existing throttled drag readout stream.
 
+## Accepted refinement after physical-display testing (#696–#698, 2026-12-04)
+
+Status: accepted design, pending implementation and renewed #695 certification.
+
+- **Native viewport authority includes the built-in Settings demonstration.** Reuse the same
+  WASM/bgfx preview host, focused document realization, input path, overlay renderer, picker
+  and gesture math for an application-owned demonstration scene as for Project viewports.
+  A separately admitted built-in preview source uses the existing loopback and typed transport
+  without a fake Project session, without changing Project asset authority, and without taking
+  another viewport's lease. Its completed gestures update a temporary local document/revision,
+  not CommandBus or Project history. This accepts the cost of a lazily instantiated native
+  preview rather than maintain a second TypeScript rendering/interaction implementation
+  that would drift from the real editor. Suspend hidden hosts and release the demonstration
+  host on category exit; extend shared infrastructure narrowly, not a general demo framework.
+- **Authored geometry, visible handle geometry, and interaction geometry have distinct
+  responsibilities.** Native gizmo picking admits deliberate, generous handle regions instead
+  of requiring visible triangle intersection for every hit. Preserve direct visible-hit
+  precedence, deterministic proximity/depth ordering and grazing/representability protections;
+  shafts are guides, not acquisition targets. Positive effective-coordinate axes no longer
+  flip toward the camera. Hover and gesture admission use the same picker and an optional
+  demonstration-only diagnostic shows its real hit regions. The Q tool is named Transform
+  and combines Move and Rotate, including interactive view-axis roll. These decisions
+  supersede the original #688/#692 flip and exact-mesh-only acquisition requirements.
+- **Selection bounds complement silhouettes rather than replace them.** Preserve depth-aware
+  silhouettes and their state/ownership distinctions; offer user-selectable oriented
+  bounds (including subdued hidden edges and aggregate selected hierarchy-root bounds) or
+  both, with no change to authored geometry or scene picking. This revises #688's
+  bounds-as-fallback-only decision based on display ergonomics.
+- **Viewport preferences are application-owned, not authored Project data.** React owns
+  preference persistence and settings controls; native owns presentation and picking.
+  Update style without document replacement, resource staging or per-sample main IPC;
+  admitted gestures retain their frozen interaction basis. Share the same preferences
+  between the built-in preview and real Stage/Composition/future Room consumers. Keep
+  diagnostic hit-region display transient and preview-local. Exact defaults, ranges and
+  testable interaction contracts live in #696–#698; current behavior documentation is
+  updated on implementation.
+- Group rotation and scale remain deferred (#699); multi-selection stays atomic centroid
+  World Move. No new runtime/player capabilities or schema changes to authored content.
+  #695 must be recertified after #696–#698 and maintainer Linux + WSLg sign-off before #684.
+
 ## Considered Options
 
 - **Continue extending `AUTHORING_WEBGL_RENDERER` in TypeScript/WebGL2:** Rejected because
