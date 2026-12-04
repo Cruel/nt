@@ -1942,7 +1942,8 @@ FocusedPreviewPresenter::prepare_room_state(
         placements.push_back(
             {decoded_id<core::RoomPlacementId>(placement.id),
              bounds(placement.bounds),
-             {.layout = placement.layout_id
+             {.label = std::nullopt,
+              .layout = placement.layout_id
                             ? std::optional{decoded_id<core::LayoutId>(*placement.layout_id)}
                             : std::nullopt,
               .layout_order = placement.layout_order}});

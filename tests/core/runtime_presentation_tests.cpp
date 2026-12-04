@@ -1473,12 +1473,9 @@ TEST_CASE("runtime and focused Room hotspot projection preserve semantic eligibi
     // Its bounded resource catalog must still lower the same visible geometry and Regions.
     const auto* definition = project.find_room(id<RoomId>("start"));
     REQUIRE(definition);
-    auto placements = definition->placements;
-    placements.push_back({id<RoomPlacementId>("layout-slot"),
-                          {.1, .2, .3, .4},
-                          {.layout = id<LayoutId>("fixture-layout")}});
     const RoomStageGeometry geometry{&definition->presentation_space, definition->anchors,
-                                     placements, definition->hotspots, definition->overlays};
+                                     definition->placements, definition->hotspots,
+                                     definition->overlays};
     const RoomStageCatalog catalog{
         {1920, 1080},
         {},
@@ -1506,8 +1503,12 @@ TEST_CASE("runtime and focused Room hotspot projection preserve semantic eligibi
     REQUIRE(placeholder != stage.nodes.end());
     REQUIRE(placeholder->canvas_bounds);
     CHECK(placeholder->attachments.empty());
-    CHECK(placeholder->canvas_bounds->width == Catch::Approx(576));
-    CHECK(placeholder->canvas_bounds->height == Catch::Approx(432));
+    // The golden interaction fixture already contains key-placement,
+    // with a Layout reference and a normalized 0.2 x 0.2 rectangle.
+    CHECK(placeholder->authored.path ==
+          StageNodePath{id<StageNodeId>("placement-13-key-placement")});
+    CHECK(placeholder->canvas_bounds->width == Catch::Approx(384));
+    CHECK(placeholder->canvas_bounds->height == Catch::Approx(216));
     std::size_t regions = 0;
     bool alpha_region = false;
     for (const auto& node : stage.nodes) {
