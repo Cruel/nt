@@ -352,6 +352,11 @@ void Renderer::shutdown()
     m_geometry->reset_direct_canvas();
     m_stage_surfaces->shutdown();
     if (m_initialized) {
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+        if (bgfx::isValid(bgfx::ProgramHandle{m_editor_gizmo_program}))
+            bgfx::destroy(bgfx::ProgramHandle{m_editor_gizmo_program});
+        m_editor_gizmo_program = UINT16_MAX;
+#endif
         destroy_text();
         m_world_composition->shutdown();
         m_geometry->shutdown(m_assets);

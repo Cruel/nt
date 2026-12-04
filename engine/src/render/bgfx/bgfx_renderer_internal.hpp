@@ -20,7 +20,12 @@ inline constexpr bgfx::ViewId render_view_capacity = 1024;
 inline constexpr bgfx::ViewId stage_producer_capacity = 24;
 inline constexpr bgfx::ViewId stage_producer_begin =
     presentation_view_base - 2 * stage_producer_capacity;
-static_assert(presentation_view_base + 255 < render_view_capacity);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+inline constexpr bgfx::ViewId editor_gizmo_view_count = 8;
+#else
+inline constexpr bgfx::ViewId editor_gizmo_view_count = 0;
+#endif
+static_assert(presentation_view_base + 255 + editor_gizmo_view_count < render_view_capacity);
 [[nodiscard]] constexpr bgfx::ViewId layout_surface_first_view(std::uint16_t slot) noexcept
 {
     return layout_surface_view_begin + slot * layout_surface_views_per_producer;
@@ -65,15 +70,18 @@ enum ViewId : bgfx::ViewId {
     ViewFullGamePostprocessBegin = presentation_view_base + 238,
     ViewFullGamePostprocessEnd = presentation_view_base + 241,
     ViewFullGamePostprocessComposite = ViewFullGamePostprocessBegin,
-    ViewRmlDebugBegin = presentation_view_base + 242,
-    ViewRmlDebugEnd = presentation_view_base + 247,
-    ViewRmlDebuggerHostBegin = presentation_view_base + 248,
-    ViewRmlDebuggerHostEnd = presentation_view_base + 254,
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    ViewEditorGizmoBegin = presentation_view_base + 242,
+#endif
+    ViewRmlDebugBegin = presentation_view_base + 242 + editor_gizmo_view_count,
+    ViewRmlDebugEnd = presentation_view_base + 247 + editor_gizmo_view_count,
+    ViewRmlDebuggerHostBegin = presentation_view_base + 248 + editor_gizmo_view_count,
+    ViewRmlDebuggerHostEnd = presentation_view_base + 254 + editor_gizmo_view_count,
     // Capture suppresses the debug plane, freeing these views for resize/readback.
-    ViewScreenshotResize = presentation_view_base + 253,
-    ViewScreenshotReadback = presentation_view_base + 254,
-    ViewScreenshotPresent = presentation_view_base + 255,
-    ViewDebugUI = presentation_view_base + 255,
+    ViewScreenshotResize = presentation_view_base + 253 + editor_gizmo_view_count,
+    ViewScreenshotReadback = presentation_view_base + 254 + editor_gizmo_view_count,
+    ViewScreenshotPresent = presentation_view_base + 255 + editor_gizmo_view_count,
+    ViewDebugUI = presentation_view_base + 255 + editor_gizmo_view_count,
     ViewGameLayerBackground = ViewWorldTargetBackground,
     ViewGameLayerMain = ViewWorldTargetContent,
     ViewTextLab = ViewGameUiUnderlay,

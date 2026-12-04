@@ -4454,6 +4454,9 @@ void Engine::Impl::render()
     StageDrawPlan current_stage_plan;
     std::optional<StageDrawPlan> source_stage_plan;
     bool stage_passes_ready = true;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    EditorWorldOverlayFrame editor_overlay;
+#endif
     if (stage_visible) {
         if (const auto revision = stage_backend.revision()) {
             const auto target_revision =
@@ -4489,8 +4492,10 @@ void Engine::Impl::render()
             if (stage_passes_ready && &stage_backend == &m_focused_stage &&
                 focused_stage_edit_active() && m_focused_stage_overlay->world) {
                 const auto* frame = tooling_stage_frame ? &*tooling_stage_frame : stage_frame;
-                if (frame)
-                    m_renderer.set_editor_world_overlays(m_focused_stage_overlay->world(*frame));
+                if (frame) {
+                    editor_overlay = m_focused_stage_overlay->world(*frame);
+                    m_renderer.set_editor_world_overlays(std::move(editor_overlay.outputs));
+                }
             }
 #endif
             auto admitted =
@@ -4600,6 +4605,9 @@ void Engine::Impl::render()
                 m_renderer.draw_stage_canvas(batch,
                                              {0, 0, frame->viewport.width, frame->viewport.height},
                                              WorldCompositionPass::GameUiUnderlay);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+                m_renderer.draw_editor_gizmos(editor_overlay.gizmos);
+#endif
             }
         }
     }
@@ -5154,7 +5162,12 @@ void EngineTooling::clear_focused_stage_samples(Engine& engine) noexcept
 
 bool EngineTooling::set_focused_stage_overlay(Engine& engine, std::uint64_t generation,
                                               std::string_view lease_id,
-                                              FocusedStageOverlayDraw draw)
+                                              FocusedStageOverlayDraw draw
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+                                              ,
+                                              FocusedStageWorldOverlayDraw world
+#endif
+)
 {
     const auto view = focused_stage_view(engine);
     if (!view || view->generation != generation || lease_id.empty() || !draw)
@@ -5165,13 +5178,18 @@ bool EngineTooling::set_focused_stage_overlay(Engine& engine, std::uint64_t gene
         registered->generation = generation;
         registered->draw = std::move(draw);
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
-        registered->world = {};
+        registered->world = std::move(world);
 #endif
         return true;
     }
     registered.emplace(Engine::Impl::FocusedStageOverlayRegistration{
         generation, view->project_instance_id, view->record_id, std::string(lease_id),
-        std::move(draw)});
+        std::move(draw)
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+            ,
+        std::move(world)
+#endif
+    });
     engine.m_impl->m_focused_stage_input.cancel();
     engine.m_impl->m_runtime_ui.cancel_layout_surface_pointer();
     engine.m_impl->m_runtime_ui.cancel_mouse_input();
@@ -5192,21 +5210,6 @@ void EngineTooling::clear_focused_stage_overlay(Engine& engine) noexcept
 {
     engine.m_impl->m_focused_stage_overlay.reset();
 }
-
-#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
-bool EngineTooling::set_focused_stage_world_overlay(Engine& engine, std::uint64_t generation,
-                                                    std::string_view lease_id,
-                                                    FocusedStageWorldOverlayDraw world,
-                                                    FocusedStageOverlayDraw screen)
-{
-    if (!world || !screen ||
-        !set_focused_stage_overlay(engine, generation, lease_id, std::move(screen)))
-        return false;
-    auto& registered = *engine.m_impl->m_focused_stage_overlay;
-    registered.world = std::move(world);
-    return true;
-}
-#endif
 
 const RealizedStageFrame* EngineTooling::focused_stage_sampled_frame(const Engine& engine)
 {

@@ -74,7 +74,8 @@ function(noveltea_collect_shader_inputs source_dir out_var)
         "${source_dir}/varying.def.sc"
         "${source_dir}/world/varying.def.sc")
     if(NOVELTEA_SHADER_SET STREQUAL "editor")
-        list(APPEND _inputs "${_cmake_dir}/NovelTeaEditorShaderManifest.cmake")
+        list(APPEND _inputs "${_cmake_dir}/NovelTeaEditorShaderManifest.cmake"
+            "${source_dir}/editor/varying.def.sc")
     endif()
     list(LENGTH NOVELTEA_SHADER_PROGRAMS _len)
     math(EXPR _last "${_len} - 1")

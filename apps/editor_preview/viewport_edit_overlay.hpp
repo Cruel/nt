@@ -123,12 +123,14 @@ public:
     [[nodiscard]] bool begin_world_move(const core::MountedStage& stage,
                                         const core::WorldStageOutputFrame& output,
                                         core::StageOccurrenceId occurrence, Vec2 pointer,
-                                        std::uint64_t generation, EditOperation operation = {});
+                                        std::uint64_t generation, EditOperation operation = {},
+                                        std::optional<Vec3> shared_anchor = {});
     [[nodiscard]] bool begin_world_group_move(const core::MountedStage& stage,
                                               const core::WorldStageOutputFrame& output,
                                               std::span<const core::StageOccurrenceId> occurrences,
                                               Vec2 pointer, std::uint64_t generation,
-                                              EditAxis axis = EditAxis::Free);
+                                              EditAxis axis = EditAxis::Free,
+                                              bool geometric = false);
     [[nodiscard]] bool update(Vec2 pointer, std::uint64_t generation);
     [[nodiscard]] core::StageTransformSamples samples(std::uint64_t generation) const;
     [[nodiscard]] std::optional<Move> release(std::uint64_t generation);
@@ -164,6 +166,8 @@ public:
         return !m_drags.empty() && m_drags.front().world_frame &&
                m_drags.front().world_frame->local_fallback;
     }
+    [[nodiscard]] std::optional<EditorGizmoMesh>
+    rotation_sweep(const core::WorldStageOutputFrame& output) const;
 
 private:
     std::optional<core::CompositionId> m_composition_owner;
@@ -193,6 +197,8 @@ private:
         std::optional<core::Quaternion> rotation;
         bool planar_handle = false;
         std::optional<WorldGestureFrame> world_frame;
+        float angle_degrees = 0;
+        bool grazing_rotation = false;
     };
     [[nodiscard]] static bool update_drag(Drag& drag, Vec2 pointer);
     [[nodiscard]] static core::TransformOverride sample_drag(const Drag& drag);

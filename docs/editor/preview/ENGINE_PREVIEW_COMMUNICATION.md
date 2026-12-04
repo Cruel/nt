@@ -707,6 +707,30 @@ never modifies committed gameplay input geometry, and does not allocate
 replacement textures. Empty bounds and Room placement Layout placeholders
 are drawn as editor-only frames, not as gameplay attachments.
 
+World3D defaults to Select (combined Move and Rotate); its explicit Move,
+Rotate, and Scale tools expose native indexed arrow, planar, ring, and cube
+handles. The editor derives size from the evaluated camera's clip-space
+depth and reference viewport, independent of perspective/orthographic
+zoom and the framebuffer's device-pixel ratio. Native ray/triangle
+intersections use the submitted geometry for depth ordering, with a
+camera-facing capsule chain for grazing rotation rings. Center handles
+take precedence and equal-depth overlaps are resolved deterministically.
+The selected hierarchy's centroid is the group Move anchor; Rotate and
+Scale handles are not emitted for multiple selected nodes. The disposable
+gesture retains the camera and admitted authored TRS frame, not a copy of
+the output's draw list, and planar moves, axis scale, and rotation-ring
+samples remain in that frame until release or cancellation.
+
+The editor-only renderer accepts indexed mesh draw lists through a narrow
+compile-gated submission seam. Eight dedicated depth-cleared views precede
+debug and screenshot readback, with no editor Render Surface allocation.
+Later opaque World viewport outputs clip earlier gizmo draws; the highest
+ordered visible draws win if the view budget is exhausted. The
+`editor_gizmo` shader is loaded lazily from the isolated editor shader
+tree and is not a runtime asset. Hover highlighting follows the same
+lease-correlated pointer path as cursor feedback, including explicit
+clear on pointer leave. Preview unregisters the overlay draw callbacks.
+
 The host accepts project-local Image Asset, Animation and Composition drags.
 It forwards normalized host coordinates with the record identity through
 the lease-scoped input channel. The widget invokes

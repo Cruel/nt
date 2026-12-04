@@ -92,7 +92,7 @@ export function StageEditor({
     bounds?: ViewportBounds;
   } | null>(null);
   const [, queueChanged] = useState(0);
-  const [tool, setTool] = useState<NonNullable<StageViewportEditConfig['tool']>>('move');
+  const [tool, setTool] = useState<NonNullable<StageViewportEditConfig['tool']>>('select');
   const [axis, setAxis] = useState<NonNullable<StageViewportEditConfig['axis']>>('free');
   const [showGrid, setShowGrid] = useState(true);
   const [orientation, setOrientation] =
@@ -104,7 +104,8 @@ export function StageEditor({
         .detail;
       if (
         tabId !== tab.id ||
-        (requested !== 'move' &&
+        (requested !== 'select' &&
+          requested !== 'move' &&
           requested !== 'rotate' &&
           requested !== 'scale' &&
           requested !== 'pivot')
@@ -555,7 +556,7 @@ export function StageEditor({
                   Grid
                 </button>
               )}
-              {(['move', 'rotate', 'scale', 'pivot'] as const).map((value) => (
+              {(['select', 'move', 'rotate', 'scale', 'pivot'] as const).map((value) => (
                 <button
                   key={value}
                   type="button"

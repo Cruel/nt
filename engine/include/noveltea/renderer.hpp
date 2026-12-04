@@ -3,6 +3,9 @@
 #include "noveltea/platform.hpp"
 #include "noveltea/render_diagnostics.hpp"
 #include "noveltea/render/quad_batch.hpp"
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+#include "noveltea/render/editor_gizmo.hpp"
+#endif
 #include "noveltea/render/stage_surface_pass.hpp"
 #include "noveltea/render/material.hpp"
 #include "noveltea/render/rasterization_policy.hpp"
@@ -140,6 +143,9 @@ public:
 
     void draw_2d(const QuadBatch& batch);
     void draw_world_2d(const QuadBatch& batch, WorldCompositionPass pass, float opacity = 1.0f);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    void draw_editor_gizmos(std::span<const EditorGizmoDraw> draws);
+#endif
     // All commands for an ordered Stage output share the same view. Scissor
     // is evaluated in the world raster rather than the native UI raster.
     void draw_stage_canvas(const QuadBatch& batch, Rect logical_viewport, WorldCompositionPass pass,
@@ -288,6 +294,9 @@ private:
     RasterScissor current_ui_raster_scissor() const;
 
     const assets::AssetManager* m_assets = nullptr;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    std::uint16_t m_editor_gizmo_program = UINT16_MAX;
+#endif
     const ShaderMaterialProject* m_shader_materials = nullptr;
     assets::AssetLeaseLookupScope m_asset_lease_lookup_scope =
         assets::AssetLeaseLookupScope::Runtime;

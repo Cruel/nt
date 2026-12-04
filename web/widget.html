@@ -147,7 +147,7 @@
         const config=configuration;
         const ok=Module.ccall('noveltea_viewport_edit_configure','number',
           ['string','string','string','string','string','string','string','string','number'],
-          config ? [config.projectInstanceId,config.recordId,config.revision,JSON.stringify(config.selectionPaths || config.selectionPath || config.nodePath),config.tool||'move',config.axis||'free',config.routeId,config.orientation||'world',config.showGrid===false?0:1] : ['','','','[]','move','free','','world',1]);
+          config ? [config.projectInstanceId,config.recordId,config.revision,JSON.stringify(config.selectionPaths || config.selectionPath || config.nodePath),config.tool||'select',config.axis||'free',config.routeId,config.orientation||'world',config.showGrid===false?0:1] : ['','','','[]','select','free','','world',1]);
         if (!ok && config) throw new Error('Native Stage revision no longer matches the Edit configuration.');
       }
       cancelStageDrag();
@@ -273,10 +273,15 @@
         return;
       }
       if (paths.length>1) {
+        const worldGroup=config.space==='world-3d';
+        if (worldGroup && Module.ccall('noveltea_viewport_edit_begin_group','number',
+            ['number','number','string'],[x,y,config.axis||'free'])) {
+          groupPaths=paths;
+        } else {
         const picked=pick();
         if (picked.length && paths.some(path=>stagePathEqual(path,picked))) {
           // A failed group admission must never fall back to moving just one member.
-          if (config.tool && config.tool!=='move') return;
+          if (worldGroup || (config.tool && config.tool!=='move' && config.tool!=='select')) return;
           if (!Module.ccall('noveltea_viewport_edit_begin_group','number',
               ['number','number','string'],[x,y,config.axis||'free'])) return;
           groupPaths=paths;
@@ -286,10 +291,11 @@
         } else {
           nodePath=picked;
         }
+        }
       }
       const begin = (path) => path.length && Module.ccall('noveltea_viewport_edit_begin', 'number',
         ['string', 'string', 'string', 'string', 'number', 'number', 'string', 'string'],
-        [config.projectInstanceId, config.recordId, config.revision, JSON.stringify(path), x, y, config.tool || 'move', config.axis || 'free']);
+        [config.projectInstanceId, config.recordId, config.revision, JSON.stringify(path), x, y, config.tool || 'select', config.axis || 'free']);
       let started = groupPaths ? 1 : begin(nodePath);
       if (!started) {
         if (nativeExportAvailable('noveltea_viewport_edit_pick')) {
@@ -442,6 +448,12 @@
       if (message.kind === 'fly') {
         if (Array.isArray(message.delta) && message.delta.length === 3 && message.delta.every(v=>Number.isFinite(v)&&Math.abs(v)<=1))
           navigateStageCamera('fly',stageNavigation?.point || stageLastPointer,...message.delta);
+        return true;
+      }
+      if (message.kind === 'hover-clear') {
+        if (nativeExportAvailable('noveltea_viewport_edit_hover'))
+          Module.ccall('noveltea_viewport_edit_hover','string',
+            ['number','number','number'],[-1,-1,0]);
         return true;
       }
       const point = message.point;

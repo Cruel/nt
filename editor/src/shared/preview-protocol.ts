@@ -32,7 +32,7 @@ export interface StageViewportEditConfig {
   selectionPath?: string[];
   selectionPaths?: string[][];
   space?: 'canvas-2d' | 'world-3d';
-  tool?: 'move' | 'rotate' | 'scale' | 'pivot';
+  tool?: 'select' | 'move' | 'rotate' | 'scale' | 'pivot';
   orientation?: 'local' | 'world';
   axis?: 'free' | 'x' | 'y' | 'z';
   hostInput?: boolean;
@@ -67,6 +67,7 @@ export type StageViewportInput = {
     }
   | { kind: 'drop'; point: [number, number]; record: CanvasDropRecord }
   | { kind: 'fly'; delta: [number, number, number] }
+  | { kind: 'hover-clear' }
   | { kind: 'cancel' }
   | { kind: 'hover-clear' }
 );
@@ -293,7 +294,7 @@ function isStageViewportEditConfig(value: unknown): value is StageViewportEditCo
     (value.selectionPaths === undefined || isViewportPaths(value.selectionPaths, true)) &&
     (value.tool === undefined ||
       (typeof value.tool === 'string' &&
-        ['move', 'rotate', 'scale', 'pivot'].includes(value.tool))) &&
+        ['select', 'move', 'rotate', 'scale', 'pivot'].includes(value.tool))) &&
     (value.axis === undefined ||
       (typeof value.axis === 'string' && ['free', 'x', 'y', 'z'].includes(value.axis)))
   );

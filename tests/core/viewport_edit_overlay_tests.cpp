@@ -845,6 +845,144 @@ TEST_CASE("World TRS eligibility is operation-specific, including reflected ance
     CHECK_FALSE(world_gesture_frame(singular, {}, {EditTool::Move, EditAxis::Free}));
 }
 
+TEST_CASE("World gizmo geometry and picking share camera depth and screen size", "[viewport-edit]")
+{
+    using namespace noveltea::editor_preview;
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("world");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.transform.position = {0, 0, 12};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, .1f, 100}});
+    StageNode mesh{.id = id<StageNodeId>("mesh")};
+    mesh.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Box});
+    source.stages.emplace(stage_id, Stage{stage_id,
+                                          StageSpace::World3D,
+                                          {camera, mesh},
+                                          {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                      id<StageMountSlotId>("main")},
+                     stage_id};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mount}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto& stage = snapshot.stages.front();
+    auto output = evaluate_world_output(stage, snapshot.outputs.front(), {0, 0, 300, 300}, {});
+    REQUIRE(output);
+    auto frame = output.value();
+    const auto handle_at = [](const auto& handles, EditTool tool, EditAxis axis) {
+        return std::ranges::find_if(handles, [&](const auto& h) {
+            return h.operation.tool == tool && h.operation.axis == axis;
+        });
+    };
+    const auto pick = [&](const auto& handles, Vec2 point) {
+        const auto ray = camera_ray(frame.projection, frame.camera_world, frame.viewport, point);
+        REQUIRE(ray);
+        return pick_world_gizmo(handles, *ray);
+    };
+    const auto check_size = [&] {
+        const auto handles = world_gizmo(frame, {}, identity_matrix, {}, {EditTool::Move});
+        const auto x = handle_at(handles, EditTool::Move, EditAxis::X);
+        REQUIRE(x != handles.end());
+        CHECK(handle_at(handles, EditTool::Move, EditAxis::Z) == handles.end());
+        CHECK(handle_at(handles, EditTool::Move, EditAxis::XZ) == handles.end());
+        float right = 0;
+        for (const auto& vertex : x->mesh.vertices) {
+            const auto p = project_world_point(frame, vertex.position);
+            REQUIRE(p);
+            right = std::max(right, p->x);
+        }
+        CHECK(right == Approx(222).margin(2));
+        const auto axis = pick(handles, {210, 150});
+        REQUIRE(axis);
+        CHECK(axis->axis == EditAxis::X);
+        const auto center = pick(handles, {150, 150});
+        REQUIRE(center);
+        CHECK(center->axis == EditAxis::Free);
+        const auto plane = pick(handles, {174, 126});
+        REQUIRE(plane);
+        CHECK(plane->axis == EditAxis::XY);
+    };
+    check_size();
+    frame.camera_world[14] = 24;
+    auto matrices = camera_matrices(frame.projection, frame.camera_world, frame.viewport);
+    REQUIRE(matrices);
+    frame.matrices = *matrices;
+    check_size();
+    frame.projection = Orthographic3D{10, .1f, 100};
+    matrices = camera_matrices(frame.projection, frame.camera_world, frame.viewport);
+    REQUIRE(matrices);
+    frame.matrices = *matrices;
+    check_size();
+    const auto select = world_gizmo(frame, {}, identity_matrix, {}, {EditTool::Select});
+    CHECK(handle_at(select, EditTool::Move, EditAxis::X) != select.end());
+    CHECK(handle_at(select, EditTool::Rotate, EditAxis::X) != select.end());
+    CHECK(handle_at(select, EditTool::Move, EditAxis::Free) == select.end());
+    const auto rotate = world_gizmo(frame, {}, identity_matrix, {}, {EditTool::Rotate});
+    CHECK(handle_at(rotate, EditTool::Rotate, EditAxis::View) != rotate.end());
+    const auto ring = pick(rotate, {150, 150});
+    // The camera-facing part of a grazing ring projects through the pivot.
+    REQUIRE(ring);
+    CHECK(ring->tool == EditTool::Rotate);
+    for (const auto& h : select) {
+        CHECK_FALSE(h.mesh.vertices.empty());
+        CHECK_FALSE(h.mesh.indices.empty());
+        CHECK(h.mesh.indices.size() % 3 == 0);
+        for (const auto index : h.mesh.indices)
+            REQUIRE(index < h.mesh.vertices.size());
+    }
+    // Same geometric depth is resolved deterministically, then a closer
+    // handle wins regardless of priority, and the center wins unconditionally.
+    const auto make = [&](float z, int priority, EditAxis axis, bool foremost = false) {
+        GizmoHandle h{{EditTool::Move, axis}, {}, priority};
+        h.mesh.foremost = foremost;
+        h.mesh.vertices = {
+            {{-1, -1, z}, {0, 0, 1}, {}}, {{1, -1, z}, {0, 0, 1}, {}}, {{0, 1, z}, {0, 0, 1}, {}}};
+        h.mesh.indices = {0, 1, 2};
+        return h;
+    };
+    std::array overlapping{make(0, 5, EditAxis::Y), make(0, 4, EditAxis::X)};
+    REQUIRE(pick(overlapping, {150, 150}));
+    CHECK(pick(overlapping, {150, 150})->axis == EditAxis::X);
+    overlapping[0] = make(1, 5, EditAxis::Y);
+    CHECK(pick(overlapping, {150, 150})->axis == EditAxis::Y);
+    overlapping[1] = make(-1, 0, EditAxis::Free, true);
+    CHECK(pick(overlapping, {150, 150})->axis == EditAxis::Free);
+
+    const auto* node = occurrences.resolve(StageNodeKey{mount.key, {{}, {mesh.id}}});
+    REQUIRE(node);
+    ViewportEditOverlay overlay;
+    REQUIRE(overlay.begin_world_move(stage, frame, node->occurrence, {174, 126}, 1,
+                                     {EditTool::Move, EditAxis::XY, EditOrientation::World, true}));
+    REQUIRE(overlay.update({204, 96}, 1));
+    const auto moved = overlay.samples(1).at(node->occurrence).position;
+    REQUIRE(moved);
+    CHECK(moved->x == Approx(1));
+    CHECK(moved->y == Approx(1));
+    CHECK(moved->z == Approx(0));
+    overlay.cancel();
+    REQUIRE(
+        overlay.begin_world_move(stage, frame, node->occurrence, {202, 150}, 2,
+                                 {EditTool::Rotate, EditAxis::Z, EditOrientation::World, true}));
+    REQUIRE(overlay.update({150, 98}, 2));
+    const auto rotation = overlay.samples(2).at(node->occurrence).rotation;
+    REQUIRE(rotation);
+    CHECK(authored_euler(*rotation).z == Approx(90).margin(.01));
+    const auto sweep = overlay.rotation_sweep(frame);
+    REQUIRE(sweep);
+    CHECK_FALSE(sweep->indices.empty());
+    CHECK(sweep->foremost);
+    const std::array clips{Rect{0, 0, 300, 300}};
+    const auto visible = subtract_gizmo_viewport(clips, {100, 100, 100, 100});
+    REQUIRE(visible.size() == 4);
+    float area = 0;
+    for (const auto& clip : visible) {
+        CHECK_FALSE(clip.contains({150, 150}));
+        area += clip.width * clip.height;
+    }
+    CHECK(area == Approx(80000));
+    CHECK(subtract_gizmo_viewport(clips, {0, 0, 300, 300}).empty());
+}
+
 TEST_CASE("Workspace cameras are view-only and orbit around a fixed target", "[viewport-edit]")
 {
     Fixture fixture;

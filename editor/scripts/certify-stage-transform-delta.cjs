@@ -685,6 +685,27 @@ async function main() {
     }
     return count;
   };
+  const gizmoPixels = async (highlight = false) => {
+    const image = await win.webContents.capturePage();
+    const bitmap = image.toBitmap();
+    const { width, height } = image.getSize();
+    let count = 0;
+    for (let i = 0; i < bitmap.length; i += 4) {
+      const b = bitmap[i],
+        g = bitmap[i + 1],
+        r = bitmap[i + 2];
+      const x = (i / 4) % width;
+      const y = Math.floor(i / 4 / width);
+      if (Math.abs(x - width / 2) > 60 || Math.abs(y - height / 2) > 60) continue;
+      if (
+        highlight
+          ? r > 145 && g > 125 && b < g * 0.65 && r >= g
+          : (r > 130 && g < r * 0.6 && b < r * 0.6) || (g > 130 && r < g * 0.6 && b < g * 0.6)
+      )
+        count++;
+    }
+    return count;
+  };
   const waitForPixels = async (predicate, label, readPixels = cyanPixels) => {
     for (let i = 0; i < 50; i++) {
       const count = await readPixels();
@@ -765,10 +786,13 @@ async function main() {
       revision,
       nodePath: ['sprite'],
       selectionPath: ['sprite'],
+      space,
       tool: 'move',
+      orientation: 'world',
       axis: 'free',
     };
     const baselineCyan = await cyanPixels();
+    const baselineGizmo = world ? await gizmoPixels() : 0;
     await send({ type: 'set-stage-viewport-edit', configuration: { ...config, hostInput: true } });
     const selectedCyan = await waitForPixels(
       (count) => count > baselineCyan + 40,
@@ -788,6 +812,49 @@ async function main() {
       metaKey: false,
       spaceKey: false,
     };
+    if (world) {
+      const visible = await waitForPixels(
+        (count) => count > baselineGizmo + 15,
+        'World indexed-mesh gizmo pixels',
+        gizmoPixels,
+      );
+      const baselineHighlight = await gizmoPixels(true);
+      const axisHover = { ...hover, hoverEpoch: 2, point: [0.5 + 60 / 1920, 0.5] };
+      await evaluate('port.postMessage(' + JSON.stringify(axisHover) + ')');
+      assert.equal(
+        (
+          await wait(
+            (m) =>
+              m.type === 'stage-viewport-hover' &&
+              m.configurationId === space &&
+              m.hoverEpoch === 2,
+            'World axis hover',
+          )
+        ).cursor,
+        'move',
+      );
+      const highlighted = await waitForPixels(
+        (count) => count > baselineHighlight + 5,
+        'World native handle highlight',
+        () => gizmoPixels(true),
+      );
+      await evaluate(
+        'port.postMessage(' +
+          JSON.stringify({
+            ...hover,
+            kind: 'hover-clear',
+          }) +
+          ')',
+      );
+      await waitForPixels(
+        (count) => count <= baselineHighlight + 3,
+        'World highlight clears on leave',
+        () => gizmoPixels(true),
+      );
+      console.log(
+        JSON.stringify({ space, phase: 'gizmo-readback', baselineGizmo, visible, highlighted }),
+      );
+    }
     await evaluate('port.postMessage(' + JSON.stringify(hover) + ')');
     const hoverReply = await wait(
       (m) => m.type === 'stage-viewport-hover' && m.configurationId === space && m.hoverEpoch === 1,
@@ -805,6 +872,12 @@ async function main() {
     );
     await send({ type: 'set-stage-viewport-edit', configuration: null });
     await waitForPixels((count) => count <= baselineCyan + 15, space + ' Preview hides overlay');
+    if (world)
+      await waitForPixels(
+        (count) => count <= baselineGizmo + 5,
+        'Preview hides indexed-mesh gizmo',
+        gizmoPixels,
+      );
     await send({ type: 'set-stage-viewport-edit', configuration: config });
     await waitForPixels((count) => count > baselineCyan + 40, space + ' Edit restores overlay');
     console.log(JSON.stringify({ space, phase: 'overlay-readback', baselineCyan, selectedCyan }));

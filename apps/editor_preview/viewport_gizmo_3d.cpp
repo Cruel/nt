@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <numbers>
 
 namespace noveltea::editor_preview {
 namespace {
@@ -24,7 +26,20 @@ constexpr std::array<Vec3, 3> basis{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
 constexpr std::array axes{EditAxis::X, EditAxis::Y, EditAxis::Z};
 std::size_t axis_index(EditAxis axis)
 {
-    return axis == EditAxis::X ? 0 : axis == EditAxis::Y ? 1 : 2;
+    return axis == EditAxis::X || axis == EditAxis::XY || axis == EditAxis::XZ ? 0
+           : axis == EditAxis::Y || axis == EditAxis::YZ                       ? 1
+                                                                               : 2;
+}
+bool planar(EditAxis axis)
+{
+    return axis == EditAxis::XY || axis == EditAxis::XZ || axis == EditAxis::YZ;
+}
+std::size_t second_index(EditAxis axis) { return axis == EditAxis::XY ? 1 : 2; }
+EditAxis plane_axis(std::size_t a, std::size_t b)
+{
+    if (a > b)
+        std::swap(a, b);
+    return a == 0 ? (b == 1 ? EditAxis::XY : EditAxis::XZ) : EditAxis::YZ;
 }
 bool similarity(const core::Mat4& m)
 {
@@ -60,8 +75,10 @@ std::optional<std::array<std::size_t, 3>> signed_permutation(const core::Mat4& m
 }
 } // namespace
 
-std::optional<WorldGestureFrame>
-world_gesture_frame(const core::Mat4& parent, const core::Transform& local, EditOperation operation)
+std::optional<WorldGestureFrame> world_gesture_frame(const core::Mat4& parent,
+                                                     const core::Transform& local,
+                                                     EditOperation operation,
+                                                     std::optional<Vec3> view_axis)
 {
     const auto inverse = core::inverse_affine(parent);
     if (!inverse)
@@ -70,7 +87,9 @@ world_gesture_frame(const core::Mat4& parent, const core::Transform& local, Edit
     if (!rotation)
         return std::nullopt;
     const auto authored_frame = core::multiply(parent, *rotation);
-    const auto axis = basis[axis_index(operation.axis)];
+    const auto axis = operation.axis == EditAxis::View && view_axis
+                          ? *view_axis
+                          : basis[axis_index(operation.axis)];
     WorldGestureFrame result{operation, false, axis, axis, operation.axis};
     if (operation.orientation == EditOrientation::World) {
         bool eligible = true;
@@ -80,8 +99,13 @@ world_gesture_frame(const core::Mat4& parent, const core::Transform& local, Edit
             const auto permutation =
                 similarity(parent) ? signed_permutation(authored_frame) : std::nullopt;
             eligible = permutation.has_value();
-            if (permutation)
-                result.local_scale_axis = axes[(*permutation)[axis_index(operation.axis)]];
+            if (permutation) {
+                const auto a = (*permutation)[axis_index(operation.axis)];
+                result.local_scale_axis =
+                    planar(operation.axis)
+                        ? plane_axis(a, (*permutation)[second_index(operation.axis)])
+                        : axes[a];
+            }
         }
         if (!eligible) {
             result.local_fallback = true;
@@ -89,10 +113,26 @@ world_gesture_frame(const core::Mat4& parent, const core::Transform& local, Edit
         }
     }
     if (result.operation.orientation == EditOrientation::Local) {
+        if (operation.axis == EditAxis::View) {
+            const auto inverse_frame = core::inverse_affine(authored_frame);
+            const auto direction =
+                inverse_frame ? unit(core::transform_vector(*inverse_frame, axis)) : std::nullopt;
+            if (!direction)
+                return std::nullopt;
+            result.local_rotation_axis = *direction;
+            return result;
+        }
         const auto direction = unit(core::transform_vector(authored_frame, axis));
         if (!direction)
             return std::nullopt;
         result.world_axis = *direction;
+        if (planar(operation.axis)) {
+            const auto second =
+                unit(core::transform_vector(authored_frame, basis[second_index(operation.axis)]));
+            if (!second)
+                return std::nullopt;
+            result.second_world_axis = *second;
+        }
     } else if (operation.tool == EditTool::Rotate) {
         const auto direction = unit(core::transform_vector(*inverse, axis));
         if (!direction)
@@ -103,6 +143,342 @@ world_gesture_frame(const core::Mat4& parent, const core::Transform& local, Edit
                                      cross(core::transform_vector(parent, basis[1]),
                                            core::transform_vector(parent, basis[2])));
         result.local_rotation_axis = scaled(*direction, determinant < 0 ? -1.f : 1.f);
+    }
+    if (planar(operation.axis) && result.operation.orientation == EditOrientation::World)
+        result.second_world_axis = basis[second_index(operation.axis)];
+    return result;
+}
+
+namespace {
+Vec3 add(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+Vec3 sub(Vec3 a, Vec3 b) { return add(a, scaled(b, -1)); }
+constexpr float pi = std::numbers::pi_v<float>;
+
+void face(EditorGizmoMesh& mesh, Vec3 a, Vec3 b, Vec3 c, Vec3 d, Color color)
+{
+    const auto normal = unit(cross(sub(b, a), sub(c, a)));
+    if (!normal)
+        return;
+    const auto base = static_cast<std::uint16_t>(mesh.vertices.size());
+    for (auto p : {a, b, c, d})
+        mesh.vertices.push_back({p, *normal, color});
+    for (int i : {0, 1, 2, 0, 2, 3})
+        mesh.indices.push_back(static_cast<std::uint16_t>(base + i));
+}
+
+void box(EditorGizmoMesh& mesh, Vec3 center, Vec3 x, Vec3 y, Vec3 z, Color color)
+{
+    std::array<Vec3, 8> p;
+    for (int i = 0; i < 8; ++i)
+        p[i] = add(center, add(scaled(x, i & 1 ? 1 : -1),
+                               add(scaled(y, i & 2 ? 1 : -1), scaled(z, i & 4 ? 1 : -1))));
+    for (auto f : std::array<std::array<int, 4>, 6>{
+             {{0, 4, 6, 2}, {1, 3, 7, 5}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 2, 3, 1}, {4, 5, 7, 6}}})
+        face(mesh, p[f[0]], p[f[1]], p[f[2]], p[f[3]], color);
+}
+
+std::array<Vec3, 2> perpendiculars(Vec3 direction)
+{
+    const auto tangent = *unit(cross(direction, std::abs(direction.y) < .9f ? basis[1] : basis[0]));
+    return {tangent, cross(direction, tangent)};
+}
+
+void cylinder(EditorGizmoMesh& mesh, Vec3 start, Vec3 end, float r0, float r1, Color color)
+{
+    const auto direction = unit(sub(end, start));
+    if (!direction)
+        return;
+    const auto [u, v] = perpendiculars(*direction);
+    constexpr int segments = 12;
+    for (int i = 0; i < segments; ++i) {
+        const auto radial = [&](int j) {
+            const float a = 2 * pi * j / segments;
+            return add(scaled(u, std::cos(a)), scaled(v, std::sin(a)));
+        };
+        const auto a = radial(i), b = radial(i + 1);
+        face(mesh, add(start, scaled(a, r0)), add(start, scaled(b, r0)), add(end, scaled(b, r1)),
+             add(end, scaled(a, r1)), color);
+        face(mesh, start, add(start, scaled(b, r0)), add(start, scaled(a, r0)), start, color);
+        if (r1 > 0)
+            face(mesh, end, add(end, scaled(a, r1)), add(end, scaled(b, r1)), end, color);
+    }
+}
+
+void ring(EditorGizmoMesh& mesh, Vec3 pivot, Vec3 normal, Vec3 view, float radius, float thickness,
+          bool full, Color color, std::vector<GizmoHandle::Capsule>* capsules = nullptr)
+{
+    auto [u, v] = perpendiculars(normal);
+    if (!full) {
+        if (const auto front = unit(sub(view, scaled(normal, dot(view, normal))))) {
+            u = *front;
+            v = cross(normal, u);
+        }
+    }
+    constexpr int segments = 48, sides = 8;
+    const float start = full ? 0 : -pi / 2, sweep = full ? 2 * pi : pi;
+    const auto point = [&](int i, int j) {
+        const float a = start + sweep * i / segments, b = 2 * pi * j / sides;
+        const auto radial = add(scaled(u, std::cos(a)), scaled(v, std::sin(a)));
+        return add(pivot, add(scaled(radial, radius + thickness * std::cos(b)),
+                              scaled(normal, thickness * std::sin(b))));
+    };
+    for (int i = 0; i < segments; ++i)
+        for (int j = 0; j < sides; ++j)
+            face(mesh, point(i, j), point(i + 1, j), point(i + 1, j + 1), point(i, j + 1), color);
+    if (capsules) {
+        const auto center = [&](int i) {
+            const float a = start + sweep * i / segments;
+            return add(pivot, scaled(add(scaled(u, std::cos(a)), scaled(v, std::sin(a))), radius));
+        };
+        for (int i = 0; i < segments; ++i)
+            capsules->push_back({center(i), center(i + 1), thickness});
+    }
+}
+
+std::optional<float> triangle_hit(const core::SpatialRay& ray, Vec3 a, Vec3 b, Vec3 c)
+{
+    const auto ab = sub(b, a), ac = sub(c, a), p = cross(ray.direction, ac);
+    const auto determinant = dot(ab, p);
+    // Relative degeneracy threshold keeps picking independent of camera zoom.
+    const auto area = std::sqrt(dot(ab, ab) * dot(ac, ac));
+    if (std::abs(determinant) <= 1e-7f * area)
+        return std::nullopt;
+    const auto t = sub(ray.origin, a);
+    const float u = dot(t, p) / determinant;
+    const auto q = cross(t, ab);
+    const float v = dot(ray.direction, q) / determinant;
+    const float depth = dot(ac, q) / determinant;
+    if (u < 0 || v < 0 || u + v > 1 || !std::isfinite(depth) || depth < ray.minimum_distance ||
+        depth > ray.maximum_distance)
+        return std::nullopt;
+    return depth;
+}
+
+std::optional<float> capsule_hit(const core::SpatialRay& ray, const GizmoHandle::Capsule& capsule)
+{
+    const auto segment = sub(capsule.b, capsule.a), offset = sub(ray.origin, capsule.a);
+    const float length = dot(segment, segment), sd = dot(segment, ray.direction);
+    const float so = dot(segment, offset), rd = dot(ray.direction, offset);
+    const float a = length - sd * sd, b = length * rd - so * sd;
+    const float c =
+        length * dot(offset, offset) - so * so - capsule.radius * capsule.radius * length;
+    float nearest = std::numeric_limits<float>::infinity();
+    const auto accept = [&](float t) {
+        if (std::isfinite(t) && t >= ray.minimum_distance && t <= ray.maximum_distance)
+            nearest = std::min(nearest, t);
+    };
+    const float discriminant = b * b - a * c;
+    if (a > length * 1e-7f && discriminant >= 0) {
+        for (float sign : {-1.f, 1.f}) {
+            const float t = (-b + sign * std::sqrt(discriminant)) / a;
+            const float y = so + t * sd;
+            if (y >= 0 && y <= length)
+                accept(t);
+        }
+    }
+    for (const auto endpoint : {capsule.a, capsule.b}) {
+        const auto o = sub(ray.origin, endpoint);
+        const float p = dot(o, ray.direction);
+        const float q = p * p - dot(o, o) + capsule.radius * capsule.radius;
+        if (q >= 0) {
+            accept(-p - std::sqrt(q));
+            accept(-p + std::sqrt(q));
+        }
+    }
+    return std::isfinite(nearest) ? std::optional{nearest} : std::nullopt;
+}
+} // namespace
+
+std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, Vec3 pivot,
+                                     const core::Mat4& parent, const core::Transform& local,
+                                     EditOperation operation)
+{
+    const auto clip = core::multiply(output.matrices.projection, output.matrices.view);
+    const float w = clip[3] * pivot.x + clip[7] * pivot.y + clip[11] * pivot.z + clip[15];
+    const auto projected = core::transform_point(clip, pivot);
+    if (!std::isfinite(w) || w <= 0 || projected.z < -w || projected.z > w ||
+        output.viewport.height <= 0 || std::abs(output.matrices.projection[5]) < tolerance)
+        return {};
+    // 72 reference pixels at the pivot, for either perspective or orthographic.
+    const float size = 144 * w / (output.viewport.height * std::abs(output.matrices.projection[5]));
+    if (!std::isfinite(size) || size <= 0)
+        return {};
+    const auto camera = core::transform_point(output.camera_world, {});
+    const auto normal = unit(core::transform_vector(output.camera_world, {0, 0, 1}));
+    if (!normal)
+        return {};
+    const auto view = std::holds_alternative<core::Perspective3D>(output.projection)
+                          ? unit(sub(camera, pivot)).value_or(*normal)
+                          : *normal;
+    std::vector<GizmoHandle> result;
+    const std::array<Color, 3> colors{{{1, .25f, .25f, 1}, {.25f, 1, .35f, 1}, {.3f, .55f, 1, 1}}};
+    const auto add_handle = [&](EditTool tool, EditAxis axis, int priority,
+                                bool enabled = true) -> GizmoHandle& {
+        result.push_back({{tool, axis, operation.orientation, true}, {}, priority, enabled});
+        return result.back();
+    };
+    const auto linear = [&](EditTool tool) {
+        std::array<Vec3, 3> directions{};
+        for (std::size_t i = 0; i < 3; ++i) {
+            const auto frame =
+                world_gesture_frame(parent, local, {tool, axes[i], operation.orientation});
+            if (!frame)
+                return;
+            auto direction = frame->world_axis;
+            if (dot(direction, view) < 0)
+                direction = scaled(direction, -1);
+            directions[i] = direction;
+            if (operation.axis != EditAxis::Free && operation.axis != axes[i])
+                continue;
+            const float grazing = 1 - std::abs(dot(direction, view));
+            if (grazing < .01f)
+                continue;
+            auto color = colors[i];
+            color.a = std::clamp((grazing - .01f) / .08f, .15f, 1.f);
+            auto& handle = add_handle(tool, axes[i], 4 + static_cast<int>(i));
+            const auto at = [&](float t) { return add(pivot, scaled(direction, t * size)); };
+            cylinder(handle.mesh, at(.14f), at(.79f), .025f * size, .025f * size, color);
+            if (tool == EditTool::Scale) {
+                const auto [u, v] = perpendiculars(direction);
+                box(handle.mesh, at(.9f), scaled(direction, .10f * size), scaled(u, .075f * size),
+                    scaled(v, .075f * size), color);
+            } else
+                cylinder(handle.mesh, at(.76f), at(1), .085f * size, 0, color);
+        }
+        if (operation.axis == EditAxis::Free) {
+            for (auto [a, b] :
+                 std::array<std::array<std::size_t, 2>, 3>{{{0, 1}, {0, 2}, {1, 2}}}) {
+                const auto n = unit(cross(directions[a], directions[b]));
+                if (!n || std::abs(dot(*n, view)) < .15f)
+                    continue;
+                Color color{(colors[a].r + colors[b].r) / 2, (colors[a].g + colors[b].g) / 2,
+                            (colors[a].b + colors[b].b) / 2, .75f};
+                const auto corner = [&](float x, float y) {
+                    return add(pivot, add(scaled(directions[a], x * size),
+                                          scaled(directions[b], y * size)));
+                };
+                auto& handle =
+                    add_handle(tool, plane_axis(a, b), 1 + (a == 0 ? static_cast<int>(b) - 1 : 2));
+                face(handle.mesh, corner(.22f, .22f), corner(.45f, .22f), corner(.45f, .45f),
+                     corner(.22f, .45f), color);
+            }
+            if (operation.tool != EditTool::Select) {
+                auto& center = add_handle(tool, EditAxis::Free, 0);
+                center.mesh.foremost = true;
+                const auto [u, v] = perpendiculars(*normal);
+                box(center.mesh, pivot, scaled(u, .09f * size), scaled(v, .09f * size),
+                    scaled(*normal, .09f * size), {1, 1, 1, 1});
+            }
+        }
+    };
+    if (operation.tool == EditTool::Move || operation.tool == EditTool::Select)
+        linear(EditTool::Move);
+    if (operation.tool == EditTool::Scale)
+        linear(EditTool::Scale);
+    if (operation.tool == EditTool::Rotate || operation.tool == EditTool::Select) {
+        for (std::size_t i = 0; i < 3; ++i) {
+            if (operation.axis != EditAxis::Free && operation.axis != axes[i])
+                continue;
+            const auto frame = world_gesture_frame(
+                parent, local, {EditTool::Rotate, axes[i], operation.orientation});
+            if (!frame)
+                continue;
+            auto& handle = add_handle(EditTool::Rotate, axes[i], 4 + static_cast<int>(i));
+            const float facing = std::abs(dot(frame->world_axis, view));
+            ring(handle.mesh, pivot, frame->world_axis, view, size * .72f, size * .025f,
+                 facing > .995f, colors[i], facing < .05f ? &handle.grazing_capsules : nullptr);
+        }
+        if (operation.tool == EditTool::Rotate && operation.axis == EditAxis::Free) {
+            auto& handle = add_handle(EditTool::Rotate, EditAxis::View, 7);
+            ring(handle.mesh, pivot, *normal, view, size * 1.15f, size * .025f, true,
+                 {.9f, .9f, .9f, 1});
+        }
+    }
+    return result;
+}
+
+std::optional<EditOperation> pick_world_gizmo(std::span<const GizmoHandle> handles,
+                                              const core::SpatialRay& ray)
+{
+    const GizmoHandle* best = nullptr;
+    float nearest = std::numeric_limits<float>::infinity();
+    for (const auto& handle : handles) {
+        if (!handle.enabled)
+            continue;
+        const auto consider = [&](std::optional<float> depth) {
+            if (!depth)
+                return;
+            const float epsilon = 1e-5f * std::max(1.f, std::abs(*depth));
+            if (!best || (handle.mesh.foremost && !best->mesh.foremost) ||
+                (handle.mesh.foremost == best->mesh.foremost &&
+                 (*depth < nearest - epsilon ||
+                  (std::abs(*depth - nearest) <= epsilon && handle.priority < best->priority)))) {
+                nearest = *depth;
+                best = &handle;
+            }
+        };
+        if (!handle.grazing_capsules.empty()) {
+            for (const auto& capsule : handle.grazing_capsules)
+                consider(capsule_hit(ray, capsule));
+            continue;
+        }
+        for (std::size_t i = 0; i + 2 < handle.mesh.indices.size(); i += 3) {
+            const auto& mesh = handle.mesh;
+            consider(triangle_hit(ray, mesh.vertices[mesh.indices[i]].position,
+                                  mesh.vertices[mesh.indices[i + 1]].position,
+                                  mesh.vertices[mesh.indices[i + 2]].position));
+        }
+    }
+    return best ? std::optional{best->operation} : std::nullopt;
+}
+
+EditorGizmoMesh world_rotation_sweep(const core::WorldStageOutputFrame& output, Vec3 pivot,
+                                     Vec3 axis, Vec3 start_radial, float angle_degrees,
+                                     bool view_ring)
+{
+    EditorGizmoMesh mesh;
+    const auto radial = unit(sub(start_radial, scaled(axis, dot(start_radial, axis))));
+    const auto clip = core::multiply(output.matrices.projection, output.matrices.view);
+    const float w = clip[3] * pivot.x + clip[7] * pivot.y + clip[11] * pivot.z + clip[15];
+    const float size = 144 * w / (output.viewport.height * std::abs(output.matrices.projection[5]));
+    if (!radial || !std::isfinite(size) || size <= 0 || !std::isfinite(angle_degrees))
+        return mesh;
+    const auto tangent = cross(axis, *radial);
+    const auto angle = std::clamp(angle_degrees, -360.f, 360.f) * pi / 180;
+    const auto radius = (view_ring ? 1.15f : .72f) * size;
+    constexpr int segments = 64;
+    const auto point = [&](int i, float r) {
+        const float a = angle * i / segments;
+        return add(pivot,
+                   scaled(add(scaled(*radial, std::cos(a)), scaled(tangent, std::sin(a))), r));
+    };
+    for (int i = 0; i < segments; ++i)
+        face(mesh, point(i, radius - .09f * size), point(i + 1, radius - .09f * size),
+             point(i + 1, radius - .03f * size), point(i, radius - .03f * size),
+             {1, .8f, .2f, .7f});
+    mesh.foremost = true;
+    return mesh;
+}
+
+std::vector<Rect> subtract_gizmo_viewport(std::span<const Rect> clips, Rect cover)
+{
+    std::vector<Rect> result;
+    for (const auto& clip : clips) {
+        const float l = std::max(clip.x, cover.x), t = std::max(clip.y, cover.y);
+        const float r = std::min(clip.x + clip.width, cover.x + cover.width);
+        const float b = std::min(clip.y + clip.height, cover.y + cover.height);
+        if (l >= r || t >= b) {
+            result.push_back(clip);
+            continue;
+        }
+        const auto append = [&](Rect rect) {
+            if (rect.width > 0 && rect.height > 0)
+                result.push_back(rect);
+        };
+        append({clip.x, clip.y, clip.width, t - clip.y});
+        append({clip.x, b, clip.width, clip.y + clip.height - b});
+        append({clip.x, t, l - clip.x, b - t});
+        append({r, t, clip.x + clip.width - r, b - t});
     }
     return result;
 }

@@ -12,6 +12,21 @@ Vec3 add(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 Vec3 sub(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 Vec3 mul(Vec3 a, float b) { return {a.x * b, a.y * b, a.z * b}; }
 float dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+Vec3 cross(Vec3 a, Vec3 b)
+{
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+std::optional<Vec3> normalized(Vec3 v)
+{
+    const float length = std::sqrt(dot(v, v));
+    if (!std::isfinite(length) || length < 1e-7f)
+        return std::nullopt;
+    return mul(v, 1 / length);
+}
+bool planar(EditAxis axis)
+{
+    return axis == EditAxis::XY || axis == EditAxis::XZ || axis == EditAxis::YZ;
+}
 core::Quaternion product(core::Quaternion a, core::Quaternion b)
 {
     return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
@@ -844,7 +859,8 @@ ViewportEditOverlay::promote_bounds(std::string id, std::uint64_t generation)
 bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
                                            const core::WorldStageOutputFrame& output,
                                            core::StageOccurrenceId occurrence, Vec2 pointer,
-                                           std::uint64_t generation, EditOperation operation)
+                                           std::uint64_t generation, EditOperation operation,
+                                           std::optional<Vec3> shared_anchor)
 {
     if (dragging() || stage.space != core::StageSpace::World3D || stage.key != output.stage ||
         !output.viewport.contains(pointer))
@@ -871,16 +887,42 @@ bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
     if (!inverse)
         return false;
     const auto local = pose->transform.local;
-    const auto gesture_frame = world_gesture_frame(parent, local, operation);
+    const auto view_normal =
+        Vec3{output.matrices.view[2], output.matrices.view[6], output.matrices.view[10]};
+    const auto gesture_frame = world_gesture_frame(parent, local, operation, view_normal);
     if (!gesture_frame)
         return false;
-    const auto anchor = operation.tool == EditTool::Pivot
-                            ? core::transform_point(pose->transform.world, {})
-                            : core::transform_point(parent, local.position);
-    const auto normal =
-        Vec3{output.matrices.view[2], output.matrices.view[6], output.matrices.view[10]};
+    const auto anchor = operation.tool==EditTool::Pivot
+        ? core::transform_point(pose->transform.world,{})
+        : shared_anchor.value_or(core::transform_point(parent,local.position));
+    auto normal = view_normal;
+    bool grazing_rotation = false;
+    if (planar(operation.axis)) {
+        const auto n =
+            normalized(cross(gesture_frame->world_axis, gesture_frame->second_world_axis));
+        if (!n)
+            return false;
+        normal = *n;
+    } else if (operation.geometric && operation.tool == EditTool::Move &&
+               operation.axis != EditAxis::Free) {
+        const auto n =
+            normalized(sub(view_normal, mul(gesture_frame->world_axis,
+                                            dot(view_normal, gesture_frame->world_axis))));
+        if (!n)
+            return false;
+        normal = *n;
+    } else if (operation.geometric && operation.tool == EditTool::Rotate) {
+        normal = gesture_frame->world_axis;
+        const auto ray =
+            core::camera_ray(output.projection, output.camera_world, output.viewport, pointer);
+        if (!ray)
+            return false;
+        grazing_rotation = std::abs(dot(ray->direction, normal)) < .05f;
+        if (grazing_rotation)
+            normal = view_normal;
+    }
     const auto hit = plane_hit(output, pointer, anchor, normal);
-    if (!hit && (operation.tool == EditTool::Move || operation.tool == EditTool::Pivot))
+    if (!hit && (operation.tool == EditTool::Move || operation.tool==EditTool::Pivot || operation.geometric))
         return false;
     m_drags.push_back(Drag{{node->authored, occurrence, local.position},
                            local.position,
@@ -890,7 +932,16 @@ bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
                            generation,
                            operation,
                            output.viewport.height,
-                           output,
+                           core::WorldStageOutputFrame{output.stage,
+                                                       output.camera,
+                                                       output.viewport,
+                                                       output.admits_input,
+                                                       output.projection,
+                                                       output.camera_world,
+                                                       output.matrices,
+                                                       {},
+                                                       {},
+                                                       {}},
                            anchor,
                            normal,
                            hit.value_or(anchor),
@@ -898,40 +949,42 @@ bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
     if (const auto* binding = input_handle(stage, *node, operation))
         m_drags.back().planar_handle = binding->kind == core::CompositionInputKind::Vec2;
     m_drags.back().world_frame = gesture_frame;
+    m_drags.back().grazing_rotation = grazing_rotation;
     return true;
 }
 
 bool ViewportEditOverlay::begin_world_group_move(
     const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
     std::span<const core::StageOccurrenceId> occurrences, Vec2 pointer, std::uint64_t generation,
-    EditAxis axis)
+    EditAxis axis, bool geometric)
 {
     if (dragging() || occurrences.empty())
         return false;
     std::vector<Drag> candidates;
     Vec3 centroid{};
+    std::vector<core::StageOccurrenceId> unique;
     for (const auto occurrence : occurrences) {
-        if (std::ranges::any_of(
-                candidates, [&](const auto& drag) { return drag.move.occurrence == occurrence; }))
+        if (std::ranges::find(unique, occurrence) != unique.end())
             continue;
         const auto node=std::ranges::find(stage.nodes,occurrence,&core::MountedStageNode::occurrence);
         if(node==stage.nodes.end()||!writable(stage,*node))
             return false;
+        const auto pose = std::ranges::find(output.evaluated_nodes, occurrence,
+                                            &core::EvaluatedStageNode::occurrence);
+        if (pose == output.evaluated_nodes.end())
+            return false;
+        centroid = add(centroid,
+                       core::transform_point(pose->transform.world, pose->transform.local.pivot));
+        unique.push_back(occurrence);
+    }
+    centroid = mul(centroid, 1.f / static_cast<float>(unique.size()));
+    for (const auto occurrence : unique) {
         ViewportEditOverlay candidate(m_composition_owner);
         if (!candidate.begin_world_move(stage, output, occurrence, pointer, generation,
-                                        {EditTool::Move, axis}))
+                                        {EditTool::Move, axis, EditOrientation::World, geometric},
+                                        centroid))
             return false;
-        centroid = add(centroid, candidate.m_drags.front().world_anchor);
         candidates.push_back(std::move(candidate.m_drags.front()));
-    }
-    centroid = mul(centroid, 1.f / static_cast<float>(candidates.size()));
-    const auto normal = candidates.front().world_normal;
-    const auto hit = plane_hit(output, pointer, centroid, normal);
-    if (!hit)
-        return false;
-    for (auto& drag : candidates) {
-        drag.world_anchor = centroid;
-        drag.initial_hit = *hit;
     }
     m_drags = group_roots(stage, occurrences, std::move(candidates));
     return dragging();
@@ -968,6 +1021,22 @@ bool ViewportEditOverlay::update(Vec2 pointer, std::uint64_t generation)
     return true;
 }
 
+std::optional<EditorGizmoMesh>
+ViewportEditOverlay::rotation_sweep(const core::WorldStageOutputFrame& output) const
+{
+    if (m_drags.empty())
+        return std::nullopt;
+    const auto& d = m_drags.front();
+    if (!d.world || !d.world_frame || !d.operation.geometric ||
+        d.operation.tool != EditTool::Rotate || d.world->stage != output.stage ||
+        d.world->camera != output.camera)
+        return std::nullopt;
+    return world_rotation_sweep(output, d.world_anchor, d.world_frame->world_axis,
+                                d.grazing_rotation ? d.world_normal
+                                                   : sub(d.initial_hit, d.world_anchor),
+                                d.angle_degrees, d.operation.axis == EditAxis::View);
+}
+
 bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer)
 {
     const auto dx = pointer.x - d.start.x;
@@ -976,11 +1045,48 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer)
         return false;
     if (d.operation.tool == EditTool::Rotate) {
         const auto axis = axis_vector(d.operation.axis);
-        const auto angle = (dx - dy) * 180.0f / d.viewport_height;
+        auto angle = (dx - dy) * 180.0f / d.viewport_height;
+        if (d.world_frame && d.operation.geometric && d.world) {
+            const auto world_axis = d.world_frame->world_axis;
+            if (d.grazing_rotation) {
+                // The ring lies almost edge-on. Its projected tangent is well
+                // conditioned even when the rotation-plane intersection is not.
+                const auto radial = normalized(
+                    sub(d.world_normal, mul(world_axis, dot(d.world_normal, world_axis))));
+                if (!radial)
+                    return false;
+                const auto tangent = cross(world_axis, *radial);
+                const auto origin = project_world_point(*d.world, d.world_anchor);
+                const auto tip = project_world_point(*d.world, add(d.world_anchor, tangent));
+                if (!origin || !tip)
+                    return false;
+                const float tx = tip->x - origin->x, ty = tip->y - origin->y;
+                const float length = std::hypot(tx, ty);
+                if (length < 1e-5f)
+                    return false;
+                angle = (dx * tx + dy * ty) / length / (72.f * .72f) * degrees;
+            } else {
+                const auto hit = plane_hit(*d.world, pointer, d.world_anchor, d.world_normal);
+                if (!hit)
+                    return false;
+                const auto a = normalized(sub(d.initial_hit, d.world_anchor));
+                const auto b = normalized(sub(*hit, d.world_anchor));
+                if (!a || !b)
+                    return true;
+                const float principal =
+                    std::atan2(dot(world_axis, cross(*a, *b)), dot(*a, *b)) * degrees;
+                angle = d.angle_degrees + std::remainder(principal - d.angle_degrees, 360.f);
+            }
+        }
+        d.angle_degrees = angle;
         if (d.world_frame && d.world_frame->operation.orientation == EditOrientation::World) {
             const auto half = angle / degrees / 2;
             const auto v = mul(d.world_frame->local_rotation_axis, std::sin(half));
             d.rotation = product({v.x, v.y, v.z, std::cos(half)}, d.original_transform.rotation);
+        } else if (d.world_frame && d.operation.axis == EditAxis::View) {
+            const auto half = angle / degrees / 2;
+            const auto v = mul(d.world_frame->local_rotation_axis, std::sin(half));
+            d.rotation = product(d.original_transform.rotation, {v.x, v.y, v.z, std::cos(half)});
         } else
             d.rotation =
                 product(d.original_transform.rotation, core::euler_yxz_degrees(mul(axis, angle)));
@@ -988,23 +1094,52 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer)
         return true;
     }
     if (d.operation.tool == EditTool::Scale) {
-        const auto factor = std::exp(std::clamp((dx - dy) * 2.0f / d.viewport_height, -8.0f, 8.0f));
+        auto factor = std::exp(std::clamp((dx - dy) * 2.0f / d.viewport_height, -8.0f, 8.0f));
+        if (d.world && d.world_frame && d.operation.geometric &&
+            d.operation.axis != EditAxis::Free) {
+            const auto hit = plane_hit(*d.world, pointer, d.world_anchor, d.world_normal);
+            if (!hit)
+                return false;
+            auto initial = sub(d.initial_hit, d.world_anchor);
+            auto current = sub(*hit, d.world_anchor);
+            if (!planar(d.operation.axis)) {
+                const auto direction = d.world_frame->world_axis;
+                const auto projected =
+                    sub(direction, mul(d.world_normal, dot(direction, d.world_normal)));
+                const auto start = dot(initial, projected);
+                if (std::abs(start) < 1e-6f)
+                    return false;
+                factor = dot(current, projected) / start;
+            } else {
+                const auto length = dot(initial, initial);
+                if (length < 1e-10f)
+                    return false;
+                factor = dot(current, initial) / length;
+            }
+            factor = std::clamp(factor, 1e-4f, 1e4f);
+        }
         auto scale = d.original_transform.scale;
         const auto axis = d.world_frame ? d.world_frame->local_scale_axis : d.operation.axis;
-        if (axis == EditAxis::Free || axis == EditAxis::X)
+        if (axis == EditAxis::Free || axis == EditAxis::X || axis == EditAxis::XY ||
+            axis == EditAxis::XZ)
             scale.x *= factor;
-        if (axis == EditAxis::Free || axis == EditAxis::Y)
+        if (axis == EditAxis::Free || axis == EditAxis::Y || axis == EditAxis::XY ||
+            axis == EditAxis::YZ)
             scale.y *= factor;
-        if (!d.planar_handle && ((d.world && axis == EditAxis::Free) || axis == EditAxis::Z))
+        if (!d.planar_handle && ((d.world && axis == EditAxis::Free) || axis == EditAxis::Z ||
+            axis == EditAxis::XZ || axis == EditAxis::YZ))
             scale.z *= factor;
         const auto clamp_axis = [](float value) {
             return std::copysign(std::max(std::abs(value), 1e-6f), value);
         };
-        if (axis == EditAxis::Free || axis == EditAxis::X)
+        if (axis == EditAxis::Free || axis == EditAxis::X || axis == EditAxis::XY ||
+            axis == EditAxis::XZ)
             scale.x = clamp_axis(scale.x);
-        if (axis == EditAxis::Free || axis == EditAxis::Y)
+        if (axis == EditAxis::Free || axis == EditAxis::Y || axis == EditAxis::XY ||
+            axis == EditAxis::YZ)
             scale.y = clamp_axis(scale.y);
-        if ((d.world && axis == EditAxis::Free) || axis == EditAxis::Z)
+        if (!d.planar_handle && ((d.world && axis == EditAxis::Free) || axis == EditAxis::Z ||
+            axis == EditAxis::XZ || axis == EditAxis::YZ))
             scale.z = clamp_axis(scale.z);
         if (!finite(scale) || !core::local_matrix(core::Transform{.scale = scale}))
             return false;
@@ -1017,7 +1152,8 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer)
         if (!hit)
             return false;
         delta = core::transform_vector(d.reference_to_parent, sub(*hit, d.initial_hit));
-        if (d.operation.axis != EditAxis::Free && d.operation.tool != EditTool::Pivot) {
+        if (d.operation.axis != EditAxis::Free && !planar(d.operation.axis) &&
+            d.operation.tool != EditTool::Pivot) {
             // Project the screen-plane displacement onto the selected world axis
             // and convert the resulting world displacement through the parent inverse.
             auto axis = d.world_frame ? d.world_frame->world_axis : axis_vector(d.operation.axis);
@@ -1087,6 +1223,7 @@ core::TransformOverride ViewportEditOverlay::sample_drag(const Drag& drag)
 {
     core::TransformOverride transform;
     switch (drag.operation.tool) {
+    case EditTool::Select:
     case EditTool::Move:
         transform.position = drag.move.position;
         break;

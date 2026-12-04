@@ -145,7 +145,12 @@ describe('preview protocol validation', () => {
       expect(
         isEditorToPreviewMessage({
           ...command,
-          configuration: { ...command.configuration, space: 'world-3d', orientation },
+          configuration: {
+            ...command.configuration,
+            space: 'world-3d',
+            tool: 'select',
+            orientation,
+          },
         }),
       ).toBe(true);
     }
