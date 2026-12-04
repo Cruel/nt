@@ -1462,10 +1462,7 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                     items.push_back(std::move(item));
                 }
             } else if (!old_items.empty() && source_node && target_node && current_node &&
-                       (!current->ambient_motions.empty() ||
-                        std::ranges::any_of(current_stage->nodes, [](const auto& candidate) {
-                            return !candidate.reactive_drivers.empty();
-                        }))) {
+                       !current->ambient_motions.empty()) {
                 for (const auto& item : new_items) {
                     const auto* identity = node(*target_stage, item.sprite.node);
                     const auto old = std::ranges::find_if(old_items, [&](const auto& candidate) {
@@ -1519,6 +1516,41 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                         items.push_back(std::move(item));
                 }
             } else {
+                // Legacy slides interpolate projected corners rather than
+                // local matrices. Sample the pre-disposable local trajectory
+                // separately for filters, without changing the neutral pixels
+                // or input geometry when a driver is present.
+                if (!old_items.empty() && source_node && target_node && current_node &&
+                    std::ranges::any_of(current_stage->nodes, [](const auto& candidate) {
+                        return !candidate.reactive_drivers.empty();
+                    })) {
+                    const auto from =
+                        core::evaluate_stage(*source_stage, source->snapshot->desired, {}, {});
+                    const auto to =
+                        core::evaluate_stage(*target_stage, target->snapshot->desired, {}, {});
+                    if (from && to) {
+                        const auto from_index =
+                            static_cast<std::size_t>(source_node - source_stage->nodes.data());
+                        const auto to_index =
+                            static_cast<std::size_t>(target_node - target_stage->nodes.data());
+                        const core::StageTransformSamples finite{
+                            {current_node->occurrence,
+                             interpolate_transform(from.value()[from_index].transform.local,
+                                                   to.value()[to_index].transform.local, t)}};
+                        const auto evaluated = core::evaluate_stage(
+                            *current_stage, current->snapshot->desired, finite, {});
+                        if (evaluated)
+                            for (const auto& sample : evaluated.value()) {
+                                if (!descendant(*current_stage, sample.occurrence, current_node))
+                                    continue;
+                                const auto destination = std::ranges::find(
+                                    output.geometry.evaluated_nodes, sample.occurrence,
+                                    &core::EvaluatedStageNode::occurrence);
+                                if (destination != output.geometry.evaluated_nodes.end())
+                                    *destination = sample;
+                            }
+                    }
+                }
                 for (auto& item : new_items) {
                     const auto* identity = node(*target_stage, item.sprite.node);
                     const auto old = std::ranges::find_if(old_items, [&](const auto& candidate) {

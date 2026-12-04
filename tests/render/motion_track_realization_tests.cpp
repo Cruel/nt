@@ -420,7 +420,7 @@ TEST_CASE("Additive ambient Motion Track composes exactly atop finite stage-moti
         .clock = LayoutClockDomain::Gameplay,
     };
 
-    auto build_snapshot = [&](bool with_ambient, Vec3 base_pos) {
+    auto build_snapshot = [&](bool with_ambient, Vec3 base_pos, bool with_reactive = true) {
         StageNode camera{.id = id<StageNodeId>("camera")};
         camera.attachments.emplace_back(Camera{Canvas2D{{500.0f, 300.0f}, 1.0f, 100.0f}});
         StageNode actor{.id = id<StageNodeId>("actor")};
@@ -432,16 +432,17 @@ TEST_CASE("Additive ambient Motion Track composes exactly atop finite stage-moti
         });
         if (with_ambient)
             actor.ambient_motion = ambient_bob;
-        actor.reactive_drivers = {
-            {ReactiveProperty::Position,
-             {},
-             LayoutClockDomain::Gameplay,
-             ReactiveSmoothDamp{100, std::nullopt}},
-            {ReactiveProperty::Position,
-             {},
-             LayoutClockDomain::Gameplay,
-             PointerParallax{Vec3{10, 0, 0}, 10, 0}},
-        };
+        if (with_reactive)
+            actor.reactive_drivers = {
+                {ReactiveProperty::Position,
+                 {},
+                 LayoutClockDomain::Gameplay,
+                 ReactiveSmoothDamp{100, std::nullopt}},
+                {ReactiveProperty::Position,
+                 {},
+                 LayoutClockDomain::Gameplay,
+                 PointerParallax{Vec3{10, 0, 0}, 10, 0}},
+            };
         SpatialDefinitions defs;
         const auto stage_id = id<StageId>("stage-compose");
         defs.stages.emplace(stage_id, Stage{stage_id,
@@ -585,6 +586,33 @@ TEST_CASE("Additive ambient Motion Track composes exactly atop finite stage-moti
     REQUIRE(slide_cmd != nullptr);
     CHECK(command_origin(*slide_cmd).x == Catch::Approx(200.0f).margin(0.1f));
     CHECK(command_origin(*slide_cmd).y == Catch::Approx(100.0f + delta_t200).margin(0.1f));
+
+    // Without an ambient track, legacy slides interpolate projected corners.
+    // Declaring drivers must not switch the neutral interpolation to matrices.
+    const auto legacy_slide = [&](bool with_reactive) {
+        StagePresentationBackend legacy(resources);
+        StageTransitionBackend transition(legacy);
+        auto before = build_snapshot(false, {100, 100, 0}, with_reactive);
+        auto after = *before;
+        TransformOverride destination{};
+        destination.position = Vec3{300, 100, 0};
+        destination.rotation = euler_yxz_degrees({0, 0, 90});
+        after.desired[actor_key] = destination;
+        REQUIRE(legacy.reconcile(before, rev1, {500, 300}));
+        legacy.realize(make_clock(0, 0));
+        REQUIRE(legacy.reconcile(std::make_shared<const StageSnapshot>(after), rev2, {500, 300}));
+        REQUIRE(transition.realize(slide_delivery));
+        legacy.realize(make_clock(200, 200, 200, 200));
+        transition.advance(make_clock(200, 200, 200, 200));
+        auto sampled = transition.compose(rev2);
+        REQUIRE(sampled);
+        const auto* command =
+            find_node_command(sampled.value(), before->stages[0].nodes[1].occurrence);
+        REQUIRE(command);
+        REQUIRE(command->affine_corners);
+        return *command->affine_corners;
+    };
+    CHECK(legacy_slide(true) == legacy_slide(false));
 }
 
 TEST_CASE("Reactive LayoutSurface Material follows finite Motion Track before projection",

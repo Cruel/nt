@@ -282,9 +282,9 @@ void add_uniform_offset(QuadCommand& command, std::string_view name, double offs
 using ReactiveMatrices = std::map<core::StageOccurrenceId, core::Mat4>;
 
 void reproject_canvas_draw(core::CanvasSpriteDraw& draw, QuadCommand& command,
-                           const core::Mat4& projected)
+                           const core::Mat4& neutral_projected, const core::Mat4& projected)
 {
-    if (draw.projected == projected)
+    if (neutral_projected == projected)
         return;
     const auto planar = [](const core::Mat4& matrix) {
         auto result = core::identity_matrix;
@@ -292,7 +292,7 @@ void reproject_canvas_draw(core::CanvasSpriteDraw& draw, QuadCommand& command,
             result[index] = matrix[index];
         return result;
     };
-    const auto inverse = core::inverse_affine(planar(draw.projected));
+    const auto inverse = core::inverse_affine(planar(neutral_projected));
     if (!inverse)
         return;
     const auto mapping = core::multiply(planar(projected), *inverse);
@@ -303,7 +303,7 @@ void reproject_canvas_draw(core::CanvasSpriteDraw& draw, QuadCommand& command,
         }
     };
     map(draw.corners);
-    draw.projected = projected;
+    draw.projected = core::multiply(mapping, draw.projected);
     auto corners = command.affine_corners.value_or(draw.corners);
     if (command.affine_corners)
         map(corners);
@@ -1446,9 +1446,17 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                         const auto neutral_matrix = pre.find(draw.node);
                         if (neutral_matrix == pre.end())
                             return std::nullopt;
-                        if (found->second != neutral_matrix->second || camera_world != old_camera)
-                            reproject_canvas_draw(draw, command,
-                                                  core::multiply(*view, found->second));
+                        if (found->second != neutral_matrix->second || camera_world != old_camera) {
+                            const auto neutral_view =
+                                core::canvas_view_matrix(geometry.projection, old_camera, viewport,
+                                                         draw.canvas.zpos, draw.canvas.zzoom);
+                            if (!neutral_view)
+                                return std::nullopt;
+                            reproject_canvas_draw(
+                                draw, command,
+                                core::multiply(*neutral_view, neutral_matrix->second),
+                                core::multiply(*view, found->second));
+                        }
                         material(draw.node, command);
                     }
                 }
