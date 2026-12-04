@@ -441,7 +441,8 @@ void cancel(bool clear_released = false)
             view->record_id == workspace_record) {
             if (configured_generation != view->generation)
                 workspace_views = EngineTooling::focused_stage_workspace_views(*g_engine);
-            if (!workspace_views.empty() || !overlay.displayed_samples(view->generation).empty())
+            if (!workspace_views.empty() || !overlay.displayed_samples(view->generation).empty() ||
+                !overlay.displayed_bounds_samples(view->generation).empty())
                 (void)apply_workspace(view->generation);
             else
                 EngineTooling::clear_focused_stage_samples(*g_engine);
@@ -557,7 +558,8 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
     if (!parse_selection(selection))
         return 0;
     configured_generation = view->generation;
-    if (!workspace_views.empty() || !overlay.displayed_samples(view->generation).empty())
+    if (!workspace_views.empty() || !overlay.displayed_samples(view->generation).empty() ||
+        !overlay.displayed_bounds_samples(view->generation).empty())
         (void)apply_workspace(view->generation);
     return EngineTooling::set_focused_stage_overlay(*g_engine, view->generation, selection_overlay)
                ? 1

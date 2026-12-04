@@ -189,13 +189,15 @@
       const config=stageEditConfiguration;
       if (!config) return;
       const primary=paths.at(-1) || [];
+      if (!Module.ccall('noveltea_viewport_edit_set_selection','number',['string'],[JSON.stringify(paths)]))
+        return false;
       config.selectionPaths=paths;
       config.selectionPath=primary;
       config.nodePath=primary.includes('composition:') ? [] : primary;
-      Module.ccall('noveltea_viewport_edit_set_selection','number',['string'],[JSON.stringify(paths)]);
       send({version:protocolVersion,type:'stage-viewport-selection',
         configurationId:config.configurationId,routeId:config.routeId,
         selectionPath:primary,selectionPaths:paths});
+      return true;
     }
 
     function stageMarquee(action,point) {

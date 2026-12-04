@@ -2315,9 +2315,9 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     lua_predicate_room["world"]["placements"] = nlohmann::json::array(
         {{{"id", "condition-slot"},
           {"bounds", {{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}}},
-          {"layoutOrder", nullptr},
+          {"layoutOrder", 0},
           {"label", nullptr},
-          {"layoutId", nullptr}}});
+          {"layoutId", "focused-layout"}}});
     const auto focused_prop = [](std::string id, nlohmann::json condition, std::int32_t order) {
         return nlohmann::json{{"propId", std::move(id)},
                               {"condition", std::move(condition)},
@@ -2362,6 +2362,14 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     CHECK(presenter.committed_room_resolution_for_testing()->presentation.props[1].prop.text() ==
           "not-lua-false");
     CHECK(completed_room_prop_ids == std::vector<std::string>{"lua-true", "not-lua-false"});
+    REQUIRE(world_backend.frame());
+    REQUIRE(world_backend.frame()->snapshot->stages.size() == 1);
+    const auto& room_nodes = world_backend.frame()->snapshot->stages.front().nodes;
+    const auto placeholder = std::ranges::find_if(
+        room_nodes, [](const auto& node) { return node.authoring_layout_placeholder; });
+    REQUIRE(placeholder != room_nodes.end());
+    CHECK(placeholder->canvas_bounds == Rect{0, 0, 1920, 1080});
+    CHECK(placeholder->attachments.empty());
 
     auto composition_room = room;
     composition_room["world"]["placements"] = nlohmann::json::array(

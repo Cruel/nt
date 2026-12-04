@@ -386,6 +386,37 @@ describe('Stage editor viewport command boundary', () => {
     expect(useCommandStore.getState().history.entries).toHaveLength(0);
   });
 
+  it('cancels speculative bounds on Escape/focus cancellation and remount without history', async () => {
+    const view = render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    const bounds = { x: -4, y: -2, width: 44, height: 22 };
+    const original = { x: 0, y: 0, width: 10, height: 10 };
+    const begin = (id: string) => {
+      emit(config, id, { phase: 'begin', intentKind: 'bounds', nodePath: ['sprite'] });
+      emit(config, id, { phase: 'update', intent: { kind: 'bounds', bounds } });
+    };
+    act(() => begin('cancelled'));
+    expect(screen.getByText('-4, -2, 44, 22')).toBeTruthy();
+    act(() => {
+      emit(config, 'cancelled', { phase: 'cancel' });
+      emit(config, 'cancelled', { phase: 'release', intent: { kind: 'bounds', bounds } });
+    });
+    expect(screen.queryByText('-4, -2, 44, 22')).toBeNull();
+    expect(screen.getByText('0, 0, 10, 10')).toBeTruthy();
+    act(() => begin('remount'));
+    expect(screen.getByText('-4, -2, 44, 22')).toBeTruthy();
+    view.unmount();
+    act(() => emit(config, 'remount', { phase: 'release', intent: { kind: 'bounds', bounds } }));
+    await flushSpeculativeGestures();
+    expect(window.noveltea.nativeProjectPatch).not.toHaveBeenCalled();
+    expect(useCommandStore.getState().history.entries).toHaveLength(0);
+    expect(
+      getJsonAtPointer(useProjectStore.getState().document, '/stages/hall/data/nodes/0/bounds'),
+    ).toEqual(original);
+  });
+
   it('streams Inspector readouts, commits release once and cancels before history Undo', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));

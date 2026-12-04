@@ -13,6 +13,7 @@ function harness() {
   const ccall = vi.fn((name: string, ..._args: unknown[]): number | string | undefined => {
     if (name.endsWith('_begin') || name.endsWith('_configure') || name.endsWith('_camera'))
       return 1;
+    if (name.endsWith('_set_selection')) return 1;
     if (name.endsWith('_update') || name.endsWith('_release')) return '{"position":[30,40,0]}';
     return undefined;
   });
@@ -89,6 +90,87 @@ function harness() {
 }
 
 describe('Stage viewport widget gesture transport', () => {
+  it('routes Shift toggle, marquee, grouped release, and the next bounds gesture through native exports', () => {
+    const h = harness();
+    h.configure(true);
+    const group = {
+      kind: 'group',
+      transforms: [
+        { nodePath: ['sprite'], transform: { position: [10, 20, 0] } },
+        { nodePath: ['other'], transform: { position: [30, 40, 0] } },
+      ],
+    };
+    const bounds = { kind: 'bounds', bounds: { x: 0, y: 0, width: 50, height: 30 } };
+    let picked: string[] = ['other'];
+    let resizing = false;
+    let groupAdmitted = true;
+    h.ccall.mockImplementation((name, ...args) => {
+      if (name.endsWith('_pick')) return JSON.stringify(picked);
+      if (name.endsWith('_marquee'))
+        return (args[2] as unknown[])[0] === 'release' ? '[["sprite"],["other"]]' : '[]';
+      if (name.endsWith('_begin_group')) return groupAdmitted ? 1 : 0;
+      if (name.endsWith('_begin')) return resizing ? 2 : 0;
+      if (name.endsWith('_update') || name.endsWith('_release'))
+        return JSON.stringify(resizing ? bounds : group);
+      return 1;
+    });
+    const input = (kind: string, point: number[], shiftKey = false, button = 0) => ({
+      version: 1,
+      type: 'stage-viewport-input',
+      configurationId: 'config',
+      routeId: 'lease',
+      kind,
+      point,
+      pointerId: 2,
+      button,
+      buttons: kind === 'up' ? 0 : 1,
+      shiftKey,
+    });
+    h.api.applyStageHostInput(input('down', [0.4, 0.4], true));
+    expect(h.send.mock.calls.at(-1)?.[0]).toMatchObject({
+      type: 'stage-viewport-selection',
+      selectionPaths: [['sprite'], ['other']],
+    });
+    h.api.applyStageHostInput(input('down', [0.4, 0.4], true));
+    expect(h.send.mock.calls.at(-1)?.[0]).toMatchObject({ selectionPaths: [['sprite']] });
+    picked = [];
+    h.api.applyStageHostInput(input('down', [0.1, 0.1]));
+    h.api.applyStageHostInput(input('move', [0.8, 0.9]));
+    h.api.applyStageHostInput(input('up', [0.8, 0.9], false, 2));
+    expect(h.send.mock.calls.at(-1)?.[0]).toMatchObject({ selectionPaths: [['sprite']] });
+    h.api.applyStageHostInput(input('up', [0.8, 0.9]));
+    expect(h.send.mock.calls.at(-1)?.[0]).toMatchObject({
+      selectionPaths: [['sprite'], ['other']],
+    });
+    picked = ['sprite'];
+    groupAdmitted = false;
+    const sent = h.send.mock.calls.length;
+    h.api.applyStageHostInput(input('down', [0.4, 0.4]));
+    expect(h.send).toHaveBeenCalledTimes(sent);
+    groupAdmitted = true;
+    h.api.applyStageHostInput(input('down', [0.4, 0.4]));
+    expect(h.send.mock.calls.at(-1)?.[0]).toMatchObject({
+      phase: 'begin',
+      intentKind: 'group',
+      nodePaths: [['sprite'], ['other']],
+    });
+    h.api.applyStageHostInput(input('move', [0.5, 0.5]));
+    h.api.applyStageHostInput(input('up', [0.5, 0.5]));
+    expect(h.send.mock.calls.at(-1)?.[0]).toMatchObject({ phase: 'release', intent: group });
+    picked = ['other'];
+    h.api.applyStageHostInput(input('down', [0.4, 0.4], true));
+    resizing = true;
+    picked = ['sprite'];
+    h.api.applyStageHostInput(input('down', [0.4, 0.4]));
+    expect(h.send.mock.calls.at(-1)?.[0]).toMatchObject({ phase: 'begin', intentKind: 'bounds' });
+    h.api.applyStageHostInput(input('move', [0.6, 0.6]));
+    expect(h.send.mock.calls.at(-1)?.[0]).toMatchObject({ phase: 'update', intent: bounds });
+    h.api.applyStageHostInput(input('up', [0.6, 0.6]));
+    expect(h.send.mock.calls.at(-1)?.[0]).toMatchObject({ phase: 'release', intent: bounds });
+    // Neither release required a configuration update or acknowledgement.
+    expect(h.ccall.mock.calls.filter(([name]) => name.endsWith('_configure'))).toHaveLength(1);
+  });
+
   it('projects Canvas record drops in native code and rejects stale or unprojectable input', () => {
     const h = harness();
     h.configure(true);

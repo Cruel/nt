@@ -1940,7 +1940,12 @@ FocusedPreviewPresenter::prepare_room_state(
     std::vector<core::compiled::RoomPlacement> placements;
     for (const auto& placement : document.world.placements)
         placements.push_back(
-            {decoded_id<core::RoomPlacementId>(placement.id), bounds(placement.bounds), {}});
+            {decoded_id<core::RoomPlacementId>(placement.id),
+             bounds(placement.bounds),
+             {.layout = placement.layout_id
+                            ? std::optional{decoded_id<core::LayoutId>(*placement.layout_id)}
+                            : std::nullopt,
+              .layout_order = placement.layout_order}});
     std::vector<core::compiled::RoomOverlay> overlays;
     for (const auto& overlay : document.world.overlays)
         overlays.push_back({decoded_id<core::RoomOverlayId>(overlay.overlay_id),
