@@ -49,6 +49,10 @@ TEST_CASE("Composition mount binds each occurrence independently", "[composition
     const auto component = id<CompositionId>("component");
     StageNode leaf{.id = id<StageNodeId>("leaf")};
     leaf.bindings = {{"transform.position", "position"}, {"visible", "visible"}};
+    leaf.reactive_drivers.push_back({ReactiveProperty::Position,
+                                     {},
+                                     LayoutClockDomain::Gameplay,
+                                     NoiseDrift{2, Vec3{1, 1, 0}}});
     Composition composition{component, {leaf}};
     composition.contract.inputs.emplace(
         "position",
@@ -74,6 +78,9 @@ TEST_CASE("Composition mount binds each occurrence independently", "[composition
     CHECK(nodes[1].visible);
     CHECK(nodes[3].authored_transform.position == Vec3{1, 2, 0});
     CHECK_FALSE(nodes[3].visible);
+    CHECK(nodes[1].reactive_drivers == leaf.reactive_drivers);
+    CHECK(nodes[3].reactive_drivers == leaf.reactive_drivers);
+    CHECK(reactive_driver_seed(nodes[1].key, 0) != reactive_driver_seed(nodes[3].key, 0));
 }
 
 TEST_CASE("Composition graph includes declared alternatives but mounts use effective inputs",
