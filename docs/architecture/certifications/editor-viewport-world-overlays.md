@@ -236,6 +236,14 @@ package SHA-256 digests. The benchmark records a dirty source tree due
 to the certification-only test and documentation edits. The full
 comparison uses 300 frames × three repeats per workload/profile;
 its reports are in `build/reports/spatial-695/benchmark-full/`.
+All four reports completed (3,600 measured frames total). Each of the
+900 static and 900 active diagnostic frames exactly matched the baseline:
+
+| Workload | Spatial passes | Pooled color allocations | Depth allocations |
+| --- | ---: | ---: | ---: |
+| Static (baseline and candidate) | 4 | 1 | 0 |
+| Active (baseline and candidate) | 4 | 1 | 0 |
+
 Timing is not a hardware-performance certification: the Xvfb software
 renderer shared the machine with the editor suite and format check.
 
