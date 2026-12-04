@@ -687,7 +687,7 @@ std::optional<MotionTrack> motion_track(Decoder& decoder, const Json& value,
         auto decoded = decoder.array<MotionMarker>(
             *markers, pointer_child(path, "markers"),
             [&](const Json& marker, const std::string& p) -> std::optional<MotionMarker> {
-                if (!decoder.object(marker, p, {"timeMs", "name", "payload"}))
+                if (!decoder.object(marker, p, {"timeMs", "name", "payload", "signal"}))
                     return std::nullopt;
                 const auto* name_value = decoder.member(marker, "name", p);
                 auto name = name_value ? decoder.string(*name_value, pointer_child(p, "name"), true)
@@ -695,7 +695,14 @@ std::optional<MotionTrack> motion_track(Decoder& decoder, const Json& value,
                 if (!name)
                     return std::nullopt;
                 MotionMarker result{
-                    motion_time(decoder, marker, p, "timeMs"), std::move(*name), {}};
+                    motion_time(decoder, marker, p, "timeMs"), std::move(*name), {}, std::nullopt};
+                if (const auto* signal = field(marker, "signal")) {
+                    const auto sp = pointer_child(p, "signal");
+                    auto decoded_signal = decoder.string(*signal, sp, true);
+                    if (!decoded_signal)
+                        return std::nullopt;
+                    result.signal = std::move(*decoded_signal);
+                }
                 if (const auto* payload = field(marker, "payload")) {
                     const auto pp = pointer_child(p, "payload");
                     if (payload->is_boolean())

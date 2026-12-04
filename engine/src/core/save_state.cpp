@@ -359,6 +359,7 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
         .pending_timer_completions = {},
         .stage_desired = {},
         .stage_features = {},
+        .stage_motion = {},
         .motion_selections = {},
         .material_selections = {},
         .material_parameters = {},
@@ -424,6 +425,18 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
     if (!stage_desired)
         return Result<SaveState, Diagnostics>::failure(std::move(stage_desired).error());
     save.stage_desired = std::move(stage_desired).value();
+    for (const auto& [key, motion] : session.m_stage_motion) {
+        auto owner = save_presentation_owner(session, frame_ids, key.mount.owner);
+        if (!owner)
+            return Result<SaveState, Diagnostics>::failure(owner.error());
+        if (*owner.value_if()) {
+            SavedStageNodeKey saved_key{**owner.value_if(), key.mount.slot, key.address};
+            if (!save.stage_motion.emplace(std::move(saved_key), motion).second)
+                return Result<SaveState, Diagnostics>::failure(
+                    {Diagnostic{.code = "spatial.duplicate_saved_key",
+                                .message = "Duplicate saved Stage Node motion key"}});
+        }
+    }
 
     auto add_stage_feature = [&](SavedStageFeature feature) {
         auto key = saved_stage_feature_key(feature);

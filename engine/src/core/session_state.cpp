@@ -1,6 +1,7 @@
 #include "noveltea/core/session_state.hpp"
 #include "noveltea/core/layout_policies.hpp"
 #include "noveltea/core/property_resolver.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -1196,6 +1197,8 @@ void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) 
 {
     std::erase_if(m_stage_desired,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
+    std::erase_if(m_stage_motion,
+                  [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_motion_selections,
                   [&owner](const auto& value) { return value.owner == owner; });
     std::erase_if(m_stage_features,
@@ -1244,6 +1247,35 @@ Result<void, Diagnostics> SessionState::set_stage_node_transform(const CompiledP
         m_stage_desired.erase(key);
     else
         m_stage_desired.insert_or_assign(std::move(key), std::move(value));
+    return Result<void, Diagnostics>::success();
+}
+
+Result<void, Diagnostics>
+SessionState::set_stage_node_motion(const CompiledProject& project, StageNodeKey key,
+                                    std::optional<DesiredStageNodeMotion> value)
+{
+    auto owner = validate_presentation_owner(project, key.mount.owner);
+    if (!owner)
+        return owner;
+    if (!valid_stage_node_address(key.address))
+        return Result<void, Diagnostics>::failure(
+            feature_error("spatial.invalid_desired_motion", "Invalid Stage Node address"));
+    if (!value) {
+        m_stage_motion.erase(key);
+        return Result<void, Diagnostics>::success();
+    }
+    if (!valid_stage_node_motion(*value))
+        return Result<void, Diagnostics>::failure(
+            feature_error("spatial.invalid_desired_motion", "Invalid Stage Node motion override"));
+    if (const auto* bound = std::get_if<BoundStageNodeMotion>(&*value);
+        bound && bound->track.kind == MotionTrackRefKind::Record) {
+        const auto* spatial = project.spatial();
+        if (!spatial || !spatial->motion_tracks.contains(bound->track.id))
+            return Result<void, Diagnostics>::failure(
+                feature_error("motion.missing_track",
+                              "Unknown standalone Motion Track: " + bound->track.id.text()));
+    }
+    m_stage_motion.insert_or_assign(std::move(key), std::move(*value));
     return Result<void, Diagnostics>::success();
 }
 

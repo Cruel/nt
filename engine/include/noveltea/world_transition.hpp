@@ -51,6 +51,14 @@ struct CharacterGestureCueCrossing {
     bool operator==(const CharacterGestureCueCrossing&) const = default;
 };
 
+struct StageMotionMarkerCrossing {
+    core::PresentationOperationRef operation;
+    core::StageNodeKey target;
+    std::size_t authored_index = 0;
+    core::MotionMarker marker;
+    bool operator==(const StageMotionMarkerCrossing&) const = default;
+};
+
 struct LayoutTransitionRenderState {
     core::PresentationOperationRef operation;
     core::LayoutOperationTarget target;
@@ -64,12 +72,20 @@ class PresentationTransitionBackend : public core::PresentationOperationBackendP
 public:
     virtual void advance(const core::RuntimeClockUpdate& clocks) = 0;
     virtual void snap_to_target(core::PresentationOperationRef operation) = 0;
+    virtual void skip_operation(core::PresentationOperationRef operation)
+    {
+        snap_to_target(operation);
+    }
     virtual void fail_active(core::Diagnostic diagnostic) = 0;
     virtual void fail_operation(core::PresentationOperationRef operation,
                                 core::Diagnostic diagnostic) = 0;
     [[nodiscard]] virtual std::vector<core::BackendOperationAcknowledgement>
     take_acknowledgements() = 0;
     [[nodiscard]] virtual std::vector<CharacterGestureCueCrossing> take_gesture_cues() = 0;
+    [[nodiscard]] virtual std::vector<StageMotionMarkerCrossing> take_motion_markers()
+    {
+        return {};
+    }
     [[nodiscard]] virtual const std::optional<WorldTransitionRenderState>&
     render_state() const noexcept = 0;
     [[nodiscard]] virtual std::vector<LayoutTransitionRenderState> layout_render_states() const = 0;

@@ -3957,6 +3957,7 @@ private:
                                                std::is_same_v<T, ActorCueInstruction> ||
                                                std::is_same_v<T, SetLayoutInstruction> ||
                                                std::is_same_v<T, MaterialParameterInstruction> ||
+                                               std::is_same_v<T, StageMotionInstruction> ||
                                                std::is_same_v<T, TransitionGroupInstruction>)
                                 return std::holds_alternative<ImmediateWait>(value.wait);
                             else if constexpr (std::is_same_v<T, AudioCueInstruction>)
@@ -4295,17 +4296,23 @@ private:
                                 const bool compatible = std::visit(
                                     [&](const auto& typed) {
                                         using Target = std::decay_t<decltype(typed)>;
-                                        if constexpr (std::is_same_v<T, WaitOperationInstruction>)
-                                            return std::is_same_v<Target,
-                                                                  SetBackgroundInstruction> ||
-                                                   std::is_same_v<Target, ActorCueInstruction> ||
-                                                   std::is_same_v<Target, SetLayoutInstruction> ||
-                                                   std::is_same_v<Target,
-                                                                  MaterialParameterInstruction> ||
-                                                   std::is_same_v<Target,
-                                                                  TransitionGroupInstruction>;
-                                        else if constexpr (std::is_same_v<Target,
-                                                                          AudioCueInstruction>)
+                                        if constexpr (std::is_same_v<T, WaitOperationInstruction>) {
+                                            if constexpr (std::is_same_v<Target,
+                                                                         StageMotionInstruction>)
+                                                return typed.mode == StageMotionMode::Once;
+                                            else
+                                                return std::is_same_v<Target,
+                                                                      SetBackgroundInstruction> ||
+                                                       std::is_same_v<Target,
+                                                                      ActorCueInstruction> ||
+                                                       std::is_same_v<Target,
+                                                                      SetLayoutInstruction> ||
+                                                       std::is_same_v<
+                                                           Target, MaterialParameterInstruction> ||
+                                                       std::is_same_v<Target,
+                                                                      TransitionGroupInstruction>;
+                                        } else if constexpr (std::is_same_v<Target,
+                                                                            AudioCueInstruction>)
                                             return typed.lifetime == AudioLifetime::OneShot;
                                         else
                                             return false;
@@ -4466,6 +4473,25 @@ private:
                                 error("compiled_project.material_parameter_not_interpolable",
                                       "Boolean and integer Material Parameters cannot be tweened.",
                                       instruction_path + "/transition");
+                        } else if constexpr (std::is_same_v<T, StageMotionInstruction>) {
+                            if (instruction.track &&
+                                instruction.track->kind == MotionTrackRefKind::Record) {
+                                const auto* spatial = m_input.spatial.get();
+                                const auto found_track =
+                                    spatial
+                                        ? spatial->motion_tracks.find(instruction.track->id)
+                                        : std::map<MotionTrackId, MotionTrack>::const_iterator{};
+                                if (!spatial || found_track == spatial->motion_tracks.end())
+                                    error("compiled_project.unresolved_motion_track",
+                                          "Stage motion instruction references a missing "
+                                          "standalone Motion Track.",
+                                          instruction_path + "/track");
+                                else if (instruction.mode == StageMotionMode::Once &&
+                                         found_track->second.loop != MotionTrackLoop::Once)
+                                    error("compiled_project.invalid_stage_motion_loop",
+                                          "Finite stage-motion requires a once-mode Motion Track.",
+                                          instruction_path + "/track");
+                            }
                         } else if constexpr (std::is_same_v<T, PostprocessEffectInstruction>) {
                             if (instruction.action == PostprocessEffectAction::Upsert &&
                                 instruction.material) {

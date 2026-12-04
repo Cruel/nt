@@ -351,6 +351,13 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
     /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:target|parameters)(?:\/|$)|^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:parameter|easing|clock|scope|order)$|^\/scenes\/\*\/data\/(?:steps|events)\/\*\/value\/(?:\*|r|g|b|a)$/,
     OWNER,
   ],
+  // #679 adds the canonical `stage-motion` Scene cue (`ambient` / `once`) at the preserved
+  // authoring schema version. Mode, persistence, playback rate, await, and track ref leaves
+  // all affect the owning Scene's compiled presentation program and dependency graph.
+  [
+    /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:mode|persistence|playbackRate|await)$|^\/scenes\/\*\/data\/(?:steps|events)\/\*\/track(?:\/|$)/,
+    OWNER,
+  ],
   // #91 replaces the provisional Character pose/expression sprite pair with named Presentation
   // Profiles, ordered Layers, profile-local Poses, semantic Expression overrides, and optional
   // Appearance at the preserved authoring schema version. These fields all contribute to the
@@ -1188,7 +1195,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     assets: '9fba5e0e',
     bootstrapModule: 'd01eb484',
     characters: '1351f59a',
-    compositions: '63161032',
+    compositions: '257a8e80',
     dialogues: 'd2acb251',
     entrypoint: 'a61673d4',
     export: 'b86d4c62',
@@ -1200,15 +1207,15 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     localization: '3cedd4cb',
     maps: '3c378ed1',
     materials: 'ebb95c76',
-    'motion-tracks': 'a39368d4',
+    'motion-tracks': '788d450c',
     prefetchHints: 'b985056c',
     project: 'da3be83d',
     rooms: 'da46d5a6',
-    scenes: 'eaa68340',
+    scenes: '39947fa8',
     schema: '63fb9bb9',
     scripts: 'c85b2d0d',
     settings: 'f5056147',
-    stages: '2d1a690d',
+    stages: '7909a40f',
     tests: '2e161d16',
     traits: '371bbceb',
     undefinedInteractionProgram: 'da7c64b8',

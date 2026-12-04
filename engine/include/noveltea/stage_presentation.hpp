@@ -70,7 +70,6 @@ struct StageSpriteResource {
     std::optional<std::chrono::microseconds> scroll_started_at = std::nullopt;
     std::vector<PreparedSpriteTrack> tracks = {};
     std::optional<std::chrono::microseconds> automatic_started_at = std::nullopt;
-    std::optional<std::chrono::microseconds> oscillation_started_at = std::nullopt;
     long double motion_phase_ms = 0;
     std::optional<long double> motion_anchor_ms = std::nullopt;
     bool motion_paused = false;
@@ -134,6 +133,22 @@ struct StageDirectReplay;
 compose_canvas_groups(const RealizedStageOutput& output,
                       const CanvasHighlight* highlight = nullptr);
 
+struct StageMotionNodeSamples {
+    core::StageEvaluationSamples eval = {};
+    std::map<core::StageOccurrenceId, std::pair<core::MotionBlend, double>> opacity = {};
+    struct MaterialSample {
+        core::MotionBlend blend;
+        std::string parameter;
+        core::MotionValue value;
+    };
+    std::map<core::StageOccurrenceId, std::vector<MaterialSample>> material_parameters = {};
+    struct ViewportOscillation {
+        Vec2 translation{0, 0};
+        Vec2 scale{1, 1};
+    };
+    std::map<core::StageOccurrenceId, ViewportOscillation> viewport_oscillation = {};
+};
+
 struct RealizedStageFrame {
     std::shared_ptr<const core::StageSnapshot> snapshot;
     Size viewport;
@@ -141,6 +156,15 @@ struct RealizedStageFrame {
     std::map<core::StageOccurrenceId, StageSurfacePass> layout_surfaces;
     std::map<core::StageOccurrenceId, StageSurfacePass> layout_surface_materials;
     std::map<StageSpriteKey, StageSpriteResource> sprites;
+    struct AmbientMotion {
+        core::StageMountKey mount;
+        core::StageOccurrenceId binding_node;
+        core::MotionTrack track;
+        core::MotionTrackRefKind track_kind = core::MotionTrackRefKind::Record;
+        std::optional<std::chrono::microseconds> started_at = std::nullopt;
+    };
+    std::map<core::StageOccurrenceId, AmbientMotion> ambient_motions = {};
+    StageMotionNodeSamples ambient_samples = {};
     // Hidden mounted Animation occurrences retain clock anchors, not media
     // leases or decoders. A reappearance resumes its elapsed phase without keeping an
     // invisible video decoder alive. Removing the node drops the anchor.

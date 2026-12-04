@@ -1,4 +1,5 @@
 #include "noveltea/stage_transition.hpp"
+#include "stage_realizers.hpp"
 
 #include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "noveltea/render/material_parameter_value.hpp"
@@ -266,8 +267,8 @@ world_camera_endpoint(const RealizedStageFrame& frame, const core::StageNodeOper
     return std::nullopt;
 }
 
-core::TransformOverride interpolate_world_camera(const core::Transform& from,
-                                                 const core::Transform& to, float t)
+core::TransformOverride interpolate_transform(const core::Transform& from,
+                                              const core::Transform& to, float t)
 {
     const auto lerp = [t](Vec3 a, Vec3 b) {
         return Vec3{std::lerp(a.x, b.x, t), std::lerp(a.y, b.y, t), std::lerp(a.z, b.z, t)};
@@ -285,9 +286,11 @@ core::Result<void, core::Diagnostics> sample_world_camera(const RealizedStageFra
                                                           core::TransformOverride pose)
 {
     using Result = core::Result<void, core::Diagnostics>;
-    auto geometry = core::evaluate_world_output(
-        stage, output.definition, {0, 0, frame.viewport.width, frame.viewport.height},
-        frame.snapshot->desired, {{output.definition.camera, std::move(pose)}});
+    auto eval = frame.ambient_samples.eval;
+    eval.finite[output.definition.camera] = std::move(pose);
+    auto geometry = core::evaluate_world_output(stage, output.definition,
+                                                {0, 0, frame.viewport.width, frame.viewport.height},
+                                                frame.snapshot->desired, eval);
     if (!geometry)
         return Result::failure(std::move(geometry).error());
 
@@ -312,18 +315,35 @@ core::Result<void, core::Diagnostics> sample_world_camera(const RealizedStageFra
     return Result::success();
 }
 
-// Re-evaluate the camera feature against the same retained Stage graph; the
-// renderer receives exact affine geometry (including zpos/zzoom), not an
-// interpolation of unrelated axis-aligned legacy rectangles.
-core::Result<core::CanvasStageOutputFrame, core::Diagnostics>
-camera_geometry(const RealizedStageFrame& frame, const RealizedStageOutput& output,
-                const core::compiled::CameraView& view)
+const core::StageOutputSnapshot* output_definition(const RealizedStageFrame& frame,
+                                                   const RealizedStageOutput& output)
 {
-    using Result = core::Result<core::CanvasStageOutputFrame, core::Diagnostics>;
-    const auto* original = mounted(frame, output.geometry.stage);
-    if (!original)
-        return Result::failure({diagnostic("stage.transition_camera_missing",
-                                           "Camera output lost its mounted Stage")});
+    const Rect full_viewport{0, 0, frame.viewport.width, frame.viewport.height};
+    const auto found = std::ranges::find_if(frame.snapshot->outputs, [&](const auto& item) {
+        if (item.stage != output.geometry.stage || item.camera != output.geometry.camera)
+            return false;
+        if (output.surface_id)
+            return item.target ==
+                   std::variant<core::ViewportOutput, core::RenderSurfaceId>{*output.surface_id};
+        const auto* target = std::get_if<core::ViewportOutput>(&item.target);
+        return target && target->visible &&
+               output.geometry.viewport == Rect{target->bounds.x * full_viewport.width,
+                                                target->bounds.y * full_viewport.height,
+                                                target->bounds.width * full_viewport.width,
+                                                target->bounds.height * full_viewport.height};
+    });
+    if (found != frame.snapshot->outputs.end())
+        return &*found;
+    const auto fallback = std::ranges::find_if(frame.snapshot->outputs, [&](const auto& item) {
+        return item.stage == output.geometry.stage && item.camera == output.geometry.camera;
+    });
+    return fallback == frame.snapshot->outputs.end() ? nullptr : &*fallback;
+}
+
+core::Result<core::StageViewOverride, core::Diagnostics>
+camera_view_override(const RealizedStageOutput& output, const core::compiled::CameraView& view)
+{
+    using Result = core::Result<core::StageViewOverride, core::Diagnostics>;
     auto projection = output.geometry.projection;
     projection.zoom = static_cast<float>(view.zoom);
     core::Transform transform;
@@ -337,16 +357,87 @@ camera_geometry(const RealizedStageFrame& frame, const RealizedStageOutput& outp
                                            "Sampled Canvas Camera pose is invalid")});
     // The pose is in Stage world coordinates, not the camera's local parent
     // coordinates. Use the same evaluated-view seam as focused preview.
-    const core::StageViewOverride sampled{projection, *world};
-    const auto definition = std::ranges::find_if(frame.snapshot->outputs, [&](const auto& value) {
-        return value.stage == output.geometry.stage && value.camera == output.geometry.camera;
-    });
-    if (definition == frame.snapshot->outputs.end())
+    return Result::success(core::StageViewOverride{projection, *world});
+}
+
+// Re-evaluate the camera feature against the same retained Stage graph; the
+// renderer receives exact affine geometry (including zpos/zzoom), not an
+// interpolation of unrelated axis-aligned legacy rectangles.
+core::Result<core::CanvasStageOutputFrame, core::Diagnostics>
+camera_geometry(const RealizedStageFrame& frame, const RealizedStageOutput& output,
+                const core::StageViewOverride& sampled)
+{
+    using Result = core::Result<core::CanvasStageOutputFrame, core::Diagnostics>;
+    const auto* original = mounted(frame, output.geometry.stage);
+    if (!original)
+        return Result::failure({diagnostic("stage.transition_camera_missing",
+                                           "Camera output lost its mounted Stage")});
+    const auto* definition = output_definition(frame, output);
+    if (!definition)
         return Result::failure(
             {diagnostic("stage.transition_camera_missing", "Camera output definition is missing")});
-    return core::evaluate_canvas_output(*original, *definition,
-                                        {0, 0, frame.viewport.width, frame.viewport.height},
-                                        frame.snapshot->desired, {}, {}, &sampled);
+    const Rect target_rect = output.surface
+                                 ? output.geometry.viewport
+                                 : Rect{0, 0, frame.viewport.width, frame.viewport.height};
+    return core::evaluate_canvas_output(*original, *definition, target_rect,
+                                        frame.snapshot->desired, frame.ambient_samples.eval,
+                                        &sampled);
+}
+
+void apply_commit_source_desired(const core::MountedStage& current_stage,
+                                 const RealizedStageFrame* source_frame,
+                                 core::StageOccurrenceId binding_node,
+                                 core::MotionTrackRefKind track_kind,
+                                 const core::MotionTrackSample& sample,
+                                 core::StageDesiredState& effective_desired)
+{
+    for (const auto& [channel, ch_sample] : sample.channels) {
+        if (ch_sample.space != core::MotionSpace::Local)
+            continue;
+        if (channel.property != core::MotionProperty::Position &&
+            channel.property != core::MotionProperty::Rotation &&
+            channel.property != core::MotionProperty::Scale &&
+            channel.property != core::MotionProperty::Pivot)
+            continue;
+        const auto occ = stage_detail::resolve_motion_target_occurrence(current_stage, binding_node,
+                                                                        track_kind, channel.target);
+        if (!occ)
+            continue;
+        const auto* current_node = node(current_stage, *occ);
+        if (!current_node)
+            continue;
+        if (source_frame) {
+            if (const auto it = source_frame->snapshot->desired.find(current_node->key);
+                it != source_frame->snapshot->desired.end()) {
+                effective_desired[current_node->key] = it->second;
+                continue;
+            }
+        }
+        effective_desired.erase(current_node->key);
+    }
+}
+
+std::vector<Draw> rebuild_canvas_items(const RealizedStageFrame& frame,
+                                       const core::CanvasStageOutputFrame& geometry,
+                                       const std::optional<core::RuntimeClockUpdate>& clock,
+                                       const StageMotionNodeSamples& samples)
+{
+    std::vector<Draw> result;
+    result.reserve(geometry.sprites.size());
+    core::Diagnostics ignored;
+    for (const auto& draw : geometry.sprites) {
+        const auto found = frame.sprites.find({draw.node, draw.attachment_index});
+        if (found == frame.sprites.end())
+            continue;
+        auto sprite = found->second;
+        auto command = stage_detail::canvas_sprite(draw, sprite, geometry, frame.viewport, clock,
+                                                   ignored, false, &samples);
+        auto sprite_draw = draw;
+        if (command.affine_corners)
+            sprite_draw.corners = *command.affine_corners;
+        result.push_back({std::move(sprite_draw), std::move(command), result.size()});
+    }
+    return result;
 }
 
 void rebuild(RealizedStageOutput& output, std::vector<Draw> items)
@@ -606,6 +697,38 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
                 }
             }
             return std::nullopt;
+        } else if constexpr (std::is_same_v<T, core::StageMotionTrackPlayback>) {
+            const auto* selected = std::get_if<core::StageNodeOperationTarget>(&domain);
+            if (!selected)
+                return std::nullopt;
+            if (value.track.loop != core::MotionTrackLoop::Once) {
+                preparation_failure = core::Diagnostics{
+                    diagnostic("stage.motion_invalid",
+                               "Finite stage-motion requires a once-mode Motion Track")};
+                return std::nullopt;
+            }
+            auto checked = core::validate_motion_track(value.track);
+            if (!checked) {
+                preparation_failure = std::move(checked).error();
+                return std::nullopt;
+            }
+            for (const auto& stage : target->snapshot->stages) {
+                const auto* target_node = operation_node(*target, stage, *selected);
+                if (!target_node)
+                    continue;
+                return StageMotionEffect{*selected,
+                                         target_node->key,
+                                         value.track,
+                                         value.track_kind,
+                                         value.persistence,
+                                         0,
+                                         false,
+                                         {}};
+            }
+            preparation_failure = core::Diagnostics{
+                diagnostic("stage.transition_node_missing",
+                           "Finite stage-motion target has no mounted Stage Node")};
+            return std::nullopt;
         } else {
             return std::nullopt;
         }
@@ -685,6 +808,7 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
     m_active.push_back(
         {delivery.metadata, common, std::move(domain), std::move(*effect), started.value()});
     emit_cues(m_active.back(), 0);
+    emit_motion_markers(m_active.back(), 0, true);
     update_whole_stage();
     acknowledge(delivery.metadata, core::BackendOperationRunning{});
     return Result::success();
@@ -702,6 +826,17 @@ void StageTransitionBackend::advance(const core::RuntimeClockUpdate& clocks)
                           ? static_cast<std::uint64_t>(it->common.duration.count())
                           : static_cast<std::uint64_t>(
                                 static_cast<double>(it->common.duration.count()) * sample->value));
+            if (auto* stage_motion = std::get_if<StageMotionEffect>(&it->effect)) {
+                const std::int64_t current_ms =
+                    sample->completed
+                        ? stage_motion->track.duration_ms
+                        : std::clamp<std::int64_t>(
+                              static_cast<std::int64_t>(std::llround(
+                                  static_cast<double>(stage_motion->track.duration_ms) *
+                                  sample->value)),
+                              0, stage_motion->track.duration_ms);
+                emit_motion_markers(*it, current_ms, !stage_motion->started_emitted);
+            }
             if (auto* motion = std::get_if<PreparedStageMotion>(&it->effect)) {
                 const auto elapsed =
                     std::chrono::duration_cast<std::chrono::microseconds>(it->common.duration);
@@ -752,6 +887,20 @@ void StageTransitionBackend::snap_to_target(core::PresentationOperationRef opera
     }
     update_whole_stage();
 }
+void StageTransitionBackend::skip_operation(core::PresentationOperationRef operation)
+{
+    const auto found = std::ranges::find_if(
+        m_active, [&](const auto& active) { return active.metadata.operation == operation; });
+    if (found != m_active.end()) {
+        if (auto* stage_motion = std::get_if<StageMotionEffect>(&found->effect)) {
+            emit_motion_markers(*found, stage_motion->track.duration_ms,
+                                !stage_motion->started_emitted);
+        }
+        (void)clock(found->common.clock).cancel(found->tween);
+        m_active.erase(found);
+    }
+    update_whole_stage();
+}
 void StageTransitionBackend::fail_active(core::Diagnostic failure)
 {
     if (m_whole_stage)
@@ -776,6 +925,7 @@ void StageTransitionBackend::reset(core::PresentationCancellationReason)
     m_whole_stage.reset();
     m_acknowledgements.clear();
     m_gesture_cues.clear();
+    m_motion_markers.clear();
     m_gameplay.reset();
     m_unscaled.reset();
 }
@@ -786,6 +936,27 @@ std::vector<core::BackendOperationAcknowledgement> StageTransitionBackend::take_
 std::vector<CharacterGestureCueCrossing> StageTransitionBackend::take_gesture_cues()
 {
     return std::exchange(m_gesture_cues, {});
+}
+std::vector<StageMotionMarkerCrossing> StageTransitionBackend::take_motion_markers()
+{
+    return std::exchange(m_motion_markers, {});
+}
+void StageTransitionBackend::emit_motion_markers(Active& active, std::int64_t current_ms,
+                                                 bool include_start)
+{
+    auto* stage_motion = std::get_if<StageMotionEffect>(&active.effect);
+    if (!stage_motion)
+        return;
+    const auto crossings = core::collect_motion_marker_crossings(
+        stage_motion->track, stage_motion->last_sample_ms, current_ms, include_start);
+    for (const auto& crossing : crossings) {
+        if (!stage_motion->emitted_markers.insert(crossing.authored_index).second)
+            continue;
+        m_motion_markers.push_back({active.metadata.operation, stage_motion->resolved_key,
+                                    crossing.authored_index, crossing.marker});
+    }
+    stage_motion->last_sample_ms = std::max(stage_motion->last_sample_ms, current_ms);
+    stage_motion->started_emitted = true;
 }
 void StageTransitionBackend::emit_cues(Active& active, std::uint64_t elapsed_ms)
 {
@@ -939,7 +1110,7 @@ StageTransitionBackend::sample_active_world_outputs(const RealizedStageFrame& ca
                 continue;
             auto sampled = sample_world_camera(
                 candidate, *stage, *output.world,
-                interpolate_world_camera(blend->source, blend->target, progress(active)));
+                interpolate_transform(blend->source, blend->target, progress(active)));
             if (!sampled)
                 return Result::failure(std::move(sampled).error());
         }
@@ -973,7 +1144,7 @@ StageTransitionBackend::initial_candidate_outputs(
         const auto* camera = stage ? node(*stage, output.geometry.camera) : nullptr;
         if (output.world && camera && camera->key == to->key) {
             auto sampled = sample_world_camera(candidate, *stage, *output.world,
-                                               interpolate_world_camera(from->local, to->local, 0));
+                                               interpolate_transform(from->local, to->local, 0));
             if (!sampled)
                 return Result::failure(std::move(sampled).error());
         }
@@ -994,23 +1165,88 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
         const auto* current_stage = mounted(*current, output.geometry.stage);
         if (!current_stage)
             continue;
+        const auto accumulate_stage_motions = [&](StageMotionNodeSamples& merged_samples,
+                                                  core::StageDesiredState& effective_desired)
+            -> core::Result<bool, core::Diagnostics> {
+            bool matched = false;
+            for (const auto& active : m_active) {
+                const auto* stage_motion = std::get_if<StageMotionEffect>(&active.effect);
+                if (!stage_motion)
+                    continue;
+                const auto* target_node =
+                    operation_node(*current, *current_stage, stage_motion->target);
+                if (!target_node)
+                    continue;
+                matched = true;
+                const double time_ms = (static_cast<double>(stage_motion->track.duration_ms) /
+                                        stage_motion->track.playback_rate) *
+                                       static_cast<double>(progress(active));
+                auto evaluated = core::evaluate_motion_track_at(stage_motion->track, time_ms);
+                if (!evaluated)
+                    return core::Result<bool, core::Diagnostics>::failure(
+                        std::move(evaluated).error());
+                if (stage_motion->persistence == core::compiled::StageMotionPersistence::Commit) {
+                    const auto* source_frame = m_stages.frame(active.common.revisions.source);
+                    apply_commit_source_desired(*current_stage, source_frame,
+                                                target_node->occurrence, stage_motion->track_kind,
+                                                evaluated.value(), effective_desired);
+                }
+                stage_detail::accumulate_motion_track_sample(
+                    *current_stage, target_node->occurrence, stage_motion->track_kind,
+                    evaluated.value(), true, merged_samples);
+            }
+            return core::Result<bool, core::Diagnostics>::success(matched);
+        };
         if (output.world) {
             const auto* camera = node(*current_stage, output.geometry.camera);
             if (!camera)
                 continue;
+            StageMotionNodeSamples merged_samples = current->ambient_samples;
+            auto effective_desired = current->snapshot->desired;
+            auto has_stage_motion = accumulate_stage_motions(merged_samples, effective_desired);
+            if (!has_stage_motion)
+                return Result::failure(std::move(has_stage_motion).error());
+            if (has_stage_motion.value()) {
+                for (const auto& active : m_active) {
+                    if (const auto* blend = std::get_if<WorldCameraBlend>(&active.effect)) {
+                        if (blend->camera == camera->key) {
+                            merged_samples.eval.finite[output.world->definition.camera] =
+                                interpolate_transform(blend->source, blend->target,
+                                                      progress(active));
+                        }
+                    }
+                }
+                const Rect target_rect =
+                    output.surface ? output.geometry.viewport
+                                   : Rect{0, 0, current->viewport.width, current->viewport.height};
+                auto geometry = core::evaluate_world_output(*current_stage,
+                                                            output.world->definition, target_rect,
+                                                            effective_desired, merged_samples.eval);
+                if (!geometry)
+                    return Result::failure(std::move(geometry).error());
+                output.world->geometry = std::move(geometry).value();
+                std::get<WorldMeshBatch>(output.world->pass.content).camera =
+                    output.world->geometry.matrices;
+                output.batch.clear();
+                auto materials = current->layout_surface_materials;
+                stage_detail::rebuild_world(output, current->sprites, current->layout_surfaces,
+                                            materials, m_stages.m_clock, &merged_samples);
+                continue;
+            }
             for (const auto& active : m_active) {
                 const auto* blend = std::get_if<WorldCameraBlend>(&active.effect);
                 if (!blend || blend->camera != camera->key)
                     continue;
                 auto sampled = sample_world_camera(
                     *current, *current_stage, *output.world,
-                    interpolate_world_camera(blend->source, blend->target, progress(active)));
+                    interpolate_transform(blend->source, blend->target, progress(active)));
                 if (!sampled)
                     return Result::failure(std::move(sampled).error());
             }
             continue;
         }
         auto items = draws(output);
+        std::optional<core::StageViewOverride> active_view_override;
         // Camera features are sampled before node blend effects so every draw
         // shares the same output geometry.
         for (const auto& active : m_active) {
@@ -1064,7 +1300,11 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                             .views = {}};
                         *view = core::resolve_canvas_camera_view(space, *view);
                     }
-            auto geometry = camera_geometry(*current, output, *view);
+            auto view_override = camera_view_override(output, *view);
+            if (!view_override)
+                return Result::failure(std::move(view_override).error());
+            active_view_override = view_override.value();
+            auto geometry = camera_geometry(*current, output, *active_view_override);
             if (!geometry)
                 return Result::failure(std::move(geometry).error());
             for (auto& item : items) {
@@ -1082,6 +1322,33 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
             output.geometry.camera_zoom = geometry.value().camera_zoom;
             output.geometry.projection = geometry.value().projection;
             output.geometry.camera_world = geometry.value().camera_world;
+        }
+        {
+            StageMotionNodeSamples merged_samples = current->ambient_samples;
+            auto effective_desired = current->snapshot->desired;
+            auto has_stage_motion = accumulate_stage_motions(merged_samples, effective_desired);
+            if (!has_stage_motion)
+                return Result::failure(std::move(has_stage_motion).error());
+            if (has_stage_motion.value()) {
+                const auto* definition = output_definition(*current, output);
+                if (!definition)
+                    return Result::failure({diagnostic("stage.transition_output_missing",
+                                                       "Canvas output definition is missing")});
+                const Rect target_rect =
+                    output.surface ? output.geometry.viewport
+                                   : Rect{0, 0, current->viewport.width, current->viewport.height};
+                auto evaluated = core::evaluate_canvas_output(
+                    *current_stage, *definition, target_rect, effective_desired,
+                    merged_samples.eval, active_view_override ? &*active_view_override : nullptr);
+                if (!evaluated)
+                    return Result::failure(std::move(evaluated).error());
+                items = rebuild_canvas_items(*current, evaluated.value(), m_stages.m_clock,
+                                             merged_samples);
+                output.geometry.regions = std::move(evaluated.value().regions);
+                output.geometry.camera_zoom = evaluated.value().camera_zoom;
+                output.geometry.projection = evaluated.value().projection;
+                output.geometry.camera_world = evaluated.value().camera_world;
+            }
         }
         for (const auto& active : m_active) {
             if (const auto* material = std::get_if<MaterialBlend>(&active.effect)) {
@@ -1185,6 +1452,51 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                         interpolate(item.sprite.corners,
                                     offscreen(item.sprite.corners, output.geometry.viewport), t));
                     items.push_back(std::move(item));
+                }
+            } else if (!old_items.empty() && source_node && target_node && current_node &&
+                       !current->ambient_motions.empty()) {
+                for (const auto& item : new_items) {
+                    const auto* identity = node(*target_stage, item.sprite.node);
+                    const auto old = std::ranges::find_if(old_items, [&](const auto& candidate) {
+                        const auto* previous = node(*source_stage, candidate.sprite.node);
+                        return identity && previous && identity->key == previous->key &&
+                               item.sprite.attachment_index == candidate.sprite.attachment_index;
+                    });
+                    if (old == old_items.end())
+                        return Result::failure({diagnostic(
+                            "stage.transition_slide_mismatch",
+                            "Node slide requires stable Sprite identities across revisions")});
+                }
+                const auto from_eval =
+                    core::evaluate_stage(*source_stage, source->snapshot->desired, {}, {});
+                const auto to_eval =
+                    core::evaluate_stage(*target_stage, target->snapshot->desired, {}, {});
+                const auto* definition = output_definition(*current, output);
+                if (!from_eval || !to_eval || !definition)
+                    return Result::failure({diagnostic(
+                        "stage.transition_slide_mismatch",
+                        "Node slide could not evaluate endpoints for ambient composition")});
+                const auto from_index =
+                    static_cast<std::size_t>(source_node - source_stage->nodes.data());
+                const auto to_index =
+                    static_cast<std::size_t>(target_node - target_stage->nodes.data());
+                StageMotionNodeSamples slide_samples = current->ambient_samples;
+                slide_samples.eval.finite[current_node->occurrence] =
+                    interpolate_transform(from_eval.value()[from_index].transform.local,
+                                          to_eval.value()[to_index].transform.local, t);
+                const Rect target_rect =
+                    output.surface ? output.geometry.viewport
+                                   : Rect{0, 0, current->viewport.width, current->viewport.height};
+                auto evaluated = core::evaluate_canvas_output(
+                    *current_stage, *definition, target_rect, current->snapshot->desired,
+                    slide_samples.eval, active_view_override ? &*active_view_override : nullptr);
+                if (!evaluated)
+                    return Result::failure(std::move(evaluated).error());
+                auto rebuilt = rebuild_canvas_items(*current, evaluated.value(), m_stages.m_clock,
+                                                    slide_samples);
+                for (auto& item : rebuilt) {
+                    if (descendant(*current_stage, item.sprite.node, current_node))
+                        items.push_back(std::move(item));
                 }
             } else {
                 for (auto& item : new_items) {

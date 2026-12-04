@@ -100,17 +100,6 @@ struct ScopedActorKey {
 using ActorPresentationKey =
     std::variant<CharacterActorKey, RoomCastActorKey, SceneActorKey, ScopedActorKey>;
 
-using StageMountSlotId = StrongId<struct StageMountSlotIdTag>;
-using StageNodeId = StrongId<struct StageNodeIdTag>;
-using StageNodePath = std::vector<StageNodeId>;
-
-// Each segment is the complete path to a Composition instance within its record.
-struct StageNodeAddress {
-    std::vector<StageNodePath> composition_instances;
-    StageNodePath terminal;
-    auto operator<=>(const StageNodeAddress&) const = default;
-};
-
 [[nodiscard]] inline StageNodeId
 stage_qualified_node_id(std::string_view kind, std::span<const std::string_view> components)
 {

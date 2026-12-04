@@ -50,9 +50,10 @@ define the typed domain boundary.
   `space` and `clock`. Viewport-relative units are preserved in sampled channels
   for the realization boundary. Scale oscillation must remain positive and nondegenerate
   at both extrema under the spatial transform validity contract.
-- Named `markers` are metadata with optional scalar payloads; compiled integer
-  payloads retain their signed 64-bit type and floating payloads retain double precision. Pose evaluation
-  never dispatches signals.
+- Named `markers` are metadata with optional scalar payloads and optional
+  gameplay-routable `signal` names (`null` for visual-only annotations); compiled
+  integer payloads retain their signed 64-bit type and floating payloads retain
+  double precision. Pure pose evaluation and static scrub never dispatch signals.
 
 Defaults are once playback, replace blend, rate 1, gameplay clock, local oscillation
 space, zero phase offset, and linear easing. The domain rejects invalid time, rate,
@@ -60,9 +61,38 @@ complexity, conflicting writers, invalid local node paths, and degenerate transf
 samples. Additive opacity is an offset clamped after addition to the preceding layer;
 numeric material channels add componentwise. Pivot and visibility are replace-only.
 
-## Implementation scope
+## Live realization, Scene cues, and persistence (#679)
 
-#678 establishes deterministic sampling and the authoring/compiler/package boundary.
-Live clock selection, node attachment realization, viewport-relative motion conversion,
-Scene cues and timeline UI belong to subsequent Phase 2 tickets. Legacy Character
-idle oscillation remains active until the live realization cutover in #679.
+- **Ambient looping realization:** `StagePresentationBackend` evaluates authored and
+  desired ambient/looping `Motion Track`s across `gameplay` and `unscaled` clocks
+  (transforms, visibility, opacity, `Material Parameter`s, and viewport-relative
+  analytic oscillation). Elapsed phase is strictly `Disposable` in occurrence-local
+  epochs: compatible unchanged bindings retain phase across snapshot republishes,
+  incompatible replacements and Save/Load/Rollback restart at phase `0`, and phase
+  never enters save files. Ambient looping track markers never dispatch gameplay signals.
+- **Canonical `stage-motion` Scene cue:**
+  - `mode: 'ambient'` (`action: 'set' | 'disable' | 'clear'`, `track`, `enabled`,
+    `playbackRate`) updates desired node motion bindings in `SessionState`.
+  - `mode: 'once'` (`persistence: 'commit' | 'transient'`, `await`, `skippable`,
+    `clock`, `playbackRate`) lowers onto `PresentationCoordinator` and
+    `StageTransitionBackend`. `commit` writes terminal transform values at admission
+    while interpolating visually over `[0, duration]`; `transient` leaves desired
+    state untouched.
+  - Any finite `stage-motion` that is `await`ed or declares at least one marker with
+    `signal != null` is classified as `CheckpointClass::CausalBarrier` until
+    termination. Marker crossings evaluate over `(t_prev, t_curr]` (admitting `t = 0`
+    on start) in `(timeMs, authoredOrder)` order; `Skip` dispatches remaining uncrossed
+    markers before settle, whereas `PresentationOperationReplaced` cancels remaining
+    uncrossed markers without dispatching them.
+  - Standalone `records/motion-tracks/` records referenced exclusively by Scene
+    `stage-motion` cues are wired as `FeatureContractGraph` roots so packaging
+    preserves them.
+- **Character idle lowering:** Character `bob`, `sway`, and `pulse` idles lower onto
+  analytic `oscillate` `Motion Track`s (`MotionSpace::Viewport`, `MotionBlend::Additive`,
+  `MotionTrackLoop::Loop`) on Character sprite layers; legacy `SpriteOscillation` /
+  `SpriteOscillationKind` are retired.
+- **V1 `save-file` persistence:** `stageNodes` rows use the canonical 7-key V1 shape
+  (`owner`, `slot`, `address`, `transform`, `feature`, `motion`, `compositionInputs: null`)
+  under the preserved `sc2:` Save Contract, persisting only desired motion bindings
+  (`disabled` or `{mode: "track", track, enabled, playbackRate}`). Timeline UI authoring
+  belongs to subsequent Phase 2 tickets.

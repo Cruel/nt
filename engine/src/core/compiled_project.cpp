@@ -824,21 +824,24 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
         return Result<CompiledProject, Diagnostics>::failure(std::move(diagnostics));
 
     std::shared_ptr<const FeatureContractGraph> features;
-    if (input.spatial) {
-        for (const auto& [room, mounts] : input.spatial->room_mounts) {
+    const auto scene_motion_roots = collect_scene_motion_track_roots(input.scenes);
+    if (input.spatial || !scene_motion_roots.empty()) {
+        const SpatialDefinitions empty_spatial;
+        const auto& spatial = input.spatial ? *input.spatial : empty_spatial;
+        for (const auto& [room, mounts] : spatial.room_mounts) {
             (void)mounts;
             if (!rooms_index.contains(room))
                 return Result<CompiledProject, Diagnostics>::failure(
                     invalid_model("Unknown spatial mount Room: " + room.text()));
         }
-        std::vector<MotionTrackId> motion_roots;
-        motion_roots.reserve(input.spatial->motion_tracks.size());
-        for (const auto& [id, track] : input.spatial->motion_tracks) {
+        std::vector<MotionTrackId> motion_roots = scene_motion_roots;
+        for (const auto& [id, track] : spatial.motion_tracks) {
             (void)track;
-            motion_roots.push_back(id);
+            if (std::ranges::find(motion_roots, id) == motion_roots.end())
+                motion_roots.push_back(id);
         }
         auto graph = FeatureContractGraph::compile(
-            *input.spatial,
+            spatial,
             compiled_feature_resources(input.assets, input.animations, input.layouts,
                                        input.material_interfaces),
             motion_roots);

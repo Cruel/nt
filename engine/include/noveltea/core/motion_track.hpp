@@ -10,7 +10,6 @@
 
 namespace noveltea::core {
 
-using MotionTrackId = StrongId<struct MotionTrackIdTag>;
 inline constexpr std::int64_t max_motion_time_ms = 86'400'000;
 
 enum class MotionTrackLoop {
@@ -140,7 +139,13 @@ struct MotionMarker {
     std::int64_t time_ms;
     std::string name;
     std::optional<std::variant<bool, std::int64_t, double, std::string>> payload;
+    std::optional<std::string> signal = std::nullopt;
     bool operator==(const MotionMarker&) const = default;
+};
+struct MotionMarkerCrossing {
+    std::size_t authored_index = 0;
+    MotionMarker marker;
+    bool operator==(const MotionMarkerCrossing&) const = default;
 };
 struct MotionTrack {
     MotionTrackId id;
@@ -174,5 +179,15 @@ motion_track_channels(const MotionTrack& track);
                                                                   MotionBlend blend);
 [[nodiscard]] Result<MotionTrackSample, Diagnostics> evaluate_motion_track(const MotionTrack& track,
                                                                            std::int64_t time_ms);
+// Continuous-time evaluation for live playback clocks (fractional milliseconds).
+[[nodiscard]] Result<MotionTrackSample, Diagnostics>
+evaluate_motion_track_at(const MotionTrack& track, double time_ms);
+[[nodiscard]] bool motion_track_has_routable_markers(const MotionTrack& track) noexcept;
+// Collect gameplay-routable marker crossings over (previous_ms, current_ms], admitting
+// t = 0 on operation start when include_start is true, in deterministic (time_ms, authored_index)
+// order.
+[[nodiscard]] std::vector<MotionMarkerCrossing>
+collect_motion_marker_crossings(const MotionTrack& track, std::int64_t previous_ms,
+                                std::int64_t current_ms, bool include_start);
 
 } // namespace noveltea::core

@@ -75,10 +75,22 @@ void prepare_dormant_motions(DormantMotions& dormant, const Sprites& sprites,
                              const DormantMotions* previous_dormant);
 QuadCommand canvas_sprite(const core::CanvasSpriteDraw& draw, StageSpriteResource& sprite,
                           const core::CanvasStageOutputFrame& geometry, Size viewport,
-                          const Clock& clock, core::Diagnostics& diagnostics, bool sample_media);
+                          const Clock& clock, core::Diagnostics& diagnostics, bool sample_media,
+                          const StageMotionNodeSamples* motion = nullptr);
 void bind_sprite_material(QuadCommand& command, const core::Visual& visual,
                           const StageSpriteResource& sprite, Rect viewport, float zoom,
                           const Clock& clock, bool canvas_clocks);
+void apply_motion_node_visual_samples(QuadCommand& command, core::StageOccurrenceId node,
+                                      const core::Visual& visual, const std::array<Vec2, 4>& base,
+                                      Size viewport, const StageMotionNodeSamples* motion);
+std::optional<core::StageOccurrenceId> resolve_motion_target_occurrence(
+    const core::MountedStage& stage, core::StageOccurrenceId binding_node,
+    core::MotionTrackRefKind track_kind, const core::StageNodePath& target);
+void accumulate_motion_track_sample(const core::MountedStage& stage,
+                                    core::StageOccurrenceId binding_node,
+                                    core::MotionTrackRefKind track_kind,
+                                    const core::MotionTrackSample& sample, bool as_finite,
+                                    StageMotionNodeSamples& out);
 core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realized,
                                                      const core::MountedStage& stage,
                                                      const core::StageOutputSnapshot& output,
@@ -86,7 +98,8 @@ core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realiz
                                                      SpriteResourceResolver& resources,
                                                      const SurfaceAllocator& surfaces);
 void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, Size viewport,
-                    const Clock& clock, core::Diagnostics& diagnostics, bool sample_media);
+                    const Clock& clock, core::Diagnostics& diagnostics, bool sample_media,
+                    const StageMotionNodeSamples* motion = nullptr);
 void sample_canvas_groups(RealizedStageOutput& output, const core::RuntimeClockUpdate& clock);
 core::Result<void, core::Diagnostics> collect_world_sprites(
     const core::WorldStageOutputFrame& world,
@@ -98,13 +111,15 @@ core::Result<void, core::Diagnostics> prepare_world(RealizedStageOutput& realize
                                                     const core::StageOutputSnapshot& output,
                                                     const SurfaceAllocator& depth_surfaces);
 void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const SurfacePasses& panels,
-                   SurfacePasses& materials, const Clock& clock);
+                   SurfacePasses& materials, const Clock& clock,
+                   const StageMotionNodeSamples* motion = nullptr);
 core::Result<void, core::Diagnostics>
 prepare_layout_surface(SurfacePasses& panels, SurfacePasses& materials, const core::WorldDraw& draw,
                        Rect viewport, core::PresentationSnapshotRevision revision,
                        const SurfaceAllocator& surfaces);
 void bind_layout_surface(WorldMeshCommand& command, const core::WorldDraw& draw,
                          const StageSpriteResource& sprite, const SurfacePasses& panels,
-                         SurfacePasses& materials, const Clock& clock);
+                         SurfacePasses& materials, const Clock& clock,
+                         const StageMotionNodeSamples* motion = nullptr);
 
 } // namespace noveltea::stage_detail

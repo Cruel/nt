@@ -1922,6 +1922,52 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     order: z.number().int(),
     clock: z.enum(['gameplay', 'unscaled-presentation']),
   }),
+  z.discriminatedUnion('mode', [
+    strict({
+      ...sceneInstructionCommon,
+      kind: z.literal('stage-motion'),
+      owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+      target: strict({
+        slotId: id,
+        address: strict({
+          compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+          terminal: z.array(id).min(1).max(128),
+        }),
+      }),
+      mode: z.literal('ambient'),
+      action: z.enum(['set', 'disable', 'clear']),
+      track: z
+        .discriminatedUnion('kind', [
+          strict({ kind: z.literal('record'), id }),
+          strict({ kind: z.literal('inline'), id }),
+        ])
+        .nullable(),
+      enabled: z.boolean(),
+      playbackRate: finiteNumber.positive().max(64),
+    }),
+    strict({
+      ...sceneInstructionCommon,
+      kind: z.literal('stage-motion'),
+      owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+      target: strict({
+        slotId: id,
+        address: strict({
+          compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+          terminal: z.array(id).min(1).max(128),
+        }),
+      }),
+      mode: z.literal('once'),
+      track: z.discriminatedUnion('kind', [
+        strict({ kind: z.literal('record'), id }),
+        strict({ kind: z.literal('inline'), id }),
+      ]),
+      persistence: z.enum(['commit', 'transient']),
+      await: z.boolean(),
+      skippable: z.boolean(),
+      clock: z.enum(['gameplay', 'unscaled']),
+      playbackRate: finiteNumber.positive().max(64),
+    }),
+  ]),
   strict({
     ...sceneInstructionCommon,
     children: z.array(transitionGroupChildSchema).min(1),

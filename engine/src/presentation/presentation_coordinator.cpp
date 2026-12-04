@@ -157,6 +157,37 @@ normalize(const WorldCameraPoseOperation& operation)
                                    "World Camera pose requires an exact mounted Stage Node");
 }
 
+Result<PresentationOperationMetadata, Diagnostics> normalize(const StageMotionOperation& operation)
+{
+    auto valid = validate_finite_common(operation.common.id, operation.common.duration,
+                                        operation.common.clock, operation.common.revisions,
+                                        operation.common.easing, true);
+    if (!valid)
+        return Result<PresentationOperationMetadata, Diagnostics>::failure(valid.error());
+    if (!valid_stage_node_address(operation.target.address) ||
+        operation.track.loop != MotionTrackLoop::Once ||
+        operation.common.easing != PresentationEasing::Linear) {
+        return Result<PresentationOperationMetadata, Diagnostics>::failure(
+            {diagnostic("presentation.invalid_stage_motion_operation",
+                        "Finite stage-motion requires a valid target address, once-mode Motion "
+                        "Track, and linear timeline sampling")});
+    }
+    auto checked = validate_motion_track(operation.track);
+    if (!checked)
+        return Result<PresentationOperationMetadata, Diagnostics>::failure(
+            std::move(checked).error());
+    // Any finite stage-motion that is awaited or declares at least one gameplay-routable marker
+    // holds CheckpointClass::CausalBarrier for its entire lifetime.
+    const bool causal =
+        operation.completion.has_value() || motion_track_has_routable_markers(operation.track);
+    return Result<PresentationOperationMetadata, Diagnostics>::success(
+        {.operation = operation.common.id,
+         .sequence = PresentationOperationSequence::from_number(1),
+         .owner = PresentationOperationOwner::GameplayRuntime,
+         .checkpoint_class = causal ? CheckpointClass::CausalBarrier : CheckpointClass::Disposable,
+         .completion = completion_target(operation.completion)});
+}
+
 Result<PresentationOperationMetadata, Diagnostics> normalize(const CameraZoomOperation& operation)
 {
     return normalize_camera_common(
@@ -921,16 +952,20 @@ Result<void, Diagnostics> PresentationCoordinator::update_reconstructible_activi
                     !stage_node_visible(stage, node))
                     continue;
                 if (const auto* actor = std::get_if<StageCharacterBinding>(&binding->second)) {
-                    // Character idle lowers to oscillation on its Sprite layers.
+                    const auto has_active_motion = [&](const MountedStageNode& target) {
+                        const auto desired = snapshot.stages->desired_motion.find(target.key);
+                        if (desired != snapshot.stages->desired_motion.end()) {
+                            const auto* bound = std::get_if<BoundStageNodeMotion>(&desired->second);
+                            return bound != nullptr && bound->enabled;
+                        }
+                        return target.ambient_motion.has_value();
+                    };
+                    // Character idle lowers to an ambient Motion Track on its Sprite layers.
                     const bool oscillates =
+                        has_active_motion(node) ||
                         std::ranges::any_of(stage.nodes, [&](const auto& layer) {
                             return layer.parent == node.occurrence &&
-                                   stage_node_visible(stage, layer) &&
-                                   std::ranges::any_of(
-                                       layer.attachments, [](const auto& attachment) {
-                                           const auto* visual = std::get_if<Visual>(&attachment);
-                                           return visual && visual->oscillation;
-                                       });
+                                   stage_node_visible(stage, layer) && has_active_motion(layer);
                         });
                     if (oscillates)
                         activity.actor_idles.push_back(actor->actor);

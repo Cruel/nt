@@ -97,11 +97,6 @@ static bool sample_material_clock(StageSpriteResource& sprite,
             animated = true;
         }
     }
-    if (sprite.visual.oscillation) {
-        if (!sprite.oscillation_started_at)
-            sprite.oscillation_started_at = clock_time(clock, sprite.visual.oscillation->clock);
-        animated = true;
-    }
     return animated ||
            (sprite.visual.material &&
             std::ranges::any_of(sprite.visual.material->parameters, [](const auto& param) {
@@ -281,8 +276,6 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
         auto reused = *old;
         if (reused.visual.automatic_track != visual.automatic_track)
             reused.automatic_started_at.reset();
-        if (reused.visual.oscillation != visual.oscillation)
-            reused.oscillation_started_at.reset();
         reused.visual = visual;
         sprites.emplace(key, std::move(reused));
         return Result::success();
@@ -432,8 +425,6 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
     if (old && old->visual.automatic_track == sprite.visual.automatic_track &&
         old->visual.tracks == sprite.visual.tracks)
         sprite.automatic_started_at = old->automatic_started_at;
-    if (old && old->visual.oscillation == sprite.visual.oscillation)
-        sprite.oscillation_started_at = old->oscillation_started_at;
     sprites.emplace(key, std::move(sprite));
     return Result::success();
 }
@@ -532,9 +523,142 @@ void bind_sprite_material(QuadCommand& command, const core::Visual& visual,
         }
     }
 }
+static std::optional<core::MotionValue> uniform_to_motion_value(const ShaderUniformValue& uniform)
+{
+    return std::visit(
+        [](const auto& value) -> std::optional<core::MotionValue> {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, float>)
+                return core::MotionValue{static_cast<double>(value)};
+            else if constexpr (std::is_same_v<T, std::array<float, 2>>)
+                return core::MotionValue{std::array<double, 2>{static_cast<double>(value[0]),
+                                                               static_cast<double>(value[1])}};
+            else if constexpr (std::is_same_v<T, std::array<float, 3>>)
+                return core::MotionValue{std::array<double, 3>{static_cast<double>(value[0]),
+                                                               static_cast<double>(value[1]),
+                                                               static_cast<double>(value[2])}};
+            else if constexpr (std::is_same_v<T, std::array<float, 4>>)
+                return core::MotionValue{std::array<double, 4>{
+                    static_cast<double>(value[0]), static_cast<double>(value[1]),
+                    static_cast<double>(value[2]), static_cast<double>(value[3])}};
+            else if constexpr (std::is_same_v<T, ShaderColor>)
+                return core::MotionValue{
+                    core::compiled::MaterialColorValue{value.r, value.g, value.b, value.a}};
+            else
+                return std::nullopt;
+        },
+        uniform);
+}
+
+static std::optional<ShaderUniformValue> motion_value_to_uniform(const core::MotionValue& value)
+{
+    return std::visit(
+        [](const auto& item) -> std::optional<ShaderUniformValue> {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, double>)
+                return ShaderUniformValue{static_cast<float>(item)};
+            else if constexpr (std::is_same_v<T, std::array<double, 2>>)
+                return ShaderUniformValue{
+                    std::array<float, 2>{static_cast<float>(item[0]), static_cast<float>(item[1])}};
+            else if constexpr (std::is_same_v<T, std::array<double, 3>>)
+                return ShaderUniformValue{std::array<float, 3>{static_cast<float>(item[0]),
+                                                               static_cast<float>(item[1]),
+                                                               static_cast<float>(item[2])}};
+            else if constexpr (std::is_same_v<T, std::array<double, 4>>)
+                return ShaderUniformValue{
+                    std::array<float, 4>{static_cast<float>(item[0]), static_cast<float>(item[1]),
+                                         static_cast<float>(item[2]), static_cast<float>(item[3])}};
+            else if constexpr (std::is_same_v<T, core::compiled::MaterialColorValue>)
+                return ShaderUniformValue{
+                    ShaderColor{static_cast<float>(item.r), static_cast<float>(item.g),
+                                static_cast<float>(item.b), static_cast<float>(item.a)}};
+            else
+                return std::nullopt;
+        },
+        value);
+}
+
+static core::MotionValue zero_motion_value_like(const core::MotionValue& sample)
+{
+    return std::visit(
+        [](const auto& item) -> core::MotionValue {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, double>)
+                return 0.0;
+            else if constexpr (std::is_same_v<T, std::array<double, 2>>)
+                return std::array<double, 2>{0.0, 0.0};
+            else if constexpr (std::is_same_v<T, std::array<double, 3>>)
+                return std::array<double, 3>{0.0, 0.0, 0.0};
+            else if constexpr (std::is_same_v<T, std::array<double, 4>>)
+                return std::array<double, 4>{0.0, 0.0, 0.0, 0.0};
+            else
+                return item;
+        },
+        sample);
+}
+
+void apply_motion_node_visual_samples(QuadCommand& command, core::StageOccurrenceId node,
+                                      const core::Visual& visual, const std::array<Vec2, 4>& base,
+                                      Size viewport, const StageMotionNodeSamples* motion)
+{
+    if (!motion)
+        return;
+    if (const auto op = motion->opacity.find(node);
+        op != motion->opacity.end() && visual.base_visible) {
+        auto blended = core::blend_motion_value(
+            core::MotionProperty::Opacity, core::MotionValue{static_cast<double>(command.color.a)},
+            core::MotionValue{op->second.second}, op->second.first);
+        if (blended)
+            command.color.a = static_cast<float>(std::get<double>(blended.value()));
+    }
+    if (const auto params = motion->material_parameters.find(node);
+        params != motion->material_parameters.end()) {
+        for (const auto& entry : params->second) {
+            auto& uniforms = command.material_uniform_overrides;
+            const auto existing = std::ranges::find_if(
+                uniforms, [&](const auto& u) { return u.name == entry.parameter; });
+            core::MotionValue base_value = zero_motion_value_like(entry.value);
+            if (existing != uniforms.end()) {
+                if (auto converted = uniform_to_motion_value(existing->value);
+                    converted && converted->index() == entry.value.index())
+                    base_value = *converted;
+            }
+            auto blended = core::blend_motion_value(core::MotionProperty::MaterialParameter,
+                                                    base_value, entry.value, entry.blend);
+            if (!blended)
+                continue;
+            auto uniform_value = motion_value_to_uniform(blended.value());
+            if (!uniform_value)
+                continue;
+            if (existing != uniforms.end())
+                existing->value = *uniform_value;
+            else
+                uniforms.push_back({entry.parameter, *uniform_value});
+        }
+    }
+    if (const auto osc = motion->viewport_oscillation.find(node);
+        osc != motion->viewport_oscillation.end()) {
+        auto corners = command.affine_corners.value_or(base);
+        const Vec2 center{(corners[0].x + corners[2].x) * 0.5f,
+                          (corners[0].y + corners[2].y) * 0.5f};
+        const float sx = std::max(0.0f, osc->second.scale.x);
+        const float sy = std::max(0.0f, osc->second.scale.y);
+        for (auto& corner : corners) {
+            if (sx != 1.0f || sy != 1.0f) {
+                corner = {center.x + (corner.x - center.x) * sx,
+                          center.y + (corner.y - center.y) * sy};
+            }
+            corner.x += osc->second.translation.x * viewport.width;
+            corner.y += osc->second.translation.y * viewport.height;
+        }
+        set_quad_corners(command, corners);
+    }
+}
+
 QuadCommand canvas_sprite(const core::CanvasSpriteDraw& draw, StageSpriteResource& sprite,
                           const core::CanvasStageOutputFrame& geometry, Size viewport,
-                          const Clock& clock, core::Diagnostics& diagnostics, bool sample_media)
+                          const Clock& clock, core::Diagnostics& diagnostics, bool sample_media,
+                          const StageMotionNodeSamples* motion)
 {
     QuadCommand command;
     command.rect = {
@@ -589,31 +713,8 @@ QuadCommand canvas_sprite(const core::CanvasSpriteDraw& draw, StageSpriteResourc
             }
         }
     }
-    if (clock && draw.visual.oscillation && draw.visual.oscillation->period_ms) {
-        const auto& oscillation = *draw.visual.oscillation;
-        const auto elapsed =
-            std::chrono::duration<double, std::milli>(
-                elapsed_since(clock_time(*clock, oscillation.clock), sprite.oscillation_started_at))
-                .count();
-        const auto wave = static_cast<float>(
-            std::sin(elapsed / oscillation.period_ms * std::numbers::pi_v<double> * 2));
-        const float amount = oscillation.amplitude * wave;
-        auto corners = command.affine_corners.value_or(draw.corners);
-        const Vec2 center{(corners[0].x + corners[2].x) * 0.5f,
-                          (corners[0].y + corners[2].y) * 0.5f};
-        for (auto& corner : corners) {
-            if (oscillation.kind == core::SpriteOscillationKind::Horizontal)
-                corner.x += amount * viewport.width;
-            else if (oscillation.kind == core::SpriteOscillationKind::Vertical)
-                corner.y -= amount * viewport.height;
-            else {
-                const auto scale = std::max(0.0f, 1.0f + amount);
-                corner = {center.x + (corner.x - center.x) * scale,
-                          center.y + (corner.y - center.y) * scale};
-            }
-        }
-        set_quad_corners(command, corners);
-    }
+    apply_motion_node_visual_samples(command, draw.node, draw.visual, draw.corners, viewport,
+                                     motion);
     return command;
 }
 
@@ -653,8 +754,7 @@ void seed_fixed_sprite_epochs(Sprites& sprites)
 {
     for (auto& [_, sprite] : sprites) {
         sprite.started_at = sprite.material_started_at = sprite.material_unscaled_started_at =
-            sprite.scroll_started_at = sprite.automatic_started_at = sprite.oscillation_started_at =
-                std::chrono::microseconds{0};
+            sprite.scroll_started_at = sprite.automatic_started_at = std::chrono::microseconds{0};
     }
 }
 

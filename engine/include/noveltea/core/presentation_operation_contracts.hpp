@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/core/feature_state.hpp"
+#include "noveltea/core/motion_track.hpp"
 #include "noveltea/core/stage_node_key.hpp"
 
 #include <chrono>
@@ -270,6 +271,16 @@ struct WorldCameraPoseOperation {
     bool operator==(const WorldCameraPoseOperation&) const = default;
 };
 
+struct StageMotionOperation {
+    FinitePresentationOperationCommon common;
+    StageNodeOperationTarget target;
+    MotionTrack track;
+    MotionTrackRefKind track_kind = MotionTrackRefKind::Record;
+    compiled::StageMotionPersistence persistence = compiled::StageMotionPersistence::Transient;
+    std::optional<PresentationFlowCompletion> completion;
+    bool operator==(const StageMotionOperation&) const = default;
+};
+
 // Semantic requests produced by the instruction executor. These are lowered
 // at admission; the coordinator and live backend do not retain this variant.
 using AuthoredPresentationOperation =
@@ -279,7 +290,7 @@ using AuthoredPresentationOperation =
                  CameraPunchOperation, CameraFlashOperation, ActorPresentationOperation,
                  CharacterGestureOperation, PlayMotionOperation, TransitionMotionOperation,
                  LayoutFinitePresentationOperation, MaterialParameterTransitionOperation,
-                 WorldCameraPoseOperation>;
+                 WorldCameraPoseOperation, StageMotionOperation>;
 
 struct WholeStageFiniteEffect {
     compiled::TransitionKind kind;
@@ -308,10 +319,16 @@ struct RasterMotionPlayback {
 struct WorldCameraPoseBlend {
     bool operator==(const WorldCameraPoseBlend&) const = default;
 };
+struct StageMotionTrackPlayback {
+    MotionTrack track;
+    MotionTrackRefKind track_kind = MotionTrackRefKind::Record;
+    compiled::StageMotionPersistence persistence = compiled::StageMotionPersistence::Transient;
+    bool operator==(const StageMotionTrackPlayback&) const = default;
+};
 struct StageNodeFiniteEffect {
     StageNodeOperationTarget target;
     std::variant<StageNodeBlendKind, SpriteTrackPlayback, RasterMotionPlayback,
-                 WorldCameraPoseBlend>
+                 WorldCameraPoseBlend, StageMotionTrackPlayback>
         effect;
     bool operator==(const StageNodeFiniteEffect&) const = default;
 };

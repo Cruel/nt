@@ -495,9 +495,19 @@ StageOccurrences::prepare(const SpatialDefinitions& definitions,
         auto expanded = StageExpansion(definitions, stage.space).expand(stage);
         if (!expanded)
             return Result<StageOccurrences, Diagnostics>::failure(std::move(expanded.error()));
-        MountedStage mounted{mount.key, stage.id, stage.space, {}, stage.outputs};
+        MountedStage mounted{mount.key,           stage.id, stage.space, {}, stage.outputs,
+                             stage.motion_tracks, {}};
         const auto stage_index = next.stages.size();
         for (const auto& entry : expanded.value()) {
+            if (const auto* comp_id = std::get_if<CompositionId>(&entry.authored.record)) {
+                if (!mounted.composition_motion_tracks.contains(*comp_id)) {
+                    if (const auto comp = definitions.compositions.find(*comp_id);
+                        comp != definitions.compositions.end() &&
+                        !comp->second.motion_tracks.empty())
+                        mounted.composition_motion_tracks.emplace(*comp_id,
+                                                                  comp->second.motion_tracks);
+                }
+            }
             const StageNodeKey key{mount.key, entry.address};
             const auto* old = resolve(key);
             std::optional<StageOccurrenceId> parent;
@@ -517,7 +527,7 @@ StageOccurrences::prepare(const SpatialDefinitions& definitions,
             mounted.nodes.push_back({key, entry.authored, *occurrence, parent, node.transform,
                                      node.canvas, node.attachments, node.visible,
                                      node.canvas_bounds, node.flatten, node.grid_mesh,
-                                     node.flatten_material});
+                                     node.flatten_material, node.ambient_motion});
         }
         for (const auto& output : stage.outputs) {
             const auto camera = keys.find(StageNodeKey{mount.key, output.camera});
@@ -528,6 +538,7 @@ StageOccurrences::prepare(const SpatialDefinitions& definitions,
         }
         next.stages.push_back(std::move(mounted));
     }
+    next.motion_tracks = definitions.motion_tracks;
     StageOccurrences candidate;
     candidate.m_snapshot = std::move(next);
     candidate.m_keys = std::move(keys);
@@ -627,6 +638,60 @@ StageOccurrences::bind_desired(const StageDesiredState& desired)
     return Result<std::vector<StageNodeKey>, Diagnostics>::success(std::move(missing));
 }
 
+Result<std::vector<StageNodeKey>, Diagnostics>
+StageOccurrences::bind_desired_motion(const StageMotionState& desired_motion)
+{
+    StageMotionState mounted;
+    std::set<PresentationOwner> owners;
+    for (const auto& stage : m_snapshot.stages)
+        owners.insert(stage.key.owner);
+    std::vector<StageNodeKey> missing;
+    for (const auto& [key, value] : desired_motion) {
+        const auto* node = resolve(key);
+        if (!node) {
+            if (owners.contains(key.mount.owner))
+                missing.push_back(key);
+            continue;
+        }
+        if (!valid_stage_node_motion(value))
+            return fail<std::vector<StageNodeKey>>("spatial.invalid_desired_motion",
+                                                   "Invalid Stage Node motion override");
+        if (const auto* bound = std::get_if<BoundStageNodeMotion>(&value)) {
+            if (bound->track.kind == MotionTrackRefKind::Record) {
+                if (!m_snapshot.motion_tracks.contains(bound->track.id))
+                    return fail<std::vector<StageNodeKey>>("motion.missing_track",
+                                                           "Unknown standalone Motion Track: " +
+                                                               bound->track.id.text());
+            } else {
+                const auto stage = std::ranges::find_if(
+                    m_snapshot.stages, [&](const auto& s) { return s.key == key.mount; });
+                bool found_inline = false;
+                if (stage != m_snapshot.stages.end()) {
+                    if (const auto* comp_id = std::get_if<CompositionId>(&node->authored.record)) {
+                        if (const auto it = stage->composition_motion_tracks.find(*comp_id);
+                            it != stage->composition_motion_tracks.end()) {
+                            found_inline = std::ranges::any_of(
+                                it->second, [&](const auto& t) { return t.id == bound->track.id; });
+                        }
+                    } else {
+                        found_inline =
+                            std::ranges::any_of(stage->motion_tracks, [&](const auto& t) {
+                                return t.id == bound->track.id;
+                            });
+                    }
+                }
+                if (!found_inline)
+                    return fail<std::vector<StageNodeKey>>("motion.missing_track",
+                                                           "Unknown inline Motion Track: " +
+                                                               bound->track.id.text());
+            }
+        }
+        mounted.emplace(key, value);
+    }
+    m_snapshot.desired_motion = std::move(mounted);
+    return Result<std::vector<StageNodeKey>, Diagnostics>::success(std::move(missing));
+}
+
 Result<SavedStageDesiredState, Diagnostics>
 save_stage_desired_state(const StageDesiredState& desired, const SessionState& session,
                          const SavedFrameMap& frames)
@@ -721,6 +786,18 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                        const StageTransformSamples& finite, const StageTransformSamples& disposable,
                        const StageViewOverride* workspace_view)
 {
+    StageEvaluationSamples samples;
+    samples.finite = finite;
+    samples.disposable = disposable;
+    return evaluate_canvas_output(stage, output, target_viewport, desired, samples, workspace_view);
+}
+
+Result<CanvasStageOutputFrame, Diagnostics>
+evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& output,
+                       Rect target_viewport, const StageDesiredState& desired,
+                       const StageEvaluationSamples& samples,
+                       const StageViewOverride* workspace_view)
+{
     if (stage.space != StageSpace::Canvas2D || stage.key != output.stage ||
         !valid_rectangle(target_viewport))
         return fail<CanvasStageOutputFrame>("spatial.invalid_canvas_output",
@@ -743,7 +820,8 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
     if (!visible)
         return Result<CanvasStageOutputFrame, Diagnostics>::success(std::move(frame));
 
-    auto evaluated = evaluate_stage(stage, desired, finite, disposable);
+    auto evaluated = evaluate_stage(stage, desired, samples.motion_replace, samples.finite,
+                                    samples.motion_additive, samples.disposable);
     if (!evaluated)
         return Result<CanvasStageOutputFrame, Diagnostics>::failure(std::move(evaluated).error());
     const auto camera = std::ranges::find_if(
@@ -776,7 +854,10 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
         if (node.parent && parent == visibility.end())
             return fail<CanvasStageOutputFrame>("spatial.invalid_parent",
                                                 "Canvas parent must precede its child");
-        visibility.emplace(node.occurrence, node.visible && (!node.parent || parent->second));
+        const auto vis_override = samples.visibility.find(node.occurrence);
+        const bool node_visible =
+            vis_override != samples.visibility.end() ? vis_override->second : node.visible;
+        visibility.emplace(node.occurrence, node_visible && (!node.parent || parent->second));
         ordering.push_back({node.canvas});
     }
     auto sorted = stage_draw_order(stage.space, ordering);
@@ -861,6 +942,18 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                       const StageTransformSamples& finite, const StageTransformSamples& disposable,
                       const StageViewOverride* workspace_view)
 {
+    StageEvaluationSamples samples;
+    samples.finite = finite;
+    samples.disposable = disposable;
+    return evaluate_world_output(stage, output, target_viewport, desired, samples, workspace_view);
+}
+
+Result<WorldStageOutputFrame, Diagnostics>
+evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,
+                      Rect target_viewport, const StageDesiredState& desired,
+                      const StageEvaluationSamples& samples,
+                      const StageViewOverride* workspace_view)
+{
     using Result = core::Result<WorldStageOutputFrame, Diagnostics>;
     if (stage.space != StageSpace::World3D || stage.key != output.stage ||
         !valid_rectangle(target_viewport))
@@ -879,7 +972,8 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
         visible = viewport->visible;
         admits_input = visible && viewport->admits_input;
     }
-    auto evaluated = evaluate_stage(stage, desired, finite, disposable);
+    auto evaluated = evaluate_stage(stage, desired, samples.motion_replace, samples.finite,
+                                    samples.motion_additive, samples.disposable);
     if (!evaluated)
         return Result::failure(std::move(evaluated).error());
     const auto camera = std::ranges::find_if(
@@ -914,7 +1008,10 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
         if (node.parent && parent == visibility.end())
             return fail<WorldStageOutputFrame>("spatial.invalid_parent",
                                                "World parent must precede its child");
-        const bool shown = node.visible && (!node.parent || parent->second);
+        const auto vis_override = samples.visibility.find(node.occurrence);
+        const bool node_visible =
+            vis_override != samples.visibility.end() ? vis_override->second : node.visible;
+        const bool shown = node_visible && (!node.parent || parent->second);
         visibility.emplace(node.occurrence, shown);
         if (!shown)
             continue;

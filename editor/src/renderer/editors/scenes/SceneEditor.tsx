@@ -156,6 +156,7 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
       | 'set-layout'
       | 'material-parameter'
       | 'postprocess-effect'
+      | 'stage-motion'
       | 'transition-group';
   }
 > {
@@ -166,6 +167,7 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
     step.type === 'set-layout' ||
     step.type === 'material-parameter' ||
     step.type === 'postprocess-effect' ||
+    step.type === 'stage-motion' ||
     step.type === 'transition-group'
   );
 }

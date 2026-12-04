@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <type_traits>
 
 namespace noveltea::core {
@@ -437,21 +438,40 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
                            {-static_cast<float>(layer.anchor.x) * dimensions.width,
                             -static_cast<float>(layer.anchor.y) * dimensions.height,
                             dimensions.width, dimensions.height}});
+            if (actor.idle && actor.idle->period_ms > 0) {
+                const auto period = static_cast<std::int64_t>(std::clamp<std::uint64_t>(
+                    actor.idle->period_ms, 1, static_cast<std::uint64_t>(max_motion_time_ms)));
+                const auto kind = actor.idle->kind == compiled::CharacterIdleKind::Bob
+                                      ? MotionOscillationKind::Vertical
+                                      : (actor.idle->kind == compiled::CharacterIdleKind::Sway
+                                             ? MotionOscillationKind::Horizontal
+                                             : MotionOscillationKind::Scale);
+                double amplitude = actor.idle->kind == compiled::CharacterIdleKind::Bob
+                                       ? -actor.idle->amplitude
+                                       : actor.idle->amplitude;
+                if (kind == MotionOscillationKind::Scale && std::abs(amplitude) >= 1.0)
+                    amplitude = std::copysign(0.999999, amplitude);
+                child.ambient_motion =
+                    MotionTrack{.id = identifier<MotionTrackId>("idle-" + actor.idle->id.text()),
+                                .duration_ms = period,
+                                .root = MotionSegment{period, MotionOscillate{{},
+                                                                              kind,
+                                                                              amplitude,
+                                                                              period,
+                                                                              0,
+                                                                              MotionSpace::Viewport,
+                                                                              actor.idle->clock}},
+                                .loop = MotionTrackLoop::Loop,
+                                .blend = MotionBlend::Additive,
+                                .playback_rate = 1.0,
+                                .clock = actor.idle->clock,
+                                .markers = {}};
+            }
             for (auto& attachment : child.attachments) {
                 auto* sprite = std::get_if<Visual>(&attachment);
                 if (!sprite)
                     continue;
                 sprite->base_visible = layer.visible && (layer.visual || layer.material);
-                if (actor.idle) {
-                    const auto kind = actor.idle->kind == compiled::CharacterIdleKind::Bob
-                                          ? SpriteOscillationKind::Vertical
-                                          : (actor.idle->kind == compiled::CharacterIdleKind::Sway
-                                                 ? SpriteOscillationKind::Horizontal
-                                                 : SpriteOscillationKind::Scale);
-                    sprite->oscillation =
-                        SpriteOscillation{kind, static_cast<float>(actor.idle->amplitude),
-                                          actor.idle->period_ms, actor.idle->clock};
-                }
                 for (const auto& clip : actor.animation_clips) {
                     SpriteTrack track{clip.id.text(), clip.clock, {}};
                     for (const auto& frame : clip.frames) {

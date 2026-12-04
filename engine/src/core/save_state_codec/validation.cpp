@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include <unordered_map>
 
@@ -2290,6 +2291,22 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
             !valid_stage_node_address(key.address) || key != saved_stage_feature_key(feature))
             error("save_codec.invalid_presentation_record",
                   "Stage feature has a stale owner or mismatched durable node key.");
+    }
+
+    for (const auto& [key, motion] : save.stage_motion) {
+        if (!valid_saved_owner(project, save, key.owner) ||
+            !valid_stage_node_address(key.address) || !valid_stage_node_motion(motion)) {
+            error("save_codec.invalid_presentation_record",
+                  "Stage motion override has a stale owner, invalid address, or invalid binding.");
+            continue;
+        }
+        if (const auto* bound = std::get_if<BoundStageNodeMotion>(&motion);
+            bound && bound->track.kind == MotionTrackRefKind::Record) {
+            const auto* spatial = project.spatial();
+            if (!spatial || !spatial->motion_tracks.contains(bound->track.id))
+                error("save_codec.invalid_presentation_record",
+                      "Stage motion override references a missing standalone Motion Track.");
+        }
     }
 
     std::unordered_set<std::string> background_owners;

@@ -26,6 +26,10 @@ void append_dispatch_result(RuntimePresentationDispatchResult& destination,
         destination.character_presentation_cues.end(),
         std::make_move_iterator(source.character_presentation_cues.begin()),
         std::make_move_iterator(source.character_presentation_cues.end()));
+    destination.stage_motion_markers.insert(
+        destination.stage_motion_markers.end(),
+        std::make_move_iterator(source.stage_motion_markers.begin()),
+        std::make_move_iterator(source.stage_motion_markers.end()));
     core::append_diagnostics(destination.diagnostics, std::move(source.diagnostics));
 }
 } // namespace
@@ -208,6 +212,27 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::flush()
         m_backend_facts.insert(m_backend_facts.end(), std::make_move_iterator(facts.begin()),
                                std::make_move_iterator(facts.end()));
         auto cues = m_world_transition_backend->take_gesture_cues();
+        for (auto& marker : std::exchange(m_deferred_motion_markers, {})) {
+            const auto lifecycle = std::find_if(
+                m_coordinator.lifecycles().begin(), m_coordinator.lifecycles().end(),
+                [&](const auto& value) { return value.metadata.operation == marker.operation; });
+            if (lifecycle == m_coordinator.lifecycles().end() || !live_lifecycle(*lifecycle))
+                continue;
+            result.stage_motion_markers.push_back(std::move(marker));
+        }
+        auto markers = m_world_transition_backend->take_motion_markers();
+        for (auto& crossing : markers) {
+            const auto lifecycle = std::find_if(
+                m_coordinator.lifecycles().begin(), m_coordinator.lifecycles().end(),
+                [&](const auto& value) { return value.metadata.operation == crossing.operation; });
+            if (lifecycle == m_coordinator.lifecycles().end() || !live_lifecycle(*lifecycle) ||
+                !crossing.marker.signal || crossing.marker.signal->empty())
+                continue;
+            result.stage_motion_markers.push_back(
+                {crossing.operation, std::move(crossing.target), crossing.authored_index,
+                 std::move(crossing.marker.name), std::move(*crossing.marker.signal),
+                 std::move(crossing.marker.payload)});
+        }
         bool queued_audio = false;
         for (auto& crossing : cues) {
             const auto lifecycle = std::find_if(
@@ -479,8 +504,24 @@ RuntimePresentationFastForwardResult RuntimePresentationBridge::fast_forward_one
     const auto operation = *advanced_value->operation;
     if (const auto* audio = std::get_if<core::AudioOperationId>(&operation))
         m_audio.snap_operation(*audio);
-    if (m_world_transition_backend)
-        m_world_transition_backend->snap_to_target(operation);
+    if (m_world_transition_backend) {
+        m_world_transition_backend->skip_operation(operation);
+        for (auto& crossing : m_world_transition_backend->take_motion_markers()) {
+            if (!crossing.marker.signal || crossing.marker.signal->empty())
+                continue;
+            RuntimeStageMotionMarker marker{crossing.operation,
+                                            std::move(crossing.target),
+                                            crossing.authored_index,
+                                            std::move(crossing.marker.name),
+                                            std::move(*crossing.marker.signal),
+                                            std::move(crossing.marker.payload)};
+            if (crossing.operation != operation) {
+                m_deferred_motion_markers.push_back(std::move(marker));
+                continue;
+            }
+            result.stage_motion_markers.push_back(std::move(marker));
+        }
+    }
     m_backend_facts.erase(
         std::remove_if(m_backend_facts.begin(), m_backend_facts.end(),
                        [&](const auto& fact) { return fact.operation == operation; }),
@@ -837,11 +878,13 @@ void RuntimePresentationBridge::terminate(core::PresentationCancellationReason r
     m_primed_predecessor_snapshot.reset();
     m_active_text_phase = core::ActiveTextPresentationPhase::Stable;
     m_backend_facts.clear();
+    m_deferred_motion_markers.clear();
     m_published_desired_audio.clear();
 }
 
 void RuntimePresentationBridge::reset(core::PresentationCancellationReason reason)
 {
+    m_deferred_motion_markers.clear();
     m_audio.reset(reason);
     if (m_world_transition_backend)
         m_world_transition_backend->reset(reason);

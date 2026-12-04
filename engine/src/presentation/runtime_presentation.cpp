@@ -2266,7 +2266,12 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
         if (!desired)
             return Result<PresentationLoweringDraft, Diagnostics>::failure(
                 std::move(desired).error());
+        auto desired_motion = candidate.value_if()->bind_desired_motion(state.stage_motion_state());
+        if (!desired_motion)
+            return Result<PresentationLoweringDraft, Diagnostics>::failure(
+                std::move(desired_motion).error());
         stages->missing_desired = std::move(desired).value();
+        stages->missing_desired_motion = std::move(desired_motion).value();
         stages->candidate = std::move(*candidate.value_if());
     }
     return Result<PresentationLoweringDraft, Diagnostics>::success(std::move(result));

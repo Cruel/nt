@@ -109,6 +109,7 @@ decode_blocker(Decoder& d, const nlohmann::json& value, std::string_view pointer
 struct SavedPresentationRecords {
     SavedStageDesiredState stage_desired;
     SavedStageFeatureState stage_features;
+    SavedStageMotionState stage_motion;
     std::vector<SavedMotionSelection> motion_selections;
     std::vector<SavedMaterialSelection> material_selections;
     std::vector<SavedMaterialParameter> material_parameters;

@@ -523,6 +523,59 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     preset.unlink()
     hud_file.write_text(baseline_hud)
     inner.write_text(baseline_inner)
+
+    # End-to-end packaged witness (#679): a standalone records/motion-tracks/
+    # record referenced exclusively by a Scene `stage-motion` cue must be
+    # preserved in FeatureContractGraph roots and survive package export, while
+    # a missing track ref fails validation.
+    scene_only_track = motion_dir / 'scene-only.yaml'
+    scene_only_track.write_text(
+        'id: scene-only\nlabel: Scene Only Cue\ndata:\n  durationMs: 250\n  loop: once\n'
+        '  blend: replace\n  markers:\n'
+        '    - {timeMs: 125, name: halfway, signal: cue.reached}\n'
+        '  root:\n    type: keyframes\n    durationMs: 250\n    target: self\n'
+        '    property: position\n    frames:\n'
+        '      - {timeMs: 0, value: [0, 0, 0]}\n'
+        '      - {timeMs: 250, value: [16, 0, 0]}\n')
+    scenes_dir = spatial / 'records/scenes'
+    scenes_dir.mkdir(exist_ok=True)
+    motion_scene = scenes_dir / 'motion-cue.yaml'
+    motion_scene_text = (
+        'id: motion-cue\nlabel: Motion Cue\ndata:\n  displayName: Motion Cue\n'
+        '  stage:\n    kind: inherited\n  events:\n'
+        '    - id: cue\n      label: Cue\n      enabled: true\n'
+        '      timeline: {trackId: main, startMs: 0, durationMs: 0}\n'
+        '      completionDependencies: []\n'
+        '      type: stage-motion\n      owner: active-room\n'
+        '      target:\n        slotId: foreground\n        address:\n'
+        '          compositionInstances: []\n          terminal: [group]\n'
+        '      mode: once\n'
+        '      track:\n        kind: record\n        track:\n'
+        '          $ref: {collection: motion-tracks, id: scene-only}\n'
+        '      persistence: commit\n      await: true\n      skippable: true\n'
+        '      clock: gameplay\n      playbackRate: 1\n'
+        '  terminal:\n    kind: return\n    outcome: null\n')
+    motion_scene.write_text(motion_scene_text)
+    envelope('--project', str(spatial), 'validate')
+    if compiler_identity:
+        scene_only_pkg = root / 'scene-only-motion.ntpkg'
+        envelope('--project', str(spatial), 'package', 'export',
+                 '--output', str(scene_only_pkg), timeout=180)
+        with zipfile.ZipFile(scene_only_pkg) as package:
+            game = json.loads(package.read('game'))
+            assert [t['id'] for t in game['motionTracks']] == ['scene-only']
+            assert game['motionTracks'][0]['markers'][0]['signal'] == 'cue.reached'
+            compiled_scene = next(s for s in game['scenes'] if s['id'] == 'motion-cue')
+            stage_motion_inst = next(
+                i for i in compiled_scene['instructions'] if i['kind'] == 'stage-motion')
+            assert stage_motion_inst['mode'] == 'once'
+            assert stage_motion_inst['persistence'] == 'commit'
+            assert stage_motion_inst['track'] == {'kind': 'record', 'id': 'scene-only'}
+    motion_scene.write_text(motion_scene_text.replace('id: scene-only', 'id: missing-track'))
+    missing_motion = envelope('--project', str(spatial), 'validate', code=4)
+    assert missing_motion['diagnostics'], missing_motion
+    motion_scene.unlink()
+    scene_only_track.unlink()
     if compiler_identity:
         output = root / 'spatial.ntpkg'
         envelope('--project', str(spatial), 'package', 'export',

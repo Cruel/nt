@@ -3,6 +3,7 @@
 #include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/spatial_math.hpp"
 
+#include <cmath>
 #include <cstddef>
 #include <map>
 #include <ranges>
@@ -11,6 +12,17 @@ namespace noveltea::core {
 
 inline constexpr std::size_t max_composition_depth = 16;
 inline constexpr std::size_t max_stage_node_depth = 128;
+
+struct DisabledStageNodeMotion {
+    auto operator<=>(const DisabledStageNodeMotion&) const = default;
+};
+struct BoundStageNodeMotion {
+    MotionTrackRef track;
+    bool enabled = true;
+    double playback_rate = 1.0;
+    bool operator==(const BoundStageNodeMotion&) const = default;
+};
+using DesiredStageNodeMotion = std::variant<DisabledStageNodeMotion, BoundStageNodeMotion>;
 
 struct StageMountKey {
     PresentationOwner owner;
@@ -25,6 +37,7 @@ struct StageNodeKey {
 };
 
 using StageDesiredState = std::map<StageNodeKey, TransformOverride>;
+using StageMotionState = std::map<StageNodeKey, DesiredStageNodeMotion>;
 
 // Semantic feature state belongs to the same durable node address as spatial
 // overrides. There is exactly one desired feature record per addressed node.
@@ -117,6 +130,15 @@ template<class Feature, class Store>
 {
     return (!value.billboard || *value.billboard <= Billboard::Full) &&
            evaluate_transform({}, value, {}, {}).has_value();
+}
+
+[[nodiscard]] inline bool valid_stage_node_motion(const DesiredStageNodeMotion& value) noexcept
+{
+    if (const auto* bound = std::get_if<BoundStageNodeMotion>(&value))
+        return bound->track.kind <= MotionTrackRefKind::Inline &&
+               std::isfinite(bound->playback_rate) && bound->playback_rate > 0.0 &&
+               bound->playback_rate <= 64.0;
+    return true;
 }
 
 } // namespace noveltea::core

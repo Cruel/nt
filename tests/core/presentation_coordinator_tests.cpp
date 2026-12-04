@@ -589,10 +589,20 @@ TEST_CASE("coordinator reports reconstructible desired activity independently of
     camera.attachments.emplace_back(Camera{Canvas2D{}});
     StageNode actor{.id = id<StageNodeId>("alice")};
     StageNode layer{.id = id<StageNodeId>("body")};
-    layer.attachments.emplace_back(
-        Visual{.color = noveltea::Color{1, 1, 1, 1},
-               .oscillation = SpriteOscillation{SpriteOscillationKind::Horizontal, 0.05f, 1000,
-                                                LayoutClockDomain::Gameplay}});
+    layer.attachments.emplace_back(Visual{.color = noveltea::Color{1, 1, 1, 1}});
+    layer.ambient_motion = MotionTrack{
+        .id = id<MotionTrackId>("idle-sway"),
+        .duration_ms = 1000,
+        .root = MotionSegment{1000, MotionOscillate{.target = {},
+                                                    .kind = MotionOscillationKind::Horizontal,
+                                                    .amplitude = 0.05,
+                                                    .period_ms = 1000,
+                                                    .space = MotionSpace::Viewport,
+                                                    .clock = LayoutClockDomain::Gameplay}},
+        .loop = MotionTrackLoop::Loop,
+        .blend = MotionBlend::Additive,
+        .clock = LayoutClockDomain::Gameplay,
+    };
     actor.children.push_back(layer);
     StageNode environment{.id = id<StageNodeId>("rain")};
     environment.attachments.emplace_back(Visual{.color = noveltea::Color{1, 1, 1, 1}});
@@ -891,4 +901,143 @@ TEST_CASE("TransitionGroup target construction is atomic and rejects excluded pl
     REQUIRE(built.value().layouts.size() == 1);
     REQUIRE(source.nodes.size() == 1);
     CHECK(source.layouts.empty());
+}
+
+TEST_CASE("StageMotionOperation classifies CausalBarrier when awaited or declaring routable "
+          "markers and Disposable otherwise")
+{
+    const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              id<StageMountSlotId>("default")};
+    const StageNodeOperationTarget target{{{}, {id<StageNodeId>("actor")}}, mount};
+    const auto make_track = [](std::vector<MotionMarker> markers) {
+        return MotionTrack{
+            .id = id<MotionTrackId>("track"),
+            .duration_ms = 300,
+            .root = MotionSegment{300, MotionKeyframes{{{}, MotionProperty::Position, {}},
+                                                       {{0, noveltea::Vec3{0, 0, 0}},
+                                                        {300, noveltea::Vec3{10, 0, 0}}}}},
+            .loop = MotionTrackLoop::Once,
+            .blend = MotionBlend::Replace,
+            .playback_rate = 1.0,
+            .clock = LayoutClockDomain::Gameplay,
+            .markers = std::move(markers),
+        };
+    };
+
+    SECTION("unawaited track with only visual annotation marker is Disposable")
+    {
+        PresentationCoordinator coordinator;
+        StageMotionOperation op{
+            .common = finite_common(1),
+            .target = target,
+            .track = make_track({{100, "note", std::nullopt, std::nullopt}}),
+            .track_kind = MotionTrackRefKind::Record,
+            .persistence = compiled::StageMotionPersistence::Transient,
+            .completion = std::nullopt,
+        };
+        auto lifecycle = coordinator.accept(op);
+        REQUIRE(lifecycle);
+        CHECK(coordinator.checkpoint_status().active_barriers.empty());
+        const auto delivery = coordinator.pending_finite_delivery(
+            std::get<PresentationOperationId>(lifecycle.value().metadata.operation));
+        REQUIRE(delivery.has_value());
+        CHECK(delivery->metadata.checkpoint_class == CheckpointClass::Disposable);
+    }
+
+    SECTION("unawaited track with signal != null marker is CausalBarrier until completion")
+    {
+        PresentationCoordinator coordinator;
+        StageMotionOperation op{
+            .common = finite_common(1),
+            .target = target,
+            .track = make_track({{100, "cue", std::nullopt, std::string{"sig.hit"}}}),
+            .track_kind = MotionTrackRefKind::Record,
+            .persistence = compiled::StageMotionPersistence::Commit,
+            .completion = std::nullopt,
+        };
+        auto lifecycle = coordinator.accept(op);
+        REQUIRE(lifecycle);
+        REQUIRE(coordinator.checkpoint_status().active_barriers.size() == 1);
+        const auto delivery = coordinator.pending_finite_delivery(
+            std::get<PresentationOperationId>(lifecycle.value().metadata.operation));
+        REQUIRE(delivery.has_value());
+        CHECK(delivery->metadata.checkpoint_class == CheckpointClass::CausalBarrier);
+        const BackendOperationAcknowledgement done{
+            delivery->metadata.operation, delivery->metadata.sequence, delivery->metadata.owner,
+            BackendOperationCompleted{}};
+        REQUIRE(coordinator.acknowledge(done));
+        CHECK(coordinator.checkpoint_status().active_barriers.empty());
+    }
+
+    SECTION("awaited track with zero markers is CausalBarrier")
+    {
+        PresentationCoordinator coordinator;
+        StageMotionOperation op{
+            .common = finite_common(1),
+            .target = target,
+            .track = make_track({}),
+            .track_kind = MotionTrackRefKind::Record,
+            .persistence = compiled::StageMotionPersistence::Transient,
+            .completion = PresentationFlowCompletion{std::bit_cast<FlowFrameId>(std::uint64_t{101}),
+                                                     std::bit_cast<PresentationFlowBlockerHandle>(
+                                                         std::uint64_t{201})},
+        };
+        auto lifecycle = coordinator.accept(op);
+        REQUIRE(lifecycle);
+        REQUIRE(coordinator.checkpoint_status().active_barriers.size() == 1);
+        const auto delivery = coordinator.pending_finite_delivery(
+            std::get<PresentationOperationId>(lifecycle.value().metadata.operation));
+        REQUIRE(delivery.has_value());
+        CHECK(delivery->metadata.checkpoint_class == CheckpointClass::CausalBarrier);
+    }
+}
+
+TEST_CASE("coordinator reflects desired stage motion overrides in reconstructible activity")
+{
+    PresentationCoordinator coordinator;
+    RuntimePresentationSnapshot snapshot;
+    snapshot.revision = PresentationSnapshotRevision::from_number(5);
+    const auto alice = id<CharacterId>("alice");
+    const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              id<StageMountSlotId>("default")};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{}});
+    StageNode actor{.id = id<StageNodeId>("alice")};
+    StageNode layer{.id = id<StageNodeId>("body")};
+    layer.attachments.emplace_back(Visual{.color = noveltea::Color{1, 1, 1, 1}});
+    layer.ambient_motion = MotionTrack{
+        .id = id<MotionTrackId>("idle-sway"),
+        .duration_ms = 1000,
+        .root = MotionSegment{1000, MotionOscillate{.target = {},
+                                                    .kind = MotionOscillationKind::Horizontal,
+                                                    .amplitude = 0.05,
+                                                    .period_ms = 1000,
+                                                    .space = MotionSpace::Viewport,
+                                                    .clock = LayoutClockDomain::Gameplay}},
+        .loop = MotionTrackLoop::Loop,
+        .blend = MotionBlend::Additive,
+        .clock = LayoutClockDomain::Gameplay,
+    };
+    actor.children.push_back(layer);
+
+    const auto stage_id = id<StageId>("stage");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {camera, actor},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {{mount, stage_id}}));
+    occurrences.bind_semantic_bindings(
+        {{{mount, {{}, {actor.id}}},
+          StageCharacterBinding{CharacterActorKey{alice}, alice,
+                                id<CharacterPresentationProfileId>("stage")}}});
+
+    // Disabling the ambient motion via desired_motion clears actor_idles from activity.
+    REQUIRE(occurrences.bind_desired_motion(
+        {{{mount, {{}, {actor.id, layer.id}}}, DisabledStageNodeMotion{}}}));
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(coordinator.reconcile_snapshot(snapshot));
+    REQUIRE(coordinator.checkpoint_status().reconstructible_activity.has_value());
+    CHECK(coordinator.checkpoint_status().reconstructible_activity->actor_idles.empty());
 }

@@ -117,6 +117,20 @@ compiled_feature_resources(std::span<const compiled::AssetResource> assets,
     return result;
 }
 
+std::vector<MotionTrackId>
+collect_scene_motion_track_roots(std::span<const compiled::SceneDefinition> scenes)
+{
+    std::set<MotionTrackId> roots;
+    for (const auto& scene : scenes) {
+        for (const auto& instruction : scene.program.instructions) {
+            const auto* motion = std::get_if<compiled::StageMotionInstruction>(&instruction);
+            if (motion && motion->track && motion->track->kind == MotionTrackRefKind::Record)
+                roots.insert(motion->track->id);
+        }
+    }
+    return {roots.begin(), roots.end()};
+}
+
 Result<FeatureContractGraph, Diagnostics>
 FeatureContractGraph::compile(const SpatialDefinitions& definitions,
                               const FeatureResources& resources,

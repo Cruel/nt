@@ -378,6 +378,7 @@ Schedule schedule_track(const MotionTrack& track)
     for (const auto& marker : track.markers) {
         if (!valid_time(marker.time_ms) || marker.time_ms > track.duration_ms ||
             marker.name.empty() || !names.insert(marker.name).second ||
+            (marker.signal && marker.signal->empty()) ||
             (marker.payload && std::holds_alternative<double>(*marker.payload) &&
              !std::isfinite(std::get<double>(*marker.payload)))) {
             schedule.fail("motion.invalid_marker", "Invalid Motion Track marker");
@@ -581,23 +582,29 @@ Result<MotionValue, Diagnostics> blend_motion_value(MotionProperty property,
     return R::success(std::move(value));
 }
 
-Result<MotionTrackSample, Diagnostics> evaluate_motion_track(const MotionTrack& track,
-                                                             std::int64_t time_ms)
+Result<MotionTrackSample, Diagnostics> evaluate_motion_track_at(const MotionTrack& track,
+                                                                double time_ms)
 {
+    if (!std::isfinite(time_ms))
+        return Result<MotionTrackSample, Diagnostics>::failure(
+            {{"motion.invalid_time", "Motion Track evaluation time must be finite"}});
     auto schedule = schedule_track(track);
     if (!schedule.errors.empty())
         return Result<MotionTrackSample, Diagnostics>::failure(std::move(schedule.errors));
-    double phase = std::clamp(time_ms, std::int64_t{0}, max_motion_time_ms) * track.playback_rate;
-    const double duration = track.duration_ms;
+    const double clamped = time_ms < 0.0 ? 0.0 : time_ms;
+    const double duration = static_cast<double>(track.duration_ms);
+    double phase = 0.0;
     switch (track.loop) {
     case MotionTrackLoop::Once:
-        phase = std::min(phase, duration);
+        phase = std::min(std::min(clamped, static_cast<double>(max_motion_time_ms)) *
+                             track.playback_rate,
+                         duration);
         break;
     case MotionTrackLoop::Loop:
-        phase = std::fmod(phase, duration);
+        phase = std::fmod(clamped * track.playback_rate, duration);
         break;
     case MotionTrackLoop::PingPong:
-        phase = std::fmod(phase, 2 * duration);
+        phase = std::fmod(clamped * track.playback_rate, 2 * duration);
         if (phase > duration)
             phase = 2 * duration - phase;
         break;
@@ -615,6 +622,44 @@ Result<MotionTrackSample, Diagnostics> evaluate_motion_track(const MotionTrack& 
         sample.channels.insert_or_assign(channel.channel, std::move(value));
     }
     return Result<MotionTrackSample, Diagnostics>::success(std::move(sample));
+}
+
+Result<MotionTrackSample, Diagnostics> evaluate_motion_track(const MotionTrack& track,
+                                                             std::int64_t time_ms)
+{
+    return evaluate_motion_track_at(
+        track, static_cast<double>(std::clamp(time_ms, std::int64_t{0}, max_motion_time_ms)));
+}
+
+bool motion_track_has_routable_markers(const MotionTrack& track) noexcept
+{
+    return std::ranges::any_of(track.markers, [](const MotionMarker& marker) {
+        return marker.signal.has_value() && !marker.signal->empty();
+    });
+}
+
+std::vector<MotionMarkerCrossing> collect_motion_marker_crossings(const MotionTrack& track,
+                                                                  std::int64_t previous_ms,
+                                                                  std::int64_t current_ms,
+                                                                  bool include_start)
+{
+    std::vector<MotionMarkerCrossing> crossings;
+    for (std::size_t index = 0; index < track.markers.size(); ++index) {
+        const auto& marker = track.markers[index];
+        if (!marker.signal || marker.signal->empty())
+            continue;
+        const bool in_window = include_start
+                                   ? (marker.time_ms >= 0 && marker.time_ms <= current_ms)
+                                   : (marker.time_ms > previous_ms && marker.time_ms <= current_ms);
+        if (in_window)
+            crossings.push_back({index, marker});
+    }
+    std::stable_sort(crossings.begin(), crossings.end(),
+                     [](const MotionMarkerCrossing& left, const MotionMarkerCrossing& right) {
+                         return std::pair{left.marker.time_ms, left.authored_index} <
+                                std::pair{right.marker.time_ms, right.authored_index};
+                     });
+    return crossings;
 }
 
 } // namespace noveltea::core

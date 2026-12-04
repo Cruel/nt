@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "noveltea/core/stage_node_key.hpp"
 
 namespace noveltea::core::compiled::wire::detail {
 
@@ -1661,6 +1662,191 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
                          std::move(*id), std::move(condition), *owner, *action,
                          std::move(*instance), std::move(material), *scope, *order, *clock,
                          std::move(material_parameters), std::move(material_textures)})
+                   : std::nullopt;
+    }
+    if (*kind == "stage-motion") {
+        const auto* mode_value = decoder.member(value, "mode", pointer);
+        auto mode =
+            mode_value
+                ? decoder.enumeration<StageMotionMode>(
+                      *mode_value, pointer_child(pointer, "mode"),
+                      {{"ambient", StageMotionMode::Ambient}, {"once", StageMotionMode::Once}})
+                : std::nullopt;
+        if (!mode)
+            return std::nullopt;
+        if (*mode == StageMotionMode::Ambient) {
+            SCENE_FIELDS("action", "enabled", "mode", "owner", "playbackRate", "target", "track");
+        } else {
+            SCENE_FIELDS("await", "clock", "mode", "owner", "persistence", "playbackRate",
+                         "skippable", "target", "track");
+        }
+        const auto* owner_value = decoder.member(value, "owner", pointer);
+        const auto* target_value = decoder.member(value, "target", pointer);
+        const auto* track_value = decoder.member(value, "track", pointer);
+        const auto* rate_value = decoder.member(value, "playbackRate", pointer);
+        auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
+                                                                   pointer_child(pointer, "owner"))
+                                 : std::nullopt;
+        const auto decode_node_path = [&](const nlohmann::json& item,
+                                          const std::string& path) -> std::optional<StageNodePath> {
+            if (!item.is_array() || item.empty() || item.size() > max_stage_node_depth) {
+                decoder.error(k_code_type, "Expected a nonempty bounded Stage Node path.", path);
+                return std::nullopt;
+            }
+            return decoder.array<StageNodeId>(
+                item, path, [&](const nlohmann::json& entry, const std::string& entry_path) {
+                    return decoder.id<StageNodeId>(entry, entry_path);
+                });
+        };
+        std::optional<StageMotionInstructionTarget> target;
+        if (target_value && target_value->is_object()) {
+            const auto target_pointer = pointer_child(pointer, "target");
+            if (decoder.object(*target_value, target_pointer, {"address", "slotId"})) {
+                const auto* slot_value = decoder.member(*target_value, "slotId", target_pointer);
+                const auto* address_value =
+                    decoder.member(*target_value, "address", target_pointer);
+                auto slot = slot_value ? decoder.id<StageMountSlotId>(
+                                             *slot_value, pointer_child(target_pointer, "slotId"))
+                                       : std::nullopt;
+                std::optional<StageNodeAddress> address;
+                if (address_value && address_value->is_object()) {
+                    const auto address_pointer = pointer_child(target_pointer, "address");
+                    if (decoder.object(*address_value, address_pointer,
+                                       {"compositionInstances", "terminal"})) {
+                        const auto* instances_value =
+                            decoder.member(*address_value, "compositionInstances", address_pointer);
+                        const auto* terminal_value =
+                            decoder.member(*address_value, "terminal", address_pointer);
+                        if (instances_value && (!instances_value->is_array() ||
+                                                instances_value->size() > max_composition_depth)) {
+                            decoder.error(k_code_type,
+                                          "Composition instance address exceeds its limit.",
+                                          pointer_child(address_pointer, "compositionInstances"));
+                        } else if (instances_value && terminal_value) {
+                            auto instances = decoder.array<StageNodePath>(
+                                *instances_value,
+                                pointer_child(address_pointer, "compositionInstances"),
+                                decode_node_path);
+                            auto terminal = decode_node_path(
+                                *terminal_value, pointer_child(address_pointer, "terminal"));
+                            if (instances && terminal)
+                                address =
+                                    StageNodeAddress{std::move(*instances), std::move(*terminal)};
+                        }
+                    }
+                } else if (address_value) {
+                    decoder.error(k_code_type, "Expected a Stage Node address object.",
+                                  pointer_child(target_pointer, "address"));
+                }
+                if (slot && address)
+                    target = StageMotionInstructionTarget{std::move(*slot), std::move(*address)};
+            }
+        } else if (target_value) {
+            decoder.error(k_code_type, "Expected a stage-motion target object.",
+                          pointer_child(pointer, "target"));
+        }
+        const auto decode_track_ref =
+            [&](const nlohmann::json& item,
+                const std::string& path) -> std::optional<MotionTrackRef> {
+            if (!item.is_object()) {
+                decoder.error(k_code_type, "Expected a Motion Track reference object.", path);
+                return std::nullopt;
+            }
+            if (!decoder.object(item, path, {"id", "kind"}))
+                return std::nullopt;
+            const auto* ref_kind_value = decoder.member(item, "kind", path);
+            const auto* ref_id_value = decoder.member(item, "id", path);
+            auto ref_kind = ref_kind_value ? decoder.enumeration<MotionTrackRefKind>(
+                                                 *ref_kind_value, pointer_child(path, "kind"),
+                                                 {{"record", MotionTrackRefKind::Record},
+                                                  {"inline", MotionTrackRefKind::Inline}})
+                                           : std::nullopt;
+            auto ref_id = ref_id_value
+                              ? decoder.id<MotionTrackId>(*ref_id_value, pointer_child(path, "id"))
+                              : std::nullopt;
+            if (!ref_kind || !ref_id)
+                return std::nullopt;
+            return MotionTrackRef{*ref_kind, std::move(*ref_id)};
+        };
+        auto playback_rate =
+            rate_value ? decoder.finite_number(*rate_value, pointer_child(pointer, "playbackRate"))
+                       : std::nullopt;
+        if (playback_rate && (*playback_rate <= 0.0 || *playback_rate > 64.0)) {
+            decoder.error(k_code_number, "stage-motion playbackRate must be in (0, 64].",
+                          pointer_child(pointer, "playbackRate"));
+            playback_rate.reset();
+        }
+        if (*mode == StageMotionMode::Ambient) {
+            const auto* action_value = decoder.member(value, "action", pointer);
+            const auto* enabled_value = decoder.member(value, "enabled", pointer);
+            auto action = action_value ? decoder.enumeration<StageMotionAmbientAction>(
+                                             *action_value, pointer_child(pointer, "action"),
+                                             {{"set", StageMotionAmbientAction::Set},
+                                              {"disable", StageMotionAmbientAction::Disable},
+                                              {"clear", StageMotionAmbientAction::Clear}})
+                                       : std::nullopt;
+            auto enabled = enabled_value
+                               ? decoder.boolean(*enabled_value, pointer_child(pointer, "enabled"))
+                               : std::nullopt;
+            std::optional<MotionTrackRef> track;
+            bool track_ok = track_value != nullptr;
+            if (track_value && !track_value->is_null()) {
+                track = decode_track_ref(*track_value, pointer_child(pointer, "track"));
+                track_ok = track.has_value();
+            }
+            if (action && track_ok) {
+                if (*action == StageMotionAmbientAction::Set && !track) {
+                    decoder.error(k_code_variant,
+                                  "Ambient stage-motion set requires a Motion Track.",
+                                  pointer_child(pointer, "track"));
+                    track_ok = false;
+                } else if (*action != StageMotionAmbientAction::Set && track) {
+                    decoder.error(k_code_variant,
+                                  "Ambient stage-motion disable/clear cannot specify a track.",
+                                  pointer_child(pointer, "track"));
+                    track_ok = false;
+                }
+            }
+            return owner && target && action && enabled && playback_rate && track_ok
+                       ? std::optional<SceneInstruction>(StageMotionInstruction{
+                             std::move(*id), std::move(condition), *owner, std::move(*target),
+                             StageMotionMode::Ambient, *action, std::move(track), *enabled,
+                             *playback_rate, StageMotionPersistence::Transient, ImmediateWait{},
+                             true, LayoutClockDomain::Gameplay})
+                       : std::nullopt;
+        }
+        const auto* persistence_value = decoder.member(value, "persistence", pointer);
+        const auto* await_value = decoder.member(value, "await", pointer);
+        const auto* skippable_value = decoder.member(value, "skippable", pointer);
+        const auto* clock_value = decoder.member(value, "clock", pointer);
+        auto track = track_value ? decode_track_ref(*track_value, pointer_child(pointer, "track"))
+                                 : std::nullopt;
+        auto persistence = persistence_value
+                               ? decoder.enumeration<StageMotionPersistence>(
+                                     *persistence_value, pointer_child(pointer, "persistence"),
+                                     {{"commit", StageMotionPersistence::Commit},
+                                      {"transient", StageMotionPersistence::Transient}})
+                               : std::nullopt;
+        auto await_flag = await_value
+                              ? decoder.boolean(*await_value, pointer_child(pointer, "await"))
+                              : std::nullopt;
+        auto skippable =
+            skippable_value ? decoder.boolean(*skippable_value, pointer_child(pointer, "skippable"))
+                            : std::nullopt;
+        auto clock = clock_value ? decoder.enumeration<LayoutClockDomain>(
+                                       *clock_value, pointer_child(pointer, "clock"),
+                                       {{"gameplay", LayoutClockDomain::Gameplay},
+                                        {"unscaled", LayoutClockDomain::UnscaledPresentation}})
+                                 : std::nullopt;
+        PresentationInstructionWait wait = ImmediateWait{};
+        if (await_flag && *await_flag)
+            wait = PresentationCompletionWait{};
+        return owner && target && track && persistence && await_flag && skippable && clock &&
+                       playback_rate
+                   ? std::optional<SceneInstruction>(StageMotionInstruction{
+                         std::move(*id), std::move(condition), *owner, std::move(*target),
+                         StageMotionMode::Once, StageMotionAmbientAction::Clear, std::move(track),
+                         true, *playback_rate, *persistence, std::move(wait), *skippable, *clock})
                    : std::nullopt;
     }
     if (*kind == "transition-group") {

@@ -691,6 +691,7 @@ add_executable(noveltea_render_backend_tests
     render/animated_webp_alpha_tests.cpp
     render/world_presentation_tests.cpp
     render/world_transition_tests.cpp
+    render/motion_track_realization_tests.cpp
 )
 target_include_directories(noveltea_render_backend_tests PRIVATE "${CMAKE_SOURCE_DIR}/engine/src")
 target_compile_definitions(noveltea_render_backend_tests PRIVATE

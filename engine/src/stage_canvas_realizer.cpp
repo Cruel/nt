@@ -178,7 +178,8 @@ core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realiz
     return Result::success();
 }
 void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, Size viewport,
-                    const Clock& clock, core::Diagnostics& diagnostics, bool sample_media)
+                    const Clock& clock, core::Diagnostics& diagnostics, bool sample_media,
+                    const StageMotionNodeSamples* motion)
 {
     for (const auto& draw : output.geometry.sprites) {
         const auto found = sprites.find({draw.node, draw.attachment_index});
@@ -186,7 +187,7 @@ void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, Size viewport
             continue;
         auto& sprite = found->second;
         auto command = canvas_sprite(draw, sprite, output.geometry, viewport, clock, diagnostics,
-                                     sample_media);
+                                     sample_media, motion);
         output.input_transforms_sampled |= output.geometry.admits_input && command.affine_corners &&
                                            *command.affine_corners != draw.corners;
         output.batch.draw(std::move(command));

@@ -553,8 +553,21 @@ TEST_CASE("Direct Canvas replays exact committed pixels after post-admission bin
             visual.bounds = {0, 0, size, size};
         } else {
             visual.source = compiled::ImageVisual{AssetId::create("base-image").value()};
-            visual.oscillation = SpriteOscillation{SpriteOscillationKind::Horizontal, 0.5f, 1000,
-                                                   LayoutClockDomain::Gameplay};
+            sprite.ambient_motion = core::MotionTrack{
+                .id = core::MotionTrackId::create("sway").value(),
+                .duration_ms = 1000,
+                .root =
+                    core::MotionSegment{
+                        1000, core::MotionOscillate{.target = {},
+                                                    .kind = core::MotionOscillationKind::Horizontal,
+                                                    .amplitude = 0.5,
+                                                    .period_ms = 1000,
+                                                    .space = core::MotionSpace::Viewport,
+                                                    .clock = LayoutClockDomain::Gameplay}},
+                .loop = core::MotionTrackLoop::Loop,
+                .blend = core::MotionBlend::Additive,
+                .clock = LayoutClockDomain::Gameplay,
+            };
             sprite.attachments.emplace_back(
                 InputRegion{.id = InputRegionId::create("hit").value(), .shape = visual.bounds});
         }

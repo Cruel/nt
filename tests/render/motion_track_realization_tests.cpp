@@ -1,0 +1,1272 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/presentation/presentation_coordinator.hpp"
+#include "noveltea/presentation/presentation_operation_requests.hpp"
+#include "noveltea/presentation/room_stage_projection.hpp"
+#include "noveltea/runtime_presentation_bridge.hpp"
+#include "noveltea/stage_presentation.hpp"
+#include "noveltea/stage_transition.hpp"
+#include "noveltea/world_presentation.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <numbers>
+#include <string>
+#include <vector>
+
+using namespace noveltea;
+using namespace noveltea::core;
+namespace compiled = noveltea::core::compiled;
+
+namespace {
+
+template<class Id> Id id(const char* value)
+{
+    auto created = Id::create(value);
+    REQUIRE(created);
+    return std::move(created).value();
+}
+
+RuntimeClockUpdate make_clock(std::int64_t gameplay_ms, std::int64_t unscaled_ms,
+                              std::int64_t gameplay_delta_ms = 0,
+                              std::int64_t unscaled_delta_ms = 0)
+{
+    RuntimeClockUpdate clock;
+    clock.gameplay_time = std::chrono::milliseconds{gameplay_ms};
+    clock.unscaled_presentation_time = std::chrono::milliseconds{unscaled_ms};
+    clock.gameplay_delta = std::chrono::milliseconds{gameplay_delta_ms};
+    clock.unscaled_presentation_delta = std::chrono::milliseconds{unscaled_delta_ms};
+    return clock;
+}
+
+class CountingTextureLeaseControl final : public assets::AssetLeaseControl<assets::TextureAsset> {
+public:
+    assets::TextureAsset asset{
+        .handle = 77, .path = "project:/retained.png", .width = 64, .height = 64};
+    assets::AssetCacheKey cache_key{};
+    int pin_count = 0;
+
+    void assert_owner_thread() const noexcept override {}
+    void retain_pin_on_owner() noexcept override { ++pin_count; }
+    void release_pin_on_owner() noexcept override { --pin_count; }
+    void mark_used_on_owner() noexcept override {}
+    const assets::TextureAsset& asset_on_owner() const noexcept override { return asset; }
+    const assets::AssetCacheKey& cache_key_on_owner() const noexcept override { return cache_key; }
+};
+
+class MotionTestResources final : public WorldPresentationResourceResolver {
+public:
+    bool fail_missing_asset = false;
+    std::shared_ptr<CountingTextureLeaseControl> lease_control =
+        std::make_shared<CountingTextureLeaseControl>();
+
+    Result<WorldPreparedVisual, Diagnostics> resolve(std::optional<AssetId> asset,
+                                                     std::optional<core::MaterialId> material,
+                                                     std::string_view) override
+    {
+        if (fail_missing_asset && asset && asset->text() == "broken-asset") {
+            return Result<WorldPreparedVisual, Diagnostics>::failure(
+                {{.code = "test.missing_resource", .message = "Broken candidate asset"}});
+        }
+        WorldPreparedVisual result;
+        if (asset && asset->text() == "blink-frame-wide") {
+            result.logical_size = Size{80.0f, 48.0f};
+            result.texture = assets::TextureAsset{
+                .handle = 22, .path = "project:/blink-wide.png", .width = 80, .height = 48};
+        } else if (asset && asset->text() == "retained-asset") {
+            result.logical_size = Size{64.0f, 64.0f};
+            lease_control->retain_pin_on_owner();
+            result.texture_lease =
+                assets::AssetLease<assets::TextureAsset>::adopt_existing_pin_on_owner(
+                    lease_control);
+            result.texture = lease_control->asset;
+        } else {
+            result.logical_size = Size{64.0f, 64.0f};
+            result.texture = assets::TextureAsset{
+                .handle = 11, .path = "project:/test.png", .width = 64, .height = 64};
+        }
+        if (material)
+            result.material = noveltea::MaterialId(material->text());
+        return Result<WorldPreparedVisual, Diagnostics>::success(std::move(result));
+    }
+
+    Result<WorldPreparedVisual, Diagnostics>
+    resolve_visual(const compiled::Visual& visual, std::optional<core::MaterialId> material,
+                   std::string_view context) override
+    {
+        if (const auto* image = std::get_if<compiled::ImageVisual>(&visual))
+            return resolve(image->image, material, context);
+        auto result = resolve(std::nullopt, material, context);
+        if (!result)
+            return result;
+        auto& prepared = *result.value_if();
+        prepared.logical_size = Size{64.0f, 64.0f};
+        prepared.animation_key = "blink-track";
+        prepared.animation_frames = {
+            {100, {.handle = 21, .width = 64, .height = 64}, std::nullopt},
+            {100, {.handle = 22, .width = 80, .height = 48}, std::nullopt}};
+        prepared.texture = prepared.animation_frames[0].texture;
+        return result;
+    }
+
+    Result<WorldPreparedHotspotResources, Diagnostics>
+    resolve_hotspot(const PresentationHotspot&, std::span<const PresentationHotspot>,
+                    std::string_view) override
+    {
+        return Result<WorldPreparedHotspotResources, Diagnostics>::success({});
+    }
+};
+
+const QuadCommand* find_node_command(const RealizedStageFrame& frame, StageOccurrenceId occurrence)
+{
+    for (const auto& output : frame.outputs) {
+        const auto& sprites = output.geometry.sprites;
+        const auto& cmds = output.batch.commands();
+        for (std::size_t i = 0; i < sprites.size() && i < cmds.size(); ++i) {
+            if (sprites[i].node == occurrence)
+                return &cmds[i];
+        }
+    }
+    return nullptr;
+}
+
+const QuadCommand* find_node_command(const std::vector<RealizedStageOutput>& outputs,
+                                     StageOccurrenceId occurrence)
+{
+    for (const auto& output : outputs) {
+        const auto& sprites = output.geometry.sprites;
+        const auto& cmds = output.batch.commands();
+        for (std::size_t i = 0; i < sprites.size() && i < cmds.size(); ++i) {
+            if (sprites[i].node == occurrence)
+                return &cmds[i];
+        }
+    }
+    return nullptr;
+}
+
+Vec2 command_origin(const QuadCommand& command)
+{
+    if (command.affine_corners)
+        return (*command.affine_corners)[0];
+    return {command.rect.x, command.rect.y};
+}
+
+} // namespace
+
+TEST_CASE("Ambient Motion Tracks animate transforms, visibility, opacity, and material parameters "
+          "across gameplay and unscaled clocks without dispatching ambient markers",
+          "[motion-track][stage-presentation]")
+{
+    MotionTestResources resources;
+    StagePresentationBackend stages(resources);
+    StageTransitionBackend transitions(stages);
+
+    const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              id<StageMountSlotId>("main")};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{400.0f, 300.0f}, 1.0f, 100.0f}});
+
+    StageNode gameplay_node{.id = id<StageNodeId>("gameplay-actor")};
+    gameplay_node.transform.position = {50.0f, 60.0f, 0.0f};
+    gameplay_node.attachments.emplace_back(Visual{
+        .source = compiled::ImageVisual{id<AssetId>("sprite-a")},
+        .material =
+            compiled::MaterialApplication{
+                id<core::MaterialId>("tint-mat"),
+                {compiled::MaterialApplicationParameterOverride{
+                    "u_tint_strength", compiled::MaterialParameterType::Float,
+                    compiled::MaterialApplicationLiteralSource{0.25}}},
+                {}},
+        .color = Color{1.0f, 1.0f, 1.0f, 1.0f},
+        .bounds = Rect{0.0f, 0.0f, 40.0f, 40.0f},
+    });
+    gameplay_node.ambient_motion =
+        MotionTrack{
+            .id = id<MotionTrackId>("ambient-gameplay"),
+            .duration_ms = 1000,
+            .root =
+                MotionSegment{
+                    1000,
+                    MotionParallel{{
+                        MotionSegment{1000, MotionKeyframes{{{}, MotionProperty::Position, {}},
+                                                            {{0, Vec3{50.0f, 60.0f, 0.0f}},
+                                                             {1000, Vec3{150.0f, 60.0f, 0.0f}}}}},
+                        MotionSegment{1000, MotionKeyframes{{{}, MotionProperty::Opacity, {}},
+                                                            {{0, 1.0}, {1000, 0.2}}}},
+                        MotionSegment{1000,
+                                      MotionKeyframes{{{}, MotionProperty::Visible, {}},
+                                                      {{0, true}, {500, false}, {800, true}}}},
+                        MotionSegment{1000, MotionKeyframes{{{},
+                                                             MotionProperty::MaterialParameter,
+                                                             "u_tint_strength"},
+                                                            {{0, 0.25}, {1000, 0.75}}}},
+                    }}},
+            .loop = MotionTrackLoop::Loop,
+            .blend = MotionBlend::Replace,
+            .playback_rate = 1.0,
+            .clock = LayoutClockDomain::Gameplay,
+            .markers = {{200, "ambient-cue", std::nullopt, std::string{"ambient.never_dispatch"}}},
+        };
+
+    StageNode unscaled_node{.id = id<StageNodeId>("unscaled-actor")};
+    unscaled_node.transform.position = {10.0f, 120.0f, 0.0f};
+    unscaled_node.attachments.emplace_back(Visual{
+        .source = compiled::ImageVisual{id<AssetId>("sprite-b")},
+        .color = Color{1.0f, 1.0f, 1.0f, 1.0f},
+        .bounds = Rect{0.0f, 0.0f, 40.0f, 40.0f},
+    });
+    unscaled_node.ambient_motion = MotionTrack{
+        .id = id<MotionTrackId>("ambient-unscaled"),
+        .duration_ms = 1000,
+        .root = MotionSegment{1000, MotionKeyframes{{{}, MotionProperty::Position, {}},
+                                                    {{0, Vec3{10.0f, 120.0f, 0.0f}},
+                                                     {1000, Vec3{110.0f, 120.0f, 0.0f}}}}},
+        .loop = MotionTrackLoop::Loop,
+        .blend = MotionBlend::Replace,
+        .playback_rate = 1.0,
+        .clock = LayoutClockDomain::UnscaledPresentation,
+    };
+
+    SpatialDefinitions defs;
+    const auto stage_id = id<StageId>("stage-ambient");
+    defs.stages.emplace(stage_id, Stage{stage_id,
+                                        StageSpace::Canvas2D,
+                                        {camera, gameplay_node, unscaled_node},
+                                        {{{{}, {camera.id}}, ViewportOutput{}}}});
+
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(defs, {{mount, stage_id}}));
+    auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    const auto gameplay_occ = snapshot->stages[0].nodes[1].occurrence;
+    const auto unscaled_occ = snapshot->stages[0].nodes[2].occurrence;
+
+    REQUIRE(stages.reconcile(snapshot, PresentationSnapshotRevision::from_number(1),
+                             Size{400.0f, 300.0f}));
+    stages.realize(make_clock(0, 0, 0, 0));
+    REQUIRE(stages.frame() != nullptr);
+
+    // At t = 250ms on both clocks: gameplay_node moves +25, opacity=0.8, visible=true, param=0.375.
+    stages.realize(make_clock(250, 250, 250, 250));
+    const auto* gp_250 = find_node_command(*stages.frame(), gameplay_occ);
+    const auto* un_250 = find_node_command(*stages.frame(), unscaled_occ);
+    REQUIRE(gp_250 != nullptr);
+    REQUIRE(un_250 != nullptr);
+    CHECK(command_origin(*gp_250).x == Catch::Approx(75.0f).margin(0.05f));
+    CHECK(gp_250->color.a == Catch::Approx(0.8f).margin(0.01f));
+    REQUIRE_FALSE(gp_250->material_uniform_overrides.empty());
+    CHECK(std::get<float>(gp_250->material_uniform_overrides[0].value) ==
+          Catch::Approx(0.375f).margin(0.01f));
+    CHECK(command_origin(*un_250).x == Catch::Approx(35.0f).margin(0.05f));
+    CHECK(transitions.take_motion_markers().empty());
+
+    // Pause gameplay clock while advancing unscaled clock +250ms (gameplay=250, unscaled=500).
+    stages.realize(make_clock(250, 500, 0, 250));
+    const auto* gp_paused = find_node_command(*stages.frame(), gameplay_occ);
+    const auto* un_500 = find_node_command(*stages.frame(), unscaled_occ);
+    REQUIRE(gp_paused != nullptr);
+    REQUIRE(un_500 != nullptr);
+    CHECK(command_origin(*gp_paused).x == Catch::Approx(75.0f).margin(0.05f));
+    CHECK(command_origin(*un_500).x == Catch::Approx(60.0f).margin(0.05f));
+
+    // Resume gameplay to 600ms -> gameplay_node is hidden by Visible channel.
+    stages.realize(make_clock(600, 850, 350, 350));
+    CHECK(find_node_command(*stages.frame(), gameplay_occ) == nullptr);
+
+    // Advance gameplay to 850ms -> gameplay_node reappears with resident sprite lease.
+    stages.realize(make_clock(850, 1100, 250, 250));
+    const auto* gp_850 = find_node_command(*stages.frame(), gameplay_occ);
+    REQUIRE(gp_850 != nullptr);
+    CHECK(command_origin(*gp_850).x == Catch::Approx(135.0f).margin(0.05f));
+    CHECK(transitions.take_motion_markers().empty());
+
+    // Static scrub (sample_disposable) must not dispatch any marker signals.
+    auto scrubbed = stages.sample_disposable({});
+    REQUIRE(scrubbed);
+    CHECK(transitions.take_motion_markers().empty());
+}
+
+TEST_CASE("Ambient Motion Track epochs retain phase across compatible republishes and reset on "
+          "incompatible replacement or backend reset",
+          "[motion-track][stage-presentation]")
+{
+    MotionTestResources resources;
+    StagePresentationBackend stages(resources);
+
+    const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              id<StageMountSlotId>("main")};
+    const StageNodeKey node_key{mount, {{}, {id<StageNodeId>("actor")}}};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{400.0f, 300.0f}, 1.0f, 100.0f}});
+    StageNode actor{.id = id<StageNodeId>("actor")};
+    actor.attachments.emplace_back(Visual{
+        .source = compiled::ImageVisual{id<AssetId>("sprite-a")},
+        .color = Color{1.0f, 1.0f, 1.0f, 1.0f},
+        .bounds = Rect{0.0f, 0.0f, 40.0f, 40.0f},
+    });
+    const auto track_id = id<MotionTrackId>("drift");
+    MotionTrack drift_track{
+        .id = track_id,
+        .duration_ms = 1000,
+        .root = MotionSegment{1000, MotionKeyframes{{{}, MotionProperty::Position, {}},
+                                                    {{0, Vec3{0.0f, 0.0f, 0.0f}},
+                                                     {1000, Vec3{200.0f, 0.0f, 0.0f}}}}},
+        .loop = MotionTrackLoop::Loop,
+        .blend = MotionBlend::Replace,
+        .playback_rate = 1.0,
+        .clock = LayoutClockDomain::Gameplay,
+    };
+
+    SpatialDefinitions defs;
+    const auto stage_id = id<StageId>("stage-epoch");
+    defs.motion_tracks.emplace(track_id, drift_track);
+    defs.stages.emplace(stage_id, Stage{stage_id,
+                                        StageSpace::Canvas2D,
+                                        {camera, actor},
+                                        {{{{}, {camera.id}}, ViewportOutput{}}}});
+
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(defs, {{mount, stage_id}}));
+    REQUIRE(occurrences.bind_desired_motion(
+        {{node_key,
+          BoundStageNodeMotion{MotionTrackRef{MotionTrackRefKind::Record, track_id}, true, 1.0}}}));
+    auto snap1 = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    const auto actor_occ = snap1->stages[0].nodes[1].occurrence;
+
+    REQUIRE(stages.reconcile(snap1, PresentationSnapshotRevision::from_number(1),
+                             Size{400.0f, 300.0f}));
+    stages.realize(make_clock(0, 0));
+    stages.realize(make_clock(250, 250, 250, 250));
+    REQUIRE(find_node_command(*stages.frame(), actor_occ) != nullptr);
+    CHECK(command_origin(*find_node_command(*stages.frame(), actor_occ)).x ==
+          Catch::Approx(50.0f).margin(0.05f));
+
+    // Compatible snapshot republish (unrelated desired transform on camera) retains phase = 250ms.
+    REQUIRE(occurrences.bind_desired(
+        {{{mount, {{}, {camera.id}}}, TransformOverride{.position = Vec3{0.0f, 0.0f, 0.0f}}}}));
+    auto snap2 = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(stages.reconcile(snap2, PresentationSnapshotRevision::from_number(2),
+                             Size{400.0f, 300.0f}));
+    stages.realize(make_clock(350, 350, 100, 100));
+    CHECK(command_origin(*find_node_command(*stages.frame(), actor_occ)).x ==
+          Catch::Approx(70.0f).margin(0.05f));
+
+    // Incompatible replacement (playbackRate changed to 2.0) restarts phase at 0ms.
+    REQUIRE(occurrences.bind_desired_motion(
+        {{node_key,
+          BoundStageNodeMotion{MotionTrackRef{MotionTrackRefKind::Record, track_id}, true, 2.0}}}));
+    auto snap3 = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(stages.reconcile(snap3, PresentationSnapshotRevision::from_number(3),
+                             Size{400.0f, 300.0f}));
+    stages.realize(make_clock(350, 350, 0, 0));
+    CHECK(command_origin(*find_node_command(*stages.frame(), actor_occ)).x ==
+          Catch::Approx(0.0f).margin(0.05f));
+    stages.realize(make_clock(450, 450, 100, 100));
+    CHECK(command_origin(*find_node_command(*stages.frame(), actor_occ)).x ==
+          Catch::Approx(40.0f).margin(0.05f));
+
+    // Save/Load/Rollback reset restarts phase at 0ms.
+    stages.reset();
+    REQUIRE(stages.reconcile(snap3, PresentationSnapshotRevision::from_number(4),
+                             Size{400.0f, 300.0f}));
+    stages.realize(make_clock(1000, 1000, 0, 0));
+    CHECK(command_origin(*find_node_command(*stages.frame(), actor_occ)).x ==
+          Catch::Approx(0.0f).margin(0.05f));
+}
+
+TEST_CASE("Additive ambient Motion Track composes exactly atop finite stage-motion and NodeBlend "
+          "slides at matched timestamps",
+          "[motion-track][stage-transition]")
+{
+    MotionTestResources resources;
+    const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              id<StageMountSlotId>("main")};
+    const StageNodeAddress actor_addr{{}, {id<StageNodeId>("actor")}};
+    const StageNodeKey actor_key{mount, actor_addr};
+
+    MotionTrack ambient_bob{
+        .id = id<MotionTrackId>("ambient-additive"),
+        .duration_ms = 1000,
+        .root = MotionSegment{1000, MotionOscillate{.target = {},
+                                                    .kind = MotionOscillationKind::Vertical,
+                                                    .amplitude = 20.0,
+                                                    .period_ms = 1000,
+                                                    .space = MotionSpace::Local,
+                                                    .clock = LayoutClockDomain::Gameplay}},
+        .loop = MotionTrackLoop::Loop,
+        .blend = MotionBlend::Additive,
+        .playback_rate = 1.0,
+        .clock = LayoutClockDomain::Gameplay,
+    };
+
+    MotionTrack finite_move{
+        .id = id<MotionTrackId>("finite-move"),
+        .duration_ms = 400,
+        .root = MotionSegment{400, MotionKeyframes{{{}, MotionProperty::Position, {}},
+                                                   {{0, Vec3{100.0f, 100.0f, 0.0f}},
+                                                    {400, Vec3{300.0f, 100.0f, 0.0f}}}}},
+        .loop = MotionTrackLoop::Once,
+        .blend = MotionBlend::Replace,
+        .playback_rate = 1.0,
+        .clock = LayoutClockDomain::Gameplay,
+    };
+
+    auto build_snapshot = [&](bool with_ambient, Vec3 base_pos) {
+        StageNode camera{.id = id<StageNodeId>("camera")};
+        camera.attachments.emplace_back(Camera{Canvas2D{{500.0f, 300.0f}, 1.0f, 100.0f}});
+        StageNode actor{.id = id<StageNodeId>("actor")};
+        actor.transform.position = base_pos;
+        actor.attachments.emplace_back(Visual{
+            .source = compiled::ImageVisual{id<AssetId>("sprite-a")},
+            .color = Color{1.0f, 1.0f, 1.0f, 1.0f},
+            .bounds = Rect{0.0f, 0.0f, 40.0f, 40.0f},
+        });
+        if (with_ambient)
+            actor.ambient_motion = ambient_bob;
+        SpatialDefinitions defs;
+        const auto stage_id = id<StageId>("stage-compose");
+        defs.stages.emplace(stage_id, Stage{stage_id,
+                                            StageSpace::Canvas2D,
+                                            {camera, actor},
+                                            {{{{}, {camera.id}}, ViewportOutput{}}}});
+        StageOccurrences occurrences;
+        REQUIRE(occurrences.recompose(defs, {{mount, stage_id}}));
+        return std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    };
+
+    // Baseline standalone ambient deltas at matched timestamps t = 0, 200, 600ms.
+    StagePresentationBackend standalone(resources);
+    auto standalone_snap = build_snapshot(true, {100.0f, 100.0f, 0.0f});
+    const auto standalone_occ = standalone_snap->stages[0].nodes[1].occurrence;
+    REQUIRE(standalone.reconcile(standalone_snap, PresentationSnapshotRevision::from_number(1),
+                                 Size{500.0f, 300.0f}));
+    standalone.realize(make_clock(0, 0));
+    const float delta_t0 =
+        command_origin(*find_node_command(*standalone.frame(), standalone_occ)).y - 100.0f;
+    standalone.realize(make_clock(200, 200, 200, 200));
+    const float delta_t200 =
+        command_origin(*find_node_command(*standalone.frame(), standalone_occ)).y - 100.0f;
+    standalone.realize(make_clock(600, 600, 400, 400));
+    const float delta_t600 =
+        command_origin(*find_node_command(*standalone.frame(), standalone_occ)).y - 100.0f;
+
+    // 1. Finite stage-motion (Commit) with additive ambient track active before, during, and after.
+    StagePresentationBackend stages(resources);
+    StageTransitionBackend transitions(stages);
+    PresentationCoordinator coordinator;
+
+    auto snap_before = build_snapshot(true, {100.0f, 100.0f, 0.0f});
+    auto snap_after_raw = *snap_before;
+    snap_after_raw.desired[actor_key] = TransformOverride{.position = Vec3{300.0f, 100.0f, 0.0f}};
+    auto snap_after = std::make_shared<const StageSnapshot>(snap_after_raw);
+    const auto actor_occ = snap_before->stages[0].nodes[1].occurrence;
+
+    const auto rev1 = PresentationSnapshotRevision::from_number(1);
+    const auto rev2 = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(stages.reconcile(snap_before, rev1, Size{500.0f, 300.0f}));
+    stages.realize(make_clock(0, 0));
+    CHECK(command_origin(*find_node_command(*stages.frame(), actor_occ)).x ==
+          Catch::Approx(100.0f).margin(0.05f));
+    CHECK(command_origin(*find_node_command(*stages.frame(), actor_occ)).y ==
+          Catch::Approx(100.0f + delta_t0).margin(0.05f));
+
+    REQUIRE(stages.reconcile(snap_after, rev2, Size{500.0f, 300.0f}));
+    StageMotionOperation op{
+        .common = {.id = PresentationOperationId::from_number(1),
+                   .duration = std::chrono::milliseconds{400},
+                   .skippable = true,
+                   .clock = LayoutClockDomain::Gameplay,
+                   .revisions = {rev1, rev2},
+                   .easing = PresentationEasing::Linear},
+        .target = StageNodeOperationTarget{actor_addr, mount},
+        .track = finite_move,
+        .track_kind = MotionTrackRefKind::Record,
+        .persistence = compiled::StageMotionPersistence::Commit,
+        .completion = std::nullopt,
+    };
+    auto lifecycle = coordinator.accept(op);
+    REQUIRE(lifecycle);
+    const auto delivery = coordinator.pending_finite_delivery(
+        std::get<PresentationOperationId>(lifecycle.value().metadata.operation));
+    REQUIRE(delivery.has_value());
+    REQUIRE(transitions.realize(*delivery));
+
+    // Mid-move at t = 200ms: finite X = 200.0, Y = 100.0 + delta_t200.
+    stages.realize(make_clock(200, 200, 200, 200));
+    transitions.advance(make_clock(200, 200, 200, 200));
+    auto composed_200 = transitions.compose(rev2);
+    REQUIRE(composed_200);
+    const auto* cmd_200 = find_node_command(composed_200.value(), actor_occ);
+    REQUIRE(cmd_200 != nullptr);
+    CHECK(command_origin(*cmd_200).x == Catch::Approx(200.0f).margin(0.1f));
+    CHECK(command_origin(*cmd_200).y == Catch::Approx(100.0f + delta_t200).margin(0.1f));
+
+    // After move completes at t = 600ms: committed X = 300.0, Y = 100.0 + delta_t600.
+    stages.realize(make_clock(600, 600, 400, 400));
+    transitions.advance(make_clock(600, 600, 400, 400));
+    auto composed_600 = transitions.compose(rev2);
+    REQUIRE(composed_600);
+    const auto* cmd_600 = find_node_command(composed_600.value(), actor_occ);
+    REQUIRE(cmd_600 != nullptr);
+    CHECK(command_origin(*cmd_600).x == Catch::Approx(300.0f).margin(0.1f));
+    CHECK(command_origin(*cmd_600).y == Catch::Approx(100.0f + delta_t600).margin(0.1f));
+
+    // 2. Legacy NodeBlend slide with additive ambient track active mid-slide at t = 200ms.
+    StagePresentationBackend slide_stages(resources);
+    StageTransitionBackend slide_transitions(slide_stages);
+    REQUIRE(slide_stages.reconcile(snap_before, rev1, Size{500.0f, 300.0f}));
+    slide_stages.realize(make_clock(0, 0));
+    REQUIRE(slide_stages.reconcile(snap_after, rev2, Size{500.0f, 300.0f}));
+
+    CoordinatedOperationDelivery slide_delivery{
+        .metadata = {.operation = PresentationOperationId::from_number(10),
+                     .sequence = PresentationOperationSequence::from_number(1),
+                     .owner = PresentationOperationOwner::GameplayRuntime,
+                     .checkpoint_class = CheckpointClass::Disposable,
+                     .completion = NoPresentationCompletion{}},
+        .operation =
+            FinitePresentationOperation{
+                .common = {.id = PresentationOperationId::from_number(10),
+                           .duration = std::chrono::milliseconds{400},
+                           .skippable = true,
+                           .clock = LayoutClockDomain::Gameplay,
+                           .revisions = {rev1, rev2},
+                           .easing = PresentationEasing::Linear},
+                .effect = StageNodeFiniteEffect{StageNodeOperationTarget{actor_addr, mount},
+                                                StageNodeBlendKind::Slide}},
+    };
+    REQUIRE(slide_transitions.realize(slide_delivery));
+    slide_stages.realize(make_clock(200, 200, 200, 200));
+    slide_transitions.advance(make_clock(200, 200, 200, 200));
+    auto slide_composed = slide_transitions.compose(rev2);
+    REQUIRE(slide_composed);
+    const auto* slide_cmd = find_node_command(slide_composed.value(), actor_occ);
+    REQUIRE(slide_cmd != nullptr);
+    CHECK(command_origin(*slide_cmd).x == Catch::Approx(200.0f).margin(0.1f));
+    CHECK(command_origin(*slide_cmd).y == Catch::Approx(100.0f + delta_t200).margin(0.1f));
+}
+
+TEST_CASE("Character idle bob, sway, and pulse lower onto analytic oscillate tracks with exact "
+          "legacy pixel parity across zoom, parallax, raster bounds changes, and anchors",
+          "[motion-track][character-idle]")
+{
+    MotionTestResources resources;
+    const Size viewport{800.0f, 600.0f};
+    const PresentationOwner owner = SessionPresentationOwner{PresentationSessionId::from_number(1)};
+
+    const auto
+        make_actor =
+            [&](const char* char_id, compiled::CharacterIdleKind kind, double amplitude,
+                std::uint64_t period_ms, double anchor_x, double z_depth) {
+                PresentationActor actor{
+                    .key = CharacterActorKey{id<CharacterId>(char_id)},
+                    .material_owner = std::nullopt,
+                    .character = id<CharacterId>(char_id),
+                    .profile = id<CharacterPresentationProfileId>("default"),
+                    .pose = id<CharacterPoseId>("neutral"),
+                    .expression = id<CharacterExpressionId>("calm"),
+                    .appearance = std::nullopt,
+                    .idle = compiled::CharacterIdle{id<CharacterIdleId>("idle"), kind, amplitude,
+                                                    period_ms, LayoutClockDomain::Gameplay},
+                    .animation_clips =
+                        {
+                            compiled::CharacterAnimationClip{
+                                .id = id<CharacterAnimationClipId>("blink"),
+                                .clock = LayoutClockDomain::Gameplay,
+                                .frames =
+                                    {
+                                        compiled::CharacterAnimationFrame{
+                                            .duration_ms = 100,
+                                            .layers = {compiled::CharacterAnimationLayerFrame{
+                                                .layer_id =
+                                                    id<CharacterPresentationLayerId>("body"),
+                                                .visual = compiled::CharacterOptionalOverride<
+                                                    compiled::Visual>{true,
+                                                                      compiled::ImageVisual{
+                                                                          id<AssetId>("sprite-a")}},
+                                            }}},
+                                        compiled::CharacterAnimationFrame{
+                                            .duration_ms = 200,
+                                            .layers =
+                                                {compiled::
+                                                     CharacterAnimationLayerFrame{
+                                                         .layer_id = id<
+                                                             CharacterPresentationLayerId>("body"),
+                                                         .visual = compiled::
+                                                             CharacterOptionalOverride<
+                                                                 compiled::Visual>{true, compiled::ImageVisual{id<AssetId>("blink-frame-wide")}},
+                                                     }}},
+                                    },
+                            }},
+                    .automatic_animations = {.blink =
+                                                 compiled::CharacterAutomaticBlink{
+                                                     .clip_id =
+                                                         id<CharacterAnimationClipId>("blink"),
+                                                     .role = "body",
+                                                     .interval_ms = 0,
+                                                 }},
+                    .layers = {PresentationActorLayer{
+                        .id = id<CharacterPresentationLayerId>("body"),
+                        .role = std::string{"body"},
+                        .visual = compiled::ImageVisual{id<AssetId>("sprite-a")},
+                        .anchor = {0.25, 0.75},
+                        .offset = {anchor_x * 0.01, 0.0},
+                        .scale = 1.0,
+                        .visible = true,
+                    }},
+                    .placement = {.position = compiled::ActorPosition::Center,
+                                  .offset = {anchor_x - 400.0, 0.0},
+                                  .scale = 1.0},
+                    .room_placement = std::nullopt,
+                    .room_bounds = std::nullopt,
+                    .plane = PresentationPlane::WorldContent,
+                    .order = static_cast<std::int32_t>(z_depth),
+                    .enabled = true,
+                    .visible = true,
+                };
+                return actor;
+            };
+
+    compiled::WorldPresentationSpace space{.size = {800.0, 600.0},
+                                           .bounds = std::nullopt,
+                                           .edge_policy =
+                                               compiled::WorldPresentationEdgePolicy::Contain,
+                                           .views = {}};
+    std::vector<compiled::RoomAnchor> anchors{
+        compiled::RoomAnchor{.id = id<RoomAnchorId>("alice-bob"), .bounds = {0.2, 0.35, 0.2, 0.45}},
+        compiled::RoomAnchor{.id = id<RoomAnchorId>("bob-sway"), .bounds = {0.4, 0.30, 0.2, 0.50}},
+        compiled::RoomAnchor{.id = id<RoomAnchorId>("cara-pulse"),
+                             .bounds = {0.6, 0.25, 0.2, 0.55}},
+    };
+    PresentationLoweringDraft draft;
+    draft.camera = PresentationCamera{space, compiled::CameraView{{400.0, 300.0}, 1.5, 0.0}};
+    draft.actors = {
+        make_actor("alice-bob", compiled::CharacterIdleKind::Bob, 0.05, 1000, 200.0, 1),
+        make_actor("bob-sway", compiled::CharacterIdleKind::Sway, 0.04, 800, 400.0, 2),
+        make_actor("cara-pulse", compiled::CharacterIdleKind::Pulse, 0.10, 1200, 600.0, 3),
+    };
+    RoomStageGeometry geometry{
+        .space = &space,
+        .anchors = anchors,
+    };
+    RoomStageCatalog catalog{
+        .reference_size = viewport,
+        .visual_size = [](const compiled::Visual&) -> std::optional<Size> {
+            return Size{64.0f, 64.0f};
+        },
+        .texture_asset = [](std::string_view) -> std::optional<AssetId> { return std::nullopt; },
+        .interactable_presentation = [](const InteractableInstanceId&)
+            -> const compiled::InteractablePresentation* { return nullptr; },
+    };
+    RoomStageSource source{
+        .owner = owner,
+        .room = id<RoomId>("studio"),
+        .definition = nullptr,
+        .presentation = draft,
+        .overlays = {},
+        .mounts = {},
+        .output_visible = true,
+        .origins = nullptr,
+        .bounded_geometry = &geometry,
+    };
+
+    StageOccurrences empty_previous;
+    auto projected = RoomStageProjection::prepare(empty_previous, catalog, {source});
+    REQUIRE(projected);
+    const auto snapshot = projected.value().snapshot();
+    REQUIRE(snapshot.stages.size() == 1);
+
+    // Build an identical baseline snapshot with ambient_motion cleared so we can verify exact
+    // legacy pixel math on top of zoomed/parallax/anchored/automatic-track-resized corners.
+    auto baseline_copy = snapshot;
+    for (auto& stage : baseline_copy.stages)
+        for (auto& node : stage.nodes)
+            node.ambient_motion.reset();
+
+    StagePresentationBackend live_backend(resources);
+    StagePresentationBackend base_backend(resources);
+    const auto rev = PresentationSnapshotRevision::from_number(1);
+    REQUIRE(live_backend.reconcile(std::make_shared<const StageSnapshot>(snapshot), rev, viewport));
+    REQUIRE(base_backend.reconcile(std::make_shared<const StageSnapshot>(baseline_copy), rev,
+                                   viewport));
+
+    live_backend.realize(make_clock(0, 0));
+    base_backend.realize(make_clock(0, 0));
+
+    // Check at t = 250ms (includes automatic_track frame change -> 80x48 resized raster bounds!).
+    live_backend.realize(make_clock(250, 250, 250, 250));
+    base_backend.realize(make_clock(250, 250, 250, 250));
+
+    int checked_layers = 0;
+    for (const auto& node : snapshot.stages[0].nodes) {
+        if (!node.ambient_motion)
+            continue;
+        const auto* osc = std::get_if<MotionOscillate>(&node.ambient_motion->root.body);
+        REQUIRE(osc != nullptr);
+        CHECK(osc->space == MotionSpace::Viewport);
+        CHECK(node.ambient_motion->blend == MotionBlend::Additive);
+        CHECK(node.ambient_motion->loop == MotionTrackLoop::Loop);
+
+        const auto* live_cmd = find_node_command(*live_backend.frame(), node.occurrence);
+        const auto* base_cmd = find_node_command(*base_backend.frame(), node.occurrence);
+        REQUIRE(live_cmd != nullptr);
+        REQUIRE(base_cmd != nullptr);
+        REQUIRE(live_cmd->affine_corners.has_value());
+        REQUIRE(base_cmd->affine_corners.has_value());
+
+        const double angle =
+            (250.0 / static_cast<double>(osc->period_ms)) * 2.0 * std::numbers::pi_v<double>;
+        const float amount = static_cast<float>(std::sin(angle) * std::abs(osc->amplitude));
+        auto expected = *base_cmd->affine_corners;
+        if (osc->kind == MotionOscillationKind::Vertical) {
+            for (auto& corner : expected)
+                corner.y -= amount * viewport.height;
+        } else if (osc->kind == MotionOscillationKind::Horizontal) {
+            for (auto& corner : expected)
+                corner.x += amount * viewport.width;
+        } else if (osc->kind == MotionOscillationKind::Scale) {
+            const Vec2 center{(expected[0].x + expected[2].x) * 0.5f,
+                              (expected[0].y + expected[2].y) * 0.5f};
+            const float scale = std::max(0.0f, 1.0f + amount);
+            for (auto& corner : expected) {
+                corner = {center.x + (corner.x - center.x) * scale,
+                          center.y + (corner.y - center.y) * scale};
+            }
+        }
+        for (std::size_t c = 0; c < 4; ++c) {
+            CHECK((*live_cmd->affine_corners)[c].x == Catch::Approx(expected[c].x).margin(1e-3f));
+            CHECK((*live_cmd->affine_corners)[c].y == Catch::Approx(expected[c].y).margin(1e-3f));
+        }
+        ++checked_layers;
+    }
+    CHECK(checked_layers == 3);
+}
+
+TEST_CASE("Failed candidate resource preparation during stage-motion leaves prior committed "
+          "frame, interaction state, and AssetLeases intact",
+          "[motion-track][stage-presentation]")
+{
+    MotionTestResources resources;
+    StagePresentationBackend stages(resources);
+
+    const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              id<StageMountSlotId>("main")};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{400.0f, 300.0f}, 1.0f, 100.0f}});
+
+    StageNode actor{.id = id<StageNodeId>("actor")};
+    actor.attachments.emplace_back(Visual{
+        .source = compiled::ImageVisual{id<AssetId>("retained-asset")},
+        .color = Color{1.0f, 1.0f, 1.0f, 1.0f},
+        .bounds = Rect{10.0f, 20.0f, 80.0f, 80.0f},
+    });
+    actor.attachments.emplace_back(InputRegion{
+        .id = id<InputRegionId>("actor-hit"),
+        .shape = Rect{10.0f, 20.0f, 80.0f, 80.0f},
+        .admits_input = true,
+    });
+
+    SpatialDefinitions defs;
+    const auto stage_id = id<StageId>("stage-fail-safe");
+    defs.stages.emplace(stage_id, Stage{stage_id,
+                                        StageSpace::Canvas2D,
+                                        {camera, actor},
+                                        {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(defs, {{mount, stage_id}}));
+    auto rev1_snap = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+
+    const auto rev1 = PresentationSnapshotRevision::from_number(1);
+    REQUIRE(stages.reconcile(rev1_snap, rev1, Size{400.0f, 300.0f}));
+    stages.realize(make_clock(0, 0));
+    const int pins_before = resources.lease_control->pin_count;
+    REQUIRE(pins_before >= 1);
+    const auto hit_before = stages.pick(Vec2{40.0f, 50.0f});
+    REQUIRE(hit_before.has_value());
+    CHECK(hit_before->region == id<InputRegionId>("actor-hit"));
+
+    // Candidate revision 2 references a broken asset during stage-motion preparation.
+    resources.fail_missing_asset = true;
+    StageNode broken_actor = actor;
+    std::get<Visual>(broken_actor.attachments[0]).source =
+        compiled::ImageVisual{id<AssetId>("broken-asset")};
+    SpatialDefinitions broken_defs;
+    broken_defs.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {camera, broken_actor},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences broken_occ;
+    REQUIRE(broken_occ.recompose(broken_defs, {{mount, stage_id}}));
+    auto rev2_snap = std::make_shared<const StageSnapshot>(broken_occ.snapshot());
+
+    const auto rev2 = PresentationSnapshotRevision::from_number(2);
+    StageTransitionBackend transitions(stages);
+    PresentationCoordinator coordinator;
+    MotionTrack move_track{
+        .id = id<MotionTrackId>("move-fail"),
+        .duration_ms = 200,
+        .root = MotionSegment{200, MotionKeyframes{{{}, MotionProperty::Position, {}},
+                                                   {{0, Vec3{0.0f, 0.0f, 0.0f}},
+                                                    {200, Vec3{50.0f, 0.0f, 0.0f}}}}},
+        .loop = MotionTrackLoop::Once,
+        .blend = MotionBlend::Replace,
+        .playback_rate = 1.0,
+        .clock = LayoutClockDomain::Gameplay,
+    };
+    StageMotionOperation op{
+        .common = {.id = PresentationOperationId::from_number(1),
+                   .duration = std::chrono::milliseconds{200},
+                   .skippable = true,
+                   .clock = LayoutClockDomain::Gameplay,
+                   .revisions = {rev1, rev2},
+                   .easing = PresentationEasing::Linear},
+        .target = StageNodeOperationTarget{{{}, {id<StageNodeId>("actor")}}, mount},
+        .track = move_track,
+        .track_kind = MotionTrackRefKind::Record,
+        .persistence = compiled::StageMotionPersistence::Commit,
+        .completion = std::nullopt,
+    };
+    auto accepted = coordinator.accept(op);
+    REQUIRE(accepted);
+    const auto delivery = coordinator.pending_finite_delivery(
+        std::get<PresentationOperationId>(accepted.value().metadata.operation));
+    REQUIRE(delivery.has_value());
+    auto failed = stages.reconcile(
+        rev2_snap, rev2, Size{400.0f, 300.0f}, [&](const RealizedStageFrame& candidate) {
+            RuntimePresentationSnapshot empty_meta;
+            return transitions.realize_candidate(*delivery, candidate, empty_meta, {});
+        });
+    REQUIRE_FALSE(failed);
+    CHECK(failed.error().front().code == "test.missing_resource");
+    CHECK_FALSE(transitions.has_targeted_operations());
+
+    // Committed revision, pixels, interaction picking, and AssetLease remain completely intact.
+    CHECK(stages.revision() == rev1);
+    REQUIRE(stages.frame() != nullptr);
+    CHECK(stages.frame()->snapshot == rev1_snap);
+    CHECK(resources.lease_control->pin_count == pins_before);
+    const auto hit_after = stages.pick(Vec2{40.0f, 50.0f});
+    REQUIRE(hit_after.has_value());
+    CHECK(hit_after->region == id<InputRegionId>("actor-hit"));
+}
+
+TEST_CASE("Finite stage-motion CausalBarrier markers enforce Retained Save, Deferred Save, Skip, "
+          "PresentationOperationReplaced, Commit vs Transient, and Replay invariants",
+          "[motion-track][stage-transition][causal-barrier]")
+{
+    MotionTestResources resources;
+    const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              id<StageMountSlotId>("main")};
+    const StageNodeAddress actor_addr{{}, {id<StageNodeId>("actor")}};
+    const StageNodeKey actor_key{mount, actor_addr};
+
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{500.0f, 300.0f}, 1.0f, 100.0f}});
+    StageNode actor{.id = id<StageNodeId>("actor")};
+    actor.transform.position = {10.0f, 10.0f, 0.0f};
+    actor.attachments.emplace_back(Visual{
+        .source = compiled::ImageVisual{id<AssetId>("sprite-a")},
+        .color = Color{1.0f, 1.0f, 1.0f, 1.0f},
+        .bounds = Rect{0.0f, 0.0f, 40.0f, 40.0f},
+    });
+    SpatialDefinitions defs;
+    const auto stage_id = id<StageId>("stage-markers");
+    defs.stages.emplace(stage_id, Stage{stage_id,
+                                        StageSpace::Canvas2D,
+                                        {camera, actor},
+                                        {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(defs, {{mount, stage_id}}));
+    auto snap_pre = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    auto snap_post_raw = *snap_pre;
+    snap_post_raw.desired[actor_key] = TransformOverride{.position = Vec3{210.0f, 10.0f, 0.0f}};
+    auto snap_post = std::make_shared<const StageSnapshot>(snap_post_raw);
+
+    MotionTrack marker_track{
+        .id = id<MotionTrackId>("cue-track"),
+        .duration_ms = 400,
+        .root = MotionSegment{400, MotionKeyframes{{{}, MotionProperty::Position, {}},
+                                                   {{0, Vec3{10.0f, 10.0f, 0.0f}},
+                                                    {400, Vec3{210.0f, 10.0f, 0.0f}}}}},
+        .loop = MotionTrackLoop::Once,
+        .blend = MotionBlend::Replace,
+        .playback_rate = 1.0,
+        .clock = LayoutClockDomain::Gameplay,
+        .markers =
+            {
+                {0, "start", std::nullopt, std::string{"sig.start"}},
+                {100, "second-authored-first", std::nullopt, std::string{"sig.t100.a"}},
+                {100, "second-authored-second", std::nullopt, std::string{"sig.t100.b"}},
+                {250, "visual-only", std::nullopt, std::nullopt},
+                {350, "finish", std::nullopt, std::string{"sig.finish"}},
+            },
+    };
+
+    const auto collect_signals = [](StageTransitionBackend& transitions) {
+        std::vector<std::string> signals;
+        for (const auto& crossing : transitions.take_motion_markers()) {
+            if (crossing.marker.signal)
+                signals.push_back(*crossing.marker.signal);
+        }
+        return signals;
+    };
+
+    const auto make_op = [&](std::uint64_t op_num, PresentationSnapshotRevision src,
+                             PresentationSnapshotRevision dst,
+                             compiled::StageMotionPersistence persistence,
+                             const MotionTrack& track) {
+        return StageMotionOperation{
+            .common = {.id = PresentationOperationId::from_number(op_num),
+                       .duration = std::chrono::milliseconds{track.duration_ms},
+                       .skippable = true,
+                       .clock = LayoutClockDomain::Gameplay,
+                       .revisions = {src, dst},
+                       .easing = PresentationEasing::Linear},
+            .target = StageNodeOperationTarget{actor_addr, mount},
+            .track = track,
+            .track_kind = MotionTrackRefKind::Record,
+            .persistence = persistence,
+            .completion = std::nullopt,
+        };
+    };
+
+    // (a) Retained Save + (e) Replay: pre-op checkpoint restores and replays markers once in order.
+    {
+        StagePresentationBackend stages(resources);
+        StageTransitionBackend transitions(stages);
+        PresentationCoordinator coordinator;
+        const auto rev1 = PresentationSnapshotRevision::from_number(1);
+        const auto rev2 = PresentationSnapshotRevision::from_number(2);
+        REQUIRE(stages.reconcile(snap_pre, rev1, Size{500.0f, 300.0f}));
+        REQUIRE(stages.reconcile(snap_post, rev2, Size{500.0f, 300.0f}));
+
+        // Pre-operation retained checkpoint has zero active barriers.
+        CHECK(coordinator.checkpoint_status().active_barriers.empty());
+        const auto retained_save_revision = rev1;
+
+        auto lifecycle = coordinator.accept(
+            make_op(1, rev1, rev2, compiled::StageMotionPersistence::Commit, marker_track));
+        REQUIRE(lifecycle);
+        // CausalBarrier is active even when await == false because markers have signal != null.
+        REQUIRE(coordinator.checkpoint_status().active_barriers.size() == 1);
+        const auto delivery = coordinator.pending_finite_delivery(
+            std::get<PresentationOperationId>(lifecycle.value().metadata.operation));
+        REQUIRE(delivery.has_value());
+        CHECK(delivery->metadata.checkpoint_class == CheckpointClass::CausalBarrier);
+        REQUIRE(transitions.realize(*delivery));
+        auto first_run_signals = collect_signals(transitions);
+        CHECK(first_run_signals == std::vector<std::string>{"sig.start"});
+
+        // Advance mid-flight (t = 120ms): crosses both t=100 markers in authored order.
+        transitions.advance(make_clock(120, 120, 120, 120));
+        auto mid_signals = collect_signals(transitions);
+        CHECK(mid_signals == std::vector<std::string>{"sig.t100.a", "sig.t100.b"});
+        // Barrier still active until termination.
+        REQUIRE(coordinator.checkpoint_status().active_barriers.size() == 1);
+
+        // Restore Retained Save (pre-op) and play cleanly to completion (Replay check).
+        coordinator.cancel_all(PresentationCancellationReason::CheckpointLoad);
+        transitions.reset(PresentationCancellationReason::CheckpointLoad);
+        stages.reset();
+        CHECK(coordinator.checkpoint_status().active_barriers.empty());
+        REQUIRE(stages.reconcile(snap_pre, retained_save_revision, Size{500.0f, 300.0f}));
+        REQUIRE(stages.reconcile(snap_post, rev2, Size{500.0f, 300.0f}));
+
+        auto replayed =
+            coordinator.accept(make_op(2, retained_save_revision, rev2,
+                                       compiled::StageMotionPersistence::Commit, marker_track));
+        REQUIRE(replayed);
+        const auto replay_delivery = coordinator.pending_finite_delivery(
+            std::get<PresentationOperationId>(replayed.value().metadata.operation));
+        REQUIRE(replay_delivery.has_value());
+        REQUIRE(transitions.realize(*replay_delivery));
+        std::vector<std::string> replayed_signals = collect_signals(transitions);
+        transitions.advance(make_clock(150, 150, 150, 150));
+        for (auto& s : collect_signals(transitions))
+            replayed_signals.push_back(std::move(s));
+        transitions.advance(make_clock(400, 400, 250, 250));
+        for (auto& s : collect_signals(transitions))
+            replayed_signals.push_back(std::move(s));
+        for (const auto& ack : transitions.take_acknowledgements())
+            REQUIRE(coordinator.acknowledge(ack));
+
+        CHECK(replayed_signals ==
+              std::vector<std::string>{"sig.start", "sig.t100.a", "sig.t100.b", "sig.finish"});
+        CHECK(coordinator.checkpoint_status().active_barriers.empty());
+    }
+
+    // (b) Deferred Save: waits until barrier clears; restoring post-op never re-fires markers.
+    {
+        StagePresentationBackend stages(resources);
+        StageTransitionBackend transitions(stages);
+        PresentationCoordinator coordinator;
+        const auto rev1 = PresentationSnapshotRevision::from_number(1);
+        const auto rev2 = PresentationSnapshotRevision::from_number(2);
+        REQUIRE(stages.reconcile(snap_pre, rev1, Size{500.0f, 300.0f}));
+        REQUIRE(stages.reconcile(snap_post, rev2, Size{500.0f, 300.0f}));
+
+        auto lifecycle = coordinator.accept(
+            make_op(1, rev1, rev2, compiled::StageMotionPersistence::Commit, marker_track));
+        REQUIRE(lifecycle);
+        const auto delivery = coordinator.pending_finite_delivery(
+            std::get<PresentationOperationId>(lifecycle.value().metadata.operation));
+        REQUIRE(delivery.has_value());
+        REQUIRE(transitions.realize(*delivery));
+        (void)collect_signals(transitions);
+        // Deferred save cannot capture while CausalBarrier is active.
+        CHECK_FALSE(coordinator.checkpoint_status().active_barriers.empty());
+
+        transitions.advance(make_clock(400, 400, 400, 400));
+        auto remaining = collect_signals(transitions);
+        CHECK(remaining == std::vector<std::string>{"sig.t100.a", "sig.t100.b", "sig.finish"});
+        for (const auto& ack : transitions.take_acknowledgements())
+            REQUIRE(coordinator.acknowledge(ack));
+        // Now barrier is clear; deferred save captures rev2 (post-op).
+        CHECK(coordinator.checkpoint_status().active_barriers.empty());
+
+        // Restore deferred post-op save: desired state is committed and zero markers re-fire.
+        transitions.reset(PresentationCancellationReason::CheckpointLoad);
+        stages.reset();
+        REQUIRE(stages.reconcile(snap_post, rev2, Size{500.0f, 300.0f}));
+        stages.realize(make_clock(0, 0));
+        CHECK(stages.frame()->snapshot->desired.at(actor_key).position ==
+              Vec3{210.0f, 10.0f, 0.0f});
+        CHECK(collect_signals(transitions).empty());
+    }
+
+    // (c) Skip: dispatches remaining uncrossed markers in order before settle; Commit vs Transient.
+    {
+        for (const auto persistence : {compiled::StageMotionPersistence::Commit,
+                                       compiled::StageMotionPersistence::Transient}) {
+            StagePresentationBackend stages(resources);
+            StageTransitionBackend transitions(stages);
+            PresentationCoordinator coordinator;
+            const auto rev1 = PresentationSnapshotRevision::from_number(1);
+            const auto rev2 = PresentationSnapshotRevision::from_number(2);
+            const auto target_snap =
+                persistence == compiled::StageMotionPersistence::Commit ? snap_post : snap_pre;
+            REQUIRE(stages.reconcile(snap_pre, rev1, Size{500.0f, 300.0f}));
+            REQUIRE(stages.reconcile(target_snap, rev2, Size{500.0f, 300.0f}));
+
+            auto lifecycle = coordinator.accept(make_op(1, rev1, rev2, persistence, marker_track));
+            REQUIRE(lifecycle);
+            const auto op_ref = lifecycle.value().metadata.operation;
+            const auto delivery =
+                coordinator.pending_finite_delivery(std::get<PresentationOperationId>(op_ref));
+            REQUIRE(delivery.has_value());
+            REQUIRE(transitions.realize(*delivery));
+            CHECK(collect_signals(transitions) == std::vector<std::string>{"sig.start"});
+
+            transitions.advance(make_clock(120, 120, 120, 120));
+            CHECK(collect_signals(transitions) ==
+                  std::vector<std::string>{"sig.t100.a", "sig.t100.b"});
+
+            // Skip fires remaining uncrossed marker ("sig.finish") exactly once before settling.
+            transitions.skip_operation(op_ref);
+            CHECK(collect_signals(transitions) == std::vector<std::string>{"sig.finish"});
+            auto skipped = coordinator.fast_forward_one();
+            REQUIRE(skipped);
+            CHECK(coordinator.checkpoint_status().active_barriers.empty());
+            if (persistence == compiled::StageMotionPersistence::Commit) {
+                CHECK(stages.frame()->snapshot->desired.at(actor_key).position ==
+                      Vec3{210.0f, 10.0f, 0.0f});
+            } else {
+                CHECK_FALSE(stages.frame()->snapshot->desired.contains(actor_key));
+            }
+        }
+    }
+
+    // (d) PresentationOperationReplaced: cancels remaining uncrossed markers without dispatching.
+    {
+        StagePresentationBackend stages(resources);
+        StageTransitionBackend transitions(stages);
+        PresentationCoordinator coordinator;
+        const auto rev1 = PresentationSnapshotRevision::from_number(1);
+        const auto rev2 = PresentationSnapshotRevision::from_number(2);
+        const auto rev3 = PresentationSnapshotRevision::from_number(3);
+        REQUIRE(stages.reconcile(snap_pre, rev1, Size{500.0f, 300.0f}));
+        REQUIRE(stages.reconcile(snap_post, rev2, Size{500.0f, 300.0f}));
+        REQUIRE(stages.reconcile(snap_post, rev3, Size{500.0f, 300.0f}));
+
+        auto first = coordinator.accept(
+            make_op(1, rev1, rev2, compiled::StageMotionPersistence::Commit, marker_track));
+        REQUIRE(first);
+        const auto first_delivery = coordinator.pending_finite_delivery(
+            std::get<PresentationOperationId>(first.value().metadata.operation));
+        REQUIRE(first_delivery.has_value());
+        REQUIRE(transitions.realize(*first_delivery));
+        for (const auto& ack : transitions.take_acknowledgements())
+            REQUIRE(coordinator.acknowledge(ack));
+        CHECK(collect_signals(transitions) == std::vector<std::string>{"sig.start"});
+        transitions.advance(make_clock(120, 120, 120, 120));
+        CHECK(collect_signals(transitions) == std::vector<std::string>{"sig.t100.a", "sig.t100.b"});
+
+        // Submit replacement operation on the same target before op1 reaches t=350ms
+        // ("sig.finish").
+        MotionTrack replacement_track{
+            .id = id<MotionTrackId>("replacement-track"),
+            .duration_ms = 200,
+            .root = MotionSegment{200, MotionKeyframes{{{}, MotionProperty::Position, {}},
+                                                       {{0, Vec3{210.0f, 10.0f, 0.0f}},
+                                                        {200, Vec3{260.0f, 10.0f, 0.0f}}}}},
+            .loop = MotionTrackLoop::Once,
+            .blend = MotionBlend::Replace,
+            .playback_rate = 1.0,
+            .clock = LayoutClockDomain::Gameplay,
+            .markers =
+                {
+                    {50, "replacement-cue", std::nullopt, std::string{"sig.replacement"}},
+                },
+        };
+        auto second = coordinator.accept(
+            make_op(2, rev2, rev3, compiled::StageMotionPersistence::Transient, replacement_track));
+        REQUIRE(second);
+        // Accepting an operation on the same target automatically marks op1 Replaced.
+        const auto first_lifecycle =
+            std::ranges::find_if(coordinator.lifecycles(), [&](const auto& entry) {
+                return entry.metadata.operation == first.value().metadata.operation;
+            });
+        REQUIRE(first_lifecycle != coordinator.lifecycles().end());
+        REQUIRE(std::holds_alternative<PresentationOperationReplaced>(first_lifecycle->state));
+        CHECK(std::get<PresentationOperationReplaced>(first_lifecycle->state).replacement ==
+              second.value().metadata.operation);
+        // Only the replacement's barrier remains active.
+        REQUIRE(coordinator.checkpoint_status().active_barriers.size() == 1);
+        const auto second_delivery = coordinator.pending_finite_delivery(
+            std::get<PresentationOperationId>(second.value().metadata.operation));
+        REQUIRE(second_delivery.has_value());
+        REQUIRE(transitions.realize(*second_delivery));
+        // Superseded op1's remaining uncrossed "sig.finish" must NOT be dispatched!
+        CHECK(collect_signals(transitions).empty());
+
+        transitions.advance(make_clock(200, 200, 200, 200));
+        CHECK(collect_signals(transitions) == std::vector<std::string>{"sig.replacement"});
+        for (const auto& ack : transitions.take_acknowledgements())
+            REQUIRE(coordinator.acknowledge(ack));
+        CHECK(coordinator.checkpoint_status().active_barriers.empty());
+    }
+}
+
+TEST_CASE("RuntimePresentationBridge fast_forward_one preserves queued motion markers for "
+          "concurrent active operations",
+          "[motion-track][stage-transition]")
+{
+    MotionTestResources resources;
+    StagePresentationBackend stages(resources);
+    StageTransitionBackend transitions(stages);
+    struct NullAudioAssetResolver final : RuntimeAudioAssetResolver {
+        [[nodiscard]] std::optional<std::string> resolve(const AssetId&) const override
+        {
+            return std::nullopt;
+        }
+    };
+    AudioSystem audio_system;
+    NullAudioAssetResolver audio_resolver;
+    assets::AssetManager asset_manager;
+    RuntimeAudioAdapter audio(audio_system, audio_resolver, asset_manager);
+    RuntimePresentationBridge bridge(audio);
+    bridge.bind_world_transition_backend(&transitions);
+
+    const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              id<StageMountSlotId>("main")};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{500.0f, 300.0f}, 1.0f, 100.0f}});
+    StageNode actor_a{.id = id<StageNodeId>("actor-a")};
+    actor_a.attachments.emplace_back(Visual{
+        .source = compiled::ImageVisual{id<AssetId>("sprite-a")},
+        .color = Color{1.0f, 1.0f, 1.0f, 1.0f},
+        .bounds = Rect{0.0f, 0.0f, 40.0f, 40.0f},
+    });
+    StageNode actor_b{.id = id<StageNodeId>("actor-b")};
+    actor_b.attachments.emplace_back(Visual{
+        .source = compiled::ImageVisual{id<AssetId>("sprite-a")},
+        .color = Color{1.0f, 1.0f, 1.0f, 1.0f},
+        .bounds = Rect{100.0f, 0.0f, 40.0f, 40.0f},
+    });
+    SpatialDefinitions defs;
+    const auto stage_id = id<StageId>("stage-concurrent");
+    defs.stages.emplace(stage_id, Stage{stage_id,
+                                        StageSpace::Canvas2D,
+                                        {camera, actor_a, actor_b},
+                                        {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(defs, {{mount, stage_id}}));
+    auto snap = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+
+    const auto rev1 = PresentationSnapshotRevision::from_number(1);
+    const auto rev2 = PresentationSnapshotRevision::from_number(2);
+    const auto rev3 = PresentationSnapshotRevision::from_number(3);
+    REQUIRE(stages.reconcile(snap, rev1, Size{500.0f, 300.0f}));
+    REQUIRE(stages.reconcile(snap, rev2, Size{500.0f, 300.0f}));
+    REQUIRE(stages.reconcile(snap, rev3, Size{500.0f, 300.0f}));
+
+    const auto make_track = [](const char* track_id, const char* sig_mid, const char* sig_end) {
+        return MotionTrack{
+            .id = id<MotionTrackId>(track_id),
+            .duration_ms = 300,
+            .root = MotionSegment{300, MotionKeyframes{{{}, MotionProperty::Position, {}},
+                                                       {{0, Vec3{0.0f, 0.0f, 0.0f}},
+                                                        {300, Vec3{50.0f, 0.0f, 0.0f}}}}},
+            .loop = MotionTrackLoop::Once,
+            .blend = MotionBlend::Replace,
+            .playback_rate = 1.0,
+            .clock = LayoutClockDomain::Gameplay,
+            .markers =
+                {
+                    {100, "mid", std::nullopt, std::string{sig_mid}},
+                    {250, "end", std::nullopt, std::string{sig_end}},
+                },
+        };
+    };
+
+    REQUIRE(bridge.accept(StageMotionOperation{
+        .common = {.id = PresentationOperationId::from_number(1),
+                   .duration = std::chrono::milliseconds{300},
+                   .skippable = true,
+                   .clock = LayoutClockDomain::Gameplay,
+                   .revisions = {rev1, rev2},
+                   .easing = PresentationEasing::Linear},
+        .target = StageNodeOperationTarget{{{}, {id<StageNodeId>("actor-a")}}, mount},
+        .track = make_track("track-a", "a.mid", "a.end"),
+        .track_kind = MotionTrackRefKind::Record,
+        .persistence = compiled::StageMotionPersistence::Transient,
+        .completion = std::nullopt,
+    }));
+    REQUIRE(bridge.accept(StageMotionOperation{
+        .common = {.id = PresentationOperationId::from_number(2),
+                   .duration = std::chrono::milliseconds{300},
+                   .skippable = true,
+                   .clock = LayoutClockDomain::Gameplay,
+                   .revisions = {rev2, rev3},
+                   .easing = PresentationEasing::Linear},
+        .target = StageNodeOperationTarget{{{}, {id<StageNodeId>("actor-b")}}, mount},
+        .track = make_track("track-b", "b.mid", "b.end"),
+        .track_kind = MotionTrackRefKind::Record,
+        .persistence = compiled::StageMotionPersistence::Transient,
+        .completion = std::nullopt,
+    }));
+    auto initial = bridge.flush();
+    REQUIRE(initial.diagnostics.empty());
+
+    // Advance 120ms so BOTH actor-a ("a.mid") and actor-b ("b.mid") cross their markers before
+    // fast_forward_one() skips op 1 (actor-a).
+    transitions.advance(make_clock(120, 120, 120, 120));
+    auto skipped = bridge.fast_forward_one();
+    REQUIRE(skipped.diagnostics.empty());
+    CHECK(skipped.disposition == PresentationFastForwardDisposition::CompletedSkippableOperation);
+    // op 1's crossed + skipped markers ("a.mid", "a.end") returned immediately on fast_forward_one.
+    std::vector<std::string> skipped_signals;
+    for (const auto& m : skipped.stage_motion_markers)
+        skipped_signals.push_back(m.signal);
+    CHECK(skipped_signals == std::vector<std::string>{"a.mid", "a.end"});
+
+    // op 2's already-crossed marker ("b.mid") MUST NOT be dropped; it arrives on the next flush!
+    auto next_flush = bridge.flush();
+    REQUIRE(next_flush.diagnostics.empty());
+    std::vector<std::string> flushed_signals;
+    for (const auto& m : next_flush.stage_motion_markers)
+        flushed_signals.push_back(m.signal);
+    CHECK(flushed_signals == std::vector<std::string>{"b.mid"});
+}

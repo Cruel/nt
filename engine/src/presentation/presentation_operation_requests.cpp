@@ -59,6 +59,11 @@ FinitePresentationOperation lower_finite_operation(const AuthoredPresentationOpe
                         RasterMotionPlayback{value.motion, value.playback, value.target_motion}}};
             else if constexpr (std::is_same_v<T, WorldCameraPoseOperation>)
                 return {value.common, StageNodeFiniteEffect{value.target, WorldCameraPoseBlend{}}};
+            else if constexpr (std::is_same_v<T, StageMotionOperation>)
+                return {value.common,
+                        StageNodeFiniteEffect{
+                            value.target, StageMotionTrackPlayback{value.track, value.track_kind,
+                                                                   value.persistence}}};
             else if constexpr (std::is_same_v<T, CameraPanOperation> ||
                                std::is_same_v<T, CameraZoomOperation> ||
                                std::is_same_v<T, CameraRotationOperation>)

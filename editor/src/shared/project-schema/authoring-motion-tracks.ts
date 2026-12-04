@@ -125,6 +125,7 @@ const trackFields = {
         timeMs,
         name: z.string().min(1),
         payload: z.union([z.boolean(), finite, z.string()]).optional(),
+        signal: z.string().min(1).optional(),
       }),
     )
     .max(32)

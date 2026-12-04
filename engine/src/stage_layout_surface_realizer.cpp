@@ -37,7 +37,8 @@ prepare_layout_surface(SurfacePasses& panels, SurfacePasses& materials, const co
 }
 void bind_layout_surface(WorldMeshCommand& command, const core::WorldDraw& draw,
                          const StageSpriteResource& sprite, const SurfacePasses& panels,
-                         SurfacePasses& materials, const Clock& clock)
+                         SurfacePasses& materials, const Clock& clock,
+                         const StageMotionNodeSamples* motion)
 {
     if (draw.layout_surface) {
         const auto panel = panels.find(draw.node);
@@ -52,6 +53,16 @@ void bind_layout_surface(WorldMeshCommand& command, const core::WorldDraw& draw,
                 paint.color = sprite.resource.tint;
                 paint.material_texture_overrides = sprite.texture_bindings;
                 bind_sprite_material(paint, sprite.visual, sprite, paint.rect, 1, clock, false);
+                if (motion) {
+                    const std::array<Vec2, 4> corners{
+                        Vec2{paint.rect.x, paint.rect.y},
+                        Vec2{paint.rect.x + paint.rect.width, paint.rect.y},
+                        Vec2{paint.rect.x + paint.rect.width, paint.rect.y + paint.rect.height},
+                        Vec2{paint.rect.x, paint.rect.y + paint.rect.height}};
+                    apply_motion_node_visual_samples(paint, draw.node, sprite.visual, corners,
+                                                     Size{paint.rect.width, paint.rect.height},
+                                                     motion);
+                }
                 auto& batch = std::get<LayoutSurfaceMaterialBatch>(material->second.content).batch;
                 batch.clear();
                 batch.draw(std::move(paint));

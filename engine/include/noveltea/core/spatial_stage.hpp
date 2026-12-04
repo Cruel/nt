@@ -61,18 +61,6 @@ struct SpriteAutomaticTrack {
     std::uint64_t lead_in_ms;
     bool operator==(const SpriteAutomaticTrack&) const = default;
 };
-enum class SpriteOscillationKind : std::uint8_t {
-    Horizontal,
-    Vertical,
-    Scale
-};
-struct SpriteOscillation {
-    SpriteOscillationKind kind;
-    float amplitude;
-    std::uint64_t period_ms;
-    LayoutClockDomain clock;
-    bool operator==(const SpriteOscillation&) const = default;
-};
 
 struct Visual {
     std::optional<compiled::Visual> source;
@@ -88,7 +76,6 @@ struct Visual {
     Vec2 scroll_per_second = {};
     std::vector<SpriteTrack> tracks = {};
     std::optional<SpriteAutomaticTrack> automatic_track = std::nullopt;
-    std::optional<SpriteOscillation> oscillation = std::nullopt;
     bool base_visible = true;
     bool operator==(const Visual&) const = default;
 };
@@ -175,6 +162,7 @@ struct StageNode {
     bool flatten = false;
     std::optional<CanvasGridMesh> grid_mesh = std::nullopt;
     std::optional<compiled::MaterialApplication> flatten_material = std::nullopt;
+    std::optional<MotionTrack> ambient_motion = std::nullopt;
 };
 
 struct ViewportOutput {
@@ -228,6 +216,7 @@ struct MountedStageNode {
     bool flatten = false;
     std::optional<CanvasGridMesh> grid_mesh = std::nullopt;
     std::optional<compiled::MaterialApplication> flatten_material = std::nullopt;
+    std::optional<MotionTrack> ambient_motion = std::nullopt;
     bool operator==(const MountedStageNode&) const = default;
 };
 
@@ -237,6 +226,8 @@ struct MountedStage {
     StageSpace space;
     std::vector<MountedStageNode> nodes;
     std::vector<StageOutput> outputs;
+    std::vector<MotionTrack> motion_tracks = {};
+    std::map<CompositionId, std::vector<MotionTrack>> composition_motion_tracks = {};
     bool operator==(const MountedStage&) const = default;
 };
 
@@ -302,6 +293,8 @@ struct StageSnapshot {
     // Only overrides belonging to currently mounted nodes. The authoritative
     // state remains in SessionState, including dormant Room-owned values.
     StageDesiredState desired = {};
+    StageMotionState desired_motion = {};
+    std::map<MotionTrackId, MotionTrack> motion_tracks = {};
     // Semantic authoring instructions resolve to mounted addresses at the
     // Room lowering boundary. These aliases are never persisted.
     std::map<StageNodeKey, StageNodeKey> operation_aliases = {};
@@ -371,8 +364,22 @@ using StageViewOverrides = std::map<StageOccurrenceId, StageViewOverride>;
 using CanvasAlphaSampler =
     std::function<std::optional<float>(StageOccurrenceId, const InputRegion&, Vec2)>;
 
+struct StageEvaluationSamples {
+    std::map<StageOccurrenceId, TransformOverride> motion_replace = {};
+    std::map<StageOccurrenceId, TransformOverride> finite = {};
+    std::map<StageOccurrenceId, TransformOverride> motion_additive = {};
+    std::map<StageOccurrenceId, TransformOverride> disposable = {};
+    std::map<StageOccurrenceId, bool> visibility = {};
+};
+
 // The target viewport is in logical pixels; a ViewportOutput maps its normalized
 // rectangle into it. A surface output uses the supplied surface extent directly.
+[[nodiscard]] Result<CanvasStageOutputFrame, Diagnostics>
+evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& output,
+                       Rect target_viewport, const StageDesiredState& desired,
+                       const StageEvaluationSamples& samples,
+                       const StageViewOverride* workspace_view = nullptr);
+
 [[nodiscard]] Result<CanvasStageOutputFrame, Diagnostics>
 evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& output,
                        Rect target_viewport, const StageDesiredState& desired,
@@ -416,6 +423,12 @@ struct WorldStageOutputFrame {
     std::vector<WorldInputTarget> regions;
     std::vector<EvaluatedStageNode> evaluated_nodes = {};
 };
+
+[[nodiscard]] Result<WorldStageOutputFrame, Diagnostics>
+evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,
+                      Rect target_viewport, const StageDesiredState& desired,
+                      const StageEvaluationSamples& samples,
+                      const StageViewOverride* workspace_view = nullptr);
 
 [[nodiscard]] Result<WorldStageOutputFrame, Diagnostics>
 evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,
@@ -509,6 +522,8 @@ public:
     // Validates the complete evaluated candidate before changing its snapshot.
     [[nodiscard]] Result<std::vector<StageNodeKey>, Diagnostics>
     bind_desired(const StageDesiredState& desired);
+    [[nodiscard]] Result<std::vector<StageNodeKey>, Diagnostics>
+    bind_desired_motion(const StageMotionState& desired_motion);
     void bind_operation_aliases(std::map<StageNodeKey, StageNodeKey> aliases)
     {
         m_snapshot.operation_aliases = std::move(aliases);
@@ -533,6 +548,7 @@ struct StageProjectionTransaction {
     const StageOccurrences& previous;
     std::optional<StageOccurrences> candidate = std::nullopt;
     std::vector<StageNodeKey> missing_desired = {};
+    std::vector<StageNodeKey> missing_desired_motion = {};
 };
 
 [[nodiscard]] Result<SavedStageDesiredState, Diagnostics>

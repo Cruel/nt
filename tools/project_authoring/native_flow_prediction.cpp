@@ -222,6 +222,11 @@ std::string scene_frontier(const Json& instruction)
             return "normal";
         return instruction.value("durationMs", 0) <= 2000 ? "short-wait" : "strong-wait";
     }
+    if (kind == "stage-motion") {
+        if (str(instruction, "mode") == "once" && instruction.value("await", false))
+            return "strong-wait";
+        return "normal";
+    }
     if (kind == "run-lua" && instruction.value("mayYield", false))
         return "strong-wait";
     return "normal";

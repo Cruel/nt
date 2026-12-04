@@ -21,6 +21,16 @@ struct RuntimeCharacterPresentationCue {
     bool operator==(const RuntimeCharacterPresentationCue&) const = default;
 };
 
+struct RuntimeStageMotionMarker {
+    core::PresentationOperationRef operation;
+    core::StageNodeKey target;
+    std::size_t authored_index = 0;
+    std::string name;
+    std::string signal;
+    std::optional<std::variant<bool, std::int64_t, double, std::string>> payload;
+    bool operator==(const RuntimeStageMotionMarker&) const = default;
+};
+
 struct RuntimePresentationDispatchResult {
     struct OperationPublication {
         core::PresentationOperationId operation;
@@ -30,6 +40,7 @@ struct RuntimePresentationDispatchResult {
     std::optional<OperationPublication> operation_publication;
     std::vector<core::RuntimeInputMessage> inputs;
     std::vector<RuntimeCharacterPresentationCue> character_presentation_cues;
+    std::vector<RuntimeStageMotionMarker> stage_motion_markers;
     core::Diagnostics diagnostics;
 };
 
@@ -37,6 +48,7 @@ struct RuntimePresentationFastForwardResult {
     core::PresentationFastForwardDisposition disposition =
         core::PresentationFastForwardDisposition::Idle;
     std::vector<core::RuntimeInputMessage> inputs;
+    std::vector<RuntimeStageMotionMarker> stage_motion_markers;
     core::Diagnostics diagnostics;
 };
 
@@ -131,6 +143,7 @@ private:
     RuntimeAudioAdapter& m_audio;
     core::PresentationCoordinator m_coordinator;
     std::vector<core::BackendOperationAcknowledgement> m_backend_facts;
+    std::vector<RuntimeStageMotionMarker> m_deferred_motion_markers;
     std::function<core::PresentationOperationId()> m_allocate_presentation_id;
     std::function<core::AudioOperationId()> m_allocate_audio_id;
     std::optional<core::PresentationOperationId> m_active_text_operation;

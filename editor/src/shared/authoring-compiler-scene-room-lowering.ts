@@ -754,6 +754,49 @@ function compileSceneStep(
         order: step.order,
         clock: step.clock,
       };
+    case 'stage-motion': {
+      const target = {
+        slotId: step.target.slotId,
+        address: {
+          compositionInstances: step.target.address.compositionInstances.map((segment) => [
+            ...segment,
+          ]),
+          terminal: [...step.target.address.terminal],
+        },
+      };
+      const lowerTrack = (
+        track: { kind: 'record'; track: { $ref: { id: string } } } | { kind: 'inline'; id: string },
+      ) =>
+        track.kind === 'record'
+          ? { kind: 'record' as const, id: track.track.$ref.id }
+          : { kind: 'inline' as const, id: track.id };
+      if (step.mode === 'ambient') {
+        return {
+          ...base,
+          kind: 'stage-motion',
+          owner: step.owner,
+          target,
+          mode: 'ambient',
+          action: step.action,
+          track: step.track ? lowerTrack(step.track) : null,
+          enabled: step.enabled,
+          playbackRate: step.playbackRate,
+        };
+      }
+      return {
+        ...base,
+        kind: 'stage-motion',
+        owner: step.owner,
+        target,
+        mode: 'once',
+        track: lowerTrack(step.track),
+        persistence: step.persistence,
+        await: step.await,
+        skippable: step.skippable,
+        clock: step.clock,
+        playbackRate: step.playbackRate,
+      };
+    }
     case 'transition-group':
       return {
         ...base,

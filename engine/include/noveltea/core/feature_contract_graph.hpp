@@ -20,6 +20,9 @@ compiled_feature_resources(std::span<const compiled::AssetResource> assets,
                            std::span<const compiled::LayoutResource> layouts,
                            std::span<const compiled::MaterialInterfaceResource> materials);
 
+[[nodiscard]] std::vector<MotionTrackId>
+collect_scene_motion_track_roots(std::span<const compiled::SceneDefinition> scenes);
+
 inline constexpr std::string_view spatial_3d_feature = "spatial-3d";
 
 struct FeatureClosure {

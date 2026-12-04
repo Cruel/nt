@@ -82,7 +82,215 @@ void map_region_bounds(core::InputRegion& region, core::compiled::NormalizedRect
     region.include_max_y = bottom < source_bottom || source_bottom >= 1;
 }
 
+core::Quaternion multiply_quaternions(core::Quaternion a, core::Quaternion b) noexcept
+{
+    const core::Quaternion product{a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+                                   a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+                                   a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+                                   a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+    return core::slerp(product, product, 0.0f);
+}
+
+core::Result<std::optional<std::pair<core::MotionTrack, core::MotionTrackRefKind>>,
+             core::Diagnostics>
+resolve_node_ambient_motion(const core::StageSnapshot& snapshot, const core::MountedStage& stage,
+                            const core::MountedStageNode& node)
+{
+    using Result =
+        core::Result<std::optional<std::pair<core::MotionTrack, core::MotionTrackRefKind>>,
+                     core::Diagnostics>;
+    if (const auto desired = snapshot.desired_motion.find(node.key);
+        desired != snapshot.desired_motion.end()) {
+        if (std::holds_alternative<core::DisabledStageNodeMotion>(desired->second))
+            return Result::success(std::nullopt);
+        const auto& bound = std::get<core::BoundStageNodeMotion>(desired->second);
+        if (!bound.enabled)
+            return Result::success(std::nullopt);
+        std::optional<core::MotionTrack> track;
+        if (bound.track.kind == core::MotionTrackRefKind::Record) {
+            if (const auto it = snapshot.motion_tracks.find(bound.track.id);
+                it != snapshot.motion_tracks.end())
+                track = it->second;
+        } else if (const auto* comp_id = std::get_if<core::CompositionId>(&node.authored.record)) {
+            if (const auto it = stage.composition_motion_tracks.find(*comp_id);
+                it != stage.composition_motion_tracks.end()) {
+                const auto found =
+                    std::ranges::find(it->second, bound.track.id, &core::MotionTrack::id);
+                if (found != it->second.end())
+                    track = *found;
+            }
+        } else {
+            const auto found =
+                std::ranges::find(stage.motion_tracks, bound.track.id, &core::MotionTrack::id);
+            if (found != stage.motion_tracks.end())
+                track = *found;
+        }
+        if (!track)
+            return failure<std::optional<std::pair<core::MotionTrack, core::MotionTrackRefKind>>>(
+                "motion.missing_track",
+                "Ambient Motion Track could not be resolved: " + bound.track.id.text());
+        track->playback_rate = bound.playback_rate;
+        auto checked = core::validate_motion_track(*track);
+        if (!checked)
+            return Result::failure(std::move(checked).error());
+        return Result::success(std::pair{std::move(*track), bound.track.kind});
+    }
+    if (node.ambient_motion) {
+        auto checked = core::validate_motion_track(*node.ambient_motion);
+        if (!checked)
+            return Result::failure(std::move(checked).error());
+        return Result::success(std::pair{*node.ambient_motion, core::MotionTrackRefKind::Record});
+    }
+    return Result::success(std::nullopt);
+}
+
+core::Result<void, core::Diagnostics>
+evaluate_frame_ambient_samples(RealizedStageFrame& frame,
+                               const std::optional<core::RuntimeClockUpdate>& clock,
+                               bool initialize_epochs)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    StageMotionNodeSamples samples;
+    for (auto& [occ, motion] : frame.ambient_motions) {
+        (void)occ;
+        const auto stage = std::ranges::find_if(
+            frame.snapshot->stages, [&](const auto& s) { return s.key == motion.mount; });
+        if (stage == frame.snapshot->stages.end())
+            continue;
+        double elapsed_ms = 0.0;
+        if (clock) {
+            const auto now = clock_time(*clock, motion.track.clock);
+            if (initialize_epochs && !motion.started_at)
+                motion.started_at = now;
+            if (motion.started_at)
+                elapsed_ms =
+                    std::chrono::duration<double, std::milli>(elapsed_since(now, motion.started_at))
+                        .count();
+        }
+        auto evaluated = core::evaluate_motion_track_at(motion.track, elapsed_ms);
+        if (!evaluated)
+            return Result::failure(std::move(evaluated).error());
+        // Ambient tracks are visual-only and never dispatch gameplay marker signals.
+        accumulate_motion_track_sample(*stage, motion.binding_node, motion.track_kind,
+                                       evaluated.value(), false, samples);
+    }
+    frame.ambient_samples = std::move(samples);
+    return Result::success();
+}
+
 } // namespace
+
+namespace stage_detail {
+
+std::optional<core::StageOccurrenceId> resolve_motion_target_occurrence(
+    const core::MountedStage& stage, core::StageOccurrenceId binding_node,
+    core::MotionTrackRefKind track_kind, const core::StageNodePath& target)
+{
+    if (target.empty())
+        return binding_node;
+    const auto binding = std::ranges::find_if(
+        stage.nodes, [&](const auto& node) { return node.occurrence == binding_node; });
+    if (binding == stage.nodes.end())
+        return std::nullopt;
+    if (track_kind == core::MotionTrackRefKind::Inline) {
+        core::StageNodeAddress address{binding->key.address.composition_instances, target};
+        const auto found = std::ranges::find_if(
+            stage.nodes, [&](const auto& node) { return node.key.address == address; });
+        return found == stage.nodes.end() ? std::nullopt : std::optional{found->occurrence};
+    }
+    core::StageOccurrenceId current = binding_node;
+    for (const auto& segment : target) {
+        const auto found = std::ranges::find_if(stage.nodes, [&](const auto& node) {
+            return node.parent == current && !node.key.address.terminal.empty() &&
+                   node.key.address.terminal.back() == segment;
+        });
+        if (found == stage.nodes.end())
+            return std::nullopt;
+        current = found->occurrence;
+    }
+    return current;
+}
+
+void accumulate_motion_track_sample(const core::MountedStage& stage,
+                                    core::StageOccurrenceId binding_node,
+                                    core::MotionTrackRefKind track_kind,
+                                    const core::MotionTrackSample& sample, bool as_finite,
+                                    StageMotionNodeSamples& out)
+{
+    for (const auto& [channel, ch_sample] : sample.channels) {
+        const auto resolved =
+            resolve_motion_target_occurrence(stage, binding_node, track_kind, channel.target);
+        if (!resolved)
+            continue;
+        const auto occ = *resolved;
+        if (channel.property == core::MotionProperty::Visible) {
+            out.eval.visibility[occ] = std::get<bool>(ch_sample.value);
+            continue;
+        }
+        if (channel.property == core::MotionProperty::Opacity) {
+            const double val = std::get<double>(ch_sample.value);
+            if (sample.blend == core::MotionBlend::Replace) {
+                out.opacity[occ] = {core::MotionBlend::Replace, val};
+            } else if (const auto existing = out.opacity.find(occ); existing != out.opacity.end()) {
+                existing->second.second += val;
+            } else {
+                out.opacity[occ] = {core::MotionBlend::Additive, val};
+            }
+            continue;
+        }
+        if (channel.property == core::MotionProperty::MaterialParameter) {
+            out.material_parameters[occ].push_back(
+                {sample.blend, channel.parameter, ch_sample.value});
+            continue;
+        }
+        if (ch_sample.space == core::MotionSpace::Viewport) {
+            auto& osc = out.viewport_oscillation[occ];
+            if (channel.property == core::MotionProperty::Position) {
+                const auto v = std::get<Vec3>(ch_sample.value);
+                osc.translation.x += v.x;
+                osc.translation.y += v.y;
+            } else if (channel.property == core::MotionProperty::Scale) {
+                const auto v = std::get<Vec3>(ch_sample.value);
+                osc.scale.x *= v.x;
+                osc.scale.y *= v.y;
+            }
+            continue;
+        }
+        if (sample.blend == core::MotionBlend::Replace) {
+            auto& target = as_finite ? out.eval.finite[occ] : out.eval.motion_replace[occ];
+            if (channel.property == core::MotionProperty::Position)
+                target.position = std::get<Vec3>(ch_sample.value);
+            else if (channel.property == core::MotionProperty::Rotation)
+                target.rotation = std::get<core::Quaternion>(ch_sample.value);
+            else if (channel.property == core::MotionProperty::Scale)
+                target.scale = std::get<Vec3>(ch_sample.value);
+            else if (channel.property == core::MotionProperty::Pivot)
+                target.pivot = std::get<Vec3>(ch_sample.value);
+        } else {
+            auto& target = out.eval.motion_additive[occ];
+            if (channel.property == core::MotionProperty::Position) {
+                const auto v = std::get<Vec3>(ch_sample.value);
+                if (target.position)
+                    target.position = Vec3{target.position->x + v.x, target.position->y + v.y,
+                                           target.position->z + v.z};
+                else
+                    target.position = v;
+            } else if (channel.property == core::MotionProperty::Rotation) {
+                const auto q = std::get<core::Quaternion>(ch_sample.value);
+                target.rotation = target.rotation ? multiply_quaternions(*target.rotation, q) : q;
+            } else if (channel.property == core::MotionProperty::Scale) {
+                const auto s = std::get<Vec3>(ch_sample.value);
+                if (target.scale)
+                    target.scale =
+                        Vec3{target.scale->x * s.x, target.scale->y * s.y, target.scale->z * s.z};
+                else
+                    target.scale = s;
+            }
+        }
+    }
+}
+
+} // namespace stage_detail
 
 void DirectCanvasDemand::add_quads(std::size_t count) noexcept
 {
@@ -130,6 +338,31 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
     candidate->viewport = viewport;
     const Rect full_viewport{0, 0, viewport.width, viewport.height};
 
+    for (const auto& stage : candidate->snapshot->stages) {
+        for (const auto& node : stage.nodes) {
+            auto resolved = resolve_node_ambient_motion(*candidate->snapshot, stage, node);
+            if (!resolved)
+                return Result::failure(std::move(resolved).error());
+            if (!resolved.value())
+                continue;
+            auto& [track, kind] = *resolved.value();
+            RealizedStageFrame::AmbientMotion entry{stage.key, node.occurrence, std::move(track),
+                                                    kind, std::nullopt};
+            if (previous) {
+                if (const auto prev = previous->ambient_motions.find(node.occurrence);
+                    prev != previous->ambient_motions.end() && prev->second.track == entry.track &&
+                    prev->second.track_kind == entry.track_kind)
+                    entry.started_at = prev->second.started_at;
+            }
+            candidate->ambient_motions.emplace(node.occurrence, std::move(entry));
+        }
+    }
+    if (!candidate->ambient_motions.empty()) {
+        auto sampled = evaluate_frame_ambient_samples(*candidate, m_clock, false);
+        if (!sampled)
+            return Result::failure(std::move(sampled).error());
+    }
+
     for (const auto& output : candidate->snapshot->outputs) {
         const auto* destination = std::get_if<core::ViewportOutput>(&output.target);
         if (destination && !destination->visible)
@@ -147,28 +380,63 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
         std::set<StageSpriteKey> panel_material_keys;
         std::vector<const core::InputRegion*> regions;
         if (stage->space == core::StageSpace::World3D) {
+            // Prepare visual/mesh leases for all nodes that ambient visibility tracks can reveal
+            // so toggling visible=true later always finds resident leases.
+            if (!candidate->ambient_samples.eval.visibility.empty()) {
+                core::StageEvaluationSamples force_visible;
+                for (const auto& [occ, _] : candidate->ambient_samples.eval.visibility)
+                    force_visible.visibility.emplace(occ, true);
+                auto base_eval = core::evaluate_world_output(
+                    *stage, output, full_viewport, candidate->snapshot->desired, force_visible);
+                if (!base_eval)
+                    return Result::failure(std::move(base_eval).error());
+                auto collected = collect_world_sprites(
+                    base_eval.value(), visuals, panel_material_keys, candidate->layout_surfaces,
+                    candidate->layout_surface_materials, full_viewport, revision, m_surfaces);
+                if (!collected)
+                    return Result::failure(std::move(collected).error());
+            }
             auto evaluated = core::evaluate_world_output(*stage, output, full_viewport,
-                                                         candidate->snapshot->desired);
+                                                         candidate->snapshot->desired,
+                                                         candidate->ambient_samples.eval);
             if (!evaluated)
                 return Result::failure(std::move(evaluated).error());
             world = std::move(evaluated).value();
             geometry.viewport = world->viewport;
             geometry.admits_input = world->admits_input;
-            auto collected = collect_world_sprites(
-                *world, visuals, panel_material_keys, candidate->layout_surfaces,
-                candidate->layout_surface_materials, full_viewport, revision, m_surfaces);
-            if (!collected)
-                return Result::failure(std::move(collected).error());
+            if (candidate->ambient_samples.eval.visibility.empty()) {
+                auto collected = collect_world_sprites(
+                    *world, visuals, panel_material_keys, candidate->layout_surfaces,
+                    candidate->layout_surface_materials, full_viewport, revision, m_surfaces);
+                if (!collected)
+                    return Result::failure(std::move(collected).error());
+            }
             for (const auto& target : world->regions)
                 regions.push_back(&target.region);
         } else {
+            if (!candidate->ambient_samples.eval.visibility.empty()) {
+                core::StageEvaluationSamples force_visible;
+                for (const auto& [occ, _] : candidate->ambient_samples.eval.visibility)
+                    force_visible.visibility.emplace(occ, true);
+                auto base_eval = core::evaluate_canvas_output(
+                    *stage, output, full_viewport, candidate->snapshot->desired, force_visible);
+                if (!base_eval)
+                    return Result::failure(std::move(base_eval).error());
+                for (const auto& draw : base_eval.value().sprites)
+                    visuals.emplace_back(StageSpriteKey{draw.node, draw.attachment_index},
+                                         draw.visual);
+            }
             auto evaluated = core::evaluate_canvas_output(*stage, output, full_viewport,
-                                                          candidate->snapshot->desired);
+                                                          candidate->snapshot->desired,
+                                                          candidate->ambient_samples.eval);
             if (!evaluated)
                 return Result::failure(std::move(evaluated).error());
             geometry = std::move(evaluated).value();
-            for (const auto& draw : geometry.sprites)
-                visuals.emplace_back(StageSpriteKey{draw.node, draw.attachment_index}, draw.visual);
+            if (candidate->ambient_samples.eval.visibility.empty()) {
+                for (const auto& draw : geometry.sprites)
+                    visuals.emplace_back(StageSpriteKey{draw.node, draw.attachment_index},
+                                         draw.visual);
+            }
             for (const auto& target : geometry.regions)
                 regions.push_back(&target.region);
         }
@@ -318,15 +586,17 @@ StagePresentationBackend::prepare_highlights(RealizedStageFrame& frame,
 
 void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool sample_media)
 {
+    const StageMotionNodeSamples* motion =
+        frame.ambient_motions.empty() ? nullptr : &frame.ambient_samples;
     for (auto& output : frame.outputs) {
         output.batch.clear();
         output.input_transforms_sampled = false;
         if (output.world)
             rebuild_world(output, frame.sprites, frame.layout_surfaces,
-                          frame.layout_surface_materials, m_clock);
+                          frame.layout_surface_materials, m_clock, motion);
         else
             rebuild_canvas(output, frame.sprites, frame.viewport, m_clock, m_diagnostics,
-                           sample_media);
+                           sample_media, motion);
     }
 }
 
@@ -550,6 +820,8 @@ StagePresentationBackend::prepare_replacement(SpriteResourceResolver& resources,
         // Establish deterministic epochs without seeking to time zero first.
         auto& frame = *candidate->m_frames.find(snapshot.revision)->second;
         seed_fixed_sprite_epochs(frame.sprites);
+        for (auto& [_, motion] : frame.ambient_motions)
+            motion.started_at = std::chrono::microseconds{0};
         for (auto& output : frame.outputs)
             for (auto& group : output.groups)
                 group.started_at = std::chrono::microseconds{0};
@@ -746,7 +1018,63 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& clock)
         }
         for (auto& output : frame->outputs)
             sample_canvas_groups(output, clock);
-        const bool changed = sprite_sample.advance(frame->sprites, clock, m_diagnostics);
+        bool changed = sprite_sample.advance(frame->sprites, clock, m_diagnostics);
+        if (!frame->ambient_motions.empty()) {
+            auto sampled = evaluate_frame_ambient_samples(*frame, m_clock, true);
+            if (!sampled) {
+                core::append_diagnostics(m_diagnostics, std::move(sampled).error());
+            } else {
+                const Rect full_viewport{0, 0, frame->viewport.width, frame->viewport.height};
+                for (auto& output : frame->outputs) {
+                    const auto stage =
+                        std::ranges::find_if(frame->snapshot->stages, [&](const auto& item) {
+                            return item.key == output.geometry.stage;
+                        });
+                    const auto definition =
+                        std::ranges::find_if(frame->snapshot->outputs, [&](const auto& item) {
+                            if (item.stage != output.geometry.stage ||
+                                item.camera != output.geometry.camera)
+                                return false;
+                            if (output.surface_id)
+                                return item.target ==
+                                       std::variant<core::ViewportOutput, core::RenderSurfaceId>{
+                                           *output.surface_id};
+                            const auto* target = std::get_if<core::ViewportOutput>(&item.target);
+                            return target && target->visible &&
+                                   output.geometry.viewport ==
+                                       Rect{target->bounds.x * full_viewport.width,
+                                            target->bounds.y * full_viewport.height,
+                                            target->bounds.width * full_viewport.width,
+                                            target->bounds.height * full_viewport.height};
+                        });
+                    if (stage == frame->snapshot->stages.end() ||
+                        definition == frame->snapshot->outputs.end())
+                        continue;
+                    const Rect target = output.surface ? output.geometry.viewport : full_viewport;
+                    if (output.world) {
+                        auto geometry = core::evaluate_world_output(*stage, *definition, target,
+                                                                    frame->snapshot->desired,
+                                                                    frame->ambient_samples.eval);
+                        if (geometry) {
+                            output.world->geometry = std::move(geometry).value();
+                            std::get<WorldMeshBatch>(output.world->pass.content).camera =
+                                output.world->geometry.matrices;
+                        } else {
+                            core::append_diagnostics(m_diagnostics, std::move(geometry).error());
+                        }
+                    } else {
+                        auto geometry = core::evaluate_canvas_output(*stage, *definition, target,
+                                                                     frame->snapshot->desired,
+                                                                     frame->ambient_samples.eval);
+                        if (geometry)
+                            output.geometry = std::move(geometry).value();
+                        else
+                            core::append_diagnostics(m_diagnostics, std::move(geometry).error());
+                    }
+                }
+                changed = true;
+            }
+        }
         if (changed) {
             rebuild_batches(*frame);
             ++m_clock_batch_rebuilds;

@@ -110,6 +110,18 @@ struct PendingWorldCameraPoseOperation {
     std::optional<core::PresentationFlowCompletion> completion;
 };
 
+struct PendingStageMotionOperation {
+    core::StageNodeOperationTarget target;
+    core::MotionTrack track;
+    core::MotionTrackRefKind track_kind = core::MotionTrackRefKind::Record;
+    core::compiled::StageMotionPersistence persistence =
+        core::compiled::StageMotionPersistence::Transient;
+    std::chrono::milliseconds duration{0};
+    bool skippable = true;
+    core::LayoutClockDomain clock = core::LayoutClockDomain::Gameplay;
+    std::optional<core::PresentationFlowCompletion> completion;
+};
+
 struct PendingAudioOperation {
     struct SceneSource {
         core::FlowFrameId invocation;
@@ -137,7 +149,7 @@ using PendingPresentationOperation =
     std::variant<PendingSceneTransitionGroupOperation, PendingRoomNavigationOperation,
                  PendingBackgroundOperation, PendingActorOperation, PendingLayoutOperation,
                  PendingMaterialParameterOperation, PendingMotionOperation,
-                 PendingWorldCameraPoseOperation>;
+                 PendingWorldCameraPoseOperation, PendingStageMotionOperation>;
 
 // Backend-neutral program executor for Scene, Dialogue, Interaction, and Room-transition frames.
 // External adapters remain outside this type and communicate through typed runtime ports.

@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <variant>
+#include <vector>
 
 namespace noveltea::core {
 
@@ -35,6 +36,7 @@ NOVELTEA_DOMAIN_ID(AssetId);
 NOVELTEA_DOMAIN_ID(AnimationId);
 NOVELTEA_DOMAIN_LOCAL_ID(AnimationMotionId);
 NOVELTEA_DOMAIN_ID(MaterialId);
+NOVELTEA_DOMAIN_ID(MotionTrackId);
 NOVELTEA_DOMAIN_ID(PropertyId);
 NOVELTEA_DOMAIN_ID(TraitId);
 NOVELTEA_DOMAIN_ID(FeatureId);
@@ -78,7 +80,28 @@ NOVELTEA_DOMAIN_ID(VerbOfferId);
 NOVELTEA_DOMAIN_ID(InteractionInstructionId);
 NOVELTEA_DOMAIN_ID(MapLocationId);
 NOVELTEA_DOMAIN_ID(MapConnectionId);
+NOVELTEA_DOMAIN_ID(StageMountSlotId);
+NOVELTEA_DOMAIN_ID(StageNodeId);
 #undef NOVELTEA_DOMAIN_ID
+
+using StageNodePath = std::vector<StageNodeId>;
+
+// Each segment is the complete path to a Composition instance within its record.
+struct StageNodeAddress {
+    std::vector<StageNodePath> composition_instances;
+    StageNodePath terminal;
+    auto operator<=>(const StageNodeAddress&) const = default;
+};
+
+enum class MotionTrackRefKind : std::uint8_t {
+    Record,
+    Inline
+};
+struct MotionTrackRef {
+    MotionTrackRefKind kind = MotionTrackRefKind::Record;
+    MotionTrackId id;
+    auto operator<=>(const MotionTrackRef&) const = default;
+};
 
 struct RoomFeatureRef {
     RoomId room;

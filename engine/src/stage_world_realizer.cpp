@@ -70,7 +70,8 @@ core::Result<void, core::Diagnostics> prepare_world(RealizedStageOutput& realize
     return Result::success();
 }
 void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const SurfacePasses& panels,
-                   SurfacePasses& materials, const Clock& clock)
+                   SurfacePasses& materials, const Clock& clock,
+                   const StageMotionNodeSamples* motion)
 {
     auto& world = *output.world;
     auto& commands = std::get<WorldMeshBatch>(world.pass.content).commands;
@@ -80,18 +81,27 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const Su
         if (found == sprites.end())
             continue;
         const auto& sprite = found->second;
-        WorldMeshCommand command{
-            .shape = draw.shape,
-            .world = draw.world,
-            .uv = sprite.visual.source_uv,
-            .color = multiply_color(sprite.visual.color.value_or(Color{}), sprite.resource.tint),
-            .transparent = draw.transparent,
-            .surface_source = std::nullopt};
+        Color color = multiply_color(sprite.visual.color.value_or(Color{}), sprite.resource.tint);
+        if (motion) {
+            if (const auto op = motion->opacity.find(draw.node); op != motion->opacity.end()) {
+                auto blended = core::blend_motion_value(
+                    core::MotionProperty::Opacity, core::MotionValue{static_cast<double>(color.a)},
+                    core::MotionValue{op->second.second}, op->second.first);
+                if (blended)
+                    color.a = static_cast<float>(std::get<double>(blended.value()));
+            }
+        }
+        WorldMeshCommand command{.shape = draw.shape,
+                                 .world = draw.world,
+                                 .uv = sprite.visual.source_uv,
+                                 .color = color,
+                                 .transparent = draw.transparent || color.a < 1.0f,
+                                 .surface_source = std::nullopt};
         if (const auto* texture = displayed_texture(sprite)) {
             command.texture = Texture{texture->handle};
             command.texture_sampler = texture->sampler;
         }
-        bind_layout_surface(command, draw, sprite, panels, materials, clock);
+        bind_layout_surface(command, draw, sprite, panels, materials, clock, motion);
         commands.push_back(std::move(command));
     }
     if (!output.surface) {

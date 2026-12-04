@@ -26,6 +26,7 @@ public:
         const core::RuntimePresentationSnapshot& snapshot, const PublicationAdmission& admit);
     void advance(const core::RuntimeClockUpdate& clocks) override;
     void snap_to_target(core::PresentationOperationRef operation) override;
+    void skip_operation(core::PresentationOperationRef operation) override;
     void fail_active(core::Diagnostic diagnostic) override;
     void fail_operation(core::PresentationOperationRef operation,
                         core::Diagnostic diagnostic) override;
@@ -34,6 +35,7 @@ public:
     [[nodiscard]] std::vector<core::BackendOperationAcknowledgement>
     take_acknowledgements() override;
     [[nodiscard]] std::vector<CharacterGestureCueCrossing> take_gesture_cues() override;
+    [[nodiscard]] std::vector<StageMotionMarkerCrossing> take_motion_markers() override;
     [[nodiscard]] const std::optional<WorldTransitionRenderState>&
     render_state() const noexcept override
     {
@@ -109,9 +111,21 @@ private:
         ShaderUniformValue source;
         ShaderUniformValue target;
     };
-    using Effect = std::variant<WholeStage, NodeBlend, CameraBlend, WorldCameraBlend, CameraFocus,
-                                CameraShake, CameraPunch, CameraFlash, core::LayoutOperationTarget,
-                                PreparedStageMotion, SpriteTrackEffect, MaterialBlend>;
+    struct StageMotionEffect {
+        core::StageNodeOperationTarget target;
+        core::StageNodeKey resolved_key;
+        core::MotionTrack track;
+        core::MotionTrackRefKind track_kind = core::MotionTrackRefKind::Record;
+        core::compiled::StageMotionPersistence persistence =
+            core::compiled::StageMotionPersistence::Transient;
+        std::int64_t last_sample_ms = 0;
+        bool started_emitted = false;
+        std::set<std::size_t> emitted_markers = {};
+    };
+    using Effect =
+        std::variant<WholeStage, NodeBlend, CameraBlend, WorldCameraBlend, CameraFocus, CameraShake,
+                     CameraPunch, CameraFlash, core::LayoutOperationTarget, PreparedStageMotion,
+                     SpriteTrackEffect, MaterialBlend, StageMotionEffect>;
     struct Active {
         core::PresentationOperationMetadata metadata;
         core::FinitePresentationOperationCommon common;
@@ -133,6 +147,7 @@ private:
         const core::CoordinatedOperationDelivery& delivery, const RealizedStageFrame* target,
         const core::RuntimePresentationSnapshot* snapshot, const PublicationAdmission& admit);
     void emit_cues(Active& active, std::uint64_t elapsed_ms);
+    void emit_motion_markers(Active& active, std::int64_t current_ms, bool include_start);
 
     StagePresentationBackend& m_stages;
     WholeStageAdmission m_admit_whole_stage;
@@ -140,6 +155,7 @@ private:
     std::optional<WorldTransitionRenderState> m_whole_stage;
     std::vector<core::BackendOperationAcknowledgement> m_acknowledgements;
     std::vector<CharacterGestureCueCrossing> m_gesture_cues;
+    std::vector<StageMotionMarkerCrossing> m_motion_markers;
     animation::TweenService m_gameplay;
     animation::TweenService m_unscaled;
 };

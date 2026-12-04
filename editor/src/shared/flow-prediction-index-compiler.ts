@@ -317,6 +317,8 @@ function sceneInstructionFrontier(instruction: SceneInstruction): PredictionSlic
     case 'transition-group':
       if (!instruction.waitForCompletion) return 'normal';
       return instruction.durationMs <= 2_000 ? 'short-wait' : 'strong-wait';
+    case 'stage-motion':
+      return instruction.mode === 'once' && instruction.await ? 'strong-wait' : 'normal';
     case 'run-lua':
       return instruction.mayYield ? 'strong-wait' : 'normal';
     default:

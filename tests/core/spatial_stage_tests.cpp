@@ -359,8 +359,10 @@ TEST_CASE("Saved Stage keys remap owners and distinguish direct and nested sibli
     const auto& records = encoded.value()["presentation"]["stageNodes"];
     REQUIRE(records.size() == 5);
     for (const auto& record : records) {
-        CHECK(record.size() == 5);
+        CHECK(record.size() == 7);
         CHECK(record["feature"].is_null());
+        CHECK(record["motion"].is_null());
+        CHECK(record["compositionInputs"].is_null());
         CHECK_FALSE(record.contains("occurrence"));
         CHECK_FALSE(record.contains("worldMatrix"));
     }
@@ -736,4 +738,152 @@ TEST_CASE("Canvas group flatten survives Composition mounting and shares resourc
     group.grid_mesh.reset();
     group.flatten = false;
     CHECK_FALSE(validate_stage_node(group));
+}
+
+TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects 5-key or "
+          "malformed rows fail-closed",
+          "[spatial][save]")
+{
+    auto project = scene_project();
+    const auto track_id = id<MotionTrackId>("ambient-hover");
+    auto state = SessionState::create(project);
+    REQUIRE(state);
+    const auto owner = state.value().session_presentation_owner();
+    const StageNodeKey disabled_key{{owner, id<StageMountSlotId>("main")},
+                                    address({"actor-disabled"})};
+    const StageNodeKey inline_key{{owner, id<StageMountSlotId>("main")}, address({"actor-inline"})};
+    REQUIRE(state.value().set_stage_node_motion(project, disabled_key, DisabledStageNodeMotion{}));
+    REQUIRE(state.value().set_stage_node_motion(
+        project, inline_key,
+        BoundStageNodeMotion{MotionTrackRef{MotionTrackRefKind::Inline, id<MotionTrackId>("idle")},
+                             true, 1.5}));
+    // Missing record motion track is rejected by SessionState.
+    const StageNodeKey bad_record_key{{owner, id<StageMountSlotId>("main")},
+                                      address({"actor-bad"})};
+    CHECK_FALSE(state.value().set_stage_node_motion(
+        project, bad_record_key,
+        BoundStageNodeMotion{MotionTrackRef{MotionTrackRefKind::Record, track_id}, true, 1.0}));
+
+    auto snapshot = make_save_state(project, state.value());
+    REQUIRE(snapshot);
+    REQUIRE(snapshot.value().stage_motion.size() == 2);
+    auto encoded = encode_save_state(project, snapshot.value());
+    REQUIRE(encoded);
+    const std::string contract = encoded.value()["metadata"]["saveContract"];
+    CHECK(contract.starts_with("sc2:"));
+    const auto& rows = encoded.value()["presentation"]["stageNodes"];
+    REQUIRE(rows.size() == 2);
+    for (const auto& row : rows) {
+        CHECK(row.size() == 7);
+        CHECK(row.contains("owner"));
+        CHECK(row.contains("slot"));
+        CHECK(row.contains("address"));
+        CHECK(row["transform"].is_null());
+        CHECK(row["feature"].is_null());
+        CHECK_FALSE(row["motion"].is_null());
+        CHECK(row["compositionInputs"].is_null());
+    }
+
+    // Round-trip decode & restore.
+    auto decoded = decode_save_state(project, encoded.value(), "motion-only-stage-nodes.json");
+    REQUIRE(decoded);
+    CHECK(decoded.value().stage_motion == snapshot.value().stage_motion);
+    auto restored = FlowExecutor::restore_session(project, decoded.value());
+    REQUIRE(restored);
+    auto re_saved = make_save_state(project, restored.value());
+    REQUIRE(re_saved);
+    CHECK(re_saved.value().stage_motion == snapshot.value().stage_motion);
+
+    // Reject 5-key legacy row (missing motion & compositionInputs).
+    auto five_key = encoded.value();
+    five_key["presentation"]["stageNodes"][0].erase("motion");
+    five_key["presentation"]["stageNodes"][0].erase("compositionInputs");
+    five_key["presentation"]["stageNodes"][0]["transform"] = {
+        {"position", {1, 2, 0}}, {"rotation", {0, 0, 0, 1}}, {"scale", {1, 1, 1}}};
+    CHECK_FALSE(decode_save_state_wire(five_key, "five-key-stage-node.json"));
+
+    // Reject unknown extra key.
+    auto extra_key = encoded.value();
+    extra_key["presentation"]["stageNodes"][0]["unexpected"] = true;
+    CHECK_FALSE(decode_save_state_wire(extra_key, "extra-key-stage-node.json"));
+
+    // Reject non-null compositionInputs.
+    auto non_null_inputs = encoded.value();
+    non_null_inputs["presentation"]["stageNodes"][0]["compositionInputs"] =
+        nlohmann::json::object();
+    CHECK_FALSE(decode_save_state_wire(non_null_inputs, "non-null-composition-inputs.json"));
+
+    // Reject all-null payload row.
+    auto all_null = encoded.value();
+    all_null["presentation"]["stageNodes"][0]["motion"] = nullptr;
+    CHECK_FALSE(decode_save_state_wire(all_null, "all-null-stage-node.json"));
+
+    // Reject invalid playbackRate (<= 0 or > 64) and unknown motion mode.
+    auto bad_rate = encoded.value();
+    for (auto& row : bad_rate["presentation"]["stageNodes"]) {
+        if (row["motion"]["mode"] == "track")
+            row["motion"]["playbackRate"] = 65.0;
+    }
+    CHECK_FALSE(decode_save_state_wire(bad_rate, "bad-motion-rate.json"));
+
+    auto bad_mode = encoded.value();
+    bad_mode["presentation"]["stageNodes"][0]["motion"] = {{"mode", "paused"}};
+    CHECK_FALSE(decode_save_state_wire(bad_mode, "bad-motion-mode.json"));
+}
+
+TEST_CASE("FeatureContractGraph wires Scene stage-motion standalone track roots and rejects "
+          "missing tracks",
+          "[spatial][motion-track]")
+{
+    auto source = definitions();
+    const auto scene_only_id = id<MotionTrackId>("scene-only-cue");
+    source.motion_tracks.emplace(
+        scene_only_id,
+        MotionTrack{
+            .id = scene_only_id,
+            .duration_ms = 250,
+            .root =
+                MotionSegment{250, MotionKeyframes{{{}, MotionProperty::Position, {}},
+                                                   {{0, Vec3{0, 0, 0}}, {250, Vec3{10, 0, 0}}}}},
+            .loop = MotionTrackLoop::Once,
+            .blend = MotionBlend::Replace,
+        });
+
+    compiled::SceneDefinition scene{
+        .identity = {id<SceneId>("cue-scene")},
+        .display_name = "Cue Scene",
+        .stage = compiled::InheritedSceneStage{},
+        .inputs = {},
+        .outcomes = {},
+        .program = {{compiled::StageMotionInstruction{
+            .id = id<SceneStepId>("step-motion"),
+            .condition = std::nullopt,
+            .owner = compiled::ScenePresentationOwner::ActiveRoom,
+            .target = {id<StageMountSlotId>("main"), address({"actor"})},
+            .mode = compiled::StageMotionMode::Once,
+            .action = compiled::StageMotionAmbientAction::Clear,
+            .track = MotionTrackRef{MotionTrackRefKind::Record, scene_only_id},
+            .enabled = true,
+            .playback_rate = 1.0,
+            .persistence = compiled::StageMotionPersistence::Commit,
+            .wait = ImmediateWait{},
+            .skippable = true,
+            .clock = LayoutClockDomain::Gameplay,
+        }}},
+        .terminal = compiled::ReturnSceneTerminal{std::nullopt},
+    };
+
+    const std::vector<compiled::SceneDefinition> scenes{scene};
+    const auto scene_roots = collect_scene_motion_track_roots(scenes);
+    REQUIRE(scene_roots.size() == 1);
+    CHECK(scene_roots.front() == scene_only_id);
+
+    const auto graph = FeatureContractGraph::compile(source, {}, scene_roots);
+    REQUIRE(graph);
+
+    // Referencing a missing standalone track fails FeatureContractGraph::compile cleanly.
+    const std::vector<MotionTrackId> missing_roots{id<MotionTrackId>("does-not-exist")};
+    const auto invalid = FeatureContractGraph::compile(source, {}, missing_roots);
+    REQUIRE_FALSE(invalid);
+    CHECK(invalid.error().front().code == "spatial.missing_dependency");
 }

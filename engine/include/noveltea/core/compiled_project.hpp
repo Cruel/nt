@@ -1729,6 +1729,39 @@ struct PostprocessEffectInstruction {
     std::vector<MaterialApplicationParameterOverride> material_parameters;
     std::vector<MaterialApplicationTextureOverride> material_textures;
 };
+enum class StageMotionMode : std::uint8_t {
+    Ambient,
+    Once,
+};
+enum class StageMotionAmbientAction : std::uint8_t {
+    Set,
+    Disable,
+    Clear,
+};
+enum class StageMotionPersistence : std::uint8_t {
+    Commit,
+    Transient,
+};
+struct StageMotionInstructionTarget {
+    StageMountSlotId slot;
+    StageNodeAddress address;
+    bool operator==(const StageMotionInstructionTarget&) const = default;
+};
+struct StageMotionInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner = ScenePresentationOwner::Invocation;
+    StageMotionInstructionTarget target;
+    StageMotionMode mode = StageMotionMode::Ambient;
+    StageMotionAmbientAction action = StageMotionAmbientAction::Clear;
+    std::optional<MotionTrackRef> track = std::nullopt;
+    bool enabled = true;
+    double playback_rate = 1.0;
+    StageMotionPersistence persistence = StageMotionPersistence::Transient;
+    PresentationInstructionWait wait;
+    bool skippable = true;
+    LayoutClockDomain clock;
+};
 struct TransitionGroupSetBackgroundMutation {
     TransitionGroupChildId id;
     BackgroundPresentation background;
@@ -1780,7 +1813,7 @@ using SceneInstruction =
                  WaitInputInstruction, WaitConditionInstruction, WaitOperationInstruction,
                  WaitAudioInstruction, WaitLayoutSignalInstruction, ConditionalBranchInstruction,
                  ChoiceSceneInstruction, SetLayoutInstruction, MaterialParameterInstruction,
-                 PostprocessEffectInstruction, TransitionGroupInstruction>;
+                 PostprocessEffectInstruction, StageMotionInstruction, TransitionGroupInstruction>;
 struct SceneEventTimeline {
     std::string track_id;
     std::uint64_t start_ms = 0;

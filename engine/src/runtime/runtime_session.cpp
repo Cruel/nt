@@ -289,6 +289,12 @@ core::PresentationOperation materialize_operation(const PendingPresentationOpera
                 camera_common.easing = value.easing;
                 return core::WorldCameraPoseOperation{camera_common, value.target,
                                                       value.completion};
+            } else if constexpr (std::is_same_v<T, PendingStageMotionOperation>) {
+                auto motion_common = common;
+                motion_common.clock = value.clock;
+                return core::StageMotionOperation{motion_common,     value.target,
+                                                  value.track,       value.track_kind,
+                                                  value.persistence, value.completion};
             } else {
                 auto material_common = common;
                 material_common.clock = value.clock == core::MaterialClockPolicy::Gameplay
@@ -1353,6 +1359,8 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
                 presentation_value = std::move(projected_destination).value();
                 stages.candidate = std::move(destination_stages.candidate);
                 stages.missing_desired = std::move(destination_stages.missing_desired);
+                stages.missing_desired_motion =
+                    std::move(destination_stages.missing_desired_motion);
             }
             source_snapshot->revision = core::PresentationSnapshotRevision::from_number(1);
             auto reconciled_source = m_presentation.reconcile_snapshot(*source_snapshot);
@@ -1385,7 +1393,8 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         presentation_changed = !same_snapshot_value(presentation_value, *source_snapshot);
     }
 
-    if (pending && !std::holds_alternative<PendingMotionOperation>(*pending) && source_snapshot &&
+    if (pending && !std::holds_alternative<PendingMotionOperation>(*pending) &&
+        !std::holds_alternative<PendingStageMotionOperation>(*pending) && source_snapshot &&
         same_snapshot_value(presentation_value, *source_snapshot)) {
         const auto completion = pending_completion(*pending);
         if (completion) {
@@ -1415,7 +1424,8 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         m_transaction_impacts.contains(runtime::MutationImpact::GameplayUiInvalidated) ||
         m_transaction_impacts.contains(runtime::MutationImpact::PresentationInvalidated) ||
         m_transaction_impacts.contains(runtime::MutationImpact::ObservationInvalidated) ||
-        presentation_changed || stage_changed || !stages.missing_desired.empty();
+        presentation_changed || stage_changed || !stages.missing_desired.empty() ||
+        !stages.missing_desired_motion.empty();
     if (!changed)
         return;
 
@@ -1759,6 +1769,19 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
             {.code = "spatial.saved_node_missing",
              .message = "Dropping desired transform for missing Stage Node: " +
                         key.mount.slot.text() + "/" + key.address.terminal.back().text(),
+             .severity = core::ErrorSeverity::Warning});
+    }
+    for (const auto& key : stages.missing_desired_motion) {
+        auto removed = m_kernel->state().set_stage_node_motion(m_project, key, std::nullopt);
+        if (!removed) {
+            core::append_diagnostics(result.diagnostics, std::move(removed).error());
+            continue;
+        }
+        record_structural_mutation();
+        result.diagnostics.push_back(
+            {.code = "spatial.saved_node_missing",
+             .message = "Dropping desired motion for missing Stage Node: " + key.mount.slot.text() +
+                        "/" + key.address.terminal.back().text(),
              .severity = core::ErrorSeverity::Warning});
     }
     if (stage_changed) {

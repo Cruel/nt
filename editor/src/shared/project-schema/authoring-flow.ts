@@ -25,6 +25,12 @@ export const variableRefSchema = typedRef('variables');
 export const roomRefSchema = typedRef('rooms');
 export const stageRefSchema = typedRef('stages');
 export const compositionRefSchema = typedRef('compositions');
+export const motionTrackRefSchema = withSchemaDocumentation(
+  strict({
+    $ref: strict({ collection: z.literal('motion-tracks'), id: entityIdSchema }),
+  }),
+  { name: 'MotionTrackRef' },
+);
 export const sceneRefSchema = typedRef('scenes');
 export const scriptRefSchema = typedRef('scripts');
 export const interactableRefSchema = typedRef('interactables');

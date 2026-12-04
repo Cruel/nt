@@ -43,8 +43,9 @@ No per-frame operation sample or live handle is persisted by the foundation's sa
 helpers.
 
 The pure Motion Track evaluator in `core/motion_track.hpp` accepts absolute integer
-milliseconds and produces typed channels without touching clocks, gameplay state, or marker
-dispatch. Segments are scheduled relative to their parent; a completed channel holds its
+milliseconds (`evaluate_motion_track`) or continuous floating-point milliseconds
+(`evaluate_motion_track_at`) and produces typed channels without touching clocks, gameplay state,
+or marker dispatch. Segments are scheduled relative to their parent; a completed channel holds its
 last value until a subsequent segment writes it. Adjacent segments may share an endpoint;
 the later segment owns that instant. Keyframes inside one segment must have strictly
 increasing timestamps, and overlapping channel writers are rejected. Named inline tracks
@@ -190,8 +191,11 @@ Restore remaps owners and resolves keys
 against mounted occurrences; missing nodes under mounted owners are dropped with a diagnostic
 after successful runtime publication. Overrides under dormant owners are retained. The Stage
 snapshot exposes the resolved desired state and changes to it advance the presentation revision.
-V1 presentation state stores these records in `stageNodes`. The strict V1 codec rejects the
-former family arrays.
+V1 presentation state stores these records in `stageNodes` using the canonical 7-key row shape
+(`owner`, `slot`, `address`, `transform`, `feature`, `motion`, `compositionInputs: null`),
+requiring at least one payload field to be non-null and persisting desired ambient Motion Track
+bindings without elapsed phase. The strict V1 codec rejects retired 5-key rows, unknown keys,
+all-null rows, and former family arrays.
 
 Canvas output evaluation uses the same camera/parallax and hierarchical transform matrices
 for Sprite corners and Input Region picking, including source UVs for alpha sampling.

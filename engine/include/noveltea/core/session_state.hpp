@@ -168,6 +168,7 @@ protected:
     ShellPresentationScopeId m_shell_presentation_scope;
     StageDesiredState m_stage_desired;
     StageFeatureState m_stage_features;
+    StageMotionState m_stage_motion;
     std::vector<DesiredMotionSelection> m_motion_selections;
     std::vector<DesiredMaterialSelection> m_material_selections;
     std::vector<DesiredMaterialParameter> m_material_parameters;
@@ -385,9 +386,16 @@ public:
     {
         return m_stage_desired;
     }
+    [[nodiscard]] const StageMotionState& stage_motion_state() const noexcept
+    {
+        return m_stage_motion;
+    }
     [[nodiscard]] Result<void, Diagnostics> set_stage_node_transform(const CompiledProject& project,
                                                                      StageNodeKey key,
                                                                      TransformOverride value);
+    [[nodiscard]] Result<void, Diagnostics>
+    set_stage_node_motion(const CompiledProject& project, StageNodeKey key,
+                          std::optional<DesiredStageNodeMotion> value);
     [[nodiscard]] const DesiredMaterialParameter*
     material_parameter(const MaterialParameterTarget& occurrence, const PresentationOwner& owner,
                        const MaterialId& material, std::string_view parameter) const noexcept;
