@@ -42,6 +42,7 @@ export function StageViewportInputSurface({
     if (!element || !ownerIdentity) return;
     const owner = element.ownerDocument;
     let pointer: { id: number; button: number } | null = null;
+    let spaceDown = false;
     const send = (input: Input) => {
       const current = currentConfiguration();
       if (
@@ -66,6 +67,7 @@ export function StageViewportInputSurface({
         button: event.button,
         buttons: event.buttons,
         shiftKey: event.shiftKey,
+        ...(spaceDown ? { spaceKey: true } : {}),
       });
     const stop = (event: Event) => {
       if (event.cancelable) event.preventDefault();
@@ -73,6 +75,7 @@ export function StageViewportInputSurface({
     };
     const cancel = () => {
       pointer = null;
+      spaceDown = false;
       send({ kind: 'cancel' });
     };
     const down = (event: PointerEvent) => {
@@ -120,6 +123,7 @@ export function StageViewportInputSurface({
         button: event.button,
         buttons: event.buttons,
         shiftKey: event.shiftKey,
+        ...(spaceDown ? { spaceKey: true } : {}),
       });
     };
     const mouseMove = (event: MouseEvent) => mouseFallback(event, 'move');
@@ -139,6 +143,11 @@ export function StageViewportInputSurface({
     const key = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
       const key = event.key.toLowerCase();
+      if (event.code === 'Space') {
+        stop(event);
+        spaceDown = true;
+        return;
+      }
       if (key === 'escape') {
         stop(event);
         cancel();
@@ -167,6 +176,9 @@ export function StageViewportInputSurface({
         send({ kind: 'fly', delta: steps[key] });
       }
     };
+    const keyUp = (event: KeyboardEvent) => {
+      if (event.code === 'Space') spaceDown = false;
+    };
     element.addEventListener('pointerdown', down);
     owner.addEventListener('pointermove', move, { passive: false });
     owner.addEventListener('pointerup', up);
@@ -178,6 +190,7 @@ export function StageViewportInputSurface({
     element.addEventListener('wheel', wheel, { passive: false });
     element.addEventListener('contextmenu', stop);
     element.addEventListener('keydown', key);
+    owner.addEventListener('keyup', keyUp);
     element.addEventListener('blur', cancel);
     window.addEventListener('blur', cancel);
     return () => {
@@ -193,6 +206,7 @@ export function StageViewportInputSurface({
       element.removeEventListener('wheel', wheel);
       element.removeEventListener('contextmenu', stop);
       element.removeEventListener('keydown', key);
+      owner.removeEventListener('keyup', keyUp);
       element.removeEventListener('blur', cancel);
       window.removeEventListener('blur', cancel);
     };

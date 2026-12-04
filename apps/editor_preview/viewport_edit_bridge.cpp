@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <set>
 #include <emscripten/emscripten.h>
 #include <nlohmann/json.hpp>
 
@@ -21,6 +22,15 @@ std::string result_json;
 core::StageViewOverrides workspace_views;
 std::string workspace_project, workspace_record;
 std::optional<core::StageNodeAddress> selected_address;
+std::vector<core::StageNodeAddress> selected_addresses;
+bool active_group = false;
+struct Marquee {
+    core::StageMountKey stage;
+    core::StageOccurrenceId camera;
+    Vec2 start;
+    Vec2 end;
+};
+std::optional<Marquee> marquee;
 std::optional<std::uint64_t> configured_generation;
 EditOperation selected_operation;
 
@@ -75,6 +85,55 @@ const core::MountedStageNode* selected_node(const core::MountedStage& stage)
     const auto it = std::ranges::find_if(
         stage.nodes, [&](const auto& node) { return node.key.address == *selected_address; });
     return it == stage.nodes.end() ? nullptr : &*it;
+}
+
+nlohmann::json address_json(const core::StageNodeAddress& address)
+{
+    nlohmann::json path = nlohmann::json::array();
+    for (const auto& segment : address.composition_instances) {
+        for (const auto& id : segment)
+            path.push_back(id.text());
+        path.push_back("composition:");
+    }
+    for (const auto& id : address.terminal)
+        path.push_back(id.text());
+    return path;
+}
+
+void select_addresses(std::vector<core::StageNodeAddress> addresses)
+{
+    selected_addresses = std::move(addresses);
+    selected_address =
+        selected_addresses.empty() ? std::nullopt : std::optional{selected_addresses.back()};
+}
+
+bool parse_selection(const char* json)
+{
+    if (!json)
+        return false;
+    const auto paths = nlohmann::json::parse(json, nullptr, false);
+    if (!paths.is_array() || paths.size() > 8192)
+        return false;
+    std::vector<core::StageNodeAddress> addresses;
+    if (!paths.empty() && paths.front().is_string()) {
+        const auto address = parse_address(json);
+        if (!address)
+            return false;
+        addresses.push_back(*address);
+    } else
+        for (const auto& path : paths) {
+            const auto address = parse_address(path.dump().c_str());
+            if (!address || std::ranges::find(addresses, *address) != addresses.end())
+                return false;
+            addresses.push_back(*address);
+        }
+    select_addresses(std::move(addresses));
+    return true;
+}
+
+bool selected(const core::MountedStageNode& node)
+{
+    return std::ranges::find(selected_addresses, node.key.address) != selected_addresses.end();
 }
 
 void line(QuadBatch& batch, Vec2 a, Vec2 b, Color color, Rect clip)
@@ -210,7 +269,7 @@ std::optional<EditAxis> hit_axis(const RealizedStageOutput& output,
 QuadBatch selection_overlay(const RealizedStageFrame& frame)
 {
     QuadBatch batch;
-    if (!selected_address || !frame.snapshot)
+    if (!frame.snapshot)
         return batch;
     for (const auto& output : frame.outputs) {
         if (output.surface)
@@ -219,72 +278,113 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
             frame.snapshot->stages, [&](const auto& s) { return s.key == output.geometry.stage; });
         if (stage == frame.snapshot->stages.end())
             continue;
-        const auto* node = selected_node(*stage);
-        if (!node)
-            continue;
-        const bool writable = node->key.address.composition_instances.empty() &&
-                              std::holds_alternative<core::StageId>(node->authored.record);
-        const Color color = writable ? Color{.25f, .8f, 1, 1} : Color{1, .72f, .2f, 1};
-        const auto viewport = output.geometry.viewport;
-        if (output.world) {
-            const auto& geometry = output.world->geometry;
-            for (const auto& draw : geometry.draws) {
-                if (draw.node != node->occurrence)
-                    continue;
-                Vec3 min, max;
-                if (const auto* r = std::get_if<Rect>(&draw.shape)) {
-                    min = {r->x, r->y, 0};
-                    max = {r->x + r->width, r->y + r->height, 0};
-                } else {
-                    const auto& box = std::get<core::InputBox>(draw.shape);
-                    min = box.minimum;
-                    max = box.maximum;
+        std::set<core::StageOccurrenceId> visible_sprites;
+        for (const auto& draw : output.geometry.sprites)
+            if (draw.visual.base_visible)
+                visible_sprites.insert(draw.node);
+        for (const auto& entry : stage->nodes) {
+            const auto* node = &entry;
+            const bool is_selected = selected(entry);
+            const auto viewport = output.geometry.viewport;
+            const bool has_sprite = visible_sprites.contains(entry.occurrence);
+            const bool marker = !output.world && entry.canvas_bounds && !has_sprite &&
+                                core::stage_node_visible(*stage, entry);
+            if (!is_selected && !marker)
+                continue;
+            const bool writable = node->key.address.composition_instances.empty() &&
+                                  std::holds_alternative<core::StageId>(node->authored.record);
+            const Color color = !is_selected ? Color{.65f, .65f, .7f, .7f}
+                                : writable   ? Color{.25f, .8f, 1, 1}
+                                             : Color{1, .72f, .2f, 1};
+            if (!output.world && entry.canvas_bounds) {
+                const auto bounds =
+                    configured_generation
+                        ? overlay.displayed_bounds(entry.occurrence, *configured_generation)
+                              .value_or(*entry.canvas_bounds)
+                        : *entry.canvas_bounds;
+                if (const auto outline = project_canvas_bounds(output.geometry, entry, bounds)) {
+                    for (std::size_t i = 0; i < outline->size(); ++i)
+                        line(batch, (*outline)[i], (*outline)[(i + 1) % outline->size()], color,
+                             viewport);
+                    if (is_selected && writable && selected_addresses.size() == 1 &&
+                        selected_operation.tool == EditTool::Move)
+                        for (const auto corner : *outline)
+                            if (viewport.contains(corner))
+                                batch.draw_colored_quad({corner.x - 4, corner.y - 4, 8, 8}, color);
                 }
-                std::array<std::optional<Vec2>, 8> corners;
-                for (int i = 0; i < 8; ++i)
-                    corners[i] = project_world_point(
-                        geometry, core::transform_point(draw.world, {i & 1 ? max.x : min.x,
-                                                                     i & 2 ? max.y : min.y,
-                                                                     i & 4 ? max.z : min.z}));
-                for (int i = 0; i < 8; ++i)
-                    for (int bit : {1, 2, 4}) {
-                        const int j = i ^ bit;
-                        if (j > i && corners[i] && corners[j])
-                            line(batch, *corners[i], *corners[j], color, viewport);
+            }
+            if (!is_selected)
+                continue;
+            if (output.world) {
+                const auto& geometry = output.world->geometry;
+                for (const auto& draw : geometry.draws) {
+                    if (draw.node != node->occurrence)
+                        continue;
+                    Vec3 min, max;
+                    if (const auto* r = std::get_if<Rect>(&draw.shape)) {
+                        min = {r->x, r->y, 0};
+                        max = {r->x + r->width, r->y + r->height, 0};
+                    } else {
+                        const auto& box = std::get<core::InputBox>(draw.shape);
+                        min = box.minimum;
+                        max = box.maximum;
                     }
-            }
-        } else
-            for (const auto& draw : output.geometry.sprites) {
-                if (draw.node != node->occurrence)
-                    continue;
-                for (int i = 0; i < 4; ++i)
-                    line(batch, draw.corners[i], draw.corners[(i + 1) % 4], color, viewport);
-            }
-        if (const auto center = node_handle(*stage, output, *node);
-            center && viewport.contains(*center)) {
-            line(batch, {center->x - 12, center->y}, {center->x + 12, center->y}, color, viewport);
-            line(batch, {center->x, center->y - 12}, {center->x, center->y + 12}, color, viewport);
-            if (writable) {
-                batch.draw_colored_quad({center->x - 4, center->y - 4, 8, 8}, color);
-                for (const auto& handle :
-                     axis_handles(output, *node, *center, selected_operation)) {
-                    if (selected_operation.tool == EditTool::Rotate) {
-                        // Rotation ring in screen space, with the axis-specific grab handle.
-                        for (int i = 0; i < 24; ++i) {
-                            const auto a = i * 6.2831853f / 24, b = (i + 1) * 6.2831853f / 24;
-                            const Color ring{handle.color.r, handle.color.g, handle.color.b, .45f};
-                            line(batch,
-                                 {center->x + 42 * std::cos(a), center->y + 42 * std::sin(a)},
-                                 {center->x + 42 * std::cos(b), center->y + 42 * std::sin(b)}, ring,
-                                 viewport);
+                    std::array<std::optional<Vec2>, 8> corners;
+                    for (int i = 0; i < 8; ++i)
+                        corners[i] = project_world_point(
+                            geometry, core::transform_point(draw.world, {i & 1 ? max.x : min.x,
+                                                                         i & 2 ? max.y : min.y,
+                                                                         i & 4 ? max.z : min.z}));
+                    for (int i = 0; i < 8; ++i)
+                        for (int bit : {1, 2, 4}) {
+                            const int j = i ^ bit;
+                            if (j > i && corners[i] && corners[j])
+                                line(batch, *corners[i], *corners[j], color, viewport);
                         }
-                    } else
-                        line(batch, *center, handle.tip, handle.color, viewport);
-                    if (viewport.contains(handle.tip))
-                        batch.draw_colored_quad({handle.tip.x - 5, handle.tip.y - 5, 10, 10},
-                                                handle.color);
+                }
+            } else
+                for (const auto& draw : output.geometry.sprites) {
+                    if (draw.node != node->occurrence)
+                        continue;
+                    for (int i = 0; i < 4; ++i)
+                        line(batch, draw.corners[i], draw.corners[(i + 1) % 4], color, viewport);
+                }
+            if (const auto center = node_handle(*stage, output, *node);
+                center && viewport.contains(*center)) {
+                line(batch, {center->x - 12, center->y}, {center->x + 12, center->y}, color,
+                     viewport);
+                line(batch, {center->x, center->y - 12}, {center->x, center->y + 12}, color,
+                     viewport);
+                if (writable && selected_addresses.size() == 1) {
+                    batch.draw_colored_quad({center->x - 4, center->y - 4, 8, 8}, color);
+                    for (const auto& handle :
+                         axis_handles(output, *node, *center, selected_operation)) {
+                        if (selected_operation.tool == EditTool::Rotate) {
+                            // Rotation ring in screen space, with the axis-specific grab handle.
+                            for (int i = 0; i < 24; ++i) {
+                                const auto a = i * 6.2831853f / 24, b = (i + 1) * 6.2831853f / 24;
+                                const Color ring{handle.color.r, handle.color.g, handle.color.b,
+                                                 .45f};
+                                line(batch,
+                                     {center->x + 42 * std::cos(a), center->y + 42 * std::sin(a)},
+                                     {center->x + 42 * std::cos(b), center->y + 42 * std::sin(b)},
+                                     ring, viewport);
+                            }
+                        } else
+                            line(batch, *center, handle.tip, handle.color, viewport);
+                        if (viewport.contains(handle.tip))
+                            batch.draw_colored_quad({handle.tip.x - 5, handle.tip.y - 5, 10, 10},
+                                                    handle.color);
+                    }
                 }
             }
+        }
+        if (marquee && marquee->stage == stage->key && marquee->camera == output.geometry.camera) {
+            const auto a = marquee->start, b = marquee->end;
+            const std::array<Vec2, 4> corners{{a, {b.x, a.y}, b, {a.x, b.y}}};
+            for (std::size_t i = 0; i < corners.size(); ++i)
+                line(batch, corners[i], corners[(i + 1) % corners.size()], {.25f, .8f, 1, 1},
+                     output.geometry.viewport);
         }
     }
     return batch;
@@ -317,6 +417,8 @@ void preserve_workspace_views(const RealizedStageFrame& frame)
 
 void cancel(bool clear_released = false)
 {
+    marquee.reset();
+    active_group = false;
     if (clear_released)
         overlay.clear();
     else
@@ -339,7 +441,7 @@ void cancel(bool clear_released = false)
     }
 }
 
-const char* sample_json(const core::TransformOverride& sample)
+nlohmann::json sample_value(const core::TransformOverride& sample)
 {
     const auto vec = [](Vec3 value) { return nlohmann::json::array({value.x, value.y, value.z}); };
     nlohmann::json result = nlohmann::json::object();
@@ -349,7 +451,39 @@ const char* sample_json(const core::TransformOverride& sample)
         result["rotationDeg"] = vec(authored_euler(*sample.rotation));
     if (sample.scale)
         result["scale"] = vec(*sample.scale);
-    result_json = result.dump();
+    return result;
+}
+
+const char* sample_json(const core::TransformOverride& sample)
+{
+    result_json = sample_value(sample).dump();
+    return result_json.c_str();
+}
+
+const char* group_json(const std::vector<ViewportEditOverlay::GroupSample>& samples)
+{
+    if (samples.empty())
+        return "";
+    nlohmann::json transforms = nlohmann::json::array();
+    for (const auto& sample : samples) {
+        nlohmann::json path = nlohmann::json::array();
+        for (const auto& id : sample.source.path)
+            path.push_back(id.text());
+        transforms.push_back(
+            {{"nodePath", std::move(path)}, {"transform", sample_value(sample.transform)}});
+    }
+    result_json = nlohmann::json{{"kind", "group"}, {"transforms", std::move(transforms)}}.dump();
+    return result_json.c_str();
+}
+
+const char* bounds_json(const ViewportEditOverlay::BoundsSample& sample)
+{
+    const auto b = sample.bounds;
+    result_json =
+        nlohmann::json{
+            {"kind", "bounds"},
+            {"bounds", {{"x", b.x}, {"y", b.y}, {"width", b.width}, {"height", b.height}}}}
+            .dump();
     return result_json.c_str();
 }
 
@@ -387,7 +521,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
     cancel(!same);
     EngineTooling::clear_focused_stage_overlay(*g_engine);
     configured_generation.reset();
-    selected_address.reset();
+    select_addresses({});
     if (!project || !*project) {
         EngineTooling::clear_focused_stage_samples(*g_engine);
         return 1;
@@ -409,7 +543,8 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
             return output.geometry.camera == item.first;
         });
     });
-    selected_address = parse_address(selection);
+    if (!parse_selection(selection))
+        return 0;
     configured_generation = view->generation;
     if (!workspace_views.empty() || !overlay.displayed_samples(view->generation).empty())
         (void)apply_workspace(view->generation);
@@ -436,15 +571,68 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_pick(float x, float y)
     if (const auto* node =
             pick_viewport_node(*frame->snapshot, outputs,
                                {0, 0, frame->viewport.width, frame->viewport.height}, *point)) {
-        for (const auto& segment : node->key.address.composition_instances) {
-            for (const auto& id : segment)
-                path.push_back(id.text());
-            path.push_back("composition:");
-        }
-        for (const auto& id : node->key.address.terminal)
-            path.push_back(id.text());
+        path = address_json(node->key.address);
     }
     result_json = path.dump();
+    return result_json.c_str();
+}
+
+EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_set_selection(const char* selection)
+{
+    if (!g_engine || !configured_generation || overlay.dragging())
+        return 0;
+    const auto view = EngineTooling::focused_stage_view(*g_engine);
+    if (!view || view->generation != *configured_generation)
+        return 0;
+    return parse_selection(selection) ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_marquee(const char* action, float x,
+                                                                float y)
+{
+    if (!g_engine || !configured_generation || overlay.dragging() || !action)
+        return "";
+    const auto view = EngineTooling::focused_stage_view(*g_engine);
+    const auto point = EngineTooling::focused_stage_reference_point(*g_engine, {x, y});
+    const auto* frame = EngineTooling::focused_stage_sampled_frame(*g_engine);
+    if (!view || view->generation != *configured_generation || !point || !frame)
+        return "";
+    const std::string_view mode{action};
+    if (mode == "begin") {
+        for (auto it = frame->outputs.rbegin(); it != frame->outputs.rend(); ++it) {
+            if (it->surface || !it->geometry.viewport.contains(*point))
+                continue;
+            if (it->world)
+                return "";
+            marquee = Marquee{it->geometry.stage, it->geometry.camera, *point, *point};
+            return "[]";
+        }
+        return "";
+    }
+    if (!marquee || (mode != "update" && mode != "release"))
+        return "";
+    marquee->end = *point;
+    if (mode == "update")
+        return "[]";
+    const auto selection = std::exchange(marquee, std::nullopt);
+    nlohmann::json paths = nlohmann::json::array();
+    for (const auto& output : frame->outputs) {
+        if (output.surface || output.world || output.geometry.stage != selection->stage ||
+            output.geometry.camera != selection->camera)
+            continue;
+        const auto stage = std::ranges::find_if(frame->snapshot->stages, [&](const auto& item) {
+            return item.key == output.geometry.stage;
+        });
+        if (stage == frame->snapshot->stages.end())
+            return "";
+        const auto occurrences =
+            marquee_canvas_nodes(*stage, output.geometry, selection->start, selection->end);
+        for (const auto& node : stage->nodes)
+            if (std::ranges::find(occurrences, node.occurrence) != occurrences.end())
+                paths.push_back(address_json(node.key.address));
+        break;
+    }
+    result_json = paths.dump();
     return result_json.c_str();
 }
 
@@ -506,12 +694,35 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_camera(const char* action, float x, f
                 }
         }
         if (!navigate_workspace(candidate, it->geometry.viewport, operation, {dx, dy, dz},
-                                orbit_target))
+                                orbit_target, *point))
             return 0;
         workspace_views.insert_or_assign(camera, std::move(candidate));
         return apply_workspace(view->generation) ? 1 : 0;
     }
     return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_project_canvas_point(float x, float y)
+{
+    if (!g_engine || !configured_generation)
+        return "";
+    const auto view = EngineTooling::focused_stage_view(*g_engine);
+    const auto point = EngineTooling::focused_stage_reference_point(*g_engine, {x, y});
+    const auto* frame = EngineTooling::focused_stage_sampled_frame(*g_engine);
+    if (!view || view->generation != *configured_generation || !point || !frame)
+        return "";
+    for (auto it = frame->outputs.rbegin(); it != frame->outputs.rend(); ++it) {
+        if (it->surface || !it->geometry.viewport.contains(*point))
+            continue;
+        if (it->world)
+            return "";
+        const auto projected = project_canvas_point(it->geometry, *point);
+        if (!projected)
+            return "";
+        result_json = nlohmann::json::array({projected->x, projected->y}).dump();
+        return result_json.c_str();
+    }
+    return "";
 }
 
 EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const char* record,
@@ -567,6 +778,23 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
         if (node == stage->nodes.end())
             return 0;
         const auto handle = already_selected ? node_handle(*stage, *output, *node) : std::nullopt;
+        if (!output->world && already_selected && selected_addresses.size() == 1 &&
+            operation.tool == EditTool::Move && node->canvas_bounds) {
+            const auto bounds = overlay.displayed_bounds(node->occurrence, view->generation)
+                                    .value_or(*node->canvas_bounds);
+            if (const auto outline = project_canvas_bounds(output->geometry, *node, bounds)) {
+                const std::array corners{BoundsCorner::NorthWest, BoundsCorner::NorthEast,
+                                         BoundsCorner::SouthEast, BoundsCorner::SouthWest};
+                for (std::size_t i = 0; i < corners.size(); ++i)
+                    if (std::hypot((*outline)[i].x - point->x, (*outline)[i].y - point->y) < 8 &&
+                        overlay.begin_canvas_resize(*stage, output->geometry, node->occurrence,
+                                                    *point, corners[i], view->generation)) {
+                        preserve_workspace_views(*frame);
+                        generation = view->generation;
+                        return 2;
+                    }
+            }
+        }
         const auto axis_hit =
             handle ? hit_axis(*output, *node, *handle, *point, operation) : std::nullopt;
         if (axis_hit)
@@ -587,7 +815,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
             if (!overlay.begin_world_move(*stage, geometry, node->occurrence, *point,
                                           view->generation, operation))
                 return 0;
-            selected_address = node->key.address;
+            select_addresses({node->key.address});
             preserve_workspace_views(*frame);
             generation = view->generation;
             return 1;
@@ -597,9 +825,52 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
         if (!overlay.begin_canvas_move(*stage, output->geometry, node->occurrence, *point,
                                        view->generation, operation))
             return 0;
-        selected_address = node->key.address;
+        select_addresses({node->key.address});
         preserve_workspace_views(*frame);
         generation = view->generation;
+        return 1;
+    }
+    return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin_group(float x, float y, const char* axis)
+{
+    if (!g_engine || !configured_generation || overlay.dragging() || selected_addresses.size() < 2)
+        return 0;
+    const auto view = EngineTooling::focused_stage_view(*g_engine);
+    const auto point = EngineTooling::focused_stage_reference_point(*g_engine, {x, y});
+    const auto* frame = EngineTooling::focused_stage_sampled_frame(*g_engine);
+    const auto operation = parse_operation("move", axis);
+    if (!view || view->generation != *configured_generation || !point || !frame || !operation)
+        return 0;
+    for (auto output = frame->outputs.rbegin(); output != frame->outputs.rend(); ++output) {
+        if (output->surface || !output->geometry.viewport.contains(*point))
+            continue;
+        if (output->world)
+            return 0;
+        const auto stage = std::ranges::find_if(frame->snapshot->stages, [&](const auto& item) {
+            return item.key == output->geometry.stage && item.stage.text() == workspace_record;
+        });
+        if (stage == frame->snapshot->stages.end())
+            return 0;
+        std::vector<core::StageOccurrenceId> occurrences;
+        for (const auto& address : selected_addresses) {
+            const auto node = std::ranges::find_if(
+                stage->nodes, [&](const auto& item) { return item.key.address == address; });
+            if (node == stage->nodes.end())
+                return 0;
+            occurrences.push_back(node->occurrence);
+        }
+        const ViewportPickOutput pick_output{output->geometry, nullptr, false};
+        const auto* hit = pick_viewport_node(*frame->snapshot, std::span{&pick_output, 1},
+                                             output->geometry.viewport, *point);
+        if (!hit || !selected(*hit) ||
+            !overlay.begin_canvas_group_move(*stage, output->geometry, occurrences, *point,
+                                             view->generation, operation->axis))
+            return 0;
+        preserve_workspace_views(*frame);
+        generation = view->generation;
+        active_group = true;
         return 1;
     }
     return 0;
@@ -609,6 +880,10 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_update(float x, float y)
 {
     if (!update(x, y))
         return "";
+    if (const auto bounds = overlay.bounds_sample(*generation))
+        return bounds_json(*bounds);
+    if (active_group)
+        return group_json(overlay.group_samples(*generation));
     const auto samples = overlay.samples(*generation);
     return sample_json(samples.begin()->second);
 }
@@ -620,6 +895,25 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_release(float x, float y
         return "";
     if (!update(x, y))
         return "";
+    if (overlay.resizing()) {
+        const auto bounds = overlay.promote_bounds(overlay_id, *generation);
+        if (!bounds) {
+            cancel();
+            return "";
+        }
+        generation.reset();
+        return bounds_json(*bounds);
+    }
+    if (active_group) {
+        const auto samples = overlay.promote_group(overlay_id, *generation);
+        if (samples.empty()) {
+            cancel();
+            return "";
+        }
+        generation.reset();
+        active_group = false;
+        return group_json(samples);
+    }
     const auto sample = overlay.promote(overlay_id, *generation);
     if (!sample) {
         cancel();

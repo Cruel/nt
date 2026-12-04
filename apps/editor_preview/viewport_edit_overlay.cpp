@@ -74,6 +74,162 @@ std::optional<Vec2> project_world_point(const core::WorldStageOutputFrame& outpu
                 output.viewport.y + (1 - projected.y / w) * output.viewport.height / 2};
 }
 
+std::optional<Vec2> project_canvas_point(const core::CanvasStageOutputFrame& output, Vec2 reference)
+{
+    if (!output.viewport.contains(reference))
+        return std::nullopt;
+    const auto view =
+        core::canvas_view_matrix(output.projection, output.camera_world, output.viewport, 0, true);
+    const auto inverse = view ? core::inverse_affine(*view) : std::nullopt;
+    if (!inverse)
+        return std::nullopt;
+    const auto point = core::transform_point(*inverse, {reference.x, reference.y, 0});
+    return finite(point) ? std::optional<Vec2>{{point.x, point.y}} : std::nullopt;
+}
+
+namespace {
+std::optional<CanvasOutline> projected_rectangle(const core::Mat4& matrix, Rect bounds)
+{
+    const std::array<Vec3, 4> local{{{bounds.x, bounds.y, 0},
+                                     {bounds.x + bounds.width, bounds.y, 0},
+                                     {bounds.x + bounds.width, bounds.y + bounds.height, 0},
+                                     {bounds.x, bounds.y + bounds.height, 0}}};
+    CanvasOutline result;
+    for (std::size_t i = 0; i < local.size(); ++i) {
+        const auto p = core::transform_point(matrix, local[i]);
+        if (!finite(p))
+            return std::nullopt;
+        result[i] = {p.x, p.y};
+    }
+    return result;
+}
+
+// The screen-space AABB alone would incorrectly pick the empty corners of
+// rotated/sheared bounds. Test both polygons' separating axes.
+bool overlaps(const CanvasOutline& outline, Rect rect)
+{
+    const CanvasOutline box{{{rect.x, rect.y},
+                             {rect.x + rect.width, rect.y},
+                             {rect.x + rect.width, rect.y + rect.height},
+                             {rect.x, rect.y + rect.height}}};
+    const auto separated = [&](Vec2 axis) {
+        const auto extent = [&](const CanvasOutline& points) {
+            float lo = std::numeric_limits<float>::infinity(), hi = -lo;
+            for (const auto point : points) {
+                const auto projection = axis.x * point.x + axis.y * point.y;
+                lo = std::min(lo, projection);
+                hi = std::max(hi, projection);
+            }
+            return std::pair{lo, hi};
+        };
+        const auto [a, b] = extent(outline);
+        const auto [c, d] = extent(box);
+        return b < c || d < a;
+    };
+    if (separated({1, 0}) || separated({0, 1}))
+        return false;
+    for (std::size_t i = 0; i < outline.size(); ++i) {
+        const auto a = outline[i], b = outline[(i + 1) % outline.size()];
+        if (separated({a.y - b.y, b.x - a.x}))
+            return false;
+    }
+    return true;
+}
+} // namespace
+
+std::optional<CanvasOutline> project_canvas_bounds(const core::CanvasStageOutputFrame& output,
+                                                   const core::MountedStageNode& node, Rect bounds)
+{
+    const auto pose = std::ranges::find_if(output.evaluated_nodes, [&](const auto& evaluated) {
+        return evaluated.occurrence == node.occurrence;
+    });
+    const auto view =
+        core::canvas_view_matrix(output.projection, output.camera_world, output.viewport,
+                                 node.canvas.zpos, node.canvas.zzoom);
+    if (pose == output.evaluated_nodes.end() || !view)
+        return std::nullopt;
+    return projected_rectangle(core::multiply(*view, pose->transform.world), bounds);
+}
+
+std::vector<core::StageOccurrenceId>
+marquee_canvas_nodes(const core::MountedStage& stage, const core::CanvasStageOutputFrame& output,
+                     Vec2 start, Vec2 end)
+{
+    if (stage.space != core::StageSpace::Canvas2D || stage.key != output.stage ||
+        !std::isfinite(start.x) || !std::isfinite(start.y) || !std::isfinite(end.x) ||
+        !std::isfinite(end.y))
+        return {};
+    const float left = std::max(output.viewport.x, std::min(start.x, end.x));
+    const float top = std::max(output.viewport.y, std::min(start.y, end.y));
+    const float right =
+        std::min(output.viewport.x + output.viewport.width, std::max(start.x, end.x));
+    const float bottom =
+        std::min(output.viewport.y + output.viewport.height, std::max(start.y, end.y));
+    if (left > right || top > bottom)
+        return {};
+    const Rect box{left, top, right - left, bottom - top};
+    std::vector<core::StageOccurrenceId> result;
+    const auto add = [&](core::StageOccurrenceId occurrence) {
+        if (std::ranges::find(result, occurrence) == result.end())
+            result.push_back(occurrence);
+    };
+    for (const auto& draw : output.sprites)
+        if (draw.visual.base_visible && overlaps(draw.corners, box))
+            add(draw.node);
+    for (const auto& target : output.regions)
+        if (const auto* rect = std::get_if<Rect>(&target.region.shape))
+            if (auto outline =
+                    projected_rectangle(core::multiply(target.view, target.world), *rect);
+                outline && overlaps(*outline, box))
+                add(target.node);
+    for (const auto& node : stage.nodes)
+        if (node.canvas_bounds && core::stage_node_visible(stage, node))
+            if (auto outline = project_canvas_bounds(output, node, *node.canvas_bounds);
+                outline && overlaps(*outline, box))
+                add(node.occurrence);
+    return result;
+}
+
+std::optional<Rect> resize_canvas_rect(Rect original, BoundsCorner corner, Vec2 delta,
+                                       bool normalized)
+{
+    const float right = original.x + original.width, bottom = original.y + original.height;
+    if (!std::isfinite(original.x) || !std::isfinite(original.y) || !std::isfinite(right) ||
+        !std::isfinite(bottom) || !std::isfinite(delta.x) || !std::isfinite(delta.y) ||
+        original.width <= 0 || original.height <= 0 ||
+        (normalized && (original.x < 0 || original.y < 0 || right > 1 || bottom > 1)))
+        return std::nullopt;
+    if (delta.x == 0 && delta.y == 0)
+        return original;
+    const float minimum = normalized ? 0.0001f : 0.001f;
+    const float min_width = std::min(original.width, minimum);
+    const float min_height = std::min(original.height, minimum);
+    const bool west = corner == BoundsCorner::NorthWest || corner == BoundsCorner::SouthWest;
+    const bool north = corner == BoundsCorner::NorthWest || corner == BoundsCorner::NorthEast;
+    float left = original.x, top = original.y, r = right, b = bottom;
+    if (west) {
+        left = std::min(right - min_width, left + delta.x);
+        if (normalized)
+            left = std::max(0.0f, left);
+    } else {
+        r = std::max(left + min_width, right + delta.x);
+        if (normalized)
+            r = std::min(1.0f, r);
+    }
+    if (north) {
+        top = std::min(bottom - min_height, top + delta.y);
+        if (normalized)
+            top = std::max(0.0f, top);
+    } else {
+        b = std::max(top + min_height, bottom + delta.y);
+        if (normalized)
+            b = std::min(1.0f, b);
+    }
+    if (!std::isfinite(r - left) || !std::isfinite(b - top) || r <= left || b <= top)
+        return std::nullopt;
+    return Rect{left, top, r - left, b - top};
+}
+
 const core::MountedStageNode* pick_viewport_node(const core::StageSnapshot& snapshot,
                                                  std::span<const ViewportPickOutput> outputs,
                                                  Rect visible_viewport, Vec2 point)
@@ -119,6 +275,17 @@ const core::MountedStageNode* pick_viewport_node(const core::StageSnapshot& snap
                     break;
                 }
             }
+            if (!hit) {
+                const auto stage = std::ranges::find_if(snapshot.stages, [&](const auto& item) {
+                    return item.key == output->canvas.stage;
+                });
+                if (stage != snapshot.stages.end()) {
+                    const auto candidates =
+                        marquee_canvas_nodes(*stage, output->canvas, point, point);
+                    if (!candidates.empty())
+                        hit = candidates.back();
+                }
+            }
         }
         if (!hit)
             continue;
@@ -133,7 +300,8 @@ const core::MountedStageNode* pick_viewport_node(const core::StageSnapshot& snap
 }
 
 bool navigate_workspace(core::StageViewOverride& view, Rect viewport, WorkspaceCameraAction action,
-                        Vec3 delta, std::optional<Vec3> orbit_target)
+                        Vec3 delta, std::optional<Vec3> orbit_target,
+                        std::optional<Vec2> zoom_anchor)
 {
     if (!finite(delta) || viewport.width <= 0 || viewport.height <= 0)
         return false;
@@ -145,10 +313,21 @@ bool navigate_workspace(core::StageViewOverride& view, Rect viewport, WorkspaceC
         world[14] += v.z;
     };
     if (auto* lens = std::get_if<core::Canvas2D>(&candidate.projection)) {
-        if (action == WorkspaceCameraAction::Zoom)
+        if (action == WorkspaceCameraAction::Zoom) {
+            const auto anchor = zoom_anchor.value_or(
+                Vec2{viewport.x + viewport.width / 2, viewport.y + viewport.height / 2});
+            const auto before = core::canvas_view_matrix(*lens, world, viewport, 0, true);
+            const auto old_inverse = before ? core::inverse_affine(*before) : std::nullopt;
             lens->zoom =
                 std::clamp(lens->zoom * std::exp(std::clamp(delta.z, -4.0f, 4.0f)), 0.025f, 64.0f);
-        else if (action == WorkspaceCameraAction::Pan) {
+            const auto after = core::canvas_view_matrix(*lens, world, viewport, 0, true);
+            const auto new_inverse = after ? core::inverse_affine(*after) : std::nullopt;
+            if (!old_inverse || !new_inverse)
+                return false;
+            const Vec3 reference{anchor.x, anchor.y, 0};
+            translate(sub(core::transform_point(*old_inverse, reference),
+                          core::transform_point(*new_inverse, reference)));
+        } else if (action == WorkspaceCameraAction::Pan) {
             const auto matrix = core::canvas_view_matrix(*lens, world, viewport, 0, true);
             const auto inverse = matrix ? core::inverse_affine(*matrix) : std::nullopt;
             if (!inverse)
@@ -227,7 +406,7 @@ bool ViewportEditOverlay::begin_canvas_move(const core::MountedStage& stage,
                                             core::StageOccurrenceId occurrence, Vec2 pointer,
                                             std::uint64_t generation, EditOperation operation)
 {
-    if (m_drag || stage.space != core::StageSpace::Canvas2D || stage.key != output.stage ||
+    if (dragging() || stage.space != core::StageSpace::Canvas2D || stage.key != output.stage ||
         !output.viewport.contains(pointer))
         return false;
     const auto node = std::ranges::find_if(
@@ -270,17 +449,126 @@ bool ViewportEditOverlay::begin_canvas_move(const core::MountedStage& stage,
         operation.axis = EditAxis::Z;
     if (operation.tool == EditTool::Move && operation.axis == EditAxis::Z)
         return false;
-    m_drag.emplace(Drag{{node->authored, occurrence, position},
-                        position,
-                        node_pose->transform.local,
-                        pointer,
-                        *inverse,
-                        generation,
-                        operation,
-                        output.viewport.height});
-    m_drag->parent_world = parent_world;
-    m_drag->reference_to_world = *reference_to_world;
+    m_drags.push_back(Drag{{node->authored, occurrence, position},
+                           position,
+                           node_pose->transform.local,
+                           pointer,
+                           *inverse,
+                           generation,
+                           operation,
+                           output.viewport.height});
+    m_drags.back().parent_world = parent_world;
+    m_drags.back().reference_to_world = *reference_to_world;
     return true;
+}
+
+bool ViewportEditOverlay::begin_canvas_group_move(
+    const core::MountedStage& stage, const core::CanvasStageOutputFrame& output,
+    std::span<const core::StageOccurrenceId> occurrences, Vec2 pointer, std::uint64_t generation,
+    EditAxis axis)
+{
+    if (dragging() || occurrences.empty())
+        return false;
+    std::vector<Drag> candidates;
+    for (const auto occurrence : occurrences) {
+        // Validate every selected node before pruning descendants, including private
+        // Composition children and nodes whose parent transform is singular.
+        ViewportEditOverlay candidate;
+        if (!candidate.begin_canvas_move(stage, output, occurrence, pointer, generation,
+                                         {EditTool::Move, axis}))
+            return false;
+        if (std::ranges::none_of(
+                candidates, [&](const auto& drag) { return drag.move.occurrence == occurrence; }))
+            candidates.push_back(std::move(candidate.m_drags.front()));
+    }
+    std::vector<Drag> roots;
+    for (const auto& candidate : candidates) {
+        auto node = std::ranges::find_if(stage.nodes, [&](const auto& item) {
+            return item.occurrence == candidate.move.occurrence;
+        });
+        bool covered = false;
+        while (node != stage.nodes.end() && node->parent) {
+            const auto parent = *node->parent;
+            if (std::ranges::find(occurrences, parent) != occurrences.end()) {
+                covered = true;
+                break;
+            }
+            node = std::ranges::find_if(
+                stage.nodes, [&](const auto& item) { return item.occurrence == parent; });
+        }
+        if (!covered)
+            roots.push_back(candidate);
+    }
+    m_drags = std::move(roots);
+    return dragging();
+}
+
+bool ViewportEditOverlay::begin_canvas_resize(const core::MountedStage& stage,
+                                              const core::CanvasStageOutputFrame& output,
+                                              core::StageOccurrenceId occurrence, Vec2 pointer,
+                                              BoundsCorner corner, std::uint64_t generation,
+                                              bool normalized)
+{
+    if (dragging() || stage.space != core::StageSpace::Canvas2D || stage.key != output.stage ||
+        !output.viewport.contains(pointer))
+        return false;
+    const auto node = std::ranges::find_if(
+        stage.nodes, [&](const auto& item) { return item.occurrence == occurrence; });
+    if (node == stage.nodes.end() || !node->canvas_bounds ||
+        !node->key.address.composition_instances.empty() ||
+        node->authored.record != std::variant<core::StageId, core::CompositionId>{stage.stage})
+        return false;
+    const auto pose = std::ranges::find_if(output.evaluated_nodes, [&](const auto& evaluated) {
+        return evaluated.occurrence == occurrence;
+    });
+    const auto view =
+        core::canvas_view_matrix(output.projection, output.camera_world, output.viewport,
+                                 node->canvas.zpos, node->canvas.zzoom);
+    if (!view || pose == output.evaluated_nodes.end())
+        return false;
+    const auto inverse = core::inverse_affine(core::multiply(*view, pose->transform.world));
+    const auto bounds = displayed_bounds(occurrence, generation).value_or(*node->canvas_bounds);
+    if (!inverse || !resize_canvas_rect(bounds, corner, {}, normalized))
+        return false;
+    m_resize = Resize{{node->authored, occurrence, bounds},
+                      bounds,
+                      pointer,
+                      *inverse,
+                      corner,
+                      generation,
+                      normalized};
+    return true;
+}
+
+std::optional<ViewportEditOverlay::BoundsSample>
+ViewportEditOverlay::bounds_sample(std::uint64_t generation) const
+{
+    return m_resize && m_resize->generation == generation ? std::optional{m_resize->sample}
+                                                          : std::nullopt;
+}
+
+std::optional<Rect> ViewportEditOverlay::displayed_bounds(core::StageOccurrenceId occurrence,
+                                                          std::uint64_t generation) const
+{
+    if (const auto active = bounds_sample(generation); active && active->occurrence == occurrence)
+        return active->bounds;
+    for (auto it = m_released.rbegin(); it != m_released.rend(); ++it)
+        if (it->generation == generation && it->bounds && it->bounds->occurrence == occurrence)
+            return it->bounds->bounds;
+    return std::nullopt;
+}
+
+std::optional<ViewportEditOverlay::BoundsSample>
+ViewportEditOverlay::promote_bounds(std::string id, std::uint64_t generation)
+{
+    auto resize = std::exchange(m_resize, std::nullopt);
+    if (!resize || resize->generation != generation || resize->sample.bounds == resize->original ||
+        id.empty() || std::ranges::any_of(m_released, [&](const auto& entry) {
+            return entry.id == id || entry.generation != generation;
+        }))
+        return std::nullopt;
+    m_released.push_back({std::move(id), generation, {}, resize->sample});
+    return resize->sample;
 }
 
 bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
@@ -288,7 +576,7 @@ bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
                                            core::StageOccurrenceId occurrence, Vec2 pointer,
                                            std::uint64_t generation, EditOperation operation)
 {
-    if (m_drag || stage.space != core::StageSpace::World3D || stage.key != output.stage ||
+    if (dragging() || stage.space != core::StageSpace::World3D || stage.key != output.stage ||
         !output.viewport.contains(pointer))
         return false;
     const auto node = std::ranges::find_if(
@@ -320,29 +608,55 @@ bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
     const auto hit = plane_hit(output, pointer, anchor, normal);
     if (!hit && operation.tool == EditTool::Move)
         return false;
-    m_drag.emplace(Drag{{node->authored, occurrence, local.position},
-                        local.position,
-                        local,
-                        pointer,
-                        *inverse,
-                        generation,
-                        operation,
-                        output.viewport.height,
-                        output,
-                        anchor,
-                        normal,
-                        hit.value_or(anchor),
-                        parent});
+    m_drags.push_back(Drag{{node->authored, occurrence, local.position},
+                           local.position,
+                           local,
+                           pointer,
+                           *inverse,
+                           generation,
+                           operation,
+                           output.viewport.height,
+                           output,
+                           anchor,
+                           normal,
+                           hit.value_or(anchor),
+                           parent});
     return true;
 }
 
 bool ViewportEditOverlay::update(Vec2 pointer, std::uint64_t generation)
 {
-    if (!m_drag || m_drag->generation != generation) {
+    if (m_resize) {
+        if (m_resize->generation != generation) {
+            cancel();
+            return false;
+        }
+        const auto delta = core::transform_vector(
+            m_resize->reference_to_local,
+            {pointer.x - m_resize->start.x, pointer.y - m_resize->start.y, 0});
+        const auto bounds = resize_canvas_rect(m_resize->original, m_resize->corner,
+                                               {delta.x, delta.y}, m_resize->normalized);
+        if (!bounds)
+            return false;
+        m_resize->sample.bounds = *bounds;
+        return true;
+    }
+    if (m_drags.empty() || m_drags.front().generation != generation) {
         cancel();
         return false;
     }
-    auto& d = *m_drag;
+    if (m_drags.size() == 1)
+        return update_drag(m_drags.front(), pointer);
+    auto candidate = m_drags;
+    for (auto& drag : candidate)
+        if (!update_drag(drag, pointer))
+            return false;
+    m_drags = std::move(candidate);
+    return true;
+}
+
+bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer)
+{
     const auto dx = pointer.x - d.start.x;
     const auto dy = pointer.y - d.start.y;
     if (!std::isfinite(dx) || !std::isfinite(dy) || d.viewport_height <= 0)
@@ -417,56 +731,92 @@ bool ViewportEditOverlay::update(Vec2 pointer, std::uint64_t generation)
     const Vec3 position = add(d.original, delta);
     if (!finite(position))
         return false;
-    m_drag->move.position = position;
+    d.move.position = position;
     return true;
+}
+
+core::TransformOverride ViewportEditOverlay::sample_drag(const Drag& drag)
+{
+    core::TransformOverride transform;
+    switch (drag.operation.tool) {
+    case EditTool::Move:
+        transform.position = drag.move.position;
+        break;
+    case EditTool::Rotate:
+        transform.rotation = drag.rotation;
+        break;
+    case EditTool::Scale:
+        transform.scale = drag.move.scale;
+        break;
+    }
+    return transform;
 }
 
 core::StageTransformSamples ViewportEditOverlay::samples(std::uint64_t generation) const
 {
-    if (!m_drag || m_drag->generation != generation)
-        return {};
-    core::TransformOverride transform;
-    switch (m_drag->operation.tool) {
-    case EditTool::Move:
-        transform.position = m_drag->move.position;
-        break;
-    case EditTool::Rotate:
-        transform.rotation = m_drag->rotation;
-        break;
-    case EditTool::Scale:
-        transform.scale = m_drag->move.scale;
-        break;
-    }
-    return {{m_drag->move.occurrence, transform}};
+    core::StageTransformSamples result;
+    for (const auto& drag : m_drags)
+        if (drag.generation == generation)
+            result.emplace(drag.move.occurrence, sample_drag(drag));
+    return result;
+}
+
+std::vector<ViewportEditOverlay::GroupSample>
+ViewportEditOverlay::group_samples(std::uint64_t generation) const
+{
+    std::vector<GroupSample> result;
+    for (const auto& drag : m_drags)
+        if (drag.generation == generation)
+            result.push_back({drag.move.source, drag.move.occurrence, sample_drag(drag)});
+    return result;
+}
+
+bool ViewportEditOverlay::changed(const Drag& drag)
+{
+    return drag.move.position != drag.original ||
+           (drag.rotation && *drag.rotation != drag.original_transform.rotation) ||
+           (drag.move.scale && *drag.move.scale != drag.original_transform.scale);
 }
 
 std::optional<ViewportEditOverlay::Move> ViewportEditOverlay::release(std::uint64_t generation)
 {
-    auto drag = std::exchange(m_drag, std::nullopt);
-    if (!drag || drag->generation != generation ||
-        (drag->move.position == drag->original &&
-         (!drag->rotation || *drag->rotation == drag->original_transform.rotation) &&
-         (!drag->move.scale || *drag->move.scale == drag->original_transform.scale)))
+    auto drags = std::exchange(m_drags, {});
+    if (drags.size() != 1 || drags.front().generation != generation || !changed(drags.front()))
         return std::nullopt;
-    return std::move(drag->move);
+    return std::move(drags.front().move);
 }
 
 std::optional<core::TransformOverride> ViewportEditOverlay::promote(std::string id,
                                                                     std::uint64_t generation)
 {
+    if (m_drags.size() != 1) {
+        cancel();
+        return std::nullopt;
+    }
+    auto group = promote_group(std::move(id), generation);
+    return group.empty() ? std::nullopt : std::optional{group.front().transform};
+}
+
+std::vector<ViewportEditOverlay::GroupSample>
+ViewportEditOverlay::promote_group(std::string id, std::uint64_t generation)
+{
     if (id.empty() || std::ranges::any_of(m_released, [&](const auto& entry) {
             return entry.id == id || entry.generation != generation;
         })) {
         cancel();
-        return std::nullopt;
+        return {};
     }
-    auto sampled = samples(generation);
-    auto move = release(generation);
-    if (!move)
-        return std::nullopt;
-    const auto& [occurrence, transform] = *sampled.begin();
-    m_released.push_back({std::move(id), generation, move->source, occurrence, transform});
-    return transform;
+    auto drags = std::exchange(m_drags, {});
+    std::vector<GroupSample> result;
+    for (const auto& drag : drags) {
+        if (drag.generation != generation)
+            return {};
+        if (changed(drag))
+            result.push_back({drag.move.source, drag.move.occurrence, sample_drag(drag)});
+    }
+    if (!result.empty())
+        m_released.push_back({std::move(id), generation, result});
+    return result;
 }
 
 std::optional<core::StageTransformSamples>
@@ -493,7 +843,8 @@ ViewportEditOverlay::samples_after_retirement(std::uint64_t generation,
         const auto& entry = m_released[i];
         if (entry.generation != generation)
             return std::nullopt;
-        compose(entry.occurrence, entry.transform);
+        for (const auto& sample : entry.samples)
+            compose(sample.occurrence, sample.transform);
     }
     for (const auto& [occurrence, sample] : samples(generation))
         compose(occurrence, sample);
@@ -529,7 +880,8 @@ bool ViewportEditOverlay::rebind(const core::StageSnapshot& snapshot, std::uint6
         return false;
     auto released = m_released;
     released.erase(released.begin(), released.begin() + retired.size());
-    auto drag = m_drag;
+    auto drags = m_drags;
+    auto resize = m_resize;
     const auto resolve =
         [&](const core::AuthoredStageNodeId& source) -> std::optional<core::StageOccurrenceId> {
         std::optional<core::StageOccurrenceId> occurrence;
@@ -543,21 +895,37 @@ bool ViewportEditOverlay::rebind(const core::StageSnapshot& snapshot, std::uint6
         return occurrence;
     };
     for (auto& entry : released) {
-        auto occurrence = resolve(entry.source);
-        if (!occurrence)
-            return false;
-        entry.occurrence = *occurrence;
+        for (auto& sample : entry.samples) {
+            auto occurrence = resolve(sample.source);
+            if (!occurrence)
+                return false;
+            sample.occurrence = *occurrence;
+        }
+        if (entry.bounds) {
+            auto occurrence = resolve(entry.bounds->source);
+            if (!occurrence)
+                return false;
+            entry.bounds->occurrence = *occurrence;
+        }
         entry.generation = next;
     }
-    if (drag) {
-        auto occurrence = resolve(drag->move.source);
-        if (!occurrence || drag->generation != previous)
+    for (auto& drag : drags) {
+        auto occurrence = resolve(drag.move.source);
+        if (!occurrence || drag.generation != previous)
             return false;
-        drag->move.occurrence = *occurrence;
-        drag->generation = next;
+        drag.move.occurrence = *occurrence;
+        drag.generation = next;
+    }
+    if (resize) {
+        auto occurrence = resolve(resize->sample.source);
+        if (!occurrence || resize->generation != previous)
+            return false;
+        resize->sample.occurrence = *occurrence;
+        resize->generation = next;
     }
     m_released = std::move(released);
-    m_drag = std::move(drag);
+    m_drags = std::move(drags);
+    m_resize = std::move(resize);
     return true;
 }
 

@@ -29,6 +29,7 @@ export interface StageViewportEditConfig {
   revision: string;
   nodePath: string[];
   selectionPath?: string[];
+  selectionPaths?: string[][];
   tool?: 'move' | 'rotate' | 'scale';
   axis?: 'free' | 'x' | 'y' | 'z';
   hostInput?: boolean;
@@ -47,6 +48,7 @@ export type StageViewportInput = {
       button: number;
       buttons: number;
       shiftKey: boolean;
+      spaceKey?: boolean;
     }
   | { kind: 'wheel'; point: [number, number]; delta: number }
   | { kind: 'fly'; delta: [number, number, number] }
@@ -59,6 +61,11 @@ export type ViewportTransform = {
   scale?: [number, number, number];
 };
 
+export type ViewportBounds = { x: number; y: number; width: number; height: number };
+export type ViewportGestureIntent =
+  | { kind: 'group'; transforms: { nodePath: string[]; transform: ViewportTransform }[] }
+  | { kind: 'bounds'; bounds: ViewportBounds };
+
 export type StageViewportDragEvent = {
   version: 1;
   type: 'stage-viewport-drag';
@@ -66,10 +73,22 @@ export type StageViewportDragEvent = {
   routeId: string;
   dragId: string;
 } & (
-  | { phase: 'begin'; nodePath?: string[] }
+  | { phase: 'begin'; nodePath?: string[]; nodePaths?: never; intentKind?: 'bounds' }
+  | { phase: 'begin'; nodePaths: string[][]; nodePath?: never; intentKind: 'group' }
   | { phase: 'cancel' }
-  | { phase: 'update' | 'release'; position: [number, number, number]; transform?: never }
-  | { phase: 'update' | 'release'; transform: ViewportTransform; position?: never }
+  | {
+      phase: 'update' | 'release';
+      position: [number, number, number];
+      transform?: never;
+      intent?: never;
+    }
+  | { phase: 'update' | 'release'; transform: ViewportTransform; position?: never; intent?: never }
+  | {
+      phase: 'update' | 'release';
+      intent: ViewportGestureIntent;
+      position?: never;
+      transform?: never;
+    }
 );
 
 export type StageViewportSelectionEvent = {
@@ -78,8 +97,67 @@ export type StageViewportSelectionEvent = {
   configurationId: string;
   routeId: string;
   selectionPath: string[];
+  selectionPaths?: string[][];
 };
 export type StageViewportEvent = StageViewportDragEvent | StageViewportSelectionEvent;
+
+function isViewportPath(value: unknown, allowComposition = false): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= 128 &&
+    value.every(
+      (id) =>
+        typeof id === 'string' &&
+        (/^[a-z][a-z0-9-]*$/.test(id) || (allowComposition && id === 'composition:')),
+    )
+  );
+}
+
+function isViewportPaths(value: unknown, allowComposition = false): value is string[][] {
+  return (
+    Array.isArray(value) &&
+    value.length <= 8192 &&
+    value.every((path) => isViewportPath(path, allowComposition)) &&
+    new Set(value.map((path) => JSON.stringify(path))).size === value.length
+  );
+}
+
+function isViewportBounds(value: unknown): value is ViewportBounds {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 4 &&
+    ['x', 'y', 'width', 'height'].every(
+      (key) => typeof value[key] === 'number' && Number.isFinite(value[key]),
+    ) &&
+    (value.width as number) > 0 &&
+    (value.height as number) > 0
+  );
+}
+
+function isViewportGestureIntent(value: unknown): value is ViewportGestureIntent {
+  if (!isRecord(value) || Object.keys(value).length !== 2) return false;
+  if (value.kind === 'bounds') return isViewportBounds(value.bounds);
+  if (
+    value.kind !== 'group' ||
+    !Array.isArray(value.transforms) ||
+    !value.transforms.length ||
+    value.transforms.length > 8192
+  )
+    return false;
+  return (
+    value.transforms.every(
+      (entry) =>
+        isRecord(entry) &&
+        Object.keys(entry).length === 2 &&
+        isViewportPath(entry.nodePath) &&
+        isViewportTransform(entry.transform) &&
+        entry.transform.position !== undefined,
+    ) &&
+    new Set(value.transforms.map((entry) => JSON.stringify(entry.nodePath))).size ===
+      value.transforms.length
+  );
+}
 
 function isStageViewportEditConfig(value: unknown): value is StageViewportEditConfig {
   return (
@@ -98,6 +176,7 @@ function isStageViewportEditConfig(value: unknown): value is StageViewportEditCo
           (id) => typeof id === 'string' && (id === 'composition:' || /^[a-z][a-z0-9-]*$/.test(id)),
         ))) &&
     (value.hostInput === undefined || typeof value.hostInput === 'boolean') &&
+    (value.selectionPaths === undefined || isViewportPaths(value.selectionPaths, true)) &&
     (value.tool === undefined ||
       (typeof value.tool === 'string' && ['move', 'rotate', 'scale'].includes(value.tool))) &&
     (value.axis === undefined ||
@@ -2714,7 +2793,11 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
         value.selectionPath.length <= 128 &&
         value.selectionPath.every(
           (id) => typeof id === 'string' && (id === 'composition:' || /^[a-z][a-z0-9-]*$/.test(id)),
-        )
+        ) &&
+        (value.selectionPaths === undefined ||
+          (isViewportPaths(value.selectionPaths, true) &&
+            JSON.stringify(value.selectionPaths.at(-1) ?? []) ===
+              JSON.stringify(value.selectionPath)))
       );
     case 'stage-viewport-drag':
       return (
@@ -2722,17 +2805,24 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
         typeof value.routeId === 'string' &&
         typeof value.dragId === 'string' &&
         ((value.phase === 'begin' &&
-          (value.nodePath === undefined ||
-            (Array.isArray(value.nodePath) &&
-              value.nodePath.length > 0 &&
-              value.nodePath.length <= 128 &&
-              value.nodePath.every(
-                (id) => typeof id === 'string' && /^[a-z][a-z0-9-]*$/.test(id),
-              )))) ||
+          ((value.intentKind === 'group' &&
+            value.nodePath === undefined &&
+            isViewportPaths(value.nodePaths) &&
+            value.nodePaths.length > 1) ||
+            ((value.intentKind === undefined || value.intentKind === 'bounds') &&
+              value.nodePaths === undefined &&
+              (value.nodePath === undefined || isViewportPath(value.nodePath))))) ||
           value.phase === 'cancel' ||
           ((value.phase === 'update' || value.phase === 'release') &&
-            ((value.transform === undefined && isFiniteVec3(value.position)) ||
-              (value.position === undefined && isViewportTransform(value.transform)))))
+            ((value.intent === undefined &&
+              value.transform === undefined &&
+              isFiniteVec3(value.position)) ||
+              (value.intent === undefined &&
+                value.position === undefined &&
+                isViewportTransform(value.transform)) ||
+              (value.position === undefined &&
+                value.transform === undefined &&
+                isViewportGestureIntent(value.intent)))))
       );
     case 'ready':
       return (

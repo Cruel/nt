@@ -685,8 +685,19 @@ cancel the active gesture without discarding already released transforms.
 Save and close barriers await released commands before inspecting dirty state;
 Undo and Redo additionally clear speculative samples before history traversal.
 
-Workspace navigation uses view-only camera overrides: middle-drag pans,
-wheel zooms, right-drag orbits a World selection, and Shift+right-drag looks
+Canvas2D selection additionally supports Shift-toggle and a native marquee over
+projected bounds. Selection events carry ordered occurrence paths; the last
+path identifies the Inspector selection. A group begin binds the full selection,
+and its tagged group release carries one position edit per selected hierarchy
+root. The native overlay validates every selected member before moving anything,
+including members whose ancestors are also selected. CommandBus submits the
+root edits as one atomic patch. A bounded direct node can instead emit a tagged
+bounds intent from one of four projected corner handles. Bounds edits retain
+their speculative outline and Inspector sample until full focused-document
+admission retires the release; they are not certified transform-only deltas.
+
+Workspace navigation uses view-only camera overrides: middle-drag or Space+drag pans,
+Canvas wheel zoom anchors the point under the cursor, right-drag orbits a World selection, and Shift+right-drag looks
 around. WASD/QE fly movement works when the World viewport has keyboard focus.
 Reset view clears the disposable workspace
 camera. Workspace camera views follow stable authored camera addresses within

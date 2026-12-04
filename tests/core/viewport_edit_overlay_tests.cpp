@@ -7,11 +7,16 @@ using namespace noveltea;
 using namespace noveltea::core;
 using Catch::Approx;
 using noveltea::editor_preview::authored_euler;
+using noveltea::editor_preview::BoundsCorner;
 using noveltea::editor_preview::EditAxis;
 using noveltea::editor_preview::EditTool;
+using noveltea::editor_preview::marquee_canvas_nodes;
 using noveltea::editor_preview::navigate_workspace;
 using noveltea::editor_preview::pick_viewport_node;
+using noveltea::editor_preview::project_canvas_bounds;
+using noveltea::editor_preview::project_canvas_point;
 using noveltea::editor_preview::project_world_point;
+using noveltea::editor_preview::resize_canvas_rect;
 using noveltea::editor_preview::ViewportEditOverlay;
 using noveltea::editor_preview::ViewportPickOutput;
 using noveltea::editor_preview::WorkspaceCameraAction;
@@ -52,6 +57,66 @@ struct Fixture {
     }
 };
 } // namespace
+
+TEST_CASE("Canvas marquee and bounds resize share projected authored geometry", "[viewport-edit]")
+{
+    Fixture fixture;
+    const auto& snapshot = fixture.occurrences.snapshot();
+    auto stage = snapshot.stages.front();
+    auto& node = *std::ranges::find_if(stage.nodes, [](const auto& n) {
+        return n.authored.path == StageNodePath{id<StageNodeId>("instance")};
+    });
+    node.canvas_bounds = Rect{40, 40, 10, 10};
+    const auto output =
+        evaluate_canvas_output(stage, snapshot.outputs.front(), {0, 0, 100, 100}, {});
+    REQUIRE(output);
+    const auto outline = project_canvas_bounds(output.value(), node, *node.canvas_bounds);
+    REQUIRE(outline);
+    const auto hits = marquee_canvas_nodes(stage, output.value(), {28, 28}, {52, 52});
+    CHECK(std::ranges::find(hits, node.occurrence) != hits.end());
+    const auto misses = marquee_canvas_nodes(stage, output.value(), {80, 80}, {90, 90});
+    CHECK(std::ranges::find(misses, node.occurrence) == misses.end());
+    ViewportEditOverlay overlay;
+    const auto start = (*outline)[2];
+    REQUIRE(overlay.begin_canvas_resize(stage, output.value(), node.occurrence, start,
+                                        BoundsCorner::SouthEast, 1));
+    REQUIRE(overlay.update({start.x + 10, start.y + 10}, 1));
+    const auto release = overlay.promote_bounds("bounds", 1);
+    REQUIRE(release);
+    CHECK(release->bounds == Rect{40, 40, 15, 15});
+    CHECK(overlay.displayed_bounds(node.occurrence, 1) == release->bounds);
+    REQUIRE(overlay.begin_canvas_resize(stage, output.value(), node.occurrence, start,
+                                        BoundsCorner::SouthEast, 1));
+    REQUIRE(overlay.update({start.x + 10, start.y}, 1));
+    REQUIRE(overlay.bounds_sample(1));
+    CHECK(overlay.bounds_sample(1)->bounds == Rect{40, 40, 20, 15});
+    overlay.cancel();
+    CHECK(overlay.displayed_bounds(node.occurrence, 1) == release->bounds);
+    overlay.retire_prefix(1);
+    CHECK_FALSE(overlay.displayed_bounds(node.occurrence, 1));
+}
+
+TEST_CASE("All four bounds corners preserve the opposite corner and clamp normalized extents",
+          "[viewport-edit]")
+{
+    const Rect original{.25f, .25f, .5f, .5f};
+    CHECK(resize_canvas_rect(original, BoundsCorner::NorthWest, {-1, -1}, true) ==
+          Rect{0, 0, .75f, .75f});
+    CHECK(resize_canvas_rect(original, BoundsCorner::NorthEast, {1, -1}, true) ==
+          Rect{.25f, 0, .75f, .75f});
+    CHECK(resize_canvas_rect(original, BoundsCorner::SouthWest, {-1, 1}, true) ==
+          Rect{0, .25f, .75f, .75f});
+    CHECK(resize_canvas_rect(original, BoundsCorner::SouthEast, {1, 1}, true) ==
+          Rect{.25f, .25f, .75f, .75f});
+    for (const auto corner : {BoundsCorner::NorthWest, BoundsCorner::NorthEast,
+                              BoundsCorner::SouthWest, BoundsCorner::SouthEast}) {
+        const auto clamped = resize_canvas_rect(original, corner, {10, 10}, true);
+        REQUIRE(clamped);
+        CHECK(clamped->width > 0);
+        CHECK(clamped->height > 0);
+        CHECK(resize_canvas_rect(original, corner, {}, true) == original);
+    }
+}
 
 TEST_CASE("Native viewport selects visible visuals through missed foreground outputs",
           "[viewport-edit]")
@@ -228,6 +293,101 @@ TEST_CASE("Native viewport rejects inherited, canceled and superseded moves", "[
     overlay.cancel();
     CHECK(overlay.samples(3).empty());
     CHECK_FALSE(overlay.release(3));
+}
+
+TEST_CASE("Canvas group moves publish and retire as a single speculative release",
+          "[viewport-edit]")
+{
+    Fixture fixture;
+    const auto& snapshot = fixture.occurrences.snapshot();
+    const auto& stage = snapshot.stages.front();
+    const auto* child = fixture.occurrences.resolve(fixture.child);
+    const auto* inherited = fixture.occurrences.resolve(fixture.inherited);
+    REQUIRE(child);
+    REQUIRE(inherited);
+    const auto evaluate = [&](const StageTransformSamples& samples = {}) {
+        return evaluate_canvas_output(stage, snapshot.outputs.front(), {0, 0, 100, 100}, {}, {},
+                                      samples);
+    };
+    const auto base = evaluate();
+    REQUIRE(base);
+    const auto other = std::ranges::find_if(stage.nodes, [](const auto& node) {
+        return node.authored.path.size() == 1 && node.authored.path.front().text() == "instance";
+    });
+    REQUIRE(other != stage.nodes.end());
+    ViewportEditOverlay overlay;
+    const std::array invalid{child->occurrence, inherited->occurrence};
+    CHECK_FALSE(overlay.begin_canvas_group_move(stage, base.value(), invalid, {50, 50}, 7));
+    CHECK_FALSE(overlay.dragging());
+    CHECK(overlay.displayed_samples(7).empty());
+    const std::array selected{child->occurrence, other->occurrence};
+    REQUIRE(overlay.begin_canvas_group_move(stage, base.value(), selected, {50, 50}, 7));
+    REQUIRE(overlay.update({70, 60}, 7));
+    const auto release = overlay.promote_group("group", 7);
+    REQUIRE(release.size() == 2);
+    const auto samples = overlay.displayed_samples(7);
+    REQUIRE(samples.size() == 2);
+    CHECK(samples.at(child->occurrence).position->x == Approx(5.5));
+    CHECK(samples.at(child->occurrence).position->y == Approx(2.5));
+    CHECK(samples.at(other->occurrence).position->x == Approx(10));
+    CHECK(samples.at(other->occurrence).position->y == Approx(5));
+    const auto next = evaluate(samples);
+    REQUIRE(next);
+    REQUIRE(overlay.begin_canvas_group_move(stage, next.value(), selected, {70, 60}, 7));
+    REQUIRE(overlay.update({80, 65}, 7));
+    REQUIRE(overlay.promote_group("next", 7).size() == 2);
+    const auto both = overlay.displayed_samples(7);
+    REQUIRE(overlay.rebind(snapshot, 7, 8, {"group"}));
+    CHECK(overlay.displayed_samples(8) == both);
+    REQUIRE(overlay.discard_from("next"));
+    CHECK(overlay.displayed_samples(8).empty());
+}
+
+TEST_CASE("Canvas group move never translates a selected descendant twice", "[viewport-edit]")
+{
+    Fixture fixture;
+    const auto& snapshot = fixture.occurrences.snapshot();
+    const auto& stage = snapshot.stages.front();
+    const auto* child = fixture.occurrences.resolve(fixture.child);
+    REQUIRE(child);
+    REQUIRE(child->parent);
+    const auto output =
+        evaluate_canvas_output(stage, snapshot.outputs.front(), {0, 0, 100, 100}, {});
+    REQUIRE(output);
+    const std::array selected{*child->parent, child->occurrence};
+    ViewportEditOverlay overlay;
+    REQUIRE(overlay.begin_canvas_group_move(stage, output.value(), selected, {50, 50}, 7));
+    REQUIRE(overlay.update({70, 60}, 7));
+    const auto samples = overlay.samples(7);
+    REQUIRE(samples.size() == 1);
+    CHECK(samples.contains(*child->parent));
+    overlay.cancel();
+    CHECK(overlay.displayed_samples(7).empty());
+}
+
+TEST_CASE("Canvas drop projection and workspace zoom use the same reference point",
+          "[viewport-edit]")
+{
+    Fixture fixture;
+    const auto& snapshot = fixture.occurrences.snapshot();
+    const auto& stage = snapshot.stages.front();
+    const auto output =
+        evaluate_canvas_output(stage, snapshot.outputs.front(), {10, 20, 100, 100}, {});
+    REQUIRE(output);
+    auto frame = output.value();
+    const Vec2 cursor{35, 95};
+    const auto before = project_canvas_point(frame, cursor);
+    REQUIRE(before);
+    CHECK_FALSE(project_canvas_point(frame, {0, 0}));
+    StageViewOverride view{frame.projection, frame.camera_world};
+    REQUIRE(navigate_workspace(view, frame.viewport, WorkspaceCameraAction::Zoom,
+                               {0, 0, std::log(2.0f)}, std::nullopt, cursor));
+    frame.projection = std::get<Canvas2D>(view.projection);
+    frame.camera_world = view.world;
+    const auto after = project_canvas_point(frame, cursor);
+    REQUIRE(after);
+    CHECK(after->x == Approx(before->x));
+    CHECK(after->y == Approx(before->y));
 }
 
 TEST_CASE("Released viewport overlays compose in FIFO order over the displayed pose",

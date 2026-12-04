@@ -10,7 +10,11 @@ import { applyJsonPatch } from '@/project/json-patch';
 import { getJsonAtPointer } from '@/project/json-pointer';
 import { toJsonValue } from '@/project/json-value';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
-import type { StageViewportEditConfig, ViewportTransform } from '../../shared/preview-protocol';
+import type {
+  StageViewportEditConfig,
+  ViewportTransform,
+  ViewportGestureIntent,
+} from '../../shared/preview-protocol';
 import type { AppliedPreviewDocumentResult } from '../../shared/focused-preview-contracts';
 import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import type { StageOverlayRetirement } from '@/preview/focused-preview-coordinator';
@@ -115,7 +119,14 @@ describe('Stage editor viewport command boundary', () => {
       data: {
         kind: 'stage',
         space: 'canvas-2d',
-        nodes: [{ id: 'sprite', transform: { position: [0, 0, 0] } }],
+        nodes: [
+          {
+            id: 'sprite',
+            transform: { position: [0, 0, 0] },
+            bounds: { x: 0, y: 0, width: 10, height: 10 },
+          },
+          { id: 'other', transform: { position: [1, 2, 0] } },
+        ],
       },
     };
     let nativeDocument = toJsonValue(project);
@@ -194,9 +205,12 @@ describe('Stage editor viewport command boundary', () => {
     dragId: string,
     event:
       | { phase: 'begin'; nodePath?: string[] }
+      | { phase: 'begin'; nodePaths: string[][]; intentKind: 'group' }
+      | { phase: 'begin'; nodePath: string[]; intentKind: 'bounds' }
       | { phase: 'cancel' }
       | { phase: 'update' | 'release'; position: [number, number, number] }
-      | { phase: 'update' | 'release'; transform: ViewportTransform },
+      | { phase: 'update' | 'release'; transform: ViewportTransform }
+      | { phase: 'update' | 'release'; intent: ViewportGestureIntent },
   ) {
     dispatchStageViewportEvent(config.routeId, {
       version: 1,
@@ -207,6 +221,121 @@ describe('Stage editor viewport command boundary', () => {
       ...event,
     });
   }
+
+  it('commits a marquee group and a consecutive bounds resize as separate atomic history entries', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    host.deferApply = true;
+    const patch = vi.mocked(window.noveltea.nativeProjectPatch);
+    const original = patch.getMockImplementation()!;
+    let acknowledge!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      acknowledge = resolve;
+    });
+    patch.mockImplementationOnce(async (...args) => {
+      await gate;
+      return original(...args);
+    });
+    act(() => {
+      dispatchStageViewportEvent(config.routeId, {
+        version: 1,
+        type: 'stage-viewport-selection',
+        routeId: config.routeId,
+        configurationId: config.configurationId,
+        selectionPath: ['other'],
+        selectionPaths: [['sprite'], ['other']],
+      });
+    });
+    expect(screen.getByRole('button', { name: 'sprite' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+    expect(screen.getByRole('button', { name: 'other' }).getAttribute('aria-pressed')).toBe('true');
+    const group: ViewportGestureIntent = {
+      kind: 'group',
+      transforms: [
+        { nodePath: ['sprite'], transform: { position: [10, 0, 0] } },
+        { nodePath: ['other'], transform: { position: [11, 2, 0] } },
+      ],
+    };
+    const bounds = { x: 0, y: 0, width: 30, height: 20 };
+    act(() => {
+      emit(config, 'group', {
+        phase: 'begin',
+        intentKind: 'group',
+        nodePaths: [['sprite'], ['other']],
+      });
+      emit(config, 'group', { phase: 'release', intent: group });
+    });
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    act(() => {
+      emit(config, 'resize', { phase: 'begin', intentKind: 'bounds', nodePath: ['sprite'] });
+      emit(config, 'resize', { phase: 'update', intent: { kind: 'bounds', bounds } });
+    });
+    expect(screen.getByText('0, 0, 30, 20')).toBeTruthy();
+    expect(patch).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      emit(config, 'resize', { phase: 'release', intent: { kind: 'bounds', bounds } });
+      acknowledge();
+      await flushSpeculativeGestures();
+    });
+    expect(patch.mock.calls.map((call) => call[1])).toEqual([0, 1]);
+    expect(patch.mock.calls[0]?.[2]).toHaveLength(2);
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+    expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([10, 0, 0]);
+    expect(
+      getJsonAtPointer(
+        useProjectStore.getState().document,
+        '/stages/hall/data/nodes/1/transform/position',
+      ),
+    ).toEqual([11, 2, 0]);
+    expect(
+      getJsonAtPointer(useProjectStore.getState().document, '/stages/hall/data/nodes/0/bounds'),
+    ).toEqual(bounds);
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([0, 0, 0]);
+    expect(
+      getJsonAtPointer(
+        useProjectStore.getState().document,
+        '/stages/hall/data/nodes/1/transform/position',
+      ),
+    ).toEqual([1, 2, 0]);
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(
+      getJsonAtPointer(useProjectStore.getState().document, '/stages/hall/data/nodes/0/bounds'),
+    ).toEqual(bounds);
+  });
+
+  it('rejects a group with a missing member without a partial native patch', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    await act(async () => {
+      emit(config, 'group', {
+        phase: 'begin',
+        intentKind: 'group',
+        nodePaths: [['sprite'], ['other']],
+      });
+      emit(config, 'group', {
+        phase: 'release',
+        intent: {
+          kind: 'group',
+          transforms: [{ nodePath: ['sprite'], transform: { position: [10, 0, 0] } }],
+        },
+      });
+      await flushSpeculativeGestures();
+    });
+    expect(window.noveltea.nativeProjectPatch).not.toHaveBeenCalled();
+    expect(useCommandStore.getState().history.entries).toHaveLength(0);
+  });
 
   it('streams Inspector readouts, commits release once and cancels before history Undo', async () => {
     render(<StageEditor tab={tab} />);
@@ -499,7 +628,9 @@ describe('Stage editor viewport command boundary', () => {
     const nodes = () =>
       getJsonAtPointer(useProjectStore.getState().document, '/stages/hall/data/nodes');
     fireEvent.click(screen.getByRole('button', { name: 'Add root' }));
-    await waitFor(() => expect(nodes()).toMatchObject([{ id: 'sprite' }, { id: 'group' }]));
+    await waitFor(() =>
+      expect(nodes()).toMatchObject([{ id: 'sprite' }, { id: 'other' }, { id: 'group' }]),
+    );
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'group' })).toHaveAttribute('aria-pressed', 'true'),
     );
@@ -507,16 +638,21 @@ describe('Stage editor viewport command boundary', () => {
     await waitFor(() =>
       expect(nodes()).toMatchObject([
         { id: 'sprite' },
+        { id: 'other' },
         { id: 'group', children: [{ id: 'group' }] },
       ]),
     );
     fireEvent.click(screen.getAllByRole('button', { name: 'group' })[0]!);
     fireEvent.click(screen.getByRole('button', { name: 'Remove node' }));
-    await waitFor(() => expect(nodes()).toMatchObject([{ id: 'sprite' }]));
+    await waitFor(() => expect(nodes()).toMatchObject([{ id: 'sprite' }, { id: 'other' }]));
     await act(async () => {
       await useCommandStore.getState().undoAsync();
     });
-    expect(nodes()).toMatchObject([{ id: 'sprite' }, { id: 'group', children: [{ id: 'group' }] }]);
+    expect(nodes()).toMatchObject([
+      { id: 'sprite' },
+      { id: 'other' },
+      { id: 'group', children: [{ id: 'group' }] },
+    ]);
   });
 
   it('commits rotation and scale as independent undoable local transform changes', async () => {

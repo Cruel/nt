@@ -25,6 +25,28 @@ struct EditOperation {
 [[nodiscard]] Vec3 authored_euler(core::Quaternion rotation);
 [[nodiscard]] std::optional<Vec2> project_world_point(const core::WorldStageOutputFrame& output,
                                                       Vec3 world);
+[[nodiscard]] std::optional<Vec2> project_canvas_point(const core::CanvasStageOutputFrame& output,
+                                                       Vec2 reference);
+
+using CanvasOutline = std::array<Vec2, 4>;
+[[nodiscard]] std::optional<CanvasOutline>
+project_canvas_bounds(const core::CanvasStageOutputFrame& output,
+                      const core::MountedStageNode& node, Rect bounds);
+[[nodiscard]] std::vector<core::StageOccurrenceId>
+marquee_canvas_nodes(const core::MountedStage& stage, const core::CanvasStageOutputFrame& output,
+                     Vec2 start, Vec2 end);
+
+enum class BoundsCorner {
+    NorthWest,
+    NorthEast,
+    SouthWest,
+    SouthEast
+};
+
+// Resizing is in the selected node's local rectangle coordinates; the
+// opposite corner remains anchored. Room callers can constrain normalized rects.
+[[nodiscard]] std::optional<Rect> resize_canvas_rect(Rect original, BoundsCorner corner,
+                                                     Vec2 local_delta, bool normalized = false);
 
 struct ViewportPickOutput {
     const core::CanvasStageOutputFrame& canvas;
@@ -45,7 +67,8 @@ enum class WorkspaceCameraAction {
 };
 [[nodiscard]] bool navigate_workspace(core::StageViewOverride& view, Rect viewport,
                                       WorkspaceCameraAction action, Vec3 delta,
-                                      std::optional<Vec3> orbit_target = std::nullopt);
+                                      std::optional<Vec3> orbit_target = std::nullopt,
+                                      std::optional<Vec2> zoom_anchor = std::nullopt);
 
 // No authoring service or persisted state is owned by this layer. A gesture
 // is tied to the currently published focused document and its mounted node.
@@ -63,6 +86,27 @@ public:
                                          const core::CanvasStageOutputFrame& output,
                                          core::StageOccurrenceId occurrence, Vec2 pointer,
                                          std::uint64_t generation, EditOperation operation = {});
+    [[nodiscard]] bool begin_canvas_group_move(const core::MountedStage& stage,
+                                               const core::CanvasStageOutputFrame& output,
+                                               std::span<const core::StageOccurrenceId> occurrences,
+                                               Vec2 pointer, std::uint64_t generation,
+                                               EditAxis axis = EditAxis::Free);
+    struct BoundsSample {
+        core::AuthoredStageNodeId source;
+        core::StageOccurrenceId occurrence;
+        Rect bounds;
+    };
+    [[nodiscard]] bool begin_canvas_resize(const core::MountedStage& stage,
+                                           const core::CanvasStageOutputFrame& output,
+                                           core::StageOccurrenceId occurrence, Vec2 pointer,
+                                           BoundsCorner corner, std::uint64_t generation,
+                                           bool normalized = false);
+    [[nodiscard]] bool resizing() const noexcept { return m_resize.has_value(); }
+    [[nodiscard]] std::optional<BoundsSample> bounds_sample(std::uint64_t generation) const;
+    [[nodiscard]] std::optional<BoundsSample> promote_bounds(std::string id,
+                                                             std::uint64_t generation);
+    [[nodiscard]] std::optional<Rect> displayed_bounds(core::StageOccurrenceId occurrence,
+                                                       std::uint64_t generation) const;
     [[nodiscard]] bool begin_world_move(const core::MountedStage& stage,
                                         const core::WorldStageOutputFrame& output,
                                         core::StageOccurrenceId occurrence, Vec2 pointer,
@@ -72,6 +116,13 @@ public:
     [[nodiscard]] std::optional<Move> release(std::uint64_t generation);
     [[nodiscard]] std::optional<core::TransformOverride> promote(std::string id,
                                                                  std::uint64_t generation);
+    struct GroupSample {
+        core::AuthoredStageNodeId source;
+        core::StageOccurrenceId occurrence;
+        core::TransformOverride transform;
+    };
+    [[nodiscard]] std::vector<GroupSample> group_samples(std::uint64_t generation) const;
+    [[nodiscard]] std::vector<GroupSample> promote_group(std::string id, std::uint64_t generation);
     [[nodiscard]] core::StageTransformSamples displayed_samples(std::uint64_t generation) const;
     [[nodiscard]] std::optional<core::StageTransformSamples>
     samples_after_retirement(std::uint64_t generation, const std::vector<std::string>& ids) const;
@@ -84,16 +135,19 @@ public:
         cancel();
         m_released.clear();
     }
-    void cancel() noexcept { m_drag.reset(); }
-    [[nodiscard]] bool dragging() const noexcept { return m_drag.has_value(); }
+    void cancel() noexcept
+    {
+        m_drags.clear();
+        m_resize.reset();
+    }
+    [[nodiscard]] bool dragging() const noexcept { return !m_drags.empty() || resizing(); }
 
 private:
     struct Released {
         std::string id;
         std::uint64_t generation;
-        core::AuthoredStageNodeId source;
-        core::StageOccurrenceId occurrence;
-        core::TransformOverride transform;
+        std::vector<GroupSample> samples;
+        std::optional<BoundsSample> bounds;
     };
     std::vector<Released> m_released;
 
@@ -114,7 +168,20 @@ private:
         core::Mat4 reference_to_world = core::identity_matrix;
         std::optional<core::Quaternion> rotation;
     };
-    std::optional<Drag> m_drag;
+    [[nodiscard]] static bool update_drag(Drag& drag, Vec2 pointer);
+    [[nodiscard]] static core::TransformOverride sample_drag(const Drag& drag);
+    [[nodiscard]] static bool changed(const Drag& drag);
+    std::vector<Drag> m_drags;
+    struct Resize {
+        BoundsSample sample;
+        Rect original;
+        Vec2 start;
+        core::Mat4 reference_to_local;
+        BoundsCorner corner;
+        std::uint64_t generation;
+        bool normalized;
+    };
+    std::optional<Resize> m_resize;
 };
 
 } // namespace noveltea::editor_preview

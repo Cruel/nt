@@ -36,6 +36,7 @@
     let stageReleasedIds = [];
     let stageDragSequence = 0;
     let stageNavigation = null;
+    let stageSpaceDown = false;
     let stageLastPointer = [.5,.5];
     const stageDragTraceEnabled = typeof params !== 'undefined' && params.get('stageDragTrace') === '1';
     let stageTrace = null;
@@ -77,8 +78,10 @@
         version: protocolVersion, type: 'stage-viewport-drag',
         configurationId: drag.configurationId, routeId: drag.routeId,
         dragId: drag.dragId, phase,
-        ...(phase === 'begin' ? { nodePath: drag.nodePath } : {}),
-        ...(transform ? (Array.isArray(transform) ? { position: transform } : { transform }) : {}),
+        ...(phase === 'begin' ? (drag.nodePaths ? {nodePaths:drag.nodePaths,intentKind:'group'}
+          : { nodePath: drag.nodePath, ...(drag.intentKind ? {intentKind:drag.intentKind} : {}) }) : {}),
+        ...(transform ? (transform.kind ? {intent:transform}
+          : Array.isArray(transform) ? { position: transform } : { transform }) : {}),
       });
     }
 
@@ -122,7 +125,7 @@
         const config=configuration;
         const ok=Module.ccall('noveltea_viewport_edit_configure','number',
           ['string','string','string','string','string','string'],
-          config ? [config.projectInstanceId,config.recordId,config.revision,JSON.stringify(config.selectionPath || config.nodePath),config.tool||'move',config.axis||'free'] : ['','','','[]','move','free']);
+          config ? [config.projectInstanceId,config.recordId,config.revision,JSON.stringify(config.selectionPaths || config.selectionPath || config.nodePath),config.tool||'move',config.axis||'free'] : ['','','','[]','move','free']);
         if (!ok && config) throw new Error('Native Stage revision no longer matches the Edit configuration.');
       }
       stageEditConfiguration = configuration;
@@ -173,16 +176,44 @@
       return drag.moved;
     }
 
+    function stageSelectionPaths(config) {
+      const primary=config.selectionPath || config.nodePath;
+      return config.selectionPaths || (primary.length ? [primary] : []);
+    }
+
+    function stagePathEqual(a,b) {
+      return a.length===b.length && a.every((id,i)=>id===b[i]);
+    }
+
+    function publishStageSelection(paths) {
+      const config=stageEditConfiguration;
+      if (!config) return;
+      const primary=paths.at(-1) || [];
+      config.selectionPaths=paths;
+      config.selectionPath=primary;
+      config.nodePath=primary.includes('composition:') ? [] : primary;
+      Module.ccall('noveltea_viewport_edit_set_selection','number',['string'],[JSON.stringify(paths)]);
+      send({version:protocolVersion,type:'stage-viewport-selection',
+        configurationId:config.configurationId,routeId:config.routeId,
+        selectionPath:primary,selectionPaths:paths});
+    }
+
+    function stageMarquee(action,point) {
+      return Module.ccall('noveltea_viewport_edit_marquee','string',
+        ['string','number','number'],[action,...point]);
+    }
+
     function stagePointerDown(event) {
       if (!stageEditConfiguration || !previewActivityActive || !previewActivityVisible) return;
       if (!event.hostPoint) document.getElementById('canvas').focus({ preventScroll: true });
       event.preventDefault();
       event.stopImmediatePropagation();
       stageLastPointer=stagePointer(event);
-      if (!stageDrag && !stageNavigation && event.isPrimary && (event.button===1||event.button===2)) {
+      const spacePan=event.button===0 && (event.spaceKey || stageSpaceDown);
+      if (!stageDrag && !stageNavigation && event.isPrimary && (event.button===1||event.button===2||spacePan)) {
         stageNavigation={pointerId:event.pointerId,point:stageLastPointer,
           origin:stagePointerOrigin(event),
-          mode:event.button===1?'pan':event.shiftKey?'look':'orbit'};
+          button:event.button,mode:event.button===1||spacePan?'pan':event.shiftKey?'look':'orbit'};
         if (!event.hostPoint) document.getElementById('canvas').setPointerCapture(event.pointerId);
         beginStageTrace(event);
         return;
@@ -191,31 +222,73 @@
       const config = stageEditConfiguration;
       const [x, y] = stagePointer(event);
       let nodePath = config.nodePath;
+      let groupPaths;
+      const paths=stageSelectionPaths(config);
+      const pick=()=>{
+        const picked=Module.ccall('noveltea_viewport_edit_pick','string',['number','number'],[x,y]);
+        return picked ? JSON.parse(picked) : [];
+      };
+      const beginMarquee=()=>{
+        if (!stageMarquee('begin',[x,y])) return false;
+        stageNavigation={pointerId:event.pointerId,point:[x,y],origin:stagePointerOrigin(event),
+          button:0,mode:'marquee',additive:event.shiftKey===true};
+        if (!event.hostPoint) document.getElementById('canvas').setPointerCapture(event.pointerId);
+        return true;
+      };
+      if (event.shiftKey) {
+        const picked=pick();
+        if (!picked.length) { beginMarquee(); return; }
+        publishStageSelection(paths.some(path=>stagePathEqual(path,picked))
+          ? paths.filter(path=>!stagePathEqual(path,picked)) : [...paths,picked]);
+        return;
+      }
+      if (paths.length>1) {
+        const picked=pick();
+        if (picked.length && paths.some(path=>stagePathEqual(path,picked))) {
+          // A failed group admission must never fall back to moving just one member.
+          if (config.tool && config.tool!=='move') return;
+          if (!Module.ccall('noveltea_viewport_edit_begin_group','number',
+              ['number','number','string'],[x,y,config.axis||'free'])) return;
+          groupPaths=paths;
+        } else if (!picked.length) {
+          beginMarquee();
+          return;
+        } else {
+          nodePath=picked;
+          if (picked.includes('composition:')) {publishStageSelection([picked]);return;}
+        }
+      }
       const begin = (path) => path.length && Module.ccall('noveltea_viewport_edit_begin', 'number',
         ['string', 'string', 'string', 'string', 'number', 'number', 'string', 'string'],
         [config.projectInstanceId, config.recordId, config.revision, JSON.stringify(path), x, y, config.tool || 'move', config.axis || 'free']);
-      let started = begin(nodePath);
+      let started = groupPaths ? 1 : begin(nodePath);
       if (!started) {
         if (nativeExportAvailable('noveltea_viewport_edit_pick')) {
-          const picked=Module.ccall('noveltea_viewport_edit_pick','string',['number','number'],[x,y]);
-          if (picked) {
-            nodePath = JSON.parse(picked);
+          const picked=pick();
+          if (picked.length) {
+            nodePath = picked;
             started = nodePath.length && !nodePath.includes('composition:') && begin(nodePath);
-            if (!started) send({version:protocolVersion,type:'stage-viewport-selection',
-              configurationId:config.configurationId,routeId:config.routeId,selectionPath:nodePath});
+            if (!started) publishStageSelection([nodePath]);
+          } else {
+            if (!beginMarquee()) publishStageSelection([]);
           }
         }
         if (!started) return;
       }
       // Synchronize native selection immediately without a round trip that
       // would tear down the newly started gesture.
-      config.nodePath = nodePath;
-      config.selectionPath = nodePath;
+      if (!groupPaths) {
+        config.nodePath = nodePath;
+        config.selectionPath = nodePath;
+        config.selectionPaths = [nodePath];
+      }
       stageDrag = {
         configurationId: config.configurationId, routeId: config.routeId,
         dragId: String(++stageDragSequence), pointerId: event.pointerId,
         origin: stagePointerOrigin(event),
         nodePath,
+        nodePaths:groupPaths,
+        intentKind:started===2?'bounds':undefined,
         moved: false, released: false, lastReadout: 0,
       };
       if (!event.hostPoint) document.getElementById('canvas').setPointerCapture(event.pointerId);
@@ -233,7 +306,8 @@
         traceStageInput(event,stageLastPointer);
         const [x,y]=stageLastPointer;
         const [oldX,oldY]=stageNavigation.point;
-        if (x!==oldX || y!==oldY) navigateStageCamera(stageNavigation.mode,stageNavigation.point,x-oldX,y-oldY);
+        if (stageNavigation.mode==='marquee') stageMarquee('update',stageLastPointer);
+        else if (x!==oldX || y!==oldY) navigateStageCamera(stageNavigation.mode,stageNavigation.point,x-oldX,y-oldY);
         stageNavigation.point=stageLastPointer;
         return;
       }
@@ -267,7 +341,14 @@
       if (stageNavigation?.pointerId===event.pointerId) {
         const point = capturedStagePointer(event, stageNavigation.origin);
         const [oldX,oldY] = stageNavigation.point;
-        if (point[0]!==oldX || point[1]!==oldY) navigateStageCamera(stageNavigation.mode,stageNavigation.point,point[0]-oldX,point[1]-oldY);
+        if (stageNavigation.mode==='marquee') {
+          const json=stageMarquee('release',point);
+          if (json) {
+            const paths=JSON.parse(json);
+            const prior=stageNavigation.additive?stageSelectionPaths(stageEditConfiguration):[];
+            publishStageSelection([...prior,...paths.filter(path=>!prior.some(old=>stagePathEqual(old,path)))]);
+          } else Module.ccall('noveltea_viewport_edit_cancel',null,[],[]);
+        } else if (point[0]!==oldX || point[1]!==oldY) navigateStageCamera(stageNavigation.mode,stageNavigation.point,point[0]-oldX,point[1]-oldY);
         traceStageInput(event,point);
         finishStageTrace('navigation-released');
         const canvas=document.getElementById('canvas');
@@ -298,7 +379,7 @@
       // Chromium can transiently drop OOPIF capture during a held gesture.
       // Reacquire only this still-pressed pointer; focus loss and pointercancel
       // remain unconditional cancellation boundaries.
-      const heldButton = stageNavigation ? (stageNavigation.mode === 'pan' ? 4 : 2) : 1;
+      const heldButton = stageNavigation ? (stageNavigation.button===0 ? 1 : stageNavigation.button===1 ? 4 : 2) : 1;
       if (event.buttons & heldButton) {
         try {
           canvas.setPointerCapture(event.pointerId);
@@ -336,7 +417,7 @@
           !Number.isInteger(message.button) || !Number.isInteger(message.buttons)) return true;
       const event = {hostPoint:point,clientX:point[0]*window.innerWidth,clientY:point[1]*window.innerHeight,
         type: 'host-pointer'+message.kind, pointerId:message.pointerId,button:message.button,buttons:message.buttons,
-        isPrimary:true,shiftKey:message.shiftKey===true,preventDefault(){},stopImmediatePropagation(){}};
+        isPrimary:true,shiftKey:message.shiftKey===true,spaceKey:message.spaceKey===true,preventDefault(){},stopImmediatePropagation(){}};
       if (message.kind === 'down') stagePointerDown(event);
       else if (message.kind === 'move') stagePointerMove(event);
       else stagePointerUp(event);
@@ -2160,9 +2241,17 @@ thead, tbody, tfoot {
     window.addEventListener('pointercancel', () => { if (!stageEditConfiguration?.hostInput) cancelStageDrag(); }, { capture: true });
     window.addEventListener('lostpointercapture', (event) => { if (!stageEditConfiguration?.hostInput) stageLostPointerCapture(event); }, { capture: true });
     window.addEventListener('blur', () => {
+      stageSpaceDown=false;
       if (!stageEditConfiguration?.hostInput && (stageNavigation || (stageDrag && !stageDrag.released))) cancelStageDrag();
     });
     window.addEventListener('keydown', (event) => {
+      if (stageEditConfiguration && !stageEditConfiguration.hostInput && event.code==='Space' &&
+          !event.ctrlKey && !event.metaKey && !event.altKey) {
+        stageSpaceDown=true;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
       if (stageEditConfiguration && event.key === 'Escape') {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -2179,6 +2268,9 @@ thead, tbody, tfoot {
           navigateStageCamera('fly',stageNavigation.point,...step);
         }
       }
+    }, { capture: true });
+    window.addEventListener('keyup', (event) => {
+      if (event.code==='Space') stageSpaceDown=false;
     }, { capture: true });
     window.addEventListener('wheel',(event)=>{
       if (!stageEditConfiguration) return;
