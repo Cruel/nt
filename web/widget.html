@@ -150,7 +150,8 @@
       cancelStageDrag();
       if (!configuration || !previous || configuration.routeId !== previous.routeId ||
           configuration.projectInstanceId !== previous.projectInstanceId ||
-          configuration.recordId !== previous.recordId)
+          configuration.recordId !== previous.recordId ||
+          (configuration.ownerKind || 'stage-preview') !== (previous.ownerKind || 'stage-preview'))
         stageReleasedIds = [];
       stageEditConfiguration = configuration;
       if (configuration) url.searchParams.set('stageViewport', 'edit');

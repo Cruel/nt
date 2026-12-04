@@ -578,6 +578,195 @@ async function main() {
       'lease loss must clear the old speculative overlay',
     );
   }
+  {
+    // Exercise the actual Composition owner, sample-time export, qualified
+    // input handle paths, and full-publication retirement through the widget.
+    const document = makeDocument('canvas-2d');
+    document.kind = 'composition-preview';
+    document.recordId = 'panel';
+    document.revision = sha('composition-initial');
+    const { stages, mounts: _mounts, ...data } = document.data;
+    document.data = {
+      ...data,
+      schema: 'noveltea.composition-preview',
+      compositionContext: {
+        compositionId: 'panel',
+        space: 'canvas-2d',
+        inputs: { offset: [1200, 540] },
+      },
+      compositions: [
+        {
+          id: 'panel',
+          inputs: { offset: { type: 'vec2', default: [960, 540], viewportHandle: true } },
+          nodes: [
+            {
+              id: 'free',
+              transform: { position: [480, 540, 0] },
+              bounds: { x: -80, y: -80, width: 160, height: 160 },
+            },
+            {
+              id: 'bound',
+              bindings: { 'transform.position': 'offset' },
+              bounds: { x: -80, y: -80, width: 160, height: 160 },
+            },
+          ],
+        },
+      ],
+    };
+    const applied = await send({ type: 'apply-focused-editor-document', document });
+    const generation = sequence;
+    const appliedCount = await evaluate(
+      "window.messages.filter(m=>m.type==='focused-document-applied').length",
+    );
+    const scrub = (requestSeq, sampleTimeMs, accepted = true, gen = generation) =>
+      send(
+        { type: 'set-focused-preview-sample-time', generation: gen, requestSeq, sampleTimeMs },
+        accepted,
+      );
+    await scrub(1, 250);
+    await scrub(3, 50);
+    await scrub(2, 100, false);
+    await scrub(4, null);
+    assert.equal(
+      await evaluate("window.messages.filter(m=>m.type==='focused-document-applied').length"),
+      appliedCount,
+    );
+    const config = {
+      configurationId: 'composition-cert',
+      routeId: 'composition-cert',
+      projectInstanceId: document.projectInstanceId,
+      recordId: document.recordId,
+      ownerKind: document.kind,
+      revision: applied.revision,
+      nodePath: ['free'],
+      selectionPath: ['free'],
+      tool: 'move',
+      axis: 'free',
+      space: 'canvas-2d',
+      hostInput: true,
+    };
+    const drag = async (config, point, label) => {
+      await send({ type: 'set-stage-viewport-edit', configuration: config });
+      const input = (kind, position, buttons) =>
+        evaluate(
+          'port.postMessage(' +
+            JSON.stringify({
+              version: 1,
+              type: 'stage-viewport-input',
+              configurationId: config.configurationId,
+              routeId: config.routeId,
+              kind,
+              point: position,
+              pointerId: 27,
+              button: 0,
+              buttons,
+              shiftKey: false,
+            }) +
+            ')',
+        );
+      await input('down', point, 1);
+      const began = await wait(
+        (m) =>
+          m.type === 'stage-viewport-drag' &&
+          m.configurationId === config.configurationId &&
+          m.phase === 'begin',
+        label + ' begin',
+      );
+      assert.deepEqual(began.nodePath, config.nodePath);
+      const end = [point[0] + 0.025, point[1] + 0.025];
+      await input('move', end, 1);
+      await wait(
+        (m) =>
+          m.type === 'stage-viewport-drag' && m.dragId === began.dragId && m.phase === 'update',
+        label + ' update',
+      );
+      await input('up', end, 0);
+      const released = await wait(
+        (m) =>
+          m.type === 'stage-viewport-drag' && m.dragId === began.dragId && m.phase === 'release',
+        label + ' release',
+      );
+      return { id: released.dragId, position: released.transform?.position ?? released.position };
+    };
+    const free = await drag(config, [0.25, 0.5], 'standalone Composition');
+    assert.ok(Math.abs(free.position[0] - 528) < 1);
+    document.data.compositions[0].nodes[0].transform.position = free.position;
+    document.revision = sha('composition-edited');
+    await send({ type: 'apply-focused-editor-document', document, retiredOverlayIds: [free.id] });
+    await scrub(5, 10, false);
+    const pick = async (point) =>
+      JSON.parse(
+        await evaluate(
+          'document.querySelector("iframe").contentWindow.Module.ccall(' +
+            JSON.stringify('noveltea_viewport_edit_pick') +
+            ',"string",["number","number"],' +
+            JSON.stringify(point) +
+            ')',
+        ),
+      );
+    assert.deepEqual(
+      await pick([0.625, 0.5]),
+      ['bound'],
+      'ephemeral input is visible at its test position',
+    );
+    // Switch to a Stage with a same-ID record to exercise the distinct owner.
+    document.kind = 'stage-preview';
+    document.revision = sha('mounted-panel');
+    delete document.data.compositionContext;
+    document.data.schema = 'noveltea.stage-preview';
+    document.data.mounts = ['panel'];
+    document.data.stages = [
+      {
+        id: 'panel',
+        space: 'canvas-2d',
+        outputs: stages[0].outputs,
+        nodes: [
+          stages[0].nodes[0],
+          { id: 'mount', composition: { kind: 'composition', id: 'panel' } },
+          {
+            id: 'sibling',
+            composition: { kind: 'composition', id: 'panel' },
+            inputs: { offset: [1440, 540] },
+          },
+        ],
+      },
+    ];
+    await send({ type: 'apply-focused-editor-document', document });
+    const handlePath = ['mount', 'composition:', 'bound'];
+    const handle = await drag(
+      {
+        ...config,
+        configurationId: 'mounted-cert',
+        ownerKind: 'stage-preview',
+        revision: document.revision,
+        nodePath: handlePath,
+        selectionPath: handlePath,
+      },
+      [0.5, 0.5],
+      'mounted input handle',
+    );
+    assert.ok(Math.abs(handle.position[0] - 1008) < 1);
+    document.data.stages[0].nodes[1].inputs = { offset: handle.position.slice(0, 2) };
+    document.revision = sha('mounted-override');
+    await send({ type: 'apply-focused-editor-document', document, retiredOverlayIds: [handle.id] });
+    assert.deepEqual(
+      await pick([handle.position[0] / 1920, handle.position[1] / 1080]),
+      handlePath,
+    );
+    assert.deepEqual(await pick([0.75, 0.5]), ['sibling', 'composition:', 'bound']);
+    // Reset one mount, change the shared default, and confirm its explicit
+    // sibling still displays the value stored by the mounting Stage.
+    delete document.data.stages[0].nodes[1].inputs;
+    document.data.compositions[0].inputs.offset.default = [1152, 540];
+    document.revision = sha('mounted-default-refresh');
+    await send({ type: 'apply-focused-editor-document', document });
+    assert.deepEqual(await pick([0.6, 0.5]), handlePath);
+    assert.deepEqual(await pick([0.75, 0.5]), ['sibling', 'composition:', 'bound']);
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    console.log(
+      'PASS: standalone Composition scrub, native gesture, mounted handle and retirement',
+    );
+  }
   if (fixtureRoot) {
     const game = JSON.parse(fs.readFileSync(path.join(fixtureRoot, 'game'), 'utf8'));
     assert.equal(game.project.id, 'spatial-reference-b');

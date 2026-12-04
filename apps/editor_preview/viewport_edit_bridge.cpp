@@ -52,7 +52,7 @@ std::optional<EditOperation> parse_operation(const char* tool, const char* axis)
 }
 
 std::optional<core::StageNodeAddress> parse_address(const char* json,
-                                                   bool standalone = composition_owner.has_value())
+                                                    bool standalone = composition_owner.has_value())
 {
     if (!json)
         return std::nullopt;
@@ -583,9 +583,9 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
     auto operation = parse_operation(tool, axis);
     if (!operation || !parse_selection(selection, view->composition_owner.has_value()))
         return 0;
-    const bool same_owner =
-        workspace_project == project && workspace_record == record && workspace_lease == lease &&
-        composition_owner == view->composition_owner;
+    const bool same_owner = workspace_project == project && workspace_record == record &&
+                            workspace_lease == lease &&
+                            composition_owner == view->composition_owner;
     if (!same_owner) {
         overlay.clear();
         workspace_views.clear();
@@ -675,13 +675,13 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
         if (stage == frame->snapshot->stages.end())
             return "default";
         if (const auto* node = selected_node(*stage);
-            node && (overlay.writable(*stage, *node) ||
-                     overlay.can_transform(*stage, *node, selected_operation,
-                                           &frame->ambient_samples.eval)) &&
+            node &&
+            (overlay.writable(*stage, *node) ||
+             overlay.can_transform(*stage, *node, selected_operation,
+                                   &frame->ambient_samples.eval)) &&
             selected_addresses.size() == 1 && !(shift && !output->world)) {
             if (!output->world && overlay.writable(*stage, *node) &&
-                selected_operation.tool == EditTool::Move &&
-                node->canvas_bounds) {
+                selected_operation.tool == EditTool::Move && node->canvas_bounds) {
                 const auto bounds = overlay.displayed_bounds(node->occurrence, view->generation)
                                         .value_or(*node->canvas_bounds);
                 if (const auto outline = project_canvas_bounds(output->geometry, *node, bounds)) {
@@ -703,8 +703,9 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
             if (const auto center = node_handle(*stage, *output, *node);
                 overlay.can_transform(*stage, *node, selected_operation,
                                       &frame->ambient_samples.eval) &&
-                center && (hit_axis(*output, *node, *center, *point, selected_operation) ||
-                           std::hypot(center->x - point->x, center->y - point->y) < 16))
+                center &&
+                (hit_axis(*output, *node, *center, *point, selected_operation) ||
+                 std::hypot(center->x - point->x, center->y - point->y) < 16))
                 return selected_operation.tool == EditTool::Move ? "move" : "grab";
         }
         const ViewportPickOutput pick_output{
