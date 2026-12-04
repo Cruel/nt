@@ -523,10 +523,28 @@ bool valid_scene_position(const compiled::SceneDefinition& scene,
             using T = std::decay_t<decltype(item)>;
             if constexpr (std::is_same_v<T, SceneStepReady>)
                 return true;
-            else if constexpr (std::is_same_v<T, SceneInstructionCompletionPosition>)
-                return position.next_step &&
-                       (!item.next_step || has_scene_step(scene, *item.next_step));
-            else if constexpr (std::is_same_v<T, SceneAutosavePendingPosition>)
+            else if constexpr (std::is_same_v<T, SceneInstructionCompletionPosition>) {
+                if (!position.next_step ||
+                    (item.next_step && !has_scene_step(scene, *item.next_step)))
+                    return false;
+                if (item.semantic_wait) {
+                    if (const auto* target =
+                            std::get_if<SceneCompositionSignalWaitTarget>(&*item.semantic_wait)) {
+                        const auto found = std::ranges::find_if(
+                            scene.program.instructions, [&](const auto& instruction) {
+                                const auto* wait =
+                                    std::get_if<compiled::WaitCompositionSignalInstruction>(
+                                        &instruction);
+                                return wait && wait->id == *position.next_step &&
+                                       wait->owner == target->owner &&
+                                       wait->target == target->target &&
+                                       wait->signal == target->signal;
+                            });
+                        return found != scene.program.instructions.end();
+                    }
+                }
+                return true;
+            } else if constexpr (std::is_same_v<T, SceneAutosavePendingPosition>)
                 return position.next_step == item.completed_step &&
                        (!item.next_step || has_scene_step(scene, *item.next_step));
             else if constexpr (std::is_same_v<T, SceneChoiceSelectionPosition>)

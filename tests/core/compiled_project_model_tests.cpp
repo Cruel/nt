@@ -135,7 +135,7 @@ TEST_CASE("compiled project vocabulary exposes every closed wire family")
     STATIC_REQUIRE(std::is_same_v<decltype(compiled::InteractionRule::guard), Condition>);
     STATIC_REQUIRE(std::is_same_v<decltype(compiled::InteractionRule::priority), std::int64_t>);
     STATIC_REQUIRE(std::variant_size_v<compiled::SubjectSelector> == 7);
-    STATIC_REQUIRE(std::variant_size_v<compiled::SceneInstruction> == 27);
+    STATIC_REQUIRE(std::variant_size_v<compiled::SceneInstruction> == 29);
     STATIC_REQUIRE(std::variant_size_v<compiled::DialogueSegment> == 4);
     STATIC_REQUIRE(std::variant_size_v<compiled::DialogueBlock> == 3);
     STATIC_REQUIRE(std::variant_size_v<compiled::DialogueEdge> == 2);
@@ -199,6 +199,10 @@ TEST_CASE("compiled project vocabulary exposes every closed wire family")
                                   compiled::StageMotionInstruction>);
     STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<26, compiled::SceneInstruction>,
                                   compiled::TransitionGroupInstruction>);
+    STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<27, compiled::SceneInstruction>,
+                                  compiled::SetCompositionInputsInstruction>);
+    STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<28, compiled::SceneInstruction>,
+                                  compiled::WaitCompositionSignalInstruction>);
     STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<0, compiled::DialogueSegment>,
                                   compiled::DialogueLineSegment>);
     STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<1, compiled::DialogueSegment>,

@@ -3985,7 +3985,8 @@ private:
                                           std::is_same_v<T, WaitInputInstruction> ||
                                           std::is_same_v<T, WaitOperationInstruction> ||
                                           std::is_same_v<T, WaitAudioInstruction> ||
-                                          std::is_same_v<T, WaitLayoutSignalInstruction>)
+                                          std::is_same_v<T, WaitLayoutSignalInstruction> ||
+                                          std::is_same_v<T, WaitCompositionSignalInstruction>)
                                 return false;
                             else if constexpr (std::is_same_v<T, ShowTextInstruction>)
                                 return !std::holds_alternative<InputWait>(value.wait);

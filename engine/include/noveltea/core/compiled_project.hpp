@@ -1612,6 +1612,20 @@ struct WaitLayoutSignalInstruction {
     LayoutSignalId signal;
     bool skippable;
 };
+struct CompositionSignalInstanceTarget {
+    StageMountSlotId slot;
+    StageNodeAddress address;
+    bool operator==(const CompositionSignalInstanceTarget&) const = default;
+};
+using CompositionSignalSelector = std::variant<CompositionSignalInstanceTarget, CompositionId>;
+struct WaitCompositionSignalInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner = ScenePresentationOwner::Invocation;
+    CompositionSignalSelector target;
+    std::string signal;
+    bool skippable;
+};
 struct SceneBranch {
     SceneBranchId id;
     Condition condition;
@@ -1823,8 +1837,8 @@ using SceneInstruction =
                  WaitInputInstruction, WaitConditionInstruction, WaitOperationInstruction,
                  WaitAudioInstruction, WaitLayoutSignalInstruction, ConditionalBranchInstruction,
                  ChoiceSceneInstruction, SetLayoutInstruction, MaterialParameterInstruction,
-                 PostprocessEffectInstruction, StageMotionInstruction,
-                 SetCompositionInputsInstruction, TransitionGroupInstruction>;
+                 PostprocessEffectInstruction, StageMotionInstruction, TransitionGroupInstruction,
+                 SetCompositionInputsInstruction, WaitCompositionSignalInstruction>;
 struct SceneEventTimeline {
     std::string track_id;
     std::uint64_t start_ms = 0;

@@ -5,6 +5,7 @@
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/presentation/runtime_presentation.hpp"
 #include "noveltea/core/runtime_clock.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/math/geometry.hpp"
 #include "noveltea/render/quad_batch.hpp"
 #include "noveltea/render/sprite_resources.hpp"
@@ -141,6 +142,7 @@ struct WorldPointerEventResult {
     std::optional<core::compiled::HotspotRef> pressed;
     std::optional<core::compiled::ResolvedHotspotTarget> target;
     std::optional<core::TriggerContext> trigger_context;
+    std::optional<core::MountedCompositionSignal> composition_signal;
 };
 
 struct WorldHotspotDebugObservation {

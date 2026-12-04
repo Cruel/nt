@@ -126,6 +126,7 @@ private:
         std::optional<core::StageOccurrences> previous_stages;
         std::optional<PendingPresentationCompletion> previous_completion;
         std::optional<core::CheckpointRuntimeObservation> previous_checkpoint_observation;
+        bool composition_cut = false;
     };
 
     struct SceneEventPresentationOperation {

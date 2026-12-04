@@ -667,6 +667,21 @@ function compileSceneStep(
             signalId: step.signalId,
             skippable: step.skippable,
           };
+        case 'composition-signal':
+          return {
+            ...base,
+            kind: 'wait-composition-signal',
+            owner: step.owner,
+            signalId: step.signalId,
+            skippable: step.skippable,
+            target:
+              step.target.kind === 'instance'
+                ? step.target
+                : {
+                    kind: 'composition',
+                    composition: { kind: 'composition', id: step.target.composition.$ref.id },
+                  },
+          };
       }
     case 'conditional-branch':
       return {

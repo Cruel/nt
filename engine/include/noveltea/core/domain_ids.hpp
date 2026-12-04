@@ -82,6 +82,7 @@ NOVELTEA_DOMAIN_ID(MapLocationId);
 NOVELTEA_DOMAIN_ID(MapConnectionId);
 NOVELTEA_DOMAIN_ID(StageMountSlotId);
 NOVELTEA_DOMAIN_ID(StageNodeId);
+NOVELTEA_DOMAIN_ID(CompositionId);
 #undef NOVELTEA_DOMAIN_ID
 
 using StageNodePath = std::vector<StageNodeId>;

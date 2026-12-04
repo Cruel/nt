@@ -16,7 +16,6 @@
 namespace noveltea::core {
 
 using StageId = StrongId<struct StageIdTag>;
-using CompositionId = StrongId<struct CompositionIdTag>;
 using InputRegionId = StrongId<struct InputRegionIdTag>;
 using RenderSurfaceId = StrongId<struct RenderSurfaceIdTag>;
 using StageOccurrenceId = SessionSequence<struct StageOccurrenceIdTag>;
@@ -213,9 +212,17 @@ struct StageMount {
     StageId stage;
 };
 
+struct RoomCompositionSignalBinding {
+    StageNodeAddress instance;
+    std::string signal;
+    std::variant<FeatureId, RoomExitId> target;
+    bool operator==(const RoomCompositionSignalBinding&) const = default;
+};
+
 struct RoomStageMount {
     StageMountSlotId slot;
     StageId stage;
+    std::vector<RoomCompositionSignalBinding> signal_bindings = {};
 };
 
 struct MountedStageNode {
@@ -326,6 +333,34 @@ struct StageSnapshot {
 [[nodiscard]] bool stage_node_visible(const MountedStage& stage, const MountedStageNode& node);
 [[nodiscard]] const MountedStageNode* mounted_stage_node(const StageSnapshot& stages,
                                                          const StageNodeKey& key);
+
+// Ephemeral occurrence protects the durable instance address against remounts.
+// Payload values are the effective values at emission, never authoring references.
+struct MountedCompositionSignal {
+    StageNodeKey instance;
+    StageOccurrenceId occurrence;
+    CompositionId composition;
+    std::string signal;
+    CompositionInputs payload;
+    bool operator==(const MountedCompositionSignal&) const = default;
+};
+
+[[nodiscard]] std::optional<MountedCompositionSignal>
+resolve_mounted_composition_signal(const StageSnapshot& snapshot, const StageNodeKey& source,
+                                   const CompositionSignalEmission& emission, bool source_is_mount);
+[[nodiscard]] std::optional<MountedCompositionSignal>
+resolve_stage_region_signal(const StageSnapshot& snapshot, const SpatialHitResult& hit);
+[[nodiscard]] Result<void, Diagnostics>
+validate_mounted_composition_signal(const CompiledProject& project, const StageSnapshot& snapshot,
+                                    const MountedCompositionSignal& signal);
+[[nodiscard]] bool matches_composition_signal(const MountedCompositionSignal& signal,
+                                              const PresentationOwner& owner,
+                                              const compiled::CompositionSignalSelector& selector,
+                                              std::string_view name);
+[[nodiscard]] std::optional<compiled::ResolvedHotspotTarget>
+room_composition_signal_target(const CompiledProject& project,
+                               const MountedCompositionSignal& signal,
+                               const CurrentRoomPresentationOwner& current);
 
 struct StageSemanticCounts {
     std::size_t characters = 0;
@@ -509,6 +544,10 @@ struct SpatialDefinitions {
                                                              const RoomId& room,
                                                              const StageMountSlotId& slot,
                                                              const StageNodeAddress& address);
+[[nodiscard]] const StageNode* find_composition_mount(const SpatialDefinitions& spatial,
+                                                      const RoomId& room,
+                                                      const StageMountSlotId& slot,
+                                                      const StageNodeAddress& address);
 [[nodiscard]] Result<void, Diagnostics>
 validate_composition_mount_inputs(const CompiledProject& project, const RoomId& room,
                                   const StageMountSlotId& slot, const StageNodeAddress& address,

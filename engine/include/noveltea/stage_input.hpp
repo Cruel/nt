@@ -30,6 +30,7 @@ private:
         core::InputRegionId region;
         std::optional<core::compiled::HotspotRef> ref = std::nullopt;
         std::optional<core::compiled::ResolvedHotspotTarget> authored_target = std::nullopt;
+        std::optional<core::MountedCompositionSignal> composition_signal = std::nullopt;
         bool operator==(const Selection&) const = default;
     };
     struct Capture {

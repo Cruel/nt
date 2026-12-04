@@ -1089,6 +1089,59 @@ std::vector<MotionTrack> motion_tracks(Decoder& decoder, const Json& value, cons
     return decoded.value_or(std::vector<MotionTrack>{});
 }
 
+std::optional<StageNodeAddress> stage_address(Decoder& decoder, const Json& value,
+                                              const std::string& path)
+{
+    if (!decoder.object(value, path, {"compositionInstances", "terminal"}))
+        return std::nullopt;
+    const auto* instances = decoder.member(value, "compositionInstances", path);
+    const auto* terminal = decoder.member(value, "terminal", path);
+    if (!instances || !terminal)
+        return std::nullopt;
+    if (!instances->is_array() || instances->size() > max_composition_depth) {
+        decoder.error(k_code_type, "Composition instance address exceeds its limit.", path);
+        return std::nullopt;
+    }
+    auto segments = decoder.array<StageNodePath>(
+        *instances, pointer_child(path, "compositionInstances"),
+        [&](const Json& item, const std::string& p) { return node_path(decoder, item, p); });
+    auto last = node_path(decoder, *terminal, pointer_child(path, "terminal"));
+    if (!segments || !last)
+        return std::nullopt;
+    return StageNodeAddress{std::move(*segments), std::move(*last)};
+}
+
+std::optional<RoomCompositionSignalBinding> room_signal_binding(Decoder& decoder, const Json& value,
+                                                                const std::string& path)
+{
+    if (!decoder.object(value, path, {"instance", "signalId", "target"}))
+        return std::nullopt;
+    const auto* instance_value = decoder.member(value, "instance", path);
+    const auto* signal_value = decoder.member(value, "signalId", path);
+    const auto* target_value = decoder.member(value, "target", path);
+    if (!instance_value || !signal_value || !target_value)
+        return std::nullopt;
+    auto instance = stage_address(decoder, *instance_value, pointer_child(path, "instance"));
+    auto signal = decoder.string(*signal_value, pointer_child(path, "signalId"));
+    const auto tp = pointer_child(path, "target");
+    if (!instance || !signal || signal->empty() ||
+        !decoder.object(*target_value, tp, {"kind", "id"}))
+        return std::nullopt;
+    const auto* kind = decoder.member(*target_value, "kind", tp);
+    const auto* id = decoder.member(*target_value, "id", tp);
+    if (!kind || !id)
+        return std::nullopt;
+    if (*kind == "feature") {
+        if (auto feature = decoder.id<FeatureId>(*id, pointer_child(tp, "id")))
+            return RoomCompositionSignalBinding{std::move(*instance), std::move(*signal), *feature};
+    } else if (*kind == "exit") {
+        if (auto exit = decoder.id<RoomExitId>(*id, pointer_child(tp, "id")))
+            return RoomCompositionSignalBinding{std::move(*instance), std::move(*signal), *exit};
+    }
+    decoder.error(k_code_variant, "Unknown Room Composition Signal target.", tp);
+    return std::nullopt;
+}
+
 std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std::string& path)
 {
     if (!decoder.object(value, path, {"camera", "target"}))
@@ -1253,7 +1306,7 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                 auto mounts = decoder.array<RoomStageMount>(
                     value, path,
                     [&](const Json& item, const std::string& p) -> std::optional<RoomStageMount> {
-                        if (!decoder.object(item, p, {"slotId", "stage"}))
+                        if (!decoder.object(item, p, {"slotId", "stage", "signalBindings"}))
                             return std::nullopt;
                         const auto* slot_value = decoder.member(item, "slotId", p);
                         auto slot = slot_value ? decoder.id<StageMountSlotId>(
@@ -1263,7 +1316,18 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                             reference_field<StageId>(decoder, item, p, "stage", "stage", true);
                         if (!slot || !stage)
                             return std::nullopt;
-                        return RoomStageMount{*slot, *stage};
+                        std::vector<RoomCompositionSignalBinding> bindings;
+                        if (const auto* binding_values = field(item, "signalBindings")) {
+                            auto decoded = decoder.array<RoomCompositionSignalBinding>(
+                                *binding_values, pointer_child(p, "signalBindings"),
+                                [&](const Json& value, const std::string& bp) {
+                                    return room_signal_binding(decoder, value, bp);
+                                });
+                            if (!decoded)
+                                return std::nullopt;
+                            bindings = std::move(*decoded);
+                        }
+                        return RoomStageMount{*slot, *stage, std::move(bindings)};
                     });
                 if (room && mounts)
                     definitions->room_mounts.emplace(*room, std::move(*mounts));

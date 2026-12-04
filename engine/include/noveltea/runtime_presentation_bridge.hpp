@@ -28,6 +28,7 @@ struct RuntimeStageMotionMarker {
     std::string name;
     std::string signal;
     std::optional<std::variant<bool, std::int64_t, double, std::string>> payload;
+    std::optional<core::MountedCompositionSignal> composition_signal = std::nullopt;
     bool operator==(const RuntimeStageMotionMarker&) const = default;
 };
 

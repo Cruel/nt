@@ -1766,8 +1766,11 @@ Json lower_spatial_authoring_project(const Json& project)
         if (!data.contains("stages"))
             continue;
         auto mounts = data.at("stages");
-        for (auto& mount : mounts)
+        for (auto& mount : mounts) {
             mount["stage"] = reference(mount.at("stage"), "stage");
+            if (mount.contains("signalBindings") && mount["signalBindings"].empty())
+                mount.erase("signalBindings");
+        }
         result["roomStageMounts"][id] = std::move(mounts);
     }
     return result;

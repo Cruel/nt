@@ -208,7 +208,7 @@ std::string scene_frontier(const Json& instruction)
     if (kind == "choice")
         return "decision";
     if (kind == "wait-input" || kind == "wait-condition" || kind == "wait-operation" ||
-        kind == "wait-audio" || kind == "wait-layout-signal")
+        kind == "wait-audio" || kind == "wait-layout-signal" || kind == "wait-composition-signal")
         return "strong-wait";
     if (kind == "wait-duration")
         return instruction.value("durationMs", 0) <= 2000 ? "short-wait" : "strong-wait";

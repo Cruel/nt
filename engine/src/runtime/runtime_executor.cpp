@@ -1458,6 +1458,35 @@ RuntimeExecutor::consume_layout_signal_wait(const core::LayoutSignalInput& input
                      : core::Result<bool, core::Diagnostics>::failure(completed.error());
 }
 
+core::Result<bool, core::Diagnostics>
+RuntimeExecutor::consume_composition_signal_wait(const core::MountedCompositionSignal& signal)
+{
+    const auto* blocker =
+        m_state.blocker() ? std::get_if<core::InputFlowBlocker>(&*m_state.blocker()) : nullptr;
+    const auto* frame = !m_state.flow_stack().empty()
+                            ? std::get_if<core::SceneFrame>(&m_state.flow_stack().back())
+                            : nullptr;
+    if (!blocker || !frame || blocker->owner != frame->frame_id)
+        return core::Result<bool, core::Diagnostics>::success(false);
+    const auto* completion =
+        std::get_if<core::SceneInstructionCompletionPosition>(&frame->position.substate);
+    const auto* target =
+        completion && completion->semantic_wait
+            ? std::get_if<core::SceneCompositionSignalWaitTarget>(&*completion->semantic_wait)
+            : nullptr;
+    if (!target)
+        return core::Result<bool, core::Diagnostics>::success(false);
+    auto owner = resolve_scene_presentation_owner(m_state, *frame, target->owner);
+    if (!owner)
+        return core::Result<bool, core::Diagnostics>::failure(owner.error());
+    if (!core::matches_composition_signal(signal, *owner.value_if(), target->target,
+                                          target->signal))
+        return core::Result<bool, core::Diagnostics>::success(false);
+    auto completed = complete(blocker->owner, core::AnyFlowBlockerHandle{blocker->handle});
+    return completed ? core::Result<bool, core::Diagnostics>::success(true)
+                     : core::Result<bool, core::Diagnostics>::failure(completed.error());
+}
+
 core::Result<ScriptInvocationOutcome, ScriptInvocationError>
 RuntimeExecutor::resume_script(const core::FlowFrameId& owner,
                                const core::ScriptInvocationHandle& invocation)
@@ -2294,6 +2323,26 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     if (!marked)
                         return fault(marked.error());
                     return core::FlowRunOutcome{core::FlowBlockedOutcome{*m_state.blocker()}};
+                } else if constexpr (std::is_same_v<
+                                         T, core::compiled::WaitCompositionSignalInstruction>) {
+                    if (fast_forward && value.skippable)
+                        return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
+                    auto resolved_owner =
+                        resolve_scene_presentation_owner(m_state, *frame, value.owner);
+                    if (!resolved_owner)
+                        return fault(resolved_owner.error());
+                    auto waiting = begin(core::WaitSpec{core::InputWait{}});
+                    if (!waiting)
+                        return fault(waiting.error());
+                    auto marked = m_flow.mark_scene_wait(
+                        frame->scene, step,
+                        core::SceneInstructionCompletionPosition{
+                            sequential, false,
+                            core::SceneSemanticWaitTarget{core::SceneCompositionSignalWaitTarget{
+                                value.owner, value.target, value.signal}}});
+                    if (!marked)
+                        return fault(marked.error());
+                    return core::FlowRunOutcome{core::FlowBlockedOutcome{*m_state.blocker()}};
                 } else if constexpr (std::is_same_v<T,
                                                     core::compiled::WaitLayoutSignalInstruction>) {
                     if (fast_forward && value.skippable)
@@ -2653,13 +2702,19 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         next.erase(name);
                     for (const auto& [name, input] : value.set)
                         next.insert_or_assign(name, input);
+                    const core::SessionState source_state = m_state;
+                    const auto source_room = m_room_presentation;
                     auto changed =
                         m_state.set_stage_composition_inputs(m_project, key, std::move(next));
                     if (!changed)
                         return fault(changed.error());
                     if (auto advanced =
-                            commit(frame->scene, step, {sequential, core::SceneStepReady{}}))
+                            commit(frame->scene, step, {sequential, core::SceneStepReady{}})) {
+                        m_state = source_state;
                         return advanced;
+                    }
+                    stage_pending_presentation(PendingCompositionInputOperation{}, source_state,
+                                               source_room);
                     return core::FlowPresentationBoundaryOutcome{};
                 } else if constexpr (std::is_same_v<T, core::compiled::StageMotionInstruction>) {
                     auto resolved_owner =

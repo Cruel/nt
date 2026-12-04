@@ -2309,6 +2309,16 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const nlohmann::
 
 } // namespace
 
+nlohmann::json encode_durable_stage_address(const StageNodeAddress& address)
+{
+    return encode_stage_address(address);
+}
+std::optional<StageNodeAddress>
+decode_durable_stage_address(Decoder& d, const nlohmann::json& value, std::string_view pointer)
+{
+    return decode_stage_address(d, value, pointer);
+}
+
 nlohmann::json encode_presentation_records(const CompiledProject& project, const SaveState& save)
 {
     nlohmann::json motion_selections = nlohmann::json::array();

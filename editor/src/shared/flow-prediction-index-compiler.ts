@@ -303,6 +303,7 @@ function sceneInstructionFrontier(instruction: SceneInstruction): PredictionSlic
     case 'wait-operation':
     case 'wait-audio':
     case 'wait-layout-signal':
+    case 'wait-composition-signal':
       return 'strong-wait';
     case 'wait-duration':
       return instruction.durationMs <= 2_000 ? 'short-wait' : 'strong-wait';

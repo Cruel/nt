@@ -1179,6 +1179,78 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
         return WaitAudioInstruction{std::move(*id), std::move(condition), std::move(*event),
                                     *skippable};
     }
+    if (*kind == "wait-composition-signal") {
+        SCENE_FIELDS("owner", "target", "signalId", "skippable");
+        const auto* owner_value = decoder.member(value, "owner", pointer);
+        const auto* target_value = decoder.member(value, "target", pointer);
+        const auto* signal_value = decoder.member(value, "signalId", pointer);
+        const auto* skippable_value = decoder.member(value, "skippable", pointer);
+        auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
+                                                                   pointer_child(pointer, "owner"))
+                                 : std::nullopt;
+        auto signal = signal_value
+                          ? decoder.string(*signal_value, pointer_child(pointer, "signalId"))
+                          : std::nullopt;
+        auto skippable =
+            skippable_value ? decoder.boolean(*skippable_value, pointer_child(pointer, "skippable"))
+                            : std::nullopt;
+        if (!owner || !signal || !skippable || !target_value)
+            return std::nullopt;
+        const auto p = pointer_child(pointer, "target");
+        const auto* target_kind = decoder.member(*target_value, "kind", p);
+        std::optional<CompositionSignalSelector> target;
+        if (target_kind && *target_kind == "composition") {
+            decoder.object(*target_value, p, {"kind", "composition"});
+            const auto* composition = decoder.member(*target_value, "composition", p);
+            if (composition)
+                if (auto parsed = decode_reference<CompositionId>(
+                        decoder, *composition, pointer_child(p, "composition"), "composition"))
+                    target = *parsed;
+        } else if (target_kind && *target_kind == "instance") {
+            decoder.object(*target_value, p, {"kind", "slotId", "address"});
+            const auto* slot_value = decoder.member(*target_value, "slotId", p);
+            const auto* address_value = decoder.member(*target_value, "address", p);
+            auto slot = slot_value
+                            ? decoder.id<StageMountSlotId>(*slot_value, pointer_child(p, "slotId"))
+                            : std::nullopt;
+            const auto ap = pointer_child(p, "address");
+            if (slot && address_value &&
+                decoder.object(*address_value, ap, {"compositionInstances", "terminal"})) {
+                const auto* instances = decoder.member(*address_value, "compositionInstances", ap);
+                const auto* terminal = decoder.member(*address_value, "terminal", ap);
+                auto decode_path = [&](const auto& path,
+                                       const auto& pp) -> std::optional<StageNodePath> {
+                    if (!path.is_array() || path.empty() || path.size() > max_stage_node_depth) {
+                        decoder.error(k_code_type, "Expected a nonempty bounded Stage Node path.",
+                                      pp);
+                        return std::nullopt;
+                    }
+                    return decoder.array<StageNodeId>(path, pp,
+                                                      [&](const auto& entry, const auto& ep) {
+                                                          return decoder.id<StageNodeId>(entry, ep);
+                                                      });
+                };
+                if (instances && terminal && instances->is_array() &&
+                    instances->size() <= max_composition_depth) {
+                    auto paths = decoder.array<StageNodePath>(
+                        *instances, pointer_child(ap, "compositionInstances"), decode_path);
+                    auto tail = decode_path(*terminal, pointer_child(ap, "terminal"));
+                    if (paths && tail)
+                        target = CompositionSignalInstanceTarget{
+                            *slot, {std::move(*paths), std::move(*tail)}};
+                }
+            }
+        }
+        if (!target || signal->empty() || *owner == ScenePresentationOwner::RuntimeSession) {
+            decoder.error(k_code_variant,
+                          "Invalid Composition Signal wait target, owner, or signal.",
+                          std::string(pointer));
+            return std::nullopt;
+        }
+        return WaitCompositionSignalInstruction{
+            std::move(*id),     std::move(condition), *owner,
+            std::move(*target), std::move(*signal),   *skippable};
+    }
     if (*kind == "wait-layout-signal") {
         SCENE_FIELDS("owner", "signalId", "skippable", "slot");
         const auto* owner_value = decoder.member(value, "owner", pointer);

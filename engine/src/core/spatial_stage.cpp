@@ -858,11 +858,11 @@ StageOccurrences::recompose(const SpatialDefinitions& definitions,
     return Result<void, Diagnostics>::success();
 }
 
-const StageNode* find_public_composition_mount(const SpatialDefinitions& spatial,
-                                               const RoomId& room, const StageMountSlotId& slot,
-                                               const StageNodeAddress& address)
+const StageNode* find_composition_mount(const SpatialDefinitions& spatial, const RoomId& room,
+                                        const StageMountSlotId& slot,
+                                        const StageNodeAddress& address)
 {
-    if (!valid_stage_node_address(address) || !address.composition_instances.empty())
+    if (!valid_stage_node_address(address))
         return nullptr;
     const auto room_mounts = spatial.room_mounts.find(room);
     if (room_mounts == spatial.room_mounts.end())
@@ -873,16 +873,39 @@ const StageNode* find_public_composition_mount(const SpatialDefinitions& spatial
     const auto stage = spatial.stages.find(mount->stage);
     if (stage == spatial.stages.end())
         return nullptr;
+    const auto find_path = [](const std::vector<StageNode>& roots, const StageNodePath& path) {
+        const auto* nodes = &roots;
+        const StageNode* target = nullptr;
+        for (const auto& id : path) {
+            const auto node = std::ranges::find(*nodes, id, &StageNode::id);
+            if (node == nodes->end())
+                return static_cast<const StageNode*>(nullptr);
+            target = &*node;
+            nodes = &target->children;
+        }
+        return target;
+    };
     const auto* nodes = &stage->second.nodes;
-    const StageNode* target = nullptr;
-    for (const auto& id : address.terminal) {
-        const auto node = std::ranges::find(*nodes, id, &StageNode::id);
-        if (node == nodes->end())
+    for (const auto& path : address.composition_instances) {
+        const auto* instance = find_path(*nodes, path);
+        if (!instance || !instance->composition)
             return nullptr;
-        target = &*node;
-        nodes = &target->children;
+        const auto composition = spatial.compositions.find(*instance->composition);
+        if (composition == spatial.compositions.end())
+            return nullptr;
+        nodes = &composition->second.nodes;
     }
+    const auto* target = find_path(*nodes, address.terminal);
     return target && target->composition ? target : nullptr;
+}
+
+const StageNode* find_public_composition_mount(const SpatialDefinitions& spatial,
+                                               const RoomId& room, const StageMountSlotId& slot,
+                                               const StageNodeAddress& address)
+{
+    return address.composition_instances.empty()
+               ? find_composition_mount(spatial, room, slot, address)
+               : nullptr;
 }
 
 Result<void, Diagnostics> validate_composition_mount_inputs(const CompiledProject& project,
@@ -1717,6 +1740,146 @@ const MountedStageNode* mounted_stage_node(const StageSnapshot& stages, const St
         return nullptr;
     const auto node = std::ranges::find(stage->nodes, key, &MountedStageNode::key);
     return node == stage->nodes.end() ? nullptr : &*node;
+}
+
+std::optional<MountedCompositionSignal>
+resolve_mounted_composition_signal(const StageSnapshot& snapshot, const StageNodeKey& source,
+                                   const CompositionSignalEmission& emission, bool source_is_mount)
+{
+    const auto* source_node = mounted_stage_node(snapshot, source);
+    if (!source_node)
+        return std::nullopt;
+    auto instance = source;
+    if (!source_is_mount) {
+        if (instance.address.composition_instances.empty())
+            return std::nullopt;
+        instance.address.terminal = std::move(instance.address.composition_instances.back());
+        instance.address.composition_instances.pop_back();
+    }
+    const auto* mount = mounted_stage_node(snapshot, instance);
+    if (!mount || !mount->composition)
+        return std::nullopt;
+    CompositionInputs payload;
+    for (const auto& [name, value] : emission.payload) {
+        if (const auto* literal = std::get_if<CompositionValue>(&value))
+            payload.emplace(name, *literal);
+        else {
+            const auto& reference = std::get<CompositionInputReference>(value);
+            const auto input = mount->composition_inputs.find(reference.input);
+            if (input == mount->composition_inputs.end())
+                return std::nullopt;
+            payload.emplace(name, input->second);
+        }
+    }
+    return MountedCompositionSignal{std::move(instance), mount->occurrence, *mount->composition,
+                                    emission.name, std::move(payload)};
+}
+
+std::optional<MountedCompositionSignal> resolve_stage_region_signal(const StageSnapshot& snapshot,
+                                                                    const SpatialHitResult& hit)
+{
+    for (const auto& stage : snapshot.stages) {
+        const auto node = std::ranges::find(stage.nodes, hit.node, &MountedStageNode::occurrence);
+        if (node == stage.nodes.end())
+            continue;
+        if (!stage_node_visible(stage, *node))
+            return std::nullopt;
+        for (const auto& attachment : node->attachments)
+            if (const auto* region = std::get_if<InputRegion>(&attachment);
+                region && region->id == hit.region && region->admits_input && region->signal)
+                return resolve_mounted_composition_signal(snapshot, node->key, *region->signal,
+                                                          false);
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+Result<void, Diagnostics>
+validate_mounted_composition_signal(const CompiledProject& project, const StageSnapshot& snapshot,
+                                    const MountedCompositionSignal& signal)
+{
+    const auto* node = mounted_stage_node(snapshot, signal.instance);
+    if (!node || node->occurrence != signal.occurrence || node->composition != signal.composition)
+        return fail<void>("composition.stale_signal",
+                          "Composition Signal belongs to a stale mount");
+    const auto* spatial = project.spatial();
+    if (!spatial)
+        return fail<void>("composition.invalid_signal", "No Composition definitions");
+    const auto composition = spatial->compositions.find(signal.composition);
+    if (composition == spatial->compositions.end())
+        return fail<void>("composition.invalid_signal", "Unknown Composition Signal owner");
+    CompositionSignalEmission emission{signal.signal, {}};
+    for (const auto& [name, value] : signal.payload)
+        emission.payload.emplace(name, value);
+    CompositionAssetKinds kinds;
+    for (const auto& asset : project.assets())
+        kinds.emplace(asset.id, asset.kind);
+    auto checked =
+        resolve_composition_signal(composition->second.contract, node->composition_inputs, emission,
+                                   "/compositionSignal", &kinds);
+    if (!checked)
+        return Result<void, Diagnostics>::failure(std::move(checked.error()));
+    std::vector<FeatureDependency> resources;
+    for (const auto& [name, value] : signal.payload) {
+        (void)name;
+        std::visit(
+            [&](const auto& item) {
+                using T = std::decay_t<decltype(item)>;
+                if constexpr (std::is_same_v<T, AssetId> || std::is_same_v<T, AnimationId> ||
+                              std::is_same_v<T, MaterialId> || std::is_same_v<T, MotionTrackId>)
+                    resources.emplace_back(item);
+            },
+            value);
+    }
+    if (!resources.empty()) {
+        if (!project.feature_contract())
+            return fail<void>("spatial.unadmitted_dependency", "Signal resource is not admitted");
+        auto demand = project.feature_contract()->runtime_demand(resources);
+        if (!demand)
+            return Result<void, Diagnostics>::failure(std::move(demand.error()));
+    }
+    return Result<void, Diagnostics>::success();
+}
+
+bool matches_composition_signal(const MountedCompositionSignal& signal,
+                                const PresentationOwner& owner,
+                                const compiled::CompositionSignalSelector& selector,
+                                std::string_view name)
+{
+    if (signal.instance.mount.owner != owner || signal.signal != name)
+        return false;
+    if (const auto* target = std::get_if<compiled::CompositionSignalInstanceTarget>(&selector))
+        return signal.instance.mount.slot == target->slot &&
+               signal.instance.address == target->address;
+    return signal.composition == std::get<CompositionId>(selector);
+}
+
+std::optional<compiled::ResolvedHotspotTarget>
+room_composition_signal_target(const CompiledProject& project,
+                               const MountedCompositionSignal& signal,
+                               const CurrentRoomPresentationOwner& current)
+{
+    if (signal.instance.mount.owner != PresentationOwner{current})
+        return std::nullopt;
+    const auto* spatial = project.spatial();
+    if (!spatial)
+        return std::nullopt;
+    const auto mounts = spatial->room_mounts.find(current.room);
+    if (mounts == spatial->room_mounts.end())
+        return std::nullopt;
+    const auto mount =
+        std::ranges::find(mounts->second, signal.instance.mount.slot, &RoomStageMount::slot);
+    if (mount == mounts->second.end())
+        return std::nullopt;
+    const auto binding = std::ranges::find_if(mount->signal_bindings, [&](const auto& value) {
+        return value.instance == signal.instance.address && value.signal == signal.signal;
+    });
+    if (binding == mount->signal_bindings.end())
+        return std::nullopt;
+    if (const auto* feature = std::get_if<FeatureId>(&binding->target))
+        return compiled::InteractionSubject{
+            compiled::FeatureInteractionSubject{RoomFeatureRef{current.room, *feature}}};
+    return compiled::RoomExitRef{current.room, std::get<RoomExitId>(binding->target)};
 }
 
 StageSemanticCounts stage_semantic_counts(const StageSnapshot* stages)

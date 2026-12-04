@@ -44,6 +44,8 @@ bool is_gameplay_advancement(const core::RuntimeInputMessage& input) noexcept
     return std::visit(
         [](const auto& value) {
             using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, core::CompositionSignalInput>)
+                return !value.operation.has_value();
             return std::is_same_v<T, core::StartRuntimeInput> ||
                    std::is_same_v<T, core::AdvanceTimeInput> ||
                    std::is_same_v<T, core::ContinueInput> ||
@@ -204,7 +206,8 @@ bool active_scene_wait_skippable(const core::CompiledProject& project,
                                std::is_same_v<T, core::compiled::WaitConditionInstruction> ||
                                std::is_same_v<T, core::compiled::WaitOperationInstruction> ||
                                std::is_same_v<T, core::compiled::WaitAudioInstruction> ||
-                               std::is_same_v<T, core::compiled::WaitLayoutSignalInstruction>)
+                               std::is_same_v<T, core::compiled::WaitLayoutSignalInstruction> ||
+                               std::is_same_v<T, core::compiled::WaitCompositionSignalInstruction>)
                 return value.skippable;
             else
                 return false;
@@ -244,66 +247,69 @@ bool pending_is_room_navigation(const PendingPresentationOperation& operation) n
     return std::holds_alternative<PendingRoomNavigationOperation>(operation);
 }
 
-core::PresentationOperation materialize_operation(const PendingPresentationOperation& pending,
-                                                  core::PresentationOperationId operation,
-                                                  core::PresentationSnapshotRevision source,
-                                                  core::PresentationSnapshotRevision target)
+std::optional<core::PresentationOperation> materialize_operation(
+    const PendingPresentationOperation& pending, core::PresentationOperationId operation,
+    core::PresentationSnapshotRevision source, core::PresentationSnapshotRevision target)
 {
     const core::PresentationRevisionBinding revisions{source, target};
     return std::visit(
-        [&](const auto& value) -> core::PresentationOperation {
+        [&](const auto& value) -> std::optional<core::PresentationOperation> {
             using T = std::decay_t<decltype(value)>;
-            const core::FinitePresentationOperationCommon common{
-                operation, value.duration, value.skippable, core::LayoutClockDomain::Gameplay,
-                revisions};
-            if constexpr (std::is_same_v<T, PendingSceneTransitionGroupOperation>) {
-                return core::SceneTransitionGroupOperation{common, value.kind, value.color,
-                                                           value.completion};
-            } else if constexpr (std::is_same_v<T, PendingRoomNavigationOperation>) {
-                return core::RoomNavigationTransitionOperation{
-                    common,
-                    core::RoomNavigationOperationTarget{value.source_room, value.target_room},
-                    value.kind, value.color, value.completion};
-            } else if constexpr (std::is_same_v<T, PendingBackgroundOperation>) {
-                return core::BackgroundPresentationOperation{
-                    common, core::BackgroundOperationKind::CrossFade, value.completion};
-            } else if constexpr (std::is_same_v<T, PendingActorOperation>) {
-                return core::ActorPresentationOperation{
-                    common, {value.target}, value.kind, value.completion};
-            } else if constexpr (std::is_same_v<T, PendingLayoutOperation>) {
-                return core::LayoutFinitePresentationOperation{common,
-                                                               {value.target, value.owner},
-                                                               core::LayoutOperationKind::Fade,
-                                                               value.completion};
-            } else if constexpr (std::is_same_v<T, PendingMotionOperation>) {
-                auto motion_common = common;
-                motion_common.clock = value.playback.clock;
-                if (value.target_motion)
-                    return core::TransitionMotionOperation{motion_common,  value.target,
-                                                           value.motion,   *value.target_motion,
-                                                           value.playback, value.completion};
-                return core::PlayMotionOperation{motion_common, value.target, value.motion,
-                                                 value.playback, value.completion};
-            } else if constexpr (std::is_same_v<T, PendingWorldCameraPoseOperation>) {
-                auto camera_common = common;
-                camera_common.easing = value.easing;
-                return core::WorldCameraPoseOperation{camera_common, value.target,
-                                                      value.completion};
-            } else if constexpr (std::is_same_v<T, PendingStageMotionOperation>) {
-                auto motion_common = common;
-                motion_common.clock = value.clock;
-                return core::StageMotionOperation{motion_common,     value.target,
-                                                  value.track,       value.track_kind,
-                                                  value.persistence, value.completion};
+            if constexpr (std::is_same_v<T, PendingCompositionInputOperation>) {
+                return std::nullopt;
             } else {
-                auto material_common = common;
-                material_common.clock = value.clock == core::MaterialClockPolicy::Gameplay
-                                            ? core::LayoutClockDomain::Gameplay
-                                            : core::LayoutClockDomain::UnscaledPresentation;
-                material_common.easing = value.easing;
-                return core::MaterialParameterTransitionOperation{
-                    material_common, value.target, value.source_value, value.target_value,
-                    value.completion};
+                const core::FinitePresentationOperationCommon common{
+                    operation, value.duration, value.skippable, core::LayoutClockDomain::Gameplay,
+                    revisions};
+                if constexpr (std::is_same_v<T, PendingSceneTransitionGroupOperation>) {
+                    return core::SceneTransitionGroupOperation{common, value.kind, value.color,
+                                                               value.completion};
+                } else if constexpr (std::is_same_v<T, PendingRoomNavigationOperation>) {
+                    return core::RoomNavigationTransitionOperation{
+                        common,
+                        core::RoomNavigationOperationTarget{value.source_room, value.target_room},
+                        value.kind, value.color, value.completion};
+                } else if constexpr (std::is_same_v<T, PendingBackgroundOperation>) {
+                    return core::BackgroundPresentationOperation{
+                        common, core::BackgroundOperationKind::CrossFade, value.completion};
+                } else if constexpr (std::is_same_v<T, PendingActorOperation>) {
+                    return core::ActorPresentationOperation{
+                        common, {value.target}, value.kind, value.completion};
+                } else if constexpr (std::is_same_v<T, PendingLayoutOperation>) {
+                    return core::LayoutFinitePresentationOperation{common,
+                                                                   {value.target, value.owner},
+                                                                   core::LayoutOperationKind::Fade,
+                                                                   value.completion};
+                } else if constexpr (std::is_same_v<T, PendingMotionOperation>) {
+                    auto motion_common = common;
+                    motion_common.clock = value.playback.clock;
+                    if (value.target_motion)
+                        return core::TransitionMotionOperation{motion_common,  value.target,
+                                                               value.motion,   *value.target_motion,
+                                                               value.playback, value.completion};
+                    return core::PlayMotionOperation{motion_common, value.target, value.motion,
+                                                     value.playback, value.completion};
+                } else if constexpr (std::is_same_v<T, PendingWorldCameraPoseOperation>) {
+                    auto camera_common = common;
+                    camera_common.easing = value.easing;
+                    return core::WorldCameraPoseOperation{camera_common, value.target,
+                                                          value.completion};
+                } else if constexpr (std::is_same_v<T, PendingStageMotionOperation>) {
+                    auto motion_common = common;
+                    motion_common.clock = value.clock;
+                    return core::StageMotionOperation{motion_common,     value.target,
+                                                      value.track,       value.track_kind,
+                                                      value.persistence, value.completion};
+                } else {
+                    auto material_common = common;
+                    material_common.clock = value.clock == core::MaterialClockPolicy::Gameplay
+                                                ? core::LayoutClockDomain::Gameplay
+                                                : core::LayoutClockDomain::UnscaledPresentation;
+                    material_common.easing = value.easing;
+                    return core::MaterialParameterTransitionOperation{
+                        material_common, value.target, value.source_value, value.target_value,
+                        value.completion};
+                }
             }
         },
         pending);
@@ -595,12 +601,18 @@ core::Diagnostics RuntimeSession::run_kernel(std::vector<runtime::RuntimeEvent>&
                                              std::vector<core::RuntimeObservation>& observations,
                                              bool fast_forward)
 {
+    if (m_pending_operation_publication && m_pending_operation_publication->composition_cut)
+        return {};
     auto semantic_wait = m_kernel->resume_scene_semantic_wait_if_ready();
     if (!semantic_wait)
         return semantic_wait.error();
     if (*semantic_wait.value_if())
         record_structural_mutation();
     auto diagnostics = run_kernel_once(events, observations, fast_forward);
+    if (m_kernel->pending_presentation_operation() &&
+        std::holds_alternative<PendingCompositionInputOperation>(
+            *m_kernel->pending_presentation_operation()))
+        return diagnostics;
     if (!has_blocking_diagnostic(diagnostics)) {
         drain_deferred_commands(events, observations, diagnostics);
     } else {
@@ -1305,6 +1317,8 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
     if (!presentation) {
         core::append_diagnostics(result.diagnostics, std::move(presentation).error());
         result.disposition = runtime::RuntimeInputDisposition::Failed;
+        if (m_kernel->pending_presentation_operation())
+            m_kernel->rollback_pending_presentation();
         return;
     }
 
@@ -1330,7 +1344,10 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
             core::StageProjectionTransaction source_stages{m_stage_occurrences};
             auto projected_source = m_presentation_model.project(
                 m_project, m_kernel->world(), *source_state,
-                source_room == nullptr ? nullptr : &source_room->presentation, nullptr,
+                source_room == nullptr ? nullptr : &source_room->presentation,
+                std::holds_alternative<PendingCompositionInputOperation>(*pending)
+                    ? &m_kernel->scene_stage_presentations()
+                    : nullptr,
                 &source_stages);
             if (!projected_source) {
                 core::append_diagnostics(result.diagnostics, std::move(projected_source).error());
@@ -1482,21 +1499,27 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         ++m_next_presentation_id;
         auto operation = materialize_operation(*pending, operation_id, source_snapshot->revision,
                                                presentation_value.revision);
-        auto accepted = accept_presentation(operation);
-        if (!accepted) {
-            core::append_diagnostics(result.diagnostics, std::move(accepted).error());
-            result.disposition = runtime::RuntimeInputDisposition::Failed;
-            m_kernel->rollback_pending_presentation();
-            auto restored = m_presentation.reconcile_snapshot(*source_snapshot);
-            if (!restored)
-                core::append_diagnostics(result.diagnostics, std::move(restored).error());
-            return;
+        if (operation) {
+            auto accepted = accept_presentation(*operation);
+            if (!accepted) {
+                core::append_diagnostics(result.diagnostics, std::move(accepted).error());
+                result.disposition = runtime::RuntimeInputDisposition::Failed;
+                m_kernel->rollback_pending_presentation();
+                auto restored = m_presentation.reconcile_snapshot(*source_snapshot);
+                if (!restored)
+                    core::append_diagnostics(result.diagnostics, std::move(restored).error());
+                return;
+            }
         }
         const bool awaiting_admission = m_presentation.operation_publication_pending(operation_id);
         if (awaiting_admission) {
             m_pending_operation_publication = PendingOperationPublication{
-                operation_id, std::move(m_current_publication), std::nullopt,
-                m_pending_presentation, m_last_checkpoint_observation};
+                operation_id,
+                std::move(m_current_publication),
+                std::nullopt,
+                m_pending_presentation,
+                m_last_checkpoint_observation,
+                std::holds_alternative<PendingCompositionInputOperation>(*pending)};
         }
         if (const auto completion = pending_completion(*pending)) {
             m_pending_presentation =
@@ -1504,7 +1527,7 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
                                               pending_is_room_navigation(*pending)};
             if (const auto* motion = std::get_if<PendingMotionOperation>(&*pending))
                 m_pending_presentation->script = motion->script;
-        } else {
+        } else if (operation) {
             record_scene_event_presentation_operation(operation_id);
         }
         // The host may have rebound or reset its realization backend since this source revision was
@@ -1865,6 +1888,12 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         result.disposition = runtime::RuntimeInputDisposition::Failed;
         result.diagnostics.push_back(diagnostic(
             "runtime.reentrant_dispatch", "Public runtime dispatch cannot be called recursively"));
+        return result;
+    }
+    if (m_pending_operation_publication && m_pending_operation_publication->composition_cut &&
+        (is_gameplay_advancement(input) ||
+         std::holds_alternative<core::CompositionSignalInput>(input))) {
+        result.disposition = runtime::RuntimeInputDisposition::Unhandled;
         return result;
     }
 
@@ -2523,6 +2552,41 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                         m_kernel->gateway().set_property(value.owner, value.property, value.value);
                     if (!changed)
                         result.diagnostics = std::move(changed).error();
+                } else if constexpr (std::is_same_v<T, core::CompositionSignalInput>) {
+                    auto validated = core::validate_mounted_composition_signal(
+                        m_project, m_stage_occurrences.snapshot(), value.emission);
+                    if (!validated)
+                        result.diagnostics = std::move(validated).error();
+                    else {
+                        auto consumed = m_kernel->consume_composition_signal_wait(value.emission);
+                        if (!consumed)
+                            result.diagnostics = std::move(consumed).error();
+                        else if (*consumed.value_if()) {
+                            record_structural_mutation();
+                            result.diagnostics = run_kernel(result.events, result.observations);
+                        } else if (std::holds_alternative<core::RoomMode>(
+                                       m_kernel->state().mode())) {
+                            // The foreground Scene semantic wait always has first refusal.
+                            // Only the actual Current Room visit may route an Exploration action.
+                            if (const auto current =
+                                    m_kernel->state().current_room_presentation_owner())
+                                if (const auto target = core::room_composition_signal_target(
+                                        m_project, value.emission, *current))
+                                    result = std::visit(
+                                        [&](const auto& action) {
+                                            using A = std::decay_t<decltype(action)>;
+                                            if constexpr (std::is_same_v<
+                                                              A,
+                                                              core::compiled::InteractionSubject>)
+                                                return apply_input(
+                                                    core::PrimaryActivateInput{action});
+                                            else
+                                                return apply_input(
+                                                    core::NavigateRoomInput{action.exit_id});
+                                        },
+                                        *target);
+                        }
+                    }
                 } else if constexpr (std::is_same_v<T, core::LayoutSignalInput>) {
                     auto validated = m_kernel->state().validate_layout_signal(
                         m_project, value.owner, value.key, value.occurrence, value.signal,

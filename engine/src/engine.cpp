@@ -3138,6 +3138,13 @@ void Engine::Impl::handle_events()
                     std::move(panel.routed_layout_surface_documents);
                 spatial_trace.layout_surface_consumed = panel.consumed;
 #endif
+                if (world.composition_signal && !focused_preview_active) {
+                    auto result = m_game_host.submit_runtime_input(
+                        core::CompositionSignalInput{std::move(*world.composition_signal)});
+                    if (!result.accepted())
+                        core::append_diagnostics(routed.diagnostics, std::move(result.diagnostics));
+                    m_stage_hotspots.target_completed();
+                }
                 if (world.target && !focused_stage_preview) {
                     core::Diagnostics rejection_diagnostics;
                     const auto dispatch_target =

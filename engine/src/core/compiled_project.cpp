@@ -830,12 +830,81 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
     auto composition_roots = collect_scene_composition_override_roots(spatial, input.scenes);
     if (!composition_roots)
         return Result<CompiledProject, Diagnostics>::failure(std::move(composition_roots.error()));
+    for (const auto& scene : input.scenes) {
+        for (const auto& instruction : scene.program.instructions) {
+            const auto* wait =
+                std::get_if<compiled::WaitCompositionSignalInstruction>(&instruction);
+            if (!wait)
+                continue;
+            auto declares = [&](const CompositionId& id) {
+                const auto composition = spatial.compositions.find(id);
+                return composition != spatial.compositions.end() &&
+                       composition->second.contract.signals.contains(wait->signal);
+            };
+            bool valid = false;
+            if (const auto* named = std::get_if<CompositionId>(&wait->target)) {
+                valid = declares(*named);
+            } else {
+                const auto& target =
+                    std::get<compiled::CompositionSignalInstanceTarget>(wait->target);
+                auto in_room = [&](const RoomId& room) {
+                    const auto* node =
+                        find_composition_mount(spatial, room, target.slot, target.address);
+                    return node && declares(*node->composition);
+                };
+                if (wait->owner == compiled::ScenePresentationOwner::Invocation) {
+                    if (const auto* staged =
+                            std::get_if<compiled::StagedRoomSceneStage>(&scene.stage))
+                        valid = in_room(staged->room);
+                } else {
+                    valid = std::ranges::any_of(spatial.room_mounts, [&](const auto& entry) {
+                        return in_room(entry.first);
+                    });
+                }
+            }
+            if (!valid)
+                return Result<CompiledProject, Diagnostics>::failure(
+                    invalid_model("Unknown Composition Signal wait target in Scene: " +
+                                  scene.identity.id.text()));
+        }
+    }
     if (input.spatial || !scene_motion_roots.empty()) {
         for (const auto& [room, mounts] : spatial.room_mounts) {
-            (void)mounts;
             if (!rooms_index.contains(room))
                 return Result<CompiledProject, Diagnostics>::failure(
                     invalid_model("Unknown spatial mount Room: " + room.text()));
+            const auto& definition = input.rooms[rooms_index.at(room)];
+            for (const auto& mount : mounts) {
+                std::set<std::pair<StageNodeAddress, std::string>> signals;
+                for (const auto& binding : mount.signal_bindings) {
+                    const auto* node =
+                        find_composition_mount(spatial, room, mount.slot, binding.instance);
+                    const auto contract = node ? spatial.compositions.find(*node->composition)
+                                               : spatial.compositions.end();
+                    if (contract == spatial.compositions.end() ||
+                        !contract->second.contract.signals.contains(binding.signal) ||
+                        !signals.emplace(binding.instance, binding.signal).second)
+                        return Result<CompiledProject, Diagnostics>::failure(
+                            invalid_model("Invalid or duplicate Room Composition Signal binding: " +
+                                          room.text()));
+                    const bool valid_target = std::visit(
+                        [&](const auto& id) {
+                            using T = std::decay_t<decltype(id)>;
+                            if constexpr (std::is_same_v<T, FeatureId>)
+                                return std::ranges::any_of(
+                                    definition.features,
+                                    [&](const auto& feature) { return feature.identity.id == id; });
+                            else
+                                return std::ranges::any_of(definition.exits, [&](const auto& exit) {
+                                    return exit.id == id;
+                                });
+                        },
+                        binding.target);
+                    if (!valid_target)
+                        return Result<CompiledProject, Diagnostics>::failure(invalid_model(
+                            "Unknown Room Composition Signal binding target: " + room.text()));
+                }
+            }
         }
         std::vector<MotionTrackId> motion_roots = scene_motion_roots;
         for (const auto& [id, track] : spatial.motion_tracks) {

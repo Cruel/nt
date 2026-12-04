@@ -16,6 +16,7 @@ import {
   assetRefSchema,
   characterRefSchema,
   conditionSchema,
+  compositionRefSchema,
   dialogueRefSchema,
   gameplayCommandSchema,
   inlineTextContent,
@@ -385,6 +386,28 @@ const waitStepSchema = z.discriminatedUnion('waitKind', [
     owner: z.enum(scenePresentationOwnerValues),
     slot: z.enum(['hud', 'dialogue-box', 'overlay', 'custom']),
     signalId: layoutContractIdSchema,
+    skippable: z.boolean(),
+  }),
+  strict({
+    ...commonRuntimeStep,
+    type: z.literal('wait'),
+    waitKind: z.literal('composition-signal'),
+    owner: z.enum(['invocation', 'active-room']),
+    target: z.discriminatedUnion('kind', [
+      strict({
+        kind: z.literal('instance'),
+        slotId: entityIdSchema,
+        address: strict({
+          compositionInstances: z.array(z.array(entityIdSchema).min(1).max(128)).max(16),
+          terminal: z.array(entityIdSchema).min(1).max(128),
+        }),
+      }),
+      strict({ kind: z.literal('composition'), composition: compositionRefSchema }),
+    ]),
+    signalId: z
+      .string()
+      .min(1)
+      .regex(/^[^./~]+$/u),
     skippable: z.boolean(),
   }),
 ]);
@@ -1261,7 +1284,8 @@ export function validateSceneData(
           (candidate.waitKind === 'input' ||
             candidate.waitKind === 'operation' ||
             candidate.waitKind === 'audio' ||
-            candidate.waitKind === 'layout-signal')) ||
+            candidate.waitKind === 'layout-signal' ||
+            candidate.waitKind === 'composition-signal')) ||
         (candidate.type === 'run-lua' && candidate.mayYield)
       )
         return true;

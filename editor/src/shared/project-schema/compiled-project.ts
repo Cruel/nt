@@ -1866,6 +1866,30 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
   }),
   strict({
     ...sceneInstructionCommon,
+    kind: z.literal('wait-composition-signal'),
+    owner: z.enum(['invocation', 'active-room']),
+    target: z.discriminatedUnion('kind', [
+      strict({
+        kind: z.literal('instance'),
+        slotId: id,
+        address: strict({
+          compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+          terminal: z.array(id).min(1).max(128),
+        }),
+      }),
+      strict({
+        kind: z.literal('composition'),
+        composition: strict({ kind: z.literal('composition'), id }),
+      }),
+    ]),
+    signalId: z
+      .string()
+      .min(1)
+      .regex(/^[^./~]+$/u),
+    skippable: z.boolean(),
+  }),
+  strict({
+    ...sceneInstructionCommon,
     branches: z.array(strict({ condition: compiledConditionSchema, id, targetInstructionId: id })),
     fallbackInstructionId: id,
     kind: z.literal('conditional-branch'),
@@ -2798,7 +2822,33 @@ export const compiledProjectWireSchema = strict({
     .optional(),
   motionTracks: z.array(compiledMotionTrackSchema).optional(),
   roomStageMounts: z
-    .record(id, z.array(strict({ slotId: id, stage: typedReference('stage') })))
+    .record(
+      id,
+      z.array(
+        strict({
+          slotId: id,
+          stage: typedReference('stage'),
+          signalBindings: z
+            .array(
+              strict({
+                instance: strict({
+                  compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+                  terminal: z.array(id).min(1).max(128),
+                }),
+                signalId: z
+                  .string()
+                  .min(1)
+                  .regex(/^[^./~]+$/u),
+                target: z.discriminatedUnion('kind', [
+                  strict({ kind: z.literal('feature'), id }),
+                  strict({ kind: z.literal('exit'), id }),
+                ]),
+              }),
+            )
+            .optional(),
+        }),
+      ),
+    )
     .optional(),
   archetypes: z.array(archetypeDefinitionSchema),
   definitions: strict({

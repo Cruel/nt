@@ -716,7 +716,7 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
                 const auto* target_node = operation_node(*target, stage, *selected);
                 if (!target_node)
                     continue;
-                return StageMotionEffect{*selected,
+                StageMotionEffect effect{*selected,
                                          target_node->key,
                                          value.track,
                                          value.track_kind,
@@ -724,6 +724,29 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
                                          0,
                                          false,
                                          {}};
+                for (std::size_t index = 0; index < value.track.markers.size(); ++index) {
+                    const auto& marker = value.track.markers[index];
+                    if (!marker.composition_signal)
+                        continue;
+                    // Inline tracks are owned by the containing record. Record
+                    // tracks can target a public Composition mount directly.
+                    const bool source_is_mount =
+                        value.track_kind == core::MotionTrackRefKind::Record &&
+                        target_node->composition.has_value();
+                    auto signal = core::resolve_mounted_composition_signal(
+                        *target->snapshot, target_node->key, *marker.composition_signal,
+                        source_is_mount);
+                    if (!signal || delivery.metadata.checkpoint_class !=
+                                       core::CheckpointClass::CausalBarrier) {
+                        preparation_failure =
+                            core::Diagnostics{diagnostic("composition.invalid_marker_owner",
+                                                         "Gameplay marker requires a causal finite "
+                                                         "operation on a mounted Composition")};
+                        return std::nullopt;
+                    }
+                    effect.composition_signals.emplace(index, std::move(*signal));
+                }
+                return effect;
             }
             preparation_failure = core::Diagnostics{
                 diagnostic("stage.transition_node_missing",
@@ -952,8 +975,12 @@ void StageTransitionBackend::emit_motion_markers(Active& active, std::int64_t cu
     for (const auto& crossing : crossings) {
         if (!stage_motion->emitted_markers.insert(crossing.authored_index).second)
             continue;
+        const auto signal = stage_motion->composition_signals.find(crossing.authored_index);
         m_motion_markers.push_back({active.metadata.operation, stage_motion->resolved_key,
-                                    crossing.authored_index, crossing.marker});
+                                    crossing.authored_index, crossing.marker,
+                                    signal == stage_motion->composition_signals.end()
+                                        ? std::nullopt
+                                        : std::optional{signal->second}});
     }
     stage_motion->last_sample_ms = std::max(stage_motion->last_sample_ms, current_ms);
     stage_motion->started_emitted = true;

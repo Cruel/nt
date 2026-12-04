@@ -218,6 +218,11 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::flush()
                 [&](const auto& value) { return value.metadata.operation == marker.operation; });
             if (lifecycle == m_coordinator.lifecycles().end() || !live_lifecycle(*lifecycle))
                 continue;
+            if (marker.composition_signal)
+                if (const auto* operation =
+                        std::get_if<core::PresentationOperationId>(&marker.operation))
+                    result.inputs.emplace_back(
+                        core::CompositionSignalInput{*marker.composition_signal, *operation});
             result.stage_motion_markers.push_back(std::move(marker));
         }
         auto markers = m_world_transition_backend->take_motion_markers();
@@ -226,12 +231,18 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::flush()
                 m_coordinator.lifecycles().begin(), m_coordinator.lifecycles().end(),
                 [&](const auto& value) { return value.metadata.operation == crossing.operation; });
             if (lifecycle == m_coordinator.lifecycles().end() || !live_lifecycle(*lifecycle) ||
-                !crossing.marker.signal || crossing.marker.signal->empty())
+                ((!crossing.marker.signal || crossing.marker.signal->empty()) &&
+                 !crossing.composition_signal))
                 continue;
+            if (crossing.composition_signal)
+                if (const auto* operation =
+                        std::get_if<core::PresentationOperationId>(&crossing.operation))
+                    result.inputs.emplace_back(
+                        core::CompositionSignalInput{*crossing.composition_signal, *operation});
             result.stage_motion_markers.push_back(
                 {crossing.operation, std::move(crossing.target), crossing.authored_index,
-                 std::move(crossing.marker.name), std::move(*crossing.marker.signal),
-                 std::move(crossing.marker.payload)});
+                 std::move(crossing.marker.name), crossing.marker.signal.value_or(""),
+                 std::move(crossing.marker.payload), std::move(crossing.composition_signal)});
         }
         bool queued_audio = false;
         for (auto& crossing : cues) {
@@ -507,18 +518,24 @@ RuntimePresentationFastForwardResult RuntimePresentationBridge::fast_forward_one
     if (m_world_transition_backend) {
         m_world_transition_backend->skip_operation(operation);
         for (auto& crossing : m_world_transition_backend->take_motion_markers()) {
-            if (!crossing.marker.signal || crossing.marker.signal->empty())
+            if ((!crossing.marker.signal || crossing.marker.signal->empty()) &&
+                !crossing.composition_signal)
                 continue;
             RuntimeStageMotionMarker marker{crossing.operation,
                                             std::move(crossing.target),
                                             crossing.authored_index,
                                             std::move(crossing.marker.name),
-                                            std::move(*crossing.marker.signal),
-                                            std::move(crossing.marker.payload)};
+                                            crossing.marker.signal.value_or(""),
+                                            std::move(crossing.marker.payload),
+                                            std::move(crossing.composition_signal)};
             if (crossing.operation != operation) {
                 m_deferred_motion_markers.push_back(std::move(marker));
                 continue;
             }
+            if (marker.composition_signal)
+                if (const auto* id = std::get_if<core::PresentationOperationId>(&marker.operation))
+                    result.inputs.emplace_back(
+                        core::CompositionSignalInput{*marker.composition_signal, *id});
             result.stage_motion_markers.push_back(std::move(marker));
         }
     }

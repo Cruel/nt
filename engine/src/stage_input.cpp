@@ -25,6 +25,11 @@ std::optional<StageInputController::Selection> StageInputController::pick(Vec2 p
     const auto* snapshot = revision ? m_stages.snapshot(*revision) : nullptr;
     if (!hit || !frame)
         return std::nullopt;
+    // Composition input is admitted by Stage picking and the runtime validates
+    // its mounted owner. Scene-staged Rooms can satisfy Scene waits, but cannot
+    // dispatch Room Exploration targets.
+    if (auto signal = core::resolve_stage_region_signal(*frame->snapshot, *hit))
+        return Selection{hit->node, hit->region, std::nullopt, std::nullopt, std::move(signal)};
     for (const auto& stage : frame->snapshot->stages) {
         const auto node =
             std::ranges::find(stage.nodes, hit->node, &core::MountedStageNode::occurrence);
@@ -182,8 +187,9 @@ WorldPointerEventResult StageInputController::handle(const WorldPointerEvent& ev
         result.hit_test_performed = true;
         const auto selected = pick(event.reference_position);
         if (selected && (event.primary || selected->ref ||
-                         std::holds_alternative<core::compiled::InteractionSubject>(
-                             *selected->authored_target))) {
+                         (selected->authored_target &&
+                          std::holds_alternative<core::compiled::InteractionSubject>(
+                              *selected->authored_target)))) {
             result.hit = selected->ref;
             m_capture = Capture{*selected, event.host_position, event.pointer_id,
                                 touch,     event.primary,       false};
@@ -202,7 +208,9 @@ WorldPointerEventResult StageInputController::handle(const WorldPointerEvent& ev
         const auto selected = pick(event.reference_position);
         if (selected && *selected == capture.target) {
             const auto* hotspot = semantic(*selected);
-            if (hotspot || selected->authored_target) {
+            if (selected->composition_signal && capture.primary)
+                result.composition_signal = selected->composition_signal;
+            if (hotspot || selected->authored_target || result.composition_signal) {
                 result.hit = selected->ref;
                 result.target =
                     hotspot ? std::optional{hotspot->target} : selected->authored_target;
@@ -224,7 +232,7 @@ WorldPointerEventResult StageInputController::handle(const WorldPointerEvent& ev
             }
         }
     }
-    if (!result.target && !touch) {
+    if (!result.target && !result.composition_signal && !touch) {
         refresh_hover();
         if (capture.canceled) {
             result.hit_test_performed = true;

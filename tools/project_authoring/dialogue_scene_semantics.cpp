@@ -570,7 +570,8 @@ ValidationResult validate_dialogue_scene_dependencies(
                             (type == "wait" && (str(&step, "waitKind") == "input" ||
                                                 str(&step, "waitKind") == "operation" ||
                                                 str(&step, "waitKind") == "audio" ||
-                                                str(&step, "waitKind") == "layout-signal"))) {
+                                                str(&step, "waitKind") == "layout-signal" ||
+                                                str(&step, "waitKind") == "composition-signal"))) {
                             safe = false;
                             break;
                         }

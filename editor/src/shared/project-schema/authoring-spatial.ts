@@ -247,6 +247,28 @@ export const roomStageMountSchema = z
   .object({
     slotId: entityIdSchema,
     stage: stageRefSchema,
+    signalBindings: z
+      .array(
+        z
+          .object({
+            instance: z
+              .object({
+                compositionInstances: z.array(z.array(entityIdSchema).min(1).max(128)).max(16),
+                terminal: z.array(entityIdSchema).min(1).max(128),
+              })
+              .strict(),
+            signalId: z
+              .string()
+              .min(1)
+              .regex(/^[^./~]+$/u),
+            target: z.discriminatedUnion('kind', [
+              z.object({ kind: z.literal('feature'), id: entityIdSchema }).strict(),
+              z.object({ kind: z.literal('exit'), id: entityIdSchema }).strict(),
+            ]),
+          })
+          .strict(),
+      )
+      .optional(),
   })
   .strict();
 

@@ -121,6 +121,7 @@ private:
         std::int64_t last_sample_ms = 0;
         bool started_emitted = false;
         std::set<std::size_t> emitted_markers = {};
+        std::map<std::size_t, core::MountedCompositionSignal> composition_signals = {};
     };
     using Effect =
         std::variant<WholeStage, NodeBlend, CameraBlend, WorldCameraBlend, CameraFocus, CameraShake,

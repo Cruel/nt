@@ -122,6 +122,12 @@ struct PendingStageMotionOperation {
     std::optional<core::PresentationFlowCompletion> completion;
 };
 
+// A cut has no finite visual operation. It still needs the same admission
+// transaction and source-state rollback as a finite presentation operation.
+struct PendingCompositionInputOperation {
+    std::optional<core::PresentationFlowCompletion> completion = std::nullopt;
+};
+
 struct PendingAudioOperation {
     struct SceneSource {
         core::FlowFrameId invocation;
@@ -149,7 +155,8 @@ using PendingPresentationOperation =
     std::variant<PendingSceneTransitionGroupOperation, PendingRoomNavigationOperation,
                  PendingBackgroundOperation, PendingActorOperation, PendingLayoutOperation,
                  PendingMaterialParameterOperation, PendingMotionOperation,
-                 PendingWorldCameraPoseOperation, PendingStageMotionOperation>;
+                 PendingWorldCameraPoseOperation, PendingStageMotionOperation,
+                 PendingCompositionInputOperation>;
 
 // Backend-neutral program executor for Scene, Dialogue, Interaction, and Room-transition frames.
 // External adapters remain outside this type and communicate through typed runtime ports.
@@ -233,6 +240,8 @@ public:
     [[nodiscard]] core::Result<bool, core::Diagnostics> resume_scene_semantic_wait_if_ready();
     [[nodiscard]] core::Result<bool, core::Diagnostics>
     consume_layout_signal_wait(const core::LayoutSignalInput& input);
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    consume_composition_signal_wait(const core::MountedCompositionSignal& signal);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     choose_scene_option(const core::FlowFrameId& owner, const core::InputFlowBlockerHandle& handle,
                         const core::SceneChoiceOptionId& option);

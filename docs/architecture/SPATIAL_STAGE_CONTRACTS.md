@@ -151,13 +151,26 @@ The `set-composition-inputs` Scene cue addresses a public mount by `owner`
 `set`. Clearing restores authored mount/default precedence, not a second override.
 Conflicting set/clear names and unknown input names are rejected during compilation.
 All enumerable cue operands participate in the declared Feature Contract closure;
-runtime candidate readiness still uses the effective mounted values.
+runtime candidate readiness still uses the effective mounted values. The cue uses a
+publication-admission transaction without a finite animation; rejection restores the
+previous desired inputs and Flow position.
 Private descendant paths are not writable through this contract. Signal emissions
 name a declared signal and construct each payload field with either
 `{ literal: value }` or `{ input: name }`.
 Resource-valued inputs and signal literals use an explicit typed authoring reference,
 for example `{ $ref: { collection: assets, id: portrait } }`, so that a string
 input is never mistaken for a resource reference.
+
+A `wait-composition-signal` Scene event selects a signal by `owner`, `signalId`,
+and `target`: either `{kind: instance, slotId, address}` or
+`{kind: composition, composition}`. The saved semantic wait retains this durable
+selector, not the transient occurrence number. Emissions carry the actual mounted
+instance and its live occurrence, and a stale occurrence cannot satisfy a wait.
+Room Stage mounts may declare `signalBindings` entries containing `instance`
+(a Stage node address), `signalId`, and `target` (`{kind: feature, id}` or
+`{kind: exit, id}`). These bindings are local to that Room mount. A foreground
+Scene wait has precedence; otherwise only Current Room Exploration dispatches
+a matching binding through the existing interaction or navigation input path.
 
 The same closure supports validation and package inclusion (all declared Stage and
 Composition roots), mandatory readiness (mounted roots), speculative prefetch (predicted
@@ -417,7 +430,8 @@ Neither a driver declaration nor its state provides a gameplay mutation or signa
 
 Authored Canvas Input Regions dispatch their compiled Feature or exit target from the picked
 occurrence, including nested Composition children. Only the admitting Current Room can dispatch
-Canvas gameplay targets. Scene-staged outputs are presentation-only. World Stage input and
+Canvas gameplay targets. Scene-staged outputs can emit Composition Signals for Scene
+waits but cannot dispatch Room Exploration targets. World Stage input and
 LayoutSurface UV routing use the existing World output path. Spatial reference validation checks
 the Asset kind and the qualified Feature or exit against compiled definitions for every declared
 Stage and Composition.

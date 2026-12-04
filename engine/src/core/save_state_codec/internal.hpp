@@ -47,6 +47,10 @@ public:
     }
 };
 
+nlohmann::json encode_durable_stage_address(const StageNodeAddress& address);
+std::optional<StageNodeAddress>
+decode_durable_stage_address(Decoder& d, const nlohmann::json& value, std::string_view pointer);
+
 nlohmann::json encode_value(const RuntimeValue& value);
 std::optional<RuntimeValue> decode_value(Decoder& d, const nlohmann::json& value,
                                          std::string_view pointer);

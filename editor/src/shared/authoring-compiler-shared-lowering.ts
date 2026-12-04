@@ -530,6 +530,7 @@ export function lowerSpatialAuthoringProject(
       roomStageMounts[id] = data.stages.map((mount) => ({
         slotId: mount.slotId,
         stage: { kind: 'stage', id: mount.stage.$ref.id },
+        ...(mount.signalBindings?.length ? { signalBindings: mount.signalBindings } : {}),
       }));
   }
   return {

@@ -11,6 +11,7 @@
 #include "noveltea/core/session_operation_id.hpp"
 #include "noveltea/core/session_state.hpp"
 #include "noveltea/core/typed_save_slot_store.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include <chrono>
 #include <compare>
@@ -154,6 +155,12 @@ struct LayoutSignalInput {
     std::vector<LayoutSignalFieldValue> fields;
     bool operator==(const LayoutSignalInput&) const = default;
 };
+struct CompositionSignalInput {
+    MountedCompositionSignal emission;
+    // Only finite presentation markers supply a causal operation identity.
+    std::optional<PresentationOperationId> operation = std::nullopt;
+    bool operator==(const CompositionSignalInput&) const = default;
+};
 struct CommitLayoutStateInput {
     PresentationOwner owner;
     MountedLayoutPresentationKey key;
@@ -234,11 +241,11 @@ using RuntimeInputMessage = std::variant<
     PresentInventoryInput, PresentContextualLayoutInput, InvokeInteractionInput,
     BeginCommandBuilderInput, CommandBuilderSubjectPressInput, UpdateCommandBuilderWatchInput,
     SubmitCommandBuilderInput, CancelCommandBuilderInput, SetVariableDebugInput,
-    SetPropertyDebugInput, LayoutSignalInput, CommitLayoutStateInput, ClearLayoutStateInput,
-    DismissLayoutInput, SaveRuntimeInput, LoadRuntimeInput, BeginPlaybackInput, EndPlaybackInput,
-    ClearPlaybackInput, UndoPlaybackStepInput, ReplayPlaybackInput, CompletePresentationInput,
-    CancelPresentationInput, CompleteAudioInput, CancelAudioInput,
-    AcknowledgeAudioTerminationInput>;
+    SetPropertyDebugInput, LayoutSignalInput, CompositionSignalInput, CommitLayoutStateInput,
+    ClearLayoutStateInput, DismissLayoutInput, SaveRuntimeInput, LoadRuntimeInput,
+    BeginPlaybackInput, EndPlaybackInput, ClearPlaybackInput, UndoPlaybackStepInput,
+    ReplayPlaybackInput, CompletePresentationInput, CancelPresentationInput, CompleteAudioInput,
+    CancelAudioInput, AcknowledgeAudioTerminationInput>;
 
 using PresentationOperation = AuthoredPresentationOperation;
 

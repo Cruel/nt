@@ -93,8 +93,9 @@ Json references(const Json& source)
               std::pair{"verbs", "verb"}, std::pair{"traits", "trait"},
               std::pair{"materials", "material"}, std::pair{"assets", "asset"},
               std::pair{"animations", "animation"}, std::pair{"motion-tracks", "motion-track"},
-              std::pair{"layouts", "layout"}, std::pair{"archetypes", "archetype"},
-              std::pair{"variables", "property"}, std::pair{"scripts", "script"}})
+              std::pair{"compositions", "composition"}, std::pair{"layouts", "layout"},
+              std::pair{"archetypes", "archetype"}, std::pair{"variables", "property"},
+              std::pair{"scripts", "script"}})
             if (collection == name)
                 return ref(source, kind);
         throw std::runtime_error("Unsupported normalized reference collection '" + collection +
@@ -412,8 +413,9 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
         result.update(fields(step, {"source", "mayYield", "autosaveSafePoint"}));
     } else if (type == "wait") {
         const auto kind = str(step, "waitKind");
-        const std::set<std::string> kinds = {"duration",  "input", "condition",
-                                             "operation", "audio", "layout-signal"};
+        const std::set<std::string> kinds = {"duration",          "input", "condition",
+                                             "operation",         "audio", "layout-signal",
+                                             "composition-signal"};
         if (!kinds.contains(kind))
             throw std::runtime_error("Unsupported Scene wait '" + kind + "'.");
         result["kind"] = "wait-" + kind;
@@ -425,7 +427,9 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
             result.erase("durationMs");
         if (kind != "operation" && kind != "audio")
             result.erase("eventId");
-        if (kind != "layout-signal")
+        if (kind == "composition-signal")
+            result["target"] = references(step.at("target"));
+        if (kind != "layout-signal" && kind != "composition-signal")
             for (const auto field : {"owner", "slot", "signalId"})
                 result.erase(field);
     } else if (type == "conditional-branch") {

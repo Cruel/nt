@@ -56,6 +56,7 @@ struct StageMotionMarkerCrossing {
     core::StageNodeKey target;
     std::size_t authored_index = 0;
     core::MotionMarker marker;
+    std::optional<core::MountedCompositionSignal> composition_signal = std::nullopt;
     bool operator==(const StageMotionMarkerCrossing&) const = default;
 };
 
