@@ -9,6 +9,7 @@ import { toJsonValue } from '@/project/json-value';
 import { buildJsonPointer, hasJsonAtPointer } from '@/project/json-pointer';
 import type { JsonPatchOperation } from '@/project/json-patch';
 import type { ViewportBounds, ViewportGestureIntent } from '../../shared/preview-protocol';
+import { resolveMountedInputHandle, type InputHandleField } from './composition-viewport-handles';
 import { useProjectStore } from '@/project/project-store';
 import { recordSaveUnitId } from '@/project/save-unit-registry';
 import {
@@ -106,6 +107,7 @@ interface ReleasedGesture {
   id: string;
   nodePaths: readonly (readonly string[])[];
   edits: NodeEdit[];
+  inputField?: InputHandleField;
   phase: 'queued' | 'submitted' | 'acknowledged';
   acknowledgedRevision?: number;
   resolve(result: CommandExecutionResult): void;
@@ -127,12 +129,14 @@ export class StageViewportTransactionQueue {
     readonly stageId: string,
     private readonly onChange: () => void = () => undefined,
     private readonly onClear: (reason?: string) => void = () => undefined,
+    private readonly collection: 'stages' | 'compositions' = 'stages',
+    private readonly previewSpace: 'canvas-2d' | 'world-3d' = 'canvas-2d',
   ) {
     this.unsubscribe = [
       useProjectStore.subscribe(() => this.checkContinuity()),
       useCommandStore.subscribe(() => this.checkContinuity()),
       registerSpeculativeQueue({
-        saveUnitId: recordSaveUnitId('stages', stageId),
+        saveUnitId: recordSaveUnitId(collection, stageId),
         pending: () =>
           this.draining !== null || this.released.some((entry) => entry.phase !== 'acknowledged'),
         flush: () => this.flush(),
@@ -211,6 +215,7 @@ export class StageViewportTransactionQueue {
     onCancel?: () => void,
     kind: GestureKind = 'transform',
     selectedPaths: readonly (readonly string[])[] = [nodePath],
+    inputField?: InputHandleField,
   ): StageViewportDrag | null {
     if (this.disposed || this.active || this.released.some((entry) => entry.id === id)) return null;
     this.baseline ??= this.captureBaseline();
@@ -218,15 +223,21 @@ export class StageViewportTransactionQueue {
     const initial = this.baseline;
     const ids = [...nodePath];
     const paths = selectedPaths.map((path) => [...path]);
-    const stage = useProjectStore.getState().admittedProject?.stages[this.stageId];
+    const project = useProjectStore.getState().admittedProject;
+    const stage = project?.[this.collection][this.stageId];
+    const handle =
+      this.collection === 'stages' && kind === 'transform' && paths.length === 1
+        ? resolveMountedInputHandle(project, this.stageId, ids, inputField)
+        : undefined;
     if (
       !stage ||
       !paths.length ||
       (kind === 'group' ? paths.length < 2 : paths.length !== 1) ||
       new Set(paths.map((path) => JSON.stringify(path))).size !== paths.length ||
       !paths.some((path) => JSON.stringify(path) === JSON.stringify(ids)) ||
-      paths.some((path) => !directNodePath(stage.data.nodes, path)) ||
-      (kind !== 'transform' && stage.data.space !== 'canvas-2d') ||
+      (!handle && paths.some((path) => !directNodePath(stage.data.nodes, path))) ||
+      (kind !== 'transform' &&
+        (stage.data.kind === 'stage' ? stage.data.space : this.previewSpace) !== 'canvas-2d') ||
       (kind === 'bounds' && !directNodePath(stage.data.nodes, ids)?.node.bounds)
     ) {
       this.resetIdleBaseline();
@@ -259,7 +270,13 @@ export class StageViewportTransactionQueue {
           return Promise.resolve(rejected('Stage viewport drag was canceled or superseded.'));
         }
         const edits = parseEdits(gesture, kind, paths);
-        if (!edits) {
+        if (
+          !edits ||
+          (handle &&
+            (!('transform' in edits[0]!) ||
+              Object.keys(edits[0]!.transform).length !== 1 ||
+              !edits[0]!.transform[handle.field]))
+        ) {
           this.clear('Invalid Stage viewport gesture.');
           return Promise.resolve(rejected('Invalid Stage viewport gesture.'));
         }
@@ -270,6 +287,7 @@ export class StageViewportTransactionQueue {
             id,
             nodePaths: paths,
             edits,
+            inputField: handle?.field,
             phase: 'queued',
             resolve,
           });
@@ -300,19 +318,69 @@ export class StageViewportTransactionQueue {
           () => {
             if (!this.released.includes(entry) || !this.continuous())
               throw new Error('Stage viewport drag was superseded.');
-            const record = useProjectStore.getState().admittedProject?.stages[this.stageId];
-            if (!record || entry.nodePaths.some((path) => !directNodePath(record.data.nodes, path)))
+            const project = useProjectStore.getState().admittedProject;
+            const record = project?.[this.collection][this.stageId];
+            const handle =
+              this.collection === 'stages' && entry.inputField
+                ? resolveMountedInputHandle(
+                    project,
+                    this.stageId,
+                    entry.nodePaths[0]!,
+                    entry.inputField,
+                  )
+                : undefined;
+            if (
+              !record ||
+              (entry.inputField
+                ? !handle
+                : entry.nodePaths.some((path) => !directNodePath(record.data.nodes, path)))
+            )
               throw new Error('Stage node is no longer writable.');
             const document = useProjectStore.getState().document;
             if (!document) throw new Error('No Project is open.');
-            const saveUnitId = recordSaveUnitId('stages', this.stageId);
+            const saveUnitId = recordSaveUnitId(this.collection, this.stageId);
             const patches: JsonPatchOperation[] = entry.edits.map((edit) => {
+              if (handle) {
+                const mount = directNodePath(record.data.nodes, handle.mountPath);
+                const vector = 'transform' in edit ? edit.transform[handle.field] : undefined;
+                if (!mount || !vector || !vector.every(Number.isFinite))
+                  throw new Error('Composition input handle is no longer writable.');
+                const value = handle.dimensions === 2 ? [vector[0], vector[1]] : vector;
+                const path = buildJsonPointer([
+                  'stages',
+                  this.stageId,
+                  'data',
+                  'nodes',
+                  ...mount.path,
+                  'inputs',
+                ]);
+                return {
+                  op: hasJsonAtPointer(document, path) ? 'replace' : 'add',
+                  path,
+                  value: toJsonValue({ ...mount.node.inputs, [handle.name]: value }),
+                };
+              }
               const target = directNodePath(record.data.nodes, edit.nodePath)!;
               const bounds = 'bounds' in edit;
-              if (bounds && (record.data.space !== 'canvas-2d' || !target.node.bounds))
+              if (
+                bounds &&
+                ((record.data.kind === 'stage' ? record.data.space : this.previewSpace) !==
+                  'canvas-2d' ||
+                  !target.node.bounds)
+              )
                 throw new Error('Stage node bounds are no longer writable.');
+              if (
+                'transform' in edit &&
+                this.collection === 'compositions' &&
+                Object.keys(edit.transform).some((field) =>
+                  Object.hasOwn(target.node.bindings ?? {}, 'transform.' + field),
+                )
+              )
+                throw new Error(
+                  'This transform field is controlled by a Composition input. Edit its default or test value instead.',
+                );
               const path = buildJsonPointer([
-                'stages',
+                this.collection,
                 this.stageId,
                 'data',
                 'nodes',
@@ -332,7 +400,10 @@ export class StageViewportTransactionQueue {
             if (entry.nodePaths.length > 1)
               return {
                 type: 'project.applyPatch',
-                label: 'Transform Stage nodes',
+                label:
+                  this.collection === 'compositions'
+                    ? 'Transform Composition nodes'
+                    : 'Transform Stage nodes',
                 payload: patches,
                 originSaveUnitId: saveUnitId,
                 persistencePolicy: 'manual-save',
@@ -344,7 +415,10 @@ export class StageViewportTransactionQueue {
               {
                 path: patch.path,
                 saveUnitId,
-                label: 'bounds' in entry.edits[0]! ? 'Resize Stage node' : 'Transform Stage node',
+                label: handle
+                  ? 'Set Composition input ' + handle.name
+                  : ('bounds' in entry.edits[0]! ? 'Resize ' : 'Transform ') +
+                    (this.collection === 'compositions' ? 'Composition node' : 'Stage node'),
               },
               patch.value,
             );

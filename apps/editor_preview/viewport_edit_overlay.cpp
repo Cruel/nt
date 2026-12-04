@@ -452,6 +452,93 @@ bool navigate_workspace(core::StageViewOverride& view, Rect viewport, WorkspaceC
     return true;
 }
 
+bool ViewportEditOverlay::writable(const core::MountedStage& stage,
+                                   const core::MountedStageNode& node) const
+{
+    if (m_composition_owner) {
+        const auto& instances = node.key.address.composition_instances;
+        return node.authored.record ==
+                   std::variant<core::StageId, core::CompositionId>{*m_composition_owner} &&
+               instances.size() == 1 && instances.front().size() == 1 &&
+               instances.front().front().text() == "preview-instance" &&
+               stage.stage.text() == "preview-composition";
+    }
+    return node.key.address.composition_instances.empty() &&
+           node.authored.record == std::variant<core::StageId, core::CompositionId>{stage.stage};
+}
+
+namespace {
+std::string_view transform_field(EditTool tool)
+{
+    switch (tool) {
+    case EditTool::Move:
+        return "transform.position";
+    case EditTool::Rotate:
+        return "transform.rotationDeg";
+    case EditTool::Scale:
+        return "transform.scale";
+    case EditTool::Pivot:
+        return "transform.pivot";
+    }
+    return "";
+}
+} // namespace
+
+const core::CompositionTransformBinding*
+ViewportEditOverlay::input_handle(const core::MountedStage& stage,
+                                  const core::MountedStageNode& node, EditOperation operation) const
+{
+    if (m_composition_owner || node.key.address.composition_instances.size() != 1)
+        return nullptr;
+    const auto& path = node.key.address.composition_instances.front();
+    const auto mount = std::ranges::find_if(stage.nodes, [&](const auto& candidate) {
+        return writable(stage, candidate) && candidate.key.address.terminal == path &&
+               candidate.composition &&
+               node.authored.record ==
+                   std::variant<core::StageId, core::CompositionId>{*candidate.composition};
+    });
+    const auto found = node.transform_bindings.find(std::string(transform_field(operation.tool)));
+    if (mount == stage.nodes.end() || found == node.transform_bindings.end() ||
+        !found->second.viewport_handle || operation.tool == EditTool::Rotate ||
+        (found->second.kind != core::CompositionInputKind::Vec2 &&
+         found->second.kind != core::CompositionInputKind::Vec3) ||
+        (found->second.kind == core::CompositionInputKind::Vec2 && operation.axis == EditAxis::Z))
+        return nullptr;
+    return &found->second;
+}
+
+bool ViewportEditOverlay::can_transform(const core::MountedStage& stage,
+                                        const core::MountedStageNode& node, EditOperation operation,
+                                        const core::StageEvaluationSamples* samples) const
+{
+    if (writable(stage, node))
+        return !node.transform_bindings.contains(std::string(transform_field(operation.tool)));
+    if (!input_handle(stage, node, operation))
+        return false;
+    // The sampled pose is not an inverse of a replaced or additively driven
+    // input. Do not bake motion into a persistent Stage override. Disposable
+    // samples from earlier gestures, on the other hand, are valid bases.
+    const auto writes_channel = [&](const auto& layer) {
+        const auto found = layer.find(node.occurrence);
+        if (found == layer.end())
+            return false;
+        switch (operation.tool) {
+        case EditTool::Move:
+            return found->second.position.has_value();
+        case EditTool::Scale:
+            return found->second.scale.has_value();
+        case EditTool::Pivot:
+            return found->second.pivot.has_value();
+        case EditTool::Rotate:
+            return found->second.rotation.has_value();
+        }
+        return false;
+    };
+    return !samples ||
+           (!writes_channel(samples->motion_replace) && !writes_channel(samples->motion_additive) &&
+            !writes_channel(samples->finite));
+}
+
 bool ViewportEditOverlay::begin_canvas_move(const core::MountedStage& stage,
                                             const core::CanvasStageOutputFrame& output,
                                             core::StageOccurrenceId occurrence, Vec2 pointer,
@@ -462,9 +549,7 @@ bool ViewportEditOverlay::begin_canvas_move(const core::MountedStage& stage,
         return false;
     const auto node = std::ranges::find_if(
         stage.nodes, [&](const auto& item) { return item.occurrence == occurrence; });
-    if (node == stage.nodes.end() ||
-        node->authored.record != std::variant<core::StageId, core::CompositionId>{stage.stage} ||
-        !node->key.address.composition_instances.empty())
+    if (node == stage.nodes.end() || !can_transform(stage, *node, operation))
         return false;
     const auto camera = std::ranges::find_if(
         stage.nodes, [&](const auto& item) { return item.occurrence == output.camera; });
@@ -498,7 +583,8 @@ bool ViewportEditOverlay::begin_canvas_move(const core::MountedStage& stage,
     const auto position = node_pose->transform.local.position;
     if (operation.tool == EditTool::Rotate)
         operation.axis = EditAxis::Z;
-    if (operation.tool == EditTool::Move && operation.axis == EditAxis::Z)
+    if ((operation.tool == EditTool::Move || operation.tool == EditTool::Pivot) &&
+        operation.axis == EditAxis::Z)
         return false;
     m_drags.push_back(Drag{{node->authored, occurrence, position},
                            position,
@@ -510,6 +596,8 @@ bool ViewportEditOverlay::begin_canvas_move(const core::MountedStage& stage,
                            output.viewport.height});
     m_drags.back().parent_world = parent_world;
     m_drags.back().reference_to_world = *reference_to_world;
+    if (const auto* binding = input_handle(stage, *node, operation))
+        m_drags.back().planar_handle = binding->kind == core::CompositionInputKind::Vec2;
     return true;
 }
 
@@ -524,7 +612,11 @@ bool ViewportEditOverlay::begin_canvas_group_move(
     for (const auto occurrence : occurrences) {
         // Validate every selected node before pruning descendants, including private
         // Composition children and nodes whose parent transform is singular.
-        ViewportEditOverlay candidate;
+        const auto node = std::ranges::find_if(
+            stage.nodes, [&](const auto& item) { return item.occurrence == occurrence; });
+        if (node == stage.nodes.end() || !writable(stage, *node))
+            return false;
+        ViewportEditOverlay candidate(m_composition_owner);
         if (!candidate.begin_canvas_move(stage, output, occurrence, pointer, generation,
                                          {EditTool::Move, axis}))
             return false;
@@ -565,9 +657,7 @@ bool ViewportEditOverlay::begin_canvas_resize(const core::MountedStage& stage,
         return false;
     const auto node = std::ranges::find_if(
         stage.nodes, [&](const auto& item) { return item.occurrence == occurrence; });
-    if (node == stage.nodes.end() || !node->canvas_bounds ||
-        !node->key.address.composition_instances.empty() ||
-        node->authored.record != std::variant<core::StageId, core::CompositionId>{stage.stage})
+    if (node == stage.nodes.end() || !node->canvas_bounds || !writable(stage, *node))
         return false;
     const auto pose = std::ranges::find_if(output.evaluated_nodes, [&](const auto& evaluated) {
         return evaluated.occurrence == occurrence;
@@ -644,8 +734,7 @@ bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
         return false;
     const auto node = std::ranges::find_if(
         stage.nodes, [&](const auto& n) { return n.occurrence == occurrence; });
-    if (node == stage.nodes.end() || !node->key.address.composition_instances.empty() ||
-        node->authored.record != std::variant<core::StageId, core::CompositionId>{stage.stage})
+    if (node == stage.nodes.end() || !can_transform(stage, *node, operation))
         return false;
     const auto evaluated = [&](core::StageOccurrenceId id) {
         return std::ranges::find_if(output.evaluated_nodes,
@@ -665,11 +754,13 @@ bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
     if (!inverse)
         return false;
     const auto local = pose->transform.local;
-    const auto anchor = core::transform_point(parent, local.position);
+    const auto anchor = operation.tool == EditTool::Pivot
+                            ? core::transform_point(pose->transform.world, {})
+                            : core::transform_point(parent, local.position);
     const auto normal =
         Vec3{output.matrices.view[2], output.matrices.view[6], output.matrices.view[10]};
     const auto hit = plane_hit(output, pointer, anchor, normal);
-    if (!hit && operation.tool == EditTool::Move)
+    if (!hit && (operation.tool == EditTool::Move || operation.tool == EditTool::Pivot))
         return false;
     m_drags.push_back(Drag{{node->authored, occurrence, local.position},
                            local.position,
@@ -684,6 +775,8 @@ bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
                            normal,
                            hit.value_or(anchor),
                            parent});
+    if (const auto* binding = input_handle(stage, *node, operation))
+        m_drags.back().planar_handle = binding->kind == core::CompositionInputKind::Vec2;
     return true;
 }
 
@@ -740,7 +833,7 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer)
             scale.x *= factor;
         if (axis == EditAxis::Free || axis == EditAxis::Y)
             scale.y *= factor;
-        if ((d.world && axis == EditAxis::Free) || axis == EditAxis::Z)
+        if (!d.planar_handle && ((d.world && axis == EditAxis::Free) || axis == EditAxis::Z))
             scale.z *= factor;
         if (!finite(scale) || !core::local_matrix(core::Transform{.scale = scale}))
             return false;
@@ -753,7 +846,7 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer)
         if (!hit)
             return false;
         delta = core::transform_vector(d.reference_to_parent, sub(*hit, d.initial_hit));
-        if (d.operation.axis != EditAxis::Free) {
+        if (d.operation.axis != EditAxis::Free && d.operation.tool != EditTool::Pivot) {
             // Project the screen-plane displacement onto the selected world axis
             // and convert the resulting world displacement through the parent inverse.
             auto axis = axis_vector(d.operation.axis);
@@ -779,7 +872,7 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer)
         }
     } else {
         delta = core::transform_vector(d.reference_to_parent, {dx, dy, 0});
-        if (d.operation.axis != EditAxis::Free) {
+        if (d.operation.axis != EditAxis::Free && d.operation.tool != EditTool::Pivot) {
             auto world_delta = core::transform_vector(d.reference_to_world, {dx, dy, 0});
             if (d.operation.axis == EditAxis::X)
                 world_delta.y = 0;
@@ -791,6 +884,27 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer)
             delta = core::transform_vector(*inverse, world_delta);
         }
     }
+    if (d.operation.tool == EditTool::Pivot) {
+        const auto local = core::local_matrix(d.original_transform);
+        const auto inverse = local ? core::inverse_affine(*local) : std::nullopt;
+        if (!inverse)
+            return false;
+        auto local_delta = core::transform_vector(*inverse, delta);
+        if (d.operation.axis != EditAxis::Free) {
+            if (d.operation.axis != EditAxis::X)
+                local_delta.x = 0;
+            if (d.operation.axis != EditAxis::Y)
+                local_delta.y = 0;
+            if (d.operation.axis != EditAxis::Z)
+                local_delta.z = 0;
+        }
+        if (d.planar_handle)
+            local_delta.z = 0;
+        d.move.pivot = sub(d.original_transform.pivot, local_delta);
+        return finite(*d.move.pivot);
+    }
+    if (d.planar_handle)
+        delta.z = 0;
     const Vec3 position = add(d.original, delta);
     if (!finite(position))
         return false;
@@ -810,6 +924,9 @@ core::TransformOverride ViewportEditOverlay::sample_drag(const Drag& drag)
         break;
     case EditTool::Scale:
         transform.scale = drag.move.scale;
+        break;
+    case EditTool::Pivot:
+        transform.pivot = drag.move.pivot;
         break;
     }
     return transform;
@@ -838,7 +955,8 @@ bool ViewportEditOverlay::changed(const Drag& drag)
 {
     return drag.move.position != drag.original ||
            (drag.rotation && *drag.rotation != drag.original_transform.rotation) ||
-           (drag.move.scale && *drag.move.scale != drag.original_transform.scale);
+           (drag.move.scale && *drag.move.scale != drag.original_transform.scale) ||
+           (drag.move.pivot && *drag.move.pivot != drag.original_transform.pivot);
 }
 
 std::optional<ViewportEditOverlay::Move> ViewportEditOverlay::release(std::uint64_t generation)
@@ -904,6 +1022,8 @@ ViewportEditOverlay::samples_after_retirement(std::uint64_t generation,
             target.rotation = sample.rotation;
         if (sample.scale)
             target.scale = sample.scale;
+        if (sample.pivot)
+            target.pivot = sample.pivot;
     };
     for (std::size_t i = ids.size(); i < m_released.size(); ++i) {
         const auto& entry = m_released[i];
@@ -948,12 +1068,15 @@ bool ViewportEditOverlay::rebind(const core::StageSnapshot& snapshot, std::uint6
     released.erase(released.begin(), released.begin() + retired.size());
     auto drags = m_drags;
     auto resize = m_resize;
-    const auto resolve =
-        [&](const core::AuthoredStageNodeId& source) -> std::optional<core::StageOccurrenceId> {
+    const auto resolve = [&](const core::AuthoredStageNodeId& source, core::StageOccurrenceId prior,
+                             std::optional<EditOperation> operation =
+                                 std::nullopt) -> std::optional<core::StageOccurrenceId> {
         std::optional<core::StageOccurrenceId> occurrence;
         for (const auto& stage : snapshot.stages)
             for (const auto& node : stage.nodes)
-                if (node.authored == source && node.key.address.composition_instances.empty()) {
+                if (node.authored == source &&
+                    (operation ? can_transform(stage, node, *operation) : writable(stage, node)) &&
+                    (writable(stage, node) || node.occurrence == prior)) {
                     if (occurrence)
                         return std::nullopt;
                     occurrence = node.occurrence;
@@ -962,13 +1085,18 @@ bool ViewportEditOverlay::rebind(const core::StageSnapshot& snapshot, std::uint6
     };
     for (auto& entry : released) {
         for (auto& sample : entry.samples) {
-            auto occurrence = resolve(sample.source);
+            const auto tool = sample.transform.position   ? EditTool::Move
+                              : sample.transform.rotation ? EditTool::Rotate
+                              : sample.transform.scale    ? EditTool::Scale
+                                                          : EditTool::Pivot;
+            auto occurrence =
+                resolve(sample.source, sample.occurrence, EditOperation{tool, EditAxis::Free});
             if (!occurrence)
                 return false;
             sample.occurrence = *occurrence;
         }
         if (entry.bounds) {
-            auto occurrence = resolve(entry.bounds->source);
+            auto occurrence = resolve(entry.bounds->source, entry.bounds->occurrence);
             if (!occurrence)
                 return false;
             entry.bounds->occurrence = *occurrence;
@@ -976,14 +1104,14 @@ bool ViewportEditOverlay::rebind(const core::StageSnapshot& snapshot, std::uint6
         entry.generation = next;
     }
     for (auto& drag : drags) {
-        auto occurrence = resolve(drag.move.source);
+        auto occurrence = resolve(drag.move.source, drag.move.occurrence, drag.operation);
         if (!occurrence || drag.generation != previous)
             return false;
         drag.move.occurrence = *occurrence;
         drag.generation = next;
     }
     if (resize) {
-        auto occurrence = resolve(resize->sample.source);
+        auto occurrence = resolve(resize->sample.source, resize->sample.occurrence);
         if (!occurrence || resize->generation != previous)
             return false;
         resize->sample.occurrence = *occurrence;

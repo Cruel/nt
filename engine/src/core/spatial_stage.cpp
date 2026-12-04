@@ -1029,6 +1029,19 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
                  node.attachments, node.visible, node.canvas_bounds, node.flatten, node.grid_mesh,
                  node.flatten_material, node.ambient_motion, node.composition, entry.mount_inputs,
                  node.motion, node.reactive_drivers, node.authoring_layout_placeholder});
+            if (const auto* id = std::get_if<CompositionId>(&entry.authored.record)) {
+                const auto& contract = definitions.compositions.at(*id).contract;
+                for (const auto& [target, name] : entry.definition->bindings) {
+                    if (!target.starts_with("transform."))
+                        continue;
+                    const auto input = contract.inputs.find(name);
+                    if (input == contract.inputs.end())
+                        continue;
+                    mounted.nodes.back().transform_bindings.emplace(
+                        target, CompositionTransformBinding{name, input->second.type.kind,
+                                                            input->second.viewport_handle});
+                }
+            }
         }
         for (const auto& output : stage.outputs) {
             const auto camera = keys.find(StageNodeKey{mount.key, output.camera});

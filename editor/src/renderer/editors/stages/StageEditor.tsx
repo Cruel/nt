@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
 import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import { subscribeStageViewportEvents } from '@/preview/stage-viewport-events';
@@ -21,6 +21,12 @@ import { SpatialNodeActions } from './SpatialNodeActions';
 import { commitCanvasDrop, commitMountedCompositionInput } from './spatial-record-editing';
 import { CompositionInputControl, type CompositionValue } from './CompositionInputControl';
 import { FocusedPreviewPlayhead } from './FocusedPreviewPlayhead';
+import {
+  handleField,
+  handleTool,
+  mountedInputHandles,
+  resolveMountedInputHandle,
+} from '@/preview/composition-viewport-handles';
 
 interface Layer {
   key: string;
@@ -29,10 +35,34 @@ interface Layer {
   compositionId?: string;
 }
 
-export function StageEditor({ tab }: WorkbenchEditorProps) {
+type CompositionViewportContext = {
+  space: 'canvas-2d' | 'world-3d';
+  testInputs: Record<string, CompositionValue>;
+  setSpace: (space: 'canvas-2d' | 'world-3d') => void;
+  inspector: (selection: string[] | null, onError: (message: string | null) => void) => ReactNode;
+};
+
+export function StageEditor({
+  tab,
+  composition,
+}: WorkbenchEditorProps & {
+  composition?: CompositionViewportContext;
+}) {
   const project = useProjectStore((state) => state.admittedProject);
   const stageId = tab.resource?.entityId ?? '';
-  const stage = project?.stages[stageId];
+  const collection = composition ? 'compositions' : 'stages';
+  const stage = project?.[collection][stageId];
+  const space = composition?.space ?? (stage?.data.kind === 'stage' ? stage.data.space : undefined);
+  const rootKind = composition ? 'composition-preview' : 'stage-preview';
+  const compositionSpace = composition?.space;
+  const compositionTestInputs = composition?.testInputs;
+  const inputs = useMemo(
+    () =>
+      compositionSpace
+        ? { space: compositionSpace, testInputs: compositionTestInputs, sampleTimeMs: null }
+        : { sampleTimeMs: null },
+    [compositionSpace, compositionTestInputs],
+  );
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const selectedKey = selectedKeys.at(-1);
   // Only an explicit selection change reconfigures a live viewport. A native
@@ -54,6 +84,7 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
   const [proof, setProof] = useState<{
     result: AppliedPreviewDocumentResult;
     projectRevision: number;
+    inputs: typeof inputs;
   } | null>(null);
   const [activeReadout, setActiveReadout] = useState<{
     key: string;
@@ -70,7 +101,10 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
         .detail;
       if (
         tabId !== tab.id ||
-        (requested !== 'move' && requested !== 'rotate' && requested !== 'scale')
+        (requested !== 'move' &&
+          requested !== 'rotate' &&
+          requested !== 'scale' &&
+          requested !== 'pivot')
       )
         return;
       setTool(requested);
@@ -109,17 +143,17 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
       if (result.disposition === 'superseded') return;
       setProof((previous) =>
         previous?.projectRevision === projectRevision &&
+        previous.inputs === inputs &&
         previous.result.revision === result.revision &&
         previous.result.sampleGeneration === result.sampleGeneration &&
         previous.result.projectInstanceId === result.projectInstanceId
           ? previous
-          : { result, projectRevision },
+          : { result, projectRevision, inputs },
       );
     },
-    [projectRevision],
+    [projectRevision, inputs],
   );
-  const root = useMemo(() => ({ kind: 'stage-preview' as const, recordId: stageId }), [stageId]);
-  const inputs = useMemo(() => ({ sampleTimeMs: null }), []);
+  const root = useMemo(() => ({ kind: rootKind, recordId: stageId }) as const, [stageId, rootKind]);
   const layers = useMemo(() => {
     const result: Layer[] = [];
     function visit(nodes: StageNodeData[], path: string[], depth: number, stack: string[]) {
@@ -142,25 +176,47 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
   }, [project, stage]);
   const selection = layers.find((layer) => layer.key === selectedKey);
   const mountedComposition =
+    !composition &&
     selection &&
     !selection.compositionId &&
     selection.node.composition &&
     project?.compositions[selection.node.composition.$ref.id];
+  const mountedHandles = useMemo(
+    () =>
+      mountedComposition && selection
+        ? mountedInputHandles(project, stageId, JSON.parse(selection.key) as string[])
+        : [],
+    [mountedComposition, project, selection, stageId],
+  );
+  const selectedHandle = useMemo(
+    () =>
+      collection === 'stages' && selection?.compositionId
+        ? resolveMountedInputHandle(
+            project,
+            stageId,
+            JSON.parse(selection.key) as string[],
+            handleField(tool),
+          )
+        : undefined,
+    [collection, project, selection, stageId, tool],
+  );
   const setMountedInput = (name: string, value: CompositionValue | undefined) => {
-    if (!selection || selection.compositionId || !edit) return;
-    void commitMountedCompositionInput(
-      stageId,
-      JSON.parse(selection.key) as string[],
-      name,
-      value,
-    ).catch((reason: unknown) =>
-      setError(reason instanceof Error ? reason.message : String(reason)),
-    );
+    if (composition || !selection || selection.compositionId || !edit) return;
+    void commitMountedCompositionInput(stageId, JSON.parse(selection.key) as string[], name, value)
+      .then((result) => {
+        if (!result.ok)
+          setError(result.diagnostics[0]?.message ?? 'Composition input was rejected.');
+        else setError(null);
+      })
+      .catch((reason: unknown) =>
+        setError(reason instanceof Error ? reason.message : String(reason)),
+      );
   };
   const layersRef = useRef(layers);
   layersRef.current = layers;
   const readout = selectedKey
     ? {
+        ...(selectedHandle ? { [selectedHandle.field]: selectedHandle.value } : {}),
         ...queueRef.current?.readout(JSON.parse(selectedKey) as string[]),
         ...(activeReadout?.key === selectedKey ? activeReadout.transform : undefined),
       }
@@ -171,7 +227,7 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
       selection?.node.bounds)
     : undefined;
   useEffect(() => {
-    if (!lease || !edit || !projectInstanceId) return;
+    if (!lease || !edit || !projectInstanceId || !space) return;
     let active: { id: string; key: string; transaction: StageViewportDrag } | null = null;
     let disposed = false;
     const clearNative = () => {
@@ -192,6 +248,8 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
         clearNative();
         if (reason) setError(reason);
       },
+      collection,
+      space,
     );
     queueRef.current = queue;
     const finish = (configurationId: string, id: string) => {
@@ -205,6 +263,7 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
       if (disposed || !configuration || event.configurationId !== configuration.configurationId)
         return;
       if (event.type === 'stage-viewport-drop') {
+        if (collection !== 'stages') return;
         const proof = proofRef.current;
         if (
           active ||
@@ -238,7 +297,11 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
         return;
       }
       if (event.phase === 'begin') {
-        if (active || !queue.canBeginFromPreview(proofRef.current?.projectRevision)) {
+        if (
+          active ||
+          proofRef.current?.inputs !== inputs ||
+          !queue.canBeginFromPreview(proofRef.current?.projectRevision)
+        ) {
           queue.clear('Stage viewport configuration was superseded.');
           clearNative();
           return;
@@ -246,7 +309,19 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
         const paths = event.nodePaths ?? [event.nodePath ?? configuration.nodePath];
         const nodePath = paths.at(-1)!;
         const key = JSON.stringify(nodePath);
-        const target = layersRef.current.find((layer) => layer.key === key && !layer.compositionId);
+        const field = handleField(configuration.tool ?? 'move');
+        const handle =
+          collection === 'stages' && paths.length === 1 && event.intentKind === undefined
+            ? resolveMountedInputHandle(
+                useProjectStore.getState().admittedProject,
+                stageId,
+                nodePath,
+                field,
+              )
+            : undefined;
+        const target = layersRef.current.find(
+          (layer) => layer.key === key && (!layer.compositionId || handle),
+        );
         if (!target) {
           finish(configuration.configurationId, event.dragId);
           return;
@@ -261,6 +336,7 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
           },
           event.intentKind ?? 'transform',
           paths,
+          handle?.field,
         );
         if (!transaction) {
           finish(configuration.configurationId, event.dragId);
@@ -301,7 +377,7 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
             .commit(intent)
             .then((result) => {
               measureProjectEdit('stage-release-to-ack', releasedAt, {
-                path: `/stages/${stageId}`,
+                path: `/${collection}/${stageId}`,
                 sequence: transaction.projectRevision,
                 ok: result.ok,
               });
@@ -323,17 +399,18 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
       setActiveReadout(null);
       void lease.send((controller) => controller.setStageViewportEdit(null)).catch(() => undefined);
     };
-  }, [edit, lease, projectInstanceId, selectNodes, stageId]);
+  }, [edit, lease, projectInstanceId, selectNodes, stageId, collection, space, inputs]);
   useEffect(() => {
     if (
       !edit ||
       !lease ||
       !proof ||
+      proof.inputs !== inputs ||
       proof.projectRevision !== projectRevision ||
       proof.result.projectInstanceId !== projectInstanceId ||
       workingRevision === null ||
       proof.result.recordId !== stageId ||
-      proof.result.kind !== 'stage-preview'
+      proof.result.kind !== rootKind
     )
       return;
     const previous = configRef.current;
@@ -341,7 +418,7 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
       previous &&
       previous.tool === tool &&
       previous.axis === axis &&
-      previous.space === stage?.data.space &&
+      previous.space === space &&
       configuredSelectionEpoch.current === selectionEpoch
     )
       return;
@@ -356,7 +433,8 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
       routeId: lease.leaseId,
       projectInstanceId,
       recordId: stageId,
-      space: stage?.data.space,
+      ...(composition ? { ownerKind: rootKind } : {}),
+      space,
       revision: proof.result.revision,
       tool,
       axis,
@@ -368,7 +446,18 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
               .map((key) => JSON.parse(key) as string[]),
           }
         : {}),
-      nodePath: configuredSelection && !configuredSelection.compositionId ? selectionPath : [],
+      nodePath:
+        configuredSelection &&
+        (!configuredSelection.compositionId ||
+          (collection === 'stages' &&
+            resolveMountedInputHandle(
+              useProjectStore.getState().admittedProject,
+              stageId,
+              selectionPath,
+              handleField(tool),
+            )))
+          ? selectionPath
+          : [],
     };
     configRef.current = configuration;
     configuredSelectionEpoch.current = selectionEpoch;
@@ -412,21 +501,42 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
     projectRevision,
     selectionEpoch,
     stageId,
-    stage?.data.space,
+    space,
+    rootKind,
+    inputs,
+    composition,
+    collection,
     workingRevision,
     tool,
     axis,
   ]);
-  if (!stage) return <div className="p-4 text-sm text-muted-foreground">Stage not found.</div>;
+  if (!stage || !space)
+    return (
+      <div className="p-4 text-sm text-muted-foreground">
+        {composition ? 'Composition' : 'Stage'} not found.
+      </div>
+    );
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex items-center justify-between border-b px-3 py-2 text-sm">
         <span className="font-medium">{stage.label}</span>
         <div className="flex items-center gap-2">
-          <span className="text-xs text-muted-foreground">{stage.data.space}</span>
+          {composition ? (
+            <select
+              aria-label="Preview space"
+              value={space}
+              onChange={(event) => composition.setSpace(event.currentTarget.value as typeof space)}
+              className="rounded bg-background px-2 py-1"
+            >
+              <option value="canvas-2d">Canvas 2D</option>
+              <option value="world-3d">World 3D</option>
+            </select>
+          ) : (
+            <span className="text-xs text-muted-foreground">{space}</span>
+          )}
           {edit && (
             <>
-              {(['move', 'rotate', 'scale'] as const).map((value) => (
+              {(['move', 'rotate', 'scale', 'pivot'] as const).map((value) => (
                 <button
                   key={value}
                   type="button"
@@ -448,10 +558,12 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
               >
                 <option value="free">{tool === 'rotate' ? 'Z' : 'Free'}</option>
                 {(['x', 'y', 'z'] as const)
-                  .filter(
-                    (value) =>
-                      stage.data.space === 'world-3d' ||
-                      (tool === 'rotate' ? value === 'z' : value !== 'z'),
+                  .filter((value) =>
+                    space === 'world-3d'
+                      ? selectedHandle?.dimensions !== 2 || value !== 'z'
+                      : tool === 'rotate'
+                        ? value === 'z'
+                        : value !== 'z',
                   )
                   .map((value) => (
                     <option key={value} value={value}>
@@ -462,11 +574,7 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
               <button
                 type="button"
                 className="rounded px-2 py-1"
-                title={
-                  stage.data.space === 'canvas-2d'
-                    ? 'Fit reference canvas'
-                    : 'Reset workspace camera'
-                }
+                title={space === 'canvas-2d' ? 'Fit reference canvas' : 'Reset workspace camera'}
                 onClick={() => {
                   if (lease)
                     void lease
@@ -474,7 +582,7 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
                       .catch(() => undefined);
                 }}
               >
-                {stage.data.space === 'canvas-2d' ? 'Fit' : 'Reset view'}
+                {space === 'canvas-2d' ? 'Fit' : 'Reset view'}
               </button>
             </>
           )}
@@ -501,10 +609,10 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
           <h2 className="mb-2 px-1 text-xs font-medium text-muted-foreground">Layers</h2>
           {edit && (
             <SpatialNodeActions
-              collection="stages"
+              collection={collection}
               recordId={stageId}
               nodes={stage.data.nodes}
-              stage={stage.data}
+              stage={stage.data.kind === 'stage' ? stage.data : undefined}
               selection={
                 selection && !selection.compositionId
                   ? (JSON.parse(selection.key) as string[])
@@ -522,7 +630,7 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
               className="block w-full truncate rounded py-1 text-left text-xs hover:bg-muted aria-pressed:bg-accent"
               style={{ paddingLeft: `${4 + layer.depth * 12}px` }}
               onClick={(event) =>
-                event.shiftKey && stage.data.space === 'canvas-2d'
+                event.shiftKey && space === 'canvas-2d'
                   ? selectNodes(
                       selectedKeys.includes(layer.key)
                         ? selectedKeys.filter((key) => key !== layer.key)
@@ -553,6 +661,7 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
             lease={lease}
             generation={
               proof?.result.sampleGeneration &&
+              proof.inputs === inputs &&
               proof.projectRevision === projectRevision &&
               proof.result.projectInstanceId === projectInstanceId &&
               proof.result.recordId === stageId &&
@@ -565,16 +674,18 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
           {edit && (
             <div className="px-2 py-1 text-xs text-muted-foreground">
               G / R / T: tools · Middle-drag: pan · Wheel: zoom
-              {stage.data.space === 'canvas-2d'
+              {space === 'canvas-2d'
                 ? ' · Shift: toggle selection · Drag empty space: marquee · Space+drag: pan'
                 : ''}
-              {stage.data.space === 'world-3d'
+              {space === 'world-3d'
                 ? ' · Right-drag: orbit · Shift+right-drag: look · WASD/QE: fly (viewport focused)'
                 : ''}
             </div>
           )}
         </main>
-        <aside className="w-56 shrink-0 overflow-auto border-l p-3 text-xs">
+        <aside
+          className={`${composition ? 'w-64' : 'w-56'} shrink-0 overflow-auto border-l p-3 text-xs`}
+        >
           <h2 className="mb-2 font-medium">Inspector</h2>
           {error && (
             <p role="alert" className="mb-2 text-destructive">
@@ -590,6 +701,12 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
               {selection.compositionId && (
                 <p className="mb-2 text-muted-foreground">
                   Composition: {selection.compositionId} (read-only)
+                </p>
+              )}
+              {selectedHandle && (
+                <p className="mb-2 text-muted-foreground">
+                  Exposed input: {selectedHandle.name} ({selectedHandle.field}). Viewport edits
+                  write to the mounted Stage input only.
                 </p>
               )}
               <dl className="grid grid-cols-[auto_1fr] gap-2">
@@ -621,6 +738,12 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
                     </dd>
                   </>
                 )}
+                <dt>Pivot</dt>
+                <dd>
+                  {(readout?.pivot ?? selection.node.transform?.pivot ?? [0, 0, 0])
+                    .map((value) => Number(value.toFixed(3)))
+                    .join(', ')}
+                </dd>
               </dl>
               {mountedComposition && project && (
                 <div className="mt-4 space-y-3">
@@ -637,6 +760,23 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
                           disabled={!edit}
                           onValue={(value) => setMountedInput(name, value)}
                         />
+                        {mountedHandles
+                          .filter((handle) => handle.name === name)
+                          .map((handle) => (
+                            <button
+                              key={handle.name}
+                              type="button"
+                              disabled={!edit}
+                              className="block text-muted-foreground"
+                              onClick={() => {
+                                setTool(handleTool(handle.field));
+                                setAxis('free');
+                                selectNode(JSON.stringify(handle.nodePath));
+                              }}
+                            >
+                              Edit {declaration.label ?? name} in viewport
+                            </button>
+                          ))}
                         {Object.hasOwn(selection.node.inputs ?? {}, name) && (
                           <button
                             type="button"
@@ -655,6 +795,10 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
             </>
           ) : (
             <p className="text-muted-foreground">Select a node in Layers.</p>
+          )}
+          {composition?.inspector(
+            selection && !selection.compositionId ? (JSON.parse(selection.key) as string[]) : null,
+            setError,
           )}
         </aside>
       </div>

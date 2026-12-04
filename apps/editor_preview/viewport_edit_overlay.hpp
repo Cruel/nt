@@ -7,7 +7,8 @@ namespace noveltea::editor_preview {
 enum class EditTool {
     Move,
     Rotate,
-    Scale
+    Scale,
+    Pivot
 };
 enum class EditAxis {
     Free,
@@ -77,12 +78,34 @@ enum class WorkspaceCameraAction {
 // is tied to the currently published focused document and its mounted node.
 class ViewportEditOverlay {
 public:
+    // An authored Stage grants access only to its direct nodes. A standalone
+    // Composition grants access only to the one transient root mount.
+    explicit ViewportEditOverlay(std::optional<core::CompositionId> composition = std::nullopt)
+        : m_composition_owner(std::move(composition))
+    {
+    }
+    void set_composition_owner(std::optional<core::CompositionId> owner)
+    {
+        if (m_composition_owner != owner) {
+            clear();
+            m_composition_owner = std::move(owner);
+        }
+    }
+    [[nodiscard]] bool writable(const core::MountedStage& stage,
+                                const core::MountedStageNode& node) const;
+    [[nodiscard]] const core::CompositionTransformBinding*
+    input_handle(const core::MountedStage& stage, const core::MountedStageNode& node,
+                 EditOperation operation) const;
+    [[nodiscard]] bool can_transform(const core::MountedStage& stage,
+                                     const core::MountedStageNode& node, EditOperation operation,
+                                     const core::StageEvaluationSamples* samples = nullptr) const;
     struct Move {
         core::AuthoredStageNodeId source;
         core::StageOccurrenceId occurrence;
         Vec3 position;
         std::optional<Vec3> rotation_degrees;
         std::optional<Vec3> scale;
+        std::optional<Vec3> pivot;
     };
 
     [[nodiscard]] bool begin_canvas_move(const core::MountedStage& stage,
@@ -147,6 +170,7 @@ public:
     [[nodiscard]] bool dragging() const noexcept { return !m_drags.empty() || resizing(); }
 
 private:
+    std::optional<core::CompositionId> m_composition_owner;
     struct Released {
         std::string id;
         std::uint64_t generation;
@@ -171,6 +195,7 @@ private:
         core::Mat4 parent_world = core::identity_matrix;
         core::Mat4 reference_to_world = core::identity_matrix;
         std::optional<core::Quaternion> rotation;
+        bool planar_handle = false;
     };
     [[nodiscard]] static bool update_drag(Drag& drag, Vec2 pointer);
     [[nodiscard]] static core::TransformOverride sample_drag(const Drag& drag);

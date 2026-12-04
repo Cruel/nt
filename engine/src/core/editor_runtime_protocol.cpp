@@ -2897,7 +2897,15 @@ Result<TypedEditorStagePreviewDocument, Diagnostics> decode_editor_stage_preview
     auto spatial_diagnostics = decoder.take_diagnostics();
     diagnostics.insert(diagnostics.end(), std::make_move_iterator(spatial_diagnostics.begin()),
                        std::make_move_iterator(spatial_diagnostics.end()));
-    if (result.definitions)
+    if (result.definitions) {
+        for (const auto& [_, composition] : result.definitions->compositions) {
+            auto validated = validate_composition_definition(*result.definitions, composition);
+            if (!validated) {
+                auto errors = std::move(validated).error();
+                diagnostics.insert(diagnostics.end(), std::make_move_iterator(errors.begin()),
+                                   std::make_move_iterator(errors.end()));
+            }
+        }
         for (const auto& [_, stage] : result.definitions->stages) {
             auto validated = validate_stage_definition(*result.definitions, stage);
             if (!validated) {
@@ -2906,6 +2914,7 @@ Result<TypedEditorStagePreviewDocument, Diagnostics> decode_editor_stage_preview
                                    std::make_move_iterator(errors.end()));
             }
         }
+    }
     if (const auto* materials = json_access::member(document, "shaderMaterials")) {
         auto parsed = parse_shader_material_project_json_value(*materials);
         append_material_diagnostics(parsed.diagnostics, diagnostics, "/shaderMaterials");

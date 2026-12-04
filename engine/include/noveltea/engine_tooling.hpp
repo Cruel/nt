@@ -39,6 +39,8 @@ struct FocusedStageToolingView {
     std::string project_instance_id;
     std::string record_id;
     std::string revision;
+    // Only the standalone Composition presenter may grant this edit scope.
+    std::optional<core::CompositionId> composition_owner;
 };
 
 struct FocusedStageToolingSample {
@@ -49,6 +51,7 @@ struct FocusedStageToolingSample {
     // Workspace lenses follow authored addresses, not generation-local occurrences.
     std::map<core::StageNodeKey, core::StageViewOverride> views;
     core::StageBoundsSamples bounds;
+    bool composition_adapter = false;
 };
 using FocusedStageOverlayDraw = std::function<QuadBatch(const RealizedStageFrame&)>;
 

@@ -10,6 +10,7 @@ import { applyJsonPatch } from '@/project/json-patch';
 import { getJsonAtPointer } from '@/project/json-pointer';
 import { toJsonValue } from '@/project/json-value';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
 import type {
   StageViewportEditConfig,
   ViewportTransform,
@@ -287,6 +288,112 @@ describe('Stage editor viewport command boundary', () => {
     expect(useProjectStore.getState().admittedProject).toBe(before);
     expect(useCommandStore.getState().nativeWorkingRevision).toBe(historyBefore);
     expect(useCommandStore.getState().history.entries).toHaveLength(entriesBefore);
+  });
+
+  it('writes exposed vector viewport handles to one Stage mount, not private nodes or siblings', async () => {
+    const project = createAuthoringProject();
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        inputs: {
+          offset: { type: 'vec2', default: [1, 2], viewportHandle: true },
+          size: { type: 'vec3', default: [1, 1, 1], viewportHandle: true },
+          origin: { type: 'vec2', default: [0, 0], viewportHandle: true },
+          privateOffset: { type: 'vec2', default: [0, 0] },
+        },
+        nodes: [
+          {
+            id: 'handle',
+            bindings: {
+              'transform.position': 'offset',
+              'transform.scale': 'size',
+              'transform.pivot': 'origin',
+            },
+          },
+          { id: 'private', bindings: { 'transform.position': 'privateOffset' } },
+        ],
+      },
+    };
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        nodes: [
+          { id: 'first', composition: { $ref: { collection: 'compositions', id: 'panel' } } },
+          {
+            id: 'second',
+            composition: { $ref: { collection: 'compositions', id: 'panel' } },
+            inputs: { offset: [9, 10] },
+          },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = () => host.configure.mock.calls.at(-1)![0]!;
+    const path = ['first', 'composition:', 'handle'];
+    const mount = () => useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!;
+    const choose = async (name: string, tool: string) => {
+      fireEvent.click(screen.getByRole('button', { name: 'first' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Edit ' + name + ' in viewport' }));
+      await waitFor(() => expect(config()).toMatchObject({ nodePath: path, tool }));
+    };
+    await choose('offset', 'move');
+    act(() => emit(config(), 'position', { phase: 'begin', nodePath: path }));
+    act(() => emit(config(), 'position', { phase: 'update', position: [40, 50, 0] }));
+    expect(mount().inputs).toBeUndefined();
+    await act(async () => emit(config(), 'position', { phase: 'release', position: [40, 50, 0] }));
+    await waitFor(() => expect(mount().inputs).toEqual({ offset: [40, 50] }));
+    await choose('size', 'scale');
+    act(() => emit(config(), 'size', { phase: 'begin', nodePath: path }));
+    await act(async () =>
+      emit(config(), 'size', { phase: 'release', transform: { scale: [2, 3, 1] } }),
+    );
+    await waitFor(() => expect(mount().inputs).toEqual({ offset: [40, 50], size: [2, 3, 1] }));
+    await choose('origin', 'pivot');
+    act(() => emit(config(), 'pivot', { phase: 'begin', nodePath: path }));
+    await act(async () =>
+      emit(config(), 'pivot', { phase: 'release', transform: { pivot: [7, 8, 0] } }),
+    );
+    await waitFor(() =>
+      expect(mount().inputs).toEqual({ offset: [40, 50], size: [2, 3, 1], origin: [7, 8] }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'move' }));
+    await waitFor(() => expect(config().tool).toBe('move'));
+    act(() => {
+      emit(config(), 'private', { phase: 'begin', nodePath: ['first', 'composition:', 'private'] });
+      emit(config(), 'private', { phase: 'release', position: [99, 99, 0] });
+    });
+    expect(useCommandStore.getState().history.entries).toHaveLength(3);
+    expect(useProjectStore.getState().admittedProject?.compositions.panel).toEqual(
+      project.compositions.panel,
+    );
+    expect(useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[1]).toEqual(
+      project.stages.hall.data.nodes[1],
+    );
+    expect(
+      useCommandStore
+        .getState()
+        .history.entries.every((entry) => entry.originSaveUnitId === 'record:stages:hall'),
+    ).toBe(true);
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(mount().inputs).toEqual({ offset: [40, 50], size: [2, 3, 1] });
+    await choose('offset', 'move');
+    act(() => {
+      emit(config(), 'stale', { phase: 'begin', nodePath: path });
+      useCommandStore.setState({
+        nativeWorkingRevision: useCommandStore.getState().nativeWorkingRevision! + 1,
+      });
+      emit(config(), 'stale', { phase: 'release', position: [99, 99, 0] });
+    });
+    expect(mount().inputs?.offset).toEqual([40, 50]);
   });
 
   it('commits a native projected Composition drop in one undoable Stage command', async () => {

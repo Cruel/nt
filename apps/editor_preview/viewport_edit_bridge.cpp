@@ -21,6 +21,7 @@ std::optional<std::uint64_t> generation;
 std::string result_json;
 core::StageViewOverrides workspace_views;
 std::string workspace_project, workspace_record, workspace_lease;
+std::optional<core::CompositionId> composition_owner;
 std::optional<core::StageNodeAddress> selected_address;
 std::vector<core::StageNodeAddress> selected_addresses;
 bool active_group = false;
@@ -37,11 +38,12 @@ EditOperation selected_operation;
 std::optional<EditOperation> parse_operation(const char* tool, const char* axis)
 {
     const std::string_view t = tool ? tool : "move", a = axis ? axis : "free";
-    if ((t != "move" && t != "rotate" && t != "scale") ||
+    if ((t != "move" && t != "rotate" && t != "scale" && t != "pivot") ||
         (a != "free" && a != "x" && a != "y" && a != "z"))
         return std::nullopt;
     return EditOperation{t == "rotate"  ? EditTool::Rotate
                          : t == "scale" ? EditTool::Scale
+                         : t == "pivot" ? EditTool::Pivot
                                         : EditTool::Move,
                          a == "x"   ? EditAxis::X
                          : a == "y" ? EditAxis::Y
@@ -49,7 +51,8 @@ std::optional<EditOperation> parse_operation(const char* tool, const char* axis)
                                     : EditAxis::Free};
 }
 
-std::optional<core::StageNodeAddress> parse_address(const char* json)
+std::optional<core::StageNodeAddress> parse_address(const char* json,
+                                                   bool standalone = composition_owner.has_value())
 {
     if (!json)
         return std::nullopt;
@@ -57,6 +60,9 @@ std::optional<core::StageNodeAddress> parse_address(const char* json)
     if (!path.is_array() || path.size() > core::max_stage_node_depth)
         return std::nullopt;
     core::StageNodeAddress address;
+    if (standalone)
+        address.composition_instances.push_back(
+            {core::StageNodeId::create("preview-instance").value()});
     for (const auto& part : path) {
         const auto segment = core::json_access::get<std::string>(part);
         if (!segment)
@@ -90,7 +96,17 @@ const core::MountedStageNode* selected_node(const core::MountedStage& stage)
 nlohmann::json address_json(const core::StageNodeAddress& address)
 {
     nlohmann::json path = nlohmann::json::array();
-    for (const auto& segment : address.composition_instances) {
+    std::size_t first = 0;
+    if (composition_owner) {
+        // Synthetic camera and root mount have no authored counterpart.
+        if (address.composition_instances.empty() ||
+            address.composition_instances.front() !=
+                core::StageNodePath{core::StageNodeId::create("preview-instance").value()})
+            return path;
+        first = 1;
+    }
+    for (std::size_t i = first; i < address.composition_instances.size(); ++i) {
+        const auto& segment = address.composition_instances[i];
         for (const auto& id : segment)
             path.push_back(id.text());
         path.push_back("composition:");
@@ -107,7 +123,7 @@ void select_addresses(std::vector<core::StageNodeAddress> addresses)
         selected_addresses.empty() ? std::nullopt : std::optional{selected_addresses.back()};
 }
 
-bool parse_selection(const char* json)
+bool parse_selection(const char* json, bool standalone = composition_owner.has_value())
 {
     if (!json)
         return false;
@@ -116,13 +132,13 @@ bool parse_selection(const char* json)
         return false;
     std::vector<core::StageNodeAddress> addresses;
     if (!paths.empty() && paths.front().is_string()) {
-        const auto address = parse_address(json);
+        const auto address = parse_address(json, standalone);
         if (!address)
             return false;
         addresses.push_back(*address);
     } else
         for (const auto& path : paths) {
-            const auto address = parse_address(path.dump().c_str());
+            const auto address = parse_address(path.dump().c_str(), standalone);
             if (!address || std::ranges::find(addresses, *address) != addresses.end())
                 return false;
             addresses.push_back(*address);
@@ -180,7 +196,9 @@ std::optional<Vec2> node_handle(const core::MountedStage& stage, const RealizedS
         evaluated, [&](const auto& p) { return p.occurrence == node.occurrence; });
     if (pose == evaluated.end())
         return std::nullopt;
-    const auto point = core::transform_point(pose->transform.world, pose->transform.local.pivot);
+    const auto point = core::transform_point(
+        pose->transform.world,
+        selected_operation.tool == EditTool::Pivot ? Vec3{} : pose->transform.local.pivot);
     if (output.world)
         return project_world_point(output.world->geometry, point);
     const auto view =
@@ -207,7 +225,9 @@ std::vector<AxisHandle> axis_handles(const RealizedStageOutput& output,
         evaluated, [&](const auto& p) { return p.occurrence == node.occurrence; });
     if (pose == evaluated.end())
         return {};
-    const auto origin = core::transform_point(pose->transform.world, pose->transform.local.pivot);
+    const auto origin = core::transform_point(
+        pose->transform.world,
+        operation.tool == EditTool::Pivot ? Vec3{} : pose->transform.local.pivot);
     std::vector<AxisHandle> handles;
     const std::array axes{EditAxis::X, EditAxis::Y, EditAxis::Z};
     const std::array colors{Color{1, .3f, .3f, 1}, Color{.3f, 1, .4f, 1}, Color{.35f, .6f, 1, 1}};
@@ -220,6 +240,8 @@ std::vector<AxisHandle> axis_handles(const RealizedStageOutput& output,
         Vec3 direction{i == 0 ? 1.0f : 0, i == 1 ? 1.0f : 0, i == 2 ? 1.0f : 0};
         if (operation.tool != EditTool::Move)
             direction = core::transform_vector(pose->transform.world, direction);
+        if (operation.tool == EditTool::Pivot)
+            direction = {-direction.x, -direction.y, -direction.z};
         const auto length = std::sqrt(direction.x * direction.x + direction.y * direction.y +
                                       direction.z * direction.z);
         if (!std::isfinite(length) || length < 1e-6f)
@@ -292,13 +314,15 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                                 core::stage_node_visible(*stage, entry);
             if (!is_selected && !marker)
                 continue;
-            const bool writable = node->key.address.composition_instances.empty() &&
-                                  std::holds_alternative<core::StageId>(node->authored.record);
+            const bool writable = overlay.writable(*stage, *node);
+            const bool transformable =
+                is_selected && overlay.can_transform(*stage, *node, selected_operation,
+                                                     &frame.ambient_samples.eval);
             const Color color =
                 !is_selected ? (entry.authoring_layout_placeholder ? Color{.75f, .55f, 1, .9f}
                                                                    : Color{.65f, .65f, .7f, .7f})
-                : writable   ? Color{.25f, .8f, 1, 1}
-                             : Color{1, .72f, .2f, 1};
+                : writable || transformable ? Color{.25f, .8f, 1, 1}
+                                            : Color{1, .72f, .2f, 1};
             if (!output.world && entry.canvas_bounds) {
                 const auto bounds =
                     configured_generation
@@ -366,10 +390,14 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                      viewport);
                 line(batch, {center->x, center->y - 12}, {center->x, center->y + 12}, color,
                      viewport);
-                if (writable && selected_addresses.size() == 1) {
+                if (transformable && selected_addresses.size() == 1) {
                     batch.draw_colored_quad({center->x - 4, center->y - 4, 8, 8}, color);
                     for (const auto& handle :
                          axis_handles(output, *node, *center, selected_operation)) {
+                        if (!overlay.can_transform(*stage, *node,
+                                                   {selected_operation.tool, handle.axis},
+                                                   &frame.ambient_samples.eval))
+                            continue;
                         if (selected_operation.tool == EditTool::Rotate) {
                             // Rotation ring in screen space, with the axis-specific grab handle.
                             for (int i = 0; i < 24; ++i) {
@@ -439,7 +467,7 @@ void cancel(bool clear_released = false)
     if (g_engine) {
         const auto view = EngineTooling::focused_stage_view(*g_engine);
         if (view && view->project_instance_id == workspace_project &&
-            view->record_id == workspace_record) {
+            view->record_id == workspace_record && view->composition_owner == composition_owner) {
             if (configured_generation != view->generation)
                 workspace_views = EngineTooling::focused_stage_workspace_views(*g_engine);
             if (!workspace_views.empty() || !overlay.displayed_samples(view->generation).empty() ||
@@ -464,6 +492,8 @@ nlohmann::json sample_value(const core::TransformOverride& sample)
         result["rotationDeg"] = vec(authored_euler(*sample.rotation));
     if (sample.scale)
         result["scale"] = vec(*sample.scale);
+    if (sample.pivot)
+        result["pivot"] = vec(*sample.pivot);
     return result;
 }
 
@@ -530,6 +560,8 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
         return 0;
     const auto view = EngineTooling::focused_stage_view(*g_engine);
     if (!project || !*project) {
+        composition_owner.reset();
+        overlay.set_composition_owner(std::nullopt);
         overlay.clear();
         marquee.reset();
         active_group = false;
@@ -549,10 +581,11 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
         view->revision != revision)
         return 0;
     auto operation = parse_operation(tool, axis);
-    if (!operation || !parse_selection(selection))
+    if (!operation || !parse_selection(selection, view->composition_owner.has_value()))
         return 0;
     const bool same_owner =
-        workspace_project == project && workspace_record == record && workspace_lease == lease;
+        workspace_project == project && workspace_record == record && workspace_lease == lease &&
+        composition_owner == view->composition_owner;
     if (!same_owner) {
         overlay.clear();
         workspace_views.clear();
@@ -564,6 +597,8 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
     }
     cancel();
     selected_operation = *operation;
+    composition_owner = view->composition_owner;
+    overlay.set_composition_owner(composition_owner);
     if (same_owner)
         workspace_views = EngineTooling::focused_stage_workspace_views(*g_engine);
     workspace_project = project;
@@ -640,10 +675,12 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
         if (stage == frame->snapshot->stages.end())
             return "default";
         if (const auto* node = selected_node(*stage);
-            node && node->key.address.composition_instances.empty() &&
-            std::holds_alternative<core::StageId>(node->authored.record) &&
+            node && (overlay.writable(*stage, *node) ||
+                     overlay.can_transform(*stage, *node, selected_operation,
+                                           &frame->ambient_samples.eval)) &&
             selected_addresses.size() == 1 && !(shift && !output->world)) {
-            if (!output->world && selected_operation.tool == EditTool::Move &&
+            if (!output->world && overlay.writable(*stage, *node) &&
+                selected_operation.tool == EditTool::Move &&
                 node->canvas_bounds) {
                 const auto bounds = overlay.displayed_bounds(node->occurrence, view->generation)
                                         .value_or(*node->canvas_bounds);
@@ -664,6 +701,8 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
                 }
             }
             if (const auto center = node_handle(*stage, *output, *node);
+                overlay.can_transform(*stage, *node, selected_operation,
+                                      &frame->ambient_samples.eval) &&
                 center && (hit_axis(*output, *node, *center, *point, selected_operation) ||
                            std::hypot(center->x - point->x, center->y - point->y) < 16))
                 return selected_operation.tool == EditTool::Move ? "move" : "grab";
@@ -674,8 +713,8 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
             pick_viewport_node(*frame->snapshot, std::span{&pick_output, 1},
                                {0, 0, frame->viewport.width, frame->viewport.height}, *point);
         if (hit)
-            return hit->key.address.composition_instances.empty() &&
-                           std::holds_alternative<core::StageId>(hit->authored.record) &&
+            return overlay.can_transform(*stage, *hit, selected_operation,
+                                         &frame->ambient_samples.eval) &&
                            !(shift && !output->world)
                        ? "move"
                        : "default";
@@ -735,8 +774,11 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_marquee(const char* acti
         const auto occurrences =
             marquee_canvas_nodes(*stage, output.geometry, selection->start, selection->end);
         for (const auto& node : stage->nodes)
-            if (std::ranges::find(occurrences, node.occurrence) != occurrences.end())
-                paths.push_back(address_json(node.key.address));
+            if (std::ranges::find(occurrences, node.occurrence) != occurrences.end()) {
+                auto path = address_json(node.key.address);
+                if (!path.empty())
+                    paths.push_back(std::move(path));
+            }
         break;
     }
     result_json = paths.dump();
@@ -852,19 +894,9 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
         view->project_instance_id != project || view->record_id != record ||
         view->revision != revision)
         return 0;
-    const auto path = nlohmann::json::parse(path_json, nullptr, false);
-    if (!path.is_array() || path.empty() || path.size() > core::max_stage_node_depth)
+    const auto address = parse_address(path_json);
+    if (!address || composition_owner != view->composition_owner)
         return 0;
-    core::StageNodePath ids;
-    for (const auto& segment : path) {
-        const auto value = core::json_access::get<std::string>(segment);
-        if (!value)
-            return 0;
-        auto id = core::StageNodeId::create(*value);
-        if (!id)
-            return 0;
-        ids.push_back(std::move(id).value());
-    }
     const auto* frame = EngineTooling::focused_stage_sampled_frame(*g_engine);
     if (!frame)
         return 0;
@@ -872,28 +904,29 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
     const auto parsed = parse_operation(tool, axis);
     if (!parsed)
         return 0;
-    const bool already_selected = selected_address &&
-                                  selected_address->composition_instances.empty() &&
-                                  selected_address->terminal == ids;
+    const bool already_selected = selected_address && *selected_address == *address;
     auto operation = *parsed;
     // Choose the topmost visible viewport at the pointer, not an occluded one.
     for (auto output = frame->outputs.rbegin(); output != frame->outputs.rend(); ++output) {
         if (output->surface || !output->geometry.viewport.contains(*point))
             continue;
         const auto stage = std::ranges::find_if(snapshot.stages, [&](const auto& item) {
-            return item.key == output->geometry.stage && item.stage.text() == record;
+            return item.key == output->geometry.stage &&
+                   item.stage.text() == (composition_owner ? "preview-composition" : record);
         });
         if (stage == snapshot.stages.end())
             return 0;
         const auto node = std::ranges::find_if(stage->nodes, [&](const auto& item) {
-            return item.key.address.composition_instances.empty() && item.authored.path == ids &&
-                   std::holds_alternative<core::StageId>(item.authored.record);
+            return item.key.address == *address &&
+                   (overlay.writable(*stage, item) ||
+                    overlay.can_transform(*stage, item, operation, &frame->ambient_samples.eval));
         });
         if (node == stage->nodes.end())
             return 0;
         const auto handle = already_selected ? node_handle(*stage, *output, *node) : std::nullopt;
-        if (!output->world && already_selected && selected_addresses.size() == 1 &&
-            operation.tool == EditTool::Move && node->canvas_bounds) {
+        if (!output->world && overlay.writable(*stage, *node) && already_selected &&
+            selected_addresses.size() == 1 && operation.tool == EditTool::Move &&
+            node->canvas_bounds) {
             const auto bounds = overlay.displayed_bounds(node->occurrence, view->generation)
                                     .value_or(*node->canvas_bounds);
             if (const auto outline = project_canvas_bounds(output->geometry, *node, bounds)) {
@@ -911,8 +944,13 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
         }
         const auto axis_hit =
             handle ? hit_axis(*output, *node, *handle, *point, operation) : std::nullopt;
-        if (axis_hit)
+        if (axis_hit && overlay.can_transform(*stage, *node, {operation.tool, *axis_hit},
+                                              &frame->ambient_samples.eval))
             operation.axis = *axis_hit;
+        else if (axis_hit)
+            return 0;
+        if (!overlay.can_transform(*stage, *node, operation, &frame->ambient_samples.eval))
+            return 0;
         const ViewportPickOutput pick_output{
             output->geometry, output->world ? &output->world->geometry : nullptr, false};
         const auto* hit_node =
@@ -963,7 +1001,9 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin_group(float x, float y, co
         if (output->world)
             return 0;
         const auto stage = std::ranges::find_if(frame->snapshot->stages, [&](const auto& item) {
-            return item.key == output->geometry.stage && item.stage.text() == workspace_record;
+            return item.key == output->geometry.stage &&
+                   item.stage.text() ==
+                       (composition_owner ? "preview-composition" : workspace_record);
         });
         if (stage == frame->snapshot->stages.end())
             return 0;
@@ -1091,7 +1131,8 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_rebase(const char* project, cons
     const auto view = EngineTooling::focused_stage_view(*g_engine);
     if (!view || !view->frame || !view->frame->snapshot || workspace_project != project ||
         workspace_record != record || view->project_instance_id != project ||
-        view->record_id != record || view->revision != revision)
+        view->record_id != record || view->revision != revision ||
+        composition_owner != view->composition_owner)
         return 0;
     const auto ids = nlohmann::json::parse(retired, nullptr, false);
     if (!ids.is_array() || ids.size() > 8192)

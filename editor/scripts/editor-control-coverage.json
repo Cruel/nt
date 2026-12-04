@@ -499,13 +499,8 @@
       "onValue": 6
     },
     "stages/CompositionEditor.tsx": {
-      "onChange": 1,
-      "onClick": 2,
-      "onError": 3,
-      "onFocusedDocumentApplied": 1,
-      "onFocusedDocumentFailure": 1,
-      "onLease": 1,
-      "onSelection": 1,
+      "onClick": 1,
+      "onError": 1,
       "onValue": 1
     },
     "stages/CompositionInputControl.tsx": {
@@ -523,8 +518,8 @@
       "onValueChange": 2
     },
     "stages/StageEditor.tsx": {
-      "onChange": 1,
-      "onClick": 6,
+      "onChange": 2,
+      "onClick": 7,
       "onError": 2,
       "onFocusedDocumentApplied": 1,
       "onFocusedDocumentFailure": 1,

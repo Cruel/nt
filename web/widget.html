@@ -281,7 +281,6 @@
           return;
         } else {
           nodePath=picked;
-          if (picked.includes('composition:')) {publishStageSelection([picked]);return;}
         }
       }
       const begin = (path) => path.length && Module.ccall('noveltea_viewport_edit_begin', 'number',
@@ -293,7 +292,7 @@
           const picked=pick();
           if (picked.length) {
             nodePath = picked;
-            started = nodePath.length && !nodePath.includes('composition:') && begin(nodePath);
+            started = nodePath.length && begin(nodePath);
             if (!started) publishStageSelection([nodePath]);
           } else {
             if (!beginMarquee()) publishStageSelection([]);
@@ -2448,7 +2447,7 @@ thead, tbody, tfoot {
           send({ version: protocolVersion, type: 'command-result', requestId: completion.requestId, ok: false, error: diagnostics[0]?.message || 'Focused preview application failed.', errorCode: 'focused-preview.apply-failed' });
           return;
         }
-        if (stageEditConfiguration && completion.kind === 'stage-preview' &&
+        if (stageEditConfiguration && completion.kind === (stageEditConfiguration.ownerKind || 'stage-preview') &&
             completion.projectInstanceId === stageEditConfiguration.projectInstanceId &&
             completion.recordId === stageEditConfiguration.recordId) {
           if (!rebaseStageEditConfiguration(completion.revision, pending.message.retiredOverlayIds)) {

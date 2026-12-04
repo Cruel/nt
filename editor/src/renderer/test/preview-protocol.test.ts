@@ -151,6 +151,65 @@ describe('preview protocol validation', () => {
     expect(isPreviewToEditorMessage({ ...event, position: [3, 5] })).toBe(false);
     expect(isPreviewToEditorMessage({ ...event, configurationId: undefined })).toBe(false);
   });
+  it('accepts a direct public input handle but rejects malformed and nested write paths', () => {
+    const configuration = {
+      configurationId: 'config',
+      routeId: 'lease',
+      projectInstanceId: 'project',
+      recordId: 'hall',
+      revision: 'sha256:' + 'a'.repeat(64),
+      ownerKind: 'stage-preview',
+      nodePath: ['mount', 'composition:', 'leaf'],
+      tool: 'pivot',
+    };
+    const command = {
+      version: 1,
+      type: 'set-stage-viewport-edit',
+      requestId: 'edit',
+      configuration,
+    };
+    const event = {
+      version: 1,
+      type: 'stage-viewport-drag',
+      configurationId: 'config',
+      routeId: 'lease',
+      dragId: '1',
+      phase: 'begin',
+      nodePath: configuration.nodePath,
+    };
+    expect(isEditorToPreviewMessage(command)).toBe(true);
+    expect(isPreviewToEditorMessage(event)).toBe(true);
+    for (const nodePath of [
+      ['composition:', 'leaf'],
+      ['mount', 'composition:'],
+      ['mount', 'composition:', 'nested', 'composition:', 'leaf'],
+    ]) {
+      expect(
+        isEditorToPreviewMessage({ ...command, configuration: { ...configuration, nodePath } }),
+      ).toBe(false);
+      expect(isPreviewToEditorMessage({ ...event, nodePath })).toBe(false);
+    }
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        configuration: { ...configuration, ownerKind: 'composition-preview', nodePath: ['leaf'] },
+      }),
+    ).toBe(true);
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        configuration: { ...configuration, ownerKind: 'room-preview' },
+      }),
+    ).toBe(false);
+    const release = { ...event, phase: 'release', transform: { pivot: [1, 2, 3] } };
+    expect(isPreviewToEditorMessage(release)).toBe(true);
+    expect(
+      isPreviewToEditorMessage({ ...release, transform: { pivot: [1, 2, 3], scale: [1, 1, 1] } }),
+    ).toBe(false);
+    expect(isPreviewToEditorMessage({ ...release, transform: { pivot: [1, 2, Infinity] } })).toBe(
+      false,
+    );
+  });
   const authoredEnvironment = {
     profile: {
       name: 'project',

@@ -3919,9 +3919,11 @@ Engine::Impl::admit_focused_stage(const RealizedStageFrame& frame, bool candidat
         const bool same_stage =
             request ? request->kind == core::editor::FocusedEditorDocumentKind::Stage &&
                           !request->room_adapter &&
+                          request->composition_adapter == sample->composition_adapter &&
                           request->project_instance_id == sample->project_instance_id &&
                           request->record_id == sample->record_id
                     : owner.kind == host::FocusedContentKind::Stage && !owner.room_adapter &&
+                          owner.composition_adapter == sample->composition_adapter &&
                           owner.project_instance_id == sample->project_instance_id &&
                           owner.record_id == sample->record_id;
         if (same_stage) {
@@ -4254,6 +4256,7 @@ void Engine::Impl::render()
         const auto& owner = m_preview_host.focused_content_owner();
         if (!stage_frame || &stage_backend != &m_focused_stage || owner.room_adapter ||
             owner.kind != host::FocusedContentKind::Stage ||
+            owner.composition_adapter != m_focused_stage_samples->composition_adapter ||
             m_focused_stage_samples->project_instance_id != owner.project_instance_id ||
             m_focused_stage_samples->record_id != owner.record_id) {
             m_focused_stage_samples.reset();
@@ -5018,8 +5021,19 @@ std::optional<FocusedStageToolingView> EngineTooling::focused_stage_view(const E
     if (!impl.m_preview_widget || owner.kind != host::FocusedContentKind::Stage ||
         owner.room_adapter || !impl.m_focused_stage.frame())
         return std::nullopt;
-    return FocusedStageToolingView{impl.m_focused_stage.frame(), impl.m_focused_stage.generation(),
-                                   owner.project_instance_id, owner.record_id, owner.revision};
+    std::optional<core::CompositionId> composition;
+    if (owner.composition_adapter) {
+        auto id = core::CompositionId::create(owner.record_id);
+        if (!id)
+            return std::nullopt;
+        composition = id.value();
+    }
+    return FocusedStageToolingView{impl.m_focused_stage.frame(),
+                                   impl.m_focused_stage.generation(),
+                                   owner.project_instance_id,
+                                   owner.record_id,
+                                   owner.revision,
+                                   composition};
 }
 
 bool EngineTooling::apply_stage_transform_delta(
@@ -5090,8 +5104,13 @@ bool EngineTooling::set_focused_stage_samples(Engine& engine, std::uint64_t gene
                 if (const auto found = views.find(node.occurrence); found != views.end())
                     keyed_views.emplace(node.key, found->second);
     engine.m_impl->m_focused_stage_samples =
-        FocusedStageToolingSample{generation,         view->project_instance_id, view->record_id,
-                                  std::move(samples), std::move(keyed_views),    std::move(bounds)};
+        FocusedStageToolingSample{generation,
+                                  view->project_instance_id,
+                                  view->record_id,
+                                  std::move(samples),
+                                  std::move(keyed_views),
+                                  std::move(bounds),
+                                  view->composition_owner.has_value()};
     engine.m_impl->m_focused_stage_sampled_frame.reset();
     return true;
 }
@@ -5103,7 +5122,8 @@ core::StageViewOverrides EngineTooling::focused_stage_workspace_views(const Engi
     const auto& sample = engine.m_impl->m_focused_stage_samples;
     if (!view || !sample || !view->frame->snapshot ||
         sample->project_instance_id != view->project_instance_id ||
-        sample->record_id != view->record_id)
+        sample->record_id != view->record_id ||
+        sample->composition_adapter != view->composition_owner.has_value())
         return views;
     return resolve_workspace_views(*view->frame, sample->views);
 }

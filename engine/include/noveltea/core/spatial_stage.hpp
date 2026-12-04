@@ -232,6 +232,16 @@ struct RoomStageMount {
     std::vector<RoomCompositionSignalBinding> signal_bindings = {};
 };
 
+// Derived provenance from the owning Composition contract, not serialized
+// runtime state. Editor tooling uses this to avoid editing through a binding
+// or exposing arbitrary private nodes of a mounted Composition.
+struct CompositionTransformBinding {
+    std::string input;
+    CompositionInputKind kind;
+    bool viewport_handle = false;
+    bool operator==(const CompositionTransformBinding&) const = default;
+};
+
 struct MountedStageNode {
     StageNodeKey key;
     AuthoredStageNodeId authored;
@@ -251,6 +261,7 @@ struct MountedStageNode {
     std::optional<StageNodeMotionBinding> motion = std::nullopt;
     std::vector<ReactiveDriver> reactive_drivers = {};
     bool authoring_layout_placeholder = false;
+    std::map<std::string, CompositionTransformBinding> transform_bindings = {};
     bool operator==(const MountedStageNode&) const = default;
 };
 

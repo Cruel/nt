@@ -26,12 +26,13 @@ export interface StageViewportEditConfig {
   routeId: string;
   projectInstanceId: string;
   recordId: string;
+  ownerKind?: 'stage-preview' | 'composition-preview';
   revision: string;
   nodePath: string[];
   selectionPath?: string[];
   selectionPaths?: string[][];
   space?: 'canvas-2d' | 'world-3d';
-  tool?: 'move' | 'rotate' | 'scale';
+  tool?: 'move' | 'rotate' | 'scale' | 'pivot';
   axis?: 'free' | 'x' | 'y' | 'z';
   hostInput?: boolean;
 }
@@ -71,6 +72,7 @@ export type ViewportTransform = {
   position?: [number, number, number];
   rotationDeg?: [number, number, number];
   scale?: [number, number, number];
+  pivot?: [number, number, number];
 };
 
 export type ViewportBounds = { x: number; y: number; width: number; height: number };
@@ -207,6 +209,17 @@ function isViewportPaths(value: unknown, allowComposition = false): value is str
   );
 }
 
+// A single public mount boundary can identify an explicitly exposed input.
+// Native overlay and CommandBus independently verify that declaration.
+function isViewportEditPath(value: unknown): value is string[] {
+  return (
+    isViewportPath(value, true) &&
+    value[0] !== 'composition:' &&
+    value.at(-1) !== 'composition:' &&
+    value.filter((id) => id === 'composition:').length <= 1
+  );
+}
+
 function isViewportBounds(value: unknown): value is ViewportBounds {
   return (
     isRecord(value) &&
@@ -250,9 +263,12 @@ function isStageViewportEditConfig(value: unknown): value is StageViewportEditCo
       (key) => typeof value[key] === 'string' && (value[key] as string).length > 0,
     ) &&
     /^sha256:[0-9a-f]{64}$/.test(String(value.revision)) &&
+    (value.ownerKind === undefined ||
+      value.ownerKind === 'stage-preview' ||
+      value.ownerKind === 'composition-preview') &&
     Array.isArray(value.nodePath) &&
     value.nodePath.length <= 128 &&
-    value.nodePath.every((id) => typeof id === 'string' && /^[a-z][a-z0-9-]*$/.test(id)) &&
+    (value.nodePath.length === 0 || isViewportEditPath(value.nodePath)) &&
     (value.selectionPath === undefined ||
       (Array.isArray(value.selectionPath) &&
         value.selectionPath.length <= 128 &&
@@ -263,7 +279,8 @@ function isStageViewportEditConfig(value: unknown): value is StageViewportEditCo
     (value.space === undefined || value.space === 'canvas-2d' || value.space === 'world-3d') &&
     (value.selectionPaths === undefined || isViewportPaths(value.selectionPaths, true)) &&
     (value.tool === undefined ||
-      (typeof value.tool === 'string' && ['move', 'rotate', 'scale'].includes(value.tool))) &&
+      (typeof value.tool === 'string' &&
+        ['move', 'rotate', 'scale', 'pivot'].includes(value.tool))) &&
     (value.axis === undefined ||
       (typeof value.axis === 'string' && ['free', 'x', 'y', 'z'].includes(value.axis)))
   );
@@ -282,7 +299,7 @@ function isViewportTransform(value: unknown): value is ViewportTransform {
     isRecord(value) &&
     Object.keys(value).length === 1 &&
     Object.entries(value).every(
-      ([key, v]) => ['position', 'rotationDeg', 'scale'].includes(key) && isFiniteVec3(v),
+      ([key, v]) => ['position', 'rotationDeg', 'scale', 'pivot'].includes(key) && isFiniteVec3(v),
     )
   );
 }
@@ -2818,7 +2835,8 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
         focusedRecordPreviewDocumentSchema.safeParse(value.document).success &&
         (value.retiredOverlayIds === undefined ||
           (isRecord(value.document) &&
-            value.document.kind === 'stage-preview' &&
+            (value.document.kind === 'stage-preview' ||
+              value.document.kind === 'composition-preview') &&
             Array.isArray(value.retiredOverlayIds) &&
             value.retiredOverlayIds.length <= 8192 &&
             value.retiredOverlayIds.every(
@@ -2944,7 +2962,7 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
             value.nodePaths.length > 1) ||
             ((value.intentKind === undefined || value.intentKind === 'bounds') &&
               value.nodePaths === undefined &&
-              (value.nodePath === undefined || isViewportPath(value.nodePath))))) ||
+              (value.nodePath === undefined || isViewportEditPath(value.nodePath))))) ||
           value.phase === 'cancel' ||
           ((value.phase === 'update' || value.phase === 'release') &&
             ((value.intent === undefined &&

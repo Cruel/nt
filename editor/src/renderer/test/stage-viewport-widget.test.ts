@@ -443,8 +443,28 @@ describe('Stage viewport widget gesture transport', () => {
       type: 'stage-viewport-selection',
       selectionPath: ['instance', 'composition:', 'child'],
     });
-    expect(h.ccall.mock.calls.filter(([name]) => name.endsWith('_begin'))).toHaveLength(1);
+    // Native admission distinguishes an exposed handle from a private node.
+    expect(h.ccall.mock.calls.filter(([name]) => name.endsWith('_begin'))).toHaveLength(2);
     expect(h.capture.size).toBe(0);
+  });
+  it('routes a native-admitted exposed Composition input handle as a qualified single-node gesture', () => {
+    const h = harness();
+    h.configure();
+    h.ccall.mockImplementation((name, ...args: unknown[]) => {
+      if (name.endsWith('_begin'))
+        return (args[2] as unknown[])[3] === '["instance","composition:","child"]' ? 1 : 0;
+      if (name.endsWith('_pick')) return '["instance","composition:","child"]';
+      if (name.endsWith('_update') || name.endsWith('_release')) return '{"position":[30,40,0]}';
+      return 1;
+    });
+    h.api.stagePointerDown(h.event());
+    expect(h.send.mock.calls[0]?.[0]).toMatchObject({
+      phase: 'begin',
+      nodePath: ['instance', 'composition:', 'child'],
+    });
+    h.api.stagePointerMove({ ...h.event(), clientX: 60 });
+    h.api.stagePointerUp({ ...h.event(), clientX: 60 });
+    expect(h.send.mock.calls.map(([event]) => event.phase)).toEqual(['begin', 'update', 'release']);
   });
   it('recovers a transient capture loss only while the same pointer remains pressed', () => {
     const h = harness();

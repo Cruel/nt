@@ -645,12 +645,13 @@ normal history and Save Unit rules.
 
 The Edit mode supports native Canvas and World node manipulation. G/R/T
 select Move/Rotate/Scale; colored axis handles constrain the gesture and the
-Inspector receives sparse position, authored YXZ rotation, or scale values.
+Inspector receives sparse position, authored YXZ rotation, scale, or pivot values.
 Translation is world-space with inverse-parent conversion, while rotation
 composes quaternions and scale changes the authored local axes. The native
 selection outline uses the sampled output geometry; picking reports stable
-occurrence paths (including explicit Composition boundaries), with inherited
-nodes remaining read-only.
+occurrence paths (including explicit Composition boundaries). Private nodes
+remain read-only except for a single explicitly exposed, invertible vector
+input handle on a direct Stage mount.
 The lease-scoped `set-stage-viewport-edit` configuration binds the native
 focused document revision and stable authored node path. The widget maps
 pointer coordinates through the native fitted viewport; `ViewportEditOverlay`
@@ -671,7 +672,7 @@ The widget reports `stage-viewport-drag` begin, throttled update, release,
 and cancel events with the configuration, lease and drag identities. A native
 begin identifies its exact picked writable node; the editor changes selection
 without reconfiguring the active gesture. A click without meaningful motion
-selects without committing, and Composition children remain inspect-only. Only
+selects without committing. Only
 release requests a CommandBus transaction. An effective release promotes its
 disposable transform into an ordered native overlay queue and immediately
 unlocks the next gesture. Picking and manipulation use the current composed
@@ -906,6 +907,27 @@ editor hints, and opt-in handles limited to exactly one direct vector position,
 scale, or pivot binding. Signal declarations and Input Region emission payloads
 support typed literals and assignable input references. The draft is isolated
 from preview test values and cannot overwrite a newer admitted Composition.
+
+Standalone Composition Edit uses the same native viewport, speculative
+release queue, marquee and bounds tools as Stage Edit. Its native scope is
+derived from the committed Composition owner, never from the widget's
+selection. Only nodes authored directly in that Composition are editable:
+the synthetic camera and root mount are excluded from selection paths, and
+nested Composition descendants remain read-only. A transform channel bound
+to an input cannot be overwritten by a direct node gesture.
+
+Stage Edit's mounted input handles use the native expanded node's binding
+provenance. Position, scale and pivot handles map to exactly one declared
+direct vector input on a public Stage mount; vec2 handles preserve the
+unbound Z component. A handle release carries the qualified occurrence path
+and sparse transform sample. The CommandBus resolves the contract again and
+stores only the corresponding sparse input override in the owning Stage.
+Private node bounds, rotation, nested bindings and mixed-private group
+gestures cannot write through this path. Speculative releases retire against
+matching owner/revision publications and retain distinct sibling identities.
+If motion or a finite override drives the bound channel, the native handle
+is disabled rather than baking the evaluated motion pose into the authored
+input; the typed Inspector remains available.
 
 For a consecutive Stage-only transform publication with the same owner, input
 revision, Shader variant, transport and native-certified semantic graph generation,

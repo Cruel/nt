@@ -253,7 +253,7 @@ export function usePreviewTransport({
             if (
               configuration &&
               message.result.disposition !== 'superseded' &&
-              message.result.kind === 'stage-preview' &&
+              message.result.kind === (configuration.ownerKind ?? 'stage-preview') &&
               configuration.projectInstanceId === message.result.projectInstanceId &&
               configuration.recordId === message.result.recordId
             ) {

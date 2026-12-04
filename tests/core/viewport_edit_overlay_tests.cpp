@@ -58,6 +58,162 @@ struct Fixture {
 };
 } // namespace
 
+TEST_CASE("Standalone Composition scope edits only its own authored subtree", "[viewport-edit]")
+{
+    SpatialDefinitions source;
+    const auto owner = id<CompositionId>("owner");
+    const auto nested = id<CompositionId>("nested");
+    StageNode leaf{.id = id<StageNodeId>("leaf")};
+    leaf.canvas_bounds = Rect{0, 0, 10, 10};
+    StageNode instance{.id = id<StageNodeId>("nested-instance")};
+    instance.composition = nested;
+    source.compositions.emplace(nested, Composition{nested, {leaf}});
+    source.compositions.emplace(owner, Composition{owner, {leaf, instance}});
+    StageNode camera{.id = id<StageNodeId>("preview-camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    StageNode root{.id = id<StageNodeId>("preview-instance")};
+    root.composition = owner;
+    const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("main")},
+                           id<StageId>("preview-composition")};
+    source.stages.emplace(mount.stage, Stage{mount.stage,
+                                             StageSpace::Canvas2D,
+                                             {camera, root},
+                                             {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mount}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto& stage = snapshot.stages.front();
+    REQUIRE(stage.nodes.size() == 5);
+    const auto direct = stage.nodes[2].occurrence;
+    const auto private_node = stage.nodes[4].occurrence;
+    auto output = evaluate_canvas_output(stage, snapshot.outputs.front(), {0, 0, 100, 100}, {});
+    REQUIRE(output);
+    ViewportEditOverlay ordinary;
+    CHECK_FALSE(ordinary.begin_canvas_move(stage, output.value(), direct, {50, 50}, 1));
+    ViewportEditOverlay overlay(owner);
+    CHECK_FALSE(overlay.writable(stage, stage.nodes[0]));
+    CHECK_FALSE(overlay.writable(stage, stage.nodes[1]));
+    CHECK_FALSE(overlay.writable(stage, stage.nodes[4]));
+    CHECK_FALSE(overlay.begin_canvas_move(stage, output.value(), private_node, {50, 50}, 1));
+    REQUIRE(overlay.begin_canvas_move(stage, output.value(), direct, {50, 50}, 1));
+    REQUIRE(overlay.update({60, 55}, 1));
+    REQUIRE(overlay.promote("first", 1));
+    REQUIRE(overlay.begin_canvas_move(stage, output.value(), direct, {50, 50}, 1));
+    REQUIRE(overlay.rebind(snapshot, 1, 2, {"first"}));
+    REQUIRE(overlay.update({65, 55}, 2));
+    CHECK(overlay.samples(2).contains(direct));
+    overlay.cancel();
+    REQUIRE(overlay.begin_canvas_resize(stage, output.value(), direct, {50, 50},
+                                        BoundsCorner::SouthEast, 2));
+    overlay.cancel();
+    const std::array mixed{direct, private_node};
+    CHECK_FALSE(overlay.begin_canvas_group_move(stage, output.value(), mixed, {50, 50}, 2));
+    const std::array owned{direct, stage.nodes[3].occurrence};
+    REQUIRE(overlay.begin_canvas_group_move(stage, output.value(), owned, {50, 50}, 2));
+    overlay.set_composition_owner(std::nullopt);
+    CHECK_FALSE(overlay.dragging());
+    CHECK_FALSE(overlay.writable(stage, stage.nodes[2]));
+}
+
+TEST_CASE("Mounted vector input handles preserve private-node and sibling identity",
+          "[viewport-edit]")
+{
+    SpatialDefinitions source;
+    const auto composition = id<CompositionId>("panel");
+    StageNode leaf{.id = id<StageNodeId>("leaf")};
+    leaf.transform.position.z = 3;
+    leaf.transform.scale.z = 2;
+    leaf.transform.pivot.z = 4;
+    leaf.canvas_bounds = Rect{0, 0, 10, 10};
+    leaf.bindings = {{"transform.position", "offset"},
+                     {"transform.scale", "size"},
+                     {"transform.pivot", "origin"}};
+    Composition definition{composition, {leaf, StageNode{.id = id<StageNodeId>("private")}}};
+    definition.contract.inputs.emplace("offset",
+                                       CompositionInput{.type = {CompositionInputKind::Vec2},
+                                                        .default_value = Vec2{0, 0},
+                                                        .viewport_handle = true});
+    definition.contract.inputs.emplace("size",
+                                       CompositionInput{.type = {CompositionInputKind::Vec2},
+                                                        .default_value = Vec2{1, 1},
+                                                        .viewport_handle = true});
+    definition.contract.inputs.emplace("origin",
+                                       CompositionInput{.type = {CompositionInputKind::Vec2},
+                                                        .default_value = Vec2{0, 0},
+                                                        .viewport_handle = true});
+    source.compositions.emplace(composition, definition);
+    REQUIRE(validate_composition_definition(source, definition));
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    StageNode first{.id = id<StageNodeId>("first"), .composition = composition};
+    StageNode second{.id = id<StageNodeId>("second"), .composition = composition};
+    second.inputs.emplace("offset", Vec2{20, 30});
+    const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("main")},
+                           id<StageId>("canvas")};
+    source.stages.emplace(mount.stage, Stage{mount.stage,
+                                             StageSpace::Canvas2D,
+                                             {camera, first, second},
+                                             {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mount}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto& stage = snapshot.stages.front();
+    const auto& bound = stage.nodes[2];
+    const auto& other = stage.nodes[5];
+    REQUIRE(bound.authored == other.authored);
+    REQUIRE(bound.occurrence != other.occurrence);
+    const auto output =
+        evaluate_canvas_output(stage, snapshot.outputs.front(), {0, 0, 100, 100}, {});
+    REQUIRE(output);
+    ViewportEditOverlay overlay;
+    CHECK_FALSE(overlay.writable(stage, bound));
+    REQUIRE(overlay.input_handle(stage, bound, {EditTool::Move, EditAxis::Free}));
+    StageEvaluationSamples motion;
+    motion.motion_replace[bound.occurrence].position = Vec3{1, 2, 3};
+    CHECK_FALSE(overlay.can_transform(stage, bound, {EditTool::Move, EditAxis::Free}, &motion));
+    CHECK(overlay.can_transform(stage, bound, {EditTool::Scale, EditAxis::Free}, &motion));
+    CHECK(overlay.can_transform(stage, other, {EditTool::Move, EditAxis::Free}, &motion));
+    motion.motion_additive[bound.occurrence].scale = Vec3{1, 2, 1};
+    CHECK_FALSE(overlay.can_transform(stage, bound, {EditTool::Scale, EditAxis::Free}, &motion));
+    motion.finite[bound.occurrence].pivot = Vec3{1, 2, 3};
+    CHECK_FALSE(overlay.can_transform(stage, bound, {EditTool::Pivot, EditAxis::Free}, &motion));
+    CHECK_FALSE(overlay.can_transform(stage, bound, {EditTool::Rotate, EditAxis::Free}));
+    CHECK_FALSE(overlay.can_transform(stage, bound, {EditTool::Move, EditAxis::Z}));
+    CHECK_FALSE(overlay.can_transform(stage, stage.nodes[3], {EditTool::Move, EditAxis::Free}));
+    CHECK_FALSE(overlay.begin_canvas_resize(stage, output.value(), bound.occurrence, {50, 50},
+                                            BoundsCorner::SouthEast, 1));
+    const std::array group{bound.occurrence, other.occurrence};
+    CHECK_FALSE(overlay.begin_canvas_group_move(stage, output.value(), group, {50, 50}, 1));
+    REQUIRE(overlay.begin_canvas_move(stage, output.value(), bound.occurrence, {50, 50}, 1));
+    REQUIRE(overlay.update({60, 55}, 1));
+    const auto move = overlay.promote("move", 1);
+    REQUIRE(move);
+    CHECK(move->position == Vec3{10, 5, 3});
+    REQUIRE(overlay.begin_canvas_move(stage, output.value(), other.occurrence, {50, 50}, 1));
+    REQUIRE(overlay.update({55, 55}, 1));
+    REQUIRE(overlay.rebind(snapshot, 1, 2, {"move"}));
+    CHECK(overlay.samples(2).contains(other.occurrence));
+    CHECK_FALSE(overlay.samples(2).contains(bound.occurrence));
+    overlay.cancel();
+    REQUIRE(overlay.begin_canvas_move(stage, output.value(), bound.occurrence, {50, 50}, 2,
+                                      {EditTool::Scale, EditAxis::Free}));
+    REQUIRE(overlay.update({65, 50}, 2));
+    const auto scale = overlay.promote("scale", 2);
+    REQUIRE(scale);
+    REQUIRE(scale->scale);
+    CHECK(scale->scale->z == 2);
+    overlay.retire_prefix(1);
+    REQUIRE(overlay.begin_canvas_move(stage, output.value(), bound.occurrence, {50, 50}, 2,
+                                      {EditTool::Pivot, EditAxis::Free}));
+    REQUIRE(overlay.update({60, 55}, 2));
+    const auto pivot = overlay.promote("pivot", 2);
+    REQUIRE(pivot);
+    CHECK(pivot->pivot == Vec3{-10, -5, 4});
+    CHECK(overlay.displayed_samples(2).at(bound.occurrence).pivot == pivot->pivot);
+}
+
 TEST_CASE("Canvas marquee and bounds resize share projected authored geometry", "[viewport-edit]")
 {
     Fixture fixture;

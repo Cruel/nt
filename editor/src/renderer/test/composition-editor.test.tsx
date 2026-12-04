@@ -7,6 +7,12 @@ import { createAuthoringProject } from '../../shared/project-schema/authoring-pr
 import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
 import { resolveSaveUnitForTab } from '@/project/save-unit-registry';
 import { useDraftDirtyStore } from '@/workbench/draft-dirty-store';
+import { useEffect } from 'react';
+import type { PreviewHostLease } from '@/preview/preview-host-pool';
+import type { AppliedPreviewDocumentResult } from '../../shared/focused-preview-contracts';
+import type { StageViewportEditConfig } from '../../shared/preview-protocol';
+import type { StageOverlayRetirement } from '@/preview/focused-preview-coordinator';
+import { dispatchStageViewportEvent } from '@/preview/stage-viewport-events';
 import {
   commitCompositionData,
   handleEligible,
@@ -16,13 +22,63 @@ import {
   valueMatches,
 } from '@/editors/stages/composition-contract-editing';
 
-const preview = vi.hoisted(() => ({ inputs: null as unknown }));
-vi.mock('@/preview/DerivedPreviewPane', () => ({
-  DerivedPreviewPane: ({ inputs }: { inputs: unknown }) => {
-    preview.inputs = inputs;
-    return <div>Native composition preview</div>;
-  },
+const preview = vi.hoisted(() => ({
+  inputs: null as unknown,
+  configure: vi
+    .fn<(config: StageViewportEditConfig | null) => Promise<void>>()
+    .mockResolvedValue(undefined),
+  clear: vi.fn().mockResolvedValue(undefined),
+  finish: vi.fn().mockResolvedValue(undefined),
 }));
+vi.mock('@/preview/DerivedPreviewPane', () => {
+  let committed: AppliedPreviewDocumentResult | null = null;
+  const lease = {
+    leaseId: 'composition-lease',
+    committedFocusedResult: () => committed,
+    send: (action: (controller: unknown) => Promise<unknown>) =>
+      action({
+        setStageViewportEdit: preview.configure,
+        clearStageViewportOverlays: preview.clear,
+        finishStageViewportDrag: preview.finish,
+        setFocusedPreviewSampleTime: vi.fn().mockResolvedValue(undefined),
+      }),
+  } as unknown as PreviewHostLease;
+  return {
+    DerivedPreviewPane: ({
+      inputs,
+      onLease,
+      onFocusedDocumentApplied,
+      prepareOverlayRetirement,
+    }: {
+      inputs: unknown;
+      onLease: (lease: PreviewHostLease) => void;
+      onFocusedDocumentApplied: (result: AppliedPreviewDocumentResult) => void;
+      prepareOverlayRetirement: (revision: number) => StageOverlayRetirement | undefined;
+    }) => {
+      preview.inputs = inputs;
+      const instance = useProjectStore((state) => state.projectInstanceId);
+      const revision = useProjectStore((state) => state.projectRevision);
+      useEffect(() => {
+        onLease(lease);
+      }, [onLease]);
+      useEffect(() => {
+        const working = useCommandStore.getState().nativeWorkingRevision;
+        if (working !== null) prepareOverlayRetirement(working)?.acknowledge();
+        committed = {
+          disposition: 'applied',
+          projectInstanceId: instance!,
+          kind: 'composition-preview',
+          recordId: 'panel',
+          revision: `sha256:${revision.toString(16).padStart(64, '0')}`,
+          resourceStageGeneration: revision,
+          sampleGeneration: revision + 1,
+        };
+        onFocusedDocumentApplied(committed);
+      }, [instance, revision, inputs, onFocusedDocumentApplied, prepareOverlayRetirement]);
+      return <div>Native composition preview</div>;
+    },
+  };
+});
 
 const tab = {
   id: 'tab:composition-detail:compositions:panel',
@@ -41,6 +97,137 @@ describe('basic Composition editor', () => {
     useProjectStore.getState().clearProject();
     useCommandStore.getState().resetCommandHistory();
     useDraftDirtyStore.getState().resetDraftDirty();
+    preview.configure.mockClear();
+  });
+
+  it('commits standalone viewport moves, rotation, scale, groups and bounds to the Composition save unit only', async () => {
+    const project = createAuthoringProject();
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [
+          { id: 'first', bounds: { x: 0, y: 0, width: 10, height: 10 } },
+          { id: 'second' },
+          { id: 'nested', composition: { $ref: { collection: 'compositions', id: 'child' } } },
+        ],
+      },
+    };
+    project.compositions.child = {
+      id: 'child',
+      label: 'Child',
+      data: {
+        kind: 'composition',
+        nodes: [{ id: 'private' }],
+      },
+    };
+    project.stages.panel = {
+      id: 'panel',
+      label: 'Same ID Stage',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        nodes: [{ id: 'first' }],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<CompositionEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'first' }));
+    await waitFor(() =>
+      expect(preview.configure.mock.calls.at(-1)?.[0]).toMatchObject({
+        ownerKind: 'composition-preview',
+        recordId: 'panel',
+        nodePath: ['first'],
+      }),
+    );
+    const config = () => preview.configure.mock.calls.at(-1)![0]!;
+    const emit = (
+      dragId: string,
+      event:
+        | Omit<
+            Extract<
+              import('../../shared/preview-protocol').StageViewportDragEvent,
+              { phase: 'begin' }
+            >,
+            'version' | 'type' | 'routeId' | 'configurationId' | 'dragId'
+          >
+        | Record<string, unknown>,
+    ) =>
+      dispatchStageViewportEvent(config().routeId, {
+        version: 1,
+        type: 'stage-viewport-drag',
+        routeId: config().routeId,
+        configurationId: config().configurationId,
+        dragId,
+        ...event,
+      } as import('../../shared/preview-protocol').StageViewportDragEvent);
+    const nodes = () => useProjectStore.getState().admittedProject!.compositions.panel!.data.nodes;
+    async function gesture(
+      id: string,
+      begin: Record<string, unknown>,
+      release: Record<string, unknown>,
+    ) {
+      await act(() => emit(id, { phase: 'begin', ...begin }));
+      await act(async () => emit(id, { phase: 'release', ...release }));
+    }
+    await gesture('move', { nodePath: ['first'] }, { position: [12, 34, 0] });
+    await waitFor(() => expect(nodes()[0]?.transform?.position).toEqual([12, 34, 0]));
+    fireEvent.click(screen.getByRole('button', { name: 'rotate' }));
+    await waitFor(() => expect(config().tool).toBe('rotate'));
+    await gesture('rotate', { nodePath: ['first'] }, { transform: { rotationDeg: [0, 0, 45] } });
+    await waitFor(() => expect(nodes()[0]?.transform?.rotationDeg).toEqual([0, 0, 45]));
+    fireEvent.click(screen.getByRole('button', { name: 'scale' }));
+    await waitFor(() => expect(config().tool).toBe('scale'));
+    await gesture('scale', { nodePath: ['first'] }, { transform: { scale: [2, 2, 1] } });
+    await waitFor(() => expect(nodes()[0]?.transform?.scale).toEqual([2, 2, 1]));
+    fireEvent.click(screen.getByRole('button', { name: 'move' }));
+    await gesture(
+      'group',
+      { nodePaths: [['first'], ['second']], intentKind: 'group' },
+      {
+        intent: {
+          kind: 'group',
+          transforms: [
+            { nodePath: ['first'], transform: { position: [20, 30, 0] } },
+            { nodePath: ['second'], transform: { position: [8, 9, 0] } },
+          ],
+        },
+      },
+    );
+    await waitFor(() => expect(nodes()[1]?.transform?.position).toEqual([8, 9, 0]));
+    await gesture(
+      'bounds',
+      { nodePath: ['first'], intentKind: 'bounds' },
+      {
+        intent: { kind: 'bounds', bounds: { x: 0, y: 0, width: 20, height: 30 } },
+      },
+    );
+    await waitFor(() => expect(nodes()[0]?.bounds?.width).toBe(20));
+    await gesture(
+      'private',
+      { nodePath: ['nested', 'composition:', 'private'] },
+      { position: [99, 99, 0] },
+    );
+    expect(useProjectStore.getState().admittedProject?.compositions.child).toEqual(
+      project.compositions.child,
+    );
+    expect(useProjectStore.getState().admittedProject?.stages.panel).toEqual(project.stages.panel);
+    expect(useCommandStore.getState().history.entries).toHaveLength(5);
+    expect(
+      useCommandStore
+        .getState()
+        .history.entries.every((entry) => entry.originSaveUnitId === 'record:compositions:panel'),
+    ).toBe(true);
+    act(() => {
+      emit('stale', { phase: 'begin', nodePath: ['first'] });
+      useCommandStore.setState({
+        nativeWorkingRevision: useCommandStore.getState().nativeWorkingRevision! + 1,
+      });
+      emit('stale', { phase: 'release', position: [99, 99, 0] });
+    });
+    expect(nodes()[0]?.transform?.position).toEqual([20, 30, 0]);
+    expect(useCommandStore.getState().history.entries).toHaveLength(5);
   });
 
   it('authors a typed input, direct handle, signal and payload in one Composition-owned transaction', async () => {
