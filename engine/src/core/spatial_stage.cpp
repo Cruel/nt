@@ -1024,12 +1024,11 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
             const auto& node = entry.effective();
             keys.emplace(key, *occurrence);
             indices.emplace(*occurrence, std::pair{stage_index, mounted.nodes.size()});
-            mounted.nodes.push_back({key, entry.authored, *occurrence, parent, node.transform,
-                                     node.canvas, node.attachments, node.visible,
-                                     node.canvas_bounds, node.flatten, node.grid_mesh,
-                                     node.flatten_material, node.ambient_motion, node.composition,
-                                     entry.mount_inputs, node.motion, node.reactive_drivers,
-                                     node.authoring_layout_placeholder});
+            mounted.nodes.push_back(
+                {key, entry.authored, *occurrence, parent, node.transform, node.canvas,
+                 node.attachments, node.visible, node.canvas_bounds, node.flatten, node.grid_mesh,
+                 node.flatten_material, node.ambient_motion, node.composition, entry.mount_inputs,
+                 node.motion, node.reactive_drivers, node.authoring_layout_placeholder});
         }
         for (const auto& output : stage.outputs) {
             const auto camera = keys.find(StageNodeKey{mount.key, output.camera});
