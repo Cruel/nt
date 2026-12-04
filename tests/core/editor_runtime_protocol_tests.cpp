@@ -9,6 +9,34 @@
 using namespace noveltea::core;
 using namespace noveltea::core::editor;
 
+TEST_CASE("Focused sample time admits only bounded ordered samples", "[editor-protocol][stage]")
+{
+    nlohmann::json request{{"protocol", "noveltea.focused-preview-sample-time"},
+                           {"protocolVersion", 1},
+                           {"generation", 4},
+                           {"requestSeq", 2},
+                           {"sampleTimeMs", 86400000}};
+    const auto decoded = decode_focused_preview_sample_time_request_text(request.dump());
+    REQUIRE(decoded);
+    CHECK(decoded.value().generation == 4);
+    CHECK(decoded.value().request_seq == 2);
+    CHECK(decoded.value().sample_time_ms == 86400000);
+    request["sampleTimeMs"] = nullptr;
+    const auto live = decode_focused_preview_sample_time_request_text(request.dump());
+    REQUIRE(live);
+    CHECK_FALSE(live.value().sample_time_ms);
+    SECTION("Missing sample") { request.erase("sampleTimeMs"); }
+    SECTION("Fractional time") { request["sampleTimeMs"] = 0.5; }
+    SECTION("Negative time") { request["sampleTimeMs"] = -1; }
+    SECTION("Too late") { request["sampleTimeMs"] = 86400001; }
+    SECTION("Zero sequence") { request["requestSeq"] = 0; }
+    SECTION("Negative generation") { request["generation"] = -1; }
+    SECTION("Unsafe sequence") { request["requestSeq"] = 9007199254740992ULL; }
+    SECTION("Unknown field") { request["revision"] = "unexpected"; }
+    SECTION("Wrong version") { request["protocolVersion"] = 2; }
+    CHECK_FALSE(decode_focused_preview_sample_time_request_text(request.dump()));
+}
+
 TEST_CASE("Stage transform delta admits only bounded direct targets", "[editor-protocol][stage]")
 {
     const auto base = "sha256:" + std::string(64, 'a');

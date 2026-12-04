@@ -2291,8 +2291,28 @@ bool FocusedPreviewPresenter::apply_transform_delta(
     owner.revision = delta.next_revision;
     // The Lua environment and its capability generation were not replaced.
     m_latest_apply_sequence = request.apply_sequence;
+    m_committed.sample_generation = request.apply_sequence;
+    m_committed.sample_request_seq = 0;
     if (m_dependencies.world_presentation_changed)
         m_dependencies.world_presentation_changed();
+    return true;
+}
+
+bool FocusedPreviewPresenter::set_sample_time(
+    const core::editor::FocusedPreviewSampleTimeRequest& request)
+{
+    auto& state = m_committed;
+    if (m_candidate || m_non_room_candidate || state.owner.kind != FocusedContentKind::Stage ||
+        state.owner.room_adapter || request.generation == 0 ||
+        request.generation != state.sample_generation ||
+        request.generation != m_latest_apply_sequence ||
+        request.request_seq <= state.sample_request_seq)
+        return false;
+    if (!m_dependencies.stage.set_focused_preview_sample_time(request.sample_time_ms))
+        return false;
+    state.sample_request_seq = request.request_seq;
+    state.sample_time_ms = request.sample_time_ms;
+    m_dependencies.world_resources.set_fixed_preview_sample_time(request.sample_time_ms);
     return true;
 }
 
@@ -2803,6 +2823,7 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
     candidate.state.passive_input_baseline = m_passive_input.baseline;
     release_state(m_rollback);
     m_rollback = std::move(m_committed);
+    candidate.state.sample_generation = candidate.request.apply_sequence;
     m_committed = std::move(candidate.state);
     m_dependencies.complete(candidate.request, "applied", {},
                             m_committed.room_resolution ? &*m_committed.room_resolution : nullptr);

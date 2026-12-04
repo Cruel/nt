@@ -92,6 +92,8 @@ public:
     [[nodiscard]] bool apply(core::editor::FocusedEditorDocumentRequest request);
     [[nodiscard]] bool
     apply_transform_delta(const core::editor::StageTransformDeltaRequest& request);
+    [[nodiscard]] bool
+    set_sample_time(const core::editor::FocusedPreviewSampleTimeRequest& request);
     void update();
     void clear() noexcept;
     void route_captured_runtime_input(core::RuntimeInputMessage input);
@@ -118,6 +120,8 @@ private:
         std::optional<core::RuntimePresentationSnapshot> snapshot;
         core::StageOccurrences occurrences;
         std::optional<std::uint64_t> sample_time_ms;
+        std::uint64_t sample_generation = 0;
+        std::uint64_t sample_request_seq = 0;
         core::editor::TypedEditorPreviewCursorSettings cursors;
         std::uint64_t world_revision = 0;
         std::vector<std::string> layout_instance_ids;

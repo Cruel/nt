@@ -24,7 +24,8 @@ namespace noveltea {
 
 namespace core::editor {
 struct StageTransformDeltaRequest;
-}
+struct FocusedPreviewSampleTimeRequest;
+} // namespace core::editor
 
 class RuntimePreviewController;
 class Renderer;
@@ -130,6 +131,9 @@ public:
     [[nodiscard]] static bool apply_stage_transform_delta(
         Engine& engine, const core::editor::StageTransformDeltaRequest& request,
         std::optional<core::StageTransformSamples> remaining_samples = std::nullopt);
+    [[nodiscard]] static bool
+    set_focused_preview_sample_time(Engine& engine,
+                                    const core::editor::FocusedPreviewSampleTimeRequest& request);
     [[nodiscard]] static std::optional<Vec2> focused_stage_reference_point(const Engine& engine,
                                                                            Vec2 normalized_host,
                                                                            bool captured = false);

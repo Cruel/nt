@@ -1083,6 +1083,12 @@ bool PreviewHost::apply_stage_transform_delta(
     return m_focused_presenter->apply_transform_delta(request);
 }
 
+bool PreviewHost::set_focused_preview_sample_time(
+    const core::editor::FocusedPreviewSampleTimeRequest& request)
+{
+    return m_focused_presenter->set_sample_time(request);
+}
+
 void PreviewHost::update_focused_preview() { m_focused_presenter->update(); }
 
 void PreviewHost::clear_focused_preview() noexcept

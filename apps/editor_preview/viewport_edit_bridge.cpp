@@ -1061,6 +1061,16 @@ EMSCRIPTEN_KEEPALIVE int noveltea_preview_apply_stage_transform_delta(const char
     return 1;
 }
 
+EMSCRIPTEN_KEEPALIVE int noveltea_preview_set_focused_sample_time(const char* encoded)
+{
+    if (!g_engine || !encoded)
+        return 0;
+    auto decoded = core::editor::decode_focused_preview_sample_time_request_text(encoded);
+    return decoded && EngineTooling::set_focused_preview_sample_time(*g_engine, decoded.value())
+               ? 1
+               : 0;
+}
+
 EMSCRIPTEN_KEEPALIVE void noveltea_viewport_edit_cancel() { cancel(); }
 EMSCRIPTEN_KEEPALIVE void noveltea_viewport_edit_clear() { cancel(true); }
 EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_discard_from(const char* id)

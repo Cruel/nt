@@ -1186,6 +1186,14 @@ export type EditorToPreviewMessage =
       applySequence: number;
       delta: StageTransformDelta;
     }
+  | {
+      version: 1;
+      type: 'set-focused-preview-sample-time';
+      requestId: string;
+      generation: number;
+      requestSeq: number;
+      sampleTimeMs: number | null;
+    }
   | { version: 1; type: 'set-preview-mode'; requestId: string; mode: PreviewMode }
   | { version: 1; type: 'reset-stage-workspace-camera'; requestId: string }
   | {
@@ -2821,6 +2829,20 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
         Number.isSafeInteger(value.applySequence) &&
         value.applySequence > 0 &&
         stageTransformDeltaSchema.safeParse(value.delta).success
+      );
+    case 'set-focused-preview-sample-time':
+      return (
+        typeof value.generation === 'number' &&
+        Number.isSafeInteger(value.generation) &&
+        value.generation > 0 &&
+        typeof value.requestSeq === 'number' &&
+        Number.isSafeInteger(value.requestSeq) &&
+        value.requestSeq > 0 &&
+        (value.sampleTimeMs === null ||
+          (typeof value.sampleTimeMs === 'number' &&
+            Number.isSafeInteger(value.sampleTimeMs) &&
+            value.sampleTimeMs >= 0 &&
+            value.sampleTimeMs <= 86_400_000))
       );
     case 'set-preview-mode':
       return isPreviewMode(value.mode);

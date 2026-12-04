@@ -1202,6 +1202,27 @@ thead, tbody, tfoot {
       }
     }
 
+    function setFocusedPreviewSampleTime(message) {
+      if (!Number.isSafeInteger(message.generation) || message.generation !== focusedApplySequence ||
+          !Number.isSafeInteger(message.requestSeq) || message.requestSeq <= 0 ||
+          (message.sampleTimeMs !== null && (!Number.isSafeInteger(message.sampleTimeMs) ||
+            message.sampleTimeMs < 0 || message.sampleTimeMs > 86400000)) ||
+          !nativeExportAvailable('noveltea_preview_set_focused_sample_time')) {
+        throw new Error('Focused preview sample is stale or invalid.');
+      }
+      const encoded = JSON.stringify({
+        protocol: 'noveltea.focused-preview-sample-time',
+        protocolVersion: 1,
+        generation: message.generation,
+        requestSeq: message.requestSeq,
+        sampleTimeMs: message.sampleTimeMs,
+      });
+      if (!Module.ccall('noveltea_preview_set_focused_sample_time', 'number', ['string'], [encoded])) {
+        throw new Error('Native focused preview sample was rejected.');
+      }
+      send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
+    }
+
     async function applyPreviewDocument(message) {
       const document = message.document;
       const kind = document && document.kind ? document.kind : 'unknown';
@@ -2249,6 +2270,8 @@ thead, tbody, tfoot {
           await applyFocusedEditorDocument(message);
         } else if (message.type === 'apply-stage-transform-delta') {
           applyStageTransformDelta(message);
+        } else if (message.type === 'set-focused-preview-sample-time') {
+          setFocusedPreviewSampleTime(message);
         } else if (message.type === 'request-preview-state') {
           send({ version: protocolVersion, type: 'preview-state', state: { mode: previewMode, ready: engineReady && runtimeReady } });
           send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });

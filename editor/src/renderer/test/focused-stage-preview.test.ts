@@ -24,7 +24,13 @@ describe('focused Stage preview', () => {
       label: 'Desk',
       data: {
         kind: 'composition',
-        nodes: [{ id: 'box', mesh: { primitive: 'box', size: [1, 2, 3] } }],
+        nodes: [
+          {
+            id: 'box',
+            mesh: { primitive: 'box', size: [1, 2, 3] },
+            motion: { track: { $ref: { collection: 'motion-tracks', id: 'drift' } } },
+          },
+        ],
       },
     };
     project.compositions.unused = {
@@ -32,6 +38,26 @@ describe('focused Stage preview', () => {
       label: 'Unused',
       data: { kind: 'composition', nodes: [] },
     };
+    for (const id of ['drift', 'unused']) {
+      project['motion-tracks'][id] = {
+        id,
+        label: id,
+        data: {
+          kind: 'motion-track',
+          durationMs: 100,
+          root: {
+            type: 'keyframes',
+            durationMs: 100,
+            target: 'self',
+            property: 'position',
+            frames: [
+              { timeMs: 0, value: [0, 0, 0] },
+              { timeMs: 100, value: [1, 0, 0] },
+            ],
+          },
+        },
+      };
+    }
     const inputs = stagePreviewInputsSchema.parse({
       displayPreference: DEFAULT_PREVIEW_DISPLAY_PREFERENCE,
       sampleTimeMs: 75,
@@ -68,6 +94,7 @@ describe('focused Stage preview', () => {
         },
       ],
       compositions: [{ id: 'desk', nodes: [{ id: 'box' }] }],
+      motionTracks: [{ id: 'drift', durationMs: 100 }],
     });
     expect(stagePreviewInputsSchema.safeParse({ ...inputs, sampleTimeMs: -1 }).success).toBe(false);
     expect(stagePreviewInputsSchema.safeParse({ ...inputs, sampleTimeMs: 1.5 }).success).toBe(

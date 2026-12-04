@@ -52,6 +52,23 @@ describe('preview protocol validation', () => {
     ])
       expect(isPreviewToEditorMessage({ ...reply, ...bad })).toBe(false);
   });
+  it('admits bounded ordered resident sample-time commands', () => {
+    const command = {
+      version: 1,
+      type: 'set-focused-preview-sample-time',
+      requestId: 'scrub',
+      generation: 2,
+      requestSeq: 1,
+      sampleTimeMs: 0,
+    };
+    for (const sampleTimeMs of [0, 86400000, null])
+      expect(isEditorToPreviewMessage({ ...command, sampleTimeMs })).toBe(true);
+    for (const sampleTimeMs of [-1, 86400001, 1.5, undefined, Infinity, '0'])
+      expect(isEditorToPreviewMessage({ ...command, sampleTimeMs })).toBe(false);
+    for (const requestSeq of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])
+      expect(isEditorToPreviewMessage({ ...command, requestSeq })).toBe(false);
+    expect(isEditorToPreviewMessage({ ...command, generation: 0 })).toBe(false);
+  });
   it('admits only revision-bound, unique direct Stage transform deltas', () => {
     const transform = {
       nodeAddress: { compositionInstances: [], terminal: ['sprite'] },

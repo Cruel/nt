@@ -5043,6 +5043,18 @@ bool EngineTooling::apply_stage_transform_delta(
     return true;
 }
 
+bool EngineTooling::set_focused_preview_sample_time(
+    Engine& engine, const core::editor::FocusedPreviewSampleTimeRequest& request)
+{
+    if (!focused_stage_view(engine))
+        return false;
+    auto& impl = *engine.m_impl;
+    if (!impl.m_preview_host.set_focused_preview_sample_time(request))
+        return false;
+    impl.m_focused_stage_sampled_frame.reset();
+    return true;
+}
+
 std::optional<Vec2> EngineTooling::focused_stage_reference_point(const Engine& engine,
                                                                  Vec2 normalized_host,
                                                                  bool captured)

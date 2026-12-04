@@ -25,6 +25,7 @@ const host = vi.hoisted(() => ({
     .mockResolvedValue(undefined),
   finish: vi.fn().mockResolvedValue(undefined),
   clear: vi.fn().mockResolvedValue(undefined),
+  sample: vi.fn().mockResolvedValue(undefined),
   deferApply: false,
   publish: null as (() => void) | null,
   fail: null as ((message: string) => void) | null,
@@ -32,13 +33,16 @@ const host = vi.hoisted(() => ({
 }));
 
 vi.mock('@/preview/DerivedPreviewPane', () => {
+  let committed: AppliedPreviewDocumentResult | null = null;
   const lease = {
     leaseId: 'stage-lease',
+    committedFocusedResult: () => committed,
     send: (command: (controller: unknown) => Promise<unknown>) =>
       command({
         setStageViewportEdit: host.configure,
         finishStageViewportDrag: host.finish,
         clearStageViewportOverlays: host.clear,
+        setFocusedPreviewSampleTime: host.sample,
       }),
   } as unknown as PreviewHostLease;
   return {
@@ -64,14 +68,16 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
           nativeRevision === null ? undefined : prepareOverlayRetirement(nativeRevision);
         const publish = () => {
           retirement?.acknowledge();
-          onFocusedDocumentApplied({
+          committed = {
             disposition: 'applied',
             kind: 'stage-preview',
             recordId: 'hall',
             projectInstanceId: project!,
             revision: `sha256:${revision.toString(16).padStart(64, '0')}`,
             resourceStageGeneration: revision,
-          });
+            sampleGeneration: revision + 1,
+          };
+          onFocusedDocumentApplied(committed);
         };
         host.publish = publish;
         host.fail = onFocusedDocumentFailure;
@@ -108,6 +114,7 @@ describe('Stage editor viewport command boundary', () => {
     host.configure.mockClear();
     host.finish.mockClear();
     host.clear.mockClear();
+    host.sample.mockClear();
     host.deferApply = false;
     host.publish = null;
     host.fail = null;
@@ -255,6 +262,28 @@ describe('Stage editor viewport command boundary', () => {
       ...event,
     });
   }
+
+  it('samples the resident preview without authoring changes or a history entry', async () => {
+    render(<StageEditor tab={tab} />);
+    await waitFor(() => expect(host.sample).toHaveBeenCalled());
+    const before = useProjectStore.getState().admittedProject;
+    const historyBefore = useCommandStore.getState().nativeWorkingRevision;
+    const entriesBefore = useCommandStore.getState().history.entries.length;
+    const generation = host.sample.mock.calls.at(-1)![0];
+    const firstSeq = host.sample.mock.calls.at(-1)![1];
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '250' } });
+    await waitFor(() =>
+      expect(host.sample.mock.calls.at(-1)).toEqual([generation, expect.any(Number), 250]),
+    );
+    expect(host.sample.mock.calls.at(-1)![1]).toBeGreaterThan(firstSeq);
+    fireEvent.click(screen.getByRole('button', { name: 'Live' }));
+    await waitFor(() =>
+      expect(host.sample.mock.calls.at(-1)).toEqual([generation, expect.any(Number), null]),
+    );
+    expect(useProjectStore.getState().admittedProject).toBe(before);
+    expect(useCommandStore.getState().nativeWorkingRevision).toBe(historyBefore);
+    expect(useCommandStore.getState().history.entries).toHaveLength(entriesBefore);
+  });
 
   it('commits a native projected Composition drop in one undoable Stage command', async () => {
     render(<StageEditor tab={tab} />);

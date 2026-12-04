@@ -19,6 +19,7 @@ import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
 import type { StageNodeData } from '../../../shared/project-schema/authoring-spatial';
 import { SpatialNodeActions } from './SpatialNodeActions';
 import { commitCanvasDrop } from './spatial-record-editing';
+import { FocusedPreviewPlayhead } from './FocusedPreviewPlayhead';
 
 interface Layer {
   key: string;
@@ -108,6 +109,7 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
       setProof((previous) =>
         previous?.projectRevision === projectRevision &&
         previous.result.revision === result.revision &&
+        previous.result.sampleGeneration === result.sampleGeneration &&
         previous.result.projectInstanceId === result.projectInstanceId
           ? previous
           : { result, projectRevision },
@@ -528,6 +530,20 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
             onFocusedDocumentApplied={handleApplied}
             prepareOverlayRetirement={prepareOverlayRetirement}
             onFocusedDocumentFailure={handlePreviewFailure}
+          />
+          <FocusedPreviewPlayhead
+            key={stageId}
+            lease={lease}
+            generation={
+              proof?.result.sampleGeneration &&
+              proof.projectRevision === projectRevision &&
+              proof.result.projectInstanceId === projectInstanceId &&
+              proof.result.recordId === stageId &&
+              lease?.committedFocusedResult()?.sampleGeneration === proof.result.sampleGeneration
+                ? proof.result.sampleGeneration
+                : undefined
+            }
+            onError={setError}
           />
           {edit && (
             <div className="px-2 py-1 text-xs text-muted-foreground">

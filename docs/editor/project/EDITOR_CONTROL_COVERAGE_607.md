@@ -8,6 +8,10 @@ are inspectable only. The coverage snapshot includes the Stage route and its
 lease/document callbacks; transaction and widget gesture tests exercise the
 release and cancellation boundaries.
 
+The resident Stage preview playhead is a local control (O): Live, Scrub, and
+time changes send generation-scoped preview commands, never Project patches or
+Command History entries. Stage editor tests cover the preview-only boundary.
+
 Phase 1 spatial authoring completion adds local Stage/Composition new-node
 drafts and selection (O), with explicit root/child creation and removal (S)
 committing only the owning record's tree through the native command queue.
@@ -22,7 +26,7 @@ following the immediate-native-field migrations in #603–#606. Its machine-read
 counterpart is `editor/scripts/editor-control-coverage.json`. Every `.tsx` module
 under `editor/src/renderer/editors/` is inventoried, including nested property,
 selection, list, preview and import controls, whether or not it contains a JSX
-callback. The inventory currently covers **61 modules and 1,324 JSX callback
+callback. The inventory currently covers **62 modules and 1,329 JSX callback
 sites** (`onChange`, `onBlur`, `onClick`, `onValueChange`, custom semantic callbacks,
 etc.). This count is a *source coverage* measure, not a claim that there are
 1,324 distinct native mutations. The Stage focused-document failure callback

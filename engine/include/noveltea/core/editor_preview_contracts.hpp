@@ -90,6 +90,12 @@ struct StageTransformDeltaRequest {
     StageTransformDelta delta;
 };
 
+struct FocusedPreviewSampleTimeRequest {
+    std::uint64_t generation = 0;
+    std::uint64_t request_seq = 0;
+    std::optional<std::uint64_t> sample_time_ms;
+};
+
 struct TypedFocusedRoomPreviewEnvironment {
     std::string profile_name;
     compiled::ReferenceResolution native_resolution{};

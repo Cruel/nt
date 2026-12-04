@@ -1102,6 +1102,11 @@
     "title": "Command Palette"
   },
   "preview": {
+    "playhead": {
+      "live": "Live",
+      "scrub": "Scrub",
+      "time": "Preview time in milliseconds"
+    },
     "checkpointStatus": {
       "barriers": "Barriers",
       "duration": {

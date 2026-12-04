@@ -2637,6 +2637,46 @@ decode_focused_editor_document_request_text(std::string_view request_text,
     return Result<FocusedEditorDocumentRequest, Diagnostics>::success(std::move(result));
 }
 
+Result<FocusedPreviewSampleTimeRequest, Diagnostics>
+decode_focused_preview_sample_time_request_text(std::string_view request_text,
+                                                const FocusedEditorDocumentLimits& limits)
+{
+    using ResultType = Result<FocusedPreviewSampleTimeRequest, Diagnostics>;
+    if (request_text.size() > limits.max_request_bytes)
+        return ResultType::failure(
+            {error("editor_preview.size_limit", "Focused sample time exceeds size limit.")});
+    const auto document = nlohmann::json::parse(request_text, nullptr, false);
+    namespace wire = compiled::wire::detail;
+    wire::Decoder decoder("focused-preview-sample-time");
+    if (!decoder.object(
+            document, "/",
+            {"protocol", "protocolVersion", "generation", "requestSeq", "sampleTimeMs"}))
+        return ResultType::failure(decoder.take_diagnostics());
+    if (json_access::member_as<std::string>(document, "protocol") !=
+            "noveltea.focused-preview-sample-time" ||
+        json_access::member_as<int>(document, "protocolVersion") != editor_runtime_protocol_version)
+        decoder.error(wire::k_code_enum, "Unsupported focused sample time protocol.", "/");
+    const auto integer = [&](std::string_view field, std::uint64_t maximum, bool allow_zero) {
+        const auto* value = decoder.member(document, field, "/");
+        auto number = value ? nonnegative_integer(*value) : std::nullopt;
+        if (!number || *number > maximum || (!allow_zero && *number == 0))
+            decoder.error(wire::k_code_number, "Invalid focused sample time integer.",
+                          wire::pointer_child("/", field));
+        return number.value_or(0);
+    };
+    constexpr std::uint64_t max_safe_integer = 9007199254740991;
+    FocusedPreviewSampleTimeRequest request;
+    request.generation = integer("generation", max_safe_integer, false);
+    request.request_seq = integer("requestSeq", max_safe_integer, false);
+    const auto* sample = decoder.member(document, "sampleTimeMs", "/");
+    if (sample && !sample->is_null())
+        request.sample_time_ms = integer("sampleTimeMs", 86'400'000, true);
+    auto diagnostics = decoder.take_diagnostics();
+    if (!diagnostics.empty())
+        return ResultType::failure(std::move(diagnostics));
+    return ResultType::success(std::move(request));
+}
+
 Result<StageTransformDeltaRequest, Diagnostics>
 decode_stage_transform_delta_request_text(std::string_view request_text,
                                           const FocusedEditorDocumentLimits& limits)
@@ -2775,7 +2815,7 @@ decode_editor_stage_preview_document_text(std::string_view data_text,
     Diagnostics diagnostics;
     exact_fields(document,
                  {"schema", "environment", "stages", "compositions", "mounts", "animations",
-                  "layouts", "shaderMaterials", "sampleTimeMs"},
+                  "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks"},
                  diagnostics, "/");
     if (json_access::member_as<std::string>(document, "schema") != "noveltea.stage-preview")
         diagnostics.push_back(

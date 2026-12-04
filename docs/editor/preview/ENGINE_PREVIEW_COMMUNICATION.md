@@ -875,6 +875,18 @@ selects a fixed preview clock; null or omission uses the host clock. The
 frozen `room-preview` transport retains its `roomResolution` acknowledgment and
 shares the native Stage presenter rather than a separate renderer.
 
+For an already resident authored Stage, `set-focused-preview-sample-time` carries
+the acknowledged native `applySequence` as `generation`, a strictly increasing
+`requestSeq`, and a nullable `sampleTimeMs`. This command is independent of
+focused document publication: it does not stage a manifest, advance the document
+revision or resource generation, or enter the authoring command history. Native
+acceptance requires the current committed generation, no pending replacement,
+and a newer request sequence. A numeric sample sets both presentation clocks to
+that time with zero-based motion epochs and disables reactive offsets. Null
+returns to the host clock with fresh live epochs. The Stage Editor retains the
+playhead separately from structural preview inputs and re-sends it after a new
+document acknowledgment.
+
 For a consecutive Stage-only transform publication with the same owner, input
 revision, Shader variant, transport and native-certified semantic graph generation,
 the focused coordinator may send `apply-stage-transform-delta` instead of

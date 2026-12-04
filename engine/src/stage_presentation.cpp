@@ -1015,6 +1015,47 @@ StagePresentationBackend::prepare_replacement(SpriteResourceResolver& resources,
     return Result::success(std::move(candidate));
 }
 
+bool StagePresentationBackend::set_focused_preview_sample_time(std::optional<std::uint64_t> time_ms)
+{
+    if (!m_focused_replacement || !m_revision || (time_ms && *time_ms > 86'400'000))
+        return false;
+    const auto found = m_frames.find(*m_revision);
+    if (found == m_frames.end())
+        return false;
+    auto& frame = *found->second;
+    if (!time_ms && !m_fixed_sample)
+        return true;
+    reset_reactive();
+    m_fixed_sample = false;
+    const auto epoch = time_ms ? std::optional{std::chrono::microseconds{0}} : std::nullopt;
+    for (auto& [_, sprite] : frame.sprites) {
+        sprite.started_at = sprite.material_started_at = sprite.material_unscaled_started_at =
+            sprite.scroll_started_at = sprite.automatic_started_at = epoch;
+        sprite.motion_anchor_ms.reset();
+        sprite.motion_paused = false;
+    }
+    for (auto& [_, motion] : frame.ambient_motions)
+        motion.started_at = epoch;
+    for (auto& [_, motion] : frame.dormant_motions)
+        motion.started_at = epoch;
+    for (auto& output : frame.outputs)
+        for (auto& group : output.groups)
+            group.started_at = epoch;
+    for (auto& [_, highlight] : frame.highlights)
+        highlight.gameplay_start = highlight.unscaled_start = epoch;
+    if (time_ms) {
+        core::RuntimeClockUpdate clock;
+        clock.gameplay_time = clock.unscaled_presentation_time =
+            std::chrono::milliseconds(*time_ms);
+        realize(clock);
+        m_fixed_sample = true;
+    } else {
+        // The next live frame establishes fresh epochs in the live clock domain.
+        m_clock.reset();
+    }
+    return true;
+}
+
 void StagePresentationBackend::adopt_replacement(StagePresentationBackend& prepared)
 {
     reset_reactive();
@@ -1165,10 +1206,21 @@ void StagePresentationBackend::reset() noexcept
         ++m_generation;
 }
 
-void StagePresentationBackend::realize(const core::RuntimeClockUpdate& clock)
+void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_clock)
 {
-    if (m_fixed_sample)
-        return;
+    // A resident video seek may finish asynchronously. Keep sampling the
+    // fixed clock until the selected frame is ready, never the host clock.
+    if (m_fixed_sample) {
+        const auto* current = frame();
+        if (!current || !m_clock ||
+            fixed_sprite_sample_ready(
+                current->sprites,
+                static_cast<std::uint64_t>(
+                    std::chrono::duration_cast<std::chrono::milliseconds>(m_clock->gameplay_time)
+                        .count())))
+            return;
+    }
+    const auto clock = m_fixed_sample ? *m_clock : live_clock;
     m_clock = clock;
     // Aliased revisions of an unchanged Stage share one realized frame.
     std::set<RealizedStageFrame*> visited;

@@ -1145,6 +1145,11 @@
     "title": "Paleta de comandos"
   },
   "preview": {
+    "playhead": {
+      "live": "Ao vivo",
+      "scrub": "Posição fixa",
+      "time": "Tempo da prévia em milissegundos"
+    },
     "checkpointStatus": {
       "barriers": "Barreiras",
       "duration": {

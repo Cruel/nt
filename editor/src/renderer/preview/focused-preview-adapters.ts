@@ -472,9 +472,15 @@ const stageAdapter: FocusedPreviewAdapter<z.infer<typeof stagePreviewInputsSchem
     const materials = new Set<string>();
     const animations = new Set<string>();
     const layouts = new Set<string>();
+    const motionTracks = new Set<string>();
     const addImage = (id: string, alpha = false) =>
       assets.set(id, alpha || assets.get(id) || false);
     const visit = (node: StageNodeWire) => {
+      if (node.motion) motionTracks.add(node.motion.track.id);
+      for (const value of Object.values(node.inputs ?? {})) {
+        if (typeof value === 'object' && !Array.isArray(value) && value.kind === 'motion-track')
+          motionTracks.add(value.id);
+      }
       if (node.visual?.kind === 'image') addImage(node.visual.image.id);
       if (node.visual?.kind === 'animation') animations.add(node.visual.animation.id);
       if (node.mesh?.texture) addImage(node.mesh.texture.id, node.inputRegion?.sampleVisualAlpha);
@@ -496,6 +502,11 @@ const stageAdapter: FocusedPreviewAdapter<z.infer<typeof stagePreviewInputsSchem
         const composition = compositions.get(node.composition.id);
         if (!composition) throw new Error(`Missing Composition '${node.composition.id}'.`);
         included.add(composition.id);
+        for (const input of Object.values(composition.inputs ?? {})) {
+          const value = input.default;
+          if (typeof value === 'object' && !Array.isArray(value) && value.kind === 'motion-track')
+            motionTracks.add(value.id);
+        }
         composition.nodes.forEach(visit);
       }
       node.children?.forEach(visit);
@@ -664,6 +675,7 @@ const stageAdapter: FocusedPreviewAdapter<z.infer<typeof stagePreviewInputsSchem
         },
         stages: [stage],
         compositions: [...included].sort().map((id) => compositions.get(id)),
+        motionTracks: (spatial.motionTracks ?? []).filter((track) => motionTracks.has(track.id)),
         mounts: [stage.id],
         animations: animationDefinitions,
         layouts: layoutDocuments,

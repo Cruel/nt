@@ -125,7 +125,7 @@
       "evidence": "src/renderer/test/engine-shader-source-editor.test.tsx"
     },
     "stages": {
-      "disposition": "local selection, mode and new-node drafts; native record-owned node tree mutations and speculative native transform with explicit CommandBus release",
+      "disposition": "local selection, mode and new-node drafts; resident preview-only playhead; native record-owned node tree mutations and speculative native transform with explicit CommandBus release",
       "evidence": "src/renderer/test/stage-editor.test.tsx, src/renderer/test/composition-editor.test.tsx"
     },
     "tests": {
@@ -498,6 +498,10 @@
       "onError": 1,
       "onSelection": 1
     },
+    "stages/FocusedPreviewPlayhead.tsx": {
+      "onChange": 1,
+      "onClick": 2
+    },
     "stages/SpatialNodeActions.tsx": {
       "onChange": 2,
       "onClick": 3,
@@ -506,7 +510,7 @@
     "stages/StageEditor.tsx": {
       "onChange": 1,
       "onClick": 5,
-      "onError": 1,
+      "onError": 2,
       "onFocusedDocumentApplied": 1,
       "onFocusedDocumentFailure": 1,
       "onLease": 1,

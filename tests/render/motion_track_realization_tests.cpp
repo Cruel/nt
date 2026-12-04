@@ -293,6 +293,32 @@ TEST_CASE("Ambient Motion Tracks animate transforms, visibility, opacity, and ma
     auto scrubbed = stages.sample_disposable({});
     REQUIRE(scrubbed);
     CHECK(transitions.take_motion_markers().empty());
+
+    RuntimePresentationSnapshot focused;
+    focused.revision = PresentationSnapshotRevision::from_number(2);
+    focused.stages = snapshot;
+    auto candidate = stages.prepare_replacement(resources, focused, Size{400.0f, 300.0f});
+    REQUIRE(candidate);
+    stages.adopt_replacement(*candidate.value());
+    const auto* resident = stages.frame();
+    const auto generation = stages.generation();
+    REQUIRE(stages.set_focused_preview_sample_time(850));
+    REQUIRE(find_node_command(*resident, gameplay_occ));
+    CHECK(command_origin(*find_node_command(*resident, gameplay_occ)).x ==
+          Catch::Approx(135.0f).margin(0.05f));
+    REQUIRE(stages.set_focused_preview_sample_time(250));
+    REQUIRE(find_node_command(*resident, gameplay_occ));
+    CHECK(command_origin(*find_node_command(*resident, gameplay_occ)).x ==
+          Catch::Approx(75.0f).margin(0.05f));
+    REQUIRE(find_node_command(*resident, unscaled_occ));
+    CHECK(command_origin(*find_node_command(*resident, unscaled_occ)).x ==
+          Catch::Approx(35.0f).margin(0.05f));
+    stages.realize(make_clock(999, 999));
+    CHECK(command_origin(*find_node_command(*resident, gameplay_occ)).x ==
+          Catch::Approx(75.0f).margin(0.05f));
+    CHECK(stages.frame() == resident);
+    CHECK(stages.generation() == generation);
+    CHECK(transitions.take_motion_markers().empty());
 }
 
 TEST_CASE("Ambient Motion Track epochs retain phase across compatible republishes and reset on "

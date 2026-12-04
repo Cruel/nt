@@ -501,7 +501,10 @@ export const appliedPreviewDocumentResultSchema = strict({
       message: 'Room resolution belongs only to the frozen Room adapter.',
     });
 });
-export type AppliedPreviewDocumentResult = z.infer<typeof appliedPreviewDocumentResultSchema>;
+export type AppliedPreviewDocumentResult = z.infer<typeof appliedPreviewDocumentResultSchema> & {
+  /** Transport-local token taken from the native acknowledgment envelope. */
+  sampleGeneration?: number;
+};
 export interface PreviewDiagnosticScope {
   hostId: string;
   leaseId: string;

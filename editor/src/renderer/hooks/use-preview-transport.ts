@@ -247,7 +247,7 @@ export function usePreviewTransport({
               );
             }
           } else {
-            pending.payload = message.result;
+            pending.payload = { ...message.result, sampleGeneration: message.applySequence };
             const admitted = admittedStageConfig.current;
             const configuration = admitted.configuration;
             if (
@@ -521,6 +521,11 @@ export function usePreviewTransport({
           },
         ),
       setPreviewMode: (mode: PreviewMode) => send({ type: 'set-preview-mode', mode }),
+      setFocusedPreviewSampleTime: (
+        generation: number,
+        requestSeq: number,
+        sampleTimeMs: number | null,
+      ) => send({ type: 'set-focused-preview-sample-time', generation, requestSeq, sampleTimeMs }),
       applyStageTransformDelta: (delta: StageTransformDelta, applySequence: number) =>
         send<AppliedPreviewDocumentResult>(
           { type: 'apply-stage-transform-delta', delta, applySequence },
