@@ -110,6 +110,28 @@
         Module.ccall('noveltea_viewport_edit_clear', null, [], []);
     }
 
+    function rebaseStageEditConfiguration(revision, retiredOverlayIds) {
+      const config = { ...stageEditConfiguration, revision };
+      const retired = (retiredOverlayIds || []).filter(id => stageReleasedIds.includes(id));
+      // A changed full document without a locally recognized retirement is
+      // not proof that the released samples still belong to its authored base.
+      // Clear only after publication; rejection and same-revision replays
+      // leave the admitted overlay untouched.
+      if (stageReleasedIds.length && !retired.length && revision !== stageEditConfiguration.revision)
+        clearStageOverlays();
+      const rebound = nativeExportAvailable('noveltea_viewport_edit_rebase') &&
+        Module.ccall('noveltea_viewport_edit_rebase', 'number', ['string','string','string','string','string'],
+          [config.projectInstanceId, config.recordId, config.revision, JSON.stringify(retired), config.routeId]);
+      if (!rebound) {
+        clearStageOverlays();
+        setStageEditConfiguration(config);
+        return false;
+      }
+      stageReleasedIds = stageReleasedIds.filter(id => !retired.includes(id));
+      stageEditConfiguration = config;
+      return true;
+    }
+
     function setStageEditConfiguration(configuration) {
       const previous = stageEditConfiguration;
       const url = new URL(window.location.href);
@@ -2406,20 +2428,9 @@ thead, tbody, tfoot {
         if (stageEditConfiguration && completion.kind === 'stage-preview' &&
             completion.projectInstanceId === stageEditConfiguration.projectInstanceId &&
             completion.recordId === stageEditConfiguration.recordId) {
-          const config = { ...stageEditConfiguration, revision: completion.revision };
-          const retired = (pending.message.retiredOverlayIds || []).filter(id => stageReleasedIds.includes(id));
-          {
-            const rebound = nativeExportAvailable('noveltea_viewport_edit_rebase') &&
-              Module.ccall('noveltea_viewport_edit_rebase', 'number', ['string','string','string','string','string'],
-                [config.projectInstanceId, config.recordId, config.revision, JSON.stringify(retired), config.routeId]);
-            if (!rebound) {
-              clearStageOverlays();
-              setStageEditConfiguration(config);
-              send({ version: protocolVersion, type: 'command-result', requestId: completion.requestId, ok: false, error: 'Stage overlay rebind failed.' });
-              return;
-            }
-            stageReleasedIds = stageReleasedIds.filter(id => !retired.includes(id));
-            stageEditConfiguration = config;
+          if (!rebaseStageEditConfiguration(completion.revision, pending.message.retiredOverlayIds)) {
+            send({ version: protocolVersion, type: 'command-result', requestId: completion.requestId, ok: false, error: 'Stage overlay rebind failed.' });
+            return;
           }
         } else if (stageEditConfiguration) setStageEditConfiguration(null);
         hideFailure();

@@ -13,7 +13,7 @@ function harness() {
   const ccall = vi.fn((name: string, ..._args: unknown[]): number | string | undefined => {
     if (name.endsWith('_begin') || name.endsWith('_configure') || name.endsWith('_camera'))
       return 1;
-    if (name.endsWith('_set_selection')) return 1;
+    if (name.endsWith('_set_selection') || name.endsWith('_rebase')) return 1;
     if (name.endsWith('_update') || name.endsWith('_release')) return '{"position":[30,40,0]}';
     return undefined;
   });
@@ -45,11 +45,13 @@ function harness() {
   });
   vm.runInContext(
     widget.slice(start, end) +
-      '\nthis.api = { setStageEditConfiguration, stagePointerDown, stagePointerMove, stagePointerUp, cancelStageDrag, stageLostPointerCapture, applyStageHostInput };',
+      '\nthis.api = { setStageEditConfiguration, rebaseStageEditConfiguration, stagePointerDown, stagePointerMove, stagePointerUp, cancelStageDrag, stageLostPointerCapture, applyStageHostInput, releasedIds: () => [...stageReleasedIds] };',
     context,
   );
   const api = context.api as {
     setStageEditConfiguration(configuration: unknown): void;
+    rebaseStageEditConfiguration(revision: string, retiredOverlayIds?: string[]): boolean;
+    releasedIds(): string[];
     stagePointerDown(event: unknown): void;
     stagePointerMove(event: unknown): void;
     stagePointerUp(event: unknown): void;
@@ -90,6 +92,43 @@ function harness() {
 }
 
 describe('Stage viewport widget gesture transport', () => {
+  it('clears unproven releases only after a changed full document is published', () => {
+    const h = harness();
+    h.configure();
+    const release = () => {
+      h.api.stagePointerDown(h.event());
+      h.api.stagePointerUp({ ...h.event(), clientX: 70 });
+    };
+    release();
+    release();
+    expect(h.api.releasedIds()).toEqual(['1', '2']);
+    h.ccall.mockClear();
+    // A same-revision replay must retain the released suffix.
+    expect(h.api.rebaseStageEditConfiguration('sha256:' + 'a'.repeat(64))).toBe(true);
+    expect(h.api.releasedIds()).toEqual(['1', '2']);
+    expect(h.ccall.mock.calls.some(([name]) => name.endsWith('_clear'))).toBe(false);
+    // Recognized retirement consumes only the acknowledged prefix.
+    expect(h.api.rebaseStageEditConfiguration('sha256:' + 'b'.repeat(64), ['1'])).toBe(true);
+    expect(h.api.releasedIds()).toEqual(['2']);
+    expect(h.ccall.mock.calls.some(([name]) => name.endsWith('_clear'))).toBe(false);
+    // An unrelated changed document must clear the suffix before rebinding.
+    h.ccall.mockClear();
+    expect(h.api.rebaseStageEditConfiguration('sha256:' + 'c'.repeat(64), ['unknown'])).toBe(true);
+    expect(h.api.releasedIds()).toEqual([]);
+    expect(h.ccall.mock.calls.map(([name]) => name)).toEqual([
+      'noveltea_viewport_edit_cancel',
+      'noveltea_viewport_edit_clear',
+      'noveltea_viewport_edit_rebase',
+    ]);
+    expect(h.ccall.mock.lastCall?.[3]).toEqual([
+      'project',
+      'hall',
+      'sha256:' + 'c'.repeat(64),
+      '[]',
+      'lease',
+    ]);
+  });
+
   it('forwards only valid scoped hover samples and emits a closed cursor reply', () => {
     const h = harness();
     h.configure(true);

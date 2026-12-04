@@ -537,12 +537,33 @@ async function main() {
     document.data.stages[0].nodes[1].transform = secondTransform;
     await send({ type: 'apply-focused-editor-document', document });
     revision = document.revision;
-    const abandoned = await dragAgain(
+    // A full same-revision replay preserves unretired releases, while a
+    // successful unrelated full revision must discard them without losing
+    // the admitted selection or preventing a subsequent gesture.
+    const pending = await dragAgain(
       otherX - 10,
       y + 10,
       -10,
       10,
       third.dragId,
+      space + ' pending external replacement',
+    );
+    await send({ type: 'apply-focused-editor-document', document });
+    const pendingTransform = pending.transform ?? { position: pending.position };
+    document.revision = sha(revision + 'external');
+    await send({ type: 'apply-focused-editor-document', document });
+    revision = document.revision;
+    assert.equal(
+      (await send(delta(pendingTransform, [pending.dragId]), false)).errorCode,
+      'focused-preview.delta-rejected',
+      'external full replacement must invalidate unretired releases',
+    );
+    const abandoned = await dragAgain(
+      otherX - 10,
+      y + 10,
+      -10,
+      10,
+      pending.dragId,
       space + ' lease loss',
     );
     await send({ type: 'set-stage-viewport-edit', configuration: null });

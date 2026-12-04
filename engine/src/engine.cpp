@@ -5113,6 +5113,7 @@ bool EngineTooling::set_focused_stage_overlay(Engine& engine, std::uint64_t gene
     if (registered && registered->project_instance_id == view->project_instance_id &&
         registered->record_id == view->record_id && registered->lease_id == lease_id) {
         registered->generation = generation;
+        registered->draw = std::move(draw);
         return true;
     }
     registered.emplace(Engine::Impl::FocusedStageOverlayRegistration{

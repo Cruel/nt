@@ -762,6 +762,35 @@ describe('Stage editor viewport command boundary', () => {
     expect(screen.getByRole('alert')).toBeTruthy();
   });
 
+  it('retains the admitted configuration and queue when a same-owner replacement is rejected', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    const config = await editConfiguration();
+    // Wait for the acknowledged configuration, not merely the dispatched call.
+    await act(async () => undefined);
+    host.deferApply = true;
+    act(() => emit(config, 'first', { phase: 'begin' }));
+    await act(async () => emit(config, 'first', { phase: 'release', position: [10, 20, 0] }));
+    await waitFor(() =>
+      expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([10, 20, 0]),
+    );
+    host.configure.mockRejectedValueOnce(new Error('Rejected replacement'));
+    // Make the current authored revision available for configuration.
+    act(() => host.publish?.());
+    fireEvent.click(screen.getByRole('button', { name: 'rotate' }));
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent('Rejected replacement'),
+    );
+    expect(host.clear).not.toHaveBeenCalled();
+    // Native can still emit a gesture using the previous admitted registration.
+    act(() => emit(config, 'second', { phase: 'begin', nodePath: ['sprite'] }));
+    await act(async () => emit(config, 'second', { phase: 'release', position: [30, 40, 0] }));
+    await waitFor(() =>
+      expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([30, 40, 0]),
+    );
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+  });
+
   it('keeps the gesture and final sample through delayed focused publication', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));

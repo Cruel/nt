@@ -208,6 +208,48 @@ describe('EnginePreview', () => {
     expect(editorPort.sent).toHaveLength(pendingCount);
     await resolveLatest(editorPort, previewPort, 'set-stage-viewport-edit');
     await sameOwner;
+    const rejectedSameOwner = result.current.setStageViewportEdit({ ...config, tool: 'scale' });
+    const sameOwnerFailure = expect(rejectedSameOwner).rejects.toThrow('stale');
+    previewPort.postMessage({
+      version: 1,
+      type: 'command-result',
+      requestId: latestRequest(editorPort, 'set-stage-viewport-edit')!.requestId,
+      ok: false,
+      error: 'stale',
+    });
+    await sameOwnerFailure;
+    expect(result.current.stageInputConfiguration()).toMatchObject({
+      ...config,
+      tool: 'rotate',
+      hostInput: true,
+    });
+    // The last admitted request may differ from the snapshot visible while
+    // two same-owner replacements are outstanding.
+    const firstReplacement = result.current.setStageViewportEdit({ ...config, tool: 'scale' });
+    const firstRequest = latestRequest(editorPort, 'set-stage-viewport-edit')!.requestId;
+    const secondReplacement = result.current.setStageViewportEdit({ ...config, tool: 'move' });
+    const secondRequest = latestRequest(editorPort, 'set-stage-viewport-edit')!.requestId;
+    const secondFailure = expect(secondReplacement).rejects.toThrow('stale');
+    previewPort.postMessage({
+      version: 1,
+      type: 'command-result',
+      requestId: firstRequest,
+      ok: true,
+    });
+    await firstReplacement;
+    previewPort.postMessage({
+      version: 1,
+      type: 'command-result',
+      requestId: secondRequest,
+      ok: false,
+      error: 'stale',
+    });
+    await secondFailure;
+    expect(result.current.stageInputConfiguration()).toMatchObject({
+      ...config,
+      tool: 'scale',
+      hostInput: true,
+    });
     result.current.sendStageInput(hover);
     expect(editorPort.sent.at(-1)).toEqual({ version: 1, type: 'stage-viewport-input', ...hover });
     expect(window.noveltea.getEnginePreviewSession).not.toHaveBeenCalled();

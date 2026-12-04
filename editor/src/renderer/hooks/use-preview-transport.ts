@@ -75,6 +75,13 @@ export function usePreviewTransport({
   const portRef = useRef<MessagePort | null>(null);
   const pendingRef = useRef(new Map<string, PendingRequest>());
   const stageConfigRef = useRef<StageViewportEditConfig | null>(null);
+  const admittedStageConfig = useRef<{
+    sequence: number;
+    configuration: StageViewportEditConfig | null;
+  }>({
+    sequence: 0,
+    configuration: null,
+  });
   const stageConfigListeners = useRef(new Set<() => void>());
   const stageConfigSequence = useRef(0);
   const stageConfigPending = useRef(false);
@@ -113,6 +120,7 @@ export function usePreviewTransport({
 
   const cleanupPort = useCallback(() => {
     stageConfigSequence.current++;
+    admittedStageConfig.current = { sequence: stageConfigSequence.current, configuration: null };
     stageConfigPending.current = false;
     publishStageConfiguration(null);
     for (const pending of pendingRef.current.values()) {
@@ -240,7 +248,8 @@ export function usePreviewTransport({
             }
           } else {
             pending.payload = message.result;
-            const configuration = stageConfigRef.current;
+            const admitted = admittedStageConfig.current;
+            const configuration = admitted.configuration;
             if (
               configuration &&
               message.result.disposition !== 'superseded' &&
@@ -250,7 +259,13 @@ export function usePreviewTransport({
             ) {
               // Even a same-revision full application can publish a new native
               // Stage generation. No old hover reply may cross that boundary.
-              publishStageConfiguration({ ...configuration, revision: message.result.revision });
+              const next = { ...configuration, revision: message.result.revision };
+              admittedStageConfig.current = { ...admitted, configuration: next };
+              if (
+                stageConfigRef.current?.configurationId === configuration.configurationId &&
+                stageConfigRef.current.routeId === configuration.routeId
+              )
+                publishStageConfiguration(next);
             }
           }
         }
@@ -516,6 +531,7 @@ export function usePreviewTransport({
         ),
       setStageViewportEdit: async (configuration: StageViewportEditConfig | null) => {
         const sequence = ++stageConfigSequence.current;
+        const port = portRef.current;
         stageConfigPending.current = true;
         // Keep the old surface until the replacement is acknowledged, but
         // revoke input immediately when leaving Edit.
@@ -546,11 +562,25 @@ export function usePreviewTransport({
         } catch (error) {
           if (sequence === stageConfigSequence.current) {
             stageConfigPending.current = false;
-            // A rejected replacement leaves the native admitted registration intact.
-            publishStageConfiguration(stageConfigRef.current && { ...stageConfigRef.current });
+            // An earlier request may have succeeded while this one was pending.
+            // Recover the last acknowledged configuration, not the optimistic
+            // request or the surface snapshot kept during configuration.
+            const admitted = admittedStageConfig.current.configuration;
+            publishStageConfiguration(
+              configuration &&
+                admitted &&
+                admitted.configurationId === configuration.configurationId &&
+                admitted.routeId === configuration.routeId &&
+                admitted.projectInstanceId === configuration.projectInstanceId &&
+                admitted.recordId === configuration.recordId
+                ? { ...admitted }
+                : null,
+            );
           }
           throw error;
         }
+        if (port && portRef.current === port && sequence > admittedStageConfig.current.sequence)
+          admittedStageConfig.current = { sequence, configuration: next };
         if (sequence === stageConfigSequence.current) {
           stageConfigPending.current = false;
           publishStageConfiguration(next);

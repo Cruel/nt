@@ -83,6 +83,12 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
   const workingRevision = useCommandStore((state) => state.nativeWorkingRevision);
   const queueRef = useRef<StageViewportTransactionQueue | null>(null);
   const configRef = useRef<StageViewportEditConfig | null>(null);
+  const admittedConfigRef = useRef<{
+    configuration: StageViewportEditConfig;
+    selectionEpoch: number;
+    sequence: number;
+  } | null>(null);
+  const configSequence = useRef(0);
   const configuredSelectionEpoch = useRef(-1);
   const proofRef = useRef(proof);
   proofRef.current = proof;
@@ -293,6 +299,7 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
       unsubscribe();
       queueRef.current = null;
       configRef.current = null;
+      admittedConfigRef.current = null;
       queue.dispose();
       setActiveReadout(null);
       void lease.send((controller) => controller.setStageViewportEdit(null)).catch(() => undefined);
@@ -346,12 +353,36 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
     };
     configRef.current = configuration;
     configuredSelectionEpoch.current = selectionEpoch;
+    const queue = queueRef.current;
+    const sequence = ++configSequence.current;
     void lease
       .send((controller) => controller.setStageViewportEdit(configuration))
+      .then(() => {
+        if (
+          queueRef.current !== queue ||
+          !queue ||
+          sequence <= (admittedConfigRef.current?.sequence ?? 0)
+        )
+          return;
+        admittedConfigRef.current = { configuration, selectionEpoch, sequence };
+      })
       .catch((reason: unknown) => {
         if (configRef.current !== configuration) return;
-        configRef.current = null;
-        queueRef.current?.clear();
+        const admitted = admittedConfigRef.current;
+        if (
+          admitted &&
+          admitted.configuration.configurationId === configuration.configurationId &&
+          admitted.configuration.routeId === configuration.routeId &&
+          admitted.configuration.projectInstanceId === configuration.projectInstanceId &&
+          admitted.configuration.recordId === configuration.recordId
+        ) {
+          configRef.current = admitted.configuration;
+          configuredSelectionEpoch.current = admitted.selectionEpoch;
+        } else {
+          configRef.current = null;
+          configuredSelectionEpoch.current = -1;
+          queueRef.current?.clear();
+        }
         setError(reason instanceof Error ? reason.message : 'Stage Edit unavailable.');
       });
   }, [

@@ -727,11 +727,15 @@ overlay and restores authored cameras and interactive keyboard/pointer input.
 `EngineTooling::set_focused_stage_overlay` is the existing generic engine
 tooling seam, not a new editor renderer implementation. It is bound to the
 admitted Project, Stage, lease (route ID), and native generation. Updating the
-same registration advances its generation without canceling gameplay or Layout
-pointer state again. The bridge retains readable occurrence addresses separately
-from writable authored paths and rebinds the pending speculative suffix after
-successful focused-document publication; rejection does not replace the admitted
-selection. Leaving Edit explicitly clears the registration and workspace lens.
+same registration advances its generation and replaces its draw callback without
+canceling gameplay or Layout pointer state again. The bridge retains readable
+occurrence addresses separately from writable authored paths and rebinds the
+pending speculative suffix after same-revision replay or recognized retirement.
+A changed full document with unretired releases and no recognized retirement
+discards those releases after successful publication; rejected documents do not
+clear the admitted overlay. Rejected same-owner configuration requests restore
+the last acknowledged configuration, even when requests overlap. Leaving Edit
+explicitly clears the registration and workspace lens.
 
 Idle pointer motion uses the unacknowledged direct iframe MessageChannel,
 coalesced to the newest normalized point per animation frame. The
