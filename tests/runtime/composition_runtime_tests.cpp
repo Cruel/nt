@@ -41,6 +41,20 @@ public:
 class Presentation final : public runtime::PresentationRuntimePort {
 public:
     std::optional<PresentationOperationId> pending;
+    std::optional<StageMotionOperation> motion;
+    std::vector<CompositionSignalInput> deliveries;
+    bool composition_signal_deliveries_pending() const noexcept override
+    {
+        return !deliveries.empty();
+    }
+    bool consume_composition_marker(const CompositionSignalInput& input) override
+    {
+        const auto found = std::ranges::find(deliveries, input);
+        if (found == deliveries.end())
+            return false;
+        deliveries.erase(found);
+        return true;
+    }
     Result<void, Diagnostics> reconcile_snapshot(const RuntimePresentationSnapshot&) override
     {
         return Result<void, Diagnostics>::success();
@@ -57,8 +71,14 @@ public:
         return pending == operation;
     }
     Result<runtime::PresentationAcceptance, Diagnostics>
-    accept(const PresentationOperation&) override
+    accept(const PresentationOperation& operation) override
     {
+        if (const auto* finite = std::get_if<StageMotionOperation>(&operation)) {
+            motion = *finite;
+            status.active_barriers = {{CheckpointBarrierId::from_number(1),
+                                       PresentationCheckpointBarrierSource{finite->common.id},
+                                       CheckpointBarrierKind::PresentationCausalOperation}};
+        }
         return Result<runtime::PresentationAcceptance, Diagnostics>::success({.accepted = true});
     }
     Result<runtime::PresentationAcceptance, Diagnostics> accept(const AudioOperation&) override
@@ -203,4 +223,170 @@ TEST_CASE("Composition signal wait rejects an undeclared signal", "[composition]
     auto doc = document();
     doc["definitions"]["scenes"][0]["program"]["events"][1]["instruction"]["signalId"] = "unknown";
     CHECK_FALSE(decode_compiled_project(doc, "invalid-wait.json"));
+}
+
+TEST_CASE("Current Room Composition binding yields to a matching Scene wait",
+          "[composition][runtime]")
+{
+    auto doc = document();
+    doc["entrypoint"] = {{"kind", "room"}, {"room", {{"kind", "room"}, {"id", "start"}}}};
+    auto& definition = doc["definitions"]["scenes"][0];
+    definition["stage"] = {{"kind", "inherited"}};
+    definition["terminal"] = {{"kind", "return"}, {"outcome", nullptr}};
+    auto& events = definition["program"]["events"];
+    events.erase(events.begin());
+    events[0]["instruction"]["owner"] = "active-room";
+    auto& rooms = doc["definitions"]["rooms"];
+    auto other = rooms[0];
+    other["id"] = "other";
+    rooms[0]["lifecycle"]["afterEnter"] = nlohmann::json::parse(R"json([
+        {"id":"visit-scene","kind":"call-scene","scene":{"kind":"scene","id":"opening"}}
+    ])json");
+    rooms[0]["exits"] = nlohmann::json::parse(R"json([
+        {"id":"leave","condition":{"kind":"always"},"direction":"south",
+         "label":{"markup":"plain","source":{"id":1,"kind":"message"}},
+         "target":{"kind":"room","id":"other"},"transition":null,"onRejected":[]}
+    ])json");
+    rooms.push_back(std::move(other));
+    doc["roomStageMounts"]["start"][0]["signalBindings"] = nlohmann::json::parse(R"json([
+        {"instance":{"compositionInstances":[],"terminal":["a"]},
+         "signalId":"selected","target":{"kind":"exit","id":"leave"}}
+    ])json");
+    auto decoded = decode_compiled_project(doc, "room-composition-signal.json");
+    REQUIRE(decoded);
+    auto& project = decoded.value();
+    Scripts scripts;
+    Presentation port;
+    presentation::RuntimePresentationModel model;
+    TypedMemorySaveSlotStore saves;
+    auto created = runtime::RuntimeSession::create(project, scripts, model, port, saves);
+    REQUIRE(created);
+    auto& session = *created.value();
+    auto started = session.dispatch(StartRuntimeInput{});
+    REQUIRE(started.accepted());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    REQUIRE(scene(session).position.next_step == id<SceneStepId>("wait"));
+    const auto emitted = signal(*started.publication->stages, "a");
+    REQUIRE(std::holds_alternative<CurrentRoomPresentationOwner>(emitted.instance.mount.owner));
+    REQUIRE(session.dispatch(CompositionSignalInput{emitted}).accepted());
+    CHECK(scene(session).position.next_step == id<SceneStepId>("after"));
+    REQUIRE(session.dispatch(ContinueInput{}).accepted());
+    REQUIRE(std::holds_alternative<RoomMode>(session.presentation_state().mode()));
+    CHECK(std::get<RoomMode>(session.presentation_state().mode()).room == id<RoomId>("start"));
+    REQUIRE(session.dispatch(CompositionSignalInput{emitted}).accepted());
+    REQUIRE(std::holds_alternative<RoomMode>(session.presentation_state().mode()));
+    CHECK(std::get<RoomMode>(session.presentation_state().mode()).room == id<RoomId>("other"));
+    CHECK_FALSE(session.dispatch(CompositionSignalInput{emitted}).accepted());
+}
+
+TEST_CASE(
+    "Queued finite Composition markers retain the pre-operation Save until the final delivery",
+    "[composition][runtime][checkpoint]")
+{
+    auto doc = document();
+    auto& events = doc["definitions"]["scenes"][0]["program"]["events"];
+    // Stop on a serializable input wait immediately before starting the operation.
+    auto before = events[2];
+    before["id"] = "before";
+    before["instruction"]["id"] = "before";
+    auto motion = events[0];
+    motion["id"] = "motion";
+    motion["instruction"] = nlohmann::json::parse(R"json({
+        "id":"motion","kind":"stage-motion","mode":"once","owner":"invocation",
+        "target":{"slotId":"main","address":{"compositionInstances":[],"terminal":["a"]}},
+        "track":{"kind":"record","id":"cue-track"},"persistence":"transient",
+        "await":false,"skippable":true,"playbackRate":1,"clock":"gameplay"
+    })json");
+    auto second_wait = events[1];
+    second_wait["id"] = "second";
+    second_wait["instruction"]["id"] = "second";
+    events = nlohmann::json::array({before, motion, events[1], second_wait, events[2]});
+    doc["motionTracks"] = nlohmann::json::parse(R"json([{
+        "id":"cue-track","durationMs":100,"loop":"once","blend":"replace",
+        "root":{"type":"keyframes","durationMs":100,"target":"self","property":"position",
+                "frames":[{"timeMs":0,"value":[0,0,0]},{"timeMs":100,"value":[10,0,0]}]},
+        "markers":[{"timeMs":0,"name":"start","signal":{"name":"selected","payload":{"count":{"input":"count"}}}},
+                   {"timeMs":100,"name":"end","signal":{"name":"selected","payload":{"count":{"input":"count"}}}}]
+    }])json");
+    auto decoded = decode_compiled_project(doc, "composition-marker.json");
+    REQUIRE(decoded);
+    auto& project = decoded.value();
+    Scripts scripts;
+    Presentation port;
+    presentation::RuntimePresentationModel model;
+    TypedMemorySaveSlotStore saves;
+    auto created = runtime::RuntimeSession::create(project, scripts, model, port, saves);
+    REQUIRE(created);
+    auto& session = *created.value();
+    auto initial = session.dispatch(StartRuntimeInput{});
+    REQUIRE(initial.accepted());
+    REQUIRE(scene(session).position.next_step == id<SceneStepId>("before"));
+    REQUIRE(session.checkpoint_service().latest_checkpoint());
+    const auto retained = session.checkpoint_service().latest_checkpoint()->encoded_save;
+    auto start = session.dispatch(ContinueInput{});
+    REQUIRE(start.accepted());
+    REQUIRE(port.motion);
+    REQUIRE(port.pending);
+    REQUIRE(start.publication);
+    REQUIRE(start.publication->stages);
+    REQUIRE(session.settle_presentation_publication(*port.pending, true));
+    port.pending.reset();
+    const auto emitted = signal(*start.publication->stages, "a");
+    const CompositionSignalInput first{emitted, port.motion->common.id, 0};
+    const CompositionSignalInput last{emitted, port.motion->common.id, 1};
+    port.deliveries = {first, last};
+    // The backend has completed, but both typed crossings are still queued.
+    port.status.active_barriers.clear();
+    CHECK(session.dispatch(SaveRuntimeInput{TypedSaveSlotId::manual(1)}).accepted());
+    CHECK(saves.read_slot(TypedSaveSlotId::manual(1)).value() == retained);
+    CHECK(session.dispatch(SaveRuntimeInput{TypedSaveSlotId::autosave()}).accepted());
+    CHECK_FALSE(saves.has_slot(TypedSaveSlotId::autosave()).value());
+    CHECK_FALSE(session.checkpoint_service().readiness().can_capture());
+    // A t=0 marker must arm the immediately following semantic wait even
+    // when no AdvanceTime input has run since the cue publication.
+    REQUIRE(session.dispatch(first).accepted());
+    CHECK(scene(session).position.next_step == id<SceneStepId>("second"));
+    CHECK_FALSE(session.checkpoint_service().readiness().can_capture());
+    CHECK_FALSE(session.dispatch(first).accepted());
+    CHECK(scene(session).position.next_step == id<SceneStepId>("second"));
+    REQUIRE(session.dispatch(last).accepted());
+    CHECK(scene(session).position.next_step == id<SceneStepId>("after"));
+    CHECK(session.checkpoint_service().readiness().can_capture());
+    REQUIRE(saves.has_slot(TypedSaveSlotId::autosave()).value());
+
+    // Deferred Save restores after both crossings, not inside the operation.
+    Presentation restored_port;
+    auto restored = runtime::RuntimeSession::restore(project, scripts, model, restored_port, saves,
+                                                     TypedSaveSlotId::autosave());
+    REQUIRE(restored);
+    CHECK(scene(*restored.value()).position.next_step == id<SceneStepId>("after"));
+    CHECK_FALSE(restored.value()->dispatch(last).accepted());
+    CHECK(scene(*restored.value()).position.next_step == id<SceneStepId>("after"));
+
+    // Retained Save replays from before the operation with a fresh delivery.
+    Presentation replay_port;
+    auto replay = runtime::RuntimeSession::restore(project, scripts, model, replay_port, saves,
+                                                   TypedSaveSlotId::manual(1));
+    REQUIRE(replay);
+    REQUIRE(replay.value()->publish_initial_state().accepted());
+    REQUIRE(replay.value()->dispatch(StartRuntimeInput{}).accepted());
+    auto replayed = replay.value()->dispatch(ContinueInput{});
+    REQUIRE(replayed.accepted());
+    REQUIRE(replayed.publication);
+    REQUIRE(replayed.publication->stages);
+    REQUIRE(replay_port.pending);
+    REQUIRE(replay.value()->settle_presentation_publication(*replay_port.pending, true));
+    replay_port.pending.reset();
+    REQUIRE(replay_port.motion);
+    auto fresh = signal(*replayed.publication->stages, "a");
+    replay_port.deliveries = {{fresh, replay_port.motion->common.id, 0},
+                              {fresh, replay_port.motion->common.id, 1}};
+    const auto replay_first = replay_port.deliveries.front();
+    REQUIRE(replay.value()->dispatch(replay_first).accepted());
+    CHECK(scene(*replay.value()).position.next_step == id<SceneStepId>("second"));
+    replay_port.status.active_barriers.clear();
+    const auto replay_last = replay_port.deliveries.front();
+    REQUIRE(replay.value()->dispatch(replay_last).accepted());
+    CHECK(scene(*replay.value()).position.next_step == id<SceneStepId>("after"));
 }

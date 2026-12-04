@@ -294,6 +294,16 @@ public:
     {
         return false;
     }
+    // Marker deliveries are consumed exactly once by the runtime, even if
+    // their finite operation has already completed on the presentation side.
+    [[nodiscard]] virtual bool composition_signal_deliveries_pending() const noexcept
+    {
+        return false;
+    }
+    [[nodiscard]] virtual bool consume_composition_marker(const core::CompositionSignalInput&)
+    {
+        return false;
+    }
     [[nodiscard]] virtual core::Result<void, core::Diagnostics> set_gameplay_cursor(std::string)
     {
         return core::Result<void, core::Diagnostics>::success();

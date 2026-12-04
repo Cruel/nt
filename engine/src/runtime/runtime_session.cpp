@@ -528,7 +528,9 @@ core::Diagnostics RuntimeSession::settle_transaction()
         .output_queue_settled = true,
         .script_input_queue_settled = m_script_inputs.empty(),
         .deferred_command_queue_settled = m_kernel->gateway().command_queue().empty(),
-        .presentation_acknowledgements_settled = !m_pending_operation_publication,
+        .presentation_acknowledgements_settled =
+            !m_pending_operation_publication &&
+            !m_presentation.composition_signal_deliveries_pending(),
         .immediate_script_invocation_active = false,
         .flow_blocker = m_kernel->state().blocker(),
         .detached_flow_blockers =
@@ -2553,11 +2555,46 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     if (!changed)
                         result.diagnostics = std::move(changed).error();
                 } else if constexpr (std::is_same_v<T, core::CompositionSignalInput>) {
+                    if ((value.operation || value.marker_index) &&
+                        !m_presentation.consume_composition_marker(value)) {
+                        result.diagnostics.push_back(
+                            diagnostic("composition.stale_marker",
+                                       "Unknown or already consumed Composition marker"));
+                        return;
+                    }
                     auto validated = core::validate_mounted_composition_signal(
                         m_project, m_stage_occurrences.snapshot(), value.emission);
                     if (!validated)
                         result.diagnostics = std::move(validated).error();
                     else {
+                        // A non-awaited stage-motion cue publishes before its next
+                        // Scene instruction is entered. Its time-zero crossing can
+                        // therefore arrive before the next frame's AdvanceTime.
+                        // Arm an immediately following signal wait before routing.
+                        if (value.operation && !m_kernel->state().blocker() &&
+                            !m_kernel->state().flow_stack().empty()) {
+                            const auto* frame = std::get_if<core::SceneFrame>(
+                                &m_kernel->state().flow_stack().back());
+                            if (frame && frame->position.next_step &&
+                                std::holds_alternative<core::SceneStepReady>(
+                                    frame->position.substate)) {
+                                const auto* definition = m_project.find_scene(frame->scene);
+                                if (definition &&
+                                    std::ranges::any_of(
+                                        definition->program.instructions,
+                                        [&](const auto& instruction) {
+                                            const auto* wait = std::get_if<
+                                                core::compiled::WaitCompositionSignalInstruction>(
+                                                &instruction);
+                                            return wait && wait->id == *frame->position.next_step;
+                                        })) {
+                                    result.diagnostics =
+                                        run_kernel(result.events, result.observations);
+                                    if (has_blocking_diagnostic(result.diagnostics))
+                                        return;
+                                }
+                            }
+                        }
                         auto consumed = m_kernel->consume_composition_signal_wait(value.emission);
                         if (!consumed)
                             result.diagnostics = std::move(consumed).error();

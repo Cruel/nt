@@ -1440,3 +1440,156 @@ TEST_CASE("RuntimePresentationBridge fast_forward_one preserves queued motion ma
         flushed_signals.push_back(m.signal);
     CHECK(flushed_signals == std::vector<std::string>{"b.mid"});
 }
+
+TEST_CASE("Finite Composition marker delivery retains exact instance payload and consumes once",
+          "[composition][motion-track][stage-transition][causal-barrier]")
+{
+    MotionTestResources resources;
+    StagePresentationBackend stages(resources);
+    StageTransitionBackend transitions(stages);
+    struct NullAudioAssetResolver final : RuntimeAudioAssetResolver {
+        std::optional<std::string> resolve(const AssetId&) const override { return std::nullopt; }
+    };
+    AudioSystem audio_system;
+    NullAudioAssetResolver audio_resolver;
+    assets::AssetManager asset_manager;
+    RuntimeAudioAdapter audio(audio_system, audio_resolver, asset_manager);
+    RuntimePresentationBridge bridge(audio);
+    bridge.bind_world_transition_backend(&transitions);
+
+    const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              id<StageMountSlotId>("main")};
+    const auto composition_id = id<CompositionId>("badge");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{500.0f, 300.0f}, 1.0f, 100.0f}});
+    StageNode a{.id = id<StageNodeId>("a"), .composition = composition_id};
+    StageNode b{.id = id<StageNodeId>("b"), .composition = composition_id};
+    b.inputs.emplace("count", std::int64_t{7});
+    SpatialDefinitions defs;
+    Composition composition{composition_id, {StageNode{.id = id<StageNodeId>("child")}}};
+    const CompositionInputType integer{CompositionInputKind::Integer};
+    composition.contract.inputs.emplace("count", CompositionInput{integer, std::int64_t{2}});
+    composition.contract.signals.emplace("selected", CompositionSignal{{"count", integer}});
+    defs.compositions.emplace(composition_id, std::move(composition));
+    const auto stage_id = id<StageId>("markers");
+    defs.stages.emplace(stage_id, Stage{stage_id,
+                                        StageSpace::Canvas2D,
+                                        {camera, a, b},
+                                        {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(defs, {{mount, stage_id}}));
+    const auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    const auto rev1 = PresentationSnapshotRevision::from_number(1);
+    const auto rev2 = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(stages.reconcile(snapshot, rev1, Size{500.0f, 300.0f}));
+    REQUIRE(stages.reconcile(snapshot, rev2, Size{500.0f, 300.0f}));
+
+    const CompositionSignalEmission selected{"selected",
+                                             {{"count", CompositionInputReference{"count"}}}};
+    const MotionTrack track{
+        .id = id<MotionTrackId>("cue"),
+        .duration_ms = 100,
+        .root = MotionSegment{100, MotionKeyframes{{{}, MotionProperty::Position, {}},
+                                                   {{0, Vec3{}}, {100, Vec3{10, 0, 0}}}}},
+        .loop = MotionTrackLoop::Once,
+        .blend = MotionBlend::Replace,
+        .markers = {{0, "start", {}, {}, selected},
+                    {50, "mid", {}, {}, selected},
+                    {100, "end", {}, {}, selected}}};
+    auto operation = [&](std::uint64_t number, const char* node, LayoutClockDomain clock) {
+        return StageMotionOperation{
+            .common = {.id = PresentationOperationId::from_number(number),
+                       .duration = std::chrono::milliseconds{100},
+                       .skippable = true,
+                       .clock = clock,
+                       .revisions = {rev1, rev2},
+                       .easing = PresentationEasing::Linear},
+            .target = StageNodeOperationTarget{{{}, {id<StageNodeId>(node)}}, mount},
+            .track = track,
+            .track_kind = MotionTrackRefKind::Record,
+            .persistence = compiled::StageMotionPersistence::Transient,
+            .completion = std::nullopt};
+    };
+    REQUIRE(bridge.accept(operation(1, "a", LayoutClockDomain::Gameplay)));
+    REQUIRE(bridge.accept(operation(2, "b", LayoutClockDomain::UnscaledPresentation)));
+    auto initial = bridge.flush();
+    REQUIRE(initial.diagnostics.empty());
+    REQUIRE(initial.inputs.size() == 2);
+    REQUIRE(bridge.composition_signal_deliveries_pending());
+    for (const auto& input : initial.inputs) {
+        const auto& marker = std::get<CompositionSignalInput>(input);
+        REQUIRE(marker.operation);
+        CHECK(marker.marker_index == 0);
+        const bool first = marker.operation->number() == 1;
+        CHECK(marker.emission.instance.address.terminal ==
+              StageNodePath{id<StageNodeId>(first ? "a" : "b")});
+        CHECK(marker.emission.payload.at("count") == CompositionValue{std::int64_t{first ? 2 : 7}});
+        CHECK(bridge.consume_composition_marker(marker));
+        CHECK_FALSE(bridge.consume_composition_marker(marker));
+    }
+    CHECK_FALSE(bridge.composition_signal_deliveries_pending());
+    // Pause gameplay while unscaled presentation crosses its middle marker.
+    transitions.advance(make_clock(0, 50, 0, 50));
+    auto paused = bridge.flush();
+    REQUIRE(paused.diagnostics.empty());
+    REQUIRE(paused.inputs.size() == 1);
+    const auto& unscaled = std::get<CompositionSignalInput>(paused.inputs.front());
+    CHECK(unscaled.operation == PresentationOperationId::from_number(2));
+    CHECK(unscaled.marker_index == 1);
+    CHECK(bridge.consume_composition_marker(unscaled));
+
+    // Skip completes the gameplay operation, producing only its uncrossed markers.
+    auto skipped = bridge.fast_forward_one();
+    REQUIRE(skipped.diagnostics.empty());
+    REQUIRE(skipped.inputs.size() == 2);
+    REQUIRE(bridge.composition_signal_deliveries_pending());
+    for (std::size_t i = 0; i < skipped.inputs.size(); ++i) {
+        const auto& marker = std::get<CompositionSignalInput>(skipped.inputs[i]);
+        CHECK(marker.operation == PresentationOperationId::from_number(1));
+        CHECK(marker.marker_index == i + 1);
+        CHECK(bridge.consume_composition_marker(marker));
+    }
+    CHECK_FALSE(bridge.composition_signal_deliveries_pending());
+    transitions.advance(make_clock(0, 100, 0, 50));
+    auto completed = bridge.flush();
+    REQUIRE(completed.diagnostics.empty());
+    REQUIRE(completed.inputs.size() == 1);
+    const auto& final_marker = std::get<CompositionSignalInput>(completed.inputs.front());
+    CHECK(final_marker.operation == PresentationOperationId::from_number(2));
+    CHECK(final_marker.marker_index == 2);
+    CHECK(bridge.checkpoint_status().active_barriers.empty());
+    CHECK(bridge.composition_signal_deliveries_pending());
+    CHECK(bridge.consume_composition_marker(final_marker));
+    CHECK_FALSE(bridge.composition_signal_deliveries_pending());
+    CHECK(bridge.flush().inputs.empty());
+
+    // A replacement cancels uncrossed markers on the superseded operation.
+    REQUIRE(bridge.accept(operation(3, "a", LayoutClockDomain::Gameplay)));
+    auto superseded = bridge.flush();
+    REQUIRE(superseded.diagnostics.empty());
+    REQUIRE(superseded.inputs.size() == 1);
+    CHECK(bridge.consume_composition_marker(
+        std::get<CompositionSignalInput>(superseded.inputs.front())));
+    REQUIRE(bridge.accept(operation(4, "a", LayoutClockDomain::Gameplay)));
+    auto replacement = bridge.flush();
+    REQUIRE(replacement.diagnostics.empty());
+    REQUIRE(replacement.inputs.size() == 1);
+    const auto replacement_start = std::get<CompositionSignalInput>(replacement.inputs.front());
+    CHECK(replacement_start.operation == PresentationOperationId::from_number(4));
+    CHECK(bridge.consume_composition_marker(replacement_start));
+    transitions.advance(make_clock(100, 200, 100, 100));
+    auto replacement_end = bridge.flush();
+    REQUIRE(replacement_end.diagnostics.empty());
+    REQUIRE(replacement_end.inputs.size() == 2);
+    for (const auto& input : replacement_end.inputs) {
+        const auto& marker = std::get<CompositionSignalInput>(input);
+        CHECK(marker.operation == PresentationOperationId::from_number(4));
+        CHECK(bridge.consume_composition_marker(marker));
+    }
+
+    // Static track sampling and re-realization cannot manufacture a delivery.
+    REQUIRE(evaluate_motion_track_at(track, 75.0));
+    stages.realize(make_clock(175, 275));
+    CHECK(bridge.flush().inputs.empty());
+    CHECK_FALSE(bridge.composition_signal_deliveries_pending());
+}

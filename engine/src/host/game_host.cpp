@@ -189,6 +189,15 @@ public:
     {
         return m_delegate ? m_delegate->presentation_operation_active(operation) : false;
     }
+    [[nodiscard]] bool composition_signal_deliveries_pending() const noexcept override
+    {
+        return m_delegate && m_delegate->composition_signal_deliveries_pending();
+    }
+    [[nodiscard]] bool
+    consume_composition_marker(const core::CompositionSignalInput& input) override
+    {
+        return m_delegate && m_delegate->consume_composition_marker(input);
+    }
 
     [[nodiscard]] bool
     operation_publication_pending(core::PresentationOperationId operation) const noexcept override
@@ -1284,6 +1293,8 @@ bool GameHost::dispatch_pending_runtime_inputs()
     bool accepted = true;
     auto pending = std::move(m_pending_runtime_inputs);
     m_pending_runtime_inputs.clear();
+    std::vector<PendingGameHostInput> deferred;
+    bool defer_remaining = false;
     for (auto& pending_input : pending) {
         if (!accepts(pending_input.session_generation, pending_input.backend_generation)) {
             retain_runtime_diagnostics(
@@ -1293,10 +1304,23 @@ bool GameHost::dispatch_pending_runtime_inputs()
                                 "generation"}));
             continue;
         }
+        // Unscaled finite operations can cross markers while a Composition
+        // cut awaits mandatory resources. Preserve their FIFO order and
+        // delivery token until the candidate has settled.
+        if (defer_remaining ||
+            (m_runtime_presentation.mandatory_assets_pending() &&
+             std::holds_alternative<core::CompositionSignalInput>(pending_input.input))) {
+            defer_remaining = true;
+            deferred.push_back(std::move(pending_input));
+            continue;
+        }
         auto result =
             submit_runtime_input(pending_input.session_generation, std::move(pending_input.input));
         accepted = result.accepted() && accepted;
     }
+    m_pending_runtime_inputs.insert(m_pending_runtime_inputs.begin(),
+                                    std::make_move_iterator(deferred.begin()),
+                                    std::make_move_iterator(deferred.end()));
     return accepted;
 }
 

@@ -870,10 +870,11 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
     }
     if (input.spatial || !scene_motion_roots.empty()) {
         for (const auto& [room, mounts] : spatial.room_mounts) {
-            if (!rooms_index.contains(room))
+            const auto room_index = rooms_index.find(room);
+            if (room_index == rooms_index.end())
                 return Result<CompiledProject, Diagnostics>::failure(
                     invalid_model("Unknown spatial mount Room: " + room.text()));
-            const auto& definition = input.rooms[rooms_index.at(room)];
+            const auto& definition = input.rooms[room_index->second];
             for (const auto& mount : mounts) {
                 std::set<std::pair<StageNodeAddress, std::string>> signals;
                 for (const auto& binding : mount.signal_bindings) {

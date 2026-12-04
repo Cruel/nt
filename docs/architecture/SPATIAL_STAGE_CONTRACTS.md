@@ -171,6 +171,11 @@ Room Stage mounts may declare `signalBindings` entries containing `instance`
 `{kind: exit, id}`). These bindings are local to that Room mount. A foreground
 Scene wait has precedence; otherwise only Current Room Exploration dispatches
 a matching binding through the existing interaction or navigation input path.
+Finite marker crossings carry an operation ID and authored marker index. The
+presentation bridge retains each delivery until the runtime consumes its exact
+payload once. Queued crossings keep checkpoint promotion blocked even after
+the operation's presentation-side barrier terminates; Skip consumes earlier
+crossings before newly generated ones.
 
 The same closure supports validation and package inclusion (all declared Stage and
 Composition roots), mandatory readiness (mounted roots), speculative prefetch (predicted

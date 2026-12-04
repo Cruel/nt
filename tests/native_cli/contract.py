@@ -677,6 +677,73 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     motion_scene.unlink()
     scene_only_track.unlink()
 
+    # #683: a World-stage Composition's resource operand is referenced only
+    # by the Scene cue, not by a mount, default, or visual declaration.
+    scene_asset = Path('assets/images/stress-image-2.png')
+    shutil.copy2(lab / scene_asset, spatial / scene_asset)
+    scene_asset_record = spatial / 'records/assets/stress-image-2.yaml'
+    shutil.copy2(lab / 'records/assets/stress-image-2.yaml', scene_asset_record)
+    outer_path.write_text(original_outer.replace(
+        '  nodes:',
+        '  inputs:\n    portrait:\n      type: asset\n      allowedKinds: [image]\n'
+        '      default: {$ref: {collection: assets, id: stress-image-1}}\n'
+        '  signals: {selected: {}}\n  nodes:'
+    ) + '    - id: portrait\n      visual: {kind: image, image: stress-image-1}\n'
+        '      bindings: {visual.source: portrait}\n'
+        '      inputRegion:\n        shape: rect\n'
+        '        rect: {x: 0, "y": 0, width: 1, height: 1}\n'
+        '        signal: {name: selected, payload: {}}\n')
+    composition_scene = scenes_dir / 'composition-cue.yaml'
+    composition_scene_text = (
+        'id: composition-cue\nlabel: Composition Cue\ndata:\n  displayName: Composition Cue\n'
+        '  stage:\n    kind: inherited\n  events:\n'
+        '    - id: cue\n      label: Cue\n      enabled: true\n'
+        '      timeline: {trackId: main, startMs: 0, durationMs: 0}\n'
+        '      completionDependencies: []\n'
+        '      type: set-composition-inputs\n      owner: active-room\n'
+        '      target:\n        slotId: world\n        address:\n'
+        '          compositionInstances: []\n          terminal: [prop]\n'
+        '      set:\n        portrait: {$ref: {collection: assets, id: stress-image-2}}\n'
+        '      clear: []\n      resetAll: false\n'
+        '    - id: wait\n      label: Wait\n      enabled: true\n'
+        '      timeline: {trackId: main, startMs: 0, durationMs: 0}\n'
+        '      completionDependencies: []\n'
+        '      type: wait\n      waitKind: composition-signal\n      owner: active-room\n'
+        '      target:\n        kind: instance\n        slotId: world\n        address:\n'
+        '          compositionInstances: []\n          terminal: [prop]\n'
+        '      signalId: selected\n      skippable: true\n'
+        '  terminal:\n    kind: return\n    outcome: null\n')
+    if compiler_identity:
+        without_cue = root / 'without-composition-cue.ntpkg'
+        envelope('--project', str(spatial), 'package', 'export', '--output',
+                 str(without_cue), timeout=180)
+        with zipfile.ZipFile(without_cue) as package:
+            assert scene_asset.as_posix() not in package.namelist()
+    composition_scene.write_text(composition_scene_text)
+    envelope('--project', str(spatial), 'validate')
+    if compiler_identity:
+        with_cue = root / 'with-composition-cue.ntpkg'
+        envelope('--project', str(spatial), 'package', 'export', '--output',
+                 str(with_cue), timeout=180)
+        with zipfile.ZipFile(with_cue) as package:
+            assert scene_asset.as_posix() in package.namelist()
+            assert 'spatial-3d' in json.loads(package.read('manifest.json'))['required_features']
+            game = json.loads(package.read('game'))
+            compiled_scene = next(s for s in game['definitions']['scenes']
+                                  if s['id'] == 'composition-cue')
+            cue, wait = [event['instruction'] for event in compiled_scene['program']['events']]
+            assert cue['kind'] == 'set-composition-inputs'
+            assert cue['set'] == {'portrait': {'kind': 'asset', 'id': 'stress-image-2'}}
+            assert wait['kind'] == 'wait-composition-signal'
+            assert wait['target']['address']['terminal'] == ['prop']
+            assert game['saveContract'].startswith('sc2:')
+    composition_scene.write_text(composition_scene_text.replace('id: stress-image-2', 'id: missing'))
+    assert envelope('--project', str(spatial), 'validate', code=4)['diagnostics']
+    composition_scene.unlink()
+    scene_asset_record.unlink()
+    (spatial / scene_asset).unlink()
+    outer_path.write_text(original_outer)
+
     drivers = (
         '      reactiveDrivers:\n'
         '        - {type: pointer-parallax, property: position, axisScale: [2, 3, 0], maxOffset: 5, smoothTimeMs: 50}\n'

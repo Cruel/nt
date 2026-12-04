@@ -159,6 +159,7 @@ struct CompositionSignalInput {
     MountedCompositionSignal emission;
     // Only finite presentation markers supply a causal operation identity.
     std::optional<PresentationOperationId> operation = std::nullopt;
+    std::optional<std::size_t> marker_index = std::nullopt;
     bool operator==(const CompositionSignalInput&) const = default;
 };
 struct CommitLayoutStateInput {

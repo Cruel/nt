@@ -124,6 +124,12 @@ public:
     }
     [[nodiscard]] bool
     presentation_operation_active(core::PresentationOperationId operation) const noexcept override;
+    [[nodiscard]] bool composition_signal_deliveries_pending() const noexcept override
+    {
+        return !m_pending_composition_markers.empty();
+    }
+    [[nodiscard]] bool
+    consume_composition_marker(const core::CompositionSignalInput& input) override;
     [[nodiscard]] bool has_active_visual_operation() const noexcept
     {
         return m_coordinator.has_active_visual_operation();
@@ -140,11 +146,15 @@ private:
     [[nodiscard]] RuntimePresentationDispatchResult drain_backend_facts();
     [[nodiscard]] std::optional<core::RuntimeInputMessage>
     terminal_input(const core::PresentationOperationLifecycle& lifecycle, bool completed) const;
+    void queue_composition_marker(const RuntimeStageMotionMarker& marker,
+                                  std::vector<core::RuntimeInputMessage>& inputs);
 
     RuntimeAudioAdapter& m_audio;
     core::PresentationCoordinator m_coordinator;
     std::vector<core::BackendOperationAcknowledgement> m_backend_facts;
     std::vector<RuntimeStageMotionMarker> m_deferred_motion_markers;
+    std::map<std::pair<core::PresentationOperationId, std::size_t>, core::MountedCompositionSignal>
+        m_pending_composition_markers;
     std::function<core::PresentationOperationId()> m_allocate_presentation_id;
     std::function<core::AudioOperationId()> m_allocate_audio_id;
     std::optional<core::PresentationOperationId> m_active_text_operation;
