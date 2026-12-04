@@ -321,11 +321,26 @@ ValidationResult effective_record_for_compaction(std::string_view family, std::s
     return normalize_compaction_source(family, source);
 }
 
-std::vector<std::string> hash_fragments(std::string_view source)
+std::vector<std::string> hash_fragments(const YamlSourceResult& parsed)
 {
-    // Deliberately conservative: a '#' in a scalar is also retained in the
-    // evidence inventory. An emitter may never silently delete or rewrite
-    // comments while claiming to perform formatting only.
+    // A formatting transaction already compares the decoded source values.
+    // Use parser token spans to distinguish scalar content (including quoted
+    // colors and literal block text) from real comment text. Otherwise changing
+    // flow to block spelling changes the apparent comment after a scalar '#'.
+    const std::string_view source = parsed.source;
+    const auto document = Json::parse(parsed.source_json);
+    std::vector<std::pair<std::size_t, std::size_t>> scalar_spans;
+    for (const auto& location : parsed.locations) {
+        if (location.begin >= location.end || location.end > source.size() ||
+            source.substr(location.begin, location.end - location.begin).find('#') == source.npos)
+            continue;
+        const auto& value = jsoncons::jsonpointer::get(
+            document, jsoncons::jsonpointer::json_pointer(location.path));
+        if (value.is_string())
+            scalar_spans.emplace_back(location.begin, location.end);
+    }
+    std::sort(scalar_spans.begin(), scalar_spans.end());
+    std::size_t scalar = 0;
     std::vector<std::string> fragments;
     for (std::size_t start = 0; start < source.size();) {
         const auto end = source.find('\n', start);
@@ -334,8 +349,16 @@ std::vector<std::string> hash_fragments(std::string_view source)
         // every byte of the actual comment, but exclude the CR delimiter.
         if (!line.empty() && line.back() == '\r')
             line.remove_suffix(1);
-        if (const auto marker = line.find('#'); marker != line.npos)
+        for (auto marker = line.find('#'); marker != line.npos;
+             marker = line.find('#', marker + 1)) {
+            const auto offset = start + marker;
+            while (scalar < scalar_spans.size() && scalar_spans[scalar].second <= offset)
+                ++scalar;
+            if (scalar < scalar_spans.size() && scalar_spans[scalar].first <= offset)
+                continue;
             fragments.emplace_back(line.substr(marker));
+            break;
+        }
         if (end == source.npos)
             break;
         start = end + 1;
@@ -1096,7 +1119,7 @@ YamlTransactionService::prepare(const std::vector<YamlTransactionTarget>& target
                 }
                 if (!same_semantics)
                     throw std::runtime_error("YAML formatting changed source semantics.");
-                if (hash_fragments(current) != hash_fragments(*target.replacement_source))
+                if (hash_fragments(before) != hash_fragments(after))
                     throw std::runtime_error("YAML formatting must preserve all comment text.");
                 prepared.after_source = *target.replacement_source;
                 prepared.after_revision = exact_source_revision(prepared.after_source);

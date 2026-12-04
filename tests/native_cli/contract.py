@@ -465,6 +465,29 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     original_inner = inner.read_text()
     outer_path = compositions / 'outer.yaml'
     original_outer = outer_path.read_text()
+    # Keep the resource declarations identical across the three exports, so
+    # the only save-contract change is the Composition contract itself.
+    extra_records = {
+        'animations/contract-animation.yaml': (
+            'id: contract-animation\nlabel: Contract Animation\ndata:\n'
+            '  canvas: {width: 64, height: 64}\n  defaultMotionId: idle\n'
+            '  motions:\n    - id: idle\n      kind: sprite-sequence\n'
+            '      frames: [{image: stress-image-1, durationMs: 100}]\n      markers: []\n'),
+        'materials/contract-material.yaml': (
+            'id: contract-material\nlabel: Contract Material\ndata:\n'
+            '  base: {kind: preset, preset: engine-2d}\n'
+            '  displayName: Contract Material\n  parameters: {}\n  textures: {}\n'),
+        'motion-tracks/contract-track.yaml': (
+            'id: contract-track\nlabel: Contract Track\ndata:\n'
+            '  durationMs: 1000\n  loop: once\n'
+            '  root: {type: oscillate, durationMs: 1000, target: self, kind: vertical, '
+            'amplitude: 4, periodMs: 1000}\n'),
+    }
+    for relative, contents in extra_records.items():
+        record = spatial / 'records' / relative
+        record.parent.mkdir(exist_ok=True)
+        record.write_text(contents)
+    envelope('--project', str(spatial), 'validate')
     if compiler_identity:
         phase_one_package = root / 'phase-one-composition.ntpkg'
         envelope('--project', str(spatial), 'package', 'export', '--output',
@@ -479,10 +502,25 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
         '  nodes:',
         '  inputs:\n    shown: {type: boolean, default: true}\n'
         '    title: {type: string, default: hello}\n'
+        '    count: {type: integer, default: 7}\n'
+        '    rate: {type: number, default: 1.25}\n'
+        '    mode: {type: enum, values: [day, night], default: day}\n'
+        '    tint: {type: color, default: "#10203080"}\n'
+        '    offset: {type: vec2, default: [2, 3], label: Offset, group: Transform, '
+        'min: -10, max: 10, step: 0.5, viewportHandle: true}\n'
+        '    pivot: {type: vec3, default: [1, 2, 3]}\n'
         '    image:\n      type: asset\n      allowedKinds: [image]\n'
         '      default: {$ref: {collection: assets, id: stress-image-1}}\n'
+        '    animation: {type: animation, default: {$ref: {collection: animations, id: contract-animation}}}\n'
+        '    material: {type: material, default: {$ref: {collection: materials, id: contract-material}}}\n'
+        '    track: {type: motion-track, default: {$ref: {collection: motion-tracks, id: contract-track}}}\n'
         '  signals: {selected: {shown: {type: boolean}}}\n  nodes:'
-    ).replace('      mesh:', '      bindings: {visible: shown}\n      mesh:'))
+    ).replace('      mesh:',
+              '      bindings: {visible: shown, transform.position: offset, transform.pivot: pivot}\n'
+              '      inputRegion:\n        shape: rect\n'
+              '        rect: {x: 0, "y": 0, width: 1, height: 1}\n'
+              '        signal:\n          name: selected\n'
+              '          payload:\n            shown: {input: shown}\n      mesh:'))
     outer_path.write_text(
         'id: outer\nlabel: Outer\ndata:\n  nodes:\n    - id: inner\n'
         '      composition: inner\n      inputs: {shown: false}\n')
@@ -504,12 +542,23 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
             assert inputs['shown']['default'] is True
             assert inputs['title']['default'] == 'hello'
             assert inputs['image']['default'] == {'kind': 'asset', 'id': 'stress-image-1'}
+            for name, kind, value in [
+                ('count', 'integer', 7), ('rate', 'number', 1.25),
+                ('mode', 'enum', 'day'), ('tint', 'color', '#10203080'),
+                ('offset', 'vec2', [2, 3]), ('pivot', 'vec3', [1, 2, 3]),
+                ('animation', 'animation', {'kind': 'animation', 'id': 'contract-animation'}),
+                ('material', 'material', {'kind': 'material', 'id': 'contract-material'}),
+                ('track', 'motion-track', {'kind': 'motion-track', 'id': 'contract-track'}),
+            ]:
+                assert inputs[name]['type'] == kind and inputs[name]['default'] == value, inputs[name]
     outer_path.write_text(outer_path.read_text().replace('shown: false', 'private: false'))
     failed = envelope('--project', str(spatial), 'validate', code=4)
     assert any('/inputs/private' in diagnostic.get('path', '')
                for diagnostic in failed['diagnostics']), failed
     inner.write_text(original_inner)
     outer_path.write_text(original_outer)
+    for relative in extra_records:
+        (spatial / 'records' / relative).unlink()
     motion_dir = spatial / 'records/motion-tracks'
     motion_dir.mkdir(exist_ok=True)
     preset = motion_dir / 'bob.yaml'

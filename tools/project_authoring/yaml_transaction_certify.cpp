@@ -490,6 +490,34 @@ void certify(const fs::path& executable)
                 read(crlf_path) == crlf_source,
             "Formatting still rejects real comment text changes without writing");
 
+    // Hash-prefixed scalar values are not comment text. In particular the
+    // Composition color input can be authored inside a flow mapping which
+    // formatting expands to block notation.
+    const auto color_path = temp.root / "records/rooms/color.yaml";
+    const std::string color_source =
+        "id: color\nlabel: Color\ndata: {tint: \"#10203080\"} # preserve color comment\n";
+    write(color_path, color_source);
+    const auto formatted_color = format_yaml_source(color_source);
+    require(formatted_color.accepted, "Color flow mapping formats without changing scalar data");
+    YamlTransactionTarget color_format;
+    color_format.path = "records/rooms/color.yaml";
+    color_format.baseline_source = color_source;
+    color_format.expected_revision = exact_source_revision(color_source);
+    color_format.replacement_source = formatted_color.source;
+    const auto color_prepared = writer.prepare({color_format}, TransactionDecision::KeepComments);
+    require(color_prepared.accepted, "Hash-prefixed scalar permits formatting-only transaction");
+    auto changed_color_comment = formatted_color.source;
+    const auto color_comment = changed_color_comment.find("# preserve color comment");
+    require(color_comment != std::string::npos, "Color formatting preserves the real comment");
+    changed_color_comment.replace(color_comment, std::string("# preserve color comment").size(),
+                                  "# changed color comment");
+    color_format.replacement_source = changed_color_comment;
+    const auto rejected_color_comment =
+        writer.prepare({color_format}, TransactionDecision::KeepComments);
+    require(!rejected_color_comment.accepted &&
+                rejected_color_comment.error == "YAML formatting must preserve all comment text.",
+            "A real comment following a hash-prefixed scalar cannot be changed");
+
     // Native staged text sources are not YAML. They still need the identical
     // exact-revision lock/journal/recovery guarantees as Project authoring.
     const auto script = temp.root / "scripts/game.lua";
