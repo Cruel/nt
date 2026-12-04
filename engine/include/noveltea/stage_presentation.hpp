@@ -107,6 +107,9 @@ struct RealizedStageOutput {
         core::StageOutputSnapshot definition;
         core::WorldStageOutputFrame geometry;
         StageSurfacePass pass;
+        // Finite Stage Motion samples the producer paint along with the mesh.
+        // The retained frame still owns the neutral producer lease.
+        std::map<core::StageOccurrenceId, StageSurfacePass> layout_material_samples = {};
     };
     std::optional<World> world = std::nullopt;
     bool reactive_visual_only = false;

@@ -1231,6 +1231,12 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                 auto materials = current->layout_surface_materials;
                 stage_detail::rebuild_world(output, current->sprites, current->layout_surfaces,
                                             materials, m_stages.m_clock, &merged_samples);
+                for (const auto& draw : output.world->geometry.draws) {
+                    const auto material = materials.find(draw.node);
+                    if (material != materials.end())
+                        output.world->layout_material_samples.insert_or_assign(draw.node,
+                                                                               material->second);
+                }
                 continue;
             }
             for (const auto& active : m_active) {
@@ -1322,6 +1328,7 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
             output.geometry.camera_zoom = geometry.value().camera_zoom;
             output.geometry.projection = geometry.value().projection;
             output.geometry.camera_world = geometry.value().camera_world;
+            output.geometry.evaluated_nodes = std::move(geometry.value().evaluated_nodes);
         }
         {
             StageMotionNodeSamples merged_samples = current->ambient_samples;
@@ -1348,6 +1355,7 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                 output.geometry.camera_zoom = evaluated.value().camera_zoom;
                 output.geometry.projection = evaluated.value().projection;
                 output.geometry.camera_world = evaluated.value().camera_world;
+                output.geometry.evaluated_nodes = std::move(evaluated.value().evaluated_nodes);
             }
         }
         for (const auto& active : m_active) {
@@ -1454,7 +1462,10 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                     items.push_back(std::move(item));
                 }
             } else if (!old_items.empty() && source_node && target_node && current_node &&
-                       !current->ambient_motions.empty()) {
+                       (!current->ambient_motions.empty() ||
+                        std::ranges::any_of(current_stage->nodes, [](const auto& candidate) {
+                            return !candidate.reactive_drivers.empty();
+                        }))) {
                 for (const auto& item : new_items) {
                     const auto* identity = node(*target_stage, item.sprite.node);
                     const auto old = std::ranges::find_if(old_items, [&](const auto& candidate) {
@@ -1494,6 +1505,15 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                     return Result::failure(std::move(evaluated).error());
                 auto rebuilt = rebuild_canvas_items(*current, evaluated.value(), m_stages.m_clock,
                                                     slide_samples);
+                for (const auto& sample : evaluated.value().evaluated_nodes) {
+                    if (!descendant(*current_stage, sample.occurrence, current_node))
+                        continue;
+                    const auto destination =
+                        std::ranges::find(output.geometry.evaluated_nodes, sample.occurrence,
+                                          &core::EvaluatedStageNode::occurrence);
+                    if (destination != output.geometry.evaluated_nodes.end())
+                        *destination = sample;
+                }
                 for (auto& item : rebuilt) {
                     if (descendant(*current_stage, item.sprite.node, current_node))
                         items.push_back(std::move(item));

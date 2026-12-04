@@ -234,7 +234,8 @@ ReactiveValue step_reactive_driver(const ReactiveDriver& driver, ReactiveFilterS
         for (std::size_t i = 0; i < 3; ++i)
             state.value[i] = base[i] + offset[i];
     }
-    if (!std::ranges::all_of(offset, [](double v) {
+    if (!std::ranges::all_of(state.velocity, [](double v) { return std::isfinite(v); }) ||
+        !std::ranges::all_of(offset, [](double v) {
             return std::isfinite(v) && std::abs(v) <= std::numeric_limits<float>::max();
         })) {
         state = {};

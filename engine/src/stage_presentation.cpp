@@ -833,6 +833,8 @@ StagePresentationBackend::sample_disposable(const RealizedStageFrame& source,
                                            "No Stage snapshot to sample");
     auto sampled = source;
     const Rect viewport{0, 0, sampled.viewport.width, sampled.viewport.height};
+    auto evaluation = source.ambient_samples.eval;
+    evaluation.disposable = transforms;
     for (auto& output : sampled.outputs) {
         const auto& snapshot = *sampled.snapshot;
         const auto stage = std::ranges::find_if(
@@ -861,7 +863,7 @@ StagePresentationBackend::sample_disposable(const RealizedStageFrame& source,
         const Rect target = output.surface ? output.geometry.viewport : viewport;
         if (output.world) {
             auto geometry = core::evaluate_world_output(
-                *stage, *definition, target, snapshot.desired, {}, transforms, override_view);
+                *stage, *definition, target, snapshot.desired, evaluation, override_view);
             if (!geometry)
                 return Result::failure(std::move(geometry).error());
             output.world->geometry = std::move(geometry).value();
@@ -869,7 +871,7 @@ StagePresentationBackend::sample_disposable(const RealizedStageFrame& source,
                 output.world->geometry.matrices;
         } else {
             auto geometry = core::evaluate_canvas_output(
-                *stage, *definition, target, snapshot.desired, {}, transforms, override_view);
+                *stage, *definition, target, snapshot.desired, evaluation, override_view);
             if (!geometry)
                 return Result::failure(std::move(geometry).error());
             output.geometry = std::move(geometry).value();
@@ -1410,6 +1412,9 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
             for (auto& [occurrence, pass] : sampled.layout_surface_materials) {
                 if (!nodes.contains(occurrence) || !sampled_panels.insert(occurrence).second)
                     continue;
+                if (const auto finite = output.world->layout_material_samples.find(occurrence);
+                    finite != output.world->layout_material_samples.end())
+                    pass = finite->second;
                 auto& original = std::get<LayoutSurfaceMaterialBatch>(pass.content).batch;
                 QuadBatch adjusted;
                 for (auto command : original.commands()) {
@@ -1417,6 +1422,7 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                     adjusted.draw(std::move(command));
                 }
                 original = std::move(adjusted);
+                output.world->layout_material_samples.insert_or_assign(occurrence, pass);
             }
         } else {
             auto& geometry = output.geometry;

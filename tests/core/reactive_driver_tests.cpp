@@ -79,11 +79,16 @@ TEST_CASE("Reactive drift is deterministic and bounded with an occurrence-indepe
     CHECK(seed == reactive_driver_seed(key, 0));
     CHECK(seed != reactive_driver_seed(key, 1));
     CHECK(seed != reactive_driver_seed(other, 0));
-    ReactiveFilterState a, b;
+    ReactiveFilterState a, b, distinct;
     const auto driver = scalar_driver(NoiseDrift{3, 0.5});
+    bool different = false;
     for (int i = 0; i < 100; ++i) {
-        const auto first = sample(driver, a, 0, 0.016);
-        CHECK(first == sample(driver, b, 0, 0.016));
+        const auto first = std::get<double>(step_reactive_driver(driver, a, 0.0, {}, 0.016, seed));
+        CHECK(first == std::get<double>(step_reactive_driver(driver, b, 0.0, {}, 0.016, seed)));
+        const auto alternative = std::get<double>(
+            step_reactive_driver(driver, distinct, 0.0, {}, 0.016, reactive_driver_seed(key, 1)));
+        different |= first != alternative;
         CHECK(std::abs(first) <= 0.5);
     }
+    CHECK(different);
 }

@@ -111,13 +111,25 @@ make_stage_draw_plan(std::span<const RealizedStageOutput> outputs, Size referenc
     return plan;
 }
 
-inline void prepend_stage_panels(StageDrawPlan& plan, const RealizedStageFrame& frame)
+inline void prepend_stage_panels(StageDrawPlan& plan, const RealizedStageFrame& frame,
+                                 std::span<const RealizedStageOutput> samples = {})
 {
     std::vector<StageSurfacePass> panels;
     for (const auto& [_, panel] : frame.layout_surfaces)
         panels.push_back(panel);
-    for (const auto& [_, material] : frame.layout_surface_materials)
-        panels.push_back(material);
+    for (const auto& [occurrence, material] : frame.layout_surface_materials) {
+        const StageSurfacePass* paint = &material;
+        for (const auto& output : samples) {
+            if (!output.world)
+                continue;
+            const auto found = output.world->layout_material_samples.find(occurrence);
+            if (found != output.world->layout_material_samples.end()) {
+                paint = &found->second;
+                break;
+            }
+        }
+        panels.push_back(*paint);
+    }
     panels.insert(panels.end(), std::make_move_iterator(plan.surfaces.begin()),
                   std::make_move_iterator(plan.surfaces.end()));
     plan.surfaces = std::move(panels);

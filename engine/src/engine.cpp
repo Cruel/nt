@@ -4366,9 +4366,13 @@ void Engine::Impl::render()
             }
             return neutral;
         };
-        const auto append_panels = [&](StageDrawPlan plan) {
+        const auto append_panels = [&](StageDrawPlan plan,
+                                       std::span<const RealizedStageOutput> neutral) {
             if (const auto* frame = reactive_frame ? &*reactive_frame : draw_frame) {
-                prepend_stage_panels(plan, *frame);
+                prepend_stage_panels(
+                    plan, *frame,
+                    reactive_frame ? std::span<const RealizedStageOutput>{reactive_frame->outputs}
+                                   : neutral);
             }
             return plan;
         };
@@ -4390,9 +4394,10 @@ void Engine::Impl::render()
             if (sampled) {
                 auto plan = prepare_stage_outputs(reactive(sampled.value()), revision);
                 pin_sample(plan, sampled.value());
+                auto complete = append_panels(std::move(plan), sampled.value());
                 if (!transition && stage_backend.revision() == revision)
                     input_sample = std::move(sampled).value();
-                return append_panels(std::move(plan));
+                return complete;
             }
             const auto operations = m_stage_transitions.active_targeted_operations();
             for (const auto& diagnostic : sampled.error())
@@ -4411,7 +4416,7 @@ void Engine::Impl::render()
                 prepare_stage_outputs(reactive(draw_frame->outputs), revision, allow_disposable);
             // Tooling geometry is disposable and must not replace gameplay input.
             pin_sample(plan, committed_frame->outputs);
-            return append_panels(std::move(plan));
+            return append_panels(std::move(plan), draw_frame->outputs);
         }
         return StageDrawPlan{};
     };

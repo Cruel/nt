@@ -9,6 +9,7 @@
 #include "noveltea/stage_presentation.hpp"
 #include "noveltea/stage_transition.hpp"
 #include "noveltea/world_presentation.hpp"
+#include "host/stage_draw_plan.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -431,6 +432,16 @@ TEST_CASE("Additive ambient Motion Track composes exactly atop finite stage-moti
         });
         if (with_ambient)
             actor.ambient_motion = ambient_bob;
+        actor.reactive_drivers = {
+            {ReactiveProperty::Position,
+             {},
+             LayoutClockDomain::Gameplay,
+             ReactiveSmoothDamp{100, std::nullopt}},
+            {ReactiveProperty::Position,
+             {},
+             LayoutClockDomain::Gameplay,
+             PointerParallax{Vec3{10, 0, 0}, 10, 0}},
+        };
         SpatialDefinitions defs;
         const auto stage_id = id<StageId>("stage-compose");
         defs.stages.emplace(stage_id, Stage{stage_id,
@@ -498,6 +509,14 @@ TEST_CASE("Additive ambient Motion Track composes exactly atop finite stage-moti
         std::get<PresentationOperationId>(lifecycle.value().metadata.operation));
     REQUIRE(delivery.has_value());
     REQUIRE(transitions.realize(*delivery));
+    const auto composed_0 = transitions.compose(rev2);
+    REQUIRE(composed_0);
+    const auto initial_reactive = stages.sample_reactive(*stages.frame(), composed_0.value(),
+                                                         make_clock(0, 0), Vec2{450, 150});
+    REQUIRE(initial_reactive);
+    REQUIRE(find_node_command(*initial_reactive, actor_occ));
+    CHECK(command_origin(*find_node_command(*initial_reactive, actor_occ)).x ==
+          Catch::Approx(100.0f).margin(0.1f));
 
     // Mid-move at t = 200ms: finite X = 200.0, Y = 100.0 + delta_t200.
     stages.realize(make_clock(200, 200, 200, 200));
@@ -508,6 +527,20 @@ TEST_CASE("Additive ambient Motion Track composes exactly atop finite stage-moti
     REQUIRE(cmd_200 != nullptr);
     CHECK(command_origin(*cmd_200).x == Catch::Approx(200.0f).margin(0.1f));
     CHECK(command_origin(*cmd_200).y == Catch::Approx(100.0f + delta_t200).margin(0.1f));
+    const auto reactive_200 = stages.sample_reactive(*stages.frame(), composed_200.value(),
+                                                     make_clock(200, 200), Vec2{450, 150});
+    REQUIRE(reactive_200);
+    const auto* driven_200 = find_node_command(*reactive_200, actor_occ);
+    REQUIRE(driven_200);
+    // The damp target is the evaluated finite+ambient pose, not the committed
+    // endpoint. The 200ms hitch is clamped to 100ms, so exp(-1) of the motion
+    // remains as lag, then the second driver adds eight reference units.
+    CHECK(command_origin(*driven_200).x ==
+          Catch::Approx(200.0f - 100.0f * std::exp(-1.0f) + 8.0f).margin(0.1f));
+    CHECK(command_origin(*driven_200).y ==
+          Catch::Approx(100.0f + delta_t200 + (delta_t0 - delta_t200) * std::exp(-1.0f))
+              .margin(0.1f));
+    CHECK(command_origin(*cmd_200).x == Catch::Approx(200.0f).margin(0.1f));
 
     // After move completes at t = 600ms: committed X = 300.0, Y = 100.0 + delta_t600.
     stages.realize(make_clock(600, 600, 400, 400));
@@ -552,6 +585,107 @@ TEST_CASE("Additive ambient Motion Track composes exactly atop finite stage-moti
     REQUIRE(slide_cmd != nullptr);
     CHECK(command_origin(*slide_cmd).x == Catch::Approx(200.0f).margin(0.1f));
     CHECK(command_origin(*slide_cmd).y == Catch::Approx(100.0f + delta_t200).margin(0.1f));
+}
+
+TEST_CASE("Reactive LayoutSurface Material follows finite Motion Track before projection",
+          "[motion-track][reactive-driver][stage-transition]")
+{
+    MotionTestResources resources;
+    std::uint64_t generation = 0;
+    const auto allocate = [&](Rect viewport) {
+        ++generation;
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(
+                RetainedRenderSurface{{static_cast<std::uint16_t>(generation), generation},
+                                      {static_cast<std::uint16_t>(viewport.width),
+                                       static_cast<std::uint16_t>(viewport.height)}}));
+    };
+    StagePresentationBackend stages(resources, allocate, allocate);
+    StageTransitionBackend transitions(stages);
+    PresentationCoordinator coordinator;
+    const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              id<StageMountSlotId>("main")};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Orthographic3D{4, 1, 20}});
+    StageNode panel{.id = id<StageNodeId>("panel")};
+    panel.transform.position = {0, 0, -4};
+    panel.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Plane, .size = {2, 2, 1}});
+    panel.attachments.emplace_back(LayoutSurface{
+        id<LayoutId>("monitor"), id<RenderSurfaceId>("screen"),
+        compiled::MaterialApplication{id<core::MaterialId>("panel-material"),
+                                      {{"u_strength", compiled::MaterialParameterType::Float,
+                                        compiled::MaterialApplicationLiteralSource{0.25}}},
+                                      {}}});
+    panel.reactive_drivers.push_back({ReactiveProperty::MaterialParameter, "u_strength",
+                                      LayoutClockDomain::Gameplay, PointerParallax{0.25, 1, 0}});
+    const auto stage_id = id<StageId>("world");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::World3D,
+                                               {camera, panel},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {{mount, stage_id}}));
+    auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    const auto occ = snapshot->stages.front().nodes[1].occurrence;
+    const auto revision = PresentationSnapshotRevision::from_number(1);
+    REQUIRE(stages.reconcile(snapshot, revision, {100, 100}));
+    const auto uniform = [](const StageSurfacePass& paint) {
+        return std::get<float>(std::get<LayoutSurfaceMaterialBatch>(paint.content)
+                                   .batch.commands()
+                                   .front()
+                                   .material_uniform_overrides.front()
+                                   .value);
+    };
+    MotionTrack track{
+        .id = id<MotionTrackId>("panel-finite"),
+        .duration_ms = 400,
+        .root = MotionSegment{400,
+                              MotionKeyframes{{{}, MotionProperty::MaterialParameter, "u_strength"},
+                                              {{0, 0.25}, {400, 0.65}}}},
+        .loop = MotionTrackLoop::Once,
+        .blend = MotionBlend::Replace,
+        .playback_rate = 1.0,
+        .clock = LayoutClockDomain::Gameplay};
+    StageMotionOperation operation{.common = {.id = PresentationOperationId::from_number(1),
+                                              .duration = std::chrono::milliseconds{400},
+                                              .skippable = true,
+                                              .clock = LayoutClockDomain::Gameplay,
+                                              .revisions = {revision, revision},
+                                              .easing = PresentationEasing::Linear},
+                                   .target = StageNodeOperationTarget{{{}, {panel.id}}, mount},
+                                   .track = track,
+                                   .track_kind = MotionTrackRefKind::Record,
+                                   .persistence = compiled::StageMotionPersistence::Transient,
+                                   .completion = std::nullopt};
+    stages.realize(make_clock(0, 0));
+    const auto lifecycle = coordinator.accept(operation);
+    REQUIRE(lifecycle);
+    const auto delivery = coordinator.pending_finite_delivery(
+        std::get<PresentationOperationId>(lifecycle.value().metadata.operation));
+    REQUIRE(delivery);
+    REQUIRE(transitions.realize(*delivery));
+    const auto initial = transitions.compose(revision);
+    REQUIRE(initial);
+    REQUIRE(
+        stages.sample_reactive(*stages.frame(), initial.value(), make_clock(0, 0), Vec2{90, 50}));
+    stages.realize(make_clock(200, 200, 200, 200));
+    transitions.advance(make_clock(200, 200, 200, 200));
+    const auto neutral = transitions.compose(revision);
+    REQUIRE(neutral);
+    const auto& paints = neutral.value().front().world->layout_material_samples;
+    REQUIRE(paints.contains(occ));
+    CHECK(uniform(paints.at(occ)) == Catch::Approx(0.45));
+    const auto visual = stages.sample_reactive(*stages.frame(), neutral.value(),
+                                               make_clock(200, 200), Vec2{90, 50});
+    REQUIRE(visual);
+    CHECK(uniform(visual->layout_surface_materials.at(occ)) == Catch::Approx(0.65));
+    CHECK(uniform(stages.frame()->layout_surface_materials.at(occ)) == Catch::Approx(0.25));
+    CHECK(uniform(paints.at(occ)) == Catch::Approx(0.45));
+    auto plan = make_stage_draw_plan(visual->outputs, {100, 100});
+    prepend_stage_panels(plan, *visual, visual->outputs);
+    REQUIRE(plan.surfaces.size() == 3);
+    CHECK(uniform(plan.surfaces[1]) == Catch::Approx(0.65));
 }
 
 TEST_CASE("Character idle bob, sway, and pulse lower onto analytic oscillate tracks with exact "

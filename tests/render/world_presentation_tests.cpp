@@ -1248,15 +1248,47 @@ TEST_CASE("Reactive drivers move Canvas parent, child and camera draws without m
     REQUIRE(sample(300ms, 300ms)->outputs.front().geometry.sprites.front().corners != base_corners);
     REQUIRE(backend.restore_revision(snapshot.revision));
     REQUIRE(sample(400ms, 400ms)->outputs.front().geometry.sprites.front().corners == base_corners);
+    REQUIRE(sample(500ms, 500ms)->outputs.front().geometry.sprites.front().corners != base_corners);
+    // Repeated static scrubs at the same timestamp return exactly the neutral
+    // geometry and parameter values, without carrying the live filter epoch.
+    for (std::uint64_t revision : {2, 3}) {
+        snapshot.revision = PresentationSnapshotRevision::from_number(revision);
+        auto fixed = backend.prepare_replacement(resources, snapshot, {100, 100}, {}, 125);
+        REQUIRE(fixed);
+        backend.adopt_replacement(*fixed.value());
+        CHECK_FALSE(sample(600ms, 600ms));
+        CHECK(backend.frame()->outputs.front().geometry.sprites.front().corners == base_corners);
+        CHECK(uniform(*backend.frame()) == Catch::Approx(0.25));
+    }
+    snapshot.revision = PresentationSnapshotRevision::from_number(4);
+    auto live = backend.prepare_replacement(resources, snapshot, {100, 100});
+    REQUIRE(live);
+    backend.adopt_replacement(*live.value());
+    REQUIRE(sample(700ms, 700ms)->outputs.front().geometry.sprites.front().corners == base_corners);
+    REQUIRE(sample(800ms, 800ms)->outputs.front().geometry.sprites.front().corners != base_corners);
+    const auto original_occurrence = snapshot.stages->stages.front().nodes.front().occurrence;
+    REQUIRE(occurrences.recompose(definitions, {}));
+    snapshot.revision = PresentationSnapshotRevision::from_number(5);
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    CHECK_FALSE(sample(900ms, 900ms));
+    REQUIRE(occurrences.recompose(definitions, mounts));
+    snapshot.revision = PresentationSnapshotRevision::from_number(6);
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(snapshot.stages->stages.front().nodes.front().occurrence != original_occurrence);
+    REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    REQUIRE(sample(1000ms, 1000ms)->outputs.front().geometry.sprites.front().corners ==
+            base_corners);
+    CHECK(uniform(*backend.frame()) == Catch::Approx(0.25));
     auto& authored = definitions.stages.at(stage_id).nodes;
     authored[0].reactive_drivers.clear();
     authored[1].reactive_drivers.clear();
     authored[1].children[0].reactive_drivers.clear();
     REQUIRE(occurrences.recompose(definitions, mounts));
-    snapshot.revision = PresentationSnapshotRevision::from_number(2);
+    snapshot.revision = PresentationSnapshotRevision::from_number(7);
     snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
     REQUIRE(backend.reconcile(snapshot, {100, 100}));
-    CHECK_FALSE(sample(500ms, 500ms));
+    CHECK_FALSE(sample(1100ms, 1100ms));
     CHECK(click() == exit);
 }
 
