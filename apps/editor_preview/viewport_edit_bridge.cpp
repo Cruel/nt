@@ -322,13 +322,10 @@ std::vector<GizmoHandle> selected_world_gizmo(const core::MountedStage& stage,
         const auto pose = evaluated(node->occurrence);
         if (pose == geometry.evaluated_nodes.end())
             return {};
-        parent = core::identity_matrix;
-        if (node->parent) {
-            const auto p = evaluated(*node->parent);
-            if (p == geometry.evaluated_nodes.end())
-                return {};
-            parent = p->transform.world;
-        }
+        const auto authored_parent = authored_parent_world(stage, geometry, *node);
+        if (!authored_parent)
+            return {};
+        parent = *authored_parent;
         if (!core::inverse_affine(parent))
             return {};
         local = pose->transform.local;
@@ -337,10 +334,15 @@ std::vector<GizmoHandle> selected_world_gizmo(const core::MountedStage& stage,
     }
     const auto count = static_cast<float>(selected_addresses.size());
     centroid = {centroid.x / count, centroid.y / count, centroid.z / count};
-    if (selected_addresses.size() > 1)
-        return world_gizmo(geometry, centroid, core::identity_matrix, {},
-                           {EditTool::Move, selected_operation.axis, EditOrientation::World});
-    return world_gizmo(geometry, centroid, parent, local, selected_operation);
+    auto operation = selected_operation;
+    operation.reference_radius =
+        36.f * EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
+    if (selected_addresses.size() > 1) {
+        operation.tool = EditTool::Move;
+        operation.orientation = EditOrientation::World;
+        return world_gizmo(geometry, centroid, core::identity_matrix, {}, operation);
+    }
+    return world_gizmo(geometry, centroid, parent, local, operation);
 }
 
 std::optional<EditOperation> world_handle_hit(const core::MountedStage& stage,
@@ -1277,6 +1279,8 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
         if (!handle_hit && hit_node != &*node)
             return 0;
         if (output->world) {
+            if (!world_hit && operation.tool != EditTool::Move)
+                return 0; // Scene pick selects; Rotate/Scale start only on a gizmo.
             const auto& geometry = output->world->geometry;
             if (!overlay.begin_world_move(*stage, geometry, node->occurrence, *point,
                                           view->generation, operation))

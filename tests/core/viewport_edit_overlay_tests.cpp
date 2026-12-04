@@ -403,6 +403,11 @@ TEST_CASE("Native viewport World selection favors the later exact depth tie", "[
     REQUIRE(selected);
     CHECK(selected->key.address.terminal == StageNodePath{later.id});
     CHECK_FALSE(pick_world_output(world.value(), {50, 50}));
+    auto opaque_foreground = world.value();
+    opaque_foreground.draws.clear();
+    const std::array stacked{ViewportPickOutput{canvas, &world.value()},
+                             ViewportPickOutput{canvas, &opaque_foreground}};
+    CHECK_FALSE(pick_viewport_node(snapshot, stacked, viewport, {50, 50}));
     const auto marquee = noveltea::editor_preview::marquee_world_nodes(
         snapshot.stages.front(), world.value(), {50, 50}, {51, 51});
     CHECK(marquee.size() == 3); // Both overlapping planes and the occluded plane.
@@ -721,6 +726,7 @@ TEST_CASE("World transform tools preserve authored local transforms and use the 
     StageNode parent{.id = id<StageNodeId>("parent")};
     parent.transform.scale = {2, 3, 4};
     parent.transform.rotation = euler_yxz_degrees({0, 25, 15});
+    parent.transform.billboard = Billboard::Full;
     StageNode mesh{.id = id<StageNodeId>("mesh")};
     mesh.transform.rotation = euler_yxz_degrees({10, 20, 30});
     mesh.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Box});
@@ -741,6 +747,17 @@ TEST_CASE("World transform tools preserve authored local transforms and use the 
     const Rect viewport{0, 0, 200, 200};
     auto output = evaluate_world_output(stage, snapshot.outputs.front(), viewport, {});
     REQUIRE(output);
+    const auto authored_parent =
+        noveltea::editor_preview::authored_parent_world(stage, output.value(), *child);
+    REQUIRE(authored_parent);
+    const auto expected_parent = local_matrix(parent.transform);
+    REQUIRE(expected_parent);
+    for (std::size_t i = 0; i < expected_parent->size(); ++i)
+        CHECK((*authored_parent)[i] == Approx((*expected_parent)[i]));
+    const auto parent_pose = std::ranges::find(output.value().evaluated_nodes, *child->parent,
+                                               &EvaluatedStageNode::occurrence);
+    REQUIRE(parent_pose != output.value().evaluated_nodes.end());
+    CHECK(parent_pose->transform.world != *authored_parent);
     const auto start = project_world_point(output.value(), {0, 0, 0});
     REQUIRE(start);
     CHECK_FALSE(project_world_point(output.value(), {0, 0, 11.95f}));
@@ -919,6 +936,58 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
     CHECK(handle_at(select, EditTool::Move, EditAxis::Free) == select.end());
     const auto rotate = world_gizmo(frame, {}, identity_matrix, {}, {EditTool::Rotate});
     CHECK(handle_at(rotate, EditTool::Rotate, EditAxis::View) != rotate.end());
+    const auto grazing = handle_at(rotate, EditTool::Rotate, EditAxis::X);
+    REQUIRE(grazing != rotate.end());
+    CHECK_FALSE(grazing->grazing_capsules.empty());
+    const auto face_on = pick(rotate, {202, 150});
+    REQUIRE(face_on);
+    CHECK(face_on->tool == EditTool::Rotate);
+    // Analytic primitive filters must not reject a rendered triangle.
+    // Exercise the non-grazing ray path in every mode on a pitched/orbited camera.
+    auto angled = frame;
+    Transform camera_pose{.position = {8, 6, 12}, .rotation = euler_yxz_degrees({-20, 33, 0})};
+    const auto camera_matrix = local_matrix(camera_pose);
+    REQUIRE(camera_matrix);
+    angled.camera_world = *camera_matrix;
+    const auto angled_matrices =
+        camera_matrices(angled.projection, angled.camera_world, angled.viewport);
+    REQUIRE(angled_matrices);
+    angled.matrices = *angled_matrices;
+    for (auto tool : {EditTool::Select, EditTool::Move, EditTool::Rotate, EditTool::Scale}) {
+        const auto handles = world_gizmo(angled, {}, identity_matrix, {}, {tool});
+        REQUIRE_FALSE(handles.empty());
+        auto exact = handles;
+        for (auto& h : exact)
+            h.hit_shapes.clear();
+        const auto pivot = project_world_point(angled, {});
+        REQUIRE(pivot);
+        for (int x = -85; x <= 85; x += 5)
+            for (int y = -85; y <= 85; y += 5) {
+                const auto ray = camera_ray(angled.projection, angled.camera_world, angled.viewport,
+                                            {pivot->x + x, pivot->y + y});
+                REQUIRE(ray);
+                const auto a = pick_world_gizmo(handles, *ray), b = pick_world_gizmo(exact, *ray);
+                REQUIRE(a.has_value() == b.has_value());
+                if (a) {
+                    CHECK(a->tool == b->tool);
+                    CHECK(a->axis == b->axis);
+                }
+            }
+    }
+    const auto flipped = world_gizmo(angled, {}, identity_matrix, {}, {EditTool::Move});
+    const auto x_axis = handle_at(flipped, EditTool::Move, EditAxis::X);
+    REQUIRE(x_axis != flipped.end());
+    CHECK(
+        std::ranges::all_of(x_axis->mesh.vertices, [](const auto& v) { return v.position.x > 0; }));
+    camera_pose.position.x = -8;
+    camera_pose.rotation = euler_yxz_degrees({-20, -33, 0});
+    angled.camera_world = *local_matrix(camera_pose);
+    angled.matrices = *camera_matrices(angled.projection, angled.camera_world, angled.viewport);
+    const auto from_behind = world_gizmo(angled, {}, identity_matrix, {}, {EditTool::Move});
+    const auto negative_x = handle_at(from_behind, EditTool::Move, EditAxis::X);
+    REQUIRE(negative_x != from_behind.end());
+    CHECK(std::ranges::all_of(negative_x->mesh.vertices,
+                              [](const auto& v) { return v.position.x < 0; }));
     const auto ring = pick(rotate, {150, 150});
     // The camera-facing part of a grazing ring projects through the pivot.
     REQUIRE(ring);
@@ -981,6 +1050,24 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
     }
     CHECK(area == Approx(80000));
     CHECK(subtract_gizmo_viewport(clips, {0, 0, 300, 300}).empty());
+    overlay.cancel();
+    REQUIRE(
+        overlay.begin_world_move(stage, frame, node->occurrence, {150, 150}, 3,
+                                 {EditTool::Rotate, EditAxis::X, EditOrientation::World, true}));
+    REQUIRE(overlay.update({150, 175}, 3));
+    REQUIRE(overlay.samples(3).at(node->occurrence).rotation);
+    const auto grazing_angle = authored_euler(*overlay.samples(3).at(node->occurrence).rotation);
+    CHECK(std::isfinite(grazing_angle.x));
+    CHECK(std::abs(grazing_angle.x) < 90);
+    overlay.cancel();
+    // Changing the reference-to-logical scale changes the reference radius,
+    // not the desired logical handle size.
+    auto compact = world_gizmo(frame, {}, identity_matrix, {},
+                               {EditTool::Move, EditAxis::Free, EditOrientation::World, false, 36});
+    const auto compact_axis = pick(compact, {180, 150});
+    REQUIRE(compact_axis);
+    CHECK(compact_axis->axis == EditAxis::X);
+    CHECK_FALSE(pick(compact, {210, 150}));
 }
 
 TEST_CASE("Workspace cameras are view-only and orbit around a fixed target", "[viewport-edit]")

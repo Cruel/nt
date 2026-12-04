@@ -456,6 +456,10 @@ const core::MountedStageNode* pick_viewport_node(const core::StageSnapshot& snap
                 }
             }
         }
+        // A World viewport composites an opaque color target over earlier
+        // World outputs. A miss is empty visible space, not a pick-through.
+        if (!hit && output->world)
+            return nullptr;
         if (!hit)
             continue;
         for (const auto& stage : snapshot.stages) {
@@ -876,13 +880,10 @@ bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
     const auto pose = evaluated(occurrence);
     if (pose == output.evaluated_nodes.end())
         return false;
-    core::Mat4 parent = core::identity_matrix;
-    if (node->parent) {
-        const auto p = evaluated(*node->parent);
-        if (p == output.evaluated_nodes.end())
-            return false;
-        parent = p->transform.world;
-    }
+    const auto authored_parent = authored_parent_world(stage, output, *node);
+    if (!authored_parent)
+        return false;
+    const auto parent = *authored_parent;
     const auto inverse = core::inverse_affine(parent);
     if (!inverse)
         return false;
@@ -973,8 +974,14 @@ bool ViewportEditOverlay::begin_world_group_move(
                                             &core::EvaluatedStageNode::occurrence);
         if (pose == output.evaluated_nodes.end())
             return false;
-        centroid = add(centroid,
-                       core::transform_point(pose->transform.world, pose->transform.local.pivot));
+        const auto node =
+            std::ranges::find(stage.nodes, occurrence, &core::MountedStageNode::occurrence);
+        if (node == stage.nodes.end())
+            return false;
+        const auto parent = authored_parent_world(stage, output, *node);
+        if (!parent)
+            return false;
+        centroid = add(centroid, core::transform_point(*parent, pose->transform.local.position));
         unique.push_back(occurrence);
     }
     centroid = mul(centroid, 1.f / static_cast<float>(unique.size()));
@@ -1031,10 +1038,10 @@ ViewportEditOverlay::rotation_sweep(const core::WorldStageOutputFrame& output) c
         d.operation.tool != EditTool::Rotate || d.world->stage != output.stage ||
         d.world->camera != output.camera)
         return std::nullopt;
-    return world_rotation_sweep(output, d.world_anchor, d.world_frame->world_axis,
-                                d.grazing_rotation ? d.world_normal
-                                                   : sub(d.initial_hit, d.world_anchor),
-                                d.angle_degrees, d.operation.axis == EditAxis::View);
+    return world_rotation_sweep(
+        output, d.world_anchor, d.world_frame->world_axis,
+        d.grazing_rotation ? d.world_normal : sub(d.initial_hit, d.world_anchor), d.angle_degrees,
+        d.operation.axis == EditAxis::View, d.operation.reference_radius);
 }
 
 bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer)
@@ -1064,7 +1071,8 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer)
                 const float length = std::hypot(tx, ty);
                 if (length < 1e-5f)
                     return false;
-                angle = (dx * tx + dy * ty) / length / (72.f * .72f) * degrees;
+                angle =
+                    (dx * tx + dy * ty) / length / (d.operation.reference_radius * .72f) * degrees;
             } else {
                 const auto hit = plane_hit(*d.world, pointer, d.world_anchor, d.world_normal);
                 if (!hit)

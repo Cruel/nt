@@ -6,6 +6,8 @@ $output v_color0, v_normal
 void main()
 {
     gl_Position = mul(u_modelViewProj, vec4(a_position, 1.0));
-    v_normal = mul(u_modelView, vec4(a_normal, 0.0)).xyz;
+    // The renderer supplies camera-space normals. Model transforms place each
+    // output's clip coordinates in the shared depth-cleared viewport.
+    v_normal = a_normal;
     v_color0 = a_color0;
 }

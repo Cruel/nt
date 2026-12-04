@@ -75,6 +75,31 @@ std::optional<std::array<std::size_t, 3>> signed_permutation(const core::Mat4& m
 }
 } // namespace
 
+std::optional<core::Mat4> authored_parent_world(const core::MountedStage& stage,
+                                                const core::WorldStageOutputFrame& output,
+                                                const core::MountedStageNode& node)
+{
+    auto world = core::identity_matrix;
+    auto parent = node.parent;
+    std::size_t remaining = stage.nodes.size();
+    while (parent) {
+        if (remaining-- == 0)
+            return std::nullopt;
+        const auto mounted =
+            std::ranges::find(stage.nodes, *parent, &core::MountedStageNode::occurrence);
+        const auto evaluated = std::ranges::find(output.evaluated_nodes, *parent,
+                                                 &core::EvaluatedStageNode::occurrence);
+        if (mounted == stage.nodes.end() || evaluated == output.evaluated_nodes.end())
+            return std::nullopt;
+        const auto local = core::local_matrix(evaluated->transform.local);
+        if (!local)
+            return std::nullopt;
+        world = core::multiply(*local, world);
+        parent = mounted->parent;
+    }
+    return world;
+}
+
 std::optional<WorldGestureFrame> world_gesture_frame(const core::Mat4& parent,
                                                      const core::Transform& local,
                                                      EditOperation operation,
@@ -175,6 +200,30 @@ void box(EditorGizmoMesh& mesh, Vec3 center, Vec3 x, Vec3 y, Vec3 z, Color color
     for (auto f : std::array<std::array<int, 4>, 6>{
              {{0, 4, 6, 2}, {1, 3, 7, 5}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 2, 3, 1}, {4, 5, 7, 6}}})
         face(mesh, p[f[0]], p[f[1]], p[f[2]], p[f[3]], color);
+}
+
+void sphere(EditorGizmoMesh& mesh, Vec3 center, float radius, Color color)
+{
+    constexpr int latitudes = 8, longitudes = 16;
+    for (int i = 0; i <= latitudes; ++i) {
+        const float latitude = pi * i / latitudes;
+        for (int j = 0; j < longitudes; ++j) {
+            const float longitude = 2 * pi * j / longitudes;
+            const Vec3 normal{std::sin(latitude) * std::cos(longitude), std::cos(latitude),
+                              std::sin(latitude) * std::sin(longitude)};
+            mesh.vertices.push_back({add(center, scaled(normal, radius)), normal, color});
+        }
+    }
+    for (int i = 0; i < latitudes; ++i)
+        for (int j = 0; j < longitudes; ++j) {
+            const auto a = i * longitudes + j, b = i * longitudes + (j + 1) % longitudes;
+            if (i != 0)
+                for (auto index : {a, b, a + longitudes})
+                    mesh.indices.push_back(static_cast<std::uint16_t>(index));
+            if (i + 1 != latitudes)
+                for (auto index : {b, b + longitudes, a + longitudes})
+                    mesh.indices.push_back(static_cast<std::uint16_t>(index));
+        }
 }
 
 std::array<Vec3, 2> perpendiculars(Vec3 direction)
@@ -287,6 +336,111 @@ std::optional<float> capsule_hit(const core::SpatialRay& ray, const GizmoHandle:
     }
     return std::isfinite(nearest) ? std::optional{nearest} : std::nullopt;
 }
+
+bool sphere_hit(const core::SpatialRay& ray, const GizmoHandle::Sphere& shape)
+{
+    // Closest point on the admitted ray segment; also handles a near plane
+    // cutting the interior of the proxy.
+    const auto offset = sub(shape.center, ray.origin);
+    const float depth =
+        std::clamp(dot(offset, ray.direction), ray.minimum_distance, ray.maximum_distance);
+    const auto closest = sub(offset, scaled(ray.direction, depth));
+    const float radius = shape.radius * 1.0001f;
+    return dot(closest, closest) <= radius * radius;
+}
+
+bool cone_hit(const core::SpatialRay& ray, const GizmoHandle::Cone& shape)
+{
+    const auto span = sub(shape.base, shape.tip);
+    const auto axis = unit(span);
+    if (!axis)
+        return false;
+    const float height = std::sqrt(dot(span, span));
+    const auto origin = sub(ray.origin, shape.tip);
+    const float z = dot(origin, *axis), dz = dot(ray.direction, *axis);
+    const auto radial = sub(origin, scaled(*axis, z));
+    const auto dr = sub(ray.direction, scaled(*axis, dz));
+    float lo = ray.minimum_distance, hi = ray.maximum_distance;
+    if (std::abs(dz) < 1e-7f) {
+        if (z < 0 || z > height)
+            return false;
+    } else {
+        const float a = -z / dz, b = (height - z) / dz;
+        lo = std::max(lo, std::min(a, b));
+        hi = std::min(hi, std::max(a, b));
+    }
+    if (lo > hi)
+        return false;
+    // Test the minimum of the finite cone's implicit quadratic on the
+    // ray interval. This includes caps and tangent/inside cases.
+    const double slope = static_cast<double>(shape.radius) * 1.0001 / height;
+    const double k = slope * slope;
+    const double a = dot(dr, dr) - k * dz * dz;
+    const double b = dot(radial, dr) - k * z * dz;
+    const double c = dot(radial, radial) - k * z * z;
+    const auto f = [&](double t) { return (a * t + 2 * b) * t + c; };
+    const auto minimum =
+        a > 0 ? std::clamp(-b / a, static_cast<double>(lo), static_cast<double>(hi)) : lo;
+    return std::min({f(lo), f(hi), f(minimum)}) <= 1e-6 * shape.radius * shape.radius;
+}
+
+bool ring_band_hit(const core::SpatialRay& ray, const GizmoHandle::RingBand& ring)
+{
+    const auto offset = sub(ray.origin, ring.center);
+    const float z = dot(offset, ring.normal), dz = dot(ray.direction, ring.normal);
+    // A polygon chord cuts slightly inside the inner circular boundary.
+    // Include that sagitta in the conservative annular proxy.
+    const float thickness = ring.thickness * 1.0001f + ring.radius * (1 - std::cos(pi / 48));
+    float lo = ray.minimum_distance, hi = ray.maximum_distance;
+    if (std::abs(dz) < 1e-7f) {
+        if (std::abs(z) > thickness)
+            return false;
+    } else {
+        const float a = (-thickness - z) / dz, b = (thickness - z) / dz;
+        lo = std::max(lo, std::min(a, b));
+        hi = std::min(hi, std::max(a, b));
+    }
+    if (lo > hi)
+        return false;
+    // Intersect the ray-plane band, including its finite tube thickness.
+    // Refine against the mesh's front hemisphere below.
+    const auto radial = sub(offset, scaled(ring.normal, z));
+    const auto direction = sub(ray.direction, scaled(ring.normal, dz));
+    const float dd = dot(direction, direction);
+    const auto r2 = [&](float t) {
+        const auto p = add(radial, scaled(direction, t));
+        return dot(p, p);
+    };
+    const auto closest = dd > 1e-12f ? std::clamp(-dot(radial, direction) / dd, lo, hi) : lo;
+    const float inner = std::max(0.f, ring.radius - thickness);
+    const float outer = ring.radius + thickness;
+    return r2(closest) <= outer * outer && std::max(r2(lo), r2(hi)) >= inner * inner;
+}
+
+bool shape_hit(const core::SpatialRay& ray, const GizmoHandle::HitShape& shape)
+{
+    return std::visit(
+        [&](const auto& value) {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, GizmoHandle::Sphere>)
+                return sphere_hit(ray, value);
+            else if constexpr (std::is_same_v<T, GizmoHandle::Capsule>) {
+                // The shaft's round capsule bounds the inscribed polygonal
+                // cylinder. Use the endpoint spheres for near-clip interiors.
+                return capsule_hit(ray, value).has_value() ||
+                       sphere_hit(ray, {value.a, value.radius}) ||
+                       sphere_hit(ray, {value.b, value.radius});
+            } else if constexpr (std::is_same_v<T, GizmoHandle::Cone>)
+                return cone_hit(ray, value);
+            else if constexpr (std::is_same_v<T, GizmoHandle::Quad>) {
+                const auto& c = value.corners;
+                return triangle_hit(ray, c[0], c[1], c[2]).has_value() ||
+                       triangle_hit(ray, c[0], c[2], c[3]).has_value();
+            } else
+                return ring_band_hit(ray, value);
+        },
+        shape);
+}
 } // namespace
 
 std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, Vec3 pivot,
@@ -300,7 +454,8 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
         output.viewport.height <= 0 || std::abs(output.matrices.projection[5]) < tolerance)
         return {};
     // 72 reference pixels at the pivot, for either perspective or orthographic.
-    const float size = 144 * w / (output.viewport.height * std::abs(output.matrices.projection[5]));
+    const float size = 2 * operation.reference_radius * w /
+                       (output.viewport.height * std::abs(output.matrices.projection[5]));
     if (!std::isfinite(size) || size <= 0)
         return {};
     const auto camera = core::transform_point(output.camera_world, {});
@@ -314,7 +469,10 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
     const std::array<Color, 3> colors{{{1, .25f, .25f, 1}, {.25f, 1, .35f, 1}, {.3f, .55f, 1, 1}}};
     const auto add_handle = [&](EditTool tool, EditAxis axis, int priority,
                                 bool enabled = true) -> GizmoHandle& {
-        result.push_back({{tool, axis, operation.orientation, true}, {}, priority, enabled});
+        result.push_back({{tool, axis, operation.orientation, true, operation.reference_radius},
+                          {},
+                          priority,
+                          enabled});
         return result.back();
     };
     const auto linear = [&](EditTool tool) {
@@ -331,28 +489,34 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
             if (operation.axis != EditAxis::Free && operation.axis != axes[i])
                 continue;
             const float grazing = 1 - std::abs(dot(direction, view));
-            if (grazing < .01f)
+            if (grazing <= .01f)
                 continue;
             auto color = colors[i];
-            color.a = std::clamp((grazing - .01f) / .08f, .15f, 1.f);
+            color.a = std::clamp((grazing - .01f) / .08f, 0.f, 1.f);
             auto& handle = add_handle(tool, axes[i], 4 + static_cast<int>(i));
             const auto at = [&](float t) { return add(pivot, scaled(direction, t * size)); };
             cylinder(handle.mesh, at(.14f), at(.79f), .025f * size, .025f * size, color);
+            handle.hit_shapes.emplace_back(GizmoHandle::Capsule{at(.14f), at(.79f), .0251f * size});
             if (tool == EditTool::Scale) {
                 const auto [u, v] = perpendiculars(direction);
                 box(handle.mesh, at(.9f), scaled(direction, .10f * size), scaled(u, .075f * size),
                     scaled(v, .075f * size), color);
-            } else
+                handle.hit_shapes.emplace_back(GizmoHandle::Sphere{at(.9f), .15f * size});
+            } else {
                 cylinder(handle.mesh, at(.76f), at(1), .085f * size, 0, color);
+                handle.hit_shapes.emplace_back(GizmoHandle::Cone{at(.76f), at(1), .085f * size});
+            }
         }
         if (operation.axis == EditAxis::Free) {
             for (auto [a, b] :
                  std::array<std::array<std::size_t, 2>, 3>{{{0, 1}, {0, 2}, {1, 2}}}) {
                 const auto n = unit(cross(directions[a], directions[b]));
-                if (!n || std::abs(dot(*n, view)) < .15f)
+                if (!n || std::abs(dot(*n, view)) <= .15f)
                     continue;
+                const float facing = std::abs(dot(*n, view));
                 Color color{(colors[a].r + colors[b].r) / 2, (colors[a].g + colors[b].g) / 2,
-                            (colors[a].b + colors[b].b) / 2, .75f};
+                            (colors[a].b + colors[b].b) / 2,
+                            .75f * std::clamp((facing - .15f) / .15f, 0.f, 1.f)};
                 const auto corner = [&](float x, float y) {
                     return add(pivot, add(scaled(directions[a], x * size),
                                           scaled(directions[b], y * size)));
@@ -361,13 +525,22 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
                     add_handle(tool, plane_axis(a, b), 1 + (a == 0 ? static_cast<int>(b) - 1 : 2));
                 face(handle.mesh, corner(.22f, .22f), corner(.45f, .22f), corner(.45f, .45f),
                      corner(.22f, .45f), color);
+                handle.hit_shapes.emplace_back(
+                    GizmoHandle::Quad{{corner(.22f, .22f), corner(.45f, .22f), corner(.45f, .45f),
+                                       corner(.22f, .45f)}});
             }
             if (operation.tool != EditTool::Select) {
                 auto& center = add_handle(tool, EditAxis::Free, 0);
                 center.mesh.foremost = true;
                 const auto [u, v] = perpendiculars(*normal);
-                box(center.mesh, pivot, scaled(u, .09f * size), scaled(v, .09f * size),
-                    scaled(*normal, .09f * size), {1, 1, 1, 1});
+                if (tool == EditTool::Scale) {
+                    box(center.mesh, pivot, scaled(u, .09f * size), scaled(v, .09f * size),
+                        scaled(*normal, .09f * size), {1, 1, 1, 1});
+                    center.hit_shapes.emplace_back(GizmoHandle::Sphere{pivot, .16f * size});
+                } else {
+                    sphere(center.mesh, pivot, .10f * size, {1, 1, 1, 1});
+                    center.hit_shapes.emplace_back(GizmoHandle::Sphere{pivot, .10f * size});
+                }
             }
         }
     };
@@ -387,11 +560,15 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
             const float facing = std::abs(dot(frame->world_axis, view));
             ring(handle.mesh, pivot, frame->world_axis, view, size * .72f, size * .025f,
                  facing > .995f, colors[i], facing < .05f ? &handle.grazing_capsules : nullptr);
+            handle.hit_shapes.emplace_back(
+                GizmoHandle::RingBand{pivot, frame->world_axis, size * .72f, size * .025f});
         }
         if (operation.tool == EditTool::Rotate && operation.axis == EditAxis::Free) {
             auto& handle = add_handle(EditTool::Rotate, EditAxis::View, 7);
             ring(handle.mesh, pivot, *normal, view, size * 1.15f, size * .025f, true,
                  {.9f, .9f, .9f, 1});
+            handle.hit_shapes.emplace_back(
+                GizmoHandle::RingBand{pivot, *normal, size * 1.15f, size * .025f});
         }
     }
     return result;
@@ -422,6 +599,10 @@ std::optional<EditOperation> pick_world_gizmo(std::span<const GizmoHandle> handl
                 consider(capsule_hit(ray, capsule));
             continue;
         }
+        if (!handle.hit_shapes.empty() &&
+            !std::ranges::any_of(handle.hit_shapes,
+                                 [&](const auto& shape) { return shape_hit(ray, shape); }))
+            continue;
         for (std::size_t i = 0; i + 2 < handle.mesh.indices.size(); i += 3) {
             const auto& mesh = handle.mesh;
             consider(triangle_hit(ray, mesh.vertices[mesh.indices[i]].position,
@@ -434,13 +615,14 @@ std::optional<EditOperation> pick_world_gizmo(std::span<const GizmoHandle> handl
 
 EditorGizmoMesh world_rotation_sweep(const core::WorldStageOutputFrame& output, Vec3 pivot,
                                      Vec3 axis, Vec3 start_radial, float angle_degrees,
-                                     bool view_ring)
+                                     bool view_ring, float reference_radius)
 {
     EditorGizmoMesh mesh;
     const auto radial = unit(sub(start_radial, scaled(axis, dot(start_radial, axis))));
     const auto clip = core::multiply(output.matrices.projection, output.matrices.view);
     const float w = clip[3] * pivot.x + clip[7] * pivot.y + clip[11] * pivot.z + clip[15];
-    const float size = 144 * w / (output.viewport.height * std::abs(output.matrices.projection[5]));
+    const float size = 2 * reference_radius * w /
+                       (output.viewport.height * std::abs(output.matrices.projection[5]));
     if (!radial || !std::isfinite(size) || size <= 0 || !std::isfinite(angle_degrees))
         return mesh;
     const auto tangent = cross(axis, *radial);

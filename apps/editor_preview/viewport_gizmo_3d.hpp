@@ -31,6 +31,7 @@ struct EditOperation {
     EditAxis axis = EditAxis::Free;
     EditOrientation orientation = EditOrientation::World;
     bool geometric = false;
+    float reference_radius = 72.f;
 };
 
 struct WorldGestureFrame {
@@ -48,6 +49,12 @@ struct WorldGestureFrame {
 world_gesture_frame(const core::Mat4& parent, const core::Transform& local, EditOperation operation,
                     std::optional<Vec3> view_axis = {});
 
+// World output poses can contain camera-facing billboard matrices. Rebuild
+// the authored hierarchy from its evaluated local TRS layers instead.
+[[nodiscard]] std::optional<core::Mat4>
+authored_parent_world(const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
+                      const core::MountedStageNode& node);
+
 struct GizmoHandle {
     EditOperation operation;
     EditorGizmoMesh mesh;
@@ -58,7 +65,30 @@ struct GizmoHandle {
         Vec3 b;
         float radius;
     };
+    struct Sphere {
+        Vec3 center;
+        float radius;
+    };
+    struct Cone {
+        Vec3 base;
+        Vec3 tip;
+        float radius;
+    };
+    struct Quad {
+        std::array<Vec3, 4> corners;
+    };
+    struct RingBand {
+        Vec3 center;
+        Vec3 normal;
+        float radius;
+        float thickness;
+    };
+    // Analytic primitives conservatively enclose the tessellated surfaces.
+    // The actual surface depth is refined against indexed triangles, so a
+    // curved proxy cannot steal a pick from a visibly nearer handle.
+    using HitShape = std::variant<Sphere, Capsule, Cone, Quad, RingBand>;
     std::vector<Capsule> grazing_capsules;
+    std::vector<HitShape> hit_shapes;
 };
 [[nodiscard]] std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output,
                                                    Vec3 pivot, const core::Mat4& parent,
@@ -68,7 +98,8 @@ struct GizmoHandle {
                                                             const core::SpatialRay& ray);
 [[nodiscard]] EditorGizmoMesh world_rotation_sweep(const core::WorldStageOutputFrame& output,
                                                    Vec3 pivot, Vec3 axis, Vec3 start_radial,
-                                                   float angle_degrees, bool view_ring);
+                                                   float angle_degrees, bool view_ring,
+                                                   float reference_radius = 72.f);
 [[nodiscard]] std::vector<Rect> subtract_gizmo_viewport(std::span<const Rect> clips, Rect cover);
 
 } // namespace noveltea::editor_preview

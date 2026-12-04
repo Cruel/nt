@@ -48,31 +48,44 @@ void Renderer::draw_editor_gizmos(std::span<const EditorGizmoDraw> draws)
     const float sy = static_cast<float>(height) / reference_height();
     const auto target =
         capture ? std::optional{m_render_host->screenshot_scene_surface()} : std::nullopt;
-    // Keep the highest ordered outputs if the fixed editor-only view budget is exhausted.
-    draws = draws.last(std::min(draws.size(), static_cast<std::size_t>(editor_gizmo_view_count)));
-    for (std::size_t i = 0; i < draws.size(); ++i) {
-        const auto& draw = draws[i];
-        const auto view = static_cast<bgfx::ViewId>(ViewEditorGizmoBegin + i);
-        const auto left = std::clamp(static_cast<int>(std::floor(draw.viewport.x * sx)), 0,
-                                     static_cast<int>(width));
-        const auto top = std::clamp(static_cast<int>(std::floor(draw.viewport.y * sy)), 0,
-                                    static_cast<int>(height));
-        const auto right =
-            std::clamp(static_cast<int>(std::ceil((draw.viewport.x + draw.viewport.width) * sx)), 0,
-                       static_cast<int>(width));
-        const auto bottom =
-            std::clamp(static_cast<int>(std::ceil((draw.viewport.y + draw.viewport.height) * sy)),
-                       0, static_cast<int>(height));
-        if (left >= right || top >= bottom || !m_render_host->pass(view).set_target(target))
+    if (width <= 0 || height <= 0 || reference_width() <= 0 || reference_height() <= 0)
+        return;
+    // Visible output rectangles are disjoint after clipping. Place each
+    // camera's canonical clip coordinates into a common fitted viewport.
+    // This needs only two depth clears (regular and foremost), independent
+    // of the number of Stage outputs, and allocates no extra surfaces.
+    for (bool foremost : {false, true}) {
+        const auto view = foremost ? ViewEditorGizmoForemost : ViewEditorGizmoBegin;
+        if (!m_render_host->pass(view).set_target(target))
             continue;
-        bgfx::setViewRect(view, static_cast<std::uint16_t>(left + (capture ? 0 : fitted.x)),
-                          static_cast<std::uint16_t>(top + (capture ? 0 : fitted.y)),
-                          static_cast<std::uint16_t>(right - left),
-                          static_cast<std::uint16_t>(bottom - top));
+        bgfx::setViewRect(view, static_cast<std::uint16_t>(capture ? 0 : fitted.x),
+                          static_cast<std::uint16_t>(capture ? 0 : fitted.y),
+                          static_cast<std::uint16_t>(width), static_cast<std::uint16_t>(height));
         bgfx::setViewClear(view, BGFX_CLEAR_DEPTH, 0, 1.f, 0);
         bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
-        m_render_host->pass(view).set_camera(draw.camera);
-        for (bool foremost : {false, true})
+        m_render_host->pass(view).set_camera({core::identity_matrix, core::identity_matrix});
+        for (const auto& draw : draws) {
+            const auto left = std::clamp(static_cast<int>(std::floor(draw.viewport.x * sx)), 0,
+                                         static_cast<int>(width));
+            const auto top = std::clamp(static_cast<int>(std::floor(draw.viewport.y * sy)), 0,
+                                        static_cast<int>(height));
+            const auto right = std::clamp(
+                static_cast<int>(std::ceil((draw.viewport.x + draw.viewport.width) * sx)), 0,
+                static_cast<int>(width));
+            const auto bottom = std::clamp(
+                static_cast<int>(std::ceil((draw.viewport.y + draw.viewport.height) * sy)), 0,
+                static_cast<int>(height));
+            if (left >= right || top >= bottom)
+                continue;
+            auto placement = core::identity_matrix;
+            placement[0] = draw.viewport.width / reference_width();
+            placement[5] = draw.viewport.height / reference_height();
+            placement[12] =
+                2 * (draw.viewport.x + draw.viewport.width * .5f) / reference_width() - 1;
+            placement[13] =
+                1 - 2 * (draw.viewport.y + draw.viewport.height * .5f) / reference_height();
+            const auto model =
+                core::multiply(placement, core::multiply(draw.camera.projection, draw.camera.view));
             for (const auto& mesh : draw.meshes) {
                 if (mesh.foremost != foremost || mesh.vertices.empty() || mesh.indices.empty())
                     continue;
@@ -82,8 +95,12 @@ void Renderer::draw_editor_gizmos(std::span<const EditorGizmoDraw> draws)
                         layout, static_cast<std::uint32_t>(mesh.vertices.size()),
                         static_cast<std::uint32_t>(mesh.indices.size()), vertices, indices))
                     continue;
-                std::memcpy(vertices.data, mesh.vertices.data(),
-                            mesh.vertices.size() * sizeof(EditorGizmoVertex));
+                for (std::size_t j = 0; j < mesh.vertices.size(); ++j) {
+                    auto vertex = mesh.vertices[j];
+                    vertex.normal = core::transform_vector(draw.camera.view, vertex.normal);
+                    std::memcpy(vertices.data + j * sizeof(EditorGizmoVertex), &vertex,
+                                sizeof(vertex));
+                }
                 std::memcpy(indices.data, mesh.indices.data(),
                             mesh.indices.size() * sizeof(std::uint16_t));
                 for (const auto& clip : draw.clips) {
@@ -97,20 +114,20 @@ void Renderer::draw_editor_gizmos(std::span<const EditorGizmoDraw> draws)
                         static_cast<int>(std::floor((clip.y + clip.height) * sy)), top, bottom);
                     if (l >= r || t >= b)
                         continue;
-                    bgfx::setTransform(core::identity_matrix.data());
+                    bgfx::setTransform(model.data());
                     bgfx::setScissor(static_cast<std::uint16_t>(l + (capture ? 0 : fitted.x)),
                                      static_cast<std::uint16_t>(t + (capture ? 0 : fitted.y)),
                                      static_cast<std::uint16_t>(r - l),
                                      static_cast<std::uint16_t>(b - t));
-                    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
-                                   (foremost ? BGFX_STATE_DEPTH_TEST_ALWAYS
-                                             : BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL) |
+                    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z |
+                                   BGFX_STATE_DEPTH_TEST_LEQUAL |
                                    BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_SRC_ALPHA,
                                                          BGFX_STATE_BLEND_INV_SRC_ALPHA));
                     m_render_host->record_view(view);
                     m_render_host->pass(view).submit_transient(program, vertices, indices);
                 }
             }
+        }
     }
 }
 #endif

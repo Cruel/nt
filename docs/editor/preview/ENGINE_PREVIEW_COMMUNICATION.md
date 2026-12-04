@@ -710,22 +710,27 @@ are drawn as editor-only frames, not as gameplay attachments.
 World3D defaults to Select (combined Move and Rotate); its explicit Move,
 Rotate, and Scale tools expose native indexed arrow, planar, ring, and cube
 handles. The editor derives size from the evaluated camera's clip-space
-depth and reference viewport, independent of perspective/orthographic
-zoom and the framebuffer's device-pixel ratio. Native ray/triangle
-intersections use the submitted geometry for depth ordering, with a
-camera-facing capsule chain for grazing rotation rings. Center handles
+depth and logical screen size, independent of perspective/orthographic
+zoom, viewport resizing and the framebuffer's device-pixel ratio. Native
+ray-sphere, ray-capsule, finite cone, quad and ray-plane ring-band tests
+identify candidate handles; indexed triangle intersections refine the
+actual visible depth. A camera-facing capsule chain handles grazing
+rotation rings. Center handles
 take precedence and equal-depth overlaps are resolved deterministically.
 The selected hierarchy's centroid is the group Move anchor; Rotate and
 Scale handles are not emitted for multiple selected nodes. The disposable
 gesture retains the camera and admitted authored TRS frame, not a copy of
 the output's draw list, and planar moves, axis scale, and rotation-ring
-samples remain in that frame until release or cancellation.
+samples remain in that frame until release or cancellation. Authored local
+TRS layers reconstruct the parent hierarchy before camera-facing billboard
+transforms, including when an ancestor is billboarded.
 
 The editor-only renderer accepts indexed mesh draw lists through a narrow
-compile-gated submission seam. Eight dedicated depth-cleared views precede
-debug and screenshot readback, with no editor Render Surface allocation.
-Later opaque World viewport outputs clip earlier gizmo draws; the highest
-ordered visible draws win if the view budget is exhausted. The
+compile-gated submission seam. Two shared depth-cleared views (regular and
+foremost handles) precede debug and screenshot readback, with no editor
+Render Surface allocation. Later opaque World viewport outputs clip earlier
+gizmo draws into disjoint visible rectangles; per-draw clip-space placement
+keeps the view count independent of the number of Stage outputs. The
 `editor_gizmo` shader is loaded lazily from the isolated editor shader
 tree and is not a runtime asset. Hover highlighting follows the same
 lease-correlated pointer path as cursor feedback, including explicit

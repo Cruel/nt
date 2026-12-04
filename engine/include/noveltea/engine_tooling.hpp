@@ -151,6 +151,9 @@ public:
     [[nodiscard]] static std::optional<Vec2> focused_stage_reference_point(const Engine& engine,
                                                                            Vec2 normalized_host,
                                                                            bool captured = false);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    [[nodiscard]] static float focused_stage_reference_per_logical_pixel(const Engine& engine);
+#endif
     [[nodiscard]] static bool set_focused_stage_samples(Engine& engine, std::uint64_t generation,
                                                         core::StageTransformSamples samples,
                                                         core::StageViewOverrides views = {},

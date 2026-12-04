@@ -5115,6 +5115,17 @@ std::optional<Vec2> EngineTooling::focused_stage_reference_point(const Engine& e
     return transform.normalized_game_viewport_to_reference(*normalized_viewport);
 }
 
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+float EngineTooling::focused_stage_reference_per_logical_pixel(const Engine& engine)
+{
+    const auto& viewport = engine.m_impl->m_presentation.viewport;
+    return viewport.host_logical_rect.height > 0
+               ? static_cast<float>(viewport.reference_size.height) /
+                     viewport.host_logical_rect.height
+               : 1.f;
+}
+#endif
+
 bool EngineTooling::set_focused_stage_samples(Engine& engine, std::uint64_t generation,
                                               core::StageTransformSamples samples,
                                               core::StageViewOverrides views,
