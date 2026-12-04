@@ -1,0 +1,254 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { app, BrowserWindow, ipcMain } = require('electron');
+
+// Real Electron / native WASM witness. The test parent server exists only in
+// this certification; both actual previews share the production loopback server.
+const scriptIndex = process.argv.findIndex((arg) => arg.endsWith('certify-builtin-viewport.cjs'));
+const root = path.resolve(
+  process.argv.slice(scriptIndex + 1).find((arg) => !arg.startsWith('--')) ||
+    path.join(__dirname, '../../build/web-editor-preview/apps/editor_preview'),
+);
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'noveltea-builtin-viewport-'));
+app.setPath('userData', scratch);
+app.commandLine.appendSwitch('use-gl', 'angle');
+app.commandLine.appendSwitch('use-angle', 'swiftshader');
+app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+process.env.NOVELTEA_ENGINE_PREVIEW_ROOT = root;
+
+async function run() {
+  const { build } = await import('vite');
+  const { default: react } = await import('@vitejs/plugin-react');
+  const editorRoot = path.join(__dirname, '..');
+  async function bundle(entry, format, external = []) {
+    const result = await build({
+      root: editorRoot,
+      configFile: false,
+      logLevel: 'error',
+      define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+      plugins: [react()],
+      resolve: { alias: { '@': path.join(editorRoot, 'src/renderer') } },
+      build: {
+        write: false,
+        minify: false,
+        lib: { entry, name: 'BuiltinViewportWitness', formats: [format] },
+        rollupOptions: { external },
+      },
+    });
+    const output = (Array.isArray(result) ? result.flatMap((r) => r.output) : result.output).filter(
+      (item) => item.type === 'chunk',
+    );
+    assert.equal(output.length, 1);
+    return output[0].code;
+  }
+  const mainModule = path.join(scratch, 'preview-server.cjs');
+  fs.writeFileSync(
+    mainModule,
+    await bundle(
+      path.join(editorRoot, 'src/main/engine-preview-server.ts'),
+      'cjs',
+      (id) => id === 'electron' || id.startsWith('node:'),
+    ),
+  );
+  const { EnginePreviewServer } = require(mainModule);
+  const preview = new EnginePreviewServer();
+  const parentBundle = await bundle(
+    path.join(__dirname, 'certify-builtin-viewport-host.tsx'),
+    'iife',
+  );
+  const preload = path.join(scratch, 'preload.cjs');
+  fs.writeFileSync(
+    preload,
+    await bundle(path.join(editorRoot, 'src/preload.ts'), 'cjs', ['electron']),
+  );
+  ipcMain.handle('noveltea:get-builtin-preview-session', (_event, scene) => {
+    assert.equal(scene, 'viewport-demo');
+    return preview.getBuiltinSession(scene);
+  });
+  const parent = http.createServer((req, res) => {
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+    if (req.url === '/bundle.js') {
+      res.setHeader('Content-Type', 'text/javascript');
+      return res.end(parentBundle);
+    }
+    res.setHeader('Content-Type', 'text/html');
+    res.end(`<!doctype html><style>
+      body{margin:0;background:#222;color:white;font:14px sans-serif}
+      [data-builtin-viewport-ready]{position:relative;width:640px;height:360px;overflow:hidden}
+      [data-builtin-viewport-ready]>div:first-child,[data-stage-viewport-input]{position:absolute;inset:0}
+      iframe{width:100%;height:100%;border:0}
+      [data-stage-viewport-input]{z-index:10}
+      [data-builtin-viewport-ready]>div:last-child:not([data-stage-viewport-input]){position:absolute;inset:0;pointer-events:none}
+      [data-builtin-viewport-ready="true"]>div:first-child{pointer-events:none}
+      </style><div id="host"></div><script src="/bundle.js"></script>`);
+  });
+  await new Promise((resolve) => parent.listen(0, '127.0.0.1', resolve));
+  const win = new BrowserWindow({
+    width: 900,
+    height: 720,
+    show: true,
+    webPreferences: { preload, contextIsolation: true, sandbox: true },
+  });
+  win.webContents.on('console-message', (details) => {
+    if (details.level === 'error' || details.level === 'warning') console.error(details.message);
+  });
+  const evaluate = (code) => win.webContents.executeJavaScript(code);
+  const wait = async (expression, label) => {
+    const end = Date.now() + 30000;
+    while (Date.now() < end) {
+      if (await evaluate(expression)) return;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error(
+      label +
+        ': ' +
+        (await evaluate('document.body.innerText + JSON.stringify(window.projectMessages || [])')),
+    );
+  };
+  try {
+    const start = Date.now();
+    await win.loadURL('http://127.0.0.1:' + parent.address().port);
+    await wait(
+      '!!document.querySelector(\'[data-builtin-viewport-ready="true"]\')',
+      'built-in native document admission',
+    );
+    const firstReadyMs = Date.now() - start;
+    const revision = () =>
+      evaluate(
+        'document.querySelector("[data-builtin-viewport-ready]").dataset.builtinViewportRevision',
+      );
+    const firstRevision = await revision();
+    const bounds = await evaluate(
+      '(() => { const r = document.querySelector("[data-stage-viewport-input]").getBoundingClientRect(); return {x:r.x,y:r.y,w:r.width,h:r.height}; })()',
+    );
+    const point = (x, y) => ({
+      x: Math.round(bounds.x + bounds.w * x),
+      y: Math.round(bounds.y + bounds.h * y),
+    });
+    const move = async (x, y) => {
+      win.webContents.sendInputEvent({ type: 'mouseMove', ...point(x, y) });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return evaluate('document.querySelector("[data-stage-viewport-input]").style.cursor');
+    };
+    // Seek a native hit on the initial selected box; the actual cursor comes
+    // back through the coalesced StageViewportInputSurface hover route.
+    let hit;
+    for (const y of [0.5, 0.45, 0.55, 0.4, 0.6]) {
+      for (const x of [0.5, 0.53, 0.47, 0.56, 0.44, 0.59, 0.41]) {
+        const cursor = await move(x, y);
+        if (cursor === 'move' || cursor === 'grab') {
+          hit = [x, y];
+          break;
+        }
+      }
+      if (hit) break;
+    }
+    assert.ok(hit, 'No native transform handle hit in the demo');
+    const from = point(...hit);
+    const to = point(hit[0] + 0.09, hit[1] + 0.025);
+    win.webContents.sendInputEvent({ type: 'mouseDown', ...from, button: 'left', clickCount: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    win.webContents.sendInputEvent({ type: 'mouseMove', ...to, modifiers: ['leftButtonDown'] });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    win.webContents.sendInputEvent({ type: 'mouseUp', ...to, button: 'left', clickCount: 1 });
+    await wait(
+      `document.querySelector("[data-builtin-viewport-ready]").dataset.builtinViewportRevision !== ${JSON.stringify(firstRevision)}`,
+      'real released transform revision',
+    );
+    assert.ok(await revision());
+    const transformedRevision = await revision();
+    const builtin = await preview.getBuiltinSession('viewport-demo');
+    const originalFrame = await evaluate('document.querySelector("iframe").src');
+    assert.ok(originalFrame.startsWith(builtin.origin));
+    const projectRoot = path.join(scratch, 'project');
+    fs.mkdirSync(projectRoot);
+    fs.writeFileSync(path.join(projectRoot, 'private.txt'), 'private');
+    preview.setProjectFilePath(path.join(projectRoot, 'project.yaml'));
+    const project = await preview.getSession();
+    assert.notEqual(builtin.origin, project.origin);
+    assert.equal(new URL(builtin.origin).port, new URL(project.origin).port);
+    await evaluate(`window.projectReady = false; window.projectMessages = [];
+      const frame = document.createElement('iframe');
+      frame.style.cssText = 'width:240px;height:135px';
+      frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+      frame.setAttribute('allow', 'cross-origin-isolated');
+      frame.src = ${JSON.stringify(project.url + '&audio=0&demo=none&noImgui=1')};
+      window.addEventListener('message', event => {
+        if (event.source === frame.contentWindow) window.projectMessages.push([event.origin,event.data?.type]);
+        if (event.source !== frame.contentWindow || event.origin !== ${JSON.stringify(project.origin)} ||
+          event.data?.type !== 'noveltea-preview-hello' ||
+          event.data?.sessionToken !== ${JSON.stringify(project.sessionToken)} || window.projectPort) return;
+        const channel = new MessageChannel();
+        window.projectPort = channel.port1;
+        channel.port1.onmessage = e => {
+          window.projectMessages.push(e.data.type);
+          if (e.data.type === 'ready') window.projectReady = true;
+        };
+        event.source.postMessage({ type:'noveltea-preview-connect', version:1, sessionToken:event.data.sessionToken }, event.origin, [channel.port2]);
+      });
+      document.body.append(frame);`);
+    await wait('window.projectReady', 'concurrent native Project host');
+    assert.equal(
+      (
+        await fetch(
+          builtin.origin + '/project-assets/private.txt?sessionToken=' + project.sessionToken,
+        )
+      ).status,
+      403,
+    );
+    await evaluate('document.querySelector("#visibility").click()');
+    await wait('!document.querySelector("[data-stage-viewport-input]")', 'hidden input surface');
+    await evaluate('document.querySelector("#visibility").click()');
+    await wait('!!document.querySelector("[data-stage-viewport-input]")', 'retained input surface');
+    assert.equal(await revision(), transformedRevision);
+    preview.setProjectFilePath(null);
+    assert.equal(
+      (
+        await fetch(
+          project.origin + '/project-assets/private.txt?sessionToken=' + project.sessionToken,
+        )
+      ).status,
+      403,
+    );
+    assert.equal(await evaluate('document.querySelector("iframe").src'), originalFrame);
+    await evaluate(
+      'Array.from(document.querySelectorAll("button")).find(b => b.textContent === "Reset").click()',
+    );
+    await wait(
+      '!!document.querySelector(\'[data-builtin-viewport-ready="true"]\')',
+      'reset native document',
+    );
+    assert.notEqual(await revision(), transformedRevision);
+    await evaluate('document.querySelector("#mount").click()');
+    await wait('!document.querySelector("[data-builtin-viewport]")', 'built-in host disposal');
+    console.log(
+      JSON.stringify({
+        firstReadyMs,
+        realGesture: true,
+        retainedRevision: true,
+        concurrentProjectHost: true,
+        projectRevocation: true,
+        hostDisposed: true,
+      }),
+    );
+  } finally {
+    win.destroy();
+    await preview.stop();
+    await new Promise((resolve) => parent.close(resolve));
+  }
+}
+
+app
+  .whenReady()
+  .then(run)
+  .then(
+    () => app.exit(0),
+    (error) => {
+      console.error(error);
+      app.exit(1);
+    },
+  );

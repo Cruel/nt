@@ -38,20 +38,27 @@ export class PreviewBuildMissingError extends Error {
 export class EnginePreviewServer {
   private server: Server | null = null;
   private session: EnginePreviewSession | null = null;
+  private builtinSession: EnginePreviewSession | null = null;
   private startPromise: Promise<EnginePreviewSession> | null = null;
   private previewRoot: string | null = null;
   private editorAssetsRoot: string | null = null;
   private projectRoot: string | null = null;
+  private projectSessionId: string | null = null;
   private projectGeneration = 0;
   private readonly runtimeAssets = new Map<string, readonly string[]>();
 
-  setProjectFilePath(projectFilePath: string | null | undefined): void {
+  setProjectFilePath(
+    projectFilePath: string | null | undefined,
+    projectSessionId: string | null = null,
+  ): void {
     const nextRoot = projectFilePath ? path.dirname(path.resolve(projectFilePath)) : null;
-    if (nextRoot !== this.projectRoot) {
+    if (nextRoot !== this.projectRoot || projectSessionId !== this.projectSessionId) {
       this.projectGeneration++;
       this.runtimeAssets.clear();
+      if (this.server && this.session) this.session = createSession(this.server);
     }
     this.projectRoot = nextRoot;
+    this.projectSessionId = projectSessionId;
   }
 
   /** Only main-owned prepared artifacts can register physical sources. The widget
@@ -106,7 +113,17 @@ export class EnginePreviewServer {
     return this.startPromise ?? this.start();
   }
 
+  async getBuiltinSession(scene: 'viewport-demo'): Promise<EnginePreviewSession> {
+    if (scene !== 'viewport-demo') throw new Error('Unknown built-in preview scene.');
+    await this.getSession();
+    if (!this.server) throw new Error('Engine preview server stopped.');
+    return (this.builtinSession ??= createSession(this.server, scene));
+  }
+
   shortcutFrameMode(url: string) {
+    // The demonstration owns its input; never forward Project shortcuts from it.
+    if (classifyPreviewShortcutFrame(url, this.builtinSession) !== 'unrelated')
+      return 'interactive';
     return classifyPreviewShortcutFrame(url, this.session);
   }
 
@@ -152,12 +169,47 @@ export class EnginePreviewServer {
         return;
       }
 
+      let url: URL;
       let pathname = '/';
       try {
-        pathname = decodeURIComponent(new URL(request.url, 'http://127.0.0.1').pathname);
+        url = new URL(request.url, 'http://127.0.0.1');
+        pathname = decodeURIComponent(url.pathname);
       } catch {
         response.writeHead(400).end('Bad request');
         return;
+      }
+
+      // Two browser origins on the same loopback listener. The application
+      // fixture must not inherit the Project iframe's same-origin authority.
+      const host = request.headers.host;
+      const builtin = !!this.builtinSession && host === new URL(this.builtinSession.origin).host;
+      const project = !!this.session && host === new URL(this.session.origin).host;
+      if (!builtin && !project) {
+        response.writeHead(403).end('Unknown preview origin');
+        return;
+      }
+      if (builtin) {
+        response.setHeader(
+          'Content-Security-Policy',
+          "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'",
+        );
+        response.setHeader('Referrer-Policy', 'no-referrer');
+        // The demo uses only the shared engine distribution. In particular,
+        // it has no editor-asset or Project-asset root to resolve against.
+        if (!['/', '/index.html', '/index.js', '/index.wasm', '/index.data'].includes(pathname)) {
+          response.writeHead(403).end('Resource is not part of the built-in preview');
+          return;
+        }
+      }
+      if (pathname === '/' || pathname === '/index.html') {
+        const session = builtin ? this.builtinSession : this.session;
+        if (
+          url.searchParams.get('sessionToken') !== session?.sessionToken ||
+          (builtin && url.searchParams.get('builtin') !== 'viewport-demo')
+        ) {
+          response.writeHead(403).end('Invalid preview capability');
+          return;
+        }
       }
 
       const assetPrefix = '/editor-assets/';
@@ -174,6 +226,11 @@ export class EnginePreviewServer {
 
       const projectAssetPrefix = '/project-assets/';
       if (pathname.startsWith(projectAssetPrefix)) {
+        response.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+        if (!project || url.searchParams.get('sessionToken') !== this.session?.sessionToken) {
+          response.writeHead(403).end('Invalid Project preview capability');
+          return;
+        }
         const preparedPrefix = `${projectAssetPrefix}__runtime-prepared/`;
         if (pathname.startsWith(preparedPrefix)) {
           const match = /^([a-f0-9]{32})\/(0|[1-9]\d*)$/u.exec(
@@ -223,6 +280,7 @@ export class EnginePreviewServer {
     const server = this.server;
     this.server = null;
     this.session = null;
+    this.builtinSession = null;
     this.startPromise = null;
     this.editorAssetsRoot = null;
     this.runtimeAssets.clear();
@@ -242,17 +300,17 @@ function safeRuntimeAssetPath(value: string): boolean {
   );
 }
 
-function createSession(server: Server): EnginePreviewSession {
+function createSession(server: Server, builtin?: 'viewport-demo'): EnginePreviewSession {
   const address = server.address();
   if (!address || typeof address === 'string') {
     throw new Error('Engine preview server did not expose a TCP port.');
   }
-  const origin = `http://127.0.0.1:${address.port}`;
+  const origin = `http://${builtin ? 'localhost' : '127.0.0.1'}:${address.port}`;
   const sessionToken = randomBytes(24).toString('base64url');
   return {
     origin,
     sessionToken,
-    url: `${origin}/?sessionToken=${encodeURIComponent(sessionToken)}${!app.isPackaged && process.env.NOVELTEA_STAGE_DRAG_TRACE === '1' ? '&stageDragTrace=1' : ''}`,
+    url: `${origin}/?sessionToken=${encodeURIComponent(sessionToken)}${builtin ? '&builtin=viewport-demo' : ''}${!app.isPackaged && process.env.NOVELTEA_STAGE_DRAG_TRACE === '1' ? '&stageDragTrace=1' : ''}`,
   };
 }
 

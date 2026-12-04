@@ -71,6 +71,7 @@ interface NovelTeaElectronApiContract {
   ): () => void;
   getEnginePreviewSession(projectSessionId: string): Promise<EnginePreviewSession>;
   reloadEnginePreview(projectSessionId: string): Promise<EnginePreviewSession>;
+  getBuiltinPreviewSession(scene: 'viewport-demo'): Promise<EnginePreviewSession>;
   createProject(request: CreateProjectRequest): Promise<SaveProjectResponse>;
   takePendingProjectImport(): Promise<
     import('./project-import-handoff').DesktopProjectImportRequest | null

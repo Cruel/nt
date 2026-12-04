@@ -3,7 +3,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import { EnginePreview } from '@/components/engine-preview';
 import { EnginePreviewHost } from '@/components/engine-preview-host';
-import { useEnginePreviewHost } from '@/hooks/use-engine-preview-host';
+import { useEnginePreviewHost, type EnginePreviewSource } from '@/hooks/use-engine-preview-host';
 import { usePreviewTransport } from '@/hooks/use-preview-transport';
 import type { StageViewportEditConfig, StageViewportInput } from '../../shared/preview-protocol';
 import { PRIMARY_PREVIEW_SESSION_ID } from '@/preview/preview-manager';
@@ -61,6 +61,7 @@ beforeEach(() => {
   usePreferencesStore.setState({ showPreviewFpsCounter: false });
   useProjectStore.setState({ projectSessionId: '11111111-1111-4111-8111-111111111111' });
   vi.mocked(window.noveltea.getEnginePreviewSession).mockClear();
+  vi.mocked(window.noveltea.getBuiltinPreviewSession).mockClear();
   vi.mocked(window.noveltea.reloadEnginePreview).mockClear();
   vi.mocked(window.noveltea.getEnginePreviewSession).mockResolvedValue({
     url: 'http://127.0.0.1:5000/?sessionToken=test-token',
@@ -86,6 +87,72 @@ async function renderConnectedPreview() {
   const { editorPort, previewPort } = await connectRenderedPreview(iframe);
   return { iframe, editorPort, previewPort };
 }
+
+describe('built-in preview host acquisition', () => {
+  it('rejects a delayed acquisition from a replaced source', async () => {
+    type Session = Awaited<ReturnType<typeof window.noveltea.getBuiltinPreviewSession>>;
+    let complete!: (value: Session) => void;
+    vi.mocked(window.noveltea.getBuiltinPreviewSession).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+    const { result, rerender } = renderHook(
+      ({ source }: { source: EnginePreviewSource }) =>
+        useEnginePreviewHost({ embedded: true, source }),
+      {
+        initialProps: {
+          source: { kind: 'builtin', scene: 'viewport-demo' } as EnginePreviewSource,
+        },
+      },
+    );
+    const old = result.current.loadSession;
+    const acquisition = old();
+    const rejection = expect(acquisition).rejects.toThrow('superseded');
+    rerender({ source: { kind: 'project' } });
+    await act(async () => {
+      await result.current.loadSession();
+    });
+    const project = result.current.session;
+    complete({
+      url: 'http://localhost:5000/?sessionToken=stale',
+      origin: 'http://localhost:5000',
+      sessionToken: 'stale',
+    });
+    await rejection;
+    expect(result.current.session).toBe(project);
+    await expect(old()).rejects.toThrow('superseded');
+  });
+
+  it('does not need or acquire a Project session, including across Project changes', async () => {
+    useProjectStore.setState({ projectSessionId: null });
+    const { result } = renderHook(() =>
+      useEnginePreviewHost({
+        embedded: true,
+        source: { kind: 'builtin', scene: 'viewport-demo' },
+      }),
+    );
+    await act(async () => {
+      await result.current.loadSession();
+    });
+    const session = result.current.session;
+    const iframeKey = result.current.iframeKey;
+    expect(session).not.toBeNull();
+    expect(window.noveltea.getBuiltinPreviewSession).toHaveBeenCalledWith('viewport-demo');
+    expect(window.noveltea.getEnginePreviewSession).not.toHaveBeenCalled();
+    act(() =>
+      useProjectStore.setState({ projectSessionId: '22222222-2222-4222-8222-222222222222' }),
+    );
+    expect(result.current.session).toBe(session);
+    expect(result.current.iframeKey).toBe(iframeKey);
+    await act(async () => {
+      await result.current.loadSession(true);
+    });
+    expect(window.noveltea.reloadEnginePreview).not.toHaveBeenCalled();
+    expect(result.current.iframeKey).toBe(iframeKey + 1);
+  });
+});
 
 async function connectRenderedPreview(iframe: HTMLIFrameElement, waitForWorkspaceReady = true) {
   await waitFor(() => {

@@ -10,7 +10,7 @@ interface FocusedCommandHarness {
   queuedCommands(): Record<string, unknown>[];
 }
 
-function createFocusedCommandHarness(): FocusedCommandHarness {
+function createFocusedCommandHarness(builtinViewportDemo = false): FocusedCommandHarness {
   const widget = fs.readFileSync(path.resolve('../web/widget.html'), 'utf8');
   const start = widget.indexOf('function isFocusedEditorDocumentCommand(');
   const end = widget.indexOf('\n    function rejectSupersededFocusedCommand', start);
@@ -25,6 +25,10 @@ function createFocusedCommandHarness(): FocusedCommandHarness {
     commandQueue: [] as Record<string, unknown>[],
     AbortController,
     drainCommands,
+    builtinViewportDemo,
+    builtinIdentity: 'builtin:viewport-demo:',
+    builtinStageId: 'viewport-demo',
+    failCommand: vi.fn(),
     enqueue: null as FocusedCommandHarness['enqueueCommand'] | null,
     stagingController: null as FocusedCommandHarness['stagingController'] | null,
     applySequence: null as FocusedCommandHarness['applySequence'] | null,
@@ -54,6 +58,41 @@ queuedCommands = () => [...commandQueue];`,
 }
 
 describe('preview widget focused command ingress', () => {
+  it('rejects Project, runtime and arbitrary asset commands on a built-in port', () => {
+    const harness = createFocusedCommandHarness(true);
+    for (const message of [
+      { type: 'runtime-reset' },
+      { type: 'runtime-load-compiled-project' },
+      { type: 'set-preview-mode', mode: 'runtime' },
+      {
+        type: 'apply-focused-editor-document',
+        document: {
+          kind: 'stage-preview',
+          projectInstanceId: 'project',
+          recordId: 'viewport-demo',
+          resources: [],
+        },
+      },
+      {
+        type: 'apply-focused-editor-document',
+        document: {
+          kind: 'stage-preview',
+          projectInstanceId: 'builtin:viewport-demo:local',
+          recordId: 'viewport-demo',
+          resources: [{ path: 'project:/private.txt' }],
+        },
+      },
+    ])
+      harness.enqueueCommand({ ...message, requestId: 'rejected', version: 1 });
+    expect(harness.queuedCommands()).toEqual([]);
+    harness.enqueueCommand({
+      type: 'set-preview-mode',
+      mode: 'stage',
+      requestId: 'stage',
+      version: 1,
+    });
+    expect(harness.queuedCommands().map((message) => message.requestId)).toEqual(['stage']);
+  });
   it('passes the native no-audio argument for visual-only preview hosts', () => {
     const widget = fs.readFileSync(path.resolve('../web/widget.html'), 'utf8');
     expect(widget).toContain("args.push('--no-audio')");

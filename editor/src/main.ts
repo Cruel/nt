@@ -78,6 +78,7 @@ import {
   prepareOpaqueVideoArgumentsSchema,
   previewExportedPackageArgumentsSchema,
   previewSessionArgumentsSchema,
+  builtinPreviewSessionArgumentsSchema,
   probeVideoTimelineArgumentsSchema,
   projectAssetIdentityArgumentsSchema,
   projectAssetPathsArgumentsSchema,
@@ -457,7 +458,9 @@ const nativeTestCatalogArgumentsSchema = {
 async function closeNativeEditorHandoff(): Promise<void> {
   const controller = nativeEditorHandoff?.current();
   if (controller) nativeEditorObservers.get(controller)?.close();
-  await nativeEditorHandoff?.close();
+  const closing = nativeEditorHandoff?.close();
+  enginePreviewServer.setProjectFilePath(null);
+  await closing;
 }
 const workingSourceExit = createNativeWorkingSourceExitGuard(
   async () => {
@@ -641,7 +644,11 @@ function rememberPreviewProjectRoot<
   Result extends { projectFilePath?: string; success?: boolean; ok?: boolean } | null | undefined,
 >(result: Result): Result {
   if (result && result.success !== false && result.ok !== false && result.projectFilePath) {
-    enginePreviewServer.setProjectFilePath(result.projectFilePath);
+    const root = activeProjectSessions.currentProjectRoot();
+    enginePreviewServer.setProjectFilePath(
+      root ? path.join(root, 'project.yaml') : null,
+      activeProjectSessions.currentSessionId(),
+    );
   }
   return result;
 }
@@ -1419,7 +1426,10 @@ void app.whenReady().then(async () => {
     (arguments_) => previewSessionArgumentsSchema.parse(arguments_),
     (projectSessionId) => {
       const projectRoot = activeProjectSessions.requireActiveProjectRoot(projectSessionId);
-      enginePreviewServer.setProjectFilePath(path.join(projectRoot, 'project.yaml'));
+      enginePreviewServer.setProjectFilePath(
+        path.join(projectRoot, 'project.yaml'),
+        projectSessionId,
+      );
       return enginePreviewServer.getSession();
     },
   );
@@ -1429,9 +1439,18 @@ void app.whenReady().then(async () => {
     (arguments_) => previewSessionArgumentsSchema.parse(arguments_),
     (projectSessionId) => {
       const projectRoot = activeProjectSessions.requireActiveProjectRoot(projectSessionId);
-      enginePreviewServer.setProjectFilePath(path.join(projectRoot, 'project.yaml'));
+      enginePreviewServer.setProjectFilePath(
+        path.join(projectRoot, 'project.yaml'),
+        projectSessionId,
+      );
       return enginePreviewServer.reload();
     },
+  );
+
+  guardedIpc.handle(
+    IPC_CHANNELS.GET_BUILTIN_PREVIEW_SESSION,
+    (arguments_) => builtinPreviewSessionArgumentsSchema.parse(arguments_),
+    (scene) => enginePreviewServer.getBuiltinSession(scene),
   );
 
   guardedIpc.handle(
@@ -1714,7 +1733,10 @@ void app.whenReady().then(async () => {
       );
       if (result.status !== 'prepared') return result;
       const projectRoot = activeProjectSessions.requireActiveProjectRoot(projectSessionId);
-      enginePreviewServer.setProjectFilePath(path.join(projectRoot, 'project.yaml'));
+      enginePreviewServer.setProjectFilePath(
+        path.join(projectRoot, 'project.yaml'),
+        projectSessionId,
+      );
       return {
         ...result,
         previewAssets: await enginePreviewServer.registerRuntimeAssets({

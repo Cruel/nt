@@ -1076,6 +1076,7 @@ export const runUiPlaybackSpecArgumentsSchema = z.tuple([
   shaderMaterialProjectWireSchema.nullable(),
 ]);
 export const previewSessionArgumentsSchema = z.tuple([projectSessionIdSchema]);
+export const builtinPreviewSessionArgumentsSchema = z.tuple([z.literal('viewport-demo')]);
 export const previewExportedPackageArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   z.string().min(1).max(MAX_PROJECT_PATH_LENGTH),

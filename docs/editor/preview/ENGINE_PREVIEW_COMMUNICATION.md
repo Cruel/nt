@@ -630,6 +630,43 @@ snapshot. Backend validation or resource failures are forwarded through `runtime
 
 ## Editor-Managed Authoring Previews
 
+### Application-owned viewport demonstration
+
+`BuiltinViewportPreview` is a lazy, independently mounted consumer of the
+ordinary `EnginePreviewHost`, `useEnginePreview`, native focused-document and
+Stage input paths. It does not claim a Project host-pool lease or primary Play
+session. The owning settings category mounts it on entry, passes visibility
+while retained, and unmounts it on exit. The initial candidate is active but
+visually concealed until the document and Edit configuration acknowledge.
+Hidden hosts use the ordinary native activity suspension; the existing FPS
+policy applies when visible. No idle-render optimization is introduced.
+
+The closed `builtin:viewport-demo` source uses the same engine distribution
+and HTTP listener as Project previews but a distinct origin and capability.
+The built-in document is a typed, resource-free World3D Stage with local
+`builtin:viewport-demo:<uuid>` identity. The wire field
+`projectInstanceId` identifies the focused document only; it does not grant
+Project session authority. Native picking, gizmos, camera controls, hover,
+speculative transforms and retirement are unchanged. A local destination
+queues released transforms in order, merging sparse values onto the last
+acknowledged node and sending certified StageTransformDelta messages. Reset
+invalidates outstanding local operations, clears overlays and reapplies the
+fixture before restoring the workspace camera. No Project CommandBus,
+undo, Save Unit, graph refresh, asset staging or authoring diagnostics are
+involved. Projection changes in the proof control also reset the temporary
+scene; the settings consumer can choose whether to expose that control.
+
+`editor/scripts/certify-builtin-viewport.cjs` runs the real Electron native
+preview witness against the supplied engine build. It checks no-Project
+admission, native pointer hover/drag and revision advance, a concurrent
+Project host on the same listener, capability revocation, retained
+visibility and disposal. Unit tests additionally delay delta acknowledgments
+and exercise reset/cancellation without a Project. Software-rendered
+Xvfb admission in the development witness was approximately 1.5–2.2 seconds;
+this is not a packaged hardware benchmark or a performance target.
+
+### Project Stage previews
+
 Stage record tabs use the focused `stage-preview` document route and a dedicated
 derived preview host, not the legacy Room WebGL renderer. The Layers tree
 distinguishes nodes authored directly in the Stage from Composition-owned

@@ -22,6 +22,9 @@
     const params = new URLSearchParams(window.location.search);
     const commandQueue = [];
     const sessionToken = params.get('sessionToken') || '';
+    const builtinViewportDemo = params.get('builtin') === 'viewport-demo';
+    const builtinStageId = 'viewport-demo';
+    const builtinIdentity = 'builtin:viewport-demo:';
     let port = null;
     let engineReady = false;
     let runtimeReady = false;
@@ -1151,9 +1154,57 @@ thead, tbody, tfoot {
     }
 
     function enqueueCommand(message) {
+      if (builtinViewportDemo && !isBuiltinViewportCommand(message)) {
+        failCommand(message, 'Command is not available in the built-in viewport.', { category: 'preview-command' });
+        return;
+      }
       prepareFocusedEditorDocumentCommand(message);
       commandQueue.push(message);
       void drainCommands();
+    }
+
+    function isBuiltinViewportCommand(message) {
+      const ownsStage = value => typeof value?.projectInstanceId === 'string' &&
+        value.projectInstanceId.startsWith(builtinIdentity) && value.recordId === builtinStageId;
+      switch (message?.type) {
+        case 'apply-focused-editor-document': {
+          const data = message.document?.data;
+          const stage = data?.stages?.[0];
+          const empty = value => Array.isArray(value) && value.length === 0;
+          const keysOnly = (value, keys) => value && typeof value === 'object' &&
+            Object.keys(value).every(key => keys.includes(key));
+          return ownsStage(message.document) && message.document.kind === 'stage-preview' &&
+            empty(message.document.resources) &&
+            keysOnly(data, ['schema', 'environment', 'stages', 'mounts', 'compositions', 'animations', 'layouts', 'shaderMaterials', 'motionTracks', 'sampleTimeMs']) &&
+            data.schema === 'noveltea.stage-preview' && Array.isArray(data.stages) && data.stages.length === 1 &&
+            keysOnly(stage, ['id', 'space', 'outputs', 'nodes']) &&
+            stage.id === builtinStageId && stage.space === 'world-3d' &&
+            Array.isArray(stage.nodes) && stage.nodes.every(node =>
+              keysOnly(node, ['id', 'transform', 'camera', 'mesh', 'motion']) &&
+              (!node.mesh || keysOnly(node.mesh, ['primitive', 'size', 'transparent']))) &&
+            data.mounts?.length === 1 && data.mounts[0] === builtinStageId &&
+            empty(data.compositions) && empty(data.animations) && empty(data.layouts) &&
+            keysOnly(data.shaderMaterials, ['schema', 'shaders', 'materials']) &&
+            Object.keys(data.shaderMaterials.shaders ?? {}).length === 0 &&
+            Object.keys(data.shaderMaterials.materials ?? {}).length === 0;
+        }
+        case 'apply-stage-transform-delta':
+          return ownsStage(message.delta);
+        case 'set-stage-viewport-edit':
+          return message.configuration === null || (ownsStage(message.configuration) &&
+            message.configuration.space === 'world-3d' &&
+            (message.configuration.ownerKind === undefined || message.configuration.ownerKind === 'stage-preview'));
+        case 'set-preview-mode':
+          return message.mode === 'stage';
+        case 'reset-stage-workspace-camera':
+        case 'finish-stage-viewport-drag':
+        case 'clear-stage-viewport-overlays':
+        case 'request-preview-state':
+        case 'set-engine-settings':
+          return true;
+        default:
+          return false;
+      }
     }
 
     function rejectSupersededFocusedCommand(message) {
@@ -1344,7 +1395,7 @@ thead, tbody, tfoot {
     }
 
     function projectAssetFetchUrl(projectRelativePath) {
-      return `/project-assets/${projectRelativePath.split('/').map((part) => encodeURIComponent(part)).join('/')}`;
+      return `/project-assets/${projectRelativePath.split('/').map((part) => encodeURIComponent(part)).join('/')}?sessionToken=${encodeURIComponent(sessionToken)}`;
     }
 
     function ensureFsDirectory(fs, directory) {
@@ -2497,6 +2548,7 @@ thead, tbody, tfoot {
         transportGeneration += 1;
         lastRuntimeDebugFingerprint = '';
         port.onmessage = function(event) {
+          if (builtinViewportDemo && event.data?.type === 'stage-viewport-input' && event.data.kind === 'drop') return;
           if (applyStageHostInput(event.data) || applyPreviewActivity(event.data) || applyPreviewWheelRouting(event.data)) return;
           enqueueCommand(event.data);
         };
@@ -2589,6 +2641,7 @@ thead, tbody, tfoot {
     window.addEventListener('message', (event) => {
       const data = event.data;
       if (!data || data.type !== 'noveltea-preview-connect') return;
+      if (event.source !== window.parent) return;
       if (!sessionToken || data.sessionToken !== sessionToken || data.version !== protocolVersion) return;
       const nextPort = event.ports && event.ports[0];
       if (nextPort) globalThis.NovelTeaPreviewBridge.setPort(nextPort);

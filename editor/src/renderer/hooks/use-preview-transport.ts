@@ -62,6 +62,7 @@ interface PreviewTransportOptions {
   onMessage: (message: PreviewToEditorMessage) => void | boolean;
   onError: (message: string) => void;
   timeoutMs?: number;
+  measureProjectViewport?: boolean;
 }
 
 export function usePreviewTransport({
@@ -71,6 +72,7 @@ export function usePreviewTransport({
   onMessage,
   onError,
   timeoutMs = 5000,
+  measureProjectViewport = true,
 }: PreviewTransportOptions) {
   const portRef = useRef<MessagePort | null>(null);
   const pendingRef = useRef(new Map<string, PendingRequest>());
@@ -149,6 +151,7 @@ export function usePreviewTransport({
       const channel = new MessageChannel();
       portRef.current = channel.port1;
       channel.port1.onmessage = (portEvent) => {
+        if (portRef.current !== channel.port1) return;
         const message = portEvent.data;
         if (
           isRecord(message) &&
@@ -326,6 +329,7 @@ export function usePreviewTransport({
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener('message', handleMessage);
+      cleanupPort();
     };
   }, [cleanupPort, iframeRef, session, timeoutMs, publishStageConfiguration]);
 
@@ -559,7 +563,7 @@ export function usePreviewTransport({
         const startedAt = performance.now();
         try {
           await send({ type: 'set-stage-viewport-edit', configuration: next });
-          if (next)
+          if (next && measureProjectViewport)
             measureProjectEdit('stage-edit-configure', startedAt, {
               path: `/stages/${next.recordId}`,
               sequence,
@@ -615,6 +619,7 @@ export function usePreviewTransport({
       stageInputConfiguration,
       subscribeStageInputConfiguration,
       sendStageInput,
+      measureProjectViewport,
     ],
   );
 }

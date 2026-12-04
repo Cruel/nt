@@ -25,12 +25,14 @@ export function StageViewportInputSurface({
   controller,
   routeId,
   ownerTabId,
+  onToolShortcut,
   visible,
   activate,
 }: {
   controller: EnginePreviewController;
   routeId: string;
-  ownerTabId: string;
+  ownerTabId?: string;
+  onToolShortcut?: (tool: string) => void;
   visible: boolean;
   activate: () => void;
 }) {
@@ -48,6 +50,8 @@ export function StageViewportInputSurface({
   const ref = useRef<HTMLDivElement>(null);
   const activateRef = useRef(activate);
   activateRef.current = activate;
+  const shortcutRef = useRef(onToolShortcut);
+  shortcutRef.current = onToolShortcut;
   const sendStageInput = controller.sendStageInput;
   const active = visible && configuration?.routeId === routeId;
   const ownerIdentity = active
@@ -345,7 +349,8 @@ export function StageViewportInputSurface({
       stop(event);
       if (event.repeat) return;
       if (command === 'stage-frame') send({ kind: 'frame' });
-      else
+      else if (shortcutRef.current) shortcutRef.current(command.slice('stage-'.length));
+      else if (ownerTabId)
         window.dispatchEvent(
           new CustomEvent('noveltea:stage-tool', {
             detail: { tabId: ownerTabId, tool: command.slice('stage-'.length) },

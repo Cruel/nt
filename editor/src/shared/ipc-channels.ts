@@ -36,6 +36,7 @@ export const IPC_CHANNELS = {
   TERMINAL_NOTIFICATION_CLICK: 'noveltea:terminal-notification-click',
   GET_ENGINE_PREVIEW_SESSION: 'noveltea:get-engine-preview-session',
   RELOAD_ENGINE_PREVIEW: 'noveltea:reload-engine-preview',
+  GET_BUILTIN_PREVIEW_SESSION: 'noveltea:get-builtin-preview-session',
   OPEN_PROJECT: 'noveltea:open-project',
   READ_REPAIR_CANDIDATE: 'noveltea:read-repair-candidate',
   SAVE_REPAIR_CANDIDATE: 'noveltea:save-repair-candidate',
