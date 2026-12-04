@@ -277,7 +277,12 @@ resolve_composition_signal(const CompositionContract& contract, const Compositio
                 return fail(composition_pointer_child(p, "input"), "Invalid signal input binding");
             value = &effective->second;
         }
-        if (auto checked = validate_composition_value(field->second, *value, p, assets); !checked)
+        if (auto checked = validate_composition_value(
+                field->second, *value,
+                composition_pointer_child(
+                    p, std::holds_alternative<CompositionValue>(source) ? "literal" : "input"),
+                assets);
+            !checked)
             return Result<CompositionInputs, Diagnostics>::failure(std::move(checked.error()));
         result.emplace(name, normalized(field->second, *value));
     }

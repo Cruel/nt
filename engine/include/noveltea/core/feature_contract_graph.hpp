@@ -52,6 +52,11 @@ public:
     [[nodiscard]] const FeatureClosure& package_inclusion() const { return m_declared; }
     [[nodiscard]] Result<FeatureClosure, Diagnostics>
     mandatory_readiness(std::span<const StageMount> mounted) const;
+    // Exact published/candidate occurrence roots, including resolved Composition overrides.
+    [[nodiscard]] Result<FeatureClosure, Diagnostics>
+    mounted_readiness(const StageSnapshot& snapshot) const;
+    [[nodiscard]] Result<FeatureClosure, Diagnostics>
+    mounted_residency(const StageSnapshot* candidate, const StageSnapshot* predecessor) const;
     [[nodiscard]] Result<FeatureClosure, Diagnostics>
     speculative_prefetch(std::span<const StageId> predicted) const;
     [[nodiscard]] Result<FeatureClosure, Diagnostics>
@@ -76,6 +81,9 @@ private:
     std::map<FeatureDependency, Node> m_nodes;
     FeatureClosure m_declared;
     std::map<StageId, FeatureClosure> m_effective_stages;
+    std::map<CompositionId, std::set<FeatureDependency>> m_composition_signal_roots;
+    std::map<CompositionId, CompositionContract> m_composition_contracts;
+    std::optional<CompositionAssetKinds> m_asset_kinds;
 
     [[nodiscard]] Result<FeatureClosure, Diagnostics>
     closure(std::span<const FeatureDependency> roots) const;

@@ -281,8 +281,11 @@ Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
 class StageExpansion {
 public:
     StageExpansion(const SpatialDefinitions& definitions, std::optional<StageSpace> space,
-                   const CompositionAssetKinds* assets = nullptr)
-        : m_definitions(definitions), m_space(space), m_assets(assets)
+                   const CompositionAssetKinds* assets = nullptr,
+                   const StageMountKey* mount = nullptr,
+                   const CompositionDesiredInputs* desired = nullptr)
+        : m_definitions(definitions), m_space(space), m_assets(assets), m_mount(mount),
+          m_desired(desired)
     {
     }
 
@@ -316,14 +319,15 @@ public:
         return Result<std::vector<ExpandedNode>, Diagnostics>::success(std::move(m_nodes));
     }
 
-    Result<void, Diagnostics> validate_composition(const Composition& composition)
+    Result<void, Diagnostics> validate_composition(const Composition& composition,
+                                                   const CompositionInputs& overrides)
     {
         const auto path = record_path(m_definitions.compositions, composition.id, "compositions");
         auto contract = validate_composition_contract(composition.contract, path, m_assets);
         if (!contract)
             return contract;
-        auto inputs =
-            resolve_composition_inputs(composition.contract, {}, {}, path + "/inputs", m_assets);
+        auto inputs = resolve_composition_inputs(composition.contract, {}, overrides,
+                                                 path + "/inputs", m_assets);
         if (!inputs)
             return Result<void, Diagnostics>::failure(inputs.error());
         std::map<std::string, std::size_t> handle_bindings;
@@ -445,12 +449,60 @@ private:
             auto checked = validate_stage_node(effective, m_space);
             if (!checked) {
                 m_errors = std::move(checked.error());
+                for (auto& diagnostic : m_errors)
+                    if (diagnostic.json_pointer.empty())
+                        diagnostic.json_pointer = node_path;
                 return false;
+            }
+            if (effective.motion && effective.motion->track) {
+                const auto track = m_definitions.motion_tracks.find(*effective.motion->track);
+                if (track == m_definitions.motion_tracks.end()) {
+                    m_errors.push_back(Diagnostic{.code = "motion.missing_track",
+                                                  .message = "Unknown selected Motion Track",
+                                                  .json_pointer = node_path + "/motion/track"});
+                    return false;
+                }
+                for (std::size_t marker_index = 0; marker_index < track->second.markers.size();
+                     ++marker_index) {
+                    const auto& marker = track->second.markers[marker_index];
+                    if (!marker.signal)
+                        continue;
+                    const auto signal_path =
+                        record_path(m_definitions.motion_tracks, track->first, "motionTracks") +
+                        "/markers/" + std::to_string(marker_index) + "/signal";
+                    if (!contract) {
+                        m_errors.push_back(
+                            Diagnostic{.code = "composition.signal_owner",
+                                       .message = "Signal marker requires a Composition owner",
+                                       .json_pointer = signal_path});
+                        return false;
+                    }
+                    auto payload = resolve_composition_signal(*contract, inputs, *marker.signal,
+                                                              signal_path, m_assets);
+                    if (!payload) {
+                        m_errors = std::move(payload.error());
+                        return false;
+                    }
+                }
             }
             auto path = prefix;
             path.push_back(node.id);
             const auto index = m_nodes.size();
             auto overrides = effective.inputs;
+            CompositionInputs desired;
+            if (m_mount && m_desired) {
+                const auto found = m_desired->find(StageNodeKey{*m_mount, {instances, path}});
+                if (found != m_desired->end()) {
+                    if (!effective.composition || !instances.empty()) {
+                        m_errors.push_back(Diagnostic{
+                            .code = "composition.invalid_desired_target",
+                            .message = "Desired inputs require a public Stage Composition mount",
+                            .json_pointer = node_path + "/inputs"});
+                        return false;
+                    }
+                    desired = found->second;
+                }
+            }
             m_nodes.push_back({{instances, path}, {record, path}, parent, &node, std::move(bound)});
             if (node.composition) {
                 if (instances.size() >= max_composition_depth)
@@ -465,8 +517,8 @@ private:
                                  "Unknown Composition: " + node.composition->text());
                 auto nested_instances = instances;
                 nested_instances.push_back(path);
-                auto resolved = resolve_composition_inputs(found->second.contract, overrides, {},
-                                                           node_path + "/inputs", m_assets);
+                auto resolved = resolve_composition_inputs(
+                    found->second.contract, overrides, desired, node_path + "/inputs", m_assets);
                 if (!resolved) {
                     m_errors = std::move(resolved.error());
                     return false;
@@ -489,6 +541,8 @@ private:
     const SpatialDefinitions& m_definitions;
     std::optional<StageSpace> m_space;
     const CompositionAssetKinds* m_assets;
+    const StageMountKey* m_mount;
+    const CompositionDesiredInputs* m_desired;
     std::set<CompositionId> m_active_compositions;
     std::vector<ExpandedNode> m_nodes;
     Diagnostics m_errors;
@@ -591,9 +645,11 @@ Result<void, Diagnostics> validate_stage_definition(const SpatialDefinitions& de
 
 Result<void, Diagnostics> validate_composition_definition(const SpatialDefinitions& definitions,
                                                           const Composition& composition,
-                                                          const CompositionAssetKinds* assets)
+                                                          const CompositionAssetKinds* assets,
+                                                          const CompositionInputs& overrides)
 {
-    return StageExpansion(definitions, std::nullopt, assets).validate_composition(composition);
+    return StageExpansion(definitions, std::nullopt, assets)
+        .validate_composition(composition, overrides);
 }
 
 Result<void, Diagnostics> visit_effective_stage_nodes(const SpatialDefinitions& definitions,
@@ -801,6 +857,13 @@ StageOccurrences::prepare(const SpatialDefinitions& definitions,
                           const std::vector<StageMount>& mounts,
                           const std::map<StageMountKey, Stage>& resolved) const
 {
+    return prepare_with_composition_inputs(definitions, mounts, resolved, {});
+}
+
+Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition_inputs(
+    const SpatialDefinitions& definitions, const std::vector<StageMount>& mounts,
+    const std::map<StageMountKey, Stage>& resolved, const CompositionDesiredInputs& desired) const
+{
     StageSnapshot next;
     decltype(m_keys) keys;
     decltype(m_indices) indices;
@@ -817,7 +880,9 @@ StageOccurrences::prepare(const SpatialDefinitions& definitions,
             return fail<StageOccurrences>("spatial.missing_stage",
                                           "Unknown Stage: " + mount.stage.text());
         const auto& stage = *definition;
-        auto expanded = StageExpansion(definitions, stage.space).expand(stage);
+        auto expanded = StageExpansion(definitions, stage.space, nullptr, &mount.key,
+                                       desired.empty() ? nullptr : &desired)
+                            .expand(stage);
         if (!expanded)
             return Result<StageOccurrences, Diagnostics>::failure(std::move(expanded.error()));
         MountedStage mounted{mount.key,           stage.id, stage.space, {}, stage.outputs,
@@ -864,6 +929,13 @@ StageOccurrences::prepare(const SpatialDefinitions& definitions,
         next.stages.push_back(std::move(mounted));
     }
     next.motion_tracks = definitions.motion_tracks;
+    for (const auto& [key, inputs] : desired) {
+        (void)inputs;
+        if (!keys.contains(key))
+            return fail<StageOccurrences>(
+                "composition.invalid_desired_target",
+                "Desired Composition inputs reference an unmounted Stage Node");
+    }
     StageOccurrences candidate;
     candidate.m_snapshot = std::move(next);
     candidate.m_keys = std::move(keys);

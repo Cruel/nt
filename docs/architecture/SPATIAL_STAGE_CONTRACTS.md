@@ -140,9 +140,16 @@ Composition can bind local fields through `bindings`, for example
 `{ "transform.position": "offset", "inputs.tint": "accent" }`. The latter
 forwards a parent input to a nested mount's declared input. Desired overrides take
 precedence over authored mount values, which take precedence over defaults.
+The occurrence registry's `prepare_with_composition_inputs` takes candidate-scoped
+desired values keyed by public Stage mount node address. It rejects stale and private
+targets and preserves committed occurrence identity; the Feature Contract graph
+checks the resulting candidate snapshot before publication.
 Private descendant paths are not writable through this contract. Signal emissions
 name a declared signal and construct each payload field with either
 `{ literal: value }` or `{ input: name }`.
+Resource-valued inputs and signal literals use an explicit typed authoring reference,
+for example `{ $ref: { collection: assets, id: portrait } }`, so that a string
+input is never mistaken for a resource reference.
 
 The same closure supports validation and package inclusion (all declared Stage and
 Composition roots), mandatory readiness (mounted roots), speculative prefetch (predicted

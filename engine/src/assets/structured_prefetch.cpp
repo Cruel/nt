@@ -720,17 +720,6 @@ struct StructuredAssetDependencyIndex::Impl {
         }
     }
 
-    std::vector<core::StageMount> authored_mounts(const core::StageSnapshot* snapshot) const
-    {
-        std::vector<core::StageMount> mounts;
-        const auto* spatial = package->project().spatial();
-        if (snapshot && spatial)
-            for (const auto& stage : snapshot->stages)
-                if (spatial->stages.contains(stage.stage))
-                    mounts.push_back({stage.key, stage.stage});
-        return mounts;
-    }
-
     void append_spatial_resources(DescriptorAccumulator& output,
                                   core::Result<core::FeatureClosure, core::Diagnostics> closure,
                                   core::Diagnostics& diagnostics) const
@@ -1039,9 +1028,7 @@ MandatoryAssetDependencyClosure MandatoryAssetDependencyCollector::collect_spati
     if (const auto* graph = impl.package->project().feature_contract()) {
         std::map<CacheIdentity, SeenDescriptorState> seen;
         DescriptorAccumulator output(&seen);
-        impl.append_spatial_resources(output,
-                                      graph->residency({}, impl.authored_mounts(candidate),
-                                                       impl.authored_mounts(predecessor)),
+        impl.append_spatial_resources(output, graph->mounted_residency(candidate, predecessor),
                                       result.diagnostics);
         result.requests = output.take();
     }
@@ -1063,29 +1050,28 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
             const auto* graph = project.feature_contract();
             if (graph)
                 m_index.m_impl->append_spatial_resources(
-                    current,
-                    graph->mandatory_readiness(
-                        m_index.m_impl->authored_mounts(snapshot->stages.get())),
-                    current_diagnostics);
+                    current, graph->mounted_readiness(*snapshot->stages), current_diagnostics);
             std::set<core::FeatureDependency> demand;
             // The graph supplies resource closure. Occurrence attachments supply
             // realization details such as alpha coverage and owner visibility.
-            const auto append_application =
-                [&](const core::compiled::MaterialApplication& material) {
-                    if (graph) {
-                        demand.insert(material.material);
-                        for (const auto& texture : material.textures)
-                            demand.insert(texture.source);
-                        return;
-                    }
-                    m_index.m_impl->append_material(current, material.material, current_diagnostics,
-                                                    "mounted Stage Material");
+            const auto append_application = [&](const core::compiled::MaterialApplication& material,
+                                                bool authored) {
+                if (graph && authored) {
+                    demand.insert(material.material);
                     for (const auto& texture : material.textures)
-                        m_index.m_impl->append_asset(
-                            current, texture.source, core::compiled::AssetKind::Image,
-                            current_diagnostics, "mounted Stage Material texture");
-                };
+                        demand.insert(texture.source);
+                    return;
+                }
+                m_index.m_impl->append_material(current, material.material, current_diagnostics,
+                                                "mounted Stage Material");
+                for (const auto& texture : material.textures)
+                    m_index.m_impl->append_asset(
+                        current, texture.source, core::compiled::AssetKind::Image,
+                        current_diagnostics, "mounted Stage Material texture");
+            };
             for (const auto& stage : snapshot->stages->stages) {
+                const bool authored =
+                    project.spatial() && project.spatial()->stages.contains(stage.stage);
                 // A mounted but hidden Room/Scene need not realize a second set
                 // of resources. A Render Surface output is a producer, not a
                 // hidden viewport.
@@ -1105,7 +1091,7 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                     if (!shown)
                         continue;
                     if (node.flatten_material)
-                        append_application(*node.flatten_material);
+                        append_application(*node.flatten_material, authored);
                     const bool sample_alpha =
                         std::ranges::any_of(node.attachments, [](const auto& attachment) {
                             const auto* region = std::get_if<core::InputRegion>(&attachment);
@@ -1118,7 +1104,7 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                                                               current_diagnostics,
                                                               "mounted Stage Visual", sample_alpha);
                             if (visual->material)
-                                append_application(*visual->material);
+                                append_application(*visual->material, authored);
                             // Stage lowering carries every Character choreography sample
                             // as a Sprite track. Pin replacement resources before any
                             // automatic or finite track can become active.
@@ -1129,7 +1115,7 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                                             current, *frame.source, current_diagnostics,
                                             "mounted Stage Sprite track", sample_alpha);
                                     if (frame.material)
-                                        append_application(*frame.material);
+                                        append_application(*frame.material, authored);
                                 }
                         } else if (const auto* region =
                                        std::get_if<core::InputRegion>(&attachment)) {
@@ -1144,14 +1130,14 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                                                           current_diagnostics,
                                                           "mounted Stage LayoutSurface");
                             if (layout->material)
-                                append_application(*layout->material);
+                                append_application(*layout->material, authored);
                         } else if (const auto* mesh = std::get_if<core::Mesh>(&attachment)) {
                             if (mesh->texture)
                                 m_index.m_impl->append_asset(
                                     current, *mesh->texture, core::compiled::AssetKind::Image,
                                     current_diagnostics, "mounted Stage Mesh texture");
                             if (mesh->material)
-                                append_application(*mesh->material);
+                                append_application(*mesh->material, authored);
                         }
                     }
                 }

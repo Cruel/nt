@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { entityIdSchema } from './authoring-common';
-import { assetRefSchema, animationRefSchema, materialRefSchema } from './authoring-flow';
 
 const finite = z.number().finite();
 const positive = finite.positive();
@@ -44,23 +43,8 @@ export const motionTrackRefSchema = z
   })
   .strict();
 
-export function compositionContractSchemas<
-  A extends z.ZodType,
-  N extends z.ZodType,
-  M extends z.ZodType,
-  T extends z.ZodType,
->(asset: A, animation: N, material: M, motionTrack: T) {
-  const value = z.union([
-    z.boolean(),
-    finite,
-    z.string(),
-    vec2,
-    vec3,
-    asset,
-    animation,
-    material,
-    motionTrack,
-  ]);
+function compositionContractSchemas<R extends z.ZodType>(reference: R) {
+  const value = z.union([z.boolean(), finite, z.string(), vec2, vec3, reference]);
   const declaration = z
     .object({
       ...compositionTypeFields,
@@ -90,17 +74,21 @@ export function compositionContractSchemas<
       .strict(),
   };
 }
-export const compositionSchemas = compositionContractSchemas(
-  assetRefSchema,
-  animationRefSchema,
-  materialRefSchema,
-  motionTrackRefSchema,
-);
+// Unlike statically collection-qualified fields, these values need their
+// explicit collection discriminator in YAML. A bare string is a literal.
+const compositionResourceReference = z
+  .object({
+    $ref: z
+      .object({
+        collection: z.enum(['assets', 'animations', 'materials', 'motion-tracks']),
+        id: entityIdSchema,
+      })
+      .strict(),
+  })
+  .strict();
+export const compositionSchemas = compositionContractSchemas(compositionResourceReference);
 const wireRef = <T extends string>(kind: T) =>
   z.object({ kind: z.literal(kind), id: entityIdSchema }).strict();
 export const compiledCompositionSchemas = compositionContractSchemas(
-  wireRef('asset'),
-  wireRef('animation'),
-  wireRef('material'),
-  wireRef('motion-track'),
+  z.union([wireRef('asset'), wireRef('animation'), wireRef('material'), wireRef('motion-track')]),
 );

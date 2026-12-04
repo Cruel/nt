@@ -21,7 +21,7 @@ int main(int argc, char** argv)
             R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"camera","camera":{"projection":"perspective-3d","fovDeg":50}},{"id":"instance","composition":"lantern","children":[{"id":"light","visual":{"kind":"image","image":"sprite"}}]}]}})");
         const auto composition = noveltea::authoring::validate_spatial_source(
             "compositions",
-            R"({"id":"lantern","label":"Lantern","data":{"nodes":[{"id":"body","mesh":{"primitive":"box","size":[1,1,1]}}]}})");
+            R"({"id":"lantern","label":"Lantern","data":{"inputs":{"title":{"type":"string","default":"hello"},"image":{"type":"asset","allowedKinds":["image"],"default":{"$ref":{"collection":"assets","id":"sprite"}}}},"nodes":[{"id":"body","mesh":{"primitive":"box","size":[1,1,1]}}]}})");
         const auto invalid_stage = noveltea::authoring::validate_spatial_source(
             "stages",
             R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"bad","mesh":{"primitive":"sphere"}}]}})");

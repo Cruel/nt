@@ -211,6 +211,10 @@ struct StageMount {
     StageId stage;
 };
 
+// Candidate-scoped public input overrides. Session/Flow ownership and persistence
+// are separate; callers pass only keys admitted for the candidate's mounted Stages.
+using CompositionDesiredInputs = std::map<StageNodeKey, CompositionInputs>;
+
 struct RoomStageMount {
     StageMountSlotId slot;
     StageId stage;
@@ -507,10 +511,9 @@ inline constexpr std::size_t max_expanded_stage_nodes = 65536;
 validate_stage_node(const StageNode& node, std::optional<StageSpace> space = std::nullopt);
 [[nodiscard]] Result<void, Diagnostics>
 validate_stage_definition(const SpatialDefinitions& definitions, const Stage& stage);
-[[nodiscard]] Result<void, Diagnostics>
-validate_composition_definition(const SpatialDefinitions& definitions,
-                                const Composition& composition,
-                                const CompositionAssetKinds* assets = nullptr);
+[[nodiscard]] Result<void, Diagnostics> validate_composition_definition(
+    const SpatialDefinitions& definitions, const Composition& composition,
+    const CompositionAssetKinds* assets = nullptr, const CompositionInputs& overrides = {});
 using EffectiveStageNodeVisitor = std::function<void(const StageNode&, const CompositionInputs&)>;
 [[nodiscard]] Result<void, Diagnostics>
 visit_effective_stage_nodes(const SpatialDefinitions& definitions, const Stage& stage,
@@ -534,6 +537,11 @@ public:
     [[nodiscard]] Result<StageOccurrences, Diagnostics>
     prepare(const SpatialDefinitions& definitions, const std::vector<StageMount>& mounts,
             const std::map<StageMountKey, Stage>& resolved = {}) const;
+    [[nodiscard]] Result<StageOccurrences, Diagnostics>
+    prepare_with_composition_inputs(const SpatialDefinitions& definitions,
+                                    const std::vector<StageMount>& mounts,
+                                    const std::map<StageMountKey, Stage>& resolved,
+                                    const CompositionDesiredInputs& desired) const;
     // Borrowed nodes are invalidated by successful recomposition; retain IDs instead.
     [[nodiscard]] const MountedStageNode* resolve(StageOccurrenceId occurrence) const;
     [[nodiscard]] const MountedStageNode* resolve(const StageNodeKey& key) const;

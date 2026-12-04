@@ -465,6 +465,10 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     original_inner = inner.read_text()
     outer_path = compositions / 'outer.yaml'
     original_outer = outer_path.read_text()
+    if compiler_identity:
+        phase_one_package = root / 'phase-one-composition.ntpkg'
+        envelope('--project', str(spatial), 'package', 'export', '--output',
+                 str(phase_one_package), timeout=180)
     inner.write_text(box.replace('  nodes:', '  inputs: {}\n  signals: {}\n  nodes:'))
     envelope('--project', str(spatial), 'validate')
     if compiler_identity:
@@ -474,22 +478,32 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     inner.write_text(box.replace(
         '  nodes:',
         '  inputs:\n    shown: {type: boolean, default: true}\n'
+        '    title: {type: string, default: hello}\n'
+        '    image:\n      type: asset\n      allowedKinds: [image]\n'
+        '      default: {$ref: {collection: assets, id: stress-image-1}}\n'
         '  signals: {selected: {shown: {type: boolean}}}\n  nodes:'
     ).replace('      mesh:', '      bindings: {visible: shown}\n      mesh:'))
     outer_path.write_text(
         'id: outer\nlabel: Outer\ndata:\n  nodes:\n    - id: inner\n'
         '      composition: inner\n      inputs: {shown: false}\n')
     envelope('--project', str(spatial), 'validate')
+    envelope('--project', str(spatial), 'fmt')
+    envelope('--project', str(spatial), 'validate')
     if compiler_identity:
         typed_package = root / 'typed-composition-contract.ntpkg'
         envelope('--project', str(spatial), 'package', 'export', '--output',
                  str(typed_package), timeout=180)
-        with zipfile.ZipFile(empty_package) as empty, zipfile.ZipFile(typed_package) as typed:
+        with (zipfile.ZipFile(phase_one_package) as phase_one,
+              zipfile.ZipFile(empty_package) as empty, zipfile.ZipFile(typed_package) as typed):
             empty_game = json.loads(empty.read('game'))
             typed_game = json.loads(typed.read('game'))
+            assert json.loads(phase_one.read('game'))['saveContract'] == empty_game['saveContract']
             assert empty_game['saveContract'] != typed_game['saveContract']
             assert 'inputs' not in next(c for c in empty_game['compositions'] if c['id'] == 'inner')
-            assert next(c for c in typed_game['compositions'] if c['id'] == 'inner')['inputs']['shown']['default'] is True
+            inputs = next(c for c in typed_game['compositions'] if c['id'] == 'inner')['inputs']
+            assert inputs['shown']['default'] is True
+            assert inputs['title']['default'] == 'hello'
+            assert inputs['image']['default'] == {'kind': 'asset', 'id': 'stress-image-1'}
     outer_path.write_text(outer_path.read_text().replace('shown: false', 'private: false'))
     failed = envelope('--project', str(spatial), 'validate', code=4)
     assert any('/inputs/private' in diagnostic.get('path', '')

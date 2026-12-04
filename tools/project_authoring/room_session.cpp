@@ -598,6 +598,11 @@ void compact_spatial_reference(Json& value, std::string_view family)
 
 void compact_spatial_fields(Json& value, std::string_view field, bool room_mount)
 {
+    // Composition values are polymorphic, even when an input or payload field
+    // happens to have the same name as a statically typed spatial reference.
+    if (!room_mount &&
+        (field == "inputs" || field == "signals" || field == "signal" || field == "bindings"))
+        return;
     if (room_mount) {
         if (field == "stage")
             compact_spatial_reference(value, "stages");
@@ -7610,7 +7615,18 @@ RoomSessionResult RoomSession::patch(std::uint64_t expected_working_revision,
                 const bool spatial_node =
                     (record_family_ == "stages" || record_family_ == "compositions") &&
                     (concrete.path == "/data/nodes" || concrete.path.starts_with("/data/nodes/"));
-                if (room_mount || spatial_node) {
+                const auto contract_value = [](std::string_view path) {
+                    for (const auto key : {"/inputs", "/signals", "/signal", "/bindings"}) {
+                        const auto position = path.find(key);
+                        if (position != std::string_view::npos) {
+                            const auto end = position + std::string_view(key).size();
+                            if (end == path.size() || path[end] == '/')
+                                return true;
+                        }
+                    }
+                    return false;
+                };
+                if (room_mount || (spatial_node && !contract_value(concrete.path))) {
                     auto replacement = Json::parse(concrete.value_json);
                     compact_spatial_fields(replacement,
                                            concrete.path.substr(concrete.path.rfind('/') + 1),

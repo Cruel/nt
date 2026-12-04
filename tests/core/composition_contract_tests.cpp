@@ -86,6 +86,8 @@ TEST_CASE("Composition graph includes declared alternatives but mounts use effec
     const auto fallback = id<AssetId>("fallback");
     const auto selected = id<AssetId>("selected");
     const auto alternate = id<AssetId>("alternate");
+    const auto unadmitted = id<AssetId>("unadmitted");
+    const auto audio = id<AssetId>("audio");
     const CompositionInputType image{.kind = CompositionInputKind::Asset,
                                      .allowed_kinds = {compiled::AssetKind::Image}};
     StageNode leaf{.id = id<StageNodeId>("visual")};
@@ -99,18 +101,27 @@ TEST_CASE("Composition graph includes declared alternatives but mounts use effec
     Composition outer{outer_id, {nested}};
     outer.contract.inputs.emplace("image", CompositionInput{image, fallback});
     definitions.compositions.emplace(outer_id, outer);
+    const auto audio_component = id<CompositionId>("audio-component");
+    Composition audio_contract{audio_component, {}};
+    audio_contract.contract.inputs.emplace(
+        "audio",
+        CompositionInput{{CompositionInputKind::Asset, {}, {compiled::AssetKind::Audio}}, audio});
+    definitions.compositions.emplace(audio_component, std::move(audio_contract));
     StageNode root{.id = id<StageNodeId>("root"), .composition = outer_id};
     root.inputs.emplace("image", selected);
     definitions.stages.emplace(stage_id, Stage{stage_id, StageSpace::Canvas2D, {root}, {}});
-    const FeatureResources catalog{{fallback, {}}, {selected, {}}, {alternate, {}}};
+    const FeatureResources catalog{
+        {fallback, {}}, {selected, {}}, {alternate, {}}, {unadmitted, {}}, {audio, {}}};
     const CompositionAssetKinds kinds{{fallback, compiled::AssetKind::Image},
                                       {selected, compiled::AssetKind::Image},
-                                      {alternate, compiled::AssetKind::Image}};
+                                      {alternate, compiled::AssetKind::Image},
+                                      {unadmitted, compiled::AssetKind::Image},
+                                      {audio, compiled::AssetKind::Audio}};
     const std::array roots{CompositionOverrideRoot{outer_id, "image", alternate}};
     auto graph =
         FeatureContractGraph::compile(definitions, catalog, {}, roots, &kinds, {alternate});
     REQUIRE(graph);
-    CHECK(graph.value().validation().resources.size() == 3);
+    CHECK(graph.value().validation().resources.size() == 4);
     CHECK(graph.value().package_inclusion().resources.contains(alternate));
     CHECK(graph.value().required_features().contains("spatial-3d"));
     const std::array predicted{stage_id};
@@ -133,6 +144,87 @@ TEST_CASE("Composition graph includes declared alternatives but mounts use effec
     const auto runtime = graph.value().runtime_demand(demand);
     REQUIRE(runtime);
     CHECK(runtime.value().resources == mandatory.value().resources);
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {mounts.front()}));
+    const auto previous = occurrences.snapshot();
+    auto mounted = graph.value().mounted_readiness(previous);
+    REQUIRE(mounted);
+    CHECK(mounted.value().resources == std::set<FeatureResource>{selected});
+    const auto key = previous.stages.front().nodes.front().key;
+    auto candidate = occurrences.prepare_with_composition_inputs(definitions, {mounts.front()}, {},
+                                                                 {{key, {{"image", alternate}}}});
+    REQUIRE(candidate);
+    mounted = graph.value().mounted_readiness(candidate.value().snapshot());
+    REQUIRE(mounted);
+    CHECK(mounted.value().resources == std::set<FeatureResource>{alternate});
+    CHECK(mounted.value().required_features.contains("spatial-3d"));
+    CHECK(candidate.value().snapshot().stages.front().nodes.front().occurrence ==
+          previous.stages.front().nodes.front().occurrence);
+    CHECK(occurrences.snapshot().stages.front().nodes.front().composition_inputs ==
+          previous.stages.front().nodes.front().composition_inputs);
+    const auto retained = graph.value().mounted_residency(&candidate.value().snapshot(), &previous);
+    REQUIRE(retained);
+    CHECK(retained.value().resources == std::set<FeatureResource>{selected, alternate});
+    const std::array<FeatureDependency, 1> inadmissible{unadmitted};
+    CHECK_FALSE(graph.value().runtime_demand(inadmissible));
+    candidate = occurrences.prepare_with_composition_inputs(definitions, {mounts.front()}, {},
+                                                            {{key, {{"image", unadmitted}}}});
+    REQUIRE(candidate);
+    const auto rejected = graph.value().mounted_readiness(candidate.value().snapshot());
+    REQUIRE_FALSE(rejected);
+    CHECK(rejected.error().front().code == "spatial.unadmitted_dependency");
+    candidate = occurrences.prepare_with_composition_inputs(definitions, {mounts.front()}, {},
+                                                            {{key, {{"image", audio}}}});
+    REQUIRE(candidate);
+    // A resource declared elsewhere still cannot satisfy the wrong AssetKind.
+    CHECK_FALSE(graph.value().mounted_readiness(candidate.value().snapshot()));
+    const auto private_key = previous.stages.front().nodes[1].key;
+    CHECK_FALSE(occurrences.prepare_with_composition_inputs(
+        definitions, {mounts.front()}, {}, {{private_key, {{"image", alternate}}}}));
+    CHECK_FALSE(occurrences.prepare_with_composition_inputs(definitions, {mounts.front()}, {},
+                                                            {{key, {{"unknown", alternate}}}}));
+}
+
+TEST_CASE("Selected standalone Motion Track signals require their Composition contract",
+          "[composition]")
+{
+    SpatialDefinitions definitions;
+    const auto component = id<CompositionId>("component");
+    const auto regular = id<MotionTrackId>("regular");
+    const auto invalid = id<MotionTrackId>("invalid");
+    MotionTrack track{
+        regular, 1000, {1000, MotionOscillate{{}, MotionOscillationKind::Vertical, 2, 1000}}};
+    track.markers.push_back(
+        {500,
+         "halfway",
+         {},
+         CompositionSignalEmission{"finished", {{"value", CompositionInputReference{"value"}}}}});
+    definitions.motion_tracks.emplace(regular, track);
+    track.id = invalid;
+    track.markers.front().signal->name = "unknown";
+    definitions.motion_tracks.emplace(invalid, track);
+    StageNode node{.id = id<StageNodeId>("body")};
+    node.bindings.emplace("motion.track", "motion");
+    Composition composition{component, {node}};
+    composition.contract.inputs.emplace(
+        "motion", CompositionInput{{CompositionInputKind::MotionTrack}, regular});
+    composition.contract.inputs.emplace("value",
+                                        CompositionInput{{CompositionInputKind::Boolean}, true});
+    composition.contract.signals.emplace(
+        "finished", CompositionSignal{{"value", {CompositionInputKind::Boolean}}});
+    definitions.compositions.emplace(component, composition);
+    REQUIRE(FeatureContractGraph::compile(definitions, {}));
+    const std::array roots{CompositionOverrideRoot{component, "motion", invalid}};
+    auto rejected = FeatureContractGraph::compile(definitions, {}, {}, roots);
+    REQUIRE_FALSE(rejected);
+    CHECK(rejected.error().front().json_pointer == "/motionTracks/0/markers/0/signal/name");
+    const auto stage_id = id<StageId>("stage");
+    StageNode outside{.id = id<StageNodeId>("outside")};
+    outside.motion = StageNodeMotionBinding{regular};
+    definitions.stages.emplace(stage_id, Stage{stage_id, StageSpace::Canvas2D, {outside}, {}});
+    rejected = FeatureContractGraph::compile(definitions, {});
+    REQUIRE_FALSE(rejected);
+    CHECK(rejected.error().front().code == "composition.signal_owner");
 }
 
 TEST_CASE("Composition signal payloads resolve public inputs and reject missing fields",

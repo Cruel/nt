@@ -8,10 +8,11 @@
 namespace noveltea::core {
 namespace {
 
-template<class T> Result<T, Diagnostics> graph_error(std::string code, std::string message)
+template<class T>
+Result<T, Diagnostics> graph_error(std::string code, std::string message, std::string path = {})
 {
-    return Result<T, Diagnostics>::failure(
-        {Diagnostic{.code = std::move(code), .message = std::move(message)}});
+    return Result<T, Diagnostics>::failure({Diagnostic{
+        .code = std::move(code), .message = std::move(message), .json_pointer = std::move(path)}});
 }
 
 std::string dependency_text(const FeatureDependency& key)
@@ -69,6 +70,62 @@ void append_signal_values(std::set<FeatureDependency>& edges,
         (void)name;
         if (const auto* value = std::get_if<CompositionValue>(&source))
             append_composition_value(edges, *value);
+    }
+}
+
+template<class Entry, class StageNodeType>
+void collect_node(Entry& entry, const StageNodeType& node, const Transform& transform)
+{
+    if (node.motion && node.motion->track)
+        entry.edges.insert(*node.motion->track);
+    if (transform.billboard != Billboard::None)
+        entry.requires_spatial_3d = true;
+    const auto material_edges = [&](const auto& material) {
+        if (!material)
+            return;
+        entry.edges.insert(material->material);
+        for (const auto& texture : material->textures)
+            entry.edges.insert(texture.source);
+    };
+    material_edges(node.flatten_material);
+    for (const auto& attachment : node.attachments) {
+        std::visit(
+            [&](const auto& feature) {
+                using T = std::decay_t<decltype(feature)>;
+                if constexpr (std::is_same_v<T, Visual>) {
+                    if (feature.source) {
+                        std::visit(
+                            [&](const auto& visual) {
+                                using V = std::decay_t<decltype(visual)>;
+                                if constexpr (std::is_same_v<V, compiled::ImageVisual>)
+                                    entry.edges.insert(visual.image);
+                                else
+                                    entry.edges.insert(visual.animation);
+                            },
+                            *feature.source);
+                    }
+                    material_edges(feature.material);
+                } else if constexpr (std::is_same_v<T, Mesh>) {
+                    entry.requires_spatial_3d = true;
+                    if (feature.texture)
+                        entry.edges.insert(*feature.texture);
+                    material_edges(feature.material);
+                } else if constexpr (std::is_same_v<T, Camera>) {
+                    if (!std::holds_alternative<Canvas2D>(feature.projection))
+                        entry.requires_spatial_3d = true;
+                } else if constexpr (std::is_same_v<T, InputRegion>) {
+                    if (std::holds_alternative<InputBox>(feature.shape))
+                        entry.requires_spatial_3d = true;
+                    if (feature.alpha_mask)
+                        entry.edges.insert(*feature.alpha_mask);
+                    if (feature.signal)
+                        append_signal_values(entry.edges, *feature.signal);
+                } else if constexpr (std::is_same_v<T, LayoutSurface>) {
+                    entry.edges.insert(feature.layout);
+                    material_edges(feature.material);
+                }
+            },
+            attachment);
     }
 }
 
@@ -167,6 +224,8 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
     const CompositionAssetKinds* assets, const std::set<FeatureResource>& spatial_3d_resources)
 {
     FeatureContractGraph graph;
+    if (assets)
+        graph.m_asset_kinds = *assets;
     std::vector<FeatureDependency> declared;
     for (const auto& [key, edges] : resources) {
         auto& node = graph.m_nodes[dependency(key)];
@@ -175,59 +234,6 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
             node.edges.insert(dependency(edge));
     }
 
-    const auto collect_node = [](Node& entry, const StageNode& node) {
-        if (node.motion && node.motion->track)
-            entry.edges.insert(*node.motion->track);
-        if (node.transform.billboard != Billboard::None)
-            entry.requires_spatial_3d = true;
-        const auto material_edges = [&](const auto& material) {
-            if (!material)
-                return;
-            entry.edges.insert(material->material);
-            for (const auto& texture : material->textures)
-                entry.edges.insert(texture.source);
-        };
-        material_edges(node.flatten_material);
-        for (const auto& attachment : node.attachments) {
-            std::visit(
-                [&](const auto& feature) {
-                    using T = std::decay_t<decltype(feature)>;
-                    if constexpr (std::is_same_v<T, Visual>) {
-                        if (feature.source) {
-                            std::visit(
-                                [&](const auto& visual) {
-                                    using V = std::decay_t<decltype(visual)>;
-                                    if constexpr (std::is_same_v<V, compiled::ImageVisual>)
-                                        entry.edges.insert(visual.image);
-                                    else
-                                        entry.edges.insert(visual.animation);
-                                },
-                                *feature.source);
-                        }
-                        material_edges(feature.material);
-                    } else if constexpr (std::is_same_v<T, Mesh>) {
-                        entry.requires_spatial_3d = true;
-                        if (feature.texture)
-                            entry.edges.insert(*feature.texture);
-                        material_edges(feature.material);
-                    } else if constexpr (std::is_same_v<T, Camera>) {
-                        if (!std::holds_alternative<Canvas2D>(feature.projection))
-                            entry.requires_spatial_3d = true;
-                    } else if constexpr (std::is_same_v<T, InputRegion>) {
-                        if (std::holds_alternative<InputBox>(feature.shape))
-                            entry.requires_spatial_3d = true;
-                        if (feature.alpha_mask)
-                            entry.edges.insert(*feature.alpha_mask);
-                        if (feature.signal)
-                            append_signal_values(entry.edges, *feature.signal);
-                    } else if constexpr (std::is_same_v<T, LayoutSurface>) {
-                        entry.edges.insert(feature.layout);
-                        material_edges(feature.material);
-                    }
-                },
-                attachment);
-        }
-    };
     const auto collect = [&](const auto& self, Node& entry, const std::vector<StageNode>& nodes,
                              std::size_t depth) -> bool {
         if (nodes.empty())
@@ -248,7 +254,7 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
                 (void)name;
                 append_composition_value(entry.edges, value);
             }
-            collect_node(entry, node);
+            collect_node(entry, node, node.transform);
             if (!self(self, entry, node.children, depth + 1))
                 return false;
         }
@@ -271,8 +277,14 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
                     return graph_error<FeatureContractGraph>(
                         "composition.signal_owner", "Signal markers must have a Composition owner");
     }
+    std::size_t composition_index = 0;
     for (const auto& [id, composition] : definitions.compositions) {
+        const auto path = "/compositions/" + std::to_string(composition_index++);
+        auto contract = validate_composition_contract(composition.contract, path, assets);
+        if (!contract)
+            return Result<FeatureContractGraph, Diagnostics>::failure(std::move(contract.error()));
         declared.emplace_back(id);
+        graph.m_composition_contracts.emplace(id, composition.contract);
         auto& entry = graph.m_nodes[id];
         for (const auto& [name, input] : composition.contract.inputs) {
             (void)name;
@@ -284,19 +296,25 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         const auto tracks = validate_inline_tracks(composition.motion_tracks, composition.nodes);
         if (!tracks)
             return Result<FeatureContractGraph, Diagnostics>::failure(tracks.error());
-        const auto defaults = resolve_composition_inputs(composition.contract, {}, {}, "", assets);
+        const auto defaults =
+            resolve_composition_inputs(composition.contract, {}, {}, path + "/inputs", assets);
         if (!defaults)
             return Result<FeatureContractGraph, Diagnostics>::failure(defaults.error());
-        for (const auto& track : composition.motion_tracks)
-            for (const auto& marker : track.markers)
+        for (std::size_t t = 0; t < composition.motion_tracks.size(); ++t)
+            for (std::size_t m = 0; m < composition.motion_tracks[t].markers.size(); ++m) {
+                const auto& marker = composition.motion_tracks[t].markers[m];
                 if (marker.signal) {
-                    const auto signal =
-                        resolve_composition_signal(composition.contract, defaults.value(),
-                                                   *marker.signal, "/motionTracks", assets);
+                    const auto signal = resolve_composition_signal(
+                        composition.contract, defaults.value(), *marker.signal,
+                        path + "/motionTracks/" + std::to_string(t) + "/markers/" +
+                            std::to_string(m) + "/signal",
+                        assets);
                     if (!signal)
                         return Result<FeatureContractGraph, Diagnostics>::failure(signal.error());
                     append_signal_values(entry.edges, *marker.signal);
+                    append_signal_values(graph.m_composition_signal_roots[id], *marker.signal);
                 }
+            }
     }
     for (const auto& [id, track] : definitions.motion_tracks) {
         if (id != track.id)
@@ -377,14 +395,21 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         const auto composition = definitions.compositions.find(root.composition);
         if (composition == definitions.compositions.end())
             return graph_error<FeatureContractGraph>("composition.unknown_override_root",
-                                                     "Unknown Composition override root");
+                                                     "Unknown Composition override root",
+                                                     path + "/composition");
         const auto input = composition->second.contract.inputs.find(root.input);
         if (input == composition->second.contract.inputs.end())
             return graph_error<FeatureContractGraph>("composition.unknown_override_input",
-                                                     "Unknown Composition override input");
-        auto checked = validate_composition_value(input->second.type, root.value, path, assets);
+                                                     "Unknown Composition override input",
+                                                     path + "/input");
+        auto checked =
+            validate_composition_value(input->second.type, root.value, path + "/value", assets);
         if (!checked)
             return Result<FeatureContractGraph, Diagnostics>::failure(std::move(checked.error()));
+        auto effective = validate_composition_definition(definitions, composition->second, assets,
+                                                         {{root.input, root.value}});
+        if (!effective)
+            return Result<FeatureContractGraph, Diagnostics>::failure(std::move(effective.error()));
         append_composition_value(graph.m_nodes[root.composition].edges, root.value);
     }
 
@@ -409,7 +434,7 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         const auto checked = visit_effective_stage_nodes(
             definitions, stage,
             [&](const StageNode& node, const CompositionInputs& mounted) {
-                collect_node(effective, node);
+                collect_node(effective, node, node.transform);
                 if (node.composition && identities.reachable.insert(*node.composition).second) {
                     const auto owner = definitions.compositions.find(*node.composition);
                     if (owner != definitions.compositions.end())
@@ -500,6 +525,10 @@ FeatureContractGraph::effective_closure(std::span<const FeatureDependency> roots
 {
     FeatureClosure result;
     for (const auto& root : roots) {
+        if (!m_declared.reachable.contains(root))
+            return graph_error<FeatureClosure>(
+                "spatial.unadmitted_dependency",
+                "Dependency is outside the declared Feature Contract: " + dependency_text(root));
         if (const auto* stage = std::get_if<StageId>(&root)) {
             const auto found = m_effective_stages.find(*stage);
             if (found == m_effective_stages.end())
@@ -512,6 +541,88 @@ FeatureContractGraph::effective_closure(std::span<const FeatureDependency> roots
                 return found;
             merge_closure(result, found.value());
         }
+    }
+    return Result<FeatureClosure, Diagnostics>::success(std::move(result));
+}
+
+Result<FeatureClosure, Diagnostics>
+FeatureContractGraph::mounted_readiness(const StageSnapshot& snapshot) const
+{
+    Node effective;
+    FeatureClosure identities;
+    for (const auto& stage : snapshot.stages) {
+        // Legacy Room lowering is not an authored Stage root.
+        if (!m_effective_stages.contains(stage.stage))
+            continue;
+        identities.reachable.insert(stage.stage);
+        effective.requires_spatial_3d |= stage.space == StageSpace::World3D;
+        for (const auto& node : stage.nodes) {
+            collect_node(effective, node, node.authored_transform);
+            if (node.composition) {
+                identities.reachable.insert(*node.composition);
+                const auto contract = m_composition_contracts.find(*node.composition);
+                if (contract == m_composition_contracts.end() ||
+                    node.composition_inputs.size() != contract->second.inputs.size())
+                    return graph_error<FeatureClosure>(
+                        "composition.invalid_mounted_inputs",
+                        "Mounted Composition must supply its complete resolved input contract");
+                for (const auto& [name, value] : node.composition_inputs) {
+                    const auto input = contract->second.inputs.find(name);
+                    if (input == contract->second.inputs.end())
+                        return graph_error<FeatureClosure>("composition.invalid_mounted_inputs",
+                                                           "Unknown mounted Composition input: " +
+                                                               name);
+                    auto checked = validate_composition_value(
+                        input->second.type, value, composition_pointer_child("/inputs", name),
+                        m_asset_kinds ? &*m_asset_kinds : nullptr);
+                    if (!checked)
+                        return Result<FeatureClosure, Diagnostics>::failure(
+                            std::move(checked.error()));
+                }
+                if (const auto found = m_composition_signal_roots.find(*node.composition);
+                    found != m_composition_signal_roots.end())
+                    effective.edges.insert(found->second.begin(), found->second.end());
+            } else if (!node.composition_inputs.empty()) {
+                return graph_error<FeatureClosure>(
+                    "composition.invalid_mounted_inputs",
+                    "Resolved Composition inputs require a mounted Composition");
+            }
+            for (const auto& [name, value] : node.composition_inputs) {
+                (void)name;
+                append_composition_value(effective.edges, value);
+            }
+        }
+    }
+    for (const auto& identity : identities.reachable)
+        if (!m_declared.reachable.contains(identity))
+            return graph_error<FeatureClosure>("spatial.unadmitted_dependency",
+                                               "Unknown mounted contract: " +
+                                                   dependency_text(identity));
+    const std::vector<FeatureDependency> roots(effective.edges.begin(), effective.edges.end());
+    auto result = effective_closure(roots);
+    if (!result)
+        return result;
+    merge_closure(result.value(), identities);
+    if (effective.requires_spatial_3d)
+        result.value().required_features.emplace(spatial_3d_feature);
+    if (!std::ranges::includes(m_declared.required_features, result.value().required_features))
+        return graph_error<FeatureClosure>("spatial.unadmitted_feature",
+                                           "Mounted candidate requires an undeclared feature");
+    return result;
+}
+
+Result<FeatureClosure, Diagnostics>
+FeatureContractGraph::mounted_residency(const StageSnapshot* candidate,
+                                        const StageSnapshot* predecessor) const
+{
+    FeatureClosure result;
+    for (const auto* snapshot : {candidate, predecessor}) {
+        if (!snapshot)
+            continue;
+        auto closure = mounted_readiness(*snapshot);
+        if (!closure)
+            return closure;
+        merge_closure(result, closure.value());
     }
     return Result<FeatureClosure, Diagnostics>::success(std::move(result));
 }
