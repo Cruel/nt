@@ -118,6 +118,35 @@ describe('Stage editor viewport command boundary', () => {
       label: 'Panel',
       data: { kind: 'composition', nodes: [] },
     };
+    project.assets.logo = {
+      id: 'logo',
+      label: 'Logo',
+      data: {
+        kind: 'image',
+        source: { type: 'project-file', path: 'assets/images/logo.png' },
+        aliases: [],
+        extension: '.png',
+        contentHash: 'sha256:' + 'b'.repeat(64),
+        imageMetadata: { width: 400, height: 200, hasAlpha: true, orientation: 1 },
+      },
+    };
+    project.animations.pulse = {
+      id: 'pulse',
+      label: 'Pulse',
+      data: {
+        kind: 'animation',
+        canvas: { width: 16, height: 32 },
+        defaultMotionId: 'idle',
+        motions: [
+          {
+            id: 'idle',
+            kind: 'sprite-sequence',
+            markers: [],
+            frames: [{ image: { $ref: { collection: 'assets', id: 'logo' } }, durationMs: 100 }],
+          },
+        ],
+      },
+    };
     project.stages.hall = {
       id: 'hall',
       label: 'Hall',
@@ -262,6 +291,61 @@ describe('Stage editor viewport command boundary', () => {
         id: 'panel',
         transform: { position: [123.5, -42, 0] },
         composition: { $ref: { collection: 'compositions', id: 'panel' } },
+      }),
+    );
+    expect(useCommandStore.getState().history.entries).toHaveLength(1);
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(useProjectStore.getState().admittedProject?.stages.hall?.data.nodes).toHaveLength(2);
+  });
+
+  it.each([
+    {
+      collection: 'assets' as const,
+      id: 'logo',
+      bounds: { x: -128, y: -64, width: 256, height: 128 },
+      visual: { kind: 'image', image: { $ref: { collection: 'assets', id: 'logo' } } },
+    },
+    {
+      collection: 'animations' as const,
+      id: 'pulse',
+      bounds: { x: -64, y: -128, width: 128, height: 256 },
+      visual: {
+        kind: 'animation',
+        animation: { $ref: { collection: 'animations', id: 'pulse' } },
+        motionId: null,
+        playback: null,
+      },
+    },
+  ])('places a $collection record centered at its native projected point', async (entry) => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    await act(async () => {
+      dispatchStageViewportEvent(config.routeId, {
+        version: 1,
+        type: 'stage-viewport-drop',
+        configurationId: config.configurationId,
+        routeId: config.routeId,
+        revision: config.revision,
+        point: [123.5, -42],
+        record: {
+          collection: entry.collection,
+          id: entry.id,
+          projectInstanceId: config.projectInstanceId,
+        },
+      });
+    });
+    await waitFor(() =>
+      expect(
+        getJsonAtPointer(useProjectStore.getState().document, '/stages/hall/data/nodes/2'),
+      ).toEqual({
+        id: entry.id,
+        transform: { position: [123.5, -42, 0] },
+        bounds: entry.bounds,
+        visual: entry.visual,
       }),
     );
     expect(useCommandStore.getState().history.entries).toHaveLength(1);

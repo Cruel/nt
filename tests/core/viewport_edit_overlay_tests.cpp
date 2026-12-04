@@ -92,11 +92,24 @@ TEST_CASE("Canvas marquee and bounds resize share projected authored geometry", 
     REQUIRE(overlay.bounds_sample(1));
     CHECK(overlay.bounds_sample(1)->bounds == Rect{40, 40, 20, 15});
     CHECK(overlay.displayed_bounds_samples(1).at(node.occurrence) == Rect{40, 40, 20, 15});
-    overlay.cancel();
-    CHECK(overlay.displayed_bounds(node.occurrence, 1) == release->bounds);
-    overlay.retire_prefix(1);
-    CHECK_FALSE(overlay.displayed_bounds(node.occurrence, 1));
+    // The first bounds release requires full focused-document admission.
+    // Its acknowledgment must not clear the already active second resize.
+    auto admitted = snapshot;
+    admitted.stages.front() = stage;
+    auto admitted_node = std::ranges::find_if(admitted.stages.front().nodes, [&](const auto& n) {
+        return n.occurrence == node.occurrence;
+    });
+    REQUIRE(admitted_node != admitted.stages.front().nodes.end());
+    admitted_node->canvas_bounds = release->bounds;
+    REQUIRE(overlay.rebind(admitted, 1, 2, {"bounds"}));
     CHECK(overlay.displayed_bounds_samples(1).empty());
+    CHECK(overlay.displayed_bounds_samples(2).at(node.occurrence) == Rect{40, 40, 20, 15});
+    REQUIRE(overlay.update({start.x + 20, start.y}, 2));
+    REQUIRE(overlay.bounds_sample(2));
+    CHECK(overlay.bounds_sample(2)->bounds == Rect{40, 40, 25, 15});
+    overlay.cancel();
+    CHECK_FALSE(overlay.displayed_bounds(node.occurrence, 2));
+    CHECK(overlay.displayed_bounds_samples(2).empty());
 }
 
 TEST_CASE("All four bounds corners preserve the opposite corner and clamp normalized extents",

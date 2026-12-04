@@ -1002,7 +1002,14 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_rebase(const char* project, cons
     if (!overlay.rebind(*view->frame->snapshot, *configured_generation, view->generation,
                         retired_ids))
         return 0;
-    marquee.reset();
+    // An acknowledged bounds edit can publish a new focused document while
+    // the next marquee is still captured. Keep the rectangle in reference
+    // space as long as its native Canvas output survived that publication.
+    if (marquee && std::ranges::none_of(view->frame->outputs, [](const auto& output) {
+            return !output.surface && !output.world && output.geometry.stage == marquee->stage &&
+                   output.geometry.camera == marquee->camera;
+        }))
+        marquee.reset();
     configured_generation = view->generation;
     if (overlay.dragging())
         generation = view->generation;
