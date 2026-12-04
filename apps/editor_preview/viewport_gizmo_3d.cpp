@@ -508,27 +508,28 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
             }
         }
         if (operation.axis == EditAxis::Free) {
-            for (auto [a, b] :
-                 std::array<std::array<std::size_t, 2>, 3>{{{0, 1}, {0, 2}, {1, 2}}}) {
-                const auto n = unit(cross(directions[a], directions[b]));
-                if (!n || std::abs(dot(*n, view)) <= .15f)
-                    continue;
-                const float facing = std::abs(dot(*n, view));
-                Color color{(colors[a].r + colors[b].r) / 2, (colors[a].g + colors[b].g) / 2,
-                            (colors[a].b + colors[b].b) / 2,
-                            .75f * std::clamp((facing - .15f) / .15f, 0.f, 1.f)};
-                const auto corner = [&](float x, float y) {
-                    return add(pivot, add(scaled(directions[a], x * size),
-                                          scaled(directions[b], y * size)));
-                };
-                auto& handle =
-                    add_handle(tool, plane_axis(a, b), 1 + (a == 0 ? static_cast<int>(b) - 1 : 2));
-                face(handle.mesh, corner(.22f, .22f), corner(.45f, .22f), corner(.45f, .45f),
-                     corner(.22f, .45f), color);
-                handle.hit_shapes.emplace_back(
-                    GizmoHandle::Quad{{corner(.22f, .22f), corner(.45f, .22f), corner(.45f, .45f),
-                                       corner(.22f, .45f)}});
-            }
+            if (tool != EditTool::Pivot)
+                for (auto [a, b] :
+                     std::array<std::array<std::size_t, 2>, 3>{{{0, 1}, {0, 2}, {1, 2}}}) {
+                    const auto n = unit(cross(directions[a], directions[b]));
+                    if (!n || std::abs(dot(*n, view)) <= .15f)
+                        continue;
+                    const float facing = std::abs(dot(*n, view));
+                    Color color{(colors[a].r + colors[b].r) / 2, (colors[a].g + colors[b].g) / 2,
+                                (colors[a].b + colors[b].b) / 2,
+                                .75f * std::clamp((facing - .15f) / .15f, 0.f, 1.f)};
+                    const auto corner = [&](float x, float y) {
+                        return add(pivot, add(scaled(directions[a], x * size),
+                                              scaled(directions[b], y * size)));
+                    };
+                    auto& handle = add_handle(tool, plane_axis(a, b),
+                                              1 + (a == 0 ? static_cast<int>(b) - 1 : 2));
+                    face(handle.mesh, corner(.22f, .22f), corner(.45f, .22f), corner(.45f, .45f),
+                         corner(.22f, .45f), color);
+                    handle.hit_shapes.emplace_back(
+                        GizmoHandle::Quad{{corner(.22f, .22f), corner(.45f, .22f),
+                                           corner(.45f, .45f), corner(.22f, .45f)}});
+                }
             if (operation.tool != EditTool::Select) {
                 auto& center = add_handle(tool, EditAxis::Free, 0);
                 center.mesh.foremost = true;
@@ -546,6 +547,8 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
     };
     if (operation.tool == EditTool::Move || operation.tool == EditTool::Select)
         linear(EditTool::Move);
+    if (operation.tool == EditTool::Pivot)
+        linear(EditTool::Pivot);
     if (operation.tool == EditTool::Scale)
         linear(EditTool::Scale);
     if (operation.tool == EditTool::Rotate || operation.tool == EditTool::Select) {

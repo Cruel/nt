@@ -736,6 +736,16 @@ tree and is not a runtime asset. Hover highlighting follows the same
 lease-correlated pointer path as cursor feedback, including explicit
 clear on pointer leave. Preview unregisters the overlay draw callbacks.
 
+The focused editor overlay registration owns both the screen callback and
+one World frame callback. The latter returns `EditorWorldOverlayFrame` once
+per realized Stage sample: per-output depth-mask/grid requests go to
+`Renderer::set_editor_world_overlays` before Stage surface submission;
+indexed gizmos remain separate and go to `Renderer::draw_editor_gizmos`
+after World composition, postprocess and Game UI underlays. Gizmos do not
+depend on the mask pool or allocate World surfaces. The unified hover path
+clears both states before each pick and returns on a gizmo hit before
+testing the underlying scene.
+
 The host accepts project-local Image Asset, Animation and Composition drags.
 It forwards normalized host coordinates with the record identity through
 the lease-scoped input channel. The widget invokes

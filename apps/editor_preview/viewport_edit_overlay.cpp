@@ -599,6 +599,7 @@ namespace {
 std::string_view transform_field(EditTool tool)
 {
     switch (tool) {
+    case EditTool::Select:
     case EditTool::Move:
         return "transform.position";
     case EditTool::Rotate:
@@ -630,7 +631,9 @@ ViewportEditOverlay::input_handle(const core::MountedStage& stage,
         !found->second.viewport_handle || operation.tool == EditTool::Rotate ||
         (found->second.kind != core::CompositionInputKind::Vec2 &&
          found->second.kind != core::CompositionInputKind::Vec3) ||
-        (found->second.kind == core::CompositionInputKind::Vec2 && operation.axis == EditAxis::Z))
+        (found->second.kind == core::CompositionInputKind::Vec2 &&
+         (operation.axis == EditAxis::Z || operation.axis == EditAxis::XZ ||
+          operation.axis == EditAxis::YZ)))
         return nullptr;
     return &found->second;
 }
@@ -639,6 +642,13 @@ bool ViewportEditOverlay::can_transform(const core::MountedStage& stage,
                                         const core::MountedStageNode& node, EditOperation operation,
                                         const core::StageEvaluationSamples* samples) const
 {
+    if (operation.tool == EditTool::Select) {
+        operation.tool = EditTool::Move;
+        if (can_transform(stage, node, operation, samples))
+            return true;
+        operation.tool = EditTool::Rotate;
+        return can_transform(stage, node, operation, samples);
+    }
     if (writable(stage, node))
         return !node.transform_bindings.contains(std::string(transform_field(operation.tool)));
     if (!input_handle(stage, node, operation))
@@ -651,6 +661,7 @@ bool ViewportEditOverlay::can_transform(const core::MountedStage& stage,
         if (found == layer.end())
             return false;
         switch (operation.tool) {
+        case EditTool::Select:
         case EditTool::Move:
             return found->second.position.has_value();
         case EditTool::Scale:
@@ -893,9 +904,9 @@ bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
     const auto gesture_frame = world_gesture_frame(parent, local, operation, view_normal);
     if (!gesture_frame)
         return false;
-    const auto anchor = operation.tool==EditTool::Pivot
-        ? core::transform_point(pose->transform.world,{})
-        : shared_anchor.value_or(core::transform_point(parent,local.position));
+    const auto anchor = operation.tool == EditTool::Pivot
+                            ? core::transform_point(pose->transform.world, {})
+                            : shared_anchor.value_or(core::transform_point(parent, local.position));
     auto normal = view_normal;
     bool grazing_rotation = false;
     if (planar(operation.axis)) {
@@ -923,7 +934,8 @@ bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
             normal = view_normal;
     }
     const auto hit = plane_hit(output, pointer, anchor, normal);
-    if (!hit && (operation.tool == EditTool::Move || operation.tool==EditTool::Pivot || operation.geometric))
+    if (!hit && (operation.tool == EditTool::Move || operation.tool == EditTool::Pivot ||
+                 operation.geometric))
         return false;
     m_drags.push_back(Drag{{node->authored, occurrence, local.position},
                            local.position,
@@ -967,16 +979,13 @@ bool ViewportEditOverlay::begin_world_group_move(
     for (const auto occurrence : occurrences) {
         if (std::ranges::find(unique, occurrence) != unique.end())
             continue;
-        const auto node=std::ranges::find(stage.nodes,occurrence,&core::MountedStageNode::occurrence);
-        if(node==stage.nodes.end()||!writable(stage,*node))
-            return false;
         const auto pose = std::ranges::find(output.evaluated_nodes, occurrence,
                                             &core::EvaluatedStageNode::occurrence);
         if (pose == output.evaluated_nodes.end())
             return false;
         const auto node =
             std::ranges::find(stage.nodes, occurrence, &core::MountedStageNode::occurrence);
-        if (node == stage.nodes.end())
+        if (node == stage.nodes.end() || !writable(stage, *node))
             return false;
         const auto parent = authored_parent_world(stage, output, *node);
         if (!parent)
@@ -1135,7 +1144,7 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer)
             axis == EditAxis::YZ)
             scale.y *= factor;
         if (!d.planar_handle && ((d.world && axis == EditAxis::Free) || axis == EditAxis::Z ||
-            axis == EditAxis::XZ || axis == EditAxis::YZ))
+                                 axis == EditAxis::XZ || axis == EditAxis::YZ))
             scale.z *= factor;
         const auto clamp_axis = [](float value) {
             return std::copysign(std::max(std::abs(value), 1e-6f), value);
@@ -1147,7 +1156,7 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer)
             axis == EditAxis::YZ)
             scale.y = clamp_axis(scale.y);
         if (!d.planar_handle && ((d.world && axis == EditAxis::Free) || axis == EditAxis::Z ||
-            axis == EditAxis::XZ || axis == EditAxis::YZ))
+                                 axis == EditAxis::XZ || axis == EditAxis::YZ))
             scale.z = clamp_axis(scale.z);
         if (!finite(scale) || !core::local_matrix(core::Transform{.scale = scale}))
             return false;

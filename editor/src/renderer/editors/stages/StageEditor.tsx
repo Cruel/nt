@@ -570,7 +570,7 @@ export function StageEditor({
                   {value}
                 </button>
               ))}
-              {stage.data.space === 'world-3d' && (
+              {space === 'world-3d' && (
                 <select
                   aria-label="Manipulation orientation"
                   value={orientation}

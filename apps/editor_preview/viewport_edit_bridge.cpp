@@ -127,6 +127,7 @@ nlohmann::json address_json(const core::StageNodeAddress& address)
 
 void select_addresses(std::vector<core::StageNodeAddress> addresses)
 {
+    hovered_node.reset();
     gizmo_hover.reset();
     selected_addresses = std::move(addresses);
     selected_address =
@@ -300,7 +301,8 @@ std::optional<EditAxis> hit_axis(const RealizedStageOutput& output,
 }
 
 std::vector<GizmoHandle> selected_world_gizmo(const core::MountedStage& stage,
-                                              const RealizedStageOutput& output)
+                                              const RealizedStageOutput& output,
+                                              const core::StageEvaluationSamples& samples)
 {
     if (!output.world || selected_addresses.empty())
         return {};
@@ -312,13 +314,17 @@ std::vector<GizmoHandle> selected_world_gizmo(const core::MountedStage& stage,
     Vec3 centroid{};
     auto parent = core::identity_matrix;
     core::Transform local{};
+    const core::MountedStageNode* single_node = nullptr;
     for (const auto& address : selected_addresses) {
         const auto node = std::ranges::find_if(
             stage.nodes, [&](const auto& n) { return n.key.address == address; });
-        if (node == stage.nodes.end() || !node->key.address.composition_instances.empty() ||
-            !std::holds_alternative<core::StageId>(node->authored.record) ||
+        if (node == stage.nodes.end() ||
+            (selected_addresses.size() > 1 &&
+             (!overlay.writable(stage, *node) ||
+              !overlay.can_transform(stage, *node, {EditTool::Move}, &samples))) ||
             !core::stage_node_visible(stage, *node))
             return {};
+        single_node = &*node;
         const auto pose = evaluated(node->occurrence);
         if (pose == geometry.evaluated_nodes.end())
             return {};
@@ -329,7 +335,10 @@ std::vector<GizmoHandle> selected_world_gizmo(const core::MountedStage& stage,
         if (!core::inverse_affine(parent))
             return {};
         local = pose->transform.local;
-        const auto pivot = core::transform_point(parent, local.position);
+        const auto pivot =
+            selected_addresses.size() == 1 && selected_operation.tool == EditTool::Pivot
+                ? core::transform_point(pose->transform.world, {})
+                : core::transform_point(parent, local.position);
         centroid = {centroid.x + pivot.x, centroid.y + pivot.y, centroid.z + pivot.z};
     }
     const auto count = static_cast<float>(selected_addresses.size());
@@ -342,11 +351,18 @@ std::vector<GizmoHandle> selected_world_gizmo(const core::MountedStage& stage,
         operation.orientation = EditOrientation::World;
         return world_gizmo(geometry, centroid, core::identity_matrix, {}, operation);
     }
-    return world_gizmo(geometry, centroid, parent, local, operation);
+    if (operation.tool == EditTool::Pivot)
+        operation.orientation = EditOrientation::Local;
+    auto handles = world_gizmo(geometry, centroid, parent, local, operation);
+    std::erase_if(handles, [&](const auto& h) {
+        return !overlay.can_transform(stage, *single_node, h.operation, &samples);
+    });
+    return handles;
 }
 
 std::optional<EditOperation> world_handle_hit(const core::MountedStage& stage,
-                                              const RealizedStageOutput& output, Vec2 point)
+                                              const RealizedStageOutput& output, Vec2 point,
+                                              const core::StageEvaluationSamples& samples)
 {
     if (!output.world)
         return std::nullopt;
@@ -355,7 +371,7 @@ std::optional<EditOperation> world_handle_hit(const core::MountedStage& stage,
         core::camera_ray(geometry.projection, geometry.camera_world, geometry.viewport, point);
     if (!ray)
         return std::nullopt;
-    return pick_world_gizmo(selected_world_gizmo(stage, output), *ray);
+    return pick_world_gizmo(selected_world_gizmo(stage, output, samples), *ray);
 }
 
 void world_helper_segment(QuadBatch& batch, const core::WorldStageOutputFrame& geometry, Vec3 a,
@@ -539,7 +555,7 @@ std::vector<EditorGizmoDraw> gizmo_overlay(const RealizedStageFrame& frame)
             frame.snapshot->stages, [&](const auto& s) { return s.key == output.geometry.stage; });
         if (stage == frame.snapshot->stages.end())
             continue;
-        auto handles = selected_world_gizmo(*stage, output);
+        auto handles = selected_world_gizmo(*stage, output, frame.ambient_samples.eval);
         if (handles.empty())
             continue;
         EditorGizmoDraw draw{output.geometry.viewport,
@@ -661,8 +677,7 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                      viewport);
                 line(batch, {center->x, center->y - 12}, {center->x, center->y + 12}, color,
                      viewport);
-                if ((!output.world || selected_operation.tool==EditTool::Pivot) &&
-                    transformable && selected_addresses.size() == 1) {
+                if (!output.world && transformable && selected_addresses.size() == 1) {
                     batch.draw_colored_quad({center->x - 4, center->y - 4, 8, 8}, color);
                     for (const auto& handle :
                          axis_handles(output, *node, *center, selected_operation)) {
@@ -896,8 +911,8 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
     if (!workspace_views.empty() || !overlay.displayed_samples(view->generation).empty() ||
         !overlay.displayed_bounds_samples(view->generation).empty())
         (void)apply_workspace(view->generation);
-    return EngineTooling::set_focused_stage_overlay(
-               *g_engine, view->generation, workspace_lease, selection_overlay, world_overlay_frame)
+    return EngineTooling::set_focused_stage_overlay(*g_engine, view->generation, workspace_lease,
+                                                    selection_overlay, world_overlay_frame)
                ? 1
                : 0;
 }
@@ -958,7 +973,8 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
         if (stage == frame->snapshot->stages.end())
             return "default";
         if (output->world && !shift) {
-            if (const auto hit = world_handle_hit(*stage, *output, *point)) {
+            if (const auto hit =
+                    world_handle_hit(*stage, *output, *point, frame->ambient_samples.eval)) {
                 gizmo_hover = GizmoHover{stage->key, output->geometry.camera, *hit};
                 return hit->tool == EditTool::Move ? "move" : "grab";
             }
@@ -992,12 +1008,12 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
                 }
             }
             if (const auto center =
-                    (!output->world || selected_operation.tool==EditTool::Pivot)
-                        ? node_handle(*stage, *output, *node) : std::nullopt;
+                    !output->world ? node_handle(*stage, *output, *node) : std::nullopt;
                 overlay.can_transform(*stage, *node, selected_operation,
                                       &frame->ambient_samples.eval) &&
-                center && (hit_axis(*output, *node, *center, *point, selected_operation) ||
-                           std::hypot(center->x - point->x, center->y - point->y) < 16))
+                center &&
+                (hit_axis(*output, *node, *center, *point, selected_operation) ||
+                 std::hypot(center->x - point->x, center->y - point->y) < 16))
                 return selected_operation.tool == EditTool::Rotate ||
                                selected_operation.tool == EditTool::Scale
                            ? "grab"
@@ -1090,6 +1106,7 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_marquee(const char* acti
 EMSCRIPTEN_KEEPALIVE int noveltea_viewport_camera(const char* action, float x, float y, float dx,
                                                   float dy, float dz)
 {
+    hovered_node.reset();
     gizmo_hover.reset();
     if (!g_engine || !configured_generation || overlay.dragging() || !action)
         return 0;
@@ -1210,6 +1227,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
     const bool already_selected = selected_address && *selected_address == *address;
     auto operation = *parsed;
     operation.orientation = selected_operation.orientation;
+    hovered_node.reset();
     gizmo_hover.reset();
     // Choose the topmost visible viewport at the pointer, not an occluded one.
     for (auto output = frame->outputs.rbegin(); output != frame->outputs.rend(); ++output) {
@@ -1229,17 +1247,18 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
         if (node == stage->nodes.end())
             return 0;
         const auto handle =
-            already_selected && (!output->world || operation.tool==EditTool::Pivot)
-                ? node_handle(*stage, *output, *node) : std::nullopt;
-        const auto world_hit = already_selected && output->world && selected_addresses.size() == 1
-                                   ? world_handle_hit(*stage, *output, *point)
-                                   : std::nullopt;
+            already_selected && !output->world ? node_handle(*stage, *output, *node) : std::nullopt;
+        const auto world_hit =
+            already_selected && output->world && selected_addresses.size() == 1
+                ? world_handle_hit(*stage, *output, *point, frame->ambient_samples.eval)
+                : std::nullopt;
         if (world_hit)
             operation = *world_hit;
         else if (operation.tool == EditTool::Select)
             operation.tool = EditTool::Move;
-        if (!output->world && overlay.writable(*stage,*node) && already_selected && selected_addresses.size() == 1 &&
-            operation.tool == EditTool::Move && node->canvas_bounds) {
+        if (!output->world && overlay.writable(*stage, *node) && already_selected &&
+            selected_addresses.size() == 1 && operation.tool == EditTool::Move &&
+            node->canvas_bounds) {
             const auto bounds = overlay.displayed_bounds(node->occurrence, view->generation)
                                     .value_or(*node->canvas_bounds);
             if (const auto outline = project_canvas_bounds(output->geometry, *node, bounds)) {
@@ -1311,6 +1330,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin_group(float x, float y, co
     const auto point = EngineTooling::focused_stage_reference_point(*g_engine, {x, y});
     const auto* frame = EngineTooling::focused_stage_sampled_frame(*g_engine);
     const auto operation = parse_operation("move", axis);
+    hovered_node.reset();
     gizmo_hover.reset();
     if (!view || view->generation != *configured_generation || !point || !frame || !operation)
         return 0;
@@ -1336,7 +1356,9 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin_group(float x, float y, co
             output->geometry, output->world ? &output->world->geometry : nullptr, false};
         const auto* hit = pick_viewport_node(*frame->snapshot, std::span{&pick_output, 1},
                                              output->geometry.viewport, *point);
-        const auto gizmo = output->world ? world_handle_hit(*stage, *output, *point) : std::nullopt;
+        const auto gizmo =
+            output->world ? world_handle_hit(*stage, *output, *point, frame->ambient_samples.eval)
+                          : std::nullopt;
         if (!gizmo && (!hit || !selected(*hit)))
             return 0;
         const bool started =

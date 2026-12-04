@@ -30,6 +30,13 @@ position/scale/pivot handles target the Stage's sparse input map. Selecting
 an exposed handle and choosing a tool are local controls (O). Preview
 space/input changes invalidate the previous gesture configuration.
 
+World3D Grid visibility and World/Local manipulation orientation (#691/#692)
+are local controls (O). They reconfigure the lease-scoped native preview
+without writing a Project field or adding Command History entries. The
+orientation selector adds one onChange callback and Grid adds one onClick;
+the existing tool callback also handles Select. The combined native
+viewport pixel and gesture certification exercises these configurations.
+
 Phase 1 spatial authoring completion adds local Stage/Composition new-node
 drafts and selection (O), with explicit root/child creation and removal (S)
 committing only the owning record's tree through the native command queue.
@@ -44,7 +51,7 @@ following the immediate-native-field migrations in #603–#606. Its machine-read
 counterpart is `editor/scripts/editor-control-coverage.json`. Every `.tsx` module
 under `editor/src/renderer/editors/` is inventoried, including nested property,
 selection, list, preview and import controls, whether or not it contains a JSX
-callback. The inventory currently covers **64 modules and 1,368 JSX callback
+callback. The inventory currently covers **64 modules and 1,370 JSX callback
 sites** (`onChange`, `onBlur`, `onClick`, `onValueChange`, custom semantic callbacks,
 etc.). This count is a *source coverage* measure, not a claim that there are
 1,324 distinct native mutations. The Stage focused-document failure callback

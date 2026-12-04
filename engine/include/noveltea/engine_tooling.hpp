@@ -63,7 +63,8 @@ struct EditorWorldOverlayFrame {
     std::vector<EditorWorldOverlayOutput> outputs;
     std::vector<EditorGizmoDraw> gizmos;
 };
-using FocusedStageWorldOverlayDraw = std::function<EditorWorldOverlayFrame(const RealizedStageFrame&)>;
+using FocusedStageWorldOverlayDraw =
+    std::function<EditorWorldOverlayFrame(const RealizedStageFrame&)>;
 #endif
 
 enum class RmlUiRasterSnapMode : std::uint8_t {

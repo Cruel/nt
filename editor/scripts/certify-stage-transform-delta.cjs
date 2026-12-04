@@ -382,6 +382,47 @@ async function main() {
     assert.equal(region(preview, 0.365, 0.395).changed, 0);
     assert.equal(region(preview, 0.605, 0.635).changed, 0);
 
+    // Put a different renderable directly under the X handle. Its outline
+    // must not light up while the foreground gizmo owns the pointer.
+    const overlap = makeDocument('world-3d');
+    overlap.data.stages[0].nodes.push({
+      id: 'under-handle',
+      transform: { position: [0.2, 0, -3] },
+      mesh: { primitive: 'plane', size: [0.6, 1.6, 1] },
+    });
+    overlap.revision = sha(JSON.stringify(overlap.data));
+    const overlapAck = await send({ type: 'apply-focused-editor-document', document: overlap });
+    const overlapConfig = {
+      ...config,
+      configurationId: 'gizmo-hover-precedence',
+      revision: overlapAck.revision,
+    };
+    await send({ type: 'set-stage-viewport-edit', configuration: overlapConfig });
+    await settle();
+    const overlapSelected = await capture();
+    await hoverAt(overlapConfig, [0.5 + 60 / 1920, 0.5], 1);
+    const overlapHovered = await capture();
+    const handleRegion = region(overlapHovered, 0.52, 0.55, overlapSelected, 0.47, 0.53);
+    assert.ok(handleRegion.changed > 5, 'hover must change the gizmo handle pixels');
+    const underHandleEdge = (image, base) => region(image, 0.47, 0.59, base, 0.25, 0.3);
+    assert.equal(
+      underHandleEdge(overlapHovered, overlapSelected).changed,
+      0,
+      'gizmo hover must not highlight the renderable underneath it',
+    );
+    await send({
+      type: 'set-stage-viewport-edit',
+      configuration: { ...overlapConfig, nodePath: [], selectionPath: [] },
+    });
+    await settle();
+    const overlapUnselected = await capture();
+    await hoverAt(overlapConfig, [0.5 + 60 / 1920, 0.5], 2);
+    assert.ok(
+      underHandleEdge(await capture(), overlapUnselected).changed > 20,
+      'the same ray must highlight the underlying renderable without a gizmo',
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+
     const nested = structuredClone(document);
     const nestedStage = nested.data.stages[0];
     const nestedSprite = nestedStage.nodes.find((node) => node.id === 'sprite');
@@ -790,6 +831,7 @@ async function main() {
       tool: 'move',
       orientation: 'world',
       axis: 'free',
+      showGrid: false,
     };
     const baselineCyan = await cyanPixels();
     const baselineGizmo = world ? await gizmoPixels() : 0;

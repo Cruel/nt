@@ -450,12 +450,6 @@
           navigateStageCamera('fly',stageNavigation?.point || stageLastPointer,...message.delta);
         return true;
       }
-      if (message.kind === 'hover-clear') {
-        if (nativeExportAvailable('noveltea_viewport_edit_hover'))
-          Module.ccall('noveltea_viewport_edit_hover','string',
-            ['number','number','number'],[-1,-1,0]);
-        return true;
-      }
       const point = message.point;
       if (!Array.isArray(point) || point.length !== 2 || !point.every(Number.isFinite)) return true;
       if (message.kind === 'hover') {

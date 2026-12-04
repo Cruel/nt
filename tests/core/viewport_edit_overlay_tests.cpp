@@ -170,9 +170,13 @@ TEST_CASE("Mounted vector input handles preserve private-node and sibling identi
     ViewportEditOverlay overlay;
     CHECK_FALSE(overlay.writable(stage, bound));
     REQUIRE(overlay.input_handle(stage, bound, {EditTool::Move, EditAxis::Free}));
+    CHECK(overlay.can_transform(stage, bound, {EditTool::Select, EditAxis::Free}));
+    CHECK_FALSE(overlay.can_transform(stage, bound, {EditTool::Move, EditAxis::XZ}));
+    CHECK_FALSE(overlay.can_transform(stage, bound, {EditTool::Scale, EditAxis::YZ}));
     StageEvaluationSamples motion;
     motion.motion_replace[bound.occurrence].position = Vec3{1, 2, 3};
     CHECK_FALSE(overlay.can_transform(stage, bound, {EditTool::Move, EditAxis::Free}, &motion));
+    CHECK_FALSE(overlay.can_transform(stage, bound, {EditTool::Select, EditAxis::Free}, &motion));
     CHECK(overlay.can_transform(stage, bound, {EditTool::Scale, EditAxis::Free}, &motion));
     CHECK(overlay.can_transform(stage, other, {EditTool::Move, EditAxis::Free}, &motion));
     motion.motion_additive[bound.occurrence].scale = Vec3{1, 2, 1};
@@ -934,6 +938,13 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
     CHECK(handle_at(select, EditTool::Move, EditAxis::X) != select.end());
     CHECK(handle_at(select, EditTool::Rotate, EditAxis::X) != select.end());
     CHECK(handle_at(select, EditTool::Move, EditAxis::Free) == select.end());
+    const auto pivot = world_gizmo(frame, {}, identity_matrix, {}, {EditTool::Pivot});
+    CHECK(handle_at(pivot, EditTool::Pivot, EditAxis::X) != pivot.end());
+    CHECK(handle_at(pivot, EditTool::Pivot, EditAxis::Free) != pivot.end());
+    CHECK(handle_at(pivot, EditTool::Pivot, EditAxis::XY) == pivot.end());
+    const auto pivot_pick = pick(pivot, {150, 150});
+    REQUIRE(pivot_pick);
+    CHECK(pivot_pick->tool == EditTool::Pivot);
     const auto rotate = world_gizmo(frame, {}, identity_matrix, {}, {EditTool::Rotate});
     CHECK(handle_at(rotate, EditTool::Rotate, EditAxis::View) != rotate.end());
     const auto grazing = handle_at(rotate, EditTool::Rotate, EditAxis::X);

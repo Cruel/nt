@@ -29,6 +29,13 @@ by editor allocations. Grid-only and idle requests do not allocate masks.
 The ground grid is analytic in camera-relative coordinates and composited
 before its output's authored color, without writing depth.
 
+The #692 integration shares the focused editor registration and realized
+Stage sample with this pipeline. Its indexed gizmos are submitted separately
+to the post-composition Renderer views, not to the surface executor or mask
+pool. A gizmo hit suppresses scene hover for that pointer sample; the
+combined Electron witness also checks the same ray with no gizmo to prove
+the underlying renderable is otherwise hoverable.
+
 ## Reproduce
 
 From the repository root with the Web editor preview built:
@@ -90,8 +97,8 @@ For the release exclusion gate:
 cmake --preset linux-release -DBUILD_TESTING=OFF
 cmake --build --preset linux-release --target noveltea-player cxx-policy
 nm -C build/linux-release/apps/player/noveltea-player | \
-  grep -E 'set_editor_world_overlays|draw_editor_world_outline|submit_editor_outline|set_focused_stage_world_overlay|submit_editor_grid'
-find build/linux-release -type f \( -name 'editor_outline*.bin' -o -name 'editor_grid*.bin' -o -name 'editor_world_solid*.bin' \)
+  grep -E 'set_editor_world_overlays|draw_editor_world_outline|submit_editor_outline|submit_editor_grid|draw_editor_gizmos|EditorWorldOverlayFrame|EditorGizmo'
+find build/linux-release -type f \( -name 'editor_outline*.bin' -o -name 'editor_grid*.bin' -o -name 'editor_world_solid*.bin' -o -name 'editor_gizmo*.bin' \)
 ```
 
 The final two commands should produce no matches. This gate is in addition

@@ -6,7 +6,7 @@ import { handleEligible } from '@/editors/stages/composition-contract-editing';
 export type InputHandleField = 'position' | 'scale' | 'pivot';
 type Tool = NonNullable<StageViewportEditConfig['tool']>;
 export const handleField = (tool: Tool): InputHandleField | undefined =>
-  tool === 'move'
+  tool === 'move' || tool === 'select'
     ? 'position'
     : tool === 'scale'
       ? 'scale'

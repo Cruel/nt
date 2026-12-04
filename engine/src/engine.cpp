@@ -4454,6 +4454,7 @@ void Engine::Impl::render()
     StageDrawPlan current_stage_plan;
     std::optional<StageDrawPlan> source_stage_plan;
     bool stage_passes_ready = true;
+    const RealizedStageFrame* focused_overlay_frame = nullptr;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     EditorWorldOverlayFrame editor_overlay;
 #endif
@@ -4488,16 +4489,18 @@ void Engine::Impl::render()
                     passes.push_back(pass);
             for (auto& pass : current_stage_plan.surfaces)
                 passes.push_back(pass);
-#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
             if (stage_passes_ready && &stage_backend == &m_focused_stage &&
-                focused_stage_edit_active() && m_focused_stage_overlay->world) {
-                const auto* frame = tooling_stage_frame ? &*tooling_stage_frame : stage_frame;
-                if (frame) {
-                    editor_overlay = m_focused_stage_overlay->world(*frame);
+                focused_stage_edit_active()) {
+                // Direct Canvas replay above has already retired an incompatible
+                // disposable sample. All overlay producers use this same frame.
+                focused_overlay_frame = tooling_stage_frame ? &*tooling_stage_frame : stage_frame;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+                if (focused_overlay_frame && m_focused_stage_overlay->world) {
+                    editor_overlay = m_focused_stage_overlay->world(*focused_overlay_frame);
                     m_renderer.set_editor_world_overlays(std::move(editor_overlay.outputs));
                 }
-            }
 #endif
+            }
             auto admitted =
                 stage_passes_ready
                     ? m_renderer.draw_stage_surface_passes(
@@ -4529,6 +4532,17 @@ void Engine::Impl::render()
                                                                      panel.revision);
                           })
                     : core::Result<void, core::Diagnostics>::success();
+            // A retained World surface may contain the last admitted pixels,
+            // not the speculative camera/transform we attempted to render.
+            // Never paint prospective handles or fallback outlines over it.
+            // Committed-frame overlays remain usable on retained replay.
+            if (!admitted || (m_renderer.retained_stage_sample() && tooling_stage_frame)) {
+                focused_overlay_frame = nullptr;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+                m_renderer.set_editor_world_overlays({});
+                editor_overlay.gizmos.clear();
+#endif
+            }
             if (!admitted) {
                 stage_passes_ready = false;
                 if (rendering_full_world_transition && !admitted.error().empty())
@@ -4598,8 +4612,8 @@ void Engine::Impl::render()
                 m_renderer.draw_stage_canvas(output.underlay, output.viewport,
                                              WorldCompositionPass::GameUiUnderlay);
         }
-        if (&stage_backend == &m_focused_stage && focused_stage_edit_active()) {
-            const auto* frame = tooling_stage_frame ? &*tooling_stage_frame : stage_frame;
+        if (focused_overlay_frame && focused_stage_edit_active()) {
+            const auto* frame = focused_overlay_frame;
             if (frame) {
                 const auto batch = m_focused_stage_overlay->draw(*frame);
                 m_renderer.draw_stage_canvas(batch,
@@ -5195,12 +5209,10 @@ bool EngineTooling::set_focused_stage_overlay(Engine& engine, std::uint64_t gene
     }
     registered.emplace(Engine::Impl::FocusedStageOverlayRegistration{
         generation, view->project_instance_id, view->record_id, std::string(lease_id),
-        std::move(draw)
+        std::move(draw)});
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
-            ,
-        std::move(world)
+    registered->world = std::move(world);
 #endif
-    });
     engine.m_impl->m_focused_stage_input.cancel();
     engine.m_impl->m_runtime_ui.cancel_layout_surface_pointer();
     engine.m_impl->m_runtime_ui.cancel_mouse_input();
