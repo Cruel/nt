@@ -64,9 +64,18 @@ void destroy_surface_resource(RenderSurfaceResource resource)
     bgfx::destroy(bgfx::TextureHandle{resource.texture});
     if (resource.depth_texture != UINT16_MAX)
         bgfx::destroy(bgfx::TextureHandle{resource.depth_texture});
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    if (resource.editor_bounds_texture != UINT16_MAX)
+        bgfx::destroy(bgfx::TextureHandle{resource.editor_bounds_texture});
+#endif
 }
 std::optional<RenderSurfaceResource> allocate_surface_resource(RenderSurfaceExtent size,
-                                                               bool with_depth)
+                                                               bool with_depth
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+                                                               ,
+                                                               bool editor_mask = false
+#endif
+)
 {
     if (!size.width || !size.height)
         return std::nullopt;
@@ -96,14 +105,40 @@ std::optional<RenderSurfaceResource> allocate_surface_resource(RenderSurfaceExte
             return std::nullopt;
         }
     }
-    const auto framebuffer = bgfx::createFrameBuffer(with_depth ? 2 : 1, attachments, false);
-    if (!bgfx::isValid(framebuffer)) {
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    bgfx::TextureHandle bounds = BGFX_INVALID_HANDLE;
+    if (editor_mask && caps->limits.maxFBAttachments >= 3)
+        bounds = bgfx::createTexture2D(size.width, size.height, false, 1,
+                                       bgfx::TextureFormat::RGBA8, flags);
+    if (editor_mask && !bgfx::isValid(bounds)) {
         bgfx::destroy(texture);
         if (bgfx::isValid(attachments[1]))
             bgfx::destroy(attachments[1]);
         return std::nullopt;
     }
-    return RenderSurfaceResource{texture.idx, framebuffer.idx, attachments[1].idx};
+    const bgfx::TextureHandle editor_attachments[]{texture, bounds, attachments[1]};
+    const auto framebuffer = editor_mask
+                                 ? bgfx::createFrameBuffer(3, editor_attachments, false)
+                                 : bgfx::createFrameBuffer(with_depth ? 2 : 1, attachments, false);
+#else
+    const auto framebuffer = bgfx::createFrameBuffer(with_depth ? 2 : 1, attachments, false);
+#endif
+    if (!bgfx::isValid(framebuffer)) {
+        bgfx::destroy(texture);
+        if (bgfx::isValid(attachments[1]))
+            bgfx::destroy(attachments[1]);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+        if (bgfx::isValid(bounds))
+            bgfx::destroy(bounds);
+#endif
+        return std::nullopt;
+    }
+    return RenderSurfaceResource{texture.idx, framebuffer.idx, attachments[1].idx
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+                                 ,
+                                 bounds.idx
+#endif
+    };
 }
 } // namespace
 
@@ -627,6 +662,30 @@ RenderHost::create_color_depth_surface(RenderSurfaceExtent extent)
 {
     return create_surface(extent, true);
 }
+
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+core::DiagnosticResult<RenderSurface>
+RenderHost::create_editor_mask_surface(RenderSurfaceExtent extent)
+{
+    if (!m_initialized)
+        return core::DiagnosticResult<RenderSurface>::failure(
+            {"render_host.uninitialized", "Render host is not initialized"});
+    auto result = m_surfaces.acquire(extent, [](RenderSurfaceExtent size) {
+        return allocate_surface_resource(size, true, true);
+    });
+    if (result) {
+        m_spatial_counters.color_target_allocations += 2;
+        ++m_spatial_counters.depth_target_allocations;
+    }
+    return result;
+}
+
+std::uint16_t RenderHost::editor_bounds_texture(RenderSurface surface) const
+{
+    const auto resource = m_surfaces.resolve(surface);
+    return resource ? resource.value().editor_bounds_texture : UINT16_MAX;
+}
+#endif
 
 core::DiagnosticResult<RenderSurfaceResource>
 RenderHost::layout_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent)

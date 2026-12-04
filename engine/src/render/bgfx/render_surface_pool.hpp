@@ -16,6 +16,9 @@ struct RenderSurfaceResource {
     std::uint16_t texture = UINT16_MAX;
     std::uint16_t framebuffer = UINT16_MAX;
     std::uint16_t depth_texture = UINT16_MAX;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    std::uint16_t editor_bounds_texture = UINT16_MAX;
+#endif
 };
 
 class RenderSurfacePool {

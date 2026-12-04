@@ -48,6 +48,56 @@ export interface StageViewportSnapConfig {
   scaleStep: number;
 }
 
+/** Editor preferences, independent of the focused document and edit lease. */
+export interface WorldViewportStyle {
+  gizmoSize: number;
+  gizmoThickness: number;
+  gizmoOpacity: number;
+  pickTolerance: number;
+  selectionStyle: 'silhouette' | 'bounds' | 'both';
+  outlineWidth: number;
+  editableColor: string;
+  readOnlyColor: string;
+  occludedBounds: boolean;
+}
+
+export function defaultWorldViewportStyle(): WorldViewportStyle {
+  return {
+    gizmoSize: 80,
+    gizmoThickness: 1.5,
+    gizmoOpacity: 1,
+    pickTolerance: 0.1,
+    selectionStyle: 'both',
+    outlineWidth: 2,
+    editableColor: '#ff9d32',
+    readOnlyColor: '#b38aff',
+    occludedBounds: true,
+  };
+}
+
+export function isWorldViewportStyle(value: unknown): value is WorldViewportStyle {
+  if (!isRecord(value) || Object.keys(value).length !== 9) return false;
+  const within = (key: string, min: number, max: number) => {
+    const number = value[key];
+    return typeof number === 'number' && Number.isFinite(number) && number >= min && number <= max;
+  };
+  const color = (key: string) =>
+    typeof value[key] === 'string' && /^#[0-9a-f]{6}$/i.test(value[key]);
+  return (
+    within('gizmoSize', 36, 120) &&
+    within('gizmoThickness', 0.75, 2.5) &&
+    within('gizmoOpacity', 0.25, 1) &&
+    within('pickTolerance', 0, 0.25) &&
+    within('outlineWidth', 1, 4) &&
+    (value.selectionStyle === 'silhouette' ||
+      value.selectionStyle === 'bounds' ||
+      value.selectionStyle === 'both') &&
+    color('editableColor') &&
+    color('readOnlyColor') &&
+    typeof value.occludedBounds === 'boolean'
+  );
+}
+
 export function defaultStageViewportSnap(
   space: StageViewportEditConfig['space'],
 ): StageViewportSnapConfig {
@@ -1286,6 +1336,13 @@ export type EditorToPreviewMessage =
       type: 'set-stage-viewport-edit';
       requestId: string;
       configuration: StageViewportEditConfig | null;
+    }
+  | {
+      version: 1;
+      type: 'set-stage-viewport-style';
+      requestId: string;
+      style: WorldViewportStyle;
+      showHitRegions: boolean;
     }
   | {
       version: 1;
@@ -2937,6 +2994,8 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
       return true;
     case 'set-stage-viewport-edit':
       return value.configuration === null || isStageViewportEditConfig(value.configuration);
+    case 'set-stage-viewport-style':
+      return isWorldViewportStyle(value.style) && typeof value.showHitRegions === 'boolean';
     case 'finish-stage-viewport-drag':
       return typeof value.configurationId === 'string' && typeof value.dragId === 'string';
     case 'clear-stage-viewport-overlays':

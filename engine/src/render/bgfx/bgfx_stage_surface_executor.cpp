@@ -530,7 +530,8 @@ void StageSurfaceExecutor::submit_editor_masks(
             continue;
         const auto request = std::ranges::find(m_editor_overlays, pass.target->surface,
                                                &EditorWorldOverlayOutput::output);
-        if (request == m_editor_overlays.end() || request->targets.empty())
+        if (request == m_editor_overlays.end() ||
+            (request->targets.empty() && request->bounds.empty()))
             continue;
         const auto target_for = [&](const WorldMeshCommand& command) {
             return std::ranges::find_if(request->targets, [&](const auto& target) {
@@ -538,7 +539,8 @@ void StageSurfaceExecutor::submit_editor_masks(
                        (target.selected || target.hovered);
             });
         };
-        if (std::ranges::none_of(world->commands, [&](const auto& command) {
+        if (request->bounds.empty() &&
+            std::ranges::none_of(world->commands, [&](const auto& command) {
                 return target_for(command) != request->targets.end();
             }))
             continue;
@@ -553,12 +555,14 @@ void StageSurfaceExecutor::submit_editor_masks(
             vertices += draws * (box ? 25 : 5);
             indices += draws * (box ? 36 : 6);
         }
+        vertices += 4 * request->bounds.size();
+        indices += 4 * request->bounds.size();
         if (!world_transient_capacity(vertices, indices))
             continue;
         // WebGL2 cannot attach the runtime write-only depth renderbuffer to
         // the mask framebuffer. Replay the exact admitted output geometry in
         // a single sequential editor view, with alpha-tested depth first.
-        const auto mask = m_render_host->create_color_depth_surface(pass.target->extent);
+        const auto mask = m_render_host->create_editor_mask_surface(pass.target->extent);
         if (!mask)
             continue;
         const auto view =
@@ -599,6 +603,10 @@ void StageSurfaceExecutor::submit_editor_masks(
                 break;
             }
         }
+        if (complete)
+            complete = m_geometry.submit_editor_bounds(view, request->bounds, false) &&
+                       (!request->selection_style.occluded_bounds ||
+                        m_geometry.submit_editor_bounds(view, request->bounds, true));
         m_editor_masks.back().complete = complete;
     }
 }
@@ -633,16 +641,26 @@ void StageSurfaceExecutor::draw_editor_world_outline(RenderSurface output, Rect 
     PreparedQuadGeometry geometry;
     if (!m_geometry.prepare_promotion(quad, geometry))
         return fallback();
-    // Two logical screen pixels, independent of capped World raster or HiDPI.
+    const auto request =
+        std::ranges::find(m_editor_overlays, output, &EditorWorldOverlayOutput::output);
+    if (request == m_editor_overlays.end())
+        return;
+    const auto& style = request->selection_style;
+    // Logical screen pixels, independent of capped World raster or HiDPI.
     const auto logical = m_presentation.viewport.host_logical_rect;
     const auto reference = m_presentation.reference.size;
+    const Vec2 logical_step{reference.width / (std::max(1, logical.width) * viewport.width),
+                            reference.height / (std::max(1, logical.height) * viewport.height)};
     const Vec2 texel_step{
-        std::max(1.f / mask->extent.width,
-                 2.f * reference.width / (std::max(1, logical.width) * viewport.width)),
-        std::max(1.f / mask->extent.height,
-                 2.f * reference.height / (std::max(1, logical.height) * viewport.height))};
-    m_geometry.submit_editor_outline_composite(view, texture.value().idx, texel_step, geometry,
-                                               clip);
+        std::max(1.f / mask->extent.width, style.outline_width * logical_step.x),
+        std::max(1.f / mask->extent.height, style.outline_width * logical_step.y)};
+    const Vec2 border_step{std::max(1.f / mask->extent.width, logical_step.x),
+                           std::max(1.f / mask->extent.height, logical_step.y)};
+    const auto bounds = m_render_host->editor_bounds_texture(mask->color);
+    if (bounds == UINT16_MAX)
+        return fallback();
+    m_geometry.submit_editor_outline_composite(view, texture.value().idx, bounds, texel_step,
+                                               border_step, style, geometry, clip);
     m_editor_outlined_outputs.push_back(output);
 }
 

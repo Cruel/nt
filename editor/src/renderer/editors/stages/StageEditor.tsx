@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
 import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import { subscribeStageViewportEvents } from '@/preview/stage-viewport-events';
@@ -50,6 +51,7 @@ export function StageEditor({
 }: WorkbenchEditorProps & {
   composition?: CompositionViewportContext;
 }) {
+  const { t } = useTranslation('workspace');
   const project = useProjectStore((state) => state.admittedProject);
   const stageId = tab.resource?.entityId ?? '';
   const collection = composition ? 'compositions' : 'stages';
@@ -236,6 +238,10 @@ export function StageEditor({
         if (pivotEligible) {
           setPivotEdit((value) => !value);
           setAxis('free');
+        } else if (rawPivotEligible) {
+          setTool('pivot');
+          setPivotEdit(false);
+          setAxis('free');
         }
         return;
       }
@@ -252,7 +258,7 @@ export function StageEditor({
     };
     window.addEventListener('noveltea:stage-tool', handle);
     return () => window.removeEventListener('noveltea:stage-tool', handle);
-  }, [edit, tab.id, pivotEligible]);
+  }, [edit, tab.id, pivotEligible, rawPivotEligible]);
   const layersRef = useRef(layers);
   layersRef.current = layers;
   const readout = selectedKey
@@ -616,6 +622,11 @@ export function StageEditor({
                     key={value}
                     type="button"
                     disabled={multiple && value !== 'move'}
+                    title={
+                      multiple && value !== 'move' && space === 'world-3d'
+                        ? t('worldViewport.groupMoveOnly')
+                        : undefined
+                    }
                     aria-pressed={!pivotEnabled && viewportTool === value}
                     onClick={() => {
                       if (multiple) return;
@@ -625,7 +636,9 @@ export function StageEditor({
                     }}
                     className="rounded px-2 py-1 capitalize aria-pressed:bg-accent"
                   >
-                    {value}
+                    {space === 'world-3d' && value === 'select'
+                      ? t('worldViewport.transform')
+                      : value}
                   </button>
                 ))}
               <select
@@ -844,8 +857,9 @@ export function StageEditor({
                 ? ' · V: Pivot Edit · Shift+click: toggle selection · Shift+drag: constrain · Alt+resize: symmetric · Drag empty space: marquee · Space+drag: pan'
                 : ''}
               {space === 'world-3d'
-                ? ' · Right-drag: orbit · Shift+right-drag: look · Hold right mouse + WASD/QE: fly'
+                ? ' · V: Pivot · Right-drag: orbit · Shift+right-drag: look · Hold right mouse + WASD/QE: fly'
                 : ''}
+              {multiple && space === 'world-3d' ? ' · ' + t('worldViewport.groupMoveOnly') : ''}
             </div>
           )}
         </main>

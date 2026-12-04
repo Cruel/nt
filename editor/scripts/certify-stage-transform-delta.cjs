@@ -432,6 +432,26 @@ async function main() {
       mesh: { primitive: 'plane', size: [0.8, 2.4, 1] },
     });
     const full = await send({ type: 'apply-focused-editor-document', document });
+    const defaultStyle = {
+      gizmoSize: 80,
+      gizmoThickness: 1.5,
+      gizmoOpacity: 1,
+      pickTolerance: 0.1,
+      selectionStyle: 'both',
+      outlineWidth: 2,
+      editableColor: '#ff9d32',
+      readOnlyColor: '#b38aff',
+      occludedBounds: true,
+    };
+    const style = (overrides = {}, showHitRegions = false) =>
+      send({
+        type: 'set-stage-viewport-style',
+        style: { ...defaultStyle, ...overrides },
+        showHitRegions,
+      });
+    // Isolate the silhouette classification from the independently tested
+    // bounds and keep the legacy fixture's explicitly sampled handle radius.
+    await style({ selectionStyle: 'silhouette', gizmoSize: 36 });
     const config = {
       configurationId: 'outline-pixels',
       routeId: 'outline-route',
@@ -457,8 +477,8 @@ async function main() {
       let changed = 0,
         strong = 0,
         dim = 0,
-        amber = 0,
-        dimAmber = 0;
+        violet = 0,
+        dimViolet = 0;
       const colors = {};
       for (let y = Math.floor(image.height * y0); y < image.height * y1; y++) {
         for (let x = Math.floor(image.width * x0); x < image.width * x1; x++) {
@@ -469,13 +489,13 @@ async function main() {
           changed++;
           const key = `${br},${bg},${bb} -> ${r},${g},${b}`;
           colors[key] = (colors[key] ?? 0) + 1;
-          if (b - r > 95 && g - r > 60) strong++;
-          if (b - r > 12 && b - r < 95 && g > r) dim++;
-          if (r - b > 95 && g > b) amber++;
-          if (r - b > 12 && r - b < 95 && g > b) dimAmber++;
+          if (r - b > 95 && g > b) strong++;
+          if (r - b > 12 && r - b < 95 && g > b) dim++;
+          if (b - g > 75 && r > g) violet++;
+          if (b - g > 10 && b - g < 75 && r > g) dimViolet++;
         }
       }
-      return { changed, strong, dim, amber, dimAmber, colors };
+      return { changed, strong, dim, violet, dimViolet, colors };
     };
     await send({ type: 'set-stage-viewport-edit', configuration: config });
     await settle();
@@ -483,15 +503,39 @@ async function main() {
     const visible = region(selected, 0.365, 0.395);
     const hidden = region(selected, 0.605, 0.635);
     console.log(JSON.stringify({ phase: 'depth-feasibility', visible, hidden }));
-    assert.ok(visible.strong > 80, 'visible silhouette must be solid cyan');
+    assert.ok(visible.strong > 80, 'visible silhouette must be solid orange');
     // A 2-logical-pixel outline occupies four times the area at 2× DPR.
     const logicalCoverage = visible.strong / (selected.width / 960) ** 2;
     assert.ok(
       logicalCoverage >= 250 && logicalCoverage <= 420,
       'outline logical width must be independent of DPR: ' + logicalCoverage,
     );
-    assert.ok(hidden.dim > 30, 'occluded silhouette must retain dim cyan coverage');
+    assert.ok(hidden.dim > 30, 'occluded silhouette must retain dim orange coverage');
     assert.ok(hidden.strong < visible.strong / 4, 'occluded outline must not be solid');
+    // Apply appearance without changing the focused document or edit configuration.
+    await style({ selectionStyle: 'bounds', gizmoSize: 36 });
+    await settle();
+    const boundsOnly = await capture();
+    assert.ok(region(boundsOnly, 0.365, 0.395).changed > 30, 'bounds-only visible edge');
+    await style({ selectionStyle: 'bounds', gizmoSize: 36, occludedBounds: false });
+    await settle();
+    const visibleBounds = await capture();
+    assert.ok(
+      region(visibleBounds, 0.605, 0.635, boundsOnly).changed > 15,
+      'occluded bounds toggle',
+    );
+    await style({ selectionStyle: 'both', gizmoSize: 36 });
+    await settle();
+    const both = await capture();
+    assert.ok(region(both, 0.365, 0.395).strong > 80, 'Both retains the strong silhouette');
+    await style({ selectionStyle: 'both', gizmoSize: 36 }, true);
+    await settle();
+    assert.ok(
+      region(await capture(), 0.45, 0.55, both, 0.4, 0.6).changed > 15,
+      'native hit region diagnostic changes visible pixels',
+    );
+    await style({ selectionStyle: 'silhouette', gizmoSize: 36 });
+    await settle();
     const hoverAt = async (configuration, point, epoch) => {
       await evaluate(
         'port.postMessage(' +
@@ -619,23 +663,25 @@ async function main() {
     await send({ type: 'set-stage-viewport-edit', configuration: nestedConfig });
     await settle();
     const nestedSelected = await capture();
-    const amberVisible = region(nestedSelected, 0.365, 0.395, nestedBaseline);
-    const amberHidden = region(nestedSelected, 0.605, 0.635, nestedBaseline);
-    console.log(JSON.stringify({ phase: 'read-only', amberVisible, amberHidden }));
-    assert.ok(amberVisible.amber > 80 && amberHidden.dimAmber > 30 && amberHidden.amber === 0);
+    const violetVisible = region(nestedSelected, 0.365, 0.395, nestedBaseline);
+    const violetHidden = region(nestedSelected, 0.605, 0.635, nestedBaseline);
+    console.log(JSON.stringify({ phase: 'read-only', violetVisible, violetHidden }));
+    assert.ok(
+      violetVisible.violet > 80 && violetHidden.dimViolet > 30 && violetHidden.violet === 0,
+    );
     await hoverAt(nestedConfig, [0.42, 0.4], 3);
-    const amberCombined = region(await capture(), 0.365, 0.395, nestedSelected);
-    assert.ok(amberCombined.changed > 80 && amberCombined.amber > 80);
+    const violetCombined = region(await capture(), 0.365, 0.395, nestedSelected);
+    assert.ok(violetCombined.changed > 80 && violetCombined.violet > 80);
     // Select the read-only rear plane and hover a distinct, overlapping writable
     // foreground plane. The two occurrences must retain independent ownership.
     await hoverAt(nestedConfig, [0.61, 0.42], 4);
     const mixed = await capture();
     const mixedRear = region(mixed, 0.365, 0.395, nestedBaseline);
     const mixedFront = region(mixed, 0.667, 0.692, nestedBaseline);
-    assert.ok(mixedRear.amber > 80, 'selected rear plane must remain amber');
+    assert.ok(mixedRear.violet > 80, 'selected rear plane must remain violet');
     assert.ok(
-      mixedFront.dim > 20 && mixedFront.amber === 0,
-      'hovered foreground plane must be cyan: ' + JSON.stringify(mixedFront),
+      mixedFront.dim > 20 && mixedFront.violet === 0,
+      'hovered foreground plane must be orange: ' + JSON.stringify(mixedFront),
     );
     await send({ type: 'set-stage-viewport-edit', configuration: null });
 
@@ -1171,15 +1217,19 @@ async function main() {
     return;
   }
   // Capture compositor output (not WebGL's non-preserved drawing buffer).
-  // The fixture meshes are neutral; cyan pixels are the existing selection overlay.
-  const cyanPixels = async () => {
+  // Canvas uses cyan, World3D uses orange. Fixture meshes are neutral.
+  const selectionPixels = async () => {
     const bitmap = (await win.webContents.capturePage()).toBitmap();
     let count = 0;
     for (let i = 0; i < bitmap.length; i += 4) {
       const b = bitmap[i],
         g = bitmap[i + 1],
         r = bitmap[i + 2];
-      if (b > 145 && g > 100 && r < g * 0.65 && b >= g) count++;
+      if (
+        (b > 145 && g > 100 && r < g * 0.65 && b >= g) ||
+        (r > 145 && g > 80 && r - b > 95 && g > b)
+      )
+        count++;
     }
     return count;
   };
@@ -1194,7 +1244,8 @@ async function main() {
         r = bitmap[i + 2];
       const x = (i / 4) % width;
       const y = Math.floor(i / 4 / width);
-      if (Math.abs(x - width / 2) > 60 || Math.abs(y - height / 2) > 60) continue;
+      const radius = 105 * (width / 960);
+      if (Math.abs(x - width / 2) > radius || Math.abs(y - height / 2) > radius) continue;
       if (
         highlight
           ? r > 145 && g > 125 && b < g * 0.65 && r >= g
@@ -1204,7 +1255,7 @@ async function main() {
     }
     return count;
   };
-  const waitForPixels = async (predicate, label, readPixels = cyanPixels) => {
+  const waitForPixels = async (predicate, label, readPixels = selectionPixels) => {
     for (let i = 0; i < 50; i++) {
       const count = await readPixels();
       if (predicate(count)) return count;
@@ -1249,7 +1300,7 @@ async function main() {
       },
     });
     const world = space === 'world-3d';
-    const baselineCyan = await cyanPixels();
+    const baselineCyan = await selectionPixels();
     const baselineGizmo = world ? await gizmoPixels() : 0;
     const config = {
       configurationId: space,
@@ -1344,7 +1395,7 @@ async function main() {
         gizmoPixels,
       );
       const baselineHighlight = await gizmoPixels(true);
-      const axisHover = { ...hover, hoverEpoch: 2, point: [0.5 + 60 / 1920, 0.5] };
+      const axisHover = { ...hover, hoverEpoch: 2, point: [0.5 + 140 / 1920, 0.5] };
       await evaluate('port.postMessage(' + JSON.stringify(axisHover) + ')');
       assert.equal(
         (
@@ -2043,7 +2094,7 @@ async function main() {
     document.resourceRevision = sha(JSON.stringify(document.resources));
     document.revision = sha(JSON.stringify(document.data));
     await send({ type: 'apply-focused-editor-document', document });
-    const base = await cyanPixels();
+    const base = await selectionPixels();
     const redPixels = async () => {
       const bitmap = (await win.webContents.capturePage()).toBitmap();
       let count = 0;
@@ -2186,9 +2237,9 @@ async function main() {
         for (let x = Math.floor(width * 0.6); x < width * 0.77; x++) {
           const i = (y * width + x) * 4;
           if (
-            after[i] - before[i] > 10 &&
-            after[i + 1] - before[i + 1] > 10 &&
-            after[i] > after[i + 2] + 10
+            Math.abs(after[i + 2] - before[i + 2]) > 10 &&
+            after[i + 2] > after[i] + 10 &&
+            after[i + 1] > after[i]
           )
             count++;
         }

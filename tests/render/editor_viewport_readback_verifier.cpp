@@ -87,7 +87,9 @@ struct Fixture {
                             bool exhaust_pool = false, QuadBatch fallback = {},
                             bool assert_no_allocations = false,
                             std::optional<CameraMatrices> grid_camera = std::nullopt,
-                            const StageSurfacePass* right_output = nullptr)
+                            const StageSurfacePass* right_output = nullptr,
+                            WorldSelectionStyle style = {},
+                            std::vector<EditorWorldBoundsEdge> bounds = {})
     {
         const auto allocations_before = renderer.spatial_render_counters();
         renderer.begin_frame();
@@ -97,9 +99,10 @@ struct Fixture {
         if (exhaust_pool)
             while (auto lease = renderer.allocate_stage_surface({0, 0, 1, 1}))
                 occupied.push_back(std::move(lease).value());
-        if (!targets.empty() || grid_camera)
+        if (!targets.empty() || grid_camera || !bounds.empty())
             renderer.set_editor_world_overlays(
-                {{pass.target->surface, std::move(targets), grid_camera, std::move(fallback)}});
+                {{pass.target->surface, std::move(targets), grid_camera, std::move(fallback), style,
+                  std::move(bounds)}});
         if (right_output) {
             const std::array passes{pass, *right_output};
             REQUIRE(renderer.draw_stage_surface_passes(passes, {}));
@@ -173,7 +176,7 @@ TEST_CASE("World editor depth replay retains visible and hidden coverage and rel
             const auto& p = outline[y * size + x];
             if (p == neutral[y * size + x])
                 continue;
-            const int difference = int(p[2]) - p[0];
+            const int difference = int(p[0]) - p[2];
             if (x < 36 && difference > 95)
                 ++visible;
             if (x > 92 && difference > 12 && difference < 95)
@@ -184,29 +187,41 @@ TEST_CASE("World editor depth replay retains visible and hidden coverage and rel
     CHECK(visible > 20);
     CHECK(hidden > 10);
     CHECK(hidden_solid == 0);
-    const auto amber = fixture.draw(pass, {{selected, true, false, true}}, true);
+    const auto violet = fixture.draw(pass, {{selected, true, false, true}}, true);
     const auto combined =
         fixture.draw(pass, {{selected, true, true, true}, {foreground, false, true, false}}, true);
-    unsigned amber_visible = 0, amber_hidden = 0, brighter = 0, cyan_hover = 0;
+    unsigned violet_visible = 0, violet_hidden = 0, brighter = 0, orange_hover = 0;
     for (unsigned y = 48; y < 80; ++y)
         for (unsigned x = 28; x < 110; ++x) {
             const auto i = y * size + x;
-            const auto& p = amber[i];
-            if (x < 36 && int(p[0]) - p[2] > 95) {
-                ++amber_visible;
-                if (combined[i][0] > p[0] && combined[i][0] > combined[i][2])
+            const auto& p = violet[i];
+            if (x < 36 && int(p[2]) - p[1] > 75) {
+                ++violet_visible;
+                if (combined[i][2] > p[2] && combined[i][2] > combined[i][1])
                     ++brighter;
             }
-            if (x > 92 && x < 100 && p != neutral[i] && int(p[0]) - p[2] > 12 &&
-                int(p[0]) - p[2] < 95)
-                ++amber_hidden;
-            if (x > 103 && combined[i] != neutral[i] && int(combined[i][2]) - combined[i][0] > 12)
-                ++cyan_hover;
+            if (x > 92 && x < 100 && p != neutral[i] && int(p[2]) - p[1] > 10 &&
+                int(p[2]) - p[1] < 75)
+                ++violet_hidden;
+            if (x > 103 && combined[i] != neutral[i] && int(combined[i][0]) - combined[i][2] > 12)
+                ++orange_hover;
         }
-    CHECK(amber_visible > 20);
-    CHECK(amber_hidden > 10);
+    CHECK(violet_visible > 20);
+    CHECK(violet_hidden > 10);
     CHECK(brighter > 20);
-    CHECK(cyan_hover > 20);
+    CHECK(orange_hover > 20);
+
+    WorldSelectionStyle bounds_style;
+    bounds_style.mode = EditorSelectionStyle::Bounds;
+    const std::vector<EditorWorldBoundsEdge> bounds{{{-1, 0, -4}, {1, 0, -4}, false}};
+    const auto bounds_on =
+        fixture.draw(pass, {}, true, false, {}, false, std::nullopt, nullptr, bounds_style, bounds);
+    bounds_style.occluded_bounds = false;
+    const auto bounds_visible =
+        fixture.draw(pass, {}, true, false, {}, false, std::nullopt, nullptr, bounds_style, bounds);
+    CHECK(Fixture::changed_region(neutral, bounds_on, 36, 76, 62, 66) > 20);
+    CHECK(Fixture::changed_region(bounds_on, bounds_visible, 82, 96, 62, 66) > 5);
+    CHECK(Fixture::changed_region(neutral, bounds_visible, 82, 96, 62, 66) == 0);
 
     // A blended foreground mesh is normally depth-write disabled, but opaque
     // portions still conceal the rear silhouette in the presented image.
@@ -240,7 +255,7 @@ TEST_CASE("World editor depth replay retains visible and hidden coverage and rel
             const auto i = y * size + x;
             if (cutout_outline[i] == cutout_neutral[i])
                 continue;
-            const int difference = int(cutout_outline[i][2]) - cutout_outline[i][0];
+            const int difference = int(cutout_outline[i][0]) - cutout_outline[i][2];
             if (y >= 52 && y < 76 && difference > 95)
                 ++hole_visible;
             // The hole begins near y=45. Leave the two-pixel silhouette

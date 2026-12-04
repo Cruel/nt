@@ -1290,6 +1290,58 @@ TEST_CASE("World TRS counterexamples latch Local and reflections preserve signed
     CHECK(child->authored_transform.rotation == mesh.transform.rotation);
 }
 
+TEST_CASE("World selection bounds aggregate visible descendants in root coordinates",
+          "[viewport-edit]")
+{
+    using namespace noveltea::editor_preview;
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("bounds-world");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.transform.position = {0, 0, 12};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, .1f, 100}});
+    StageNode parent{.id = id<StageNodeId>("parent")};
+    parent.transform.rotation = euler_yxz_degrees({0, 0, 30});
+    StageNode child{.id = id<StageNodeId>("child")};
+    child.transform.position = {2, 0, 0};
+    child.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Box});
+    parent.children.push_back(child);
+    source.stages.emplace(stage_id, Stage{stage_id,
+                                          StageSpace::World3D,
+                                          {camera, parent},
+                                          {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                      id<StageMountSlotId>("main")},
+                     stage_id};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mount}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto& stage = snapshot.stages.front();
+    auto output = evaluate_world_output(stage, snapshot.outputs.front(), {0, 0, 300, 300}, {});
+    REQUIRE(output);
+    auto frame = output.value();
+    const auto* root = occurrences.resolve(StageNodeKey{mount.key, {{}, {parent.id}}});
+    const auto* leaf = occurrences.resolve(StageNodeKey{mount.key, {{}, {parent.id, child.id}}});
+    REQUIRE(root);
+    REQUIRE(leaf);
+    const std::array selection{root->occurrence, leaf->occurrence};
+    const auto boxes = world_selection_bounds(stage, frame, selection);
+    REQUIRE(boxes.size() == 1);
+    CHECK(boxes.front().root == root->occurrence);
+    CHECK(boxes.front().edges.size() == 12);
+    REQUIRE(frame.draws.size() == 1);
+    frame.draws.front().shape = Rect{-1, -1, 2, 2};
+    const auto flat = world_selection_bounds(stage, frame, selection);
+    REQUIRE(flat.size() == 1);
+    CHECK(flat.front().edges.size() == 4);
+    const std::array child_only{leaf->occurrence};
+    const auto child_bounds = world_selection_bounds(stage, frame, child_only);
+    REQUIRE(child_bounds.size() == 1);
+    CHECK(child_bounds.front().root == leaf->occurrence);
+    CHECK(child_bounds.front().edges.size() == 4);
+    frame.draws.clear();
+    CHECK(world_selection_bounds(stage, frame, selection).empty());
+}
+
 TEST_CASE("World gizmo geometry and picking share camera depth and screen size", "[viewport-edit]")
 {
     using namespace noveltea::editor_preview;
@@ -1320,9 +1372,7 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
         });
     };
     const auto pick = [&](const auto& handles, Vec2 point) {
-        const auto ray = camera_ray(frame.projection, frame.camera_world, frame.viewport, point);
-        REQUIRE(ray);
-        return pick_world_gizmo(handles, *ray);
+        return pick_world_gizmo(handles, frame, point);
     };
     const auto check_size = [&] {
         const auto handles = world_gizmo(frame, {}, identity_matrix, {}, {EditTool::Move});
@@ -1336,8 +1386,8 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
             REQUIRE(p);
             right = std::max(right, p->x);
         }
-        CHECK(right == Approx(222).margin(2));
-        const auto axis = pick(handles, {210, 150});
+        CHECK(right == Approx(230).margin(2));
+        const auto axis = pick(handles, {220, 150});
         REQUIRE(axis);
         CHECK(axis->axis == EditAxis::X);
         const auto center = pick(handles, {150, 150});
@@ -1361,7 +1411,49 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
     const auto select = world_gizmo(frame, {}, identity_matrix, {}, {EditTool::Select});
     CHECK(handle_at(select, EditTool::Move, EditAxis::X) != select.end());
     CHECK(handle_at(select, EditTool::Rotate, EditAxis::X) != select.end());
+    CHECK(handle_at(select, EditTool::Rotate, EditAxis::View) != select.end());
     CHECK(handle_at(select, EditTool::Move, EditAxis::Free) == select.end());
+    const auto roll = pick(select, {150, 150 - 92});
+    REQUIRE(roll);
+    CHECK(roll->tool == EditTool::Rotate);
+    CHECK(roll->axis == EditAxis::View);
+    const auto move = world_gizmo(frame, {}, identity_matrix, {}, {EditTool::Move});
+    CHECK_FALSE(pick(move, {190, 150})); // Shaft only.
+    const auto forgiving = pick(move, {235, 150});
+    REQUIRE(forgiving);
+    CHECK(forgiving->axis == EditAxis::X);
+    CHECK_FALSE(pick(move, {240, 150}));
+    WorldGizmoStyle precise_style;
+    precise_style.pick_tolerance = 0;
+    const auto precise =
+        world_gizmo(frame, {}, identity_matrix, {}, {EditTool::Move}, precise_style);
+    CHECK_FALSE(pick(precise, {235, 150}));
+    REQUIRE(pick(precise, {220, 150}));
+    CHECK(pick(precise, {220, 150})->axis == EditAxis::X);
+    CHECK(world_gizmo_reference_radius({0, 0, 300, 300}, 1, {}) == Approx(80));
+    CHECK(world_gizmo_reference_radius({0, 0, 600, 600}, 2, {}) == Approx(160));
+    CHECK(world_gizmo_reference_radius({0, 0, 100, 100}, 1, {}) == Approx(38));
+    CHECK_FALSE(valid_world_gizmo_style({.radius = 121}));
+    CHECK_FALSE(valid_world_gizmo_style({.pick_tolerance = -.01f}));
+    CHECK_FALSE(valid_world_gizmo_style({.opacity = std::numeric_limits<float>::quiet_NaN()}));
+    CHECK(valid_world_viewport_style({}));
+    WorldViewportStyle invalid;
+    invalid.selection.outline_width = 4.1f;
+    CHECK_FALSE(valid_world_viewport_style(invalid));
+    WorldGizmoStyle translucent_style;
+    translucent_style.opacity = .25f;
+    const auto translucent =
+        world_gizmo(frame, {}, identity_matrix, {}, {EditTool::Move}, translucent_style);
+    REQUIRE(translucent.size() == move.size());
+    for (std::size_t h = 0; h < move.size(); ++h) {
+        CHECK(translucent[h].pick_padding == move[h].pick_padding);
+        REQUIRE(translucent[h].mesh.vertices.size() == move[h].mesh.vertices.size());
+        for (std::size_t v = 0; v < move[h].mesh.vertices.size(); ++v) {
+            CHECK(translucent[h].mesh.vertices[v].position == move[h].mesh.vertices[v].position);
+            CHECK(translucent[h].mesh.vertices[v].color.a ==
+                  Approx(.25f * move[h].mesh.vertices[v].color.a));
+        }
+    }
     const auto pivot = world_gizmo(frame, {}, identity_matrix, {}, {EditTool::Pivot});
     CHECK(handle_at(pivot, EditTool::Pivot, EditAxis::X) != pivot.end());
     CHECK(handle_at(pivot, EditTool::Pivot, EditAxis::Free) != pivot.end());
@@ -1374,7 +1466,7 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
     const auto grazing = handle_at(rotate, EditTool::Rotate, EditAxis::X);
     REQUIRE(grazing != rotate.end());
     CHECK_FALSE(grazing->grazing_capsules.empty());
-    const auto face_on = pick(rotate, {202, 150});
+    const auto face_on = pick(rotate, {208, 150});
     REQUIRE(face_on);
     CHECK(face_on->tool == EditTool::Rotate);
     // Analytic primitive filters must not reject a rendered triangle.
@@ -1389,7 +1481,7 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
     REQUIRE(angled_matrices);
     angled.matrices = *angled_matrices;
     for (auto tool : {EditTool::Select, EditTool::Move, EditTool::Rotate, EditTool::Scale}) {
-        const auto handles = world_gizmo(angled, {}, identity_matrix, {}, {tool});
+        const auto handles = world_gizmo(angled, {}, identity_matrix, {}, {tool}, precise_style);
         REQUIRE_FALSE(handles.empty());
         auto exact = handles;
         for (auto& h : exact)
@@ -1398,10 +1490,9 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
         REQUIRE(pivot);
         for (int x = -85; x <= 85; x += 5)
             for (int y = -85; y <= 85; y += 5) {
-                const auto ray = camera_ray(angled.projection, angled.camera_world, angled.viewport,
-                                            {pivot->x + x, pivot->y + y});
-                REQUIRE(ray);
-                const auto a = pick_world_gizmo(handles, *ray), b = pick_world_gizmo(exact, *ray);
+                const Vec2 point{pivot->x + x, pivot->y + y};
+                const auto a = pick_world_gizmo(handles, angled, point),
+                           b = pick_world_gizmo(exact, angled, point);
                 REQUIRE(a.has_value() == b.has_value());
                 if (a) {
                     CHECK(a->tool == b->tool);
@@ -1409,9 +1500,9 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
                 }
             }
     }
-    const auto flipped = world_gizmo(angled, {}, identity_matrix, {}, {EditTool::Move});
-    const auto x_axis = handle_at(flipped, EditTool::Move, EditAxis::X);
-    REQUIRE(x_axis != flipped.end());
+    const auto front = world_gizmo(angled, {}, identity_matrix, {}, {EditTool::Move});
+    const auto x_axis = handle_at(front, EditTool::Move, EditAxis::X);
+    REQUIRE(x_axis != front.end());
     CHECK(
         std::ranges::all_of(x_axis->mesh.vertices, [](const auto& v) { return v.position.x > 0; }));
     camera_pose.position.x = -8;
@@ -1419,10 +1510,10 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
     angled.camera_world = *local_matrix(camera_pose);
     angled.matrices = *camera_matrices(angled.projection, angled.camera_world, angled.viewport);
     const auto from_behind = world_gizmo(angled, {}, identity_matrix, {}, {EditTool::Move});
-    const auto negative_x = handle_at(from_behind, EditTool::Move, EditAxis::X);
-    REQUIRE(negative_x != from_behind.end());
-    CHECK(std::ranges::all_of(negative_x->mesh.vertices,
-                              [](const auto& v) { return v.position.x < 0; }));
+    const auto positive_x = handle_at(from_behind, EditTool::Move, EditAxis::X);
+    REQUIRE(positive_x != from_behind.end());
+    CHECK(std::ranges::all_of(positive_x->mesh.vertices,
+                              [](const auto& v) { return v.position.x > 0; }));
     const auto ring = pick(rotate, {150, 150});
     // The camera-facing part of a grazing ring projects through the pivot.
     REQUIRE(ring);

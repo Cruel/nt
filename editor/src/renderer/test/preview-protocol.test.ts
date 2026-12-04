@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import {
+  defaultWorldViewportStyle,
+  isWorldViewportStyle,
   isDevtoolsDebugReport,
   isEditorToPreviewMessage,
   isDevtoolsSnapshot,
@@ -12,6 +14,34 @@ import {
 } from '../../shared/preview-protocol';
 
 describe('preview protocol validation', () => {
+  it('validates independent World3D viewport appearance updates', () => {
+    const style = defaultWorldViewportStyle();
+    const message = {
+      version: 1,
+      type: 'set-stage-viewport-style',
+      requestId: 'style',
+      style,
+      showHitRegions: false,
+    };
+    expect(isWorldViewportStyle(style)).toBe(true);
+    expect(isEditorToPreviewMessage(message)).toBe(true);
+    for (const invalid of [
+      { gizmoSize: 35 },
+      { gizmoSize: Infinity },
+      { gizmoThickness: 2.51 },
+      { gizmoOpacity: NaN },
+      { pickTolerance: -0.01 },
+      { outlineWidth: 5 },
+      { selectionStyle: 'unknown' },
+      { editableColor: '#ff9d32ff' },
+      { readOnlyColor: 'orange' },
+      { occludedBounds: 1 },
+      { unexpected: true },
+    ]) {
+      expect(isEditorToPreviewMessage({ ...message, style: { ...style, ...invalid } })).toBe(false);
+    }
+    expect(isEditorToPreviewMessage({ ...message, showHitRegions: 'true' })).toBe(false);
+  });
   it('validates bounded hover samples and scoped closed-enum cursor replies', () => {
     const sample = {
       kind: 'hover',

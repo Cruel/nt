@@ -2,6 +2,9 @@
 
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/render/quad_batch.hpp"
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+#include "noveltea/render/editor_gizmo.hpp"
+#endif
 
 namespace noveltea {
 
@@ -41,6 +44,8 @@ struct EditorWorldOverlayOutput {
     // Projected, clipped wireframes, used only when this output's mask could
     // not be completed. Keep them in the output's ordered composition.
     QuadBatch fallback;
+    WorldSelectionStyle selection_style;
+    std::vector<EditorWorldBoundsEdge> bounds;
 };
 #endif
 

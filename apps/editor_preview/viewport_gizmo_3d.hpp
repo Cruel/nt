@@ -31,10 +31,15 @@ struct EditOperation {
     EditAxis axis = EditAxis::Free;
     EditOrientation orientation = EditOrientation::World;
     bool geometric = false;
-    float reference_radius = 72.f;
+    float reference_radius = 80.f;
     // Canvas-only visual-preserving Pivot Edit is distinct from a raw input handle.
     bool compensated_pivot = false;
 };
+
+[[nodiscard]] bool valid_world_gizmo_style(const WorldGizmoStyle& style);
+[[nodiscard]] bool valid_world_viewport_style(const WorldViewportStyle& style);
+[[nodiscard]] float world_gizmo_reference_radius(Rect viewport, float reference_per_logical,
+                                                 const WorldGizmoStyle& style);
 
 struct WorldGestureFrame {
     EditOperation operation;
@@ -91,17 +96,35 @@ struct GizmoHandle {
     using HitShape = std::variant<Sphere, Capsule, Cone, Quad, RingBand>;
     std::vector<Capsule> grazing_capsules;
     std::vector<HitShape> hit_shapes;
+    // Shafts are visual guides, not part of the interactive surface.
+    std::size_t first_pick_index = 0;
+    float pick_padding = 0;
 };
-[[nodiscard]] std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output,
-                                                   Vec3 pivot, const core::Mat4& parent,
-                                                   const core::Transform& local,
-                                                   EditOperation operation);
-[[nodiscard]] std::optional<EditOperation> pick_world_gizmo(std::span<const GizmoHandle> handles,
-                                                            const core::SpatialRay& ray);
+[[nodiscard]] std::vector<GizmoHandle>
+world_gizmo(const core::WorldStageOutputFrame& output, Vec3 pivot, const core::Mat4& parent,
+            const core::Transform& local, EditOperation operation,
+            const WorldGizmoStyle& style = {}, float reference_per_logical = 1.f);
+[[nodiscard]] std::optional<EditOperation>
+pick_world_gizmo(std::span<const GizmoHandle> handles, const core::WorldStageOutputFrame& output,
+                 Vec2 pointer);
+struct GizmoPickEdge {
+    std::array<Vec2, 2> screen;
+    std::array<Vec3, 2> world;
+};
+[[nodiscard]] std::vector<GizmoPickEdge>
+world_gizmo_pick_edges(const GizmoHandle& handle, const core::WorldStageOutputFrame& output);
 [[nodiscard]] EditorGizmoMesh world_rotation_sweep(const core::WorldStageOutputFrame& output,
                                                    Vec3 pivot, Vec3 axis, Vec3 start_radial,
                                                    float angle_degrees, bool view_ring,
-                                                   float reference_radius = 72.f);
+                                                   float reference_radius = 80.f);
 [[nodiscard]] std::vector<Rect> subtract_gizmo_viewport(std::span<const Rect> clips, Rect cover);
+
+struct WorldSelectionBounds {
+    core::StageOccurrenceId root;
+    std::vector<std::array<Vec3, 2>> edges;
+};
+[[nodiscard]] std::vector<WorldSelectionBounds>
+world_selection_bounds(const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
+                       std::span<const core::StageOccurrenceId> selection);
 
 } // namespace noveltea::editor_preview

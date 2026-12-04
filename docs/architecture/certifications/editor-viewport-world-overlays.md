@@ -287,3 +287,21 @@ headless pass does not satisfy this checklist.
 
 Keep #695 and #688 open and #684 blocked until all automated gates and
 both maintainer sign-offs are recorded.
+
+### World3D ergonomics (#696)
+
+The new editor-only mask has a second color attachment for the depth-tested
+oriented selection bounds. It shares the existing depth replay and compositor
+instead of introducing another Stage pass. The configurable default silhouette
+colors are now orange (editable) and violet (read-only); the earlier pixel
+counts above describe the original cyan/amber certification.
+
+The isolated #696 Linux build passed 201 presentation cases (26,459
+assertions), including 28 viewport-edit cases, and the OpenGL readback
+verifier (109 assertions). The latter covers the new silhouette colors,
+depth-tested bounds and the hidden-bounds toggle. The TypeScript preview
+protocol tests and editor check suite also passed. The Electron witness has
+been extended to exercise live style changes, bounds-only/Both, and the
+hit-region diagnostic. Its updated WebGL2 1x/2x results and the new
+gesture/performance and release-isolation evidence are required before
+superseding the previous combined certification.

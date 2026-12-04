@@ -51,6 +51,75 @@ struct GizmoHover {
     EditOperation operation;
 };
 std::optional<GizmoHover> gizmo_hover;
+WorldViewportStyle world_style;
+std::optional<WorldViewportStyle> pending_world_style;
+bool show_hit_regions = false;
+
+const WorldViewportStyle& current_world_style()
+{
+    // The gesture owns its admitted geometry until release/cancel. Neither
+    // reconfigure the document nor disturb the sampled frame for appearance.
+    if (pending_world_style && !overlay.dragging()) {
+        world_style = *pending_world_style;
+        pending_world_style.reset();
+        gizmo_hover.reset();
+    }
+    return world_style;
+}
+
+std::optional<Color> parse_editor_color(std::string_view hex)
+{
+    if (hex.size() != 7 || hex.front() != '#')
+        return std::nullopt;
+    const auto digit = [](char c) -> int {
+        if (c >= '0' && c <= '9')
+            return c - '0';
+        if (c >= 'a' && c <= 'f')
+            return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F')
+            return c - 'A' + 10;
+        return -1;
+    };
+    std::array<float, 3> rgb{};
+    for (std::size_t i = 0; i < rgb.size(); ++i) {
+        const auto hi = digit(hex[2 * i + 1]), lo = digit(hex[2 * i + 2]);
+        if (hi < 0 || lo < 0)
+            return std::nullopt;
+        rgb[i] = static_cast<float>(16 * hi + lo) / 255;
+    }
+    return Color{rgb[0], rgb[1], rgb[2], 1};
+}
+
+std::optional<WorldViewportStyle> parse_world_style(const char* input)
+{
+    if (!input)
+        return std::nullopt;
+    const auto json = nlohmann::json::parse(input, nullptr, false);
+    if (!json.is_object() || json.size() != 9)
+        return std::nullopt;
+    const auto radius = core::json_access::member_as<float>(json, "gizmoSize");
+    const auto thickness = core::json_access::member_as<float>(json, "gizmoThickness");
+    const auto opacity = core::json_access::member_as<float>(json, "gizmoOpacity");
+    const auto tolerance = core::json_access::member_as<float>(json, "pickTolerance");
+    const auto width = core::json_access::member_as<float>(json, "outlineWidth");
+    const auto mode = core::json_access::member_as<std::string>(json, "selectionStyle");
+    const auto editable = core::json_access::member_as<std::string>(json, "editableColor");
+    const auto read_only = core::json_access::member_as<std::string>(json, "readOnlyColor");
+    const auto occluded = core::json_access::member_as<bool>(json, "occludedBounds");
+    if (!radius || !thickness || !opacity || !tolerance || !width || !mode || !editable ||
+        !read_only || !occluded || (*mode != "silhouette" && *mode != "bounds" && *mode != "both"))
+        return std::nullopt;
+    const auto editable_color = parse_editor_color(*editable),
+               read_only_color = parse_editor_color(*read_only);
+    if (!editable_color || !read_only_color)
+        return std::nullopt;
+    const WorldViewportStyle style{{*radius, *thickness, *opacity, *tolerance},
+                                   {*mode == "silhouette" ? EditorSelectionStyle::Silhouette
+                                    : *mode == "bounds"   ? EditorSelectionStyle::Bounds
+                                                          : EditorSelectionStyle::Both,
+                                    *width, *editable_color, *read_only_color, *occluded}};
+    return valid_world_viewport_style(style) ? std::optional{style} : std::nullopt;
+}
 
 EditOperation compensated_pivot_operation()
 {
@@ -366,16 +435,21 @@ std::vector<GizmoHandle> selected_world_gizmo(const core::MountedStage& stage,
     const auto count = static_cast<float>(selected_addresses.size());
     centroid = {centroid.x / count, centroid.y / count, centroid.z / count};
     auto operation = effective_operation();
+    const auto& style = current_world_style().gizmo;
+    const auto reference_per_logical =
+        EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
     operation.reference_radius =
-        36.f * EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
+        world_gizmo_reference_radius(geometry.viewport, reference_per_logical, style);
     if (selected_addresses.size() > 1) {
         operation.tool = EditTool::Move;
         operation.orientation = EditOrientation::World;
-        return world_gizmo(geometry, centroid, core::identity_matrix, {}, operation);
+        return world_gizmo(geometry, centroid, core::identity_matrix, {}, operation, style,
+                           reference_per_logical);
     }
     if (operation.tool == EditTool::Pivot)
         operation.orientation = EditOrientation::Local;
-    auto handles = world_gizmo(geometry, centroid, parent, local, operation);
+    auto handles =
+        world_gizmo(geometry, centroid, parent, local, operation, style, reference_per_logical);
     std::erase_if(handles, [&](const auto& h) {
         return !overlay.can_transform(stage, *single_node, h.operation, &samples);
     });
@@ -389,11 +463,7 @@ std::optional<EditOperation> world_handle_hit(const core::MountedStage& stage,
     if (!output.world)
         return std::nullopt;
     const auto& geometry = output.world->geometry;
-    const auto ray =
-        core::camera_ray(geometry.projection, geometry.camera_world, geometry.viewport, point);
-    if (!ray)
-        return std::nullopt;
-    return pick_world_gizmo(selected_world_gizmo(stage, output, samples), *ray);
+    return pick_world_gizmo(selected_world_gizmo(stage, output, samples), geometry, point);
 }
 
 void world_helper_segment(QuadBatch& batch, const core::WorldStageOutputFrame& geometry, Vec3 a,
@@ -530,18 +600,44 @@ std::vector<EditorWorldOverlayOutput> world_overlay(const RealizedStageFrame& fr
         if (stage == frame.snapshot->stages.end())
             continue;
         EditorWorldOverlayOutput overlay_output{output.world->pass.target->surface, {}};
+        const auto& style = current_world_style().selection;
+        overlay_output.selection_style = style;
         if (show_grid)
             overlay_output.grid_camera = output.world->geometry.matrices;
+        std::vector<core::StageOccurrenceId> selection;
+        for (const auto& entry : stage->nodes)
+            if (selected(entry))
+                selection.push_back(entry.occurrence);
+        if (style.mode != EditorSelectionStyle::Silhouette)
+            for (const auto& box :
+                 world_selection_bounds(*stage, output.world->geometry, selection)) {
+                const auto node =
+                    std::ranges::find(stage->nodes, box.root, &core::MountedStageNode::occurrence);
+                if (node == stage->nodes.end())
+                    continue;
+                const bool read_only = !overlay.writable(*stage, *node);
+                auto color = read_only ? style.read_only : style.editable;
+                color.a = style.mode == EditorSelectionStyle::Both ? .55f : .9f;
+                for (const auto& edge : box.edges) {
+                    overlay_output.bounds.push_back({edge[0], edge[1], read_only});
+                    world_helper_segment(overlay_output.fallback, output.world->geometry, edge[0],
+                                         edge[1], color, true);
+                }
+            }
         for (const auto& entry : stage->nodes) {
             const bool is_selected = selected(entry);
             const bool is_hovered = hovered_node && *hovered_node == entry.key;
             if (!is_selected && !is_hovered)
                 continue;
             const bool writable = overlay.writable(*stage, entry);
-            overlay_output.targets.push_back(
-                {entry.occurrence, is_selected, is_hovered, !writable});
-            const float alpha = is_selected ? 1.f : .45f;
-            const Color color = writable ? Color{.25f, .8f, 1, alpha} : Color{1, .72f, .2f, alpha};
+            if (!is_selected || style.mode != EditorSelectionStyle::Bounds)
+                overlay_output.targets.push_back(
+                    {entry.occurrence, is_selected, is_hovered, !writable});
+            if (is_selected && style.mode != EditorSelectionStyle::Silhouette &&
+                !overlay_output.bounds.empty())
+                continue;
+            auto color = writable ? style.editable : style.read_only;
+            color.a = is_selected ? 1.f : .45f;
             for (const auto& draw : output.world->geometry.draws) {
                 if (draw.node != entry.occurrence)
                     continue;
@@ -558,7 +654,8 @@ std::vector<EditorWorldOverlayOutput> world_overlay(const RealizedStageFrame& fr
                                  max, color, false);
             }
         }
-        if (!overlay_output.targets.empty() || overlay_output.grid_camera)
+        if (!overlay_output.targets.empty() || !overlay_output.bounds.empty() ||
+            overlay_output.grid_camera)
             result.push_back(std::move(overlay_output));
     }
     return result;
@@ -601,7 +698,7 @@ std::vector<EditorGizmoDraw> gizmo_overlay(const RealizedStageFrame& frame)
                 gizmo_hover->operation.tool == handle.operation.tool &&
                 gizmo_hover->operation.axis == handle.operation.axis)
                 for (auto& vertex : handle.mesh.vertices)
-                    vertex.color = {1, .87f, .35f, 1};
+                    vertex.color = {1, .87f, .35f, vertex.color.a};
             draw.meshes.push_back(std::move(handle.mesh));
         }
         if (auto sweep = overlay.rotation_sweep(output.world->geometry))
@@ -699,6 +796,23 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
         const auto ui = output.world
                             ? 1.f
                             : EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
+        if (output.world && show_hit_regions) {
+            const auto handles = selected_world_gizmo(*stage, output, frame.ambient_samples.eval);
+            std::vector<Rect> clips{output.geometry.viewport};
+            for (const auto* later = &output + 1;
+                 later != frame.outputs.data() + frame.outputs.size() && !clips.empty(); ++later)
+                if (!later->surface && later->world)
+                    clips = subtract_gizmo_viewport(clips, later->geometry.viewport);
+            for (const auto& handle : handles) {
+                const Color color =
+                    handle.enabled ? Color{.2f, 1, .35f, .1f} : Color{.7f, .7f, .7f, .15f};
+                const float padding = handle.enabled ? handle.pick_padding : 0.f;
+                for (const auto& edge : world_gizmo_pick_edges(handle, output.world->geometry))
+                    for (const auto clip : clips)
+                        line(batch, edge.screen[0], edge.screen[1], color, clip,
+                             std::max(.5f, padding));
+            }
+        }
         std::set<core::StageOccurrenceId> visible_sprites;
         for (const auto& draw : output.geometry.sprites)
             if (draw.visual.base_visible)
@@ -721,12 +835,17 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                                                          ? compensated_pivot_operation()
                                                          : effective_operation(),
                                                      &frame.ambient_samples.eval);
-            const Color color = !is_selected && !is_hovered ? (entry.authoring_layout_placeholder
-                                                                   ? Color{.75f, .55f, 1, .9f}
-                                                                   : Color{.65f, .65f, .7f, .7f})
-                                : writable || (!output.world && transformable)
-                                    ? Color{.25f, .8f, 1, is_selected ? 1.f : .45f}
-                                    : Color{1, .72f, .2f, is_selected ? 1.f : .45f};
+            Color color = !is_selected && !is_hovered
+                              ? (entry.authoring_layout_placeholder ? Color{.75f, .55f, 1, .9f}
+                                                                    : Color{.65f, .65f, .7f, .7f})
+                          : writable || (!output.world && transformable)
+                              ? Color{.25f, .8f, 1, is_selected ? 1.f : .45f}
+                              : Color{1, .72f, .2f, is_selected ? 1.f : .45f};
+            if (output.world) {
+                const auto& style = current_world_style().selection;
+                color = writable ? style.editable : style.read_only;
+                color.a = is_selected ? 1.f : .45f;
+            }
             if (!output.world && entry.canvas_bounds) {
                 const auto bounds =
                     configured_generation
@@ -998,6 +1117,19 @@ using namespace noveltea::editor_preview;
 
 extern "C" {
 
+EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_style(const char* style_json, int show_regions)
+{
+    if (!g_engine || (show_regions != 0 && show_regions != 1))
+        return 0;
+    auto style = parse_world_style(style_json);
+    if (!style)
+        return 0;
+    pending_world_style = *style;
+    show_hit_regions = show_regions != 0;
+    (void)current_world_style();
+    return 1;
+}
+
 EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, const char* record,
                                                           const char* revision,
                                                           const char* selection, const char* tool,
@@ -1014,6 +1146,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
         overlay.set_composition_owner(std::nullopt);
         hovered_node.reset();
         show_grid = true;
+        show_hit_regions = false;
         overlay.clear();
         marquee.reset();
         active_group = false;
@@ -1063,6 +1196,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
                             composition_owner == view->composition_owner;
     if (!same_owner) {
         overlay.clear();
+        show_hit_regions = false;
         workspace_views.clear();
         EngineTooling::clear_focused_stage_samples(*g_engine);
     } else if (configured_generation != view->generation) {

@@ -1,4 +1,5 @@
 #include "viewport_gizmo_3d.hpp"
+#include "viewport_edit_overlay.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -443,17 +444,57 @@ bool shape_hit(const core::SpatialRay& ray, const GizmoHandle::HitShape& shape)
 }
 } // namespace
 
+bool valid_world_gizmo_style(const WorldGizmoStyle& style)
+{
+    const auto within = [](float value, float low, float high) {
+        return std::isfinite(value) && value >= low && value <= high;
+    };
+    return within(style.radius, 36, 120) && within(style.thickness, .75f, 2.5f) &&
+           within(style.opacity, .25f, 1) && within(style.pick_tolerance, 0, .25f);
+}
+
+bool valid_world_viewport_style(const WorldViewportStyle& style)
+{
+    const auto& selection = style.selection;
+    const auto color = [](Color c) {
+        return c.a == 1 && std::ranges::all_of(std::array{c.r, c.g, c.b}, [](float v) {
+                   return std::isfinite(v) && v >= 0 && v <= 1;
+               });
+    };
+    return valid_world_gizmo_style(style.gizmo) &&
+           (selection.mode == EditorSelectionStyle::Silhouette ||
+            selection.mode == EditorSelectionStyle::Bounds ||
+            selection.mode == EditorSelectionStyle::Both) &&
+           std::isfinite(selection.outline_width) && selection.outline_width >= 1 &&
+           selection.outline_width <= 4 && color(selection.editable) && color(selection.read_only);
+}
+
+float world_gizmo_reference_radius(Rect viewport, float reference_per_logical,
+                                   const WorldGizmoStyle& style)
+{
+    if (!valid_world_gizmo_style(style) || !std::isfinite(reference_per_logical) ||
+        reference_per_logical <= 0)
+        return 0;
+    // Leave room for the outer roll ring even in a small fitted output.
+    return std::min(style.radius * reference_per_logical,
+                    .38f * std::min(viewport.width, viewport.height));
+}
+
 std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, Vec3 pivot,
                                      const core::Mat4& parent, const core::Transform& local,
-                                     EditOperation operation)
+                                     EditOperation operation, const WorldGizmoStyle& style,
+                                     float reference_per_logical)
 {
+    if (!valid_world_gizmo_style(style) || !std::isfinite(reference_per_logical) ||
+        reference_per_logical <= 0)
+        return {};
     const auto clip = core::multiply(output.matrices.projection, output.matrices.view);
     const float w = clip[3] * pivot.x + clip[7] * pivot.y + clip[11] * pivot.z + clip[15];
     const auto projected = core::transform_point(clip, pivot);
     if (!std::isfinite(w) || w <= 0 || projected.z < -w || projected.z > w ||
         output.viewport.height <= 0 || std::abs(output.matrices.projection[5]) < tolerance)
         return {};
-    // 72 reference pixels at the pivot, for either perspective or orthographic.
+    // The admitted reference radius is frozen in the operation for rotation math.
     const float size = 2 * operation.reference_radius * w /
                        (output.viewport.height * std::abs(output.matrices.projection[5]));
     if (!std::isfinite(size) || size <= 0)
@@ -473,6 +514,10 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
                           {},
                           priority,
                           enabled});
+        result.back().pick_padding =
+            style.pick_tolerance == 0 ? 0
+                                      : std::max(3 * reference_per_logical,
+                                                 style.pick_tolerance * operation.reference_radius);
         return result.back();
     };
     const auto linear = [&](EditTool tool) {
@@ -482,9 +527,7 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
                 world_gesture_frame(parent, local, {tool, axes[i], operation.orientation});
             if (!frame)
                 return;
-            auto direction = frame->world_axis;
-            if (dot(direction, view) < 0)
-                direction = scaled(direction, -1);
+            const auto direction = frame->world_axis;
             directions[i] = direction;
             if (operation.axis != EditAxis::Free && operation.axis != axes[i])
                 continue;
@@ -495,16 +538,20 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
             color.a = std::clamp((grazing - .01f) / .08f, 0.f, 1.f);
             auto& handle = add_handle(tool, axes[i], 4 + static_cast<int>(i));
             const auto at = [&](float t) { return add(pivot, scaled(direction, t * size)); };
-            cylinder(handle.mesh, at(.14f), at(.79f), .025f * size, .025f * size, color);
-            handle.hit_shapes.emplace_back(GizmoHandle::Capsule{at(.14f), at(.79f), .0251f * size});
+            cylinder(handle.mesh, at(.14f), at(.79f), .025f * size * style.thickness,
+                     .025f * size * style.thickness, color);
+            handle.first_pick_index = handle.mesh.indices.size();
             if (tool == EditTool::Scale) {
                 const auto [u, v] = perpendiculars(direction);
-                box(handle.mesh, at(.9f), scaled(direction, .10f * size), scaled(u, .075f * size),
-                    scaled(v, .075f * size), color);
-                handle.hit_shapes.emplace_back(GizmoHandle::Sphere{at(.9f), .15f * size});
+                box(handle.mesh, at(.9f), scaled(direction, .10f * size),
+                    scaled(u, .075f * size * style.thickness),
+                    scaled(v, .075f * size * style.thickness), color);
+                handle.hit_shapes.emplace_back(
+                    GizmoHandle::Sphere{at(.9f), size * std::hypot(.10f, .107f * style.thickness)});
             } else {
-                cylinder(handle.mesh, at(.76f), at(1), .085f * size, 0, color);
-                handle.hit_shapes.emplace_back(GizmoHandle::Cone{at(.76f), at(1), .085f * size});
+                cylinder(handle.mesh, at(.76f), at(1), .085f * size * style.thickness, 0, color);
+                handle.hit_shapes.emplace_back(
+                    GizmoHandle::Cone{at(.76f), at(1), .085f * size * style.thickness});
             }
         }
         if (operation.axis == EditAxis::Free) {
@@ -535,12 +582,14 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
                 center.mesh.foremost = true;
                 const auto [u, v] = perpendiculars(*normal);
                 if (tool == EditTool::Scale) {
-                    box(center.mesh, pivot, scaled(u, .09f * size), scaled(v, .09f * size),
-                        scaled(*normal, .09f * size), {1, 1, 1, 1});
-                    center.hit_shapes.emplace_back(GizmoHandle::Sphere{pivot, .16f * size});
+                    const float extent = .09f * size * style.thickness;
+                    box(center.mesh, pivot, scaled(u, extent), scaled(v, extent),
+                        scaled(*normal, extent), {1, 1, 1, 1});
+                    center.hit_shapes.emplace_back(GizmoHandle::Sphere{pivot, 1.733f * extent});
                 } else {
-                    sphere(center.mesh, pivot, .10f * size, {1, 1, 1, 1});
-                    center.hit_shapes.emplace_back(GizmoHandle::Sphere{pivot, .10f * size});
+                    const float radius = .10f * size * style.thickness;
+                    sphere(center.mesh, pivot, radius, {1, 1, 1, 1});
+                    center.hit_shapes.emplace_back(GizmoHandle::Sphere{pivot, radius});
                 }
             }
         }
@@ -561,25 +610,70 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
                 continue;
             auto& handle = add_handle(EditTool::Rotate, axes[i], 4 + static_cast<int>(i));
             const float facing = std::abs(dot(frame->world_axis, view));
-            ring(handle.mesh, pivot, frame->world_axis, view, size * .72f, size * .025f,
+            const float thickness = size * .025f * style.thickness;
+            ring(handle.mesh, pivot, frame->world_axis, view, size * .72f, thickness,
                  facing > .995f, colors[i], facing < .05f ? &handle.grazing_capsules : nullptr);
             handle.hit_shapes.emplace_back(
-                GizmoHandle::RingBand{pivot, frame->world_axis, size * .72f, size * .025f});
+                GizmoHandle::RingBand{pivot, frame->world_axis, size * .72f, thickness});
         }
-        if (operation.tool == EditTool::Rotate && operation.axis == EditAxis::Free) {
+        if (operation.axis == EditAxis::Free) {
             auto& handle = add_handle(EditTool::Rotate, EditAxis::View, 7);
-            ring(handle.mesh, pivot, *normal, view, size * 1.15f, size * .025f, true,
+            const float thickness = size * .025f * style.thickness;
+            ring(handle.mesh, pivot, *normal, view, size * 1.15f, thickness, true,
                  {.9f, .9f, .9f, 1});
             handle.hit_shapes.emplace_back(
-                GizmoHandle::RingBand{pivot, *normal, size * 1.15f, size * .025f});
+                GizmoHandle::RingBand{pivot, *normal, size * 1.15f, thickness});
         }
     }
+    for (auto& handle : result)
+        for (auto& vertex : handle.mesh.vertices)
+            vertex.color.a *= style.opacity;
     return result;
 }
 
-std::optional<EditOperation> pick_world_gizmo(std::span<const GizmoHandle> handles,
-                                              const core::SpatialRay& ray)
+std::vector<GizmoPickEdge> world_gizmo_pick_edges(const GizmoHandle& handle,
+                                                  const core::WorldStageOutputFrame& output)
 {
+    const auto& mesh = handle.mesh;
+    std::vector<std::optional<Vec2>> projected;
+    projected.reserve(mesh.vertices.size());
+    const auto clip = core::multiply(output.matrices.projection, output.matrices.view);
+    for (const auto& vertex : mesh.vertices) {
+        const auto p = vertex.position;
+        const auto xyz = core::transform_point(clip, p);
+        const float w = clip[3] * p.x + clip[7] * p.y + clip[11] * p.z + clip[15];
+        if (!std::isfinite(w) || w <= 1e-6f || !std::isfinite(xyz.x) || !std::isfinite(xyz.y) ||
+            !std::isfinite(xyz.z) || xyz.z < -w || xyz.z > w)
+            projected.push_back(std::nullopt);
+        else
+            projected.push_back(
+                Vec2{output.viewport.x + (xyz.x / w + 1) * output.viewport.width / 2,
+                     output.viewport.y + (1 - xyz.y / w) * output.viewport.height / 2});
+    }
+    std::vector<GizmoPickEdge> edges;
+    edges.reserve(mesh.indices.size() - handle.first_pick_index);
+    for (std::size_t i = handle.first_pick_index; i + 2 < mesh.indices.size(); i += 3)
+        for (std::size_t j = 0; j < 3; ++j) {
+            const auto a = mesh.indices[i + j], b = mesh.indices[i + (j + 1) % 3];
+            const auto wa = mesh.vertices[a].position, wb = mesh.vertices[b].position;
+            const auto segment = projected[a] && projected[b]
+                                     ? std::optional{std::array{*projected[a], *projected[b]}}
+                                     : project_world_segment(output, wa, wb);
+            if (segment)
+                edges.push_back({*segment, {wa, wb}});
+        }
+    return edges;
+}
+
+std::optional<EditOperation> pick_world_gizmo(std::span<const GizmoHandle> handles,
+                                              const core::WorldStageOutputFrame& output,
+                                              Vec2 pointer)
+{
+    const auto admitted_ray =
+        core::camera_ray(output.projection, output.camera_world, output.viewport, pointer);
+    if (!admitted_ray)
+        return std::nullopt;
+    const auto& ray = *admitted_ray;
     const GizmoHandle* best = nullptr;
     float nearest = std::numeric_limits<float>::infinity();
     for (const auto& handle : handles) {
@@ -597,20 +691,68 @@ std::optional<EditOperation> pick_world_gizmo(std::span<const GizmoHandle> handl
                 best = &handle;
             }
         };
-        if (!handle.grazing_capsules.empty()) {
-            for (const auto& capsule : handle.grazing_capsules)
-                consider(capsule_hit(ray, capsule));
-            continue;
-        }
         if (!handle.hit_shapes.empty() &&
             !std::ranges::any_of(handle.hit_shapes,
                                  [&](const auto& shape) { return shape_hit(ray, shape); }))
             continue;
-        for (std::size_t i = 0; i + 2 < handle.mesh.indices.size(); i += 3) {
+        for (std::size_t i = handle.first_pick_index; i + 2 < handle.mesh.indices.size(); i += 3) {
             const auto& mesh = handle.mesh;
             consider(triangle_hit(ray, mesh.vertices[mesh.indices[i]].position,
                                   mesh.vertices[mesh.indices[i + 1]].position,
                                   mesh.vertices[mesh.indices[i + 2]].position));
+        }
+    }
+    if (best)
+        return best->operation;
+
+    // Only consider forgiving regions after all visible interactive triangles.
+    // Distances are measured in the fitted output's screen coordinates, not
+    // world units; the same conversion supplies each handle's padding.
+    float nearest_screen = std::numeric_limits<float>::infinity();
+    for (const auto& handle : handles) {
+        if (!handle.enabled)
+            continue;
+        const auto consider = [&](float distance, float depth) {
+            if (!std::isfinite(distance) || !std::isfinite(depth) ||
+                distance > handle.pick_padding || depth < ray.minimum_distance ||
+                depth > ray.maximum_distance)
+                return;
+            constexpr float screen_epsilon = 1e-4f;
+            const float depth_epsilon = 1e-5f * std::max(1.f, std::abs(depth));
+            if (!best || distance < nearest_screen - screen_epsilon ||
+                (std::abs(distance - nearest_screen) <= screen_epsilon &&
+                 (depth < nearest - depth_epsilon || (std::abs(depth - nearest) <= depth_epsilon &&
+                                                      handle.priority < best->priority)))) {
+                nearest_screen = distance;
+                nearest = depth;
+                best = &handle;
+            }
+        };
+        for (const auto& capsule : handle.grazing_capsules)
+            if (const auto depth = capsule_hit(ray, capsule))
+                consider(0, *depth);
+        if (handle.pick_padding <= 0)
+            continue;
+        for (const auto& edge : world_gizmo_pick_edges(handle, output)) {
+            const auto [wa, wb] = edge.world;
+            const auto [start, end] = edge.screen;
+            if (pointer.x < std::min(start.x, end.x) - handle.pick_padding ||
+                pointer.x > std::max(start.x, end.x) + handle.pick_padding ||
+                pointer.y < std::min(start.y, end.y) - handle.pick_padding ||
+                pointer.y > std::max(start.y, end.y) + handle.pick_padding)
+                continue;
+            const float dx = end.x - start.x, dy = end.y - start.y;
+            const float length = dx * dx + dy * dy;
+            const float t =
+                length > 0
+                    ? std::clamp(((pointer.x - start.x) * dx + (pointer.y - start.y) * dy) / length,
+                                 0.f, 1.f)
+                    : 0.f;
+            const float distance =
+                std::hypot(pointer.x - start.x - t * dx, pointer.y - start.y - t * dy);
+            const float depth =
+                dot(sub(add(wa, scaled(sub(wb, wa), t)), ray.origin), ray.direction);
+            consider(distance, depth);
         }
     }
     return best ? std::optional{best->operation} : std::nullopt;
@@ -664,6 +806,121 @@ std::vector<Rect> subtract_gizmo_viewport(std::span<const Rect> clips, Rect cove
         append({clip.x, b, clip.width, clip.y + clip.height - b});
         append({clip.x, t, l - clip.x, b - t});
         append({r, t, clip.x + clip.width - r, b - t});
+    }
+    return result;
+}
+
+std::vector<WorldSelectionBounds>
+world_selection_bounds(const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
+                       std::span<const core::StageOccurrenceId> selection)
+{
+    if (selection.empty() || output.draws.empty())
+        return {};
+    struct Aggregate {
+        core::Mat4 world;
+        core::Mat4 inverse;
+        std::optional<Vec3> minimum;
+        Vec3 maximum{};
+    };
+    std::map<core::StageOccurrenceId, std::optional<core::StageOccurrenceId>> parents;
+    for (const auto& node : stage.nodes)
+        parents.emplace(node.occurrence, node.parent);
+    const auto parent = [&](core::StageOccurrenceId id) {
+        const auto it = parents.find(id);
+        return it == parents.end() ? std::optional<core::StageOccurrenceId>{} : it->second;
+    };
+    const auto selected = [&](core::StageOccurrenceId id) {
+        return std::ranges::find(selection, id) != selection.end();
+    };
+    std::map<core::StageOccurrenceId, Aggregate> roots;
+    for (const auto id : selection) {
+        bool covered = false;
+        for (auto ancestor = parent(id); ancestor; ancestor = parent(*ancestor))
+            if (selected(*ancestor)) {
+                covered = true;
+                break;
+            }
+        if (covered)
+            continue;
+        const auto pose =
+            std::ranges::find(output.evaluated_nodes, id, &core::EvaluatedStageNode::occurrence);
+        if (pose == output.evaluated_nodes.end())
+            continue;
+        const auto inverse = core::inverse_affine(pose->transform.world);
+        if (inverse)
+            roots.emplace(id, Aggregate{pose->transform.world, *inverse});
+    }
+    for (const auto& draw : output.draws) {
+        auto root = roots.end();
+        for (auto occurrence = std::optional{draw.node}; occurrence;
+             occurrence = parent(*occurrence)) {
+            root = roots.find(*occurrence);
+            if (root != roots.end())
+                break;
+        }
+        if (root == roots.end())
+            continue;
+        auto& bounds = root->second;
+        const auto local = core::multiply(bounds.inverse, draw.world);
+        Vec3 lo, hi;
+        if (const auto* rect = std::get_if<Rect>(&draw.shape)) {
+            lo = {rect->x, rect->y, 0};
+            hi = {rect->x + rect->width, rect->y + rect->height, 0};
+        } else {
+            const auto& box = std::get<core::InputBox>(draw.shape);
+            lo = box.minimum;
+            hi = box.maximum;
+        }
+        for (int i = 0; i < 8; ++i) {
+            const auto p = core::transform_point(
+                local, {i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z});
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
+                continue;
+            if (!bounds.minimum) {
+                bounds.minimum = p;
+                bounds.maximum = p;
+            } else {
+                const auto a = *bounds.minimum, b = bounds.maximum;
+                bounds.minimum = Vec3{std::min(a.x, p.x), std::min(a.y, p.y), std::min(a.z, p.z)};
+                bounds.maximum = {std::max(b.x, p.x), std::max(b.y, p.y), std::max(b.z, p.z)};
+            }
+        }
+    }
+    std::vector<WorldSelectionBounds> result;
+    for (const auto& [id, bounds] : roots) {
+        if (!bounds.minimum)
+            continue;
+        const auto lo = *bounds.minimum;
+        auto hi = bounds.maximum;
+        const auto extent = sub(hi, lo);
+        const float epsilon = 1e-6f * std::max({extent.x, extent.y, extent.z});
+        int dimensions = 0;
+        if (extent.x > epsilon)
+            dimensions |= 1;
+        else
+            hi.x = lo.x;
+        if (extent.y > epsilon)
+            dimensions |= 2;
+        else
+            hi.y = lo.y;
+        if (extent.z > epsilon)
+            dimensions |= 4;
+        else
+            hi.z = lo.z;
+        WorldSelectionBounds box{id, {}};
+        std::array<Vec3, 8> corners;
+        for (int i = 0; i < 8; ++i)
+            corners[i] = core::transform_point(
+                bounds.world, {i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z});
+        for (int i = 0; i < 8; ++i) {
+            if (i & ~dimensions)
+                continue;
+            for (int bit : {1, 2, 4})
+                if ((dimensions & bit) && !(i & bit) && corners[i] != corners[i | bit])
+                    box.edges.push_back({corners[i], corners[i | bit]});
+        }
+        if (!box.edges.empty())
+            result.push_back(std::move(box));
     }
     return result;
 }

@@ -59,7 +59,11 @@ public:
     bool submit_editor_outline_depth(std::uint16_t view, const WorldMeshCommand&);
     bool submit_editor_outline_mask(std::uint16_t view, const WorldMeshCommand&,
                                     const EditorWorldOutlineTarget&, bool occluded);
-    void submit_editor_outline_composite(std::uint16_t view, std::uint16_t texture, Vec2 texel_step,
+    bool submit_editor_bounds(std::uint16_t view, std::span<const EditorWorldBoundsEdge> edges,
+                              bool occluded);
+    void submit_editor_outline_composite(std::uint16_t view, std::uint16_t texture,
+                                         std::uint16_t bounds, Vec2 texel_step, Vec2 border_step,
+                                         const WorldSelectionStyle& style,
                                          const PreparedQuadGeometry&, RasterScissor clip);
     void submit_editor_grid(std::uint16_t view, Rect viewport, RasterScissor clip,
                             const core::CameraMatrices& camera);
@@ -112,6 +116,9 @@ private:
     uint16_t m_editor_outline_program = UINT16_MAX;
     uint16_t m_editor_mask_uniform = UINT16_MAX;
     uint16_t m_editor_outline_uniform = UINT16_MAX;
+    uint16_t m_editor_bounds_program = UINT16_MAX;
+    uint16_t m_editor_bounds_sampler = UINT16_MAX;
+    uint16_t m_editor_outline_colors = UINT16_MAX;
     uint16_t m_editor_grid_program = UINT16_MAX;
     uint16_t m_editor_grid_rotation = UINT16_MAX;
     uint16_t m_editor_grid_camera = UINT16_MAX;

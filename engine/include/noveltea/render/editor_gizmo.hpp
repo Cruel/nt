@@ -7,6 +7,38 @@
 
 namespace noveltea {
 
+enum class EditorSelectionStyle {
+    Silhouette,
+    Bounds,
+    Both
+};
+
+struct WorldGizmoStyle {
+    float radius = 80.f; // Logical pixels.
+    float thickness = 1.5f;
+    float opacity = 1.f;
+    float pick_tolerance = .10f; // Fraction of the effective radius.
+};
+
+struct WorldSelectionStyle {
+    EditorSelectionStyle mode = EditorSelectionStyle::Both;
+    float outline_width = 2.f; // Logical pixels.
+    Color editable{1.f, 157.f / 255, 50.f / 255, 1.f};
+    Color read_only{179.f / 255, 138.f / 255, 1.f, 1.f};
+    bool occluded_bounds = true;
+};
+
+struct WorldViewportStyle {
+    WorldGizmoStyle gizmo;
+    WorldSelectionStyle selection;
+};
+
+struct EditorWorldBoundsEdge {
+    Vec3 a;
+    Vec3 b;
+    bool read_only = false;
+};
+
 // CPU-owned indexed geometry in world coordinates. The editor constructs it;
 // the renderer only submits it, without owning selection or input state.
 struct EditorGizmoVertex {

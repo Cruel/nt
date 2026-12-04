@@ -1,4 +1,8 @@
 {
+  "worldViewport": {
+    "transform": "Transformar",
+    "groupMoveOnly": "Seleção múltipla: apenas movimento global; a ferramenta e a orientação anteriores retornam ao selecionar um único nó."
+  },
   "diagnostics": {
     "observedWorking": "Estado de trabalho",
     "observedDisk": "Disco salvo",

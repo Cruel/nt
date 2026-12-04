@@ -178,6 +178,11 @@ public:
     create_color_surface(RenderSurfaceExtent extent);
     [[nodiscard]] core::DiagnosticResult<RenderSurface>
     create_color_depth_surface(RenderSurfaceExtent extent);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    [[nodiscard]] core::DiagnosticResult<RenderSurface>
+    create_editor_mask_surface(RenderSurfaceExtent extent);
+    [[nodiscard]] std::uint16_t editor_bounds_texture(RenderSurface surface) const;
+#endif
     // Private scratch storage for the panel producer slots, outside the
     // public generation-checked surface pool and its admission capacity.
     [[nodiscard]] core::DiagnosticResult<RenderSurfaceResource>

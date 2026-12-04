@@ -1,4 +1,8 @@
 {
+  "worldViewport": {
+    "transform": "Transform",
+    "groupMoveOnly": "Multiple selection: World Move only; previous tool and orientation restore on single selection."
+  },
   "diagnostics": {
     "observedWorking": "Working state",
     "observedDisk": "Saved disk",

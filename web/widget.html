@@ -2380,6 +2380,21 @@ thead, tbody, tfoot {
         } else if (message.type === 'set-stage-viewport-edit') {
           setStageEditConfiguration(message.configuration);
           send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
+        } else if (message.type === 'set-stage-viewport-style') {
+          const style=message.style;
+          const within=(key,min,max)=>typeof style?.[key]==='number' &&
+            Number.isFinite(style[key]) && style[key]>=min && style[key]<=max;
+          const color=key=>typeof style?.[key]==='string' && /^#[0-9a-f]{6}$/i.test(style[key]);
+          if (!style || Object.keys(style).length!==9 ||
+              !within('gizmoSize',36,120) || !within('gizmoThickness',.75,2.5) ||
+              !within('gizmoOpacity',.25,1) || !within('pickTolerance',0,.25) ||
+              !within('outlineWidth',1,4) ||
+              !['silhouette','bounds','both'].includes(style.selectionStyle) ||
+              !color('editableColor') || !color('readOnlyColor') ||
+              typeof style.occludedBounds!=='boolean' || typeof message.showHitRegions!=='boolean')
+            throw new Error('Invalid World3D viewport style.');
+          completeNativeCommand(message, 'noveltea_viewport_edit_style', 'number', ['string','number'],
+            [JSON.stringify(style),Number(message.showHitRegions)], 'World3D viewport style rejected.');
         } else if (message.type === 'reset-stage-workspace-camera') {
           const ok=navigateStageCamera('reset',stageLastPointer);
           send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok });
