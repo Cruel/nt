@@ -103,3 +103,179 @@ find build/linux-release -type f \( -name 'editor_outline*.bin' -o -name 'editor
 
 The final two commands should produce no matches. This gate is in addition
 to the native counter-delta checks for Preview and grid-only Edit.
+
+## #695 hard-transform and release certification
+
+Certification started from #694, `f65d92c06`, on
+`refactor/spatial-presentation`. The added test and documentation changes
+do not alter the runtime implementation. Local raw logs, symbol lists and
+exported packages are under `build/reports/spatial-695/`. Xvfb and
+SwiftShader are headless witnesses, not a physical GPU/display sign-off.
+
+### Geometry and pixel witnesses
+
+The editor-enabled Linux Debug build in `build/issue-694-linux` passed
+the presentation suite (200 cases, 27,246 assertions) and the native bgfx
+readback verifier. The two nonrepresentable World TRS cases latch Local
+at gesture start even before motion. A reflected similarity ancestor
+preserves the authored signed scales for rotation and uniform scale.
+The existing frozen-basis, queued pivot replay, resize, marquee, snap,
+grazing-angle and framing tests remain in that suite.
+
+Both native and Electron comparisons classify a pixel as changed only
+when any RGB channel differs by more than 12. Native readback uses a
+128×128 target with a second World output covering the right half.
+The fixed hole and stripe regions use x=[94,100), y=[52,76) and
+y=[35,41), respectively. Clear and alpha holes preserve rear outline
+pixels; opaque coverage hides them. Preview removes the outline.
+
+The Electron 960×540 fixture additionally verifies the earlier X-handle
+region x=52–55%, y=47–53%, with pointer x=0.5+60/1920, y=0.5.
+The stacked rear outline uses x=60.5–63.5%, y=42–58% (hole) and
+y=31–35% (stripe). The same-output depth replay, stacked alpha and
+read-only witnesses produced:
+
+| Region | Changed | Solid cyan | Dim cyan | Amber |
+| --- | ---: | ---: | ---: | ---: |
+| Visible selected edge | 324 | 324 | 0 | 0 |
+| Occluded selected edge | 324 | 0 | 324 | 0 |
+| Read-only visible edge | 324 | 0 | 0 | 324 |
+| Stacked cutout hole | 176 | 0 | 176 | 0 |
+| Stacked cutout opaque stripe | 0 | 0 | 0 | 0 |
+| Same-output cutout hole | 176 | 176 | 0 | 0 |
+| Same-output opaque stripe | 44 | 0 | 44 | 0 |
+
+The hidden read-only edge has 324 dim amber pixels. The same X-handle
+region under an orthographic camera has 46 changed pixels and highlights
+on native hover; the whole frame returns to the unadorned baseline in
+Preview. A Canvas image uses a camera rotation of 20°, zoom 1.2,
+parallax reference distance 1000, node zpos 1000, zzoom false and
+authored rotation 30°. Bounds region x=45–55%, y=41–59% has 1,146
+changed pixels; the pivot crosshair region x=48–52%, y=46–54% has 191.
+After dragging the pivot and retiring the paired transform delta, the
+entire Preview frame has zero changed pixels. The delta includes the
+full authored transform (including original rotation), not just the
+sparse gesture pair.
+At 2× scale the bounds/crosshair witness has 4,594/754 changed pixels;
+the final Preview difference remains zero. The exported reference-B
+fixture also passed the delta harness with 8,741 baseline cyan pixels,
+10,120 selected cyan pixels, 28,412 authored red pixels and 824 monitor
+hover pixels. The standalone Edit-by-default and lease/generation
+checks are exercised by the Stage Editor regression tests.
+
+**Known stacked-output limitation:** the earlier X handle is clipped and
+unpickable even through a later transparent clear or alpha hole. In an
+empty later viewport the hover cursor is crosshair and no drag starts;
+over the later opaque or alpha-cutout mesh the cursor is move and the
+later mesh owns the click, including inside the transparent hole.
+Color/outline composition and pointer admission therefore differ. The
+native and Electron tests preserve this characterization for #684,
+not a claim of per-pixel Room ownership.
+
+### Latency and input
+
+The optimized Web editor preview was rebuilt and
+`certify-stage-transform-delta.cjs` passed with the overlay registered
+before measuring the 110 deltas (10 warm-up, 100 measured) and a
+lease-correlated native hover sample before each delta. The 102 active
+native gesture samples per space exercise the same export as the widget:
+
+| Space | Delta p95 (ms) | Active sampling p95 (ms) |
+| --- | ---: | ---: |
+| Canvas2D | 0.230 | 0.010 |
+| World3D | 0.405 | 0.010 |
+
+The Stage host-surface regression sends 360 pointer events over 120
+animation frames and asserts exactly one latest-point sample per frame.
+The actual preview transport hook test sends 120 hover samples through
+its MessageChannel and asserts that preview-session/reload IPC is never
+called. The delta harness additionally bundles the actual Stage input
+surface, transport hook, event routing and production preload into an
+Electron BrowserWindow hosting the native preview. Across 360 synthetic
+pointer events, it observes 120 latest-point native samples, the final
+native hover reply and zero main-process IPC calls. Every production
+invoke channel is registered for observation; send and sendSync events
+are observed separately. Positive controls exercise the real preload
+getAppInfo invoke and send/sendSync. This is a headless integration
+witness, not a physical pointer sweep. To run just this check:
+
+```sh
+xvfb-run -a editor/node_modules/.bin/electron \
+  editor/scripts/certify-stage-transform-delta.cjs --host-hover-only
+```
+
+The existing delta suite
+also exercises acknowledgement-independent releases, rejected
+external conflicts, all eight Canvas handles and queued paired-pivot
+retirement. Stage Editor tests cover command history/flush behavior
+and restoring the prior tool after multi-selection.
+
+The combined rerun with the exported reference-B package and real host
+hover witness measured 0.470/0.500 ms delta p95 (Canvas/World) and
+0.010/0.015 ms active sampling p95, still below the #669 limits of
+5 ms and 1 ms. Linux and Web C++ policy and clang-format 18.1.8 passed.
+The complete editor check and test suite passed (340 test files,
+2,697 tests passed; 15 files and 223 tests skipped by configuration).
+The full rerun used a 15-second per-test timeout because unrelated
+tests timed out during the concurrent build on the first attempt.
+
+### 2D player counter parity
+
+The original shared Linux Debug preset had a stale dependency-cache
+fingerprint. A fresh editor-disabled Debug benchmark build was made
+in `build/issue-695-benchmark` and the current CLI exported both
+Feature Lab workloads. The three-frame admission smoke matched the
+post-#662 baseline (`build/reports/spatial-662-candidate-final`) in
+each diagnostic frame: four spatial passes, one color allocation and
+zero depth allocations. The ordinary Preview no-allocation assertions
+also passed in the native overlay readback suite.
+
+The baseline and current manifests have the same pinned fixture tree,
+1280×720 viewport, fixed-step clock, and byte-identical static and active
+package SHA-256 digests. The benchmark records a dirty source tree due
+to the certification-only test and documentation edits. The full
+comparison uses 300 frames × three repeats per workload/profile;
+its reports are in `build/reports/spatial-695/benchmark-full/`.
+Timing is not a hardware-performance certification: the Xvfb software
+renderer shared the machine with the editor suite and format check.
+
+### Release isolation
+
+The CLI was rebuilt using Node 24.18.0. Its Linux authoring Release build
+also supplies an unstripped `noveltea-player` with a retained `.symtab`
+and `NOVELTEA_ENABLE_EDITOR_VIEWPORT:BOOL=OFF`. The scanner found 1,114
+`ViewportEditOverlay::` matches in the enabled presentation test binary
+and all three concrete Renderer overlay submission entrypoints in the
+enabled native readback binary. It found zero concrete viewport/overlay
+implementation symbols in the Release player. The generic
+`EngineTooling::set_focused_stage_overlay` registration remains an
+unconditional tooling boundary and is not counted as editor rendering.
+
+The stale-staging witness copied the ten real editor shader binaries
+(five vertex/fragment program pairs) from the editor-enabled build into
+both a copy of the runtime shader source and the release staging
+destination, then ran `cmake/StageNovelTeaAssets.cmake` against that
+contaminated source with `NOVELTEA_SHADER_VARIANTS=glsl-330`.
+The resulting player runtime-assets contain zero editor shaders.
+The current CLI also exported `tests/projects/spatial-reference-b` to
+`build/reports/spatial-695/reference-b.ntpkg`; ZIP entry inspection found
+zero editor-only shader entries. This is an actual package export,
+not a source filename search.
+
+### Maintainer physical-display sign-off (required; not yet recorded)
+
+Perform each check on **both native Linux and WSLg** with the built editor
+and a physical display. Record the branch/commit, OS, renderer, display
+scale, result and any reproduction details in a comment on #695. A
+headless pass does not satisfy this checklist.
+
+| Check | Linux | WSLg |
+| --- | --- | --- |
+| Open reference-B `world`: Edit by default; Layers and viewport box selection show crisp outline and Select gizmo; Preview removes overlays, restores authored camera and input. | Pending | Pending |
+| Move box behind plane: solid visible edge and dim dashed hidden edge; select camera to see its frustum. | Pending | Pending |
+| Rapid consecutive Q/W/E/R drags, T Local/World, Ctrl snap inversion, Shift precision; live readout, one Ctrl+Z per gesture and Esc cancellation without history. | Pending | Pending |
+| RMB Fly: WASD/QE and Shift boost; release/blur stops movement; F frames box with comfortable inset. | Pending | Pending |
+| Canvas2D: corner Shift, Alt and combined resize, mid-edge resize, exterior rotation, V pivot remains visually anchored and Ctrl+Z undoes the pair atomically. | Pending | Pending |
+
+Keep #695 and #688 open and #684 blocked until all automated gates and
+both maintainer sign-offs are recorded.

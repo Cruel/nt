@@ -122,6 +122,22 @@ describe('Stage viewport hover', () => {
       frame();
       const fourth = { ...reply, hoverEpoch: send.mock.lastCall![0].hoverEpoch };
       expect(deliver(fourth)).toBe(true);
+      const sweepStart = send.mock.calls.length;
+      let epoch = fourth.hoverEpoch;
+      for (let i = 0; i < 120; i++) {
+        const x = 110 + (i % 100) * 3;
+        pointer('pointermove', x, 240);
+        pointer('pointermove', x + 1, 260);
+        pointer('pointermove', x + 2, 280);
+        expect(send).toHaveBeenCalledTimes(sweepStart + i);
+        frame();
+        expect(send).toHaveBeenCalledTimes(sweepStart + i + 1);
+        const latest = send.mock.lastCall![0];
+        expect(latest).toMatchObject({ kind: 'hover', point: [(x + 2 - 100) / 400, 0.4] });
+        expect(latest.hoverEpoch).toBeGreaterThan(epoch);
+        epoch = latest.hoverEpoch;
+        expect(deliver({ ...reply, hoverEpoch: epoch })).toBe(true);
+      }
       act(() => {
         config = { ...config!, revision: 'sha256:' + 'b'.repeat(64) };
         listener?.();

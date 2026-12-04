@@ -252,6 +252,21 @@ describe('EnginePreview', () => {
     });
     result.current.sendStageInput(hover);
     expect(editorPort.sent.at(-1)).toEqual({ version: 1, type: 'stage-viewport-input', ...hover });
+    const sweepStart = editorPort.sent.length;
+    for (let i = 0; i < 120; i++) {
+      const sample: StageViewportInput = {
+        ...hover,
+        hoverEpoch: 4 + i,
+        point: [i / 120, 0.5],
+      };
+      result.current.sendStageInput(sample);
+      expect(editorPort.sent.at(-1)).toEqual({
+        version: 1,
+        type: 'stage-viewport-input',
+        ...sample,
+      });
+    }
+    expect(editorPort.sent).toHaveLength(sweepStart + 120);
     expect(window.noveltea.getEnginePreviewSession).not.toHaveBeenCalled();
     expect(window.noveltea.reloadEnginePreview).not.toHaveBeenCalled();
     const cursor = {

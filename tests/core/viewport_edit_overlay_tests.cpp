@@ -1198,6 +1198,98 @@ TEST_CASE("World TRS eligibility is operation-specific, including reflected ance
     CHECK_FALSE(world_gesture_frame(singular, {}, {EditTool::Move, EditAxis::Free}));
 }
 
+TEST_CASE("World TRS counterexamples latch Local and reflections preserve signed transforms",
+          "[viewport-edit]")
+{
+    using namespace noveltea::editor_preview;
+    const auto stage_id = id<StageId>("world");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.transform.position = {0, 0, 12};
+    camera.attachments.emplace_back(Camera{Orthographic3D{10, .1f, 100}});
+    StageNode parent{.id = id<StageNodeId>("parent")};
+    StageNode mesh{.id = id<StageNodeId>("mesh")};
+    mesh.transform.scale = {-1, 2, -3};
+    mesh.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Box});
+    EditOperation operation{EditTool::Rotate, EditAxis::Z};
+    bool fallback = true;
+    bool reflected = false;
+    SECTION("nonuniform parent and a 45 degree World rotation")
+    {
+        parent.transform.scale = {2, 1, 1};
+    }
+    SECTION("45 degree child and nonuniform World axis scale")
+    {
+        mesh.transform.rotation = euler_yxz_degrees({0, 0, 45});
+        operation = {EditTool::Scale, EditAxis::X};
+    }
+    SECTION("reflected similarity and World rotation")
+    {
+        parent.transform.scale = {-2, 2, 2};
+        fallback = false;
+        reflected = true;
+    }
+    SECTION("reflected similarity and uniform World scale")
+    {
+        parent.transform.scale = {-2, 2, 2};
+        operation = {EditTool::Scale, EditAxis::Free};
+        fallback = false;
+    }
+    parent.children.push_back(mesh);
+    SpatialDefinitions source;
+    source.stages.emplace(stage_id, Stage{stage_id,
+                                          StageSpace::World3D,
+                                          {camera, parent},
+                                          {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                      id<StageMountSlotId>("main")},
+                     stage_id};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mount}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto& stage = snapshot.stages.front();
+    const auto* child = occurrences.resolve(StageNodeKey{mount.key, {{}, {parent.id, mesh.id}}});
+    REQUIRE(child);
+    const auto output =
+        evaluate_world_output(stage, snapshot.outputs.front(), {0, 0, 200, 200}, {});
+    REQUIRE(output);
+    ViewportEditOverlay overlay;
+    REQUIRE(overlay.begin_world_move(stage, output.value(), child->occurrence, {100, 100}, 1,
+                                     operation));
+    CHECK(overlay.local_fallback() == fallback);
+    // Returning to the identity delta must not change the gesture's admitted frame.
+    REQUIRE(overlay.update({100, 100}, 1));
+    CHECK(overlay.local_fallback() == fallback);
+    REQUIRE(overlay.update({150, 100}, 1));
+    CHECK(overlay.local_fallback() == fallback);
+    const auto samples = overlay.samples(1);
+    const auto& sample = samples.at(child->occurrence);
+    if (operation.tool == EditTool::Rotate) {
+        REQUIRE(sample.rotation);
+        CHECK(authored_euler(*sample.rotation).z == Approx(reflected ? -45.f : 45.f).margin(.01));
+        CHECK_FALSE(sample.scale);
+    } else {
+        REQUIRE(sample.scale);
+        CHECK(sample.scale->x == Approx(-std::exp(.5f)));
+        CHECK(sample.scale->y == Approx(fallback ? 2.f : 2.f * std::exp(.5f)));
+        CHECK(sample.scale->z == Approx(fallback ? -3.f : -3.f * std::exp(.5f)));
+        CHECK_FALSE(sample.rotation);
+    }
+    const auto evaluated =
+        evaluate_world_output(stage, snapshot.outputs.front(), {0, 0, 200, 200}, {}, {}, samples);
+    REQUIRE(evaluated);
+    REQUIRE(evaluated.value().draws.size() == 1);
+    if (reflected) {
+        // A reflected parent's world X direction must rotate counterclockwise
+        // by 45 degrees, not clockwise. The signed local scale stays intact.
+        const auto direction = transform_vector(evaluated.value().draws.front().world, {1, 0, 0});
+        CHECK(direction.x == Approx(std::sqrt(2.f)));
+        CHECK(direction.y == Approx(std::sqrt(2.f)));
+    }
+    REQUIRE(overlay.release(1));
+    CHECK(child->authored_transform.scale == mesh.transform.scale);
+    CHECK(child->authored_transform.rotation == mesh.transform.rotation);
+}
+
 TEST_CASE("World gizmo geometry and picking share camera depth and screen size", "[viewport-edit]")
 {
     using namespace noveltea::editor_preview;

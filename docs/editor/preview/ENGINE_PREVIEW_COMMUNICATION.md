@@ -736,13 +736,22 @@ transforms, including when an ancestor is billboarded.
 The editor-only renderer accepts indexed mesh draw lists through a narrow
 compile-gated submission seam. Two shared depth-cleared views (regular and
 foremost handles) precede debug and screenshot readback, with no editor
-Render Surface allocation. Later opaque World viewport outputs clip earlier
-gizmo draws into disjoint visible rectangles; per-draw clip-space placement
+Render Surface allocation. Later World viewport rectangles clip earlier
+gizmo draws into disjoint rectangles; per-draw clip-space placement
 keeps the view count independent of the number of Stage outputs. The
 `editor_gizmo` shader is loaded lazily from the isolated editor shader
 tree and is not a runtime asset. Hover highlighting follows the same
 lease-correlated pointer path as cursor feedback, including explicit
 clear on pointer leave. Preview unregisters the overlay draw callbacks.
+
+The current clipping and scene-picking boundary is the entire later World
+viewport, even when its clear is transparent. Ordinary color and outline
+composition instead preserve earlier pixels through transparent clears and
+alpha cutouts. Picking the later mesh is geometric and does not sample its
+texture alpha. Thus an earlier outline can remain visible where its gizmo
+is clipped and hover or click cannot reach the earlier object. The #695
+stacked-output witnesses deliberately certify this discrepancy, not
+alpha-aware picking. Room Edit (#684) must account for this limitation.
 
 The focused editor overlay registration owns both the screen callback and
 one World frame callback. The latter returns `EditorWorldOverlayFrame` once
@@ -782,7 +791,8 @@ around. WASD/QE Fly movement is owned by a held right mouse button, with Shift
 boost; release, cancellation, blur and visibility loss clear held keys.
 Idle Edit keys Q/W/E/R select tools, T changes orientation, V changes Canvas
 Pivot Edit, F frames selection (or visible nodes), and Escape cancels or clears
-selection. Multi-selection uses a World-oriented Move gesture only.
+selection. Multi-selection uses a World-oriented Move gesture only; returning
+to a single selection restores the previously chosen tool and orientation.
 Frame fits native evaluated bounds with a 15% inset on each viewport edge;
 empty-selection fitting honors sampled motion visibility, including hidden
 ancestors. An explicitly selected occurrence remains eligible for framing.
@@ -843,6 +853,11 @@ The
 Electron main process recognizes Edit using the focused preview frame's
 session origin/token and Edit marker before consuming shortcuts. Interactive
 preview frames retain keyboard input.
+
+See [the World overlay certification record](../../architecture/certifications/editor-viewport-world-overlays.md)
+for the #695 automated evidence, open gates, and maintainer Linux/WSLg
+physical-display checklist. A headless run is not a substitute for either
+physical-display sign-off.
 
 Editor-authored preview content is sent over the MessageChannel protocol. It is
 not passed through startup arguments such as `--rmlui-document` and it is not

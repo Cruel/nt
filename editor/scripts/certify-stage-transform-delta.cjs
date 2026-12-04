@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { app, BrowserWindow, protocol, net, nativeImage } = require('electron');
+const { app, BrowserWindow, protocol, net, nativeImage, ipcMain } = require('electron');
 const { pathToFileURL } = require('node:url');
 
 const applicationIndex = process.argv.findIndex((arg) =>
@@ -115,10 +115,21 @@ const makeDocument = (space) => {
   };
 };
 
+let hostBundle;
 const server = http.createServer((req, res) => {
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
   const url = new URL(req.url, 'http://127.0.0.1');
+  if (url.pathname === '/host-parent') {
+    res.setHeader('Content-Type', 'text/html');
+    return res.end(`<style>html,body,#host,iframe{margin:0;width:100%;height:100%;border:0}
+      [data-stage-viewport-input]{position:absolute;inset:0;z-index:10}</style>
+      <div id="host"></div><script src="/host-bundle.js"></script>`);
+  }
+  if (url.pathname === '/host-bundle.js') {
+    res.setHeader('Content-Type', 'text/javascript');
+    return res.end(hostBundle);
+  }
   if (url.pathname === '/parent') {
     res.setHeader('Content-Type', 'text/html');
     return res.end(`<style>html,body,iframe{margin:0;width:100%;height:100%;border:0}</style>
@@ -155,6 +166,166 @@ const server = http.createServer((req, res) => {
   fs.createReadStream(file).pipe(res);
 });
 
+async function certifyHostHover() {
+  // Bundle the same renderer input/transport components and production preload
+  // used by the editor. No mock IPC API is substituted for the production one.
+  const { build } = await import('vite');
+  const { default: react } = await import('@vitejs/plugin-react');
+  const editorRoot = path.join(__dirname, '..');
+  const bundle = async (entry, format, external = []) => {
+    const result = await build({
+      root: editorRoot,
+      configFile: false,
+      logLevel: 'error',
+      define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+      plugins: [react()],
+      resolve: { alias: { '@': path.join(editorRoot, 'src/renderer') } },
+      build: {
+        write: false,
+        minify: false,
+        lib: { entry, name: 'ViewportCertification', formats: [format] },
+        rollupOptions: { external },
+      },
+    });
+    const outputs = Array.isArray(result) ? result.flatMap((item) => item.output) : result.output;
+    const chunks = outputs.filter((item) => item.type === 'chunk');
+    assert.equal(chunks.length, 1);
+    return chunks[0].code;
+  };
+  hostBundle = await bundle(path.join(__dirname, 'certify-stage-hover-host.tsx'), 'iife');
+  const preload = path.join(userData, 'cert-hover-preload.cjs');
+  fs.writeFileSync(
+    preload,
+    (await bundle(path.join(editorRoot, 'src/preload.ts'), 'cjs', ['electron'])) +
+      `\n;(() => {
+        const { contextBridge, ipcRenderer } = require('electron');
+        contextBridge.exposeInMainWorld('certHoverProbe', {
+          send: () => ipcRenderer.send('cert-hover-send'),
+          sync: () => ipcRenderer.sendSync('cert-hover-sync')
+        });
+      })();`,
+  );
+  const host = new BrowserWindow({
+    width: 960,
+    height: 540,
+    useContentSize: true,
+    webPreferences: { preload, backgroundThrottling: false },
+  });
+  const observed = [];
+  const record = (_event, channel) => observed.push(channel);
+  host.webContents.on('ipc-message', record);
+  host.webContents.on('ipc-message-sync', record);
+  // Handle every production invoke channel, including the session and project
+  // channels. The real preload getAppInfo invocation is the positive control.
+  const { IPC_CHANNELS } = await import('../src/shared/ipc-channels.ts');
+  const appInfo = IPC_CHANNELS.GET_APP_INFO;
+  const channels = [...new Set(Object.values(IPC_CHANNELS))];
+  for (const channel of channels) {
+    ipcMain.handle(channel, () => {
+      observed.push(channel);
+      if (channel === appInfo) return { certification: true };
+      throw new Error('Unexpected production IPC: ' + channel);
+    });
+  }
+  const syncProbe = (event) => {
+    event.returnValue = true;
+  };
+  ipcMain.on('cert-hover-sync', syncProbe);
+  try {
+    await host.loadURL('http://127.0.0.1:' + server.address().port + '/host-parent');
+    const run = (source) => host.webContents.executeJavaScript(source);
+    for (let i = 0; i < 300 && !(await run('!!window.hostWitness?.ready')); i++)
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(
+      await run('!!window.hostWitness?.ready'),
+      'real renderer handshake: ' + JSON.stringify(await run('window.hostWitness?.errors ?? null')),
+    );
+    assert.deepEqual(await run('window.noveltea.getAppInfo()'), { certification: true });
+    assert.equal(await run('window.certHoverProbe.sync()'), true);
+    await run('window.certHoverProbe.send()');
+    for (let i = 0; i < 50 && !observed.includes('cert-hover-send'); i++)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    for (const channel of [appInfo, 'cert-hover-sync', 'cert-hover-send'])
+      assert.ok(observed.includes(channel), 'IPC positive control: ' + channel);
+    await run("hostWitness.transport.setPreviewMode('stage')");
+    const document = makeDocument('world-3d');
+    const ack = await run(
+      'hostWitness.transport.applyFocusedEditorDocument(' + JSON.stringify(document) + ', 1)',
+    );
+    const configuration = {
+      configurationId: 'host-sweep',
+      routeId: 'cert-host-route',
+      projectInstanceId: document.projectInstanceId,
+      recordId: document.recordId,
+      revision: ack.revision,
+      nodePath: ['sprite'],
+      selectionPath: ['sprite'],
+      space: 'world-3d',
+      tool: 'move',
+      showGrid: false,
+    };
+    await run('hostWitness.transport.setStageViewportEdit(' + JSON.stringify(configuration) + ')');
+    for (
+      let i = 0;
+      i < 100 && !(await run("!!document.querySelector('[data-stage-viewport-input]')"));
+      i++
+    )
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    const before = observed.length;
+    const samples = await run(`(async () => {
+      const element = document.querySelector('[data-stage-viewport-input]');
+      const frame = () => new Promise(requestAnimationFrame);
+      hostWitness.inputs.length = 0;
+      for (let i = 0; i < 120; i++) {
+        const x = 300 + i * 3;
+        for (let j = 0; j < 3; j++) {
+          element.dispatchEvent(new PointerEvent('pointermove', {
+            clientX: x + j, clientY: 270, pointerId: 1, isPrimary: true, bubbles: true
+          }));
+        }
+        await frame();
+      }
+      await frame();
+      return hostWitness.inputs.filter(sample => sample.kind === 'hover');
+    })()`);
+    assert.equal(samples.length, 120, '360 pointer events coalesce to 120 native samples');
+    for (let i = 0; i < samples.length; i++) {
+      assert.ok(Math.abs(samples[i].point[0] - (302 + i * 3) / 960) < 0.0001);
+      if (i) assert.ok(samples[i].hoverEpoch > samples[i - 1].hoverEpoch);
+    }
+    // The native response must cross the real transport back to the host.
+    const last = samples.at(-1).hoverEpoch;
+    for (let i = 0; i < 100; i++) {
+      if (
+        await run(
+          `hostWitness.messages.some(m => m.type === 'stage-viewport-hover' && m.hoverEpoch === ${last})`,
+        )
+      )
+        break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.ok(
+      await run(
+        `hostWitness.messages.some(m => m.type === 'stage-viewport-hover' && m.hoverEpoch === ${last})`,
+      ),
+    );
+    assert.equal(observed.length, before, 'zero Electron main IPC during sustained hover');
+    assert.deepEqual(await run('hostWitness.errors'), []);
+    console.log(
+      JSON.stringify({
+        phase: 'production-host-hover',
+        pointerEvents: 360,
+        samples: samples.length,
+        mainIpc: observed.length - before,
+      }),
+    );
+  } finally {
+    for (const channel of channels) ipcMain.removeHandler(channel);
+    ipcMain.removeListener('cert-hover-sync', syncProbe);
+    host.destroy();
+  }
+}
+
 async function main() {
   await app.whenReady();
   const cutoutPixels = Buffer.alloc(32 * 32 * 4);
@@ -187,6 +358,10 @@ async function main() {
       });
     });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  if (process.argv.includes('--host-hover-only')) {
+    await certifyHostHover();
+    return;
+  }
   const win = new BrowserWindow({
     width: 960,
     height: 540,
@@ -290,7 +465,7 @@ async function main() {
           const i = (y * image.width + x) * 4;
           const [b, g, r] = image.bytes.subarray(i, i + 3);
           const [bb, bg, br] = base.bytes.subarray(i, i + 3);
-          if (Math.max(Math.abs(b - bb), Math.abs(g - bg), Math.abs(r - br)) < 8) continue;
+          if (Math.max(Math.abs(b - bb), Math.abs(g - bg), Math.abs(r - br)) <= 12) continue;
           changed++;
           const key = `${br},${bg},${bb} -> ${r},${g},${b}`;
           colors[key] = (colors[key] ?? 0) + 1;
@@ -336,7 +511,7 @@ async function main() {
           }) +
           ')',
       );
-      await wait(
+      const reply = await wait(
         (m) =>
           m.type === 'stage-viewport-hover' &&
           m.hoverEpoch === epoch &&
@@ -344,6 +519,7 @@ async function main() {
         'outline hover',
       );
       await settle();
+      return reply;
     };
     await hoverAt(config, [0.42, 0.4], 1);
     const combined = await capture();
@@ -503,6 +679,93 @@ async function main() {
       0,
       'later opaque World output must cover the earlier outline',
     );
+    const stackConfig = {
+      ...config,
+      configurationId: 'stacked-outline',
+      revision: stackAck.revision,
+    };
+    const handlePoint = [0.5 + 60 / 1920, 0.5];
+    const earlierHandle = (image, base) => region(image, 0.52, 0.55, base, 0.47, 0.53);
+    const rightEdge = (image, base) => region(image, 0.605, 0.635, base, 0.42, 0.58);
+    assert.ok(earlierHandle(selected, baseline).changed > 5, 'unstacked X handle control');
+    assert.equal(
+      earlierHandle(stackPixels, stackBaseline).changed,
+      0,
+      'opaque stack clips X handle',
+    );
+
+    // Exercise the same host-input point used for the pixel witness, without
+    // bypassing widget routing or inferring ownership from cursor alone.
+    const clickAt = async (configuration, point) => {
+      const start = await evaluate('window.messages.length');
+      for (const kind of ['down', 'up']) {
+        await evaluate(
+          'port.postMessage(' +
+            JSON.stringify({
+              version: 1,
+              type: 'stage-viewport-input',
+              configurationId: configuration.configurationId,
+              routeId: configuration.routeId,
+              point,
+              kind,
+              pointerId: 27,
+              button: 0,
+              buttons: kind === 'down' ? 1 : 0,
+              shiftKey: false,
+            }) +
+            ')',
+        );
+      }
+      await settle();
+      return evaluate('window.messages.slice(' + start + ')');
+    };
+    const assertLaterPick = async (configuration, point) => {
+      const events = await clickAt(configuration, point);
+      const began = events.find((m) => m.type === 'stage-viewport-drag' && m.phase === 'begin');
+      assert.deepEqual(began?.nodePath, ['second-plane'], 'later World mesh owns the click');
+      assert.ok(events.some((m) => m.type === 'stage-viewport-drag' && m.phase === 'cancel'));
+    };
+    assert.equal((await hoverAt(stackConfig, handlePoint, 5)).cursor, 'move');
+    await assertLaterPick(stackConfig, handlePoint);
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+
+    const clearStack = structuredClone(stacked);
+    clearStack.data.stages[0].nodes = clearStack.data.stages[0].nodes.filter(
+      (node) => node.id !== 'second-plane',
+    );
+    clearStack.revision = sha(JSON.stringify(clearStack.data));
+    const clearAck = await send({ type: 'apply-focused-editor-document', document: clearStack });
+    await settle();
+    const clearBase = await capture();
+    const clearConfig = {
+      ...config,
+      configurationId: 'stacked-clear',
+      revision: clearAck.revision,
+    };
+    await send({ type: 'set-stage-viewport-edit', configuration: clearConfig });
+    await settle();
+    const clearPixels = await capture();
+    assert.equal(
+      rightEdge(clearBase, baseline).changed,
+      0,
+      'later clear preserves authored pixels',
+    );
+    assert.ok(
+      rightEdge(clearPixels, clearBase).dim > 15,
+      'rear outline survives transparent clear',
+    );
+    // The current whole-viewport blocker intentionally clips and rejects earlier
+    // gizmos even where the later World output contributes no visible pixels.
+    // This is a characterization, not transparent Room ownership certification.
+    assert.equal(earlierHandle(clearPixels, clearBase).changed, 0);
+    assert.equal((await hoverAt(clearConfig, handlePoint, 6)).cursor, 'crosshair');
+    assert.equal(earlierHandle(await capture(), clearPixels).changed, 0);
+    const clearEvents = await clickAt(clearConfig, handlePoint);
+    assert.equal(
+      clearEvents.some((m) => m.type === 'stage-viewport-drag' && m.phase === 'begin'),
+      false,
+      'transparent later viewport currently blocks earlier gizmo admission',
+    );
     await send({ type: 'set-stage-viewport-edit', configuration: null });
 
     const alpha = makeDocument('world-3d');
@@ -542,6 +805,51 @@ async function main() {
       region(alphaPixels, 0.43, 0.45, alphaBaseline, 0.41, 0.47).strong > 15,
       'the alpha cutout must produce an internal silhouette',
     );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+
+    const cutoutStack = structuredClone(stacked);
+    cutoutStack.resources = alpha.resources;
+    cutoutStack.resourceRevision = alpha.resourceRevision;
+    const laterPlane = cutoutStack.data.stages[0].nodes.find((node) => node.id === 'second-plane');
+    laterPlane.transform.position = [99, 0, -3];
+    laterPlane.mesh.size = [2.2, 1.8, 1];
+    laterPlane.mesh.texture = { kind: 'asset', id: 'cutout' };
+    laterPlane.mesh.transparent = true;
+    cutoutStack.revision = sha(JSON.stringify(cutoutStack.data));
+    const cutoutStackAck = await send({
+      type: 'apply-focused-editor-document',
+      document: cutoutStack,
+    });
+    await settle();
+    const cutoutStackBase = await capture();
+    const cutoutStackConfig = {
+      ...config,
+      configurationId: 'stacked-cutout',
+      revision: cutoutStackAck.revision,
+    };
+    await send({ type: 'set-stage-viewport-edit', configuration: cutoutStackConfig });
+    await settle();
+    const cutoutStackPixels = await capture();
+    const hole = rightEdge(cutoutStackPixels, cutoutStackBase);
+    const stripe = region(cutoutStackPixels, 0.605, 0.635, cutoutStackBase, 0.31, 0.35);
+    assert.equal(
+      rightEdge(cutoutStackBase, clearBase).changed,
+      0,
+      'cutout hole preserves the rear',
+    );
+    assert.ok(hole.dim > 15, 'rear outline survives a later alpha hole');
+    assert.equal(stripe.changed, 0, 'opaque cutout stripe covers the earlier outline');
+    assert.equal(
+      earlierHandle(cutoutStackBase, clearBase).changed,
+      0,
+      'X handle lies in alpha hole',
+    );
+    assert.equal(earlierHandle(cutoutStackPixels, cutoutStackBase).changed, 0);
+    // Mesh picking is geometric, not alpha-sampled. The later plane owns the
+    // pointer even in the hole; the visually clipped earlier gizmo cannot start.
+    assert.equal((await hoverAt(cutoutStackConfig, handlePoint, 7)).cursor, 'move');
+    await assertLaterPick(cutoutStackConfig, handlePoint);
+    console.log(JSON.stringify({ phase: 'stacked-cutout', hole, stripe }));
     await send({ type: 'set-stage-viewport-edit', configuration: null });
 
     const cutoutOccluder = structuredClone(document);
@@ -707,8 +1015,157 @@ async function main() {
       assert.ok(result.changed > count, node + ' helper coverage: ' + JSON.stringify(result));
     }
     await send({ type: 'set-stage-viewport-edit', configuration: null });
+    // The indexed Move mesh must retain its screen-space handle size under
+    // orthographic projection, rather than falling back to a 2D line.
+    const ortho = makeDocument('world-3d');
+    ortho.data.stages[0].nodes[0].camera = {
+      projection: 'orthographic-3d',
+      verticalSize: 4,
+      near: 1,
+      far: 20,
+    };
+    ortho.revision = sha(JSON.stringify(ortho.data));
+    const orthoAck = await send({ type: 'apply-focused-editor-document', document: ortho });
+    await settle();
+    const orthoBase = await capture();
+    const orthoConfig = { ...config, configurationId: 'ortho-gizmo', revision: orthoAck.revision };
+    await send({ type: 'set-stage-viewport-edit', configuration: orthoConfig });
+    await settle();
+    const orthoEdit = await capture();
+    const orthoHandle = earlierHandle(orthoEdit, orthoBase);
+    assert.ok(orthoHandle.changed > 5, 'orthographic indexed X handle');
+    assert.equal((await hoverAt(orthoConfig, handlePoint, 8)).cursor, 'move');
+    assert.ok(
+      earlierHandle(await capture(), orthoEdit).changed > 5,
+      'orthographic hover highlight',
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    await settle();
+    assert.equal(region(await capture(), 0, 1, orthoBase, 0, 1).changed, 0);
+    console.log(JSON.stringify({ phase: 'orthographic-gizmo', changed: orthoHandle.changed }));
+
+    // Exercise an actual image under a nontrivial parallax zoom, with a
+    // camera whose rotation is frozen for the pivot gesture.
+    const canvas = makeDocument('canvas-2d');
+    const canvasStage = canvas.data.stages[0];
+    canvasStage.nodes[0].camera.parallaxReferenceDistance = 1000;
+    canvasStage.nodes[0].camera.zoom = 1.2;
+    canvasStage.nodes[0].transform = { rotationDeg: [0, 0, 20] };
+    Object.assign(canvasStage.nodes[1], {
+      visual: { kind: 'image', image: { kind: 'asset', id: 'cutout' } },
+      zpos: 1000,
+      zzoom: false,
+    });
+    canvasStage.nodes[1].transform.rotationDeg = [0, 0, 30];
+    canvas.resources = alpha.resources;
+    canvas.resourceRevision = alpha.resourceRevision;
+    const withoutImage = structuredClone(canvas);
+    delete withoutImage.data.stages[0].nodes[1].visual;
+    withoutImage.revision = sha(JSON.stringify(withoutImage.data));
+    await send({ type: 'apply-focused-editor-document', document: withoutImage });
+    await settle();
+    const emptyCanvas = await capture();
+    canvas.revision = sha(JSON.stringify(canvas.data));
+    const canvasAck = await send({ type: 'apply-focused-editor-document', document: canvas });
+    await settle();
+    const canvasBase = await capture();
+    assert.ok(
+      region(canvasBase, 0.45, 0.55, emptyCanvas, 0.41, 0.59).changed > 100,
+      'Canvas parallax fixture must render its image',
+    );
+    const canvasConfig = {
+      ...config,
+      space: 'canvas-2d',
+      configurationId: 'canvas-parallax',
+      revision: canvasAck.revision,
+    };
+    await send({ type: 'set-stage-viewport-edit', configuration: canvasConfig });
+    await settle();
+    const canvasEdit = await capture();
+    const bounds = region(canvasEdit, 0.45, 0.55, canvasBase, 0.41, 0.59);
+    assert.ok(bounds.changed > 40, 'Canvas parallax bounds');
+    await send({
+      type: 'set-stage-viewport-edit',
+      configuration: { ...canvasConfig, pivotEdit: true },
+    });
+    await settle();
+    const pivot = region(await capture(), 0.48, 0.52, canvasEdit, 0.46, 0.54);
+    assert.ok(pivot.changed > 5, 'Canvas parallax pivot crosshair');
+    const dragInput = async (kind, point, buttons) =>
+      evaluate(
+        'port.postMessage(' +
+          JSON.stringify({
+            version: 1,
+            type: 'stage-viewport-input',
+            kind,
+            point,
+            buttons,
+            button: 0,
+            pointerId: 71,
+            configurationId: canvasConfig.configurationId,
+            routeId: canvasConfig.routeId,
+            shiftKey: false,
+            ctrlKey: false,
+            altKey: false,
+            metaKey: false,
+          }) +
+          ')',
+      );
+    await dragInput('down', [0.5, 0.5], 1);
+    const pivotBegin = await wait(
+      (m) =>
+        m.type === 'stage-viewport-drag' &&
+        m.configurationId === canvasConfig.configurationId &&
+        m.phase === 'begin',
+      'parallax pivot begin',
+    );
+    await dragInput('move', [0.54, 0.53], 1);
+    await dragInput('up', [0.54, 0.53], 0);
+    const pivotRelease = await wait(
+      (m) =>
+        m.type === 'stage-viewport-drag' && m.dragId === pivotBegin.dragId && m.phase === 'release',
+      'parallax pivot release',
+    );
+    assert.deepEqual(Object.keys(pivotRelease.transform).sort(), ['pivot', 'position']);
+    // The gesture emits a sparse pair; StageTransformDelta carries the full
+    // authored transform, as constructed by directStageTransforms.
+    const pivotAck = await send({
+      type: 'apply-stage-transform-delta',
+      delta: {
+        projectInstanceId: canvas.projectInstanceId,
+        recordId: canvas.recordId,
+        baseRevision: canvasAck.revision,
+        nextRevision: sha(canvasAck.revision + 'pivot'),
+        retiredOverlayIds: [pivotRelease.dragId],
+        transforms: [
+          {
+            nodeAddress: address,
+            transform: { ...canvasStage.nodes[1].transform, ...pivotRelease.transform },
+          },
+        ],
+      },
+    });
+    assert.equal(pivotAck.resourceStageGeneration, canvasAck.resourceStageGeneration);
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    await settle();
+    const canvasAfter = await capture();
+    const canvasDifference = region(canvasAfter, 0, 1, canvasBase, 0, 1);
     console.log(
-      'PASS: visible/occluded World3D outlines, hover precedence, read-only hue, stacked outputs, alpha cutouts, grid, helpers, billboard and Preview clearance',
+      JSON.stringify({
+        phase: 'canvas-parallax-pivot',
+        bounds: bounds.changed,
+        crosshair: pivot.changed,
+        transform: pivotRelease.transform,
+        difference: canvasDifference,
+      }),
+    );
+    assert.equal(
+      canvasDifference.changed,
+      0,
+      'compensated parallax image must remain stationary in Preview',
+    );
+    console.log(
+      'PASS: visible/occluded World3D outlines, hover precedence, read-only hue, stacked outputs, alpha cutouts, grid, helpers, billboard, orthographic gizmos, Canvas parallax pivot and Preview clearance',
     );
     win.destroy();
     return;
@@ -792,7 +1249,48 @@ async function main() {
       },
     });
     const world = space === 'world-3d';
+    const baselineCyan = await cyanPixels();
+    const baselineGizmo = world ? await gizmoPixels() : 0;
+    const config = {
+      configurationId: space,
+      routeId: 'cert-route',
+      projectInstanceId: document.projectInstanceId,
+      recordId: document.recordId,
+      revision,
+      nodePath: ['sprite'],
+      selectionPath: ['sprite'],
+      space,
+      tool: 'move',
+      orientation: 'world',
+      axis: 'free',
+      showGrid: false,
+    };
+    await send({ type: 'set-stage-viewport-edit', configuration: { ...config, hostInput: true } });
+    await waitForPixels((count) => count > baselineCyan + 40, space + ' timing overlay active');
+    const timingHover = {
+      version: 1,
+      type: 'stage-viewport-input',
+      kind: 'hover',
+      configurationId: space,
+      routeId: config.routeId,
+      point: [0.5, 0.5],
+      hoverEpoch: 1000,
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      spaceKey: false,
+    };
     for (let i = 0; i < 110; i++) {
+      const sample = { ...timingHover, hoverEpoch: 1000 + i, point: [0.48 + (i % 5) * 0.01, 0.5] };
+      await evaluate('port.postMessage(' + JSON.stringify(sample) + ')');
+      await wait(
+        (m) =>
+          m.type === 'stage-viewport-hover' &&
+          m.configurationId === space &&
+          m.hoverEpoch === sample.hoverEpoch,
+        space + ' timing hover ' + i,
+      );
       const ack = await send(
         delta({ position: world ? [i % 2 ? 0.1 : 0, 0, -4] : [960 + (i % 2), 540, 0] }),
       );
@@ -819,22 +1317,7 @@ async function main() {
     assert.equal(current.resourceStageGeneration, full.resourceStageGeneration);
     // Real widget input exercises the exported release and retirement ABI.
     revision = current.revision;
-    const config = {
-      configurationId: space,
-      routeId: 'cert-route',
-      projectInstanceId: document.projectInstanceId,
-      recordId: document.recordId,
-      revision,
-      nodePath: ['sprite'],
-      selectionPath: ['sprite'],
-      space,
-      tool: 'move',
-      orientation: 'world',
-      axis: 'free',
-      showGrid: false,
-    };
-    const baselineCyan = await cyanPixels();
-    const baselineGizmo = world ? await gizmoPixels() : 0;
+    config.revision = revision;
     await send({ type: 'set-stage-viewport-edit', configuration: { ...config, hostInput: true } });
     const selectedCyan = await waitForPixels(
       (count) => count > baselineCyan + 40,
@@ -1732,6 +2215,7 @@ async function main() {
       }),
     );
   }
+  await certifyHostHover();
   console.log('PASS: optimized Electron/WASM Stage transform delta certification');
   win.destroy();
 }

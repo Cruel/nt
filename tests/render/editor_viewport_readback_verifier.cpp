@@ -14,6 +14,8 @@ using namespace noveltea;
 using namespace noveltea::core;
 constexpr std::uint16_t size = 128;
 constexpr Rect viewport{0, 0, size, size};
+constexpr Rect right_viewport{size / 2, 0, size / 2, size};
+constexpr Rect right_surface{0, 0, size / 2, size};
 
 struct Fixture {
     Platform platform;
@@ -63,11 +65,29 @@ struct Fixture {
     }
 
     using Pixel = std::array<std::uint8_t, 4>;
+    static unsigned changed_region(const std::vector<Pixel>& before,
+                                   const std::vector<Pixel>& after, unsigned x0, unsigned x1,
+                                   unsigned y0, unsigned y1)
+    {
+        unsigned changed = 0;
+        for (unsigned y = y0; y < y1; ++y)
+            for (unsigned x = x0; x < x1; ++x) {
+                const auto i = y * size + x;
+                for (unsigned c = 0; c < 3; ++c)
+                    if (std::abs(int(before[i][c]) - after[i][c]) > 12) {
+                        ++changed;
+                        break;
+                    }
+            }
+        return changed;
+    }
+
     std::vector<Pixel> draw(const StageSurfacePass& pass,
                             std::vector<EditorWorldOutlineTarget> targets, bool expect_outline,
                             bool exhaust_pool = false, QuadBatch fallback = {},
                             bool assert_no_allocations = false,
-                            std::optional<CameraMatrices> grid_camera = std::nullopt)
+                            std::optional<CameraMatrices> grid_camera = std::nullopt,
+                            const StageSurfacePass* right_output = nullptr)
     {
         const auto allocations_before = renderer.spatial_render_counters();
         renderer.begin_frame();
@@ -80,7 +100,11 @@ struct Fixture {
         if (!targets.empty() || grid_camera)
             renderer.set_editor_world_overlays(
                 {{pass.target->surface, std::move(targets), grid_camera, std::move(fallback)}});
-        REQUIRE(renderer.draw_stage_surface_passes(std::span{&pass, 1}, {}));
+        if (right_output) {
+            const std::array passes{pass, *right_output};
+            REQUIRE(renderer.draw_stage_surface_passes(passes, {}));
+        } else
+            REQUIRE(renderer.draw_stage_surface_passes(std::span{&pass, 1}, {}));
         QuadBatch composite;
         composite.draw({.rect = viewport, .surface_source = pass.target->surface});
         renderer.draw_editor_world_grid(pass.target->surface, viewport,
@@ -88,6 +112,11 @@ struct Fixture {
         renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
         renderer.draw_editor_world_outline(pass.target->surface, viewport,
                                            WorldCompositionPass::Ordinary);
+        if (right_output) {
+            QuadBatch later;
+            later.draw({.rect = right_viewport, .surface_source = right_output->target->surface});
+            renderer.draw_stage_canvas(later, right_viewport, WorldCompositionPass::Ordinary);
+        }
         CHECK(renderer.editor_world_outlined_outputs().empty() == !expect_outline);
         if (assert_no_allocations) {
             CHECK(renderer.spatial_render_counters().color_target_allocations ==
@@ -224,6 +253,48 @@ TEST_CASE("World editor depth replay retains visible and hidden coverage and rel
     CHECK(hole_visible > 20);
     CHECK(stripe_hidden > 5);
     CHECK(stripe_solid == 0);
+
+    // Ordered output composition is distinct from same-output depth replay:
+    // the later World target has its own depth and a transparent clear.
+    const auto right = fixture.renderer.allocate_stage_surface(right_surface, true);
+    REQUIRE(right);
+    const auto right_camera =
+        camera_matrices(Orthographic3D{4, .1f, 20}, identity_matrix, right_surface);
+    REQUIRE(right_camera);
+    StageSurfacePass later{right.value(), right_surface, WorldMeshBatch{*right_camera, {}}};
+    const auto stack = [&](bool edit) {
+        std::vector<EditorWorldOutlineTarget> targets;
+        if (edit)
+            targets.push_back({selected, true, false, false});
+        return fixture.draw(pass, std::move(targets), edit, false, {}, false, std::nullopt, &later);
+    };
+    const auto clear_base = stack(false);
+    const auto clear_edit = stack(true);
+    const auto hole_region = [](const auto& before, const auto& after) {
+        return Fixture::changed_region(before, after, 94, 100, 52, 76);
+    };
+    const auto stripe_region = [](const auto& before, const auto& after) {
+        return Fixture::changed_region(before, after, 94, 100, 35, 41);
+    };
+    CHECK(hole_region(neutral, clear_base) == 0);
+    CHECK(hole_region(clear_base, clear_edit) > 20);
+    CHECK(stripe_region(clear_base, clear_edit) > 5);
+    auto& commands = std::get<WorldMeshBatch>(later.content).commands;
+    commands.push_back(
+        {.shape = Rect{-1, -2, 2, 4}, .world = at(0, -3), .color = {.3f, .4f, .5f, 1}});
+    const auto opaque_base = stack(false);
+    CHECK(hole_region(clear_base, opaque_base) > 20);
+    CHECK(hole_region(opaque_base, stack(true)) == 0);
+    commands.front().shape = Rect{-1, -1.2f, 2, 2.4f};
+    commands.front().texture = Texture{cutout.handle.idx};
+    commands.front().transparent = true;
+    const auto stacked_cutout_base = stack(false);
+    const auto stacked_cutout_edit = stack(true);
+    CHECK(hole_region(clear_base, stacked_cutout_base) == 0);
+    CHECK(hole_region(stacked_cutout_base, stacked_cutout_edit) > 20);
+    CHECK(stripe_region(clear_base, stacked_cutout_base) > 5);
+    CHECK(stripe_region(stacked_cutout_base, stacked_cutout_edit) == 0);
+    CHECK(hole_region(stacked_cutout_base, stack(false)) == 0);
 
     CHECK(fixture.draw(pass, {}, false, false, {}, true) == neutral);
     CHECK(fixture.draw(pass, {{selected, true, false, false}}, false, true) == neutral);
