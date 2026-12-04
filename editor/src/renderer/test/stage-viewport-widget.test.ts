@@ -89,6 +89,45 @@ function harness() {
 }
 
 describe('Stage viewport widget gesture transport', () => {
+  it('projects Canvas record drops in native code and rejects stale or unprojectable input', () => {
+    const h = harness();
+    h.configure(true);
+    h.ccall.mockImplementation((name) =>
+      name === 'noveltea_viewport_project_canvas_point' ? '[125.5,-20]' : 1,
+    );
+    const drop = {
+      type: 'stage-viewport-input',
+      version: 1,
+      routeId: 'lease',
+      configurationId: 'config',
+      kind: 'drop',
+      point: [0.2, 0.4],
+      record: { collection: 'assets', id: 'sprite', projectInstanceId: 'project' },
+    };
+    h.api.applyStageHostInput({ ...drop, routeId: 'stale' });
+    h.api.applyStageHostInput({ ...drop, record: { ...drop.record, projectInstanceId: 'wrong' } });
+    expect(h.send).not.toHaveBeenCalled();
+    h.api.applyStageHostInput(drop);
+    expect(h.ccall).toHaveBeenCalledWith(
+      'noveltea_viewport_project_canvas_point',
+      'string',
+      ['number', 'number'],
+      [0.2, 0.4],
+    );
+    expect(h.send).toHaveBeenCalledWith({
+      version: 1,
+      type: 'stage-viewport-drop',
+      configurationId: 'config',
+      routeId: 'lease',
+      revision: 'sha256:' + 'a'.repeat(64),
+      record: drop.record,
+      point: [125.5, -20],
+    });
+    h.ccall.mockReturnValue('');
+    h.api.applyStageHostInput(drop);
+    expect(h.send).toHaveBeenCalledTimes(1);
+  });
+
   it('acknowledges a native transform delta without staging resources or cancelling a newer drag', () => {
     const widget = fs.readFileSync(path.resolve('../web/widget.html'), 'utf8');
     const start = widget.indexOf('function applyStageTransformDelta(');

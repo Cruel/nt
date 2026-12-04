@@ -47,6 +47,7 @@ struct FocusedStageToolingSample {
     core::StageTransformSamples transforms;
     // Workspace lenses follow authored addresses, not generation-local occurrences.
     std::map<core::StageNodeKey, core::StageViewOverride> views;
+    core::StageBoundsSamples bounds;
 };
 using FocusedStageOverlayDraw = std::function<QuadBatch(const RealizedStageFrame&)>;
 
@@ -130,10 +131,12 @@ public:
         Engine& engine, const core::editor::StageTransformDeltaRequest& request,
         std::optional<core::StageTransformSamples> remaining_samples = std::nullopt);
     [[nodiscard]] static std::optional<Vec2> focused_stage_reference_point(const Engine& engine,
-                                                                           Vec2 normalized_host);
+                                                                           Vec2 normalized_host,
+                                                                           bool captured = false);
     [[nodiscard]] static bool set_focused_stage_samples(Engine& engine, std::uint64_t generation,
                                                         core::StageTransformSamples samples,
-                                                        core::StageViewOverrides views = {});
+                                                        core::StageViewOverrides views = {},
+                                                        core::StageBoundsSamples bounds = {});
     [[nodiscard]] static core::StageViewOverrides
     focused_stage_workspace_views(const Engine& engine);
     [[nodiscard]] static bool set_focused_stage_overlay(Engine& engine, std::uint64_t generation,

@@ -299,6 +299,12 @@ const core::MountedStageNode* pick_viewport_node(const core::StageSnapshot& snap
     return nullptr;
 }
 
+core::StageViewOverride fit_canvas_workspace(core::Canvas2D projection)
+{
+    projection.zoom = 1;
+    return {projection, core::identity_matrix};
+}
+
 bool navigate_workspace(core::StageViewOverride& view, Rect viewport, WorkspaceCameraAction action,
                         Vec3 delta, std::optional<Vec3> orbit_target,
                         std::optional<Vec2> zoom_anchor)
@@ -558,6 +564,18 @@ std::optional<Rect> ViewportEditOverlay::displayed_bounds(core::StageOccurrenceI
     return std::nullopt;
 }
 
+core::StageBoundsSamples
+ViewportEditOverlay::displayed_bounds_samples(std::uint64_t generation) const
+{
+    core::StageBoundsSamples result;
+    for (const auto& entry : m_released)
+        if (entry.generation == generation && entry.bounds)
+            result.insert_or_assign(entry.bounds->occurrence, entry.bounds->bounds);
+    if (const auto active = bounds_sample(generation))
+        result.insert_or_assign(active->occurrence, active->bounds);
+    return result;
+}
+
 std::optional<ViewportEditOverlay::BoundsSample>
 ViewportEditOverlay::promote_bounds(std::string id, std::uint64_t generation)
 {
@@ -808,12 +826,15 @@ ViewportEditOverlay::promote_group(std::string id, std::uint64_t generation)
     }
     auto drags = std::exchange(m_drags, {});
     std::vector<GroupSample> result;
+    bool any_changed = false;
     for (const auto& drag : drags) {
         if (drag.generation != generation)
             return {};
-        if (changed(drag))
-            result.push_back({drag.move.source, drag.move.occurrence, sample_drag(drag)});
+        any_changed |= changed(drag);
+        result.push_back({drag.move.source, drag.move.occurrence, sample_drag(drag)});
     }
+    if (!any_changed)
+        return {};
     if (!result.empty())
         m_released.push_back({std::move(id), generation, result});
     return result;

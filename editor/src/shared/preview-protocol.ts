@@ -30,6 +30,7 @@ export interface StageViewportEditConfig {
   nodePath: string[];
   selectionPath?: string[];
   selectionPaths?: string[][];
+  space?: 'canvas-2d' | 'world-3d';
   tool?: 'move' | 'rotate' | 'scale';
   axis?: 'free' | 'x' | 'y' | 'z';
   hostInput?: boolean;
@@ -51,6 +52,7 @@ export type StageViewportInput = {
       spaceKey?: boolean;
     }
   | { kind: 'wheel'; point: [number, number]; delta: number }
+  | { kind: 'drop'; point: [number, number]; record: CanvasDropRecord }
   | { kind: 'fly'; delta: [number, number, number] }
   | { kind: 'cancel' }
 );
@@ -99,7 +101,37 @@ export type StageViewportSelectionEvent = {
   selectionPath: string[];
   selectionPaths?: string[][];
 };
-export type StageViewportEvent = StageViewportDragEvent | StageViewportSelectionEvent;
+export const CANVAS_DROP_MIME = 'application/x-noveltea-canvas-record';
+export type CanvasDropRecord = {
+  projectInstanceId: string;
+  collection: 'assets' | 'animations' | 'compositions';
+  id: string;
+};
+export function isCanvasDropRecord(value: unknown): value is CanvasDropRecord {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 3 &&
+    typeof value.projectInstanceId === 'string' &&
+    value.projectInstanceId.length > 0 &&
+    typeof value.collection === 'string' &&
+    ['assets', 'animations', 'compositions'].includes(value.collection) &&
+    typeof value.id === 'string' &&
+    /^[a-z][a-z0-9-]*$/.test(value.id)
+  );
+}
+export type StageViewportDropEvent = {
+  version: 1;
+  type: 'stage-viewport-drop';
+  routeId: string;
+  configurationId: string;
+  revision: string;
+  record: CanvasDropRecord;
+  point: [number, number];
+};
+export type StageViewportEvent =
+  | StageViewportDragEvent
+  | StageViewportSelectionEvent
+  | StageViewportDropEvent;
 
 function isViewportPath(value: unknown, allowComposition = false): value is string[] {
   return (
@@ -176,6 +208,7 @@ function isStageViewportEditConfig(value: unknown): value is StageViewportEditCo
           (id) => typeof id === 'string' && (id === 'composition:' || /^[a-z][a-z0-9-]*$/.test(id)),
         ))) &&
     (value.hostInput === undefined || typeof value.hostInput === 'boolean') &&
+    (value.space === undefined || value.space === 'canvas-2d' || value.space === 'world-3d') &&
     (value.selectionPaths === undefined || isViewportPaths(value.selectionPaths, true)) &&
     (value.tool === undefined ||
       (typeof value.tool === 'string' && ['move', 'rotate', 'scale'].includes(value.tool))) &&
@@ -2785,6 +2818,17 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
     return false;
   }
   switch (value.type) {
+    case 'stage-viewport-drop':
+      return (
+        typeof value.configurationId === 'string' &&
+        typeof value.routeId === 'string' &&
+        typeof value.revision === 'string' &&
+        /^sha256:[0-9a-f]{64}$/.test(value.revision) &&
+        isCanvasDropRecord(value.record) &&
+        Array.isArray(value.point) &&
+        value.point.length === 2 &&
+        value.point.every((v) => typeof v === 'number' && Number.isFinite(v))
+      );
     case 'stage-viewport-selection':
       return (
         typeof value.configurationId === 'string' &&

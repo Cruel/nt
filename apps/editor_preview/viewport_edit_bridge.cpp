@@ -287,15 +287,18 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
             const bool is_selected = selected(entry);
             const auto viewport = output.geometry.viewport;
             const bool has_sprite = visible_sprites.contains(entry.occurrence);
-            const bool marker = !output.world && entry.canvas_bounds && !has_sprite &&
+            const bool marker = !output.world && entry.canvas_bounds &&
+                                (!has_sprite || entry.authoring_layout_placeholder) &&
                                 core::stage_node_visible(*stage, entry);
             if (!is_selected && !marker)
                 continue;
             const bool writable = node->key.address.composition_instances.empty() &&
                                   std::holds_alternative<core::StageId>(node->authored.record);
-            const Color color = !is_selected ? Color{.65f, .65f, .7f, .7f}
-                                : writable   ? Color{.25f, .8f, 1, 1}
-                                             : Color{1, .72f, .2f, 1};
+            const Color color =
+                !is_selected ? (entry.authoring_layout_placeholder ? Color{.75f, .55f, 1, .9f}
+                                                                   : Color{.65f, .65f, .7f, .7f})
+                : writable   ? Color{.25f, .8f, 1, 1}
+                             : Color{1, .72f, .2f, 1};
             if (!output.world && entry.canvas_bounds) {
                 const auto bounds =
                     configured_generation
@@ -306,6 +309,13 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                     for (std::size_t i = 0; i < outline->size(); ++i)
                         line(batch, (*outline)[i], (*outline)[(i + 1) % outline->size()], color,
                              viewport);
+                    if (entry.authoring_layout_placeholder) {
+                        // Crossed purple frame: a Layout placement is an
+                        // authoring marker, not another rendered sprite.
+                        const Color placeholder{.75f, .55f, 1, .55f};
+                        line(batch, (*outline)[0], (*outline)[2], placeholder, viewport);
+                        line(batch, (*outline)[1], (*outline)[3], placeholder, viewport);
+                    }
                     if (is_selected && writable && selected_addresses.size() == 1 &&
                         selected_operation.tool == EditTool::Move)
                         for (const auto corner : *outline)
@@ -395,7 +405,8 @@ bool apply_workspace(std::uint64_t current)
     if (!g_engine)
         return false;
     return EngineTooling::set_focused_stage_samples(
-        *g_engine, current, overlay.displayed_samples(current), workspace_views);
+        *g_engine, current, overlay.displayed_samples(current), workspace_views,
+        overlay.displayed_bounds_samples(current));
 }
 
 // An edited node can be a Camera or its ancestor. Keep all visible workspace
@@ -492,7 +503,7 @@ bool update(float x, float y)
     if (!g_engine || !generation || !overlay.dragging())
         return false;
     const auto view = EngineTooling::focused_stage_view(*g_engine);
-    const auto point = EngineTooling::focused_stage_reference_point(*g_engine, {x, y});
+    const auto point = EngineTooling::focused_stage_reference_point(*g_engine, {x, y}, true);
     if (!view || !point || view->generation != *generation ||
         !overlay.update(*point, *generation) || !apply_workspace(*generation)) {
         cancel();
@@ -593,11 +604,12 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_marquee(const char* acti
     if (!g_engine || !configured_generation || overlay.dragging() || !action)
         return "";
     const auto view = EngineTooling::focused_stage_view(*g_engine);
-    const auto point = EngineTooling::focused_stage_reference_point(*g_engine, {x, y});
+    const std::string_view mode{action};
+    const auto point =
+        EngineTooling::focused_stage_reference_point(*g_engine, {x, y}, mode != "begin");
     const auto* frame = EngineTooling::focused_stage_sampled_frame(*g_engine);
     if (!view || view->generation != *configured_generation || !point || !frame)
         return "";
-    const std::string_view mode{action};
     if (mode == "begin") {
         for (auto it = frame->outputs.rbegin(); it != frame->outputs.rend(); ++it) {
             if (it->surface || !it->geometry.viewport.contains(*point))
@@ -646,6 +658,13 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_camera(const char* action, float x, f
         return 0;
     if (std::string_view(action) == "reset") {
         workspace_views.clear();
+        // Fit is a disposable reference-canvas view, independent of the
+        // authored Canvas camera's pan, rotation and zoom.
+        if (view->frame)
+            for (const auto& output : view->frame->outputs)
+                if (!output.surface && !output.world)
+                    workspace_views.insert_or_assign(
+                        output.geometry.camera, fit_canvas_workspace(output.geometry.projection));
         return apply_workspace(view->generation) ? 1 : 0;
     }
     const auto point = EngineTooling::focused_stage_reference_point(*g_engine, {x, y});
@@ -981,6 +1000,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_rebase(const char* project, cons
     if (!overlay.rebind(*view->frame->snapshot, *configured_generation, view->generation,
                         retired_ids))
         return 0;
+    marquee.reset();
     configured_generation = view->generation;
     if (overlay.dragging())
         generation = view->generation;

@@ -287,13 +287,13 @@ public:
     // authoritative frame, revision, or gameplay input geometry.
     [[nodiscard]] core::Result<RealizedStageFrame, core::Diagnostics>
     sample_disposable(const core::StageTransformSamples& transforms,
-                      const core::StageViewOverrides& views = {});
+                      const core::StageViewOverrides& views = {},
+                      const core::StageBoundsSamples& bounds = {});
     // Also used to prepare a replacement or resize with an editor workspace
     // lens before its first GPU surface submission.
-    [[nodiscard]] core::Result<RealizedStageFrame, core::Diagnostics>
-    sample_disposable(const RealizedStageFrame& source,
-                      const core::StageTransformSamples& transforms,
-                      const core::StageViewOverrides& views);
+    [[nodiscard]] core::Result<RealizedStageFrame, core::Diagnostics> sample_disposable(
+        const RealizedStageFrame& source, const core::StageTransformSamples& transforms,
+        const core::StageViewOverrides& views, const core::StageBoundsSamples& bounds = {});
     [[nodiscard]] const RealizedStageFrame*
     frame(core::PresentationSnapshotRevision revision) const noexcept;
     [[nodiscard]] std::optional<core::PresentationSnapshotRevision> revision() const noexcept

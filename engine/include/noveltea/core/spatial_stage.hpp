@@ -134,6 +134,10 @@ struct InputRegion {
     bool include_max_y = true;
     std::optional<compiled::ResolvedHotspotTarget> target = std::nullopt;
     std::optional<CompositionSignalEmission> signal = std::nullopt;
+    // Retain the authored "bounds" linkage for disposable editor samples.
+    // An explicitly authored rect remains independent, even if it has the
+    // same initial coordinates.
+    bool canvas_bounds_linked = false;
     bool operator==(const InputRegion&) const = default;
 };
 
@@ -176,6 +180,9 @@ struct StageNode {
     CompositionBindings bindings = {};
     std::optional<StageNodeMotionBinding> motion = std::nullopt;
     std::vector<ReactiveDriver> reactive_drivers = {};
+    // Projection-only authoring hint for Room placements carrying a Layout.
+    // It is never an attachment or a gameplay draw.
+    bool authoring_layout_placeholder = false;
 };
 
 struct ViewportOutput {
@@ -243,6 +250,7 @@ struct MountedStageNode {
     CompositionInputs composition_inputs = {};
     std::optional<StageNodeMotionBinding> motion = std::nullopt;
     std::vector<ReactiveDriver> reactive_drivers = {};
+    bool authoring_layout_placeholder = false;
     bool operator==(const MountedStageNode&) const = default;
 };
 
@@ -646,6 +654,7 @@ restore_stage_desired_state(const SavedStageDesiredState& saved, const StageOccu
                             const SessionState& session, const RestoredFrameMap& frames);
 
 using StageTransformSamples = std::map<StageOccurrenceId, TransformOverride>;
+using StageBoundsSamples = std::map<StageOccurrenceId, Rect>;
 [[nodiscard]] Result<std::vector<EvaluatedStageNode>, Diagnostics>
 evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
                const StageTransformSamples& finite_operations,

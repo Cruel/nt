@@ -693,14 +693,28 @@ root. The native overlay validates every selected member before moving anything,
 including members whose ancestors are also selected. CommandBus submits the
 root edits as one atomic patch. A bounded direct node can instead emit a tagged
 bounds intent from one of four projected corner handles. Bounds edits retain
-their speculative outline and Inspector sample until full focused-document
-admission retires the release; they are not certified transform-only deltas.
+their speculative sprite geometry, outline and Inspector sample until full
+focused-document admission retires the release; they are not certified
+transform-only deltas. The disposable frame uses existing sprite leases,
+never modifies committed gameplay input geometry, and does not allocate
+replacement textures. Empty bounds and Room placement Layout placeholders
+are drawn as editor-only frames, not as gameplay attachments.
+
+The host accepts project-local Image Asset, Animation and Composition drags.
+It forwards normalized host coordinates with the record identity through
+the lease-scoped input channel. The widget invokes
+`noveltea_viewport_project_canvas_point` and reports a revision-bound
+`stage-viewport-drop` event containing the native Stage-space point. The
+Stage editor admits one undoable root-node creation through CommandBus,
+rejecting stale revisions, unsupported records and World3D drops. Image
+and Animation bounds preserve aspect ratio around the projected point.
 
 Workspace navigation uses view-only camera overrides: middle-drag or Space+drag pans,
 Canvas wheel zoom anchors the point under the cursor, right-drag orbits a World selection, and Shift+right-drag looks
 around. WASD/QE fly movement works when the World viewport has keyboard focus.
-Reset view clears the disposable workspace
-camera. Workspace camera views follow stable authored camera addresses within
+Fit resets a Canvas workspace to its reference canvas with unit zoom and
+zero pan/rotation; World Reset view restores the authored camera. Workspace
+camera views follow stable authored camera addresses within
 the same focused Project and Stage across native document generations, so the
 first frame of the replacement (including pre-publication GPU surface
 admission) uses the existing workspace lens. The renderer

@@ -113,6 +113,11 @@ describe('Stage editor viewport command boundary', () => {
     host.fail = null;
     host.prepareRetirement = null;
     const project = createAuthoringProject({ id: 'native-command', name: 'Stage fixture' });
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: { kind: 'composition', nodes: [] },
+    };
     project.stages.hall = {
       id: 'hall',
       label: 'Hall',
@@ -221,6 +226,50 @@ describe('Stage editor viewport command boundary', () => {
       ...event,
     });
   }
+
+  it('commits a native projected Composition drop in one undoable Stage command', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    const event = {
+      version: 1 as const,
+      type: 'stage-viewport-drop' as const,
+      configurationId: config.configurationId,
+      routeId: config.routeId,
+      revision: config.revision,
+      point: [123.5, -42] as [number, number],
+      record: {
+        collection: 'compositions' as const,
+        id: 'panel',
+        projectInstanceId: config.projectInstanceId,
+      },
+    };
+    act(() => {
+      dispatchStageViewportEvent(config.routeId, {
+        ...event,
+        revision: 'sha256:' + 'f'.repeat(64),
+      });
+    });
+    expect(window.noveltea.nativeProjectPatch).not.toHaveBeenCalled();
+    await act(async () => {
+      dispatchStageViewportEvent(config.routeId, event);
+    });
+    await waitFor(() =>
+      expect(
+        getJsonAtPointer(useProjectStore.getState().document, '/stages/hall/data/nodes/2'),
+      ).toEqual({
+        id: 'panel',
+        transform: { position: [123.5, -42, 0] },
+        composition: { $ref: { collection: 'compositions', id: 'panel' } },
+      }),
+    );
+    expect(useCommandStore.getState().history.entries).toHaveLength(1);
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(useProjectStore.getState().admittedProject?.stages.hall?.data.nodes).toHaveLength(2);
+  });
 
   it('commits a marquee group and a consecutive bounds resize as separate atomic history entries', async () => {
     render(<StageEditor tab={tab} />);

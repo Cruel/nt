@@ -45,6 +45,7 @@ import { buildJsonPointer, hasJsonAtPointer } from '@/project/json-pointer';
 import { buildNativeProjectSearchIndex } from '@/project/native-project-search';
 import { findProjectSourceByAssetId, useProjectSourceStore } from '@/project/project-source-store';
 import { useProjectStore } from '@/project/project-store';
+import { CANVAS_DROP_MIME, isCanvasDropRecord } from '../../shared/preview-protocol';
 import {
   MUTATION_SURFACE_ATTRIBUTIONS,
   recordSaveUnitId,
@@ -1314,6 +1315,12 @@ const ProjectExplorerItem = memo(function ProjectExplorerItemView({
   const followExpanded = followExpandedNodeIds.includes(node.id);
   const expanded = manuallyExpanded || followExpanded;
   const collection = node.collection;
+  const canDragToCanvas =
+    node.kind === 'record' &&
+    !!node.entityId &&
+    (collection === 'animations' ||
+      collection === 'compositions' ||
+      (collection === 'assets' && project?.assets[node.entityId]?.data.kind === 'image'));
   const visual = collection
     ? visualForCollection(collection)
     : node.kind === 'hidden-root'
@@ -1403,6 +1410,21 @@ const ProjectExplorerItem = memo(function ProjectExplorerItemView({
       <button
         type="button"
         data-explorer-node-id={node.id}
+        draggable={canDragToCanvas}
+        onDragStart={(event) => {
+          const record = {
+            projectInstanceId: useProjectStore.getState().projectInstanceId,
+            collection,
+            id: node.entityId,
+          };
+          if (!canDragToCanvas || !isCanvasDropRecord(record)) {
+            event.preventDefault();
+            return;
+          }
+          event.dataTransfer.effectAllowed = 'copy';
+          event.dataTransfer.setData(CANVAS_DROP_MIME, JSON.stringify(record));
+          onHoverDetails(null);
+        }}
         aria-expanded={canExpand ? expanded : undefined}
         className={`group flex h-7 w-full min-w-0 items-center gap-1 rounded-sm px-2 py-1 text-left text-sm transition-colors hover:bg-accent ${cursorClass} ${selected ? 'bg-accent text-accent-foreground' : ''} ${inertClass} ${dimClass}`}
         style={{ paddingLeft: `${8 + depth * 14}px` }}

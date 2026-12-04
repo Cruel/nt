@@ -85,15 +85,18 @@ TEST_CASE("Canvas marquee and bounds resize share projected authored geometry", 
     REQUIRE(release);
     CHECK(release->bounds == Rect{40, 40, 15, 15});
     CHECK(overlay.displayed_bounds(node.occurrence, 1) == release->bounds);
+    CHECK(overlay.displayed_bounds_samples(1).at(node.occurrence) == release->bounds);
     REQUIRE(overlay.begin_canvas_resize(stage, output.value(), node.occurrence, start,
                                         BoundsCorner::SouthEast, 1));
     REQUIRE(overlay.update({start.x + 10, start.y}, 1));
     REQUIRE(overlay.bounds_sample(1));
     CHECK(overlay.bounds_sample(1)->bounds == Rect{40, 40, 20, 15});
+    CHECK(overlay.displayed_bounds_samples(1).at(node.occurrence) == Rect{40, 40, 20, 15});
     overlay.cancel();
     CHECK(overlay.displayed_bounds(node.occurrence, 1) == release->bounds);
     overlay.retire_prefix(1);
     CHECK_FALSE(overlay.displayed_bounds(node.occurrence, 1));
+    CHECK(overlay.displayed_bounds_samples(1).empty());
 }
 
 TEST_CASE("All four bounds corners preserve the opposite corner and clamp normalized extents",
@@ -321,6 +324,16 @@ TEST_CASE("Canvas group moves publish and retire as a single speculative release
     CHECK_FALSE(overlay.dragging());
     CHECK(overlay.displayed_samples(7).empty());
     const std::array selected{child->occurrence, other->occurrence};
+    auto singular = base.value();
+    const auto parent_pose = std::ranges::find_if(singular.evaluated_nodes, [&](const auto& pose) {
+        return pose.occurrence == *child->parent;
+    });
+    REQUIRE(parent_pose != singular.evaluated_nodes.end());
+    parent_pose->transform.world[0] = parent_pose->transform.world[1] =
+        parent_pose->transform.world[2] = 0;
+    CHECK_FALSE(overlay.begin_canvas_group_move(stage, singular, selected, {50, 50}, 7));
+    CHECK_FALSE(overlay.dragging());
+    CHECK(overlay.displayed_samples(7).empty());
     REQUIRE(overlay.begin_canvas_group_move(stage, base.value(), selected, {50, 50}, 7));
     REQUIRE(overlay.update({70, 60}, 7));
     const auto release = overlay.promote_group("group", 7);
@@ -580,6 +593,11 @@ TEST_CASE("Workspace cameras are view-only and orbit around a fixed target", "[v
     REQUIRE(
         navigate_workspace(camera, viewport, WorkspaceCameraAction::Zoom, {0, 0, std::log(2.0f)}));
     CHECK(std::get<Canvas2D>(camera.projection).zoom == Approx(4));
+    const auto fit =
+        noveltea::editor_preview::fit_canvas_workspace(std::get<Canvas2D>(camera.projection));
+    CHECK(std::get<Canvas2D>(fit.projection).zoom == 1);
+    CHECK(std::get<Canvas2D>(fit.projection).reference_size == Size{100, 100});
+    CHECK(fit.world == identity_matrix);
     CHECK(stage.nodes.front().authored_transform.position == Vec3{});
 
     auto world = identity_matrix;

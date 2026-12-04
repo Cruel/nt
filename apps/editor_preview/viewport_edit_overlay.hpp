@@ -65,6 +65,7 @@ enum class WorkspaceCameraAction {
     Look,
     Fly
 };
+[[nodiscard]] core::StageViewOverride fit_canvas_workspace(core::Canvas2D projection);
 [[nodiscard]] bool navigate_workspace(core::StageViewOverride& view, Rect viewport,
                                       WorkspaceCameraAction action, Vec3 delta,
                                       std::optional<Vec3> orbit_target = std::nullopt,
@@ -107,6 +108,7 @@ public:
                                                              std::uint64_t generation);
     [[nodiscard]] std::optional<Rect> displayed_bounds(core::StageOccurrenceId occurrence,
                                                        std::uint64_t generation) const;
+    [[nodiscard]] core::StageBoundsSamples displayed_bounds_samples(std::uint64_t generation) const;
     [[nodiscard]] bool begin_world_move(const core::MountedStage& stage,
                                         const core::WorldStageOutputFrame& output,
                                         core::StageOccurrenceId occurrence, Vec2 pointer,

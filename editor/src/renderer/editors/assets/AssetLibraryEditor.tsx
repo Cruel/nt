@@ -6,6 +6,7 @@ import { SearchInput } from '@/components/ui/search-input';
 import { useCurrentAuthoringDependencyGraphSnapshot } from '@/project/authoring-dependency-graph-runtime';
 import { buildNativeProjectSearchIndex } from '@/project/native-project-search';
 import { useProjectStore } from '@/project/project-store';
+import { CANVAS_DROP_MIME, isCanvasDropRecord } from '../../../shared/preview-protocol';
 import { SAVE_UNIT_IDS, structuralSaveUnitId } from '@/project/save-unit-registry';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
 import { buildAssetDetailTabForRecord, buildImageGenerationTab } from '@/workbench/editor-registry';
@@ -285,6 +286,20 @@ export function AssetLibraryEditor({ tab }: WorkbenchEditorProps) {
           {assets.map((asset) => (
             <div
               key={asset.id}
+              draggable={asset.data?.kind === 'image'}
+              onDragStart={(event) => {
+                const record = {
+                  projectInstanceId: useProjectStore.getState().projectInstanceId,
+                  collection: 'assets',
+                  id: asset.id,
+                };
+                if (asset.data?.kind !== 'image' || !isCanvasDropRecord(record)) {
+                  event.preventDefault();
+                  return;
+                }
+                event.dataTransfer.effectAllowed = 'copy';
+                event.dataTransfer.setData(CANVAS_DROP_MIME, JSON.stringify(record));
+              }}
               className="group min-w-0 rounded-md border border-transparent p-1.5 text-left transition-colors hover:border-border hover:bg-accent/50"
               onContextMenu={(event) => {
                 event.preventDefault();

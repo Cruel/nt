@@ -1,4 +1,6 @@
 import { defaultProjectFieldCommand, projectEdits } from '@/commands/project-editing';
+import { useCommandStore } from '@/commands/command-store';
+import type { CanvasDropRecord } from '../../../shared/preview-protocol';
 import { useProjectStore } from '@/project/project-store';
 import { buildJsonPointer } from '@/project/json-pointer';
 import { jsonValuesEqual, toJsonValue } from '@/project/json-value';
@@ -10,6 +12,82 @@ export function uniqueSpatialId(base: string, ids: readonly string[]): string {
   let suffix = 2;
   while (ids.includes(`${base}-${suffix}`)) suffix++;
   return `${base}-${suffix}`;
+}
+
+/** The native preview supplies the Stage-space point. Never recompute the
+ * camera transform or infer coordinates from a DOM rectangle here. */
+export async function commitCanvasDrop(
+  stageId: string,
+  record: CanvasDropRecord,
+  point: readonly [number, number],
+  previewProjectRevision: number,
+) {
+  const initial = useProjectStore.getState();
+  const workingRevision = useCommandStore.getState().nativeWorkingRevision;
+  if (
+    workingRevision === null ||
+    initial.projectRevision !== previewProjectRevision ||
+    initial.projectInstanceId !== record.projectInstanceId ||
+    !point.every(Number.isFinite)
+  )
+    throw new Error('Canvas drop preview was superseded.');
+  let nodeId = '';
+  const result = await projectEdits.execute(() => {
+    const latest = useProjectStore.getState();
+    const project = latest.admittedProject;
+    const stage = project?.stages[stageId];
+    if (
+      !project ||
+      stage?.data.space !== 'canvas-2d' ||
+      latest.projectInstanceId !== initial.projectInstanceId ||
+      latest.projectRevision !== previewProjectRevision ||
+      useCommandStore.getState().nativeWorkingRevision !== workingRevision
+    )
+      throw new Error('Canvas drop preview was superseded.');
+    nodeId = uniqueSpatialId(
+      record.id,
+      stage.data.nodes.map((node) => node.id),
+    );
+    const node: StageNodeData = { id: nodeId, transform: { position: [point[0], point[1], 0] } };
+    let dimensions: { width: number; height: number } | undefined;
+    if (record.collection === 'assets') {
+      const asset = project.assets[record.id]?.data;
+      if (asset?.kind !== 'image' || !asset.imageMetadata)
+        throw new Error('Only Image Assets can be dropped onto a Canvas Stage.');
+      dimensions = asset.imageMetadata;
+      node.visual = { kind: 'image', image: { $ref: { collection: 'assets', id: record.id } } };
+    } else if (record.collection === 'animations') {
+      const animation = project.animations[record.id]?.data;
+      if (!animation) throw new Error('Animation no longer exists.');
+      dimensions = animation.canvas;
+      node.visual = {
+        kind: 'animation',
+        animation: { $ref: { collection: 'animations', id: record.id } },
+        motionId: null,
+        playback: null,
+      };
+    } else {
+      if (!project.compositions[record.id]) throw new Error('Composition no longer exists.');
+      node.composition = { $ref: { collection: 'compositions', id: record.id } };
+    }
+    if (dimensions) {
+      // Match the Stage node creation tool: a 256-unit longest side, centered
+      // on the drop point, preserving the source aspect ratio.
+      const scale = 256 / Math.max(dimensions.width, dimensions.height);
+      const width = dimensions.width * scale,
+        height = dimensions.height * scale;
+      node.bounds = { x: -width / 2, y: -height / 2, width, height };
+    }
+    return defaultProjectFieldCommand(
+      {
+        path: buildJsonPointer(['stages', stageId, 'data', 'nodes']),
+        saveUnitId: recordSaveUnitId('stages', stageId),
+        label: 'Place Canvas record',
+      },
+      toJsonValue([...stage.data.nodes, node]),
+    );
+  });
+  return { result, nodeId };
 }
 
 export function spatialChildren(

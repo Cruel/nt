@@ -1,6 +1,10 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { EnginePreviewController } from '@/hooks/use-engine-preview';
-import type { StageViewportInput } from '../../shared/preview-protocol';
+import {
+  CANVAS_DROP_MIME,
+  isCanvasDropRecord,
+  type StageViewportInput,
+} from '../../shared/preview-protocol';
 
 type Input = StageViewportInput extends infer Message
   ? Message extends StageViewportInput
@@ -131,6 +135,37 @@ export function StageViewportInputSurface({
     const suppressNativeDrag = (event: Event) => {
       if (pointer) event.preventDefault();
     };
+    const dragOver = (event: DragEvent) => {
+      if (
+        pointer ||
+        currentConfiguration()?.space === 'world-3d' ||
+        !event.dataTransfer?.types.includes(CANVAS_DROP_MIME)
+      )
+        return;
+      stop(event);
+      event.dataTransfer.dropEffect = 'copy';
+    };
+    const drop = (event: DragEvent) => {
+      if (
+        pointer ||
+        currentConfiguration()?.space === 'world-3d' ||
+        !event.dataTransfer?.types.includes(CANVAS_DROP_MIME)
+      )
+        return;
+      stop(event);
+      try {
+        const record: unknown = JSON.parse(event.dataTransfer.getData(CANVAS_DROP_MIME));
+        if (
+          !isCanvasDropRecord(record) ||
+          record.projectInstanceId !== currentConfiguration()?.projectInstanceId
+        )
+          return;
+        activateRef.current();
+        send({ kind: 'drop', point: point(event), record });
+      } catch {
+        // Ignore malformed or external drag data.
+      }
+    };
     const visibilityChanged = () => {
       if (owner.hidden) cancel();
     };
@@ -188,6 +223,8 @@ export function StageViewportInputSurface({
     owner.addEventListener('dragstart', suppressNativeDrag);
     owner.addEventListener('visibilitychange', visibilityChanged);
     element.addEventListener('wheel', wheel, { passive: false });
+    element.addEventListener('dragover', dragOver);
+    element.addEventListener('drop', drop);
     element.addEventListener('contextmenu', stop);
     element.addEventListener('keydown', key);
     owner.addEventListener('keyup', keyUp);
@@ -204,6 +241,8 @@ export function StageViewportInputSurface({
       owner.removeEventListener('dragstart', suppressNativeDrag);
       owner.removeEventListener('visibilitychange', visibilityChanged);
       element.removeEventListener('wheel', wheel);
+      element.removeEventListener('dragover', dragOver);
+      element.removeEventListener('drop', drop);
       element.removeEventListener('contextmenu', stop);
       element.removeEventListener('keydown', key);
       owner.removeEventListener('keyup', keyUp);

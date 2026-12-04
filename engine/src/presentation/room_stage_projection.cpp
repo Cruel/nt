@@ -562,6 +562,7 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
     for (const auto& placement : geometry.placements) {
         auto node = make_node(qualified("placement", placement.id));
         node.canvas_bounds = canvas_rect(placement.bounds, size);
+        node.authoring_layout_placeholder = placement.presentation.layout.has_value();
         stage.nodes.push_back(std::move(node));
     }
     for (const auto& overlay : room.overlays) {

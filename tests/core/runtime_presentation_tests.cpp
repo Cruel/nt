@@ -11,6 +11,7 @@
 #include <noveltea/presentation/runtime_presentation_model.hpp>
 #include <noveltea/core/session_state.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
@@ -1472,9 +1473,12 @@ TEST_CASE("runtime and focused Room hotspot projection preserve semantic eligibi
     // Its bounded resource catalog must still lower the same visible geometry and Regions.
     const auto* definition = project.find_room(id<RoomId>("start"));
     REQUIRE(definition);
+    auto placements = definition->placements;
+    placements.push_back({id<RoomPlacementId>("layout-slot"),
+                          {.1, .2, .3, .4},
+                          {.layout = id<LayoutId>("fixture-layout")}});
     const RoomStageGeometry geometry{&definition->presentation_space, definition->anchors,
-                                     definition->placements, definition->hotspots,
-                                     definition->overlays};
+                                     placements, definition->hotspots, definition->overlays};
     const RoomStageCatalog catalog{
         {1920, 1080},
         {},
@@ -1497,6 +1501,13 @@ TEST_CASE("runtime and focused Room hotspot projection preserve semantic eligibi
     REQUIRE(stages);
     REQUIRE(stages.value().snapshot().stages.size() == 1);
     const auto& stage = stages.value().snapshot().stages.front();
+    const auto placeholder = std::ranges::find_if(
+        stage.nodes, [](const auto& node) { return node.authoring_layout_placeholder; });
+    REQUIRE(placeholder != stage.nodes.end());
+    REQUIRE(placeholder->canvas_bounds);
+    CHECK(placeholder->attachments.empty());
+    CHECK(placeholder->canvas_bounds->width == Catch::Approx(576));
+    CHECK(placeholder->canvas_bounds->height == Catch::Approx(432));
     std::size_t regions = 0;
     bool alpha_region = false;
     for (const auto& node : stage.nodes) {

@@ -1028,7 +1028,8 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
                                      node.canvas, node.attachments, node.visible,
                                      node.canvas_bounds, node.flatten, node.grid_mesh,
                                      node.flatten_material, node.ambient_motion, node.composition,
-                                     entry.mount_inputs, node.motion, node.reactive_drivers});
+                                     entry.mount_inputs, node.motion, node.reactive_drivers,
+                                     node.authoring_layout_placeholder});
         }
         for (const auto& output : stage.outputs) {
             const auto camera = keys.find(StageNodeKey{mount.key, output.camera});

@@ -813,25 +813,54 @@ const RealizedStageFrame* StagePresentationBackend::frame() const noexcept
 
 core::Result<RealizedStageFrame, core::Diagnostics>
 StagePresentationBackend::sample_disposable(const core::StageTransformSamples& transforms,
-                                            const core::StageViewOverrides& views)
+                                            const core::StageViewOverrides& views,
+                                            const core::StageBoundsSamples& bounds)
 {
     const auto* committed = frame();
     if (!committed)
         return failure<RealizedStageFrame>("stage.preview_sample_missing",
                                            "No committed Stage frame to sample");
-    return sample_disposable(*committed, transforms, views);
+    return sample_disposable(*committed, transforms, views, bounds);
 }
 
-core::Result<RealizedStageFrame, core::Diagnostics>
-StagePresentationBackend::sample_disposable(const RealizedStageFrame& source,
-                                            const core::StageTransformSamples& transforms,
-                                            const core::StageViewOverrides& views)
+core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sample_disposable(
+    const RealizedStageFrame& source, const core::StageTransformSamples& transforms,
+    const core::StageViewOverrides& views, const core::StageBoundsSamples& bounds)
 {
     using Result = core::Result<RealizedStageFrame, core::Diagnostics>;
     if (!source.snapshot)
         return failure<RealizedStageFrame>("stage.preview_sample_missing",
                                            "No Stage snapshot to sample");
     auto sampled = source;
+    if (!bounds.empty()) {
+        // Clone only for bounds gestures. Transform-only sampling retains
+        // the committed snapshot and its existing fast path.
+        auto snapshot = std::make_shared<core::StageSnapshot>(*source.snapshot);
+        for (auto& stage : snapshot->stages) {
+            if (stage.space != core::StageSpace::Canvas2D)
+                continue;
+            for (auto& node : stage.nodes) {
+                const auto found = bounds.find(node.occurrence);
+                if (found == bounds.end() || !node.canvas_bounds)
+                    continue;
+                const auto& rect = found->second;
+                if (!std::isfinite(rect.x) || !std::isfinite(rect.y) ||
+                    !std::isfinite(rect.width) || !std::isfinite(rect.height) || rect.width <= 0 ||
+                    rect.height <= 0)
+                    return failure<RealizedStageFrame>("stage.preview_bounds_invalid",
+                                                       "Invalid disposable Canvas bounds");
+                node.canvas_bounds = rect;
+                for (auto& attachment : node.attachments) {
+                    if (auto* visual = std::get_if<core::Visual>(&attachment))
+                        visual->bounds = rect;
+                    else if (auto* region = std::get_if<core::InputRegion>(&attachment);
+                             region && region->canvas_bounds_linked)
+                        region->shape = rect;
+                }
+            }
+        }
+        sampled.snapshot = std::move(snapshot);
+    }
     const Rect viewport{0, 0, sampled.viewport.width, sampled.viewport.height};
     auto evaluation = source.ambient_samples.eval;
     evaluation.disposable = transforms;

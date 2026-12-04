@@ -4264,9 +4264,10 @@ void Engine::Impl::render()
                 // Rebind surviving workspace lenses before drawing the new frame.
                 sample.generation = m_focused_stage.generation();
                 sample.transforms.clear();
+                sample.bounds.clear();
             }
             auto views = resolve_workspace_views(*stage_frame, sample.views);
-            auto sampled = stage_backend.sample_disposable(sample.transforms, views);
+            auto sampled = stage_backend.sample_disposable(sample.transforms, views, sample.bounds);
             if (sampled)
                 tooling_stage_frame = std::move(sampled).value();
             else
@@ -5045,11 +5046,20 @@ bool EngineTooling::apply_stage_transform_delta(
 }
 
 std::optional<Vec2> EngineTooling::focused_stage_reference_point(const Engine& engine,
-                                                                 Vec2 normalized_host)
+                                                                 Vec2 normalized_host,
+                                                                 bool captured)
 {
-    const PresentationTransform transform(engine.m_impl->m_presentation);
-    const auto normalized_viewport = transform.host_logical_to_normalized_game_viewport(
-        transform.normalized_host_surface_to_host_logical(normalized_host));
+    const auto& presentation = engine.m_impl->m_presentation;
+    const PresentationTransform transform(presentation);
+    const auto host = transform.normalized_host_surface_to_host_logical(normalized_host);
+    auto normalized_viewport = transform.host_logical_to_normalized_game_viewport(host);
+    if (!normalized_viewport && captured) {
+        const auto& viewport = presentation.viewport.host_logical_rect;
+        if (viewport.width > 0 && viewport.height > 0 && std::isfinite(host.x) &&
+            std::isfinite(host.y))
+            normalized_viewport = Vec2{(host.x - viewport.x) / viewport.width,
+                                       (host.y - viewport.y) / viewport.height};
+    }
     if (!normalized_viewport)
         return std::nullopt;
     return transform.normalized_game_viewport_to_reference(*normalized_viewport);
@@ -5057,7 +5067,8 @@ std::optional<Vec2> EngineTooling::focused_stage_reference_point(const Engine& e
 
 bool EngineTooling::set_focused_stage_samples(Engine& engine, std::uint64_t generation,
                                               core::StageTransformSamples samples,
-                                              core::StageViewOverrides views)
+                                              core::StageViewOverrides views,
+                                              core::StageBoundsSamples bounds)
 {
     const auto view = focused_stage_view(engine);
     if (!view || view->generation != generation)
@@ -5069,8 +5080,8 @@ bool EngineTooling::set_focused_stage_samples(Engine& engine, std::uint64_t gene
                 if (const auto found = views.find(node.occurrence); found != views.end())
                     keyed_views.emplace(node.key, found->second);
     engine.m_impl->m_focused_stage_samples =
-        FocusedStageToolingSample{generation, view->project_instance_id, view->record_id,
-                                  std::move(samples), std::move(keyed_views)};
+        FocusedStageToolingSample{generation,         view->project_instance_id, view->record_id,
+                                  std::move(samples), std::move(keyed_views),    std::move(bounds)};
     engine.m_impl->m_focused_stage_sampled_frame.reset();
     return true;
 }
@@ -5131,7 +5142,7 @@ const RealizedStageFrame* EngineTooling::focused_stage_sampled_frame(const Engin
     if (!impl.m_focused_stage_sampled_frame) {
         const auto& sample = *impl.m_focused_stage_samples;
         auto sampled = impl.m_focused_stage.sample_disposable(
-            sample.transforms, resolve_workspace_views(*view->frame, sample.views));
+            sample.transforms, resolve_workspace_views(*view->frame, sample.views), sample.bounds);
         if (!sampled)
             return nullptr;
         impl.m_focused_stage_sampled_frame = std::move(sampled).value();

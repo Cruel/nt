@@ -615,8 +615,10 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                 else if (mesh)
                     region.shape =
                         Rect{-mesh->size.x / 2, -mesh->size.y / 2, mesh->size.x, mesh->size.y};
-                else if (result.canvas_bounds)
+                else if (result.canvas_bounds) {
                     region.shape = *result.canvas_bounds;
+                    region.canvas_bounds_linked = true;
+                }
             } else if (shape == "rect") {
                 if (const auto* rect = decoder.member(*item, "rect", p))
                     region.shape = rectangle(decoder, *rect, pointer_child(p, "rect"));

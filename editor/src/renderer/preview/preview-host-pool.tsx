@@ -350,7 +350,9 @@ function PreviewHostSlot({
       if (message.type === 'preview-interacted') activateOwningTab();
       if (message.type === 'preview-wheel') routeWheel(host.hostId, message);
       if (
-        (message.type === 'stage-viewport-drag' || message.type === 'stage-viewport-selection') &&
+        (message.type === 'stage-viewport-drag' ||
+          message.type === 'stage-viewport-selection' ||
+          message.type === 'stage-viewport-drop') &&
         host.lease?.mode === 'stage' &&
         host.lease.visible
       )

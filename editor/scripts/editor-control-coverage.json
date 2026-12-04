@@ -194,6 +194,7 @@
       "onClick": 9,
       "onClose": 1,
       "onContextMenu": 1,
+      "onDragStart": 1,
       "onKeyDown": 1,
       "onPointerDown": 1,
       "onValueChange": 1

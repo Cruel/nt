@@ -9,6 +9,21 @@ const envelope = {
 const drag = { ...envelope, type: 'stage-viewport-drag', dragId: 'gesture' };
 
 describe('Canvas viewport marquee and resize wire boundary', () => {
+  it('requires a finite revision-bound Canvas drop and a supported record reference', () => {
+    const event = {
+      ...envelope,
+      type: 'stage-viewport-drop',
+      revision: 'sha256:' + 'a'.repeat(64),
+      record: { projectInstanceId: 'project', collection: 'assets', id: 'sprite' },
+      point: [12, -34],
+    };
+    expect(isPreviewToEditorMessage(event)).toBe(true);
+    expect(isPreviewToEditorMessage({ ...event, revision: 'stale' })).toBe(false);
+    expect(isPreviewToEditorMessage({ ...event, point: [Infinity, 1] })).toBe(false);
+    expect(
+      isPreviewToEditorMessage({ ...event, record: { ...event.record, collection: 'rooms' } }),
+    ).toBe(false);
+  });
   it('admits ordered unique occurrence paths, including inspect-only children', () => {
     const selection = {
       ...envelope,

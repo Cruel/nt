@@ -18,6 +18,7 @@ import { useProjectStore } from '@/project/project-store';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
 import type { StageNodeData } from '../../../shared/project-schema/authoring-spatial';
 import { SpatialNodeActions } from './SpatialNodeActions';
+import { commitCanvasDrop } from './spatial-record-editing';
 
 interface Layer {
   key: string;
@@ -177,6 +178,29 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
       const configuration = configRef.current;
       if (disposed || !configuration || event.configurationId !== configuration.configurationId)
         return;
+      if (event.type === 'stage-viewport-drop') {
+        const proof = proofRef.current;
+        if (
+          active ||
+          !proof ||
+          proof.result.revision !== event.revision ||
+          proof.projectRevision !== useProjectStore.getState().projectRevision
+        ) {
+          setError('Canvas drop preview was superseded.');
+          return;
+        }
+        setError(null);
+        void commitCanvasDrop(stageId, event.record, event.point, proof.projectRevision)
+          .then(({ result, nodeId }) => {
+            if (disposed) return;
+            if (result.ok) selectNodes([JSON.stringify([nodeId])]);
+            else setError(result.diagnostics[0]?.message ?? 'Canvas drop was rejected.');
+          })
+          .catch((reason: unknown) => {
+            if (!disposed) setError(reason instanceof Error ? reason.message : String(reason));
+          });
+        return;
+      }
       if (event.type === 'stage-viewport-selection') {
         if (active) return;
         const keys = (
@@ -290,6 +314,7 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
       previous &&
       previous.tool === tool &&
       previous.axis === axis &&
+      previous.space === stage?.data.space &&
       configuredSelectionEpoch.current === selectionEpoch
     )
       return;
@@ -304,6 +329,7 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
       routeId: lease.leaseId,
       projectInstanceId,
       recordId: stageId,
+      space: stage?.data.space,
       revision: proof.result.revision,
       tool,
       axis,
@@ -335,6 +361,7 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
     projectRevision,
     selectionEpoch,
     stageId,
+    stage?.data.space,
     workingRevision,
     tool,
     axis,
@@ -384,7 +411,11 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
               <button
                 type="button"
                 className="rounded px-2 py-1"
-                title="Reset workspace camera"
+                title={
+                  stage.data.space === 'canvas-2d'
+                    ? 'Fit reference canvas'
+                    : 'Reset workspace camera'
+                }
                 onClick={() => {
                   if (lease)
                     void lease
@@ -392,7 +423,7 @@ export function StageEditor({ tab }: WorkbenchEditorProps) {
                       .catch(() => undefined);
                 }}
               >
-                Reset view
+                {stage.data.space === 'canvas-2d' ? 'Fit' : 'Reset view'}
               </button>
             </>
           )}

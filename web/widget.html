@@ -235,7 +235,7 @@
         if (!event.hostPoint) document.getElementById('canvas').setPointerCapture(event.pointerId);
         return true;
       };
-      if (event.shiftKey) {
+      if (event.shiftKey && config.space!=='world-3d') {
         const picked=pick();
         if (!picked.length) { beginMarquee(); return; }
         publishStageSelection(paths.some(path=>stagePathEqual(path,picked))
@@ -339,6 +339,7 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       if (stageNavigation?.pointerId===event.pointerId) {
+        if (event.button!==stageNavigation.button) return;
         const point = capturedStagePointer(event, stageNavigation.origin);
         const [oldX,oldY] = stageNavigation.point;
         if (stageNavigation.mode==='marquee') {
@@ -358,6 +359,7 @@
       }
       const drag = stageDrag;
       if (!drag || drag.released || drag.pointerId !== event.pointerId) return;
+      if (event.button!==0) return;
       stageLastPointer=capturedStagePointer(event,drag.origin);
       traceStageInput(event, stageLastPointer);
       if (!stageDragMoved(drag, stageLastPointer)) { cancelStageDrag(); return; }
@@ -409,6 +411,22 @@
       }
       const point = message.point;
       if (!Array.isArray(point) || point.length !== 2 || !point.every(Number.isFinite)) return true;
+      if (message.kind === 'drop') {
+        const record=message.record;
+        if (stageDrag || stageNavigation || config.space==='world-3d' || !record ||
+            record.projectInstanceId!==config.projectInstanceId ||
+            !['assets','animations','compositions'].includes(record.collection) ||
+            typeof record.id!=='string' || !/^[a-z][a-z0-9-]*$/.test(record.id) ||
+            !nativeExportAvailable('noveltea_viewport_project_canvas_point')) return true;
+        const json=Module.ccall('noveltea_viewport_project_canvas_point','string',
+          ['number','number'],point);
+        if (!json) return true;
+        const projected=JSON.parse(json);
+        if (!Array.isArray(projected) || projected.length!==2 || !projected.every(Number.isFinite)) return true;
+        send({version:protocolVersion,type:'stage-viewport-drop',configurationId:config.configurationId,
+          routeId:config.routeId,revision:config.revision,record,point:projected});
+        return true;
+      }
       if (message.kind === 'wheel') {
         if (Number.isFinite(message.delta)) navigateStageCamera('zoom',point,0,0,-Math.max(-300,Math.min(300,message.delta))*.002);
         return true;

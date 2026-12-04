@@ -112,6 +112,10 @@ option(NOVELTEA_BUILD_PLAYER "Build the release-facing player application" ON)
 option(NOVELTEA_ENABLE_EDITOR_VIEWPORT
     "Build the application-owned native editor viewport overlay"
     ${NOVELTEA_BUILD_EDITOR_PREVIEW})
+if(NOVELTEA_BUILD_PLAYER AND NOVELTEA_ENABLE_EDITOR_VIEWPORT AND
+   CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo|MinSizeRel)$")
+    message(FATAL_ERROR "Release player builds must disable NOVELTEA_ENABLE_EDITOR_VIEWPORT")
+endif()
 # The preview and player share a single engine target; combining them would link
 # the player-facing ImGui frontend into the editor preview when devtools are on.
 # Keep the editor preview a separate instrumentation-only build instead.

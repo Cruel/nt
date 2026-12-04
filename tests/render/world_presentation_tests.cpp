@@ -531,6 +531,7 @@ TEST_CASE("Stage Canvas publication retains pixels, input and leases on late out
         StageNode camera{.id = id<StageNodeId>("camera")};
         camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
         StageNode sprite{.id = id<StageNodeId>("sprite")};
+        sprite.canvas_bounds = Rect{0, 0, 40, 40};
         sprite.attachments.emplace_back(
             core::Visual{.source = compiled::ImageVisual{id<AssetId>(asset)},
                          .material = std::nullopt,
@@ -538,7 +539,8 @@ TEST_CASE("Stage Canvas publication retains pixels, input and leases on late out
                          .bounds = {0, 0, 40, 40}});
         sprite.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("hit"),
                                                     .shape = Rect{0, 0, 40, 40},
-                                                    .alpha_mask = std::nullopt});
+                                                    .alpha_mask = std::nullopt,
+                                                    .canvas_bounds_linked = true});
         return Stage{id<StageId>(name),
                      StageSpace::Canvas2D,
                      {camera, sprite},
@@ -582,6 +584,18 @@ TEST_CASE("Stage Canvas publication retains pixels, input and leases on late out
     CHECK(moved_corner.x - committed_corner.x == Catch::Approx(25));
     CHECK(moved_corner.y - committed_corner.y == Catch::Approx(15));
     CHECK(sampled.value().outputs[0].batch.commands()[0].texture.handle == 7);
+    const Rect resized_bounds{0, 0, 80, 60};
+    auto resized = backend.sample_disposable({}, {}, {{hit->node, resized_bounds}});
+    REQUIRE(resized);
+    const auto& resized_draw = resized.value().outputs[0].geometry.sprites.front();
+    CHECK(resized_draw.visual.bounds == resized_bounds);
+    CHECK(resized_draw.corners[2] == Vec2{80, 60});
+    CHECK(std::get<Rect>(resized.value().outputs[0].geometry.regions.front().region.shape) ==
+          resized_bounds);
+    CHECK(resized.value().outputs[0].batch.commands()[0].texture.handle == 7);
+    CHECK(backend.frame()->outputs[0].geometry.sprites.front().visual.bounds == Rect{0, 0, 40, 40});
+    CHECK(std::get<Rect>(backend.frame()->outputs[0].geometry.regions.front().region.shape) ==
+          Rect{0, 0, 40, 40});
     CHECK(resources.resolve_calls == 1);
     CHECK(backend.generation() == generation);
     CHECK(backend.revision() == first);
