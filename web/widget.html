@@ -37,6 +37,24 @@
     let stageDragSequence = 0;
     let stageNavigation = null;
     let stageSpaceDown = false;
+    const stageFlySteps={w:[0,0,-1],a:[-1,0,0],s:[0,0,1],d:[1,0,0],q:[0,-1,0],e:[0,1,0]};
+    const stageFlyKeys=new Set();
+    let stageFlyBoost=false, stageFlyFrame=null;
+    function clearStageFly() {
+      stageFlyKeys.clear();
+      stageFlyBoost=false;
+      if (stageFlyFrame!==null) cancelAnimationFrame(stageFlyFrame);
+      stageFlyFrame=null;
+    }
+    function stageFlyTick() {
+      stageFlyFrame=null;
+      if (stageNavigation?.button!==2 || !stageFlyKeys.size) return;
+      const delta=[0,0,0];
+      for (const key of stageFlyKeys) stageFlySteps[key].forEach((v,i)=>delta[i]+=v);
+      const length=Math.hypot(...delta);
+      if (length) navigateStageCamera('fly',stageNavigation.point,...delta.map(v=>v/length*(stageFlyBoost?4:1)));
+      stageFlyFrame=requestAnimationFrame(stageFlyTick);
+    }
     let stageLastPointer = [.5,.5];
     const stageDragTraceEnabled = typeof params !== 'undefined' && params.get('stageDragTrace') === '1';
     let stageTrace = null;
@@ -74,6 +92,11 @@
     }
 
     function sendStageDrag(phase, drag, transform) {
+      let readout = {};
+      if ((phase === 'begin' || phase === 'update') && nativeExportAvailable('noveltea_viewport_edit_readout')) {
+        const json = Module.ccall('noveltea_viewport_edit_readout', 'string', [], []);
+        if (json) readout = JSON.parse(json);
+      }
       send({
         version: protocolVersion, type: 'stage-viewport-drag',
         configurationId: drag.configurationId, routeId: drag.routeId,
@@ -81,12 +104,15 @@
         ...(phase === 'begin' ? (drag.nodePaths ? {nodePaths:drag.nodePaths,intentKind:'group'}
           : { nodePath: drag.nodePath, ...(drag.intentKind ? {intentKind:drag.intentKind} : {}) }) : {}),
         ...(phase === 'begin' && drag.localFallback ? {localFallback:true} : {}),
+        ...readout,
         ...(transform ? (transform.kind ? {intent:transform}
           : Array.isArray(transform) ? { position: transform } : { transform }) : {}),
       });
     }
 
     function cancelStageDrag(notify = true) {
+      clearStageFly();
+      stageSpaceDown=false;
       finishStageTrace('canceled');
       const drag = stageDrag;
       stageDrag = null;
@@ -136,6 +162,13 @@
     function setStageEditConfiguration(configuration) {
       if (configuration && configuration.showGrid !== undefined && typeof configuration.showGrid !== 'boolean')
         throw new Error('Invalid Stage grid setting.');
+      if (configuration?.snap !== undefined) {
+        const snap=configuration.snap;
+        if (!snap || Object.keys(snap).length!==4 || typeof snap.enabled!=='boolean' ||
+            !['moveStep','rotateStepDeg','scaleStep'].every(k=>typeof snap[k]==='number' &&
+              Math.fround(snap[k])>0 && Number.isFinite(Math.fround(snap[k]))))
+          throw new Error('Invalid Stage snap settings.');
+      }
       const previous = stageEditConfiguration;
       const url = new URL(window.location.href);
       url.searchParams.delete('stageViewport');
@@ -146,8 +179,8 @@
       if (runtimeReady && nativeExportAvailable('noveltea_viewport_edit_configure')) {
         const config=configuration;
         const ok=Module.ccall('noveltea_viewport_edit_configure','number',
-          ['string','string','string','string','string','string','string','string','number','number'],
-          config ? [config.projectInstanceId,config.recordId,config.revision,JSON.stringify(config.selectionPaths || config.selectionPath || config.nodePath),config.tool||'select',config.axis||'free',config.routeId,config.orientation||'world',config.showGrid===false?0:1,Number(config.pivotEdit===true)] : ['','','','[]','select','free','','world',1,0]);
+          ['string','string','string','string','string','string','string','string','number','number','string'],
+          config ? [config.projectInstanceId,config.recordId,config.revision,JSON.stringify(config.selectionPaths || config.selectionPath || config.nodePath),config.tool||'select',config.axis||'free',config.routeId,config.orientation||'world',config.showGrid===false?0:1,Number(config.pivotEdit===true),JSON.stringify(config.snap??null)] : ['','','','[]','select','free','','world',1,0,'null']);
         if (!ok && config) throw new Error('Native Stage revision no longer matches the Edit configuration.');
       }
       cancelStageDrag();
@@ -234,7 +267,8 @@
     }
 
     function stageGestureModifiers(event) {
-      return Number(event.shiftKey===true) | (Number(event.altKey===true)<<1);
+      return Number(event.shiftKey===true) | (Number(event.altKey===true)<<1) |
+        (Number(event.ctrlKey===true || event.metaKey===true)<<2);
     }
 
     function stagePointerDown(event) {
@@ -243,7 +277,7 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       stageLastPointer=stagePointer(event);
-      const spacePan=event.button===0 && (event.spaceKey || stageSpaceDown);
+      const spacePan=stageEditConfiguration.space!=='world-3d' && event.button===0 && (event.spaceKey || stageSpaceDown);
       if (!stageDrag && !stageNavigation && event.isPrimary && (event.button===1||event.button===2||spacePan)) {
         stageNavigation={pointerId:event.pointerId,point:stageLastPointer,
           origin:stagePointerOrigin(event),
@@ -273,12 +307,15 @@
       const begin = (path, handlesOnly=false) => path.length && Module.ccall('noveltea_viewport_edit_begin', 'number',
         ['string', 'string', 'string', 'string', 'number', 'number', 'string', 'string','number'],
         [config.projectInstanceId, config.recordId, config.revision, JSON.stringify(path), x, y, config.tool || 'select', config.axis || 'free',Number(handlesOnly)]);
-      if (event.shiftKey && config.space==='world-3d') {
-        const picked=pick();
-        if (!picked.length) { beginMarquee(); return; }
-        publishStageSelection(paths.some(path=>stagePathEqual(path,picked))
-          ? paths.filter(path=>!stagePathEqual(path,picked)) : [...paths,picked]);
-        return;
+      if (event.shiftKey && config.space==='world-3d' && paths.length<=1) {
+        started=begin(nodePath,true);
+        if (!started) {
+          const picked=pick();
+          if (!picked.length) { beginMarquee(); return; }
+          publishStageSelection(paths.some(path=>stagePathEqual(path,picked))
+            ? paths.filter(path=>!stagePathEqual(path,picked)) : [...paths,picked]);
+          return;
+        }
       }
       const shiftSelect=event.shiftKey && config.space!=='world-3d';
       const shiftPicked=shiftSelect ? pick() : null;
@@ -288,19 +325,20 @@
         // different node or empty space. A failed group admission must never
         // fall back to moving just one selected member.
         if (Module.ccall('noveltea_viewport_edit_begin_group','number',
-            ['number','number','string'],[x,y,config.space==='world-3d'||((config.tool==='move'||config.tool==='select')&&config.axis!=='z')?config.axis||'free':'free'])) {
+            ['number','number','string','number'],[x,y,'free',Number(event.shiftKey===true && config.space==='world-3d')])) {
           groupPaths=paths;
           started=1;
         } else {
           const picked=shiftPicked || pick();
           const selectedHit=picked.length && paths.some(path=>stagePathEqual(path,picked));
-          if (shiftSelect && picked.length) {
+          if (event.shiftKey && picked.length) {
             publishStageSelection(selectedHit ? paths.filter(path=>!stagePathEqual(path,picked)) : [...paths,picked]);
             return;
           }
           if (selectedHit) return;
           if (!picked.length) { beginMarquee(); return; }
-          nodePath=picked;
+          publishStageSelection([picked]);
+          return;
         }
       } else if (shiftPicked?.length && !shiftToggle) {
         // The selected manipulator may overlap another node. Allow only a
@@ -411,6 +449,7 @@
         finishStageTrace('navigation-released');
         const canvas=document.getElementById('canvas');
         stageNavigation=null;
+        clearStageFly();
         if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
         return;
       }
@@ -465,14 +504,22 @@
         cancelStageDrag();
         return true;
       }
+      if (message.kind === 'clear-selection') {
+        if (!stageNavigation && !stageDrag) publishStageSelection([]);
+        return true;
+      }
+      if (message.kind === 'frame') {
+        if (!stageNavigation && !stageDrag) navigateStageCamera('frame',[.5,.5]);
+        return true;
+      }
       if (message.kind === 'hover-clear') {
         if (nativeExportAvailable('noveltea_viewport_edit_hover'))
           Module.ccall('noveltea_viewport_edit_hover','string',['number','number','number'],[-1,-1,0]);
         return true;
       }
       if (message.kind === 'fly') {
-        if (Array.isArray(message.delta) && message.delta.length === 3 && message.delta.every(v=>Number.isFinite(v)&&Math.abs(v)<=1))
-          navigateStageCamera('fly',stageNavigation?.point || stageLastPointer,...message.delta);
+        if (stageNavigation?.button===2 && Array.isArray(message.delta) && message.delta.length === 3 && message.delta.every(v=>Number.isFinite(v)) && Math.hypot(...message.delta)<=4.000001)
+          navigateStageCamera('fly',stageNavigation.point,...message.delta);
         return true;
       }
       const point = message.point;
@@ -516,7 +563,7 @@
           !Number.isInteger(message.button) || !Number.isInteger(message.buttons)) return true;
       const event = {hostPoint:point,clientX:point[0]*window.innerWidth,clientY:point[1]*window.innerHeight,
         type: 'host-pointer'+message.kind, pointerId:message.pointerId,button:message.button,buttons:message.buttons,
-        isPrimary:true,shiftKey:message.shiftKey===true,altKey:message.altKey===true,spaceKey:message.spaceKey===true,preventDefault(){},stopImmediatePropagation(){}};
+        isPrimary:true,shiftKey:message.shiftKey===true,altKey:message.altKey===true,ctrlKey:message.ctrlKey===true,metaKey:message.metaKey===true,spaceKey:message.spaceKey===true,preventDefault(){},stopImmediatePropagation(){}};
       if (message.kind === 'down') stagePointerDown(event);
       else if (message.kind === 'move') stagePointerMove(event);
       else stagePointerUp(event);
@@ -2358,36 +2405,57 @@ thead, tbody, tfoot {
     window.addEventListener('lostpointercapture', (event) => { if (!stageEditConfiguration?.hostInput) stageLostPointerCapture(event); }, { capture: true });
     window.addEventListener('blur', () => {
       stageSpaceDown=false;
+      clearStageFly();
       if (!stageEditConfiguration?.hostInput && (stageNavigation || (stageDrag && !stageDrag.released))) cancelStageDrag();
     });
     window.addEventListener('keydown', (event) => {
-      if (stageEditConfiguration && !stageEditConfiguration.hostInput && event.code==='Space' &&
+      if (!stageEditConfiguration || stageEditConfiguration.hostInput || !previewActivityActive || !previewActivityVisible || event.isComposing) return;
+      const key=event.key.toLowerCase();
+      const stop=()=>{event.preventDefault();event.stopImmediatePropagation();};
+      if (stageNavigation?.button===2 && stageEditConfiguration.space!=='canvas-2d' &&
+          (Object.hasOwn(stageFlySteps,key) || key==='shift')) {
+        stop();
+        stageFlyBoost=event.shiftKey || key==='shift';
+        if (Object.hasOwn(stageFlySteps,key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
+          stageFlyKeys.add(key);
+          if (stageFlyFrame===null) stageFlyTick();
+        }
+        return;
+      }
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.code==='Space' &&
           !event.ctrlKey && !event.metaKey && !event.altKey) {
         stageSpaceDown=true;
         event.preventDefault();
         event.stopImmediatePropagation();
         return;
       }
-      if (stageEditConfiguration && event.key === 'Escape') {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        cancelStageDrag();
+      if (key==='escape') {
+        stop();
+        if (stageNavigation || stageDrag) cancelStageDrag();
+        else publishStageSelection([]);
+        return;
       }
-      if (stageEditConfiguration && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing) {
-        const steps={w:[0,0,-1],a:[-1,0,0],s:[0,0,1],d:[1,0,0],q:[0,-1,0],e:[0,1,0]};
-        // Fly only while holding the right-button look gesture, leaving
-        // ordinary Edit tool hotkeys to Electron.
-        const step=steps[event.key.toLowerCase()];
-        if (stageNavigation?.mode==='look' && step) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          navigateStageCamera('fly',stageNavigation.point,...step);
-        }
-      }
+      if (stageNavigation || stageDrag || event.shiftKey) return;
+      if (key==='f') {stop();if (!event.repeat) navigateStageCamera('frame',[.5,.5]);return;}
+      const tool={q:'select',w:'move',e:'rotate',r:'scale',t:'orientation',v:'pivot'}[key];
+      if (!tool) return;
+      stop();
+      if (!event.repeat) send({version:protocolVersion,type:'stage-viewport-shortcut',
+        configurationId:stageEditConfiguration.configurationId,routeId:stageEditConfiguration.routeId,tool});
     }, { capture: true });
     window.addEventListener('keyup', (event) => {
       if (event.code==='Space') stageSpaceDown=false;
+      stageFlyKeys.delete(event.key.toLowerCase());
+      stageFlyBoost=event.shiftKey;
+      if (!stageFlyKeys.size && stageFlyFrame!==null) {
+        cancelAnimationFrame(stageFlyFrame);
+        stageFlyFrame=null;
+      }
     }, { capture: true });
+    document.addEventListener('visibilitychange',()=>{
+      if (document.hidden && stageEditConfiguration && !stageEditConfiguration.hostInput) cancelStageDrag();
+    });
     window.addEventListener('wheel',(event)=>{
       if (!stageEditConfiguration) return;
       event.preventDefault();

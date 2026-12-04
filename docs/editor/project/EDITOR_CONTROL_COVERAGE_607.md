@@ -53,6 +53,10 @@ Composition pivot-input handles and World3D retain raw pivot manipulation.
 Cancellation creates no history. The Stage editor and viewport
 pivot-edit tests cover the atomic command and wire boundaries.
 
+#694 adds local (O) snapping enable/step controls and Frame selection, with
+orientation and axis controls disabled for multi-node selection. These alter
+only the lease-scoped editor view or native gesture policy, not Project data.
+
 Phase 1 spatial authoring completion adds local Stage/Composition new-node
 drafts and selection (O), with explicit root/child creation and removal (S)
 committing only the owning record's tree through the native command queue.

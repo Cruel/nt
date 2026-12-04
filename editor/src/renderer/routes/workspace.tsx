@@ -1822,9 +1822,14 @@ export function WorkspacePage() {
         case 'redo':
           void redoProjectCommand();
           break;
+        case 'stage-select':
         case 'stage-move':
         case 'stage-rotate':
-        case 'stage-scale': {
+        case 'stage-scale':
+        case 'stage-orientation':
+        case 'stage-pivot':
+        case 'stage-frame':
+        case 'stage-cancel': {
           const workbench = useWorkbenchStore.getState();
           const tabId = workbench.groupsById[workbench.activeGroupId]?.activeTabId;
           if (tabId && workbench.tabsById[tabId]?.editorType === 'stage-detail') {

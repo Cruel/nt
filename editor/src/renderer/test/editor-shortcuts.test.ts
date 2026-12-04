@@ -39,9 +39,14 @@ describe('editor shortcuts', () => {
     expect(resolveEditorShortcutCommand(input({ key: 'z' }))).toBeNull();
     expect(resolveEditorShortcutCommand(input({ key: 'y' }))).toBeNull();
     for (const [key, tool] of [
-      ['g', 'stage-move'],
-      ['r', 'stage-rotate'],
-      ['t', 'stage-scale'],
+      ['q', 'stage-select'],
+      ['w', 'stage-move'],
+      ['e', 'stage-rotate'],
+      ['r', 'stage-scale'],
+      ['t', 'stage-orientation'],
+      ['v', 'stage-pivot'],
+      ['f', 'stage-frame'],
+      ['Escape', 'stage-cancel'],
     ] as const) {
       expect(resolveEditorShortcutCommand(input({ key, control: false }), true)).toBe(tool);
       expect(resolveEditorShortcutCommand(input({ key, control: false }))).toBeNull();
@@ -49,6 +54,7 @@ describe('editor shortcuts', () => {
         resolveEditorShortcutCommand(input({ key, control: false, shift: true }), true),
       ).toBeNull();
     }
+    expect(resolveEditorShortcutCommand(input({ key: 'g', control: false }), true)).toBeNull();
   });
   it.each([
     ['n', false, 'new'],

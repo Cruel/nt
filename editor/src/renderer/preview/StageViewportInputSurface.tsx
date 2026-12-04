@@ -7,6 +7,8 @@ import {
   type StageViewportCursor,
 } from '../../shared/preview-protocol';
 import { subscribeStageViewportEvents } from './stage-viewport-events';
+import { StageViewportReadoutBadge } from './StageViewportReadoutBadge';
+import { resolveEditorShortcutCommand } from '../../shared/editor-shortcuts';
 
 // Never reuse an epoch across remounts of a retained iframe/lease.
 let hoverSequence = 0;
@@ -59,6 +61,39 @@ export function StageViewportInputSurface({
     const owner = element.ownerDocument;
     let pointer: { id: number; button: number } | null = null;
     let spaceDown = false;
+    const flySteps: Record<string, [number, number, number]> = {
+      w: [0, 0, -1],
+      a: [-1, 0, 0],
+      s: [0, 0, 1],
+      d: [1, 0, 0],
+      q: [0, -1, 0],
+      e: [0, 1, 0],
+    };
+    const flyKeys = new Set<string>();
+    let flyFrame: number | undefined;
+    let boost = false;
+    const clearFly = () => {
+      flyKeys.clear();
+      boost = false;
+      if (flyFrame !== undefined) window.cancelAnimationFrame(flyFrame);
+      flyFrame = undefined;
+    };
+    const flyTick = () => {
+      flyFrame = undefined;
+      if (pointer?.button !== 2 || !flyKeys.size) return;
+      const delta: [number, number, number] = [0, 0, 0];
+      for (const key of flyKeys) {
+        const step = flySteps[key];
+        if (step) for (let i = 0; i < 3; i++) delta[i] += step[i];
+      }
+      const length = Math.hypot(...delta);
+      if (length)
+        send({
+          kind: 'fly',
+          delta: delta.map((v) => (v / length) * (boost ? 4 : 1)) as typeof delta,
+        });
+      flyFrame = window.requestAnimationFrame(flyTick);
+    };
     let hoverEpoch = ++hoverSequence;
     let hoverFrame: number | undefined;
     let pendingHover: Extract<Input, { kind: 'hover' }> | undefined;
@@ -116,6 +151,8 @@ export function StageViewportInputSurface({
         buttons: event.buttons,
         shiftKey: event.shiftKey,
         altKey: event.altKey,
+        ...(event.ctrlKey ? { ctrlKey: true } : {}),
+        ...(event.metaKey ? { metaKey: true } : {}),
         ...(spaceDown ? { spaceKey: true } : {}),
       });
     const hover = (event: PointerEvent) => {
@@ -153,6 +190,7 @@ export function StageViewportInputSurface({
     };
     const cancel = () => {
       resetHover();
+      clearFly();
       pointer = null;
       spaceDown = false;
       send({ kind: 'cancel' });
@@ -171,6 +209,11 @@ export function StageViewportInputSurface({
     };
     const move = (event: PointerEvent) => {
       if (pointer?.id !== event.pointerId) return;
+      const mask = pointer.button === 0 ? 1 : pointer.button === 1 ? 4 : 2;
+      if (!(event.buttons & mask)) {
+        cancel();
+        return;
+      }
       stop(event);
       mouse('move', event);
     };
@@ -178,6 +221,7 @@ export function StageViewportInputSurface({
       if (pointer?.id !== event.pointerId || pointer.button !== event.button) return;
       stop(event);
       pointer = null;
+      clearFly();
       mouse('up', event);
     };
     const canceled = (event: PointerEvent) => {
@@ -194,7 +238,10 @@ export function StageViewportInputSurface({
         return;
       }
       const id = pointer.id;
-      if (kind === 'up') pointer = null;
+      if (kind === 'up') {
+        pointer = null;
+        clearFly();
+      }
       stop(event);
       send({
         kind,
@@ -204,6 +251,8 @@ export function StageViewportInputSurface({
         buttons: event.buttons,
         shiftKey: event.shiftKey,
         altKey: event.altKey,
+        ...(event.ctrlKey ? { ctrlKey: true } : {}),
+        ...(event.metaKey ? { metaKey: true } : {}),
         ...(spaceDown ? { spaceKey: true } : {}),
       });
     };
@@ -253,8 +302,22 @@ export function StageViewportInputSurface({
       send({ kind: 'wheel', point: point(event), delta: event.deltaY });
     };
     const key = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
       const key = event.key.toLowerCase();
+      if (event.isComposing) return;
+      if (
+        pointer?.button === 2 &&
+        currentConfiguration()?.space !== 'canvas-2d' &&
+        (Object.hasOwn(flySteps, key) || key === 'shift')
+      ) {
+        stop(event);
+        boost = event.shiftKey || key === 'shift';
+        if (Object.hasOwn(flySteps, key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
+          flyKeys.add(key);
+          if (flyFrame === undefined) flyTick();
+        }
+        return;
+      }
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.code === 'Space') {
         stop(event);
         spaceDown = true;
@@ -262,34 +325,41 @@ export function StageViewportInputSurface({
       }
       if (key === 'escape') {
         stop(event);
-        cancel();
+        if (pointer) cancel();
+        else send({ kind: 'clear-selection' });
         return;
       }
-      const tools = { g: 'move', r: 'rotate', t: 'scale' } as const;
-      const tool = tools[key as keyof typeof tools];
-      if (tool) {
-        stop(event);
-        if (!event.repeat)
-          window.dispatchEvent(
-            new CustomEvent('noveltea:stage-tool', { detail: { tabId: ownerTabId, tool } }),
-          );
-        return;
-      }
-      const steps: Record<string, [number, number, number]> = {
-        w: [0, 0, -1],
-        a: [-1, 0, 0],
-        s: [0, 0, 1],
-        d: [1, 0, 0],
-        q: [0, -1, 0],
-        e: [0, 1, 0],
-      };
-      if (steps[key]) {
-        stop(event);
-        send({ kind: 'fly', delta: steps[key] });
-      }
+      if (pointer) return;
+      const command = resolveEditorShortcutCommand(
+        {
+          type: 'keyDown',
+          key,
+          control: false,
+          meta: false,
+          alt: false,
+          shift: event.shiftKey,
+        },
+        true,
+      );
+      if (!command) return;
+      stop(event);
+      if (event.repeat) return;
+      if (command === 'stage-frame') send({ kind: 'frame' });
+      else
+        window.dispatchEvent(
+          new CustomEvent('noveltea:stage-tool', {
+            detail: { tabId: ownerTabId, tool: command.slice('stage-'.length) },
+          }),
+        );
     };
     const keyUp = (event: KeyboardEvent) => {
       if (event.code === 'Space') spaceDown = false;
+      flyKeys.delete(event.key.toLowerCase());
+      boost = event.shiftKey;
+      if (!flyKeys.size && flyFrame !== undefined) {
+        window.cancelAnimationFrame(flyFrame);
+        flyFrame = undefined;
+      }
     };
     element.addEventListener('pointerdown', down);
     element.addEventListener('pointermove', hover);
@@ -343,6 +413,11 @@ export function StageViewportInputSurface({
       data-stage-viewport-input
       style={{ cursor: 'default' }}
       className="absolute inset-0 z-10 touch-none select-none outline-none"
-    />
+    >
+      <StageViewportReadoutBadge
+        routeId={routeId}
+        configurationId={configuration.configurationId}
+      />
+    </div>
   );
 }

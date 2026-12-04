@@ -38,6 +38,40 @@ export interface StageViewportEditConfig {
   hostInput?: boolean;
   showGrid?: boolean;
   pivotEdit?: boolean;
+  snap?: StageViewportSnapConfig;
+}
+
+export interface StageViewportSnapConfig {
+  enabled: boolean;
+  moveStep: number;
+  rotateStepDeg: number;
+  scaleStep: number;
+}
+
+export function defaultStageViewportSnap(
+  space: StageViewportEditConfig['space'],
+): StageViewportSnapConfig {
+  return {
+    enabled: false,
+    moveStep: space === 'world-3d' ? 0.25 : 8,
+    rotateStepDeg: 15,
+    scaleStep: 0.1,
+  };
+}
+
+export function isStageViewportSnapConfig(value: unknown): value is StageViewportSnapConfig {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 4 &&
+    typeof value.enabled === 'boolean' &&
+    ['moveStep', 'rotateStepDeg', 'scaleStep'].every(
+      (key) =>
+        typeof value[key] === 'number' &&
+        Number.isFinite(value[key]) &&
+        Math.fround(value[key] as number) > 0 &&
+        Number.isFinite(Math.fround(value[key] as number)),
+    )
+  );
 }
 
 // High-frequency, lease/configuration-scoped input, not an acknowledged
@@ -54,6 +88,8 @@ export type StageViewportInput = {
       buttons: number;
       shiftKey: boolean;
       altKey?: boolean;
+      ctrlKey?: boolean;
+      metaKey?: boolean;
       spaceKey?: boolean;
     }
   | { kind: 'wheel'; point: [number, number]; delta: number }
@@ -70,6 +106,7 @@ export type StageViewportInput = {
     }
   | { kind: 'drop'; point: [number, number]; record: CanvasDropRecord }
   | { kind: 'fly'; delta: [number, number, number] }
+  | { kind: 'frame' | 'clear-selection' }
   | { kind: 'cancel' }
 );
 
@@ -91,13 +128,15 @@ export type StageViewportDragEvent = {
   configurationId: string;
   routeId: string;
   dragId: string;
+  handle?: string;
+  deltaSummary?: string;
+  localFallback?: boolean;
 } & (
   | {
       phase: 'begin';
       nodePath?: string[];
       nodePaths?: never;
       intentKind?: 'bounds';
-      localFallback?: true;
     }
   | { phase: 'begin'; nodePaths: string[][]; nodePath?: never; intentKind: 'group' }
   | { phase: 'cancel' }
@@ -192,11 +231,19 @@ export function isStageViewportHoverInput(
     )
   );
 }
+export type StageViewportShortcutEvent = {
+  version: 1;
+  type: 'stage-viewport-shortcut';
+  configurationId: string;
+  routeId: string;
+  tool: 'select' | 'move' | 'rotate' | 'scale' | 'orientation' | 'pivot';
+};
 export type StageViewportEvent =
   | StageViewportDragEvent
   | StageViewportSelectionEvent
   | StageViewportDropEvent
-  | StageViewportHoverEvent;
+  | StageViewportHoverEvent
+  | StageViewportShortcutEvent;
 
 function isViewportPath(value: unknown, allowComposition = false): value is string[] {
   return (
@@ -290,6 +337,7 @@ function isStageViewportEditConfig(value: unknown): value is StageViewportEditCo
     (value.hostInput === undefined || typeof value.hostInput === 'boolean') &&
     (value.showGrid === undefined || typeof value.showGrid === 'boolean') &&
     (value.pivotEdit === undefined || typeof value.pivotEdit === 'boolean') &&
+    (value.snap === undefined || isStageViewportSnapConfig(value.snap)) &&
     (value.space === undefined || value.space === 'canvas-2d' || value.space === 'world-3d') &&
     (value.orientation === undefined ||
       value.orientation === 'local' ||
@@ -2931,6 +2979,13 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
     return false;
   }
   switch (value.type) {
+    case 'stage-viewport-shortcut':
+      return (
+        typeof value.configurationId === 'string' &&
+        typeof value.routeId === 'string' &&
+        typeof value.tool === 'string' &&
+        ['select', 'move', 'rotate', 'scale', 'orientation', 'pivot'].includes(value.tool)
+      );
     case 'stage-viewport-hover':
       return (
         typeof value.configurationId === 'string' &&
@@ -2973,8 +3028,12 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
         typeof value.configurationId === 'string' &&
         typeof value.routeId === 'string' &&
         typeof value.dragId === 'string' &&
+        (value.handle === undefined ||
+          (typeof value.handle === 'string' && value.handle.length <= 128)) &&
+        (value.deltaSummary === undefined ||
+          (typeof value.deltaSummary === 'string' && value.deltaSummary.length <= 256)) &&
+        (value.localFallback === undefined || typeof value.localFallback === 'boolean') &&
         ((value.phase === 'begin' &&
-          (value.localFallback === undefined || value.localFallback === true) &&
           ((value.intentKind === 'group' &&
             value.nodePath === undefined &&
             isViewportPaths(value.nodePaths) &&

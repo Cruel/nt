@@ -1225,6 +1225,43 @@ describe('Stage editor viewport command boundary', () => {
     ]);
   });
 
+  it('forces group Move without forgetting the previous tool and keeps snap controls local', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await editConfiguration();
+    fireEvent.click(screen.getByRole('button', { name: 'rotate' }));
+    await waitFor(() => expect(host.configure.mock.calls.at(-1)?.[0]?.tool).toBe('rotate'));
+    fireEvent.click(screen.getByRole('button', { name: 'other' }), { shiftKey: true });
+    expect(screen.getByRole('button', { name: 'move' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'rotate' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'scale' })).toBeDisabled();
+    expect(screen.getByLabelText('Manipulation orientation')).toBeDisabled();
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('noveltea:stage-tool', { detail: { tabId: tab.id, tool: 'scale' } }),
+      );
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'other' }));
+    expect(screen.getByRole('button', { name: 'rotate' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Snap' }));
+    await waitFor(() =>
+      expect(host.configure.mock.calls.at(-1)?.[0]?.snap).toEqual({
+        enabled: true,
+        moveStep: 8,
+        rotateStepDeg: 15,
+        scaleStep: 0.1,
+      }),
+    );
+    fireEvent.change(screen.getByLabelText('Move snap step'), { target: { value: '16' } });
+    await waitFor(() => expect(host.configure.mock.calls.at(-1)?.[0]?.snap?.moveStep).toBe(16));
+    fireEvent.change(screen.getByLabelText('Move snap step'), { target: { value: '-1' } });
+    expect(host.configure.mock.calls.at(-1)?.[0]?.snap?.moveStep).toBe(16);
+    expect(useCommandStore.getState().history.entries).toHaveLength(0);
+  });
+
   it('commits rotation and scale as independent undoable local transform changes', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));

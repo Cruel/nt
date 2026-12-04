@@ -20,6 +20,7 @@ enum class BoundsCorner {
 struct CanvasModifiers {
     bool shift = false;
     bool alt = false;
+    bool ctrl_or_cmd = false;
 };
 
 struct CanvasHandle {

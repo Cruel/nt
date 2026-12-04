@@ -125,6 +125,23 @@ describe('preview protocol validation', () => {
     };
     expect(isEditorToPreviewMessage(command)).toBe(true);
     expect(isEditorToPreviewMessage({ ...command, configuration: null })).toBe(true);
+    const snap = { enabled: true, moveStep: 8, rotateStepDeg: 15, scaleStep: 0.1 };
+    expect(
+      isEditorToPreviewMessage({ ...command, configuration: { ...command.configuration, snap } }),
+    ).toBe(true);
+    for (const field of ['moveStep', 'rotateStepDeg', 'scaleStep']) {
+      for (const invalid of [0, -1, Infinity, NaN, '1', null]) {
+        expect(
+          isEditorToPreviewMessage({
+            ...command,
+            configuration: {
+              ...command.configuration,
+              snap: { ...snap, [field]: invalid },
+            },
+          }),
+        ).toBe(false);
+      }
+    }
     for (const showGrid of [true, false]) {
       expect(
         isEditorToPreviewMessage({

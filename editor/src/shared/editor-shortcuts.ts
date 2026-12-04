@@ -11,9 +11,14 @@ export type EditorShortcutCommand =
   | 'toggle-sidebar'
   | 'undo'
   | 'redo'
+  | 'stage-select'
   | 'stage-move'
   | 'stage-rotate'
-  | 'stage-scale';
+  | 'stage-scale'
+  | 'stage-orientation'
+  | 'stage-pivot'
+  | 'stage-frame'
+  | 'stage-cancel';
 
 export interface EditorShortcutInput {
   type: string;
@@ -35,12 +40,22 @@ export function resolveEditorShortcutCommand(
   if (!(input.control || input.meta)) {
     if (!stageEdit || input.shift) return null;
     switch (input.key.toLowerCase()) {
-      case 'g':
+      case 'q':
+        return 'stage-select';
+      case 'w':
         return 'stage-move';
-      case 'r':
+      case 'e':
         return 'stage-rotate';
-      case 't':
+      case 'r':
         return 'stage-scale';
+      case 't':
+        return 'stage-orientation';
+      case 'v':
+        return 'stage-pivot';
+      case 'f':
+        return 'stage-frame';
+      case 'escape':
+        return 'stage-cancel';
       default:
         return null;
     }

@@ -117,6 +117,51 @@ describe('Stage viewport widget gesture transport', () => {
       }),
     );
   });
+  it('forwards the snap contract and never falls back to a single-node gesture after group rejection', () => {
+    const h = harness();
+    const snap = { enabled: true, moveStep: 0.25, rotateStepDeg: 15, scaleStep: 0.1 };
+    const config = {
+      configurationId: 'config',
+      routeId: 'lease',
+      projectInstanceId: 'project',
+      recordId: 'hall',
+      revision: 'sha256:' + 'a'.repeat(64),
+      nodePath: ['sprite'],
+      selectionPaths: [['other'], ['sprite']],
+      space: 'world-3d',
+      tool: 'rotate',
+      axis: 'z',
+      hostInput: true,
+      snap,
+    };
+    h.api.setStageEditConfiguration(config);
+    expect(h.ccall.mock.calls.find(([name]) => name.endsWith('_configure'))?.[3]).toEqual(
+      expect.arrayContaining([JSON.stringify(snap)]),
+    );
+    expect(() =>
+      h.api.setStageEditConfiguration({
+        ...config,
+        snap: { ...snap, scaleStep: 0 },
+      }),
+    ).toThrow('Invalid Stage snap settings.');
+    h.ccall.mockImplementation((name) => {
+      if (name.endsWith('_begin_group')) return 0;
+      if (name.endsWith('_pick')) return '["sprite"]';
+      if (name.endsWith('_begin')) return 1;
+      return undefined;
+    });
+    h.api.stagePointerDown(h.event());
+    expect(h.ccall).toHaveBeenCalledWith(
+      'noveltea_viewport_edit_begin_group',
+      'number',
+      ['number', 'number', 'string', 'number'],
+      [0.5, 0.5, 'free', 0],
+    );
+    expect(h.ccall.mock.calls.some(([name]) => name === 'noveltea_viewport_edit_begin')).toBe(
+      false,
+    );
+    expect(h.send).not.toHaveBeenCalled();
+  });
   it('clears unproven releases only after a changed full document is published', () => {
     const h = harness();
     h.configure();

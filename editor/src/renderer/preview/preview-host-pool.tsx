@@ -353,7 +353,8 @@ function PreviewHostSlot({
         (message.type === 'stage-viewport-drag' ||
           message.type === 'stage-viewport-selection' ||
           message.type === 'stage-viewport-drop' ||
-          message.type === 'stage-viewport-hover') &&
+          message.type === 'stage-viewport-hover' ||
+          message.type === 'stage-viewport-shortcut') &&
         host.lease?.mode === 'stage' &&
         host.lease.visible
       )

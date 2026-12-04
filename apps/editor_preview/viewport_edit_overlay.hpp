@@ -42,7 +42,24 @@ enum class WorkspaceCameraAction {
     Look,
     Fly
 };
+struct ViewportSnapConfig {
+    bool enabled = false;
+    float move_step = 8;
+    float rotate_step_degrees = 15;
+    float scale_step = .1f;
+};
+[[nodiscard]] bool valid_snap_config(const ViewportSnapConfig& config);
 [[nodiscard]] core::StageViewOverride fit_canvas_workspace(core::Canvas2D projection);
+// Points are in Stage world coordinates; callers include fallback extents for
+// non-renderable occurrences. Empty input leaves the view unchanged.
+[[nodiscard]] bool frame_workspace(core::StageViewOverride& view, Rect viewport,
+                                   std::span<const Vec3> points);
+[[nodiscard]] std::optional<core::StageViewOverride>
+frame_canvas_selection(const core::MountedStage& stage, const core::CanvasStageOutputFrame& output,
+                       std::span<const core::StageNodeAddress> selection);
+[[nodiscard]] std::optional<core::StageViewOverride>
+frame_world_selection(const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
+                      std::span<const core::StageNodeAddress> selection);
 [[nodiscard]] bool navigate_workspace(core::StageViewOverride& view, Rect viewport,
                                       WorkspaceCameraAction action, Vec3 delta,
                                       std::optional<Vec3> orbit_target = std::nullopt,
@@ -52,6 +69,13 @@ enum class WorkspaceCameraAction {
 // is tied to the currently published focused document and its mounted node.
 class ViewportEditOverlay {
 public:
+    [[nodiscard]] bool set_snap_config(std::optional<ViewportSnapConfig> config)
+    {
+        if (config && !valid_snap_config(*config))
+            return false;
+        m_snap = config;
+        return true;
+    }
     // An authored Stage grants access only to its direct nodes. A standalone
     // Composition grants access only to the one transient root mount.
     explicit ViewportEditOverlay(std::optional<core::CompositionId> composition = std::nullopt)
@@ -150,6 +174,12 @@ public:
         m_resize.reset();
     }
     [[nodiscard]] bool dragging() const noexcept { return !m_drags.empty() || resizing(); }
+    struct Readout {
+        std::string handle;
+        std::string delta_summary;
+        bool local_fallback = false;
+    };
+    [[nodiscard]] std::optional<Readout> readout() const;
     [[nodiscard]] bool local_fallback() const noexcept
     {
         return !m_drags.empty() && m_drags.front().world_frame &&
@@ -167,6 +197,7 @@ public:
     [[nodiscard]] std::optional<CanvasRotationArc> canvas_rotation_arc() const;
 
 private:
+    std::optional<ViewportSnapConfig> m_snap;
     std::optional<core::CompositionId> m_composition_owner;
     struct Released {
         std::string id;
@@ -195,6 +226,7 @@ private:
         bool planar_handle = false;
         std::optional<WorldGestureFrame> world_frame;
         float angle_degrees = 0;
+        float raw_angle_degrees = 0;
         bool grazing_rotation = false;
         std::optional<CanvasRotationArc> arc;
         std::optional<core::AuthoredStageNodeId> arc_camera_source;
@@ -202,7 +234,7 @@ private:
         float previous_canvas_angle = 0;
         std::optional<Vec2> canvas_scale_direction;
     };
-    [[nodiscard]] static bool update_drag(Drag& drag, Vec2 pointer, CanvasModifiers modifiers);
+    [[nodiscard]] bool update_drag(Drag& drag, Vec2 pointer, CanvasModifiers modifiers);
     [[nodiscard]] static core::TransformOverride sample_drag(const Drag& drag);
     [[nodiscard]] static bool changed(const Drag& drag);
     [[nodiscard]] static std::vector<Drag>

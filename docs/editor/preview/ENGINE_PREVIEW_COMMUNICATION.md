@@ -778,9 +778,14 @@ and Animation bounds preserve aspect ratio around the projected point.
 
 Workspace navigation uses view-only camera overrides: middle-drag or Space+drag pans,
 Canvas wheel zoom anchors the point under the cursor, right-drag orbits a World selection, and Shift+right-drag looks
-around. WASD/QE fly movement works when the World viewport has keyboard focus.
-Fit resets a Canvas workspace to its reference canvas with unit zoom and
-zero pan/rotation; World Reset view restores the authored camera. Workspace
+around. WASD/QE Fly movement is owned by a held right mouse button, with Shift
+boost; release, cancellation, blur and visibility loss clear held keys.
+Idle Edit keys Q/W/E/R select tools, T changes orientation, V changes Canvas
+Pivot Edit, F frames selection (or visible nodes), and Escape cancels or clears
+selection. Multi-selection uses a World-oriented Move gesture only.
+Frame fits native evaluated bounds with a 15% inset on each viewport edge;
+Canvas Reset view fits the reference canvas with unit zoom and zero
+pan/rotation, and World Reset view restores the authored camera. Workspace
 camera views follow stable authored camera addresses within
 the same focused Project and Stage across native document generations, so the
 first frame of the replacement (including pre-publication GPU surface
@@ -814,6 +819,14 @@ epoch; pointer leave, gesture takeover, configuration changes, and Preview
 invalidate the epoch immediately. The host's scoped hover-clear input also
 removes native handle highlighting on pointer leave. Applying a cursor updates the DOM style
 without a React render or an Electron main-process request.
+
+The optional snap configuration carries enabled, moveStep, rotateStepDeg,
+and scaleStep (strictly positive finite native floats). Ctrl/Cmd inverts
+snapping for the current sample. The native overlay applies precision,
+quantization, constraints and bounds/scale clamping to the disposable
+gesture. Drag begin and throttled updates carry optional handle, deltaSummary
+and localFallback metadata; the React input surface displays these without
+main-process IPC or an engine text overlay.
 
 `NOVELTEA_ENABLE_EDITOR_VIEWPORT` links the concrete overlay and its WASM exports
 into the editor-preview application, not the player target. Release symbol

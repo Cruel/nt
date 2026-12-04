@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <limits>
+#include <numeric>
 #include <numbers>
 
 namespace noveltea::editor_preview {
@@ -60,6 +62,26 @@ std::optional<Vec3> plane_hit(const core::WorldStageOutputFrame& output, Vec2 po
     return add(ray->origin, mul(ray->direction, t));
 }
 bool finite(Vec3 v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+} // namespace
+
+bool valid_snap_config(const ViewportSnapConfig& config)
+{
+    return std::isfinite(config.move_step) && config.move_step > 0 &&
+           std::isfinite(config.rotate_step_degrees) && config.rotate_step_degrees > 0 &&
+           std::isfinite(config.scale_step) && config.scale_step > 0;
+}
+
+namespace {
+float quantize(float value, float step)
+{
+    // Use double for the ratio so a valid tiny float step cannot overflow.
+    return static_cast<float>(std::round(static_cast<double>(value) / step) * step);
+}
+
+Vec3 quantize(Vec3 value, float step)
+{
+    return {quantize(value.x, step), quantize(value.y, step), quantize(value.z, step)};
+}
 } // namespace
 
 Vec3 authored_euler(core::Quaternion rotation)
@@ -436,6 +458,233 @@ core::StageViewOverride fit_canvas_workspace(core::Canvas2D projection)
 {
     projection.zoom = 1;
     return {projection, core::identity_matrix};
+}
+
+bool frame_workspace(core::StageViewOverride& view, Rect viewport, std::span<const Vec3> points)
+{
+    if (points.empty() || viewport.width <= 0 || viewport.height <= 0 ||
+        !std::ranges::all_of(points, [](Vec3 point) { return finite(point); }))
+        return false;
+    constexpr float interior = .7f; // 15% inset on each edge.
+    auto candidate = view;
+    const auto bounds = [&](const core::Mat4& basis) {
+        auto minimum = core::transform_point(basis, points.front());
+        auto maximum = minimum;
+        for (const auto point : points) {
+            const auto p = core::transform_point(basis, point);
+            minimum = {std::min(minimum.x, p.x), std::min(minimum.y, p.y),
+                       std::min(minimum.z, p.z)};
+            maximum = {std::max(maximum.x, p.x), std::max(maximum.y, p.y),
+                       std::max(maximum.z, p.z)};
+        }
+        return std::pair{minimum, maximum};
+    };
+    if (auto* lens = std::get_if<core::Canvas2D>(&candidate.projection)) {
+        const auto [lo, hi] = bounds(core::identity_matrix);
+        const auto center = mul(add(lo, hi), .5f);
+        const auto extent = sub(hi, lo);
+        lens->zoom = std::min(interior * lens->reference_size.width / std::max(extent.x, .001f),
+                              interior * lens->reference_size.height / std::max(extent.y, .001f));
+        candidate.world = core::identity_matrix;
+        candidate.world[12] = center.x - lens->reference_size.width / 2;
+        candidate.world[13] = center.y - lens->reference_size.height / 2;
+        if (!core::canvas_view_matrix(*lens, candidate.world, viewport, 0, true))
+            return false;
+    } else {
+        const auto matrices =
+            core::camera_matrices(candidate.projection, candidate.world, viewport);
+        auto pose = matrices ? core::inverse_affine(matrices->view) : std::nullopt;
+        if (!pose)
+            return false;
+        (*pose)[12] = (*pose)[13] = (*pose)[14] = 0;
+        const auto basis = core::inverse_affine(*pose);
+        if (!basis)
+            return false;
+        const auto [lo, hi] = bounds(*basis);
+        const auto center = mul(add(lo, hi), .5f);
+        const auto extent = sub(hi, lo);
+        const float aspect = viewport.width / viewport.height;
+        float distance;
+        if (auto* lens = std::get_if<core::Orthographic3D>(&candidate.projection)) {
+            lens->vertical_size = std::max({extent.y, extent.x / aspect, .001f}) / interior;
+            distance = extent.z / 2 + lens->near_clip * 1.05f;
+            lens->far_clip = std::max(lens->far_clip, distance + extent.z / 2 + lens->near_clip);
+        } else {
+            auto& perspective = std::get<core::Perspective3D>(candidate.projection);
+            const float tangent = std::tan(perspective.vertical_fov_degrees / degrees / 2);
+            distance = extent.z / 2 + perspective.near_clip * 1.05f;
+            for (const auto point : points) {
+                const auto p = sub(core::transform_point(*basis, point), center);
+                distance =
+                    std::max(distance, p.z + std::max(std::abs(p.x) / (interior * tangent * aspect),
+                                                      std::abs(p.y) / (interior * tangent)));
+            }
+            perspective.far_clip =
+                std::max(perspective.far_clip, distance + extent.z / 2 + perspective.near_clip);
+        }
+        const auto eye = core::transform_point(*pose, add(center, {0, 0, distance}));
+        candidate.world = *pose;
+        candidate.world[12] = eye.x;
+        candidate.world[13] = eye.y;
+        candidate.world[14] = eye.z;
+        if (!core::camera_matrices(candidate.projection, candidate.world, viewport))
+            return false;
+    }
+    view = std::move(candidate);
+    return true;
+}
+
+namespace {
+bool frame_node(const core::MountedStage& stage, const core::MountedStageNode& node,
+                std::span<const core::StageNodeAddress> selection)
+{
+    return selection.empty() ? core::stage_node_visible(stage, node)
+                             : std::ranges::find(selection, node.key.address) != selection.end();
+}
+
+void append_box(std::vector<Vec3>& points, const core::Mat4& world, Vec3 lo, Vec3 hi)
+{
+    for (int i = 0; i < 8; ++i)
+        points.push_back(core::transform_point(
+            world, {i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z}));
+}
+
+void append_shape(std::vector<Vec3>& points, const core::Mat4& world,
+                  const core::WorldPrimitive& shape)
+{
+    if (const auto* rect = std::get_if<Rect>(&shape))
+        append_box(points, world, {rect->x, rect->y, 0},
+                   {rect->x + rect->width, rect->y + rect->height, 0});
+    else {
+        const auto& box = std::get<core::InputBox>(shape);
+        append_box(points, world, box.minimum, box.maximum);
+    }
+}
+
+void ensure_extent(std::vector<Vec3>& points, const core::EvaluatedStageNode& pose, float radius,
+                   bool canvas)
+{
+    if (!points.empty()) {
+        const auto first = points.front();
+        if (std::ranges::any_of(points, [&](Vec3 p) {
+                return std::abs(p.x - first.x) > 1e-5f || std::abs(p.y - first.y) > 1e-5f ||
+                       (!canvas && std::abs(p.z - first.z) > 1e-5f);
+            }))
+            return;
+    }
+    const auto center = core::transform_point(pose.transform.world, pose.transform.local.pivot);
+    const Vec3 half{radius, radius, canvas ? 0.f : radius};
+    append_box(points, core::identity_matrix, sub(center, half), add(center, half));
+}
+} // namespace
+
+std::optional<core::StageViewOverride>
+frame_canvas_selection(const core::MountedStage& stage, const core::CanvasStageOutputFrame& output,
+                       std::span<const core::StageNodeAddress> selection)
+{
+    struct Point {
+        Vec3 world;
+        float parallax;
+        float zoom_factor;
+    };
+    std::vector<Point> points;
+    const auto& lens = output.projection;
+    for (const auto& node : stage.nodes) {
+        if (!frame_node(stage, node, selection))
+            continue;
+        const auto pose = std::ranges::find(output.evaluated_nodes, node.occurrence,
+                                            &core::EvaluatedStageNode::occurrence);
+        if (pose == output.evaluated_nodes.end())
+            continue;
+        std::vector<Vec3> extent;
+        for (const auto& draw : output.sprites) {
+            if (draw.node != node.occurrence || !draw.visual.base_visible)
+                continue;
+            const auto view = core::canvas_view_matrix(lens, output.camera_world, output.viewport,
+                                                       draw.canvas.zpos, draw.canvas.zzoom);
+            const auto inverse = view ? core::inverse_affine(*view) : std::nullopt;
+            if (inverse)
+                for (const auto p : draw.corners)
+                    extent.push_back(core::transform_point(*inverse, {p.x, p.y, 0}));
+        }
+        if (node.canvas_bounds)
+            append_shape(extent, pose->transform.world, *node.canvas_bounds);
+        for (const auto& attachment : node.attachments)
+            if (const auto* region = std::get_if<core::InputRegion>(&attachment))
+                append_shape(extent, pose->transform.world, region->shape);
+        ensure_extent(extent, *pose, 64, true);
+        const float parallax = lens.parallax_reference_distance /
+                               (lens.parallax_reference_distance + node.canvas.zpos);
+        if (!std::isfinite(parallax) || parallax <= 0)
+            return std::nullopt;
+        for (const auto p : extent)
+            points.push_back({p, parallax, node.canvas.zzoom ? 1.f : parallax});
+    }
+    if (points.empty())
+        return std::nullopt;
+    // Each projected point imposes an interval on camera pan for a given
+    // zoom. Intersect intervals, including nodes on different parallax planes.
+    const auto feasible = [&](float zoom) -> std::optional<Vec2> {
+        float min_x = -std::numeric_limits<float>::infinity(), min_y = min_x;
+        float max_x = -min_x, max_y = max_x;
+        for (const auto& p : points) {
+            const float x = (p.world.x - lens.reference_size.width / 2) / p.parallax;
+            const float y = (p.world.y - lens.reference_size.height / 2) / p.parallax;
+            const float factor = .35f / (zoom * p.zoom_factor * p.parallax);
+            min_x = std::max(min_x, x - lens.reference_size.width * factor);
+            max_x = std::min(max_x, x + lens.reference_size.width * factor);
+            min_y = std::max(min_y, y - lens.reference_size.height * factor);
+            max_y = std::min(max_y, y + lens.reference_size.height * factor);
+        }
+        if (min_x > max_x || min_y > max_y)
+            return std::nullopt;
+        return Vec2{std::midpoint(min_x, max_x), std::midpoint(min_y, max_y)};
+    };
+    float low = 0, high = 64;
+    for (int i = 0; i < 48; ++i) {
+        const auto middle = std::midpoint(low, high);
+        if (feasible(middle))
+            low = middle;
+        else
+            high = middle;
+    }
+    const auto center = feasible(low);
+    if (!center || low <= 0)
+        return std::nullopt;
+    auto projection = lens;
+    projection.zoom = low;
+    auto world = core::identity_matrix;
+    world[12] = center->x;
+    world[13] = center->y;
+    if (!core::canvas_view_matrix(projection, world, output.viewport, 0, true))
+        return std::nullopt;
+    return core::StageViewOverride{projection, world};
+}
+
+std::optional<core::StageViewOverride>
+frame_world_selection(const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
+                      std::span<const core::StageNodeAddress> selection)
+{
+    std::vector<Vec3> points;
+    for (const auto& node : stage.nodes) {
+        if (!frame_node(stage, node, selection))
+            continue;
+        const auto pose = std::ranges::find(output.evaluated_nodes, node.occurrence,
+                                            &core::EvaluatedStageNode::occurrence);
+        if (pose == output.evaluated_nodes.end())
+            continue;
+        std::vector<Vec3> extent;
+        for (const auto& draw : output.draws)
+            if (draw.node == node.occurrence)
+                append_shape(extent, draw.world, draw.shape);
+        for (const auto& attachment : node.attachments)
+            if (const auto* region = std::get_if<core::InputRegion>(&attachment))
+                append_shape(extent, pose->transform.world, region->shape);
+        ensure_extent(extent, *pose, 1, false);
+        points.insert(points.end(), extent.begin(), extent.end());
+    }
+    core::StageViewOverride view{output.projection, output.camera_world};
+    return frame_workspace(view, output.viewport, points) ? std::optional{view} : std::nullopt;
 }
 
 bool navigate_workspace(core::StageViewOverride& view, Rect viewport, WorkspaceCameraAction action,
@@ -991,6 +1240,37 @@ bool ViewportEditOverlay::begin_world_group_move(
     return dragging();
 }
 
+std::optional<ViewportEditOverlay::Readout> ViewportEditOverlay::readout() const
+{
+    char summary[192];
+    if (m_resize) {
+        const auto& r = m_resize->sample.bounds;
+        std::snprintf(summary, sizeof(summary), "%.2f × %.2f", r.width, r.height);
+        return Readout{"Resize", summary, false};
+    }
+    if (m_drags.empty())
+        return std::nullopt;
+    const auto& d = m_drags.front();
+    const auto operation = d.world_frame ? d.world_frame->operation : d.operation;
+    constexpr std::array axes{"Free", "X", "Y", "Z", "XY", "XZ", "YZ", "View"};
+    constexpr std::array tools{"Select", "Move", "Rotate", "Scale", "Pivot"};
+    auto handle = std::string(tools[static_cast<int>(operation.tool)]) + " · " +
+                  axes[static_cast<int>(operation.axis)];
+    if (operation.tool == EditTool::Rotate)
+        std::snprintf(summary, sizeof(summary), "%+.2f°", d.angle_degrees);
+    else if (operation.tool == EditTool::Scale) {
+        const auto s = d.move.scale.value_or(d.original_transform.scale);
+        std::snprintf(summary, sizeof(summary), "%.3f / %.3f / %.3f", s.x, s.y, s.z);
+    } else {
+        const auto v =
+            operation.tool == EditTool::Pivot
+                ? sub(d.move.pivot.value_or(d.original_transform.pivot), d.original_transform.pivot)
+                : core::transform_vector(d.parent_world, sub(d.move.position, d.original));
+        std::snprintf(summary, sizeof(summary), "%+.2f / %+.2f / %+.2f", v.x, v.y, v.z);
+    }
+    return Readout{std::move(handle), summary, local_fallback()};
+}
+
 bool ViewportEditOverlay::update(Vec2 pointer, std::uint64_t generation, CanvasModifiers modifiers)
 {
     if (m_resize) {
@@ -998,9 +1278,12 @@ bool ViewportEditOverlay::update(Vec2 pointer, std::uint64_t generation, CanvasM
             cancel();
             return false;
         }
-        const auto delta = core::transform_vector(
+        auto delta = core::transform_vector(
             m_resize->reference_to_local,
             {pointer.x - m_resize->start.x, pointer.y - m_resize->start.y, 0});
+        const auto snap = m_snap.value_or(ViewportSnapConfig{false, 8, 15, .1f});
+        if (snap.enabled != modifiers.ctrl_or_cmd && !m_resize->normalized)
+            delta = quantize(delta, snap.move_step);
         const auto bounds = resize_canvas_rect(m_resize->original, m_resize->corner,
                                                {delta.x, delta.y}, m_resize->normalized, modifiers);
         if (!bounds)
@@ -1044,6 +1327,10 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer, CanvasModifiers mod
     const auto dy = pointer.y - d.start.y;
     if (!std::isfinite(dx) || !std::isfinite(dy) || d.viewport_height <= 0)
         return false;
+    const auto snap = m_snap.value_or(ViewportSnapConfig{false, d.world ? .25f : 8.f, 15, .1f});
+    const bool snapping = snap.enabled != modifiers.ctrl_or_cmd;
+    const bool fine = modifiers.shift && (d.operation.tool == EditTool::Rotate ||
+                                          (d.world && d.operation.axis != EditAxis::Free));
     if (d.operation.compensated_pivot) {
         if (d.world)
             return false;
@@ -1110,9 +1397,17 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer, CanvasModifiers mod
                     return true;
                 const float principal =
                     std::atan2(dot(world_axis, cross(*a, *b)), dot(*a, *b)) * degrees;
-                angle = d.angle_degrees + std::remainder(principal - d.angle_degrees, 360.f);
+                angle =
+                    d.raw_angle_degrees + std::remainder(principal - d.raw_angle_degrees, 360.f);
             }
         }
+        d.raw_angle_degrees = angle;
+        if (fine)
+            angle *= .1f;
+        if (snapping)
+            angle = quantize(angle, snap.rotate_step_degrees);
+        if (d.arc)
+            d.arc->radians = angle / degrees;
         d.angle_degrees = angle;
         if (d.world_frame && d.world_frame->operation.orientation == EditOrientation::World) {
             const auto half = angle / degrees / 2;
@@ -1154,8 +1449,10 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer, CanvasModifiers mod
                     return false;
                 factor = dot(current, initial) / length;
             }
-            factor = std::clamp(factor, 1e-4f, 1e4f);
         }
+        if (fine)
+            factor = 1 + (factor - 1) * .1f;
+        factor = std::clamp(factor, 1e-4f, 1e4f);
         auto scale = d.original_transform.scale;
         const auto axis = d.world_frame ? d.world_frame->local_scale_axis : d.operation.axis;
         if (axis == EditAxis::Free || axis == EditAxis::X || axis == EditAxis::XY ||
@@ -1167,18 +1464,21 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer, CanvasModifiers mod
         if (!d.planar_handle && ((d.world && axis == EditAxis::Free) || axis == EditAxis::Z ||
                                  axis == EditAxis::XZ || axis == EditAxis::YZ))
             scale.z *= factor;
-        const auto clamp_axis = [](float value) {
-            return std::copysign(std::max(std::abs(value), 1e-6f), value);
+        const auto clamp_axis = [&](float value, float original) {
+            if (snapping)
+                value = original + quantize(value - original, snap.scale_step);
+            const auto sign = std::copysign(1.f, original);
+            return sign * std::max(sign * value, 1e-6f);
         };
         if (axis == EditAxis::Free || axis == EditAxis::X || axis == EditAxis::XY ||
             axis == EditAxis::XZ)
-            scale.x = clamp_axis(scale.x);
+            scale.x = clamp_axis(scale.x, d.original_transform.scale.x);
         if (axis == EditAxis::Free || axis == EditAxis::Y || axis == EditAxis::XY ||
             axis == EditAxis::YZ)
-            scale.y = clamp_axis(scale.y);
+            scale.y = clamp_axis(scale.y, d.original_transform.scale.y);
         if (!d.planar_handle && ((d.world && axis == EditAxis::Free) || axis == EditAxis::Z ||
                                  axis == EditAxis::XZ || axis == EditAxis::YZ))
-            scale.z = clamp_axis(scale.z);
+            scale.z = clamp_axis(scale.z, d.original_transform.scale.z);
         if (!finite(scale) || !core::local_matrix(core::Transform{.scale = scale}))
             return false;
         d.move.scale = scale;
@@ -1215,23 +1515,49 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer, CanvasModifiers mod
                     d.reference_to_parent,
                     mul(axis, dot(sub(*hit, d.initial_hit), projected) / length));
         }
-    } else {
+    } else
         delta = core::transform_vector(d.reference_to_parent, {dx, dy, 0});
-        if (d.operation.tool != EditTool::Pivot &&
-            (d.operation.axis != EditAxis::Free || modifiers.shift)) {
-            auto world_delta = core::transform_vector(d.reference_to_world, {dx, dy, 0});
-            const auto axis = d.operation.axis != EditAxis::Free ? d.operation.axis
-                              : std::abs(world_delta.x) >= std::abs(world_delta.y) ? EditAxis::X
-                                                                                   : EditAxis::Y;
-            if (axis == EditAxis::X)
-                world_delta.y = 0;
-            if (axis == EditAxis::Y)
-                world_delta.x = 0;
-            auto inverse = core::inverse_affine(d.parent_world);
-            if (!inverse)
+    if (fine)
+        delta = mul(delta, .1f);
+    if (d.operation.tool != EditTool::Pivot &&
+        (snapping || (!d.world && (d.operation.axis != EditAxis::Free || modifiers.shift)))) {
+        const auto local = d.world_frame
+                               ? d.world_frame->operation.orientation == EditOrientation::Local
+                               : d.operation.orientation == EditOrientation::Local;
+        auto basis = core::identity_matrix;
+        if (local) {
+            const auto rotation =
+                core::local_matrix(core::Transform{.rotation = d.original_transform.rotation});
+            if (!rotation)
                 return false;
-            delta = core::transform_vector(*inverse, world_delta);
+            basis = core::multiply(d.parent_world, *rotation);
+            for (int i = 0; i < 3; ++i) {
+                const auto v = normalized({basis[i * 4], basis[i * 4 + 1], basis[i * 4 + 2]});
+                if (!v)
+                    return false;
+                basis[i * 4] = v->x;
+                basis[i * 4 + 1] = v->y;
+                basis[i * 4 + 2] = v->z;
+            }
         }
+        const auto inverse_basis = core::inverse_affine(basis);
+        const auto inverse_parent = core::inverse_affine(d.parent_world);
+        if (!inverse_basis || !inverse_parent)
+            return false;
+        auto components =
+            core::transform_vector(*inverse_basis, core::transform_vector(d.parent_world, delta));
+        if (snapping)
+            components = quantize(components, snap.move_step);
+        auto axis = d.operation.axis;
+        if (!d.world && axis == EditAxis::Free && modifiers.shift)
+            axis = std::abs(components.x) >= std::abs(components.y) ? EditAxis::X : EditAxis::Y;
+        if (axis == EditAxis::X || axis == EditAxis::XZ || axis == EditAxis::Z)
+            components.y = 0;
+        if (axis == EditAxis::Y || axis == EditAxis::YZ || axis == EditAxis::Z)
+            components.x = 0;
+        if (!d.world || axis == EditAxis::X || axis == EditAxis::Y || axis == EditAxis::XY)
+            components.z = 0;
+        delta = core::transform_vector(*inverse_parent, core::transform_vector(basis, components));
     }
     if (d.operation.tool == EditTool::Pivot) {
         const auto local = core::local_matrix(d.original_transform);

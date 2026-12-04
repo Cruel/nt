@@ -9,10 +9,12 @@ import {
 import { useCommandStore } from '@/commands/command-store';
 import { measureProjectEdit } from '@/commands/project-edit-timings';
 import type { AppliedPreviewDocumentResult } from '../../../shared/focused-preview-contracts';
-import type {
-  StageViewportEditConfig,
-  ViewportBounds,
-  ViewportTransform,
+import {
+  defaultStageViewportSnap,
+  isStageViewportSnapConfig,
+  type StageViewportEditConfig,
+  type ViewportBounds,
+  type ViewportTransform,
 } from '../../../shared/preview-protocol';
 import { useProjectStore } from '@/project/project-store';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
@@ -98,27 +100,12 @@ export function StageEditor({
   const [orientation, setOrientation] =
     useState<NonNullable<StageViewportEditConfig['orientation']>>('world');
   const [pivotEdit, setPivotEdit] = useState(false);
-  useEffect(() => {
-    if (!edit) return;
-    const handle = (event: Event) => {
-      const { tabId, tool: requested } = (event as CustomEvent<{ tabId: string; tool: unknown }>)
-        .detail;
-      if (
-        tabId !== tab.id ||
-        (requested !== 'select' &&
-          requested !== 'move' &&
-          requested !== 'rotate' &&
-          requested !== 'scale' &&
-          requested !== 'pivot')
-      )
-        return;
-      setTool(requested);
-      setAxis('free');
-      setPivotEdit(false);
-    };
-    window.addEventListener('noveltea:stage-tool', handle);
-    return () => window.removeEventListener('noveltea:stage-tool', handle);
-  }, [edit, tab.id]);
+  const [snapBySpace, setSnapBySpace] = useState(() => ({
+    'canvas-2d': defaultStageViewportSnap('canvas-2d'),
+    'world-3d': defaultStageViewportSnap('world-3d'),
+  }));
+  const snapSpace = space ?? 'canvas-2d';
+  const snap = snapBySpace[snapSpace];
   const [error, setError] = useState<string | null>(null);
   const projectRevision = useProjectStore((state) => state.projectRevision);
   const projectInstanceId = useProjectStore((state) => state.projectInstanceId);
@@ -231,7 +218,41 @@ export function StageEditor({
     (collection === 'stages' &&
       !!selection?.compositionId &&
       !!resolveMountedInputHandle(project, stageId, JSON.parse(selection.key), 'pivot'));
-  const viewportTool = tool === 'pivot' && !rawPivotEligible ? 'select' : tool;
+  const multiple = selectedKeys.length > 1;
+  const singleTool = tool === 'pivot' && !rawPivotEligible ? 'select' : tool;
+  const viewportTool = multiple ? 'move' : singleTool;
+  useEffect(() => {
+    if (!edit) return;
+    const handle = (event: Event) => {
+      const { tabId, tool: requested } = (event as CustomEvent<{ tabId: string; tool: unknown }>)
+        .detail;
+      if (tabId !== tab.id) return;
+      if (selectedKeysRef.current.length > 1) return;
+      if (requested === 'orientation') {
+        setOrientation((value) => (value === 'world' ? 'local' : 'world'));
+        return;
+      }
+      if (requested === 'pivot') {
+        if (pivotEligible) {
+          setPivotEdit((value) => !value);
+          setAxis('free');
+        }
+        return;
+      }
+      if (
+        requested !== 'select' &&
+        requested !== 'move' &&
+        requested !== 'rotate' &&
+        requested !== 'scale'
+      )
+        return;
+      setTool(requested);
+      setAxis('free');
+      setPivotEdit(false);
+    };
+    window.addEventListener('noveltea:stage-tool', handle);
+    return () => window.removeEventListener('noveltea:stage-tool', handle);
+  }, [edit, tab.id, pivotEligible]);
   const layersRef = useRef(layers);
   layersRef.current = layers;
   const readout = selectedKey
@@ -282,6 +303,15 @@ export function StageEditor({
       const configuration = configRef.current;
       if (disposed || !configuration || event.configurationId !== configuration.configurationId)
         return;
+      if (event.type === 'stage-viewport-shortcut') {
+        if (!active)
+          window.dispatchEvent(
+            new CustomEvent('noveltea:stage-tool', {
+              detail: { tabId: tab.id, tool: event.tool },
+            }),
+          );
+        return;
+      }
       if (event.type === 'stage-viewport-drop') {
         if (collection !== 'stages') return;
         const proof = proofRef.current;
@@ -419,7 +449,7 @@ export function StageEditor({
       setActiveReadout(null);
       void lease.send((controller) => controller.setStageViewportEdit(null)).catch(() => undefined);
     };
-  }, [edit, lease, projectInstanceId, selectNodes, stageId, collection, space, inputs]);
+  }, [edit, lease, projectInstanceId, selectNodes, stageId, collection, space, inputs, tab.id]);
   useEffect(() => {
     if (
       !edit ||
@@ -436,12 +466,13 @@ export function StageEditor({
     const previous = configRef.current;
     if (
       previous &&
-      previous.tool === viewportTool &&
+      previous.tool === singleTool &&
       previous.pivotEdit === pivotEnabled &&
       previous.axis === axis &&
       previous.space === space &&
       previous.showGrid === (space === 'world-3d' ? showGrid : undefined) &&
       previous.orientation === orientation &&
+      previous.snap === snap &&
       configuredSelectionEpoch.current === selectionEpoch
     )
       return;
@@ -460,10 +491,11 @@ export function StageEditor({
       space,
       ...(space === 'world-3d' ? { showGrid } : {}),
       revision: proof.result.revision,
-      tool: viewportTool,
+      tool: singleTool,
       axis,
       orientation,
       pivotEdit: pivotEnabled,
+      snap,
       selectionPath,
       ...(selectedKeysRef.current.length > 1
         ? {
@@ -533,11 +565,13 @@ export function StageEditor({
     composition,
     collection,
     workingRevision,
+    singleTool,
     viewportTool,
     axis,
     showGrid,
     orientation,
     pivotEnabled,
+    snap,
   ]);
   if (!stage || !space)
     return (
@@ -572,7 +606,7 @@ export function StageEditor({
                   onClick={() => setShowGrid((value) => !value)}
                   className="rounded px-2 py-1 aria-pressed:bg-accent"
                 >
-                  Grid
+                  XZ Grid
                 </button>
               )}
               {(['select', 'move', 'rotate', 'scale', 'pivot'] as const)
@@ -581,8 +615,10 @@ export function StageEditor({
                   <button
                     key={value}
                     type="button"
+                    disabled={multiple && value !== 'move'}
                     aria-pressed={!pivotEnabled && viewportTool === value}
                     onClick={() => {
+                      if (multiple) return;
                       setTool(value);
                       setAxis('free');
                       setPivotEdit(false);
@@ -592,17 +628,16 @@ export function StageEditor({
                     {value}
                   </button>
                 ))}
-              {space === 'world-3d' && (
-                <select
-                  aria-label="Manipulation orientation"
-                  value={orientation}
-                  onChange={(event) => setOrientation(event.target.value as typeof orientation)}
-                  className="rounded bg-background px-1 py-1"
-                >
-                  <option value="world">World</option>
-                  <option value="local">Local</option>
-                </select>
-              )}
+              <select
+                aria-label="Manipulation orientation"
+                disabled={multiple}
+                value={multiple ? 'world' : orientation}
+                onChange={(event) => setOrientation(event.target.value as typeof orientation)}
+                className="rounded bg-background px-1 py-1"
+              >
+                <option value="world">World</option>
+                <option value="local">Local</option>
+              </select>
               {space === 'canvas-2d' && (
                 <button
                   type="button"
@@ -619,16 +654,17 @@ export function StageEditor({
               )}
               <select
                 aria-label="Manipulation axis"
-                value={axis}
+                disabled={multiple}
+                value={multiple ? 'free' : axis}
                 onChange={(event) => setAxis(event.target.value as typeof axis)}
                 className="rounded bg-background px-1 py-1"
               >
-                <option value="free">{tool === 'rotate' ? 'Z' : 'Free'}</option>
+                <option value="free">{viewportTool === 'rotate' ? 'Z' : 'Free'}</option>
                 {(['x', 'y', 'z'] as const)
                   .filter((value) =>
                     space === 'world-3d'
                       ? selectedHandle?.dimensions !== 2 || value !== 'z'
-                      : tool === 'rotate'
+                      : viewportTool === 'rotate'
                         ? value === 'z'
                         : value !== 'z',
                   )
@@ -640,6 +676,63 @@ export function StageEditor({
               </select>
               <button
                 type="button"
+                aria-pressed={snap.enabled}
+                className="rounded px-2 py-1 aria-pressed:bg-accent"
+                onClick={() =>
+                  setSnapBySpace((previous) => ({
+                    ...previous,
+                    [snapSpace]: { ...previous[snapSpace], enabled: !previous[snapSpace].enabled },
+                  }))
+                }
+              >
+                Snap
+              </button>
+              {snap.enabled &&
+                (
+                  [
+                    ['moveStep', 'Move snap step'],
+                    ['rotateStepDeg', 'Rotate snap step (degrees)'],
+                    ['scaleStep', 'Scale snap step'],
+                  ] as const
+                ).map(([field, label]) => (
+                  <input
+                    key={field}
+                    type="number"
+                    aria-label={label}
+                    title={label}
+                    className="w-16 rounded bg-background px-1 py-1"
+                    step="any"
+                    value={snap[field]}
+                    onChange={(event) => {
+                      const next = { ...snap, [field]: event.currentTarget.valueAsNumber };
+                      if (isStageViewportSnapConfig(next))
+                        setSnapBySpace((previous) => ({ ...previous, [snapSpace]: next }));
+                    }}
+                  />
+                ))}
+              <button
+                type="button"
+                className="rounded px-2 py-1"
+                title="Frame selection (F)"
+                onClick={() => {
+                  const configuration = configRef.current;
+                  if (lease && configuration)
+                    void lease
+                      .send((controller) => {
+                        controller.sendStageInput({
+                          kind: 'frame',
+                          configurationId: configuration.configurationId,
+                          routeId: configuration.routeId,
+                        });
+                        return Promise.resolve();
+                      })
+                      .catch(() => undefined);
+                }}
+              >
+                Frame
+              </button>
+              <button
+                type="button"
                 className="rounded px-2 py-1"
                 title={space === 'canvas-2d' ? 'Fit reference canvas' : 'Reset workspace camera'}
                 onClick={() => {
@@ -649,7 +742,7 @@ export function StageEditor({
                       .catch(() => undefined);
                 }}
               >
-                {space === 'canvas-2d' ? 'Fit' : 'Reset view'}
+                Reset view
               </button>
             </>
           )}
@@ -697,7 +790,7 @@ export function StageEditor({
               className="block w-full truncate rounded py-1 text-left text-xs hover:bg-muted aria-pressed:bg-accent"
               style={{ paddingLeft: `${4 + layer.depth * 12}px` }}
               onClick={(event) =>
-                event.shiftKey && space === 'canvas-2d'
+                event.shiftKey
                   ? selectNodes(
                       selectedKeys.includes(layer.key)
                         ? selectedKeys.filter((key) => key !== layer.key)
@@ -745,12 +838,13 @@ export function StageEditor({
           />
           {edit && (
             <div className="px-2 py-1 text-xs text-muted-foreground">
-              G / R / T: tools · Middle-drag: pan · Wheel: zoom
+              Q / W / E / R: tools · T: orientation · F: frame · Esc: cancel / clear · Middle-drag:
+              pan · Wheel: zoom
               {space === 'canvas-2d'
-                ? ' · Shift+click: toggle selection · Shift+drag: constrain · Alt+resize: symmetric · Drag empty space: marquee · Space+drag: pan'
+                ? ' · V: Pivot Edit · Shift+click: toggle selection · Shift+drag: constrain · Alt+resize: symmetric · Drag empty space: marquee · Space+drag: pan'
                 : ''}
               {space === 'world-3d'
-                ? ' · Right-drag: orbit · Shift+right-drag: look · WASD/QE: fly (viewport focused)'
+                ? ' · Right-drag: orbit · Shift+right-drag: look · Hold right mouse + WASD/QE: fly'
                 : ''}
             </div>
           )}

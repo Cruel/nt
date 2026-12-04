@@ -629,6 +629,52 @@ TEST_CASE("Native viewport move is a disposable parent-local transform", "[viewp
           Approx(output.value().sprites.front().corners[0].y));
 }
 
+TEST_CASE("Canvas move snaps in world and local frames before dominant-axis lock",
+          "[viewport-edit]")
+{
+    using noveltea::editor_preview::EditOrientation;
+    using noveltea::editor_preview::valid_snap_config;
+    using noveltea::editor_preview::ViewportSnapConfig;
+    Fixture fixture;
+    const auto& snapshot = fixture.occurrences.snapshot();
+    const auto& stage = snapshot.stages.front();
+    const Rect viewport{0, 0, 100, 100};
+    const auto output = evaluate_canvas_output(stage, snapshot.outputs.front(), viewport, {});
+    REQUIRE(output);
+    const auto* child = fixture.occurrences.resolve(fixture.child);
+    REQUIRE(child);
+    ViewportEditOverlay overlay;
+    CHECK_FALSE(valid_snap_config({true, 0, 15, .1f}));
+    CHECK_FALSE(valid_snap_config({true, 8, -1, .1f}));
+    CHECK_FALSE(valid_snap_config({true, 8, 15, std::numeric_limits<float>::infinity()}));
+    REQUIRE(overlay.set_snap_config(ViewportSnapConfig{true, 8, 15, .1f}));
+    const auto check_displacement = [&](float x, float y) {
+        const auto moved = evaluate_canvas_output(stage, snapshot.outputs.front(), viewport, {}, {},
+                                                  overlay.samples(7));
+        REQUIRE(moved);
+        CHECK(moved.value().sprites.front().corners[0].x -
+                  output.value().sprites.front().corners[0].x ==
+              Approx(x).margin(.001));
+        CHECK(moved.value().sprites.front().corners[0].y -
+                  output.value().sprites.front().corners[0].y ==
+              Approx(y).margin(.001));
+    };
+    REQUIRE(overlay.begin_canvas_move(stage, output.value(), child->occurrence, {50, 50}, 7));
+    REQUIRE(overlay.update({70, 62}, 7));
+    check_displacement(16, 16);
+    REQUIRE(overlay.update({70, 62}, 7, {false, false, true}));
+    check_displacement(20, 12);
+    REQUIRE(overlay.update({70, 62}, 7, {true, false, false}));
+    check_displacement(16, 0);
+    REQUIRE(overlay.readout());
+    CHECK(overlay.readout()->handle == "Move · Free");
+    overlay.cancel();
+    REQUIRE(overlay.begin_canvas_move(stage, output.value(), child->occurrence, {50, 50}, 7,
+                                      {EditTool::Move, EditAxis::X, EditOrientation::Local}));
+    REQUIRE(overlay.update({70, 62}, 7));
+    check_displacement(0, 16);
+}
+
 TEST_CASE("Native viewport rejects inherited, canceled and superseded moves", "[viewport-edit]")
 {
     Fixture fixture;
@@ -1306,6 +1352,15 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
     CHECK(moved->x == Approx(1));
     CHECK(moved->y == Approx(1));
     CHECK(moved->z == Approx(0));
+    REQUIRE(
+        overlay.set_snap_config(noveltea::editor_preview::ViewportSnapConfig{true, .25f, 15, .1f}));
+    REQUIRE(overlay.update({210, 90}, 1));
+    CHECK(overlay.samples(1).at(node->occurrence).position->x == Approx(1.25f));
+    REQUIRE(overlay.update({204, 96}, 1, {.shift = true}));
+    CHECK(overlay.samples(1).at(node->occurrence).position->x == Approx(0));
+    REQUIRE(overlay.update({204, 96}, 1, {.shift = true, .ctrl_or_cmd = true}));
+    CHECK(overlay.samples(1).at(node->occurrence).position->x == Approx(.1f));
+    REQUIRE(overlay.set_snap_config(std::nullopt));
     overlay.cancel();
     REQUIRE(
         overlay.begin_world_move(stage, frame, node->occurrence, {202, 150}, 2,
@@ -1393,6 +1448,40 @@ TEST_CASE("Workspace cameras are view-only and orbit around a fixed target", "[v
     const auto before_fly = world_camera.world;
     REQUIRE(navigate_workspace(world_camera, viewport, WorkspaceCameraAction::Fly, {0, 0, -1}));
     CHECK(world_camera.world != before_fly);
+}
+
+TEST_CASE("Frame selection fits points behind the camera with a fifteen percent inset",
+          "[viewport-edit]")
+{
+    const Rect viewport{0, 0, 200, 100};
+    const std::array<Vec3, 2> points{{{20, 10, 50}, {60, 30, 60}}};
+    using noveltea::editor_preview::frame_workspace;
+    for (CameraProjection projection :
+         {CameraProjection{Perspective3D{}}, CameraProjection{Orthographic3D{}}}) {
+        StageViewOverride camera{projection, identity_matrix};
+        REQUIRE(frame_workspace(camera, viewport, points));
+        const auto matrices = camera_matrices(camera.projection, camera.world, viewport);
+        REQUIRE(matrices);
+        for (auto point : points) {
+            const auto in_view = transform_point(matrices->view, point);
+            CHECK(in_view.z < -.1f);
+            const auto clip = transform_point(matrices->projection, in_view);
+            const auto w = matrices->projection[3] * in_view.x +
+                           matrices->projection[7] * in_view.y +
+                           matrices->projection[11] * in_view.z + matrices->projection[15];
+            REQUIRE(w > 0);
+            CHECK(std::abs(clip.x / w) <= .701f);
+            CHECK(std::abs(clip.y / w) <= .701f);
+        }
+    }
+    StageViewOverride canvas{Canvas2D{.reference_size = {100, 100}}, identity_matrix};
+    REQUIRE(frame_workspace(canvas, viewport, points));
+    const auto view =
+        canvas_view_matrix(std::get<Canvas2D>(canvas.projection), canvas.world, viewport, 0, true);
+    REQUIRE(view);
+    CHECK(transform_point(*view, {20, 10, 0}).x == Approx(30));
+    CHECK(transform_point(*view, {60, 30, 0}).x == Approx(170));
+    CHECK_FALSE(frame_workspace(canvas, viewport, {}));
 }
 
 TEST_CASE("An authored Camera can move without moving its workspace lens", "[viewport-edit]")

@@ -38,6 +38,13 @@ struct Marquee {
 std::optional<Marquee> marquee;
 std::optional<std::uint64_t> configured_generation;
 EditOperation selected_operation;
+EditOperation effective_operation()
+{
+    if (selected_addresses.size() > 1)
+        return {.tool = EditTool::Move, .orientation = EditOrientation::World};
+    return selected_operation;
+}
+bool effective_pivot_edit() { return pivot_edit && selected_addresses.size() == 1; }
 struct GizmoHover {
     core::StageMountKey stage;
     core::StageOccurrenceId camera;
@@ -262,7 +269,7 @@ std::vector<AxisHandle> axis_handles(const RealizedStageOutput& output,
         if (operation.axis != EditAxis::Free && operation.axis != axis)
             continue;
         Vec3 direction{i == 0 ? 1.0f : 0, i == 1 ? 1.0f : 0, i == 2 ? 1.0f : 0};
-        if (operation.tool != EditTool::Move)
+        if (operation.tool != EditTool::Move || operation.orientation == EditOrientation::Local)
             direction = core::transform_vector(pose->transform.world, direction);
         if (operation.tool == EditTool::Pivot)
             direction = {-direction.x, -direction.y, -direction.z};
@@ -358,7 +365,7 @@ std::vector<GizmoHandle> selected_world_gizmo(const core::MountedStage& stage,
     }
     const auto count = static_cast<float>(selected_addresses.size());
     centroid = {centroid.x / count, centroid.y / count, centroid.z / count};
-    auto operation = selected_operation;
+    auto operation = effective_operation();
     operation.reference_radius =
         36.f * EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
     if (selected_addresses.size() > 1) {
@@ -709,11 +716,11 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                 continue;
             const bool writable = overlay.writable(*stage, *node);
             const bool transformable =
-                is_selected &&
-                overlay.can_transform(*stage, *node,
-                                      !output.world && pivot_edit ? compensated_pivot_operation()
-                                                                  : selected_operation,
-                                      &frame.ambient_samples.eval);
+                is_selected && overlay.can_transform(*stage, *node,
+                                                     !output.world && effective_pivot_edit()
+                                                         ? compensated_pivot_operation()
+                                                         : effective_operation(),
+                                                     &frame.ambient_samples.eval);
             const Color color = !is_selected && !is_hovered ? (entry.authoring_layout_placeholder
                                                                    ? Color{.75f, .55f, 1, .9f}
                                                                    : Color{.65f, .65f, .7f, .7f})
@@ -975,7 +982,8 @@ bool update(float x, float y, unsigned modifiers)
     const auto view = EngineTooling::focused_stage_view(*g_engine);
     const auto point = EngineTooling::focused_stage_reference_point(*g_engine, {x, y}, true);
     if (!view || !point || view->generation != *generation ||
-        !overlay.update(*point, *generation, {(modifiers & 1u) != 0, (modifiers & 2u) != 0}) ||
+        !overlay.update(*point, *generation,
+                        {(modifiers & 1u) != 0, (modifiers & 2u) != 0, (modifiers & 4u) != 0}) ||
         !apply_workspace(*generation)) {
         cancel();
         return false;
@@ -995,12 +1003,13 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
                                                           const char* selection, const char* tool,
                                                           const char* axis, const char* lease,
                                                           const char* orientation, int grid_enabled,
-                                                          int pivot)
+                                                          int pivot, const char* snap_json)
 {
     if (!g_engine)
         return 0;
     const auto view = EngineTooling::focused_stage_view(*g_engine);
     if (!project || !*project) {
+        (void)overlay.set_snap_config(std::nullopt);
         composition_owner.reset();
         overlay.set_composition_owner(std::nullopt);
         hovered_node.reset();
@@ -1026,6 +1035,23 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
         view->revision != revision)
         return 0;
     auto operation = parse_operation(tool, axis);
+    if (!snap_json)
+        return 0;
+    const auto json = nlohmann::json::parse(snap_json, nullptr, false);
+    std::optional<ViewportSnapConfig> snap;
+    if (!json.is_null()) {
+        if (!json.is_object() || json.size() != 4)
+            return 0;
+        const auto enabled = core::json_access::member_as<bool>(json, "enabled");
+        const auto move = core::json_access::member_as<float>(json, "moveStep");
+        const auto rotate = core::json_access::member_as<float>(json, "rotateStepDeg");
+        const auto scale = core::json_access::member_as<float>(json, "scaleStep");
+        if (!enabled || !move || !rotate || !scale)
+            return 0;
+        snap = ViewportSnapConfig{*enabled, *move, *rotate, *scale};
+        if (!valid_snap_config(*snap))
+            return 0;
+    }
     const std::string_view o = orientation ? orientation : "world";
     if (!operation || (o != "local" && o != "world") || (grid_enabled != 0 && grid_enabled != 1) ||
         (pivot != 0 && pivot != 1) ||
@@ -1045,6 +1071,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
         overlay.clear();
     }
     cancel();
+    (void)overlay.set_snap_config(snap);
     hover_point.reset();
     pivot_edit = pivot != 0;
     selected_operation = *operation;
@@ -1124,14 +1151,14 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
             empty_cursor = "crosshair";
             found_viewport = true;
         }
-        if (space)
+        if (space && !output->world)
             return "grab";
         const auto stage = std::ranges::find_if(frame->snapshot->stages, [&](const auto& item) {
             return item.key == output->geometry.stage;
         });
         if (stage == frame->snapshot->stages.end())
             return "default";
-        if (output->world && !shift) {
+        if (output->world) {
             if (const auto hit =
                     world_handle_hit(*stage, *output, *point, frame->ambient_samples.eval)) {
                 gizmo_hover = GizmoHover{stage->key, output->geometry.camera, *hit};
@@ -1199,8 +1226,14 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
         if (hit) {
             if (output->world)
                 hovered_node = hit->key;
-            return overlay.can_transform(*stage, *hit, selected_operation,
-                                         &frame->ambient_samples.eval) &&
+            return (selected_addresses.size() <= 1 ||
+                    (selected(*hit) &&
+                     (output->world
+                          ? !selected_world_gizmo(*stage, *output, frame->ambient_samples.eval)
+                                 .empty()
+                          : group_center(*stage, *output).has_value()))) &&
+                           overlay.can_transform(*stage, *hit, effective_operation(),
+                                                 &frame->ambient_samples.eval) &&
                            (!shift || (!output->world && selected(*hit)))
                        ? "move"
                        : "default";
@@ -1297,6 +1330,29 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_camera(const char* action, float x, f
                         output.geometry.camera, fit_canvas_workspace(output.geometry.projection));
         return apply_workspace(view->generation) ? 1 : 0;
     }
+    if (std::string_view(action) == "frame") {
+        const auto* frame = EngineTooling::focused_stage_sampled_frame(*g_engine);
+        if (!frame || !frame->snapshot)
+            return 0;
+        for (const auto& output : frame->outputs) {
+            if (output.surface)
+                continue;
+            const auto stage = std::ranges::find_if(frame->snapshot->stages, [&](const auto& s) {
+                return s.key == output.geometry.stage;
+            });
+            if (stage == frame->snapshot->stages.end())
+                continue;
+            auto fitted =
+                output.world
+                    ? frame_world_selection(*stage, output.world->geometry, selected_addresses)
+                    : frame_canvas_selection(*stage, output.geometry, selected_addresses);
+            if (fitted)
+                workspace_views.insert_or_assign(output.geometry.camera, std::move(*fitted));
+            else if (selected_addresses.empty())
+                workspace_views.erase(output.geometry.camera);
+        }
+        return apply_workspace(view->generation) ? 1 : 0;
+    }
     const auto point = EngineTooling::focused_stage_reference_point(*g_engine, {x, y});
     if (!point)
         return 0;
@@ -1379,7 +1435,8 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
                                                       float x, float y, const char* tool,
                                                       const char* axis, int handles_only)
 {
-    if (!g_engine || overlay.dragging() || !project || !record || !revision || !path_json)
+    if (!g_engine || overlay.dragging() || selected_addresses.size() > 1 || !project || !record ||
+        !revision || !path_json)
         return 0;
     hover_point.reset();
     const auto view = EngineTooling::focused_stage_view(*g_engine);
@@ -1465,7 +1522,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
                     operation = {EditTool::Rotate, EditAxis::Z};
             }
         }
-        if (!output->world && pivot_edit)
+        if (!output->world && effective_pivot_edit())
             return 0;
         const bool ring_hit =
             !output->world && handle && operation.tool == EditTool::Rotate &&
@@ -1518,7 +1575,8 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
     return 0;
 }
 
-EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin_group(float x, float y, const char* axis)
+EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin_group(float x, float y, const char* axis,
+                                                            int handles_only)
 {
     if (!g_engine || !configured_generation || overlay.dragging() || selected_addresses.size() < 2)
         return 0;
@@ -1570,7 +1628,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin_group(float x, float y, co
         const auto gizmo =
             output->world ? world_handle_hit(*stage, *output, *point, frame->ambient_samples.eval)
                           : std::nullopt;
-        if (!gizmo && !handle_hit && (!hit || !selected(*hit)))
+        if (!gizmo && !handle_hit && (handles_only || !hit || !selected(*hit)))
             return 0;
         const bool started =
             output->world ? overlay.begin_world_group_move(*stage, output->world->geometry,
@@ -1587,6 +1645,18 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin_group(float x, float y, co
         return 1;
     }
     return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_readout()
+{
+    const auto readout = overlay.readout();
+    if (!readout)
+        return "";
+    result_json = nlohmann::json{{"handle", readout->handle},
+                                 {"deltaSummary", readout->delta_summary},
+                                 {"localFallback", readout->local_fallback}}
+                      .dump();
+    return result_json.c_str();
 }
 
 EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_update(float x, float y, unsigned modifiers)
