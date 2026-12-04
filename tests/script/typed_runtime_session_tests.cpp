@@ -3026,8 +3026,17 @@ TEST_CASE("Semantic replay of a Stage Hotspot ignores disposable visual offsets"
         REQUIRE(input.admits_input);
         const auto bounds = std::get<Rect>(input.shape);
         const Vec3 local{bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, 0};
-        const core::StageTransformSamples offset{
-            {node->occurrence, {.position = Vec3{10000, 0, 0}}}};
+        const core::ReactiveDriver driver{core::ReactiveProperty::Position,
+                                          {},
+                                          core::LayoutClockDomain::Gameplay,
+                                          core::PointerParallax{Vec3{10000, 0, 0}, 10000, 0}};
+        core::ReactiveFilterState filter;
+        const auto seed = core::reactive_driver_seed(node->key, 0);
+        CHECK(std::get<Vec3>(core::step_reactive_driver(driver, filter, Vec3{}, {1, 0}, 0, seed)) ==
+              Vec3{});
+        const auto driven =
+            std::get<Vec3>(core::step_reactive_driver(driver, filter, Vec3{}, {1, 0}, 0.1, seed));
+        const core::StageTransformSamples offset{{node->occurrence, {.position = driven}}};
         auto moved = core::evaluate_stage(stage, {}, {}, offset);
         auto neutral = core::evaluate_stage(stage, {}, {}, {});
         REQUIRE(moved);
@@ -3042,12 +3051,18 @@ TEST_CASE("Semantic replay of a Stage Hotspot ignores disposable visual offsets"
         const auto displaced = core::transform_point(world_for(moved), local);
         CHECK_FALSE(core::pick_canvas_region(node->occurrence, input, {displaced.x, displaced.y},
                                              world_for(neutral)));
-        captured_hit = core::pick_canvas_region(node->occurrence, input, {displaced.x, displaced.y},
-                                                world_for(moved));
+        const auto visually_displaced_hit = core::pick_canvas_region(
+            node->occurrence, input, {displaced.x, displaced.y}, world_for(moved));
+        REQUIRE(visually_displaced_hit);
+        const auto neutral_position = core::transform_point(world_for(neutral), local);
+        captured_hit = core::pick_canvas_region(
+            node->occurrence, input, {neutral_position.x, neutral_position.y}, world_for(neutral));
         REQUIRE(captured_hit);
         const auto target = core::RoomStageProjection::semantic_hotspot_target(
             stages, started.publication->presentation, *captured_hit);
         REQUIRE(target);
+        CHECK(core::RoomStageProjection::semantic_hotspot_target(
+                  stages, started.publication->presentation, *visually_displaced_hit) == target);
         REQUIRE(std::holds_alternative<core::compiled::RoomExitRef>(*target));
         recording.emplace_back(
             core::NavigateRoomInput{std::get<core::compiled::RoomExitRef>(*target).exit_id});

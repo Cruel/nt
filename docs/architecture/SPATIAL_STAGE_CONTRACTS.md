@@ -373,6 +373,31 @@ operations retain their checkpoint classification and causal barriers; any futur
 visual driver affecting gameplay must explicitly provide reconstructible state or a
 checkpoint boundary before it can affect gameplay.
 
+### Reactive Drivers
+
+An authored Stage Node may carry an ordered `reactiveDrivers` list of up to 64 filters.
+Each entry selects a local `property` (`position`, `rotationDeg`, `scale`, `pivot`,
+or `materialParameter`) and optional `clock` (`gameplay` by default, or `unscaled`).
+Material targets additionally name one explicitly bound non-renderer-owned float
+`parameter` on the node's Material Application. Transform filter values use local
+units, degrees for rotation, and scale-factor offsets for scale; scalar filter values
+use the uniform's units. Pointer parallax maps viewport X/Y to local X/Y (Z is zero)
+or horizontal X to a scalar. A magnitude clamp bounds parallax and spring displacement.
+
+The backend evaluates filters against the pre-disposable sample; their visual offsets
+compose in authored order. Gameplay and unscaled clock deltas are clamped to 100 ms.
+The seed for value noise is a stable hash of the durable Stage Node key and the authored
+driver index, not a transient occurrence ID. Filter state is owned by the live renderer,
+retired on unmount, and discarded on runtime-session replacement or a fixed-preview
+replacement. Fixed timeline samples bypass driver evaluation entirely.
+
+The renderer samples a separate visual copy of the neutral Stage output **after** finite
+presentation effects. It never installs this copy as the admitted input sample: Canvas
+Region geometry and raster-motion hit transforms, World ray cameras, occluders, and
+LayoutSurface UVs all use the pre-driver output even when ancestors or Cameras are driven.
+The complete draw plan retains the corresponding neutral input and exact resource leases.
+Neither a driver declaration nor its state provides a gameplay mutation or signal API.
+
 Authored Canvas Input Regions dispatch their compiled Feature or exit target from the picked
 occurrence, including nested Composition children. Only the admitting Current Room can dispatch
 Canvas gameplay targets. Scene-staged outputs are presentation-only. World Stage input and

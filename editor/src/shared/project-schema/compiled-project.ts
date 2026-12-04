@@ -11,6 +11,7 @@ import { motionPlaybackPolicySchema, animationMarkerSchema } from './authoring-a
 import { MAX_REFERENCE_RESOLUTION_DIMENSION } from './project-display-contract';
 import {
   spatialCameraSchema,
+  reactiveDriverSchema,
   spatialGridMeshSchema,
   spatialOutputSchema,
   spatialTransformSchema,
@@ -2751,6 +2752,7 @@ const stageNodeWireFields = strict({
     playbackRate: positiveFiniteNumber.max(64).optional(),
     enabled: z.boolean().optional(),
   }).optional(),
+  reactiveDrivers: z.array(reactiveDriverSchema).max(64).optional(),
 });
 export type StageNodeWire = z.infer<typeof stageNodeWireFields> & { children?: StageNodeWire[] };
 const stageNodeWireSchema: z.ZodType<StageNodeWire> = z.lazy(() =>

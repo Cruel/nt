@@ -229,6 +229,7 @@ add_executable(noveltea_presentation_tests
     core/runtime_presentation_tests.cpp
     core/spatial_math_tests.cpp
     core/motion_track_tests.cpp
+    core/reactive_driver_tests.cpp
     core/spatial_stage_tests.cpp
     core/save_state_tests.cpp
     ui/runtime_layout_manager_tests.cpp

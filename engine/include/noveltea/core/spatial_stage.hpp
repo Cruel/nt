@@ -3,6 +3,7 @@
 #include "noveltea/core/save_state.hpp"
 #include "noveltea/core/composition_contract.hpp"
 #include "noveltea/core/motion_track.hpp"
+#include "noveltea/core/reactive_driver.hpp"
 #include "noveltea/core/spatial_math.hpp"
 #include "noveltea/core/stage_node_key.hpp"
 
@@ -175,6 +176,7 @@ struct StageNode {
     CompositionInputs inputs = {};
     CompositionBindings bindings = {};
     std::optional<StageNodeMotionBinding> motion = std::nullopt;
+    std::vector<ReactiveDriver> reactive_drivers = {};
 };
 
 struct ViewportOutput {
@@ -237,6 +239,7 @@ struct MountedStageNode {
     std::optional<CompositionId> composition = std::nullopt;
     CompositionInputs composition_inputs = {};
     std::optional<StageNodeMotionBinding> motion = std::nullopt;
+    std::vector<ReactiveDriver> reactive_drivers = {};
     bool operator==(const MountedStageNode&) const = default;
 };
 

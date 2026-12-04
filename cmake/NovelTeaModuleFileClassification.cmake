@@ -34,6 +34,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/message_realization.hpp
     engine/include/noveltea/core/motion_policy.hpp
     engine/include/noveltea/core/motion_track.hpp
+    engine/include/noveltea/core/reactive_driver.hpp
     engine/include/noveltea/core/presentation_contracts.hpp
     engine/include/noveltea/core/presentation_operation_contracts.hpp
     engine/include/noveltea/core/property.hpp
@@ -72,6 +73,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/src/core/feature_contract_graph.cpp
     engine/src/core/message_realization.cpp
     engine/src/core/motion_track.cpp
+    engine/src/core/reactive_driver.cpp
     engine/src/core/property_resolver.cpp
     engine/src/core/rich_text.cpp
     engine/src/core/runtime_user_settings.cpp

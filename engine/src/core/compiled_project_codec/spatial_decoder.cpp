@@ -381,6 +381,88 @@ std::optional<CompositionSignalEmission> composition_signal(Decoder& decoder, co
 
 std::vector<StageNode> nodes(Decoder&, const Json&, const std::string&, std::size_t, std::size_t&);
 
+std::optional<ReactiveDriver> reactive_driver(Decoder& decoder, const Json& value,
+                                              const std::string& path)
+{
+    const auto* type_value = decoder.member(value, "type", path);
+    const auto type =
+        type_value ? decoder.string(*type_value, pointer_child(path, "type")) : std::nullopt;
+    if (type == "pointer-parallax") {
+        if (!decoder.object(value, path,
+                            {"type", "property", "parameter", "clock", "axisScale", "maxOffset",
+                             "smoothTimeMs"}))
+            return std::nullopt;
+    } else if (type == "spring") {
+        if (!decoder.object(value, path,
+                            {"type", "property", "parameter", "clock", "stiffness", "dampingRatio",
+                             "maxDisplacement"}))
+            return std::nullopt;
+    } else if (type == "smooth-damp") {
+        if (!decoder.object(value, path,
+                            {"type", "property", "parameter", "clock", "smoothTimeMs", "maxSpeed"}))
+            return std::nullopt;
+    } else if (type == "noise-drift") {
+        if (!decoder.object(value, path,
+                            {"type", "property", "parameter", "clock", "frequencyHz", "amplitude"}))
+            return std::nullopt;
+    } else {
+        decoder.error(k_code_variant, "Unknown Reactive Driver type.", path);
+        return std::nullopt;
+    }
+    const auto* property_value = decoder.member(value, "property", path);
+    using P = ReactiveProperty;
+    auto property = property_value
+                        ? decoder.enumeration<P>(*property_value, pointer_child(path, "property"),
+                                                 {{"position", P::Position},
+                                                  {"rotationDeg", P::Rotation},
+                                                  {"scale", P::Scale},
+                                                  {"pivot", P::Pivot},
+                                                  {"materialParameter", P::MaterialParameter}})
+                        : std::nullopt;
+    if (!property)
+        return std::nullopt;
+    ReactiveDriver result{*property, {}, LayoutClockDomain::Gameplay, PointerParallax{0.0, 0}};
+    if (const auto* parameter = field(value, "parameter"))
+        result.parameter =
+            decoder.string(*parameter, pointer_child(path, "parameter"), true).value_or("");
+    if (const auto* clock = field(value, "clock"))
+        result.clock = decoder
+                           .enumeration<LayoutClockDomain>(
+                               *clock, pointer_child(path, "clock"),
+                               {{"gameplay", LayoutClockDomain::Gameplay},
+                                {"unscaled", LayoutClockDomain::UnscaledPresentation}})
+                           .value_or(result.clock);
+    const auto numeric = [&](std::string_view name, bool required = true) {
+        const auto* item = required ? decoder.member(value, name, path) : field(value, name);
+        return item ? decoder.finite_number(*item, pointer_child(path, name)).value_or(0) : 0.;
+    };
+    const auto channel_value = [&](std::string_view name) -> ReactiveValue {
+        const auto* item = decoder.member(value, name, path);
+        const auto p = pointer_child(path, name);
+        if (*property == P::MaterialParameter)
+            return item ? decoder.finite_number(*item, p).value_or(0) : 0.;
+        return item ? vector3(decoder, *item, p) : Vec3{};
+    };
+    if (type == "pointer-parallax")
+        result.filter = PointerParallax{channel_value("axisScale"), numeric("maxOffset"),
+                                        numeric("smoothTimeMs", false)};
+    else if (type == "spring")
+        result.filter = ReactiveSpring{numeric("stiffness"), numeric("dampingRatio"),
+                                       numeric("maxDisplacement")};
+    else if (type == "smooth-damp")
+        result.filter = ReactiveSmoothDamp{
+            numeric("smoothTimeMs"),
+            field(value, "maxSpeed") ? std::optional{numeric("maxSpeed")} : std::nullopt};
+    else
+        result.filter = NoiseDrift{numeric("frequencyHz"), channel_value("amplitude")};
+    if (!valid_reactive_driver(result)) {
+        decoder.error("spatial.invalid_reactive_driver", "Invalid Reactive Driver parameters.",
+                      path);
+        return std::nullopt;
+    }
+    return result;
+}
+
 std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::string& path,
                               std::size_t depth, std::size_t& count)
 {
@@ -404,7 +486,8 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                          "children",
                          "inputs",
                          "bindings",
-                         "motion"}))
+                         "motion",
+                         "reactiveDrivers"}))
         return std::nullopt;
     const auto* id_value = decoder.member(value, "id", path);
     auto id =
@@ -412,6 +495,19 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
     if (!id)
         return std::nullopt;
     StageNode result{*id};
+    if (const auto* drivers = field(value, "reactiveDrivers")) {
+        const auto p = pointer_child(path, "reactiveDrivers");
+        if (!drivers->is_array() || drivers->size() > 64)
+            decoder.error(k_code_type, "Expected at most 64 Reactive Drivers.", p);
+        else
+            result.reactive_drivers =
+                decoder
+                    .array<ReactiveDriver>(*drivers, p,
+                                           [&](const Json& v, const std::string& entry) {
+                                               return reactive_driver(decoder, v, entry);
+                                           })
+                    .value_or(std::vector<ReactiveDriver>{});
+    }
     if (const auto* item = field(value, "transform"))
         result.transform = transform(decoder, *item, pointer_child(path, "transform"));
     result.visible = boolean_field(decoder, value, path, "visible", true);

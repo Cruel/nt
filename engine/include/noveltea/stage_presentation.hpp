@@ -109,6 +109,7 @@ struct RealizedStageOutput {
         StageSurfacePass pass;
     };
     std::optional<World> world = std::nullopt;
+    bool reactive_visual_only = false;
 };
 
 struct CanvasOutputComposition {
@@ -270,6 +271,12 @@ public:
                                                                const Admission& admit = {},
                                                                bool current_only = false);
     void realize(const core::RuntimeClockUpdate& clock);
+    // A render-only copy. Never publish these outputs as gameplay input.
+    [[nodiscard]] std::optional<RealizedStageFrame>
+    sample_reactive(const RealizedStageFrame& source,
+                    const std::vector<RealizedStageOutput>& neutral,
+                    const core::RuntimeClockUpdate& clock, std::optional<Vec2> pointer);
+    void reset_reactive() noexcept { m_reactive.clear(); }
     [[nodiscard]] core::Diagnostics take_diagnostics() { return std::exchange(m_diagnostics, {}); }
 
     [[nodiscard]] const RealizedStageFrame* frame() const noexcept;
@@ -370,6 +377,13 @@ private:
     bool m_resources_dirty = false;
     bool m_fixed_sample = false;
     bool m_focused_replacement = false;
+    struct ReactiveEpoch {
+        core::ReactiveDriver driver;
+        core::ReactiveFilterState filter;
+        std::chrono::microseconds time;
+    };
+    std::map<std::pair<core::StageOccurrenceId, std::size_t>, ReactiveEpoch> m_reactive;
+    void prune_reactive(const core::StageSnapshot& snapshot);
 };
 
 } // namespace noveltea

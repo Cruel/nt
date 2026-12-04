@@ -898,6 +898,47 @@ private:
             for (std::size_t i = 0; i < values.size(); ++i) {
                 const auto& node = values[i];
                 const auto location = item(path, i);
+                for (std::size_t j = 0; j < node.reactive_drivers.size(); ++j) {
+                    const auto& driver = node.reactive_drivers[j];
+                    if (driver.property != ReactiveProperty::MaterialParameter)
+                        continue;
+                    std::size_t matches = 0;
+                    const auto check = [&](const std::optional<MaterialApplication>& application) {
+                        if (!application)
+                            return;
+                        const auto* interface = material_interface(application->material);
+                        if (!interface)
+                            return;
+                        const auto declaration =
+                            std::ranges::find(interface->parameters, driver.parameter,
+                                              &MaterialParameterDeclaration::name);
+                        if (declaration == interface->parameters.end() ||
+                            declaration->type != MaterialParameterType::Float ||
+                            declaration->renderer_binding)
+                            return;
+                        const auto binding =
+                            std::ranges::find(application->parameters, driver.parameter,
+                                              &MaterialApplicationParameterOverride::name);
+                        if (binding != application->parameters.end() &&
+                            binding->type == MaterialParameterType::Float &&
+                            std::holds_alternative<MaterialApplicationLiteralSource>(
+                                binding->source))
+                            ++matches;
+                    };
+                    check(node.flatten_material);
+                    for (const auto& attachment : node.attachments)
+                        std::visit(
+                            [&](const auto& feature) {
+                                if constexpr (requires { feature.material; })
+                                    check(feature.material);
+                            },
+                            attachment);
+                    if (matches != 1)
+                        error("spatial.invalid_reactive_material_parameter",
+                              "Reactive Driver requires one explicitly bound, non-renderer-owned "
+                              "float Material Parameter on its Stage Node.",
+                              item(location + "/reactiveDrivers", j) + "/parameter");
+                }
                 material(node.flatten_material, location + "/flattenMaterialApplication");
                 for (const auto& attachment : node.attachments) {
                     if (const auto* visual = std::get_if<core::Visual>(&attachment)) {

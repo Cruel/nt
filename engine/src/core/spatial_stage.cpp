@@ -565,6 +565,9 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
     if (!local_matrix(node.transform))
         return fail<void>("spatial.invalid_transform",
                           "Invalid Stage Node transform: " + node.id.text());
+    if (node.reactive_drivers.size() > 64 ||
+        !std::ranges::all_of(node.reactive_drivers, valid_reactive_driver))
+        return fail<void>("spatial.invalid_reactive_driver", "Invalid Reactive Driver list");
     if (node.canvas_bounds && !valid_rectangle(*node.canvas_bounds))
         return fail<void>("spatial.invalid_canvas_bounds", "Invalid Stage Node canvas bounds");
     const bool canvas = space == StageSpace::Canvas2D;
@@ -919,7 +922,7 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
                                      node.canvas, node.attachments, node.visible,
                                      node.canvas_bounds, node.flatten, node.grid_mesh,
                                      node.flatten_material, node.ambient_motion, node.composition,
-                                     entry.mount_inputs, node.motion});
+                                     entry.mount_inputs, node.motion, node.reactive_drivers});
         }
         for (const auto& output : stage.outputs) {
             const auto camera = keys.find(StageNodeKey{mount.key, output.camera});
@@ -993,7 +996,9 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_direct_transform
                                  .canvas_bounds = node->canvas_bounds,
                                  .flatten = node->flatten,
                                  .grid_mesh = node->grid_mesh,
-                                 .flatten_material = node->flatten_material};
+                                 .flatten_material = node->flatten_material,
+                                 .ambient_motion = node->ambient_motion,
+                                 .reactive_drivers = node->reactive_drivers};
             auto valid = validate_stage_node(definition, mounted.space);
             if (!valid)
                 return Result<StageOccurrences, Diagnostics>::failure(std::move(valid).error());

@@ -676,6 +676,41 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     assert missing_motion['diagnostics'], missing_motion
     motion_scene.unlink()
     scene_only_track.unlink()
+
+    drivers = (
+        '      reactiveDrivers:\n'
+        '        - {type: pointer-parallax, property: position, axisScale: [2, 3, 0], maxOffset: 5, smoothTimeMs: 50}\n'
+        '        - {type: spring, property: position, stiffness: 100, dampingRatio: 1, maxDisplacement: 3}\n'
+        '        - {type: smooth-damp, property: scale, smoothTimeMs: 100, maxSpeed: 2}\n'
+        '        - {type: noise-drift, property: rotationDeg, clock: unscaled, frequencyHz: 2, amplitude: [0, 0, 1]}\n')
+    inner.write_text(box + drivers)
+    envelope('--project', str(spatial), 'fmt')
+    envelope('--project', str(spatial), 'validate')
+    if compiler_identity:
+        with_drivers = root / 'with-drivers.ntpkg'
+        envelope('--project', str(spatial), 'package', 'export',
+                 '--output', str(with_drivers), timeout=180)
+        with zipfile.ZipFile(with_drivers) as package:
+            game = json.loads(package.read('game'))
+            compiled_drivers = next(s for s in game['compositions']
+                                    if s['id'] == 'inner')['nodes'][0]['reactiveDrivers']
+            assert [d['type'] for d in compiled_drivers] == [
+                'pointer-parallax', 'spring', 'smooth-damp', 'noise-drift']
+            assert game['saveContract'] != baseline_hash
+    for old, new in [
+        ('stiffness: 100', 'stiffness: 0'),
+        ('dampingRatio: 1', 'dampingRatio: -1'),
+        ('smoothTimeMs: 100', 'smoothTimeMs: 0'),
+        ('frequencyHz: 2', 'frequencyHz: 0'),
+        ('axisScale: [2, 3, 0]', 'axisScale: 2'),
+        ('property: position', 'property: sessionState'),
+        ('frequencyHz: 2', 'frequencyHz: 2, signal: gameplay'),
+        ('amplitude: [0, 0, 1]', 'amplitude: [0, 0, -1]'),
+    ]:
+        inner.write_text(box + drivers.replace(old, new, 1))
+        rejected = envelope('--project', str(spatial), 'validate', code=4)
+        assert rejected['diagnostics'], rejected
+    inner.write_text(baseline_inner)
     if compiler_identity:
         output = root / 'spatial.ntpkg'
         envelope('--project', str(spatial), 'package', 'export',
@@ -732,6 +767,28 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     unused.write_text('id: material-mesh\nlabel: Material Mesh\ndata:\n  nodes:\n' + mesh_node)
     envelope('--project', str(spatial), 'validate', code=4)
     unused.unlink()
+    envelope('--project', str(spatial), 'validate')
+    # Numeric Material targets must resolve to a unique occurrence binding, never a
+    # renderer-owned uniform or an arbitrary SessionState property.
+    shutil.copy2(lab / 'records/materials/engine2d-draw-contract.yaml', materials)
+    (spatial / 'shaders').mkdir(exist_ok=True)
+    shutil.copy2(lab / 'shaders/engine2d-draw-contract.fs.sc', spatial / 'shaders')
+    numeric_visual = (
+        '    - id: driven-material\n'
+        '      visual: {kind: image, image: stress-image-1}\n'
+        '      materialApplication:\n'
+        '        material: engine2d-draw-contract\n'
+        '        parameters:\n'
+        '          u_strength: {type: float, source: {kind: literal, value: 0.25}}\n'
+        '      reactiveDrivers:\n'
+        '        - {type: pointer-parallax, property: materialParameter, parameter: u_strength, axisScale: 0.25, maxOffset: 1}\n')
+    hud.write_text(hud_text + numeric_visual)
+    envelope('--project', str(spatial), 'fmt')
+    envelope('--project', str(spatial), 'validate')
+    hud.write_text(hud_text + numeric_visual.replace('parameter: u_strength', 'parameter: unknown'))
+    rejected = envelope('--project', str(spatial), 'validate', code=4)
+    assert any(d['path'].startswith('/stages/hud/data') for d in rejected['diagnostics']), rejected
+    hud.write_text(hud_text)
     envelope('--project', str(spatial), 'validate')
 
     # Font coverage is a public validation contract, not only static YAML admission.

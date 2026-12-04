@@ -389,7 +389,10 @@ Engine::Impl::Impl()
               {},
 #endif
           .runtime_session_replaced =
-              [this]() { m_presentation_layouts.replace_runtime_session(); },
+              [this]() {
+                  m_stage_presentation.reset_reactive();
+                  m_presentation_layouts.replace_runtime_session();
+              },
           .diagnostic_sink =
 #if NOVELTEA_ENABLE_DEVTOOLS
               [this](host::HostFrameStage stage, const core::Diagnostic& diagnostic) {
@@ -2236,6 +2239,13 @@ bool Engine::Impl::tick()
                                    .effective_gameplay_pause = std::move(*effective_pause),
                                    .runtime_input_admitted = runtime_input_admitted});
         update_presentation_audio_backends(runtime_input_admitted);
+    }
+    if (auto* game = m_game_host.running_game()) {
+        const auto outcomes = game->session().take_checkpoint_save_outcomes();
+        if (std::ranges::any_of(outcomes, [](const auto& outcome) {
+                return std::holds_alternative<core::CheckpointWriteSucceeded>(outcome);
+            }))
+            m_stage_presentation.reset_reactive();
     }
     if (measure_perf)
         perf_checkpoints[4] = SDL_GetPerformanceCounter();
@@ -4344,8 +4354,20 @@ void Engine::Impl::render()
             allow_disposable && tooling_stage_frame && stage_backend.revision() == revision
                 ? &*tooling_stage_frame
                 : committed_frame;
+        std::optional<RealizedStageFrame> reactive_frame;
+        const auto reactive = [&](const std::vector<RealizedStageOutput>& neutral)
+            -> const std::vector<RealizedStageOutput>& {
+            if (allow_disposable && draw_frame && stage_backend.revision() == revision) {
+                reactive_frame = stage_backend.sample_reactive(
+                    *draw_frame, neutral, clocks,
+                    m_pointer_valid ? std::optional{m_pointer_position} : std::nullopt);
+                if (reactive_frame)
+                    return reactive_frame->outputs;
+            }
+            return neutral;
+        };
         const auto append_panels = [&](StageDrawPlan plan) {
-            if (const auto* frame = draw_frame) {
+            if (const auto* frame = reactive_frame ? &*reactive_frame : draw_frame) {
                 prepend_stage_panels(plan, *frame);
             }
             return plan;
@@ -4366,7 +4388,7 @@ void Engine::Impl::render()
         if (live_stage && sample_operations && m_stage_transitions.has_targeted_operations()) {
             auto sampled = m_stage_transitions.compose(revision);
             if (sampled) {
-                auto plan = prepare_stage_outputs(sampled.value(), revision);
+                auto plan = prepare_stage_outputs(reactive(sampled.value()), revision);
                 pin_sample(plan, sampled.value());
                 if (!transition && stage_backend.revision() == revision)
                     input_sample = std::move(sampled).value();
@@ -4385,9 +4407,10 @@ void Engine::Impl::render()
                 std::ranges::any_of(committed_frame->outputs,
                                     [](const auto& output) { return output.world.has_value(); }))
                 input_sample = committed_frame->outputs;
-            auto plan = prepare_stage_outputs(draw_frame->outputs, revision, allow_disposable);
+            auto plan =
+                prepare_stage_outputs(reactive(draw_frame->outputs), revision, allow_disposable);
             // Tooling geometry is disposable and must not replace gameplay input.
-            pin_sample(plan, draw_frame->outputs);
+            pin_sample(plan, committed_frame->outputs);
             return append_panels(std::move(plan));
         }
         return StageDrawPlan{};

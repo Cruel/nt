@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <set>
 
 namespace noveltea {
@@ -185,6 +186,131 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
     }
     frame.ambient_samples = std::move(samples);
     return Result::success();
+}
+
+Vec3 rotation_degrees(core::Quaternion rotation)
+{
+    core::Transform pose;
+    pose.rotation = rotation;
+    const auto matrix = core::local_matrix(pose);
+    if (!matrix)
+        return {};
+    const auto& m = *matrix;
+    const float x = std::asin(std::clamp(-m[9], -1.0f, 1.0f));
+    const bool singular = std::abs(m[9]) >= 0.999999f;
+    const float y = singular ? std::atan2(-m[2], m[0]) : std::atan2(m[8], m[10]);
+    const float z = singular ? 0 : std::atan2(m[1], m[5]);
+    constexpr float degrees = 180 / std::numbers::pi_v<float>;
+    return {x * degrees, y * degrees, z * degrees};
+}
+
+Vec3 transform_channel(const core::Transform& pose, core::ReactiveProperty property)
+{
+    using P = core::ReactiveProperty;
+    switch (property) {
+    case P::Position:
+        return pose.position;
+    case P::Rotation:
+        return rotation_degrees(pose.rotation);
+    case P::Scale:
+        return pose.scale;
+    case P::Pivot:
+        return pose.pivot;
+    case P::MaterialParameter:
+        return {};
+    }
+    return {};
+}
+
+void apply_reactive_offset(core::Transform& pose, core::ReactiveProperty property, Vec3 offset)
+{
+    if (offset == Vec3{})
+        return;
+    const auto add = [&](Vec3 value) {
+        return Vec3{value.x + offset.x, value.y + offset.y, value.z + offset.z};
+    };
+    auto candidate = pose;
+    using P = core::ReactiveProperty;
+    switch (property) {
+    case P::Position:
+        candidate.position = add(pose.position);
+        break;
+    case P::Rotation: {
+        core::TransformOverride rotation{};
+        rotation.rotation = core::euler_yxz_degrees(offset);
+        if (const auto rotated = core::evaluate_transform(pose, {}, {}, {}, rotation, {}))
+            candidate.rotation = rotated->local.rotation;
+        break;
+    }
+    case P::Scale:
+        candidate.scale = add(pose.scale);
+        break;
+    case P::Pivot:
+        candidate.pivot = add(pose.pivot);
+        break;
+    case P::MaterialParameter:
+        return;
+    }
+    // A disposable offset must not invalidate an otherwise admissible pose.
+    if (core::local_matrix(candidate))
+        pose = candidate;
+}
+
+std::optional<float> numeric_uniform(const QuadCommand& command, std::string_view name)
+{
+    const auto found =
+        std::ranges::find(command.material_uniform_overrides, name, &MaterialUniformOverride::name);
+    if (found != command.material_uniform_overrides.end())
+        if (const auto* scalar = std::get_if<float>(&found->value))
+            return *scalar;
+    return std::nullopt;
+}
+
+void add_uniform_offset(QuadCommand& command, std::string_view name, double offset)
+{
+    const auto found =
+        std::ranges::find(command.material_uniform_overrides, name, &MaterialUniformOverride::name);
+    if (found == command.material_uniform_overrides.end())
+        return;
+    if (const auto* scalar = std::get_if<float>(&found->value)) {
+        const double result = *scalar + offset;
+        if (std::isfinite(result) && std::abs(result) <= std::numeric_limits<float>::max())
+            found->value = static_cast<float>(result);
+    }
+}
+
+using ReactiveMatrices = std::map<core::StageOccurrenceId, core::Mat4>;
+
+void reproject_canvas_draw(core::CanvasSpriteDraw& draw, QuadCommand& command,
+                           const core::Mat4& projected)
+{
+    if (draw.projected == projected)
+        return;
+    const auto planar = [](const core::Mat4& matrix) {
+        auto result = core::identity_matrix;
+        for (const auto index : {0, 1, 4, 5, 12, 13})
+            result[index] = matrix[index];
+        return result;
+    };
+    const auto inverse = core::inverse_affine(planar(draw.projected));
+    if (!inverse)
+        return;
+    const auto mapping = core::multiply(planar(projected), *inverse);
+    const auto map = [&](std::array<Vec2, 4>& corners) {
+        for (auto& corner : corners) {
+            const auto point = core::transform_point(mapping, {corner.x, corner.y, 0});
+            corner = {point.x, point.y};
+        }
+    };
+    map(draw.corners);
+    draw.projected = projected;
+    auto corners = command.affine_corners.value_or(draw.corners);
+    if (command.affine_corners)
+        map(corners);
+    command.affine_corners = corners;
+    command.rect = {corners[0].x, corners[0].y,
+                    std::hypot(corners[1].x - corners[0].x, corners[1].y - corners[0].y),
+                    std::hypot(corners[3].x - corners[0].x, corners[3].y - corners[0].y)};
 }
 
 } // namespace
@@ -667,6 +793,8 @@ StagePresentationBackend::reconcile(std::shared_ptr<const core::StageSnapshot> s
     }
     m_frames.insert_or_assign(revision, std::move(candidate));
     m_revision = revision;
+    if (changed && !m_reactive.empty())
+        prune_reactive(*frame()->snapshot);
     m_resources_dirty = false;
     if (changed) {
         m_input_sample.clear();
@@ -858,6 +986,7 @@ StagePresentationBackend::prepare_replacement(SpriteResourceResolver& resources,
 
 void StagePresentationBackend::adopt_replacement(StagePresentationBackend& prepared)
 {
+    reset_reactive();
     const auto predecessor = m_revision;
     const auto revision = *prepared.m_revision;
     m_frames.merge(prepared.m_frames);
@@ -934,6 +1063,7 @@ bool StagePresentationBackend::restore_revision(
 {
     if (!m_frames.contains(revision))
         return false;
+    reset_reactive();
     if (m_revision != revision) {
         if (m_generation != std::numeric_limits<std::uint64_t>::max())
             ++m_generation;
@@ -985,6 +1115,7 @@ void StagePresentationBackend::retain_only(
 
 void StagePresentationBackend::reset() noexcept
 {
+    reset_reactive();
     std::vector<std::shared_ptr<RealizedStageFrame>> retired;
     for (auto& [_, frame] : m_frames)
         retired.push_back(std::move(frame));
@@ -1089,6 +1220,240 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& clock)
             ++m_clock_batch_rebuilds;
         }
     }
+}
+
+void StagePresentationBackend::prune_reactive(const core::StageSnapshot& snapshot)
+{
+    std::set<std::pair<core::StageOccurrenceId, std::size_t>> live;
+    for (const auto& stage : snapshot.stages)
+        for (const auto& node : stage.nodes)
+            for (std::size_t i = 0; i < node.reactive_drivers.size(); ++i)
+                live.emplace(node.occurrence, i);
+    std::erase_if(m_reactive, [&](const auto& entry) { return !live.contains(entry.first); });
+}
+
+std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
+    const RealizedStageFrame& source, const std::vector<RealizedStageOutput>& neutral,
+    const core::RuntimeClockUpdate& clock, std::optional<Vec2> pointer)
+{
+    if (m_fixed_sample || !source.snapshot)
+        return std::nullopt;
+    const auto& stages = source.snapshot->stages;
+    if (std::ranges::none_of(stages, [](const auto& stage) {
+            return std::ranges::any_of(
+                stage.nodes, [](const auto& node) { return !node.reactive_drivers.empty(); });
+        }))
+        return std::nullopt;
+
+    auto sampled = source;
+    sampled.outputs = neutral;
+    sampled.direct_replay.reset();
+    sampled.direct_input_sample.reset();
+    // A driver advances once per mounted occurrence, not once per output.
+    std::map<std::pair<core::StageOccurrenceId, std::size_t>, core::ReactiveValue> offsets;
+    std::set<core::StageOccurrenceId> sampled_panels;
+    for (auto& output : sampled.outputs) {
+        output.reactive_visual_only = true;
+        const auto stage =
+            std::ranges::find(stages, output.geometry.stage, &core::MountedStage::key);
+        if (stage == stages.end())
+            continue;
+        const auto& evaluated =
+            output.world ? output.world->geometry.evaluated_nodes : output.geometry.evaluated_nodes;
+        if (evaluated.size() != stage->nodes.size())
+            continue;
+        const auto& viewport = output.geometry.viewport;
+        Vec2 normalized{};
+        // The topmost visible viewport containing the pointer owns the sample for this Stage.
+        for (auto it = neutral.rbegin(); pointer && it != neutral.rend(); ++it) {
+            const auto& bounds = it->geometry.viewport;
+            if (it->geometry.stage == stage->key && !it->surface && bounds.contains(*pointer)) {
+                normalized = {2 * (pointer->x - bounds.x) / bounds.width - 1,
+                              2 * (pointer->y - bounds.y) / bounds.height - 1};
+                break;
+            }
+        }
+        const auto step = [&](const core::MountedStageNode& node, std::size_t index,
+                              core::ReactiveValue base) -> core::ReactiveValue {
+            const auto key = std::pair{node.occurrence, index};
+            if (const auto found = offsets.find(key); found != offsets.end())
+                return found->second;
+            const auto& driver = node.reactive_drivers[index];
+            const auto time = clock_time(clock, driver.clock);
+            auto [it, inserted] = m_reactive.try_emplace(key, ReactiveEpoch{driver, {}, time});
+            auto& epoch = it->second;
+            if (epoch.driver != driver || time < epoch.time)
+                epoch = {driver, {}, time};
+            const double dt = std::chrono::duration<double>(time - epoch.time).count();
+            epoch.time = time;
+            auto value = core::step_reactive_driver(driver, epoch.filter, base, normalized, dt,
+                                                    core::reactive_driver_seed(node.key, index));
+            return offsets.emplace(key, value).first->second;
+        };
+        ReactiveMatrices pre, post;
+        std::map<core::StageOccurrenceId, core::Transform> poses;
+        std::map<core::StageOccurrenceId, const core::MountedStageNode*> nodes;
+        for (std::size_t i = 0; i < stage->nodes.size(); ++i) {
+            const auto& node = stage->nodes[i];
+            if (evaluated[i].occurrence != node.occurrence)
+                return std::nullopt;
+            const auto& base = evaluated[i].transform.local;
+            auto pose = base;
+            for (std::size_t j = 0; j < node.reactive_drivers.size(); ++j) {
+                const auto& driver = node.reactive_drivers[j];
+                if (driver.property != core::ReactiveProperty::MaterialParameter)
+                    apply_reactive_offset(
+                        pose, driver.property,
+                        std::get<Vec3>(step(node, j, transform_channel(base, driver.property))));
+            }
+            const auto pre_local = core::local_matrix(base);
+            const auto post_local = core::local_matrix(pose);
+            if (!pre_local || !post_local)
+                return std::nullopt;
+            const auto parent = node.parent ? pre.find(*node.parent) : pre.end();
+            const auto visual_parent = node.parent ? post.find(*node.parent) : post.end();
+            const auto pre_world = core::multiply(
+                parent == pre.end() ? core::identity_matrix : parent->second, *pre_local);
+            const auto post_world = core::multiply(
+                visual_parent == post.end() ? core::identity_matrix : visual_parent->second,
+                *post_local);
+            if (!core::inverse_affine(post_world))
+                return std::nullopt;
+            pre.emplace(node.occurrence, pre_world);
+            post.emplace(node.occurrence, post_world);
+            poses.emplace(node.occurrence, pose);
+            nodes.emplace(node.occurrence, &node);
+        }
+        const auto camera = output.geometry.camera;
+        const auto old_camera =
+            output.world ? output.world->geometry.camera_world : output.geometry.camera_world;
+        const auto camera_pre = pre.find(camera);
+        const auto camera_post = post.find(camera);
+        if (camera_pre == pre.end() || camera_post == post.end())
+            continue;
+        auto camera_world = old_camera;
+        if (camera_post->second != camera_pre->second) {
+            const auto inverse = core::inverse_affine(camera_pre->second);
+            if (!inverse)
+                return std::nullopt;
+            camera_world =
+                core::multiply(core::multiply(camera_post->second, *inverse), old_camera);
+        }
+        const auto material = [&](core::StageOccurrenceId occurrence, QuadCommand& command) {
+            const auto found = nodes.find(occurrence);
+            if (found == nodes.end())
+                return;
+            const auto& node = *found->second;
+            std::map<std::string, float> bases;
+            for (std::size_t i = 0; i < node.reactive_drivers.size(); ++i) {
+                const auto& driver = node.reactive_drivers[i];
+                if (driver.property != core::ReactiveProperty::MaterialParameter)
+                    continue;
+                const auto value = numeric_uniform(command, driver.parameter);
+                if (!value)
+                    continue;
+                const auto base = bases.try_emplace(driver.parameter, *value).first->second;
+                add_uniform_offset(command, driver.parameter,
+                                   std::get<double>(step(node, i, static_cast<double>(base))));
+            }
+        };
+        if (output.world) {
+            auto& world = output.world->geometry;
+            auto& batch = std::get<WorldMeshBatch>(output.world->pass.content);
+            const auto matrices = core::camera_matrices(world.projection, camera_world, viewport);
+            if (!matrices)
+                return std::nullopt;
+            world.camera_world = camera_world;
+            world.matrices = batch.camera = *matrices;
+            std::vector<core::StageDrawItem> ordering;
+            for (std::size_t i = 0; i < world.draws.size(); ++i) {
+                auto& draw = world.draws[i];
+                const auto found = post.find(draw.node);
+                if (found == post.end() || i >= batch.commands.size())
+                    return std::nullopt;
+                const auto sampled_pose = poses.find(draw.node);
+                const auto definition = nodes.find(draw.node);
+                if (sampled_pose == poses.end() || definition == nodes.end())
+                    return std::nullopt;
+                const auto& pose = sampled_pose->second;
+                const auto matrix = core::billboard_matrix(
+                    found->second, pose.billboard, camera_world, world.projection, pose.pivot);
+                if (!matrix)
+                    return std::nullopt;
+                draw.world = batch.commands[i].world = *matrix;
+                const auto center = std::visit(
+                    [](const auto& shape) -> Vec3 {
+                        using S = std::decay_t<decltype(shape)>;
+                        if constexpr (std::is_same_v<S, Rect>)
+                            return {shape.x + shape.width / 2, shape.y + shape.height / 2, 0};
+                        else
+                            return {(shape.minimum.x + shape.maximum.x) / 2,
+                                    (shape.minimum.y + shape.maximum.y) / 2,
+                                    (shape.minimum.z + shape.maximum.z) / 2};
+                    },
+                    draw.shape);
+                ordering.push_back(
+                    {definition->second->canvas,
+                     -core::transform_point(matrices->view, core::transform_point(*matrix, center))
+                          .z,
+                     draw.transparent, pose.billboard});
+            }
+            const auto order = core::stage_draw_order(stage->space, ordering);
+            if (!order)
+                return std::nullopt;
+            auto draws = std::move(world.draws);
+            auto commands = std::move(batch.commands);
+            for (const auto index : order.value()) {
+                world.draws.push_back(std::move(draws[index]));
+                batch.commands.push_back(std::move(commands[index]));
+            }
+            for (auto& [occurrence, pass] : sampled.layout_surface_materials) {
+                if (!nodes.contains(occurrence) || !sampled_panels.insert(occurrence).second)
+                    continue;
+                auto& original = std::get<LayoutSurfaceMaterialBatch>(pass.content).batch;
+                QuadBatch adjusted;
+                for (auto command : original.commands()) {
+                    material(occurrence, command);
+                    adjusted.draw(std::move(command));
+                }
+                original = std::move(adjusted);
+            }
+        } else {
+            auto& geometry = output.geometry;
+            // Canvas cameras support planar views only. Reject an invalid disposable
+            // camera offset without suppressing the other drivers in this output.
+            if (!core::canvas_view_matrix(geometry.projection, camera_world, viewport, 0, 1))
+                camera_world = old_camera;
+            geometry.camera_world = camera_world;
+            QuadBatch batch;
+            const auto& commands = output.batch.commands();
+            for (std::size_t i = 0; i < commands.size(); ++i) {
+                auto command = commands[i];
+                if (i < geometry.sprites.size()) {
+                    auto& draw = geometry.sprites[i];
+                    if (const auto found = post.find(draw.node); found != post.end()) {
+                        const auto view =
+                            core::canvas_view_matrix(geometry.projection, camera_world, viewport,
+                                                     draw.canvas.zpos, draw.canvas.zzoom);
+                        if (!view)
+                            return std::nullopt;
+                        const auto neutral_matrix = pre.find(draw.node);
+                        if (neutral_matrix == pre.end())
+                            return std::nullopt;
+                        if (found->second != neutral_matrix->second || camera_world != old_camera)
+                            reproject_canvas_draw(draw, command,
+                                                  core::multiply(*view, found->second));
+                        material(draw.node, command);
+                    }
+                }
+                batch.draw(std::move(command));
+            }
+            output.batch = std::move(batch);
+            for (auto& group : output.groups)
+                material(group.node, group.composite);
+        }
+    }
+    return sampled;
 }
 
 core::Result<StageMotionPosition, StageMotionControlError>
@@ -1265,6 +1630,8 @@ StagePresentationBackend::direct_canvas_binding_samples(const DirectCanvasDemand
 void StagePresentationBackend::set_input_sample(std::vector<RealizedStageOutput> outputs,
                                                 std::shared_ptr<const RealizedStageFrame> resources)
 {
+    if (std::ranges::any_of(outputs, &RealizedStageOutput::reactive_visual_only))
+        return;
     m_input_sample = std::move(outputs);
     m_input_sample_resources = std::move(resources);
     m_input_sample_generation = m_generation;

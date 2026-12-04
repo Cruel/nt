@@ -1145,6 +1145,185 @@ TEST_CASE("Authored Canvas regions dispatch direct Features and nested Compositi
     CHECK_FALSE(activate({75, 50}));
 }
 
+TEST_CASE("Reactive drivers move Canvas parent, child and camera draws without moving live input",
+          "[spatial][stage-backend][reactive-driver]")
+{
+    using namespace std::chrono_literals;
+    FakeWorldResources resources;
+    resources.add_texture("sprite", 7, 20, 20);
+    StagePresentationBackend backend(resources);
+    StageInputController input(backend);
+    auto snapshot = base_snapshot();
+    snapshot.current_room = id<RoomId>("room");
+    const compiled::ResolvedHotspotTarget exit =
+        compiled::RoomExitRef{*snapshot.current_room, id<RoomExitId>("north")};
+    const auto driver = [](float amplitude, LayoutClockDomain clock) {
+        return ReactiveDriver{
+            ReactiveProperty::Position, {}, clock, PointerParallax{Vec3{amplitude, 0, 0}, 100, 0}};
+    };
+    StageNode camera{.id = id<StageNodeId>("camera"),
+                     .attachments = {Camera{Canvas2D{{100, 100}, 1, 100}}}};
+    camera.reactive_drivers.push_back(driver(10, LayoutClockDomain::Gameplay));
+    StageNode child{
+        .id = id<StageNodeId>("child"),
+        .attachments = {Visual{.source = compiled::ImageVisual{id<AssetId>("sprite")},
+                               .material =
+                                   compiled::MaterialApplication{
+                                       id<core::MaterialId>("material"),
+                                       {{"u_amount", compiled::MaterialParameterType::Float,
+                                         compiled::MaterialApplicationLiteralSource{0.25}}},
+                                       {}},
+                               .bounds = Rect{10, 10, 20, 20}},
+                        InputRegion{.id = id<InputRegionId>("north"),
+                                    .shape = Rect{10, 10, 20, 20},
+                                    .target = exit}}};
+    child.reactive_drivers.push_back(driver(20, LayoutClockDomain::UnscaledPresentation));
+    child.reactive_drivers.push_back({ReactiveProperty::MaterialParameter, "u_amount",
+                                      LayoutClockDomain::Gameplay, PointerParallax{0.25, 1, 0}});
+    StageNode parent{.id = id<StageNodeId>("parent"), .children = {child}};
+    parent.reactive_drivers.push_back(driver(30, LayoutClockDomain::Gameplay));
+    const auto stage_id = id<StageId>("canvas");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {camera, parent},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const auto owner =
+        CurrentRoomPresentationOwner{RoomVisitInstanceId::from_number(1), *snapshot.current_room};
+    const std::vector<StageMount> mounts{{{owner, id<StageMountSlotId>("stage")}, stage_id}};
+    REQUIRE(occurrences.recompose(definitions, mounts));
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    const auto base_hit = backend.pick({20, 20});
+    REQUIRE(base_hit);
+    const auto base_corners = backend.frame()->outputs.front().geometry.sprites.front().corners;
+    const auto sample = [&](std::chrono::microseconds gameplay, std::chrono::microseconds unscaled,
+                            Vec2 pointer = {90, 50}) {
+        core::RuntimeClockUpdate clock;
+        clock.gameplay_time = gameplay;
+        clock.unscaled_presentation_time = unscaled;
+        return backend.sample_reactive(*backend.frame(), backend.frame()->outputs, clock, pointer);
+    };
+    const auto initial = sample(0us, 0us);
+    REQUIRE(initial);
+    CHECK(initial->outputs.front().geometry.sprites.front().corners == base_corners);
+    const auto visual = sample(100ms, 100ms);
+    REQUIRE(visual);
+    CHECK(visual->outputs.front().geometry.sprites.front().corners[0].x ==
+          Catch::Approx(base_corners[0].x + 32));
+    const auto uniform = [](const RealizedStageFrame& frame) {
+        return std::get<float>(frame.outputs.front()
+                                   .batch.commands()
+                                   .front()
+                                   .material_uniform_overrides.front()
+                                   .value);
+    };
+    CHECK(uniform(*visual) == Catch::Approx(0.45));
+    CHECK(uniform(*backend.frame()) == Catch::Approx(0.25));
+    const auto paused = sample(100ms, 200ms, {50, 50});
+    REQUIRE(paused);
+    CHECK(paused->outputs.front().geometry.sprites.front().corners[0].x ==
+          Catch::Approx(base_corners[0].x + 16));
+    CHECK(uniform(*paused) == Catch::Approx(0.45));
+    CHECK(backend.pick({20, 20}) == base_hit);
+    CHECK_FALSE(backend.pick({52, 20}));
+    backend.set_input_sample(visual->outputs);
+    CHECK(backend.pick({20, 20}) == base_hit);
+    CHECK_FALSE(backend.pick({52, 20}));
+    const auto click = [&]() {
+        WorldPointerEvent event{.kind = WorldPointerEventKind::MouseDown,
+                                .host_position = {20, 20},
+                                .reference_position = {20, 20},
+                                .primary = true,
+                                .admitted = true};
+        REQUIRE(input.handle(event).consumed);
+        event.kind = WorldPointerEventKind::MouseUp;
+        return input.handle(event).target;
+    };
+    CHECK(click() == exit);
+    // Reset/restore and remount never retain a previous visual displacement.
+    backend.reset_reactive();
+    REQUIRE(sample(200ms, 200ms)->outputs.front().geometry.sprites.front().corners == base_corners);
+    REQUIRE(sample(300ms, 300ms)->outputs.front().geometry.sprites.front().corners != base_corners);
+    REQUIRE(backend.restore_revision(snapshot.revision));
+    REQUIRE(sample(400ms, 400ms)->outputs.front().geometry.sprites.front().corners == base_corners);
+    auto& authored = definitions.stages.at(stage_id).nodes;
+    authored[0].reactive_drivers.clear();
+    authored[1].reactive_drivers.clear();
+    authored[1].children[0].reactive_drivers.clear();
+    REQUIRE(occurrences.recompose(definitions, mounts));
+    snapshot.revision = PresentationSnapshotRevision::from_number(2);
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    CHECK_FALSE(sample(500ms, 500ms));
+    CHECK(click() == exit);
+}
+
+TEST_CASE("World Reactive Drivers preserve neutral ray cameras and occluders",
+          "[spatial][stage-backend][reactive-driver]")
+{
+    using namespace std::chrono_literals;
+    FakeWorldResources resources;
+    resources.add_texture("plane", 7, 16, 16);
+    StagePresentationBackend backend(resources, {}, [](Rect viewport) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(
+                RetainedRenderSurface{{1, 1},
+                                      {static_cast<std::uint16_t>(viewport.width),
+                                       static_cast<std::uint16_t>(viewport.height)}}));
+    });
+    StageNode camera{.id = id<StageNodeId>("camera"),
+                     .attachments = {Camera{Perspective3D{60, 1, 20}}}};
+    const auto driver = [](float x) {
+        return ReactiveDriver{ReactiveProperty::Position,
+                              {},
+                              LayoutClockDomain::Gameplay,
+                              PointerParallax{Vec3{x, 0, 0}, 10, 0}};
+    };
+    camera.reactive_drivers.push_back(driver(1));
+    StageNode plane{.id = id<StageNodeId>("plane"),
+                    .attachments = {Mesh{.primitive = MeshPrimitive::Plane,
+                                         .texture = id<AssetId>("plane"),
+                                         .size = {2, 2, 1}},
+                                    InputRegion{.id = id<InputRegionId>("hit"),
+                                                .shape = Rect{-1, -1, 2, 2},
+                                                .target = semantic_target("plane")}}};
+    plane.transform.position = {0, 0, -4};
+    plane.reactive_drivers.push_back(driver(3));
+    StageNode parent{.id = id<StageNodeId>("parent"), .children = {plane}};
+    parent.reactive_drivers.push_back(driver(2));
+    const auto stage = id<StageId>("world");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage, Stage{stage,
+                                            StageSpace::World3D,
+                                            {camera, parent},
+                                            {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const auto owner = ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    REQUIRE(occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("world")}, stage}}));
+    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                              PresentationSnapshotRevision::from_number(1), {100, 100}));
+    const auto hit = backend.pick({50, 50});
+    REQUIRE(hit);
+    RuntimeClockUpdate clock;
+    REQUIRE(
+        backend.sample_reactive(*backend.frame(), backend.frame()->outputs, clock, Vec2{90, 50}));
+    clock.gameplay_time = 100ms;
+    const auto visual =
+        backend.sample_reactive(*backend.frame(), backend.frame()->outputs, clock, Vec2{90, 50});
+    REQUIRE(visual);
+    const auto& world = *visual->outputs.front().world;
+    CHECK(world.geometry.camera_world[12] == Catch::Approx(0.8));
+    CHECK(world.geometry.draws.front().world[12] == Catch::Approx(4));
+    CHECK(std::get<WorldMeshBatch>(world.pass.content).commands.front().world[12] ==
+          Catch::Approx(4));
+    CHECK(backend.pick({50, 50}) == hit);
+    backend.set_input_sample(visual->outputs);
+    CHECK(backend.pick({50, 50}) == hit);
+    CHECK(backend.input_outputs().front().world->geometry.camera_world[12] == 0);
+}
+
 TEST_CASE("Stage Room hotspot follows the Sprite motion and retains capture on rejection",
           "[spatial][stage-backend]")
 {

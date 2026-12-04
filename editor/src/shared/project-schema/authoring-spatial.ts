@@ -21,6 +21,61 @@ const finite = z.number().finite();
 const positive = finite.positive();
 const vec3 = z.tuple([finite, finite, finite]);
 const size3 = z.tuple([positive, positive, positive]);
+const reactiveTransformTarget = {
+  property: z.enum(['position', 'rotationDeg', 'scale', 'pivot']),
+  clock: z.enum(['gameplay', 'unscaled']).optional(),
+};
+const reactiveMaterialTarget = {
+  property: z.literal('materialParameter'),
+  parameter: z.string().min(1),
+  clock: reactiveTransformTarget.clock,
+};
+const nonnegative = finite.nonnegative();
+const reactiveFilters = <T extends z.ZodRawShape, A extends z.ZodType, B extends z.ZodType>(
+  target: T,
+  axisScale: A,
+  amplitude: B,
+) =>
+  z.discriminatedUnion('type', [
+    z
+      .object({
+        ...target,
+        type: z.literal('pointer-parallax'),
+        axisScale,
+        maxOffset: positive,
+        smoothTimeMs: nonnegative.optional(),
+      })
+      .strict(),
+    z
+      .object({
+        ...target,
+        type: z.literal('spring'),
+        stiffness: positive,
+        dampingRatio: positive,
+        maxDisplacement: positive,
+      })
+      .strict(),
+    z
+      .object({
+        ...target,
+        type: z.literal('smooth-damp'),
+        smoothTimeMs: positive,
+        maxSpeed: positive.optional(),
+      })
+      .strict(),
+    z
+      .object({
+        ...target,
+        type: z.literal('noise-drift'),
+        frequencyHz: positive,
+        amplitude,
+      })
+      .strict(),
+  ]);
+export const reactiveDriverSchema = z.union([
+  reactiveFilters(reactiveTransformTarget, vec3, z.tuple([nonnegative, nonnegative, nonnegative])),
+  reactiveFilters(reactiveMaterialTarget, finite, nonnegative),
+]);
 const rect = z.object({ x: finite, y: finite, width: positive, height: positive }).strict();
 export const spatialTransformSchema = z
   .object({
@@ -137,6 +192,7 @@ const nodeFields = z
       })
       .strict()
       .optional(),
+    reactiveDrivers: z.array(reactiveDriverSchema).max(64).optional(),
   })
   .strict();
 export type StageNodeData = z.infer<typeof nodeFields> & { children?: StageNodeData[] };
