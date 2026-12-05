@@ -398,13 +398,14 @@ twink::Result<LeafDefinition> prepare_keyframes(const ScheduledChannel& channel,
     if (!prepared)
         return twink::Result<LeafDefinition>::err(prepared.error());
     return twink::make_procedural<MotionChannelSample>(
-        duration, [keys = std::move(prepared).value(), duration,
-                   property = channel.channel.property, blend](twink::Time time) noexcept {
+        duration, [keys = std::move(prepared).value(), property = channel.channel.property,
+                   blend](twink::Time time) noexcept {
             if constexpr (std::is_same_v<T, bool>) {
                 // Twink's last key is exact; NovelTea's final *segment* endpoint is exact.
                 // A final key before that endpoint still has interior step semantics.
                 const auto& frames = keys.keys();
-                if (frames.size() > 1 && time == frames.back().time && time != duration.as_time())
+                if (frames.size() > 1 && time == frames.back().time &&
+                    time != keys.duration().as_time())
                     return LeafSample::present({MotionValue((frames.end() - 2)->value)});
             }
             auto sampled = keys.sample(time);
