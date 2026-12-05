@@ -679,8 +679,10 @@ export async function runPackageSmoke(
 
     stage('engine-preview');
     const preview = await enginePreviewServer.getSession();
-    const previewResponse = await fetch(`${preview.origin}/index.html`);
+    const previewResponse = await fetch(preview.url);
     checks.enginePreview = previewResponse.ok && (await previewResponse.text()).length > 0;
+    const unauthenticatedPreview = await fetch(`${preview.origin}/index.html`);
+    checks.enginePreviewAuthorization = unauthenticatedPreview.status === 403;
     checks.enginePreviewHeaders =
       previewResponse.headers.get('cross-origin-opener-policy') === 'same-origin' &&
       previewResponse.headers.get('cross-origin-embedder-policy') === 'require-corp' &&

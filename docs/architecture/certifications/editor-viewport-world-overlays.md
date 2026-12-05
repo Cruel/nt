@@ -369,3 +369,73 @@ Automated evidence (software-rendered Xvfb, Linux):
 Existing #696 release-player symbol/shader isolation and Feature Lab parity
 evidence remains applicable to the unchanged native source; these expensive
 build/export/benchmark gates were not repeated for the editor-only change.
+
+#### Final combined packaged-editor qualification (#698, 2026-12-05)
+
+The earlier separate propagation/isolation evidence above is now supplemented
+by an actual packaged Linux editor witness on integrated production revision
+`63f9e103a` (Twink v0.2.1, certified pin
+`ede964ff3c47127c8c92ea1c131c4e4f43e1561e`). The additional changes are
+certification-only: a real Settings/workbench witness and a correction to the
+package-smoke preview request (use the issued capability URL, and explicitly
+assert a tokenless index request returns 403). No production preview authority,
+picker, preference defaults, or animation behavior was changed.
+
+Reproduction on the Linux build host with the current CLI, Node-API addon and
+optimized web-editor-preview already built:
+
+```sh
+NOVELTEA_AUTHORING_NODE_ADDON="$PWD/build/native-authoring-host/noveltea-authoring-node.node" \
+NOVELTEA_CLI_PATH="$PWD/build/cli/linux/noveltea" pnpm -C editor run package
+NOVELTEA_USER_CONFIG_ROOT="$(mktemp -d)" pnpm -C editor run package:smoke
+node editor/scripts/certify-packaged-viewport-settings.mjs
+```
+
+The final package was produced through the normal distribution builder, including
+bundle and resource verification. Packaged WASM matched the #704-certified build
+byte for byte (SHA-256
+`337517b88283b299e426a9d7548931976a81a027abab7337d5df75037e2c0b1e`).
+The standard package smoke passed, including authenticated preview admission,
+unauthenticated rejection and the production resource/native-tool checks.
+
+The new witness drives the actual Settings tab (no injected React proof host),
+opens a scratch copy of spatial-reference-b and a standalone World3D Composition,
+and retains both native project hosts while changing the Settings sliders. It
+observes the real MessageChannel requests and successful native acknowledgments,
+distinguishes live and closed ports, checks host identity and document/reset/edit
+command counts, verifies the demo-only tolerance diagnostic and fade, checks
+authored Stage and Composition bytes, then switches tabs, verifies suspension or
+release, closes Settings, and restarts the app with the same isolated on-disk
+user preferences. All assertions passed, including startup restoration of size
+120 and tolerance 25%. The harness uses a temporary NovelTea config root as well
+as a temporary Electron profile and project; it does not substitute preference
+stores or preview replies.
+
+Affected integrated automated gates, on the same production source:
+
+- Native presentation: 218 cases, 27,150 assertions passed; rebuilt native
+  viewport readback verifier passed under Xvfb.
+- Actual Electron/WASM Settings and native gesture witness passed (20,936 style,
+  40,192 diagnostic and 33,838 transient tolerance pixels changed; hold, fade,
+  rapid gestures, cancellation, native orbit, isolation, remount and disposal).
+- Electron 1x and 2x pixel suites passed. Translucent ring samples: 1,873 and
+  7,955 respectively, zero incorrectly blended pixels in both. Canvas
+  parallax pivot left zero changed Preview pixels.
+- Full optimized Stage delta/gesture/Composition and reference-B package
+  witness passed: p95 Canvas/World delta 0.230/0.385 ms, active sampling
+  0.010/0.010 ms; 360 pointer events, 120 coalesced hover samples, zero main
+  IPC; 824 changed monitor-hover pixels. Existing documented transparent
+  stacked World ownership limitation remains assigned to #684.
+- Editor check (typecheck, formatting, lint, schemas) and build/bundle policy
+  passed; full editor suite: 343 files, 2,717 tests passed, 15 files and
+  223 tests skipped under their existing conditions.
+
+Raw logs: `build/reports/spatial-698-final/` on the Linux build host; final
+package identity `1.0.0-dev.63f9e103a0b0-linux-x64-63f9e103a0b0-20261205122019025`.
+Feature Lab changes are not applicable to this editor-only certification.
+No physical GPU/display result is inferred from software-rendered Xvfb.
+Combined automated #698 qualification is complete; the maintainer's native
+Linux and WSLg physical-display checklist remains mandatory on #695.
+The final full Phase 2/Room and release-isolation gates remain with their
+existing owning tickets; this witness does not waive or close #695, #688,
+#684 or #687.
