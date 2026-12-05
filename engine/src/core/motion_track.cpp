@@ -776,8 +776,11 @@ PreparedMotionTrack::marker_crossings(std::int64_t previous_ms, std::int64_t cur
         return R::failure({{"motion.marker_crossing_failed", result.error().message}});
     crossings.reserve(buffer.size());
     for (std::size_t i = 0; i < buffer.size(); ++i) {
-        const auto index = *buffer.at(i)->payload<std::size_t>();
-        crossings.push_back({index, definition.markers[index]});
+        const auto* marker = buffer.at(i);
+        const auto* index = marker ? marker->payload<std::size_t>() : nullptr;
+        if (!index || *index >= definition.markers.size())
+            return R::failure({{"motion.marker_crossing_failed", "Invalid prepared marker"}});
+        crossings.push_back({*index, definition.markers[*index]});
     }
     return R::success(std::move(crossings));
 }

@@ -3,8 +3,10 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <barrier>
 #include <cmath>
 #include <limits>
+#include <thread>
 
 using namespace noveltea;
 using namespace noveltea::core;
@@ -383,6 +385,38 @@ TEST_CASE("Prepared Motion definitions isolate instances and survive authored ed
     REQUIRE(changed.value().channels.size() == 1);
     CHECK(std::get<Vec3>(changed.value().channels.front().sample.value).x == 50);
     CHECK(instances.back().sample_at(163).value().channels.size() == 64);
+}
+
+TEST_CASE("Prepared Motion copies concurrently seek a shared immutable definition",
+          "[motion-track]")
+{
+    auto motion = track({200, MotionSequence{{translation(100, 0, 10), translation(100, 20, 30)}}});
+    auto prepared = prepare_motion_track(motion);
+    REQUIRE(prepared);
+    constexpr std::size_t reader_count = 8;
+    std::array<bool, reader_count> passed{};
+    std::array<std::thread, reader_count> readers;
+    std::barrier start(static_cast<std::ptrdiff_t>(reader_count));
+    for (std::size_t i = 0; i < reader_count; ++i) {
+        readers[i] = std::thread([&, i, evaluator = prepared.value()] {
+            start.arrive_and_wait();
+            constexpr double times[]{0, 50, 100, 150, 200};
+            constexpr float expected[]{0, 5, 20, 25, 30};
+            for (std::size_t j = 0; j < 512; ++j) {
+                const auto index = (i + j * 3) % 5;
+                const auto sample = evaluator.sample_at(times[index]);
+                if (!sample || sample.value().channels.size() != 1 ||
+                    std::get<Vec3>(sample.value().channels.front().sample.value).x !=
+                        expected[index])
+                    return;
+            }
+            passed[i] = true;
+        });
+    }
+    for (auto& reader : readers)
+        reader.join();
+    for (const auto success : passed)
+        CHECK(success);
 }
 
 TEST_CASE("Prepared Motion samples use checked canonical time and recover after invalid seeks",

@@ -1,4 +1,6 @@
 # Temporary migration ceilings. Format: path|rule|max-count # removal condition/rationale
-# There are no remaining standard-library/API allowances.
+# There are no remaining throwing standard-library/API allowances.
+# Twink's certified MarkerCrossings::at is noexcept, returns a nullable pointer, and is checked before use.
+engine/src/core/motion_track.cpp|container-at|1 # Only the checked, non-throwing MarkerCrossings accessor; remove if that API changes.
 # Embedded browser JavaScript is scanned as text but does not use C++ exceptions.
 apps/benchmark/benchmark_storage.cpp|exception-syntax|4 # Two localStorage try/catch pairs inside EM_ASM; remove if browser persistence moves to a JS file.

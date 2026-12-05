@@ -76,6 +76,8 @@ scratch buffers or clocks. The first sample reserves reusable channel output
 storage and a Twink evaluation buffer. Subsequent successful seeks (including
 reverse seeks and changes in channel presence) reuse that storage. The borrowed
 sample view is only valid until the next evaluation or evaluator replacement.
+Concurrent readers must each own a separate evaluator copy; the const sampling
+interface does not make an individual evaluator's mutable scratch thread-safe.
 The owning one-shot domain API remains available for infrequent callers.
 
 Ambient realization retains compatible definitions and occurrence-local epochs
