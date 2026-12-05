@@ -1,5 +1,8 @@
 # Twink migration baseline (#700)
 
+For final-revision combined gate progress and before/after performance,
+see [the #704 certification ledger](TWINK_MIGRATION_CERTIFICATION.md).
+
 ## Scope and provenance
 
 This is the characterization baseline for the migration of the independently consumable Twink
