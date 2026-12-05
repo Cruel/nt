@@ -46,7 +46,7 @@ def package(output, cli, variant):
     source = directory / "source"
     family = variant.split("-")[0]
     shutil.copytree(ROOT / "tests/projects" / f"spatial-reference-{family}", source)
-    if variant == "b-motion":
+    if variant in ("b-motion", "b-motion-perf"):
         # A certification-only derived Project: the exact same authored track
         # is used by a Stage node and a mounted Composition node. No synthetic
         # renderer override or second, handcrafted compiled representation.
@@ -73,6 +73,28 @@ def package(output, cli, variant):
             '    target: self\n    property: position\n    frames:\n'
             '      - {timeMs: 0, value: [300, 200, 0]}\n'
             '      - {timeMs: 1000, value: [1500, 200, 0]}\n')
+        if variant == "b-motion-perf":
+            # Keep 64 shared-track instances active for every sampled frame,
+            # with nonoverlapping screen cells rather than a held endpoint.
+            stage = source / "records/stages/foreground.yaml"
+            text = stage.read_text()
+            start = text.index('    - id: marker\n')
+            end = text.index('  outputs:\n', start)
+            mounts = ''.join(
+                f'    - id: mount-{index}\n'
+                f'      transform: {{position: [{(index % 8) * 230}, {(index // 8) * 125}, 0]}}\n'
+                '      composition: panel\n'
+                for index in range(64)
+            )
+            stage.write_text(text[:start] + mounts + text[end:])
+            panel = compositions / "panel.yaml"
+            panel.write_text(panel.read_text().replace(
+                'x: -40, "y": -40, width: 80, height: 80',
+                'x: -15, "y": -15, width: 30, height: 30'))
+            drift = tracks / "drift.yaml"
+            drift.write_text(drift.read_text().replace('loop: once', 'loop: ping-pong')
+                             .replace('[300, 200, 0]', '[40, 60, 0]')
+                             .replace('[1500, 200, 0]', '[160, 60, 0]'))
     if variant in ("a-pan", "b-staged", "b-cross-staged"):
         manifest_path = source / "project.yaml"
         manifest = manifest_path.read_text()
@@ -143,6 +165,15 @@ def readback(output, variant):
             # the compiled Motion Track and its resource bytes.
             for name in ("game", "assets/images/white.png"):
                 archive.extract(name, directory / "compiled")
+        if variant == "b-motion-perf":
+            track = next(track for track in game["motionTracks"] if track["id"] == "drift")
+            stage = next(stage for stage in game["stages"] if stage["id"] == "foreground")
+            panel = next(panel for panel in game["compositions"] if panel["id"] == "panel")
+            mounts = [node for node in stage["nodes"] if node["id"].startswith("mount-")]
+            if (track["loop"] != "ping-pong" or len(mounts) != 64 or
+                    any(node["composition"] != {"kind": "composition", "id": "panel"} for node in mounts) or
+                    panel["nodes"][0]["motion"]["track"] != {"kind": "motion-track", "id": "drift"}):
+                raise RuntimeError(f"{variant}: unexpected compiled performance fixture")
     print(f"{variant}: archive hash, features, Save Contract, Stage mounts and assets: pass")
 
 
@@ -186,7 +217,27 @@ def read_ppm(path):
     return width, pixels
 
 
+def verify_motion_performance_frame(path):
+    width, pixels = read_ppm(path)
+    # Each 30-reference-pixel marker occupies a 20x20 framebuffer rectangle.
+    # Check its entire allowed travel strip, not a hardcoded held pose.
+    for row in range(8):
+        for col in range(8):
+            x0, x1 = (round((col * 230 + x) * 2 / 3) for x in (20, 180))
+            y0, y1 = (round((row * 125 + y) * 2 / 3) for y in (40, 80))
+            bright = sum(
+                all(c > 225 for c in pixels[(y * width + x) * 3:(y * width + x) * 3 + 3])
+                for y in range(y0, y1) for x in range(x0, x1)
+            )
+            if not 360 <= bright <= 440:
+                raise RuntimeError(f'{path}: missing or unexpected marker in cell ({row}, {col}): {bright} pixels')
+
+
 def verify(output, variant):
+    if variant == "b-motion-perf":
+        verify_motion_performance_frame(output / variant / "frame.ppm")
+        print(f"{variant}: all 64 animated marker cells visible: pass")
+        return
     width, pixels = read_ppm(output / variant / "frame.ppm")
     if variant == "b-motion":
         # The 120-frame smoke uses a fixed 1/60 second delta. The once track
@@ -275,7 +326,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=["package", "readback", "capture", "verify"])
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--fixture", choices=[*VARIANTS, "both", "b-motion"],
+    parser.add_argument("--fixture", choices=[*VARIANTS, "both", "b-motion", "b-motion-perf"],
                         default="both")
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--player", type=Path)
