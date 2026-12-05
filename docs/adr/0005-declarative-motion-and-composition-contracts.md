@@ -31,7 +31,9 @@ foundation (ADR `0003`):
      `twink::evaluation` components of the certified Twink v0.2 series are approved as private implementation
      dependencies for pure math, typed immutable animation definitions, and pure traversal. The
      certified dependency cutover (#701) pinned v0.2.0; #704 adopts the recertified v0.2.1
-     after upstream reactive projection optimization #16. #702 privately links `twink::math`
+     after upstream reactive projection optimization #16. The subsequent v0.2.2 pin improves
+     reactive projection and reuses step coefficients without changing the ownership boundary.
+     #702 privately links `twink::math`
      for the domain reactive solvers, and #703 migrates the Motion Track evaluator. No full
      `twink::twink`, Player, Manager, Binding, callback or playback-header dependency is admitted
      to the domain. Public domain interfaces and authored/persisted records remain NovelTea-owned.

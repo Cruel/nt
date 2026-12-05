@@ -561,3 +561,34 @@ implementation is integrated and its local owning-slice witnesses are
 covered here, but its separate issue disposition remains with its owner.
 No unrelated tickets are closed, no downstream solver fork is introduced,
 and no further Twink optimization is required for this integration closure.
+
+## Subsequent v0.2.2 dependency update
+
+The independent second reactive optimization pass is released at
+`63db875f21eae5373c6fdc9c6fe0d13705bcebc4` ([v0.2.2](https://github.com/Cruel/twink/releases/tag/v0.2.2)).
+The exact upstream [certification run](https://github.com/Cruel/twink/actions/runs/47518986132)
+passed all 13 jobs, including MSVC, Emscripten, sanitizers and differential
+parity. Extended-range literals are now formed only within representable
+exponent limits; the native rounding-mode transition tests explicitly enable
+rounding-aware compilation. NovelTea continues using its existing transient
+solver ownership; no persisted or authored contract changes.
+
+On the Intel Core Ultra 7 265K development host, GCC 13.3, strict C++20
+`-O2 -DNDEBUG`, median of five trials (microseconds per 64-driver frame):
+
+| Workload | Legacy | v0.2.1 | v0.2.2 |
+| --- | ---: | ---: | ---: |
+| Mixed | 2.821 | 45.587 | 18.796 |
+| Spring only | 3.885 | 69.241 | 23.484 |
+| Damping only | 1.871 | 21.339 | 14.057 |
+
+All checksums match and measured C++ heap allocations are zero. The measured
+source revision `9846ac8445b533447afa4cea8ba8de4c987648f1` has identical
+production headers and sources to the release; the intervening commit changes
+the certification flags and documentation only. Reproduce from the updated
+pin with `python3 scripts/benchmark-twink-migration.py --twink-source ~/dev/twink --reactive-only --include-v021 --repetitions 5`.
+The exact released archive passed the focused downstream ASan/UBSan/leak
+check (44 cases, 13,862 assertions) and the allocation witness (10,240 samples,
+zero allocations). Logs are in `build/reports/twink-v022/`. The full downstream
+release-platform matrix remains #706's responsibility; prior #704 evidence is
+historical, not an assertion that all packages have been rebuilt at v0.2.2.

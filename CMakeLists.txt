@@ -533,7 +533,7 @@ set(TWINK_STRICT OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(
     twink
     GIT_REPOSITORY https://github.com/Cruel/twink.git
-    GIT_TAG ede964ff3c47127c8c92ea1c131c4e4f43e1561e # v0.2.1 (certified #14/#15/#16)
+    GIT_TAG 63db875f21eae5373c6fdc9c6fe0d13705bcebc4 # v0.2.2 (reactive performance and portability)
 )
 FetchContent_MakeAvailable(twink)
 foreach(_twink_component IN ITEMS twink::math twink::evaluation twink::twink)
