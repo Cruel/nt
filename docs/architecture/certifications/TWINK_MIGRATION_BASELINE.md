@@ -220,11 +220,34 @@ Relinking the five affected Linux suites with the new solver and certified math
 archive passed all suites under Xvfb (including presentation: 213 cases / 26,809
 assertions; domain: 29 / 313; host: 167 / 3,312; tween: 11 / 9,554; render backend:
 all cases). This exercises the existing realization, picking, scrub and reset
-witnesses with the migrated implementation, but is not a fresh whole-application
-build. The fresh Linux configuration, module boundary and compiler dependency
-checks also passed. Fresh suite rebuild was interrupted by formatting checks;
-after formatting was corrected, CMake regeneration rejected a changed shared
-vcpkg fingerprint and required a fresh build directory. Full fresh-suite rebuild,
-cross-platform build and combined migration certification remain outstanding.
-The combined certification is tracked in #704. Feature Lab records are unchanged because this
-is an internal behavior-preserving solver migration.
+witnesses with the migrated implementation.
+
+After fast-forwarding `dda3e0dff` onto `refactor/spatial-presentation`, the existing
+`~/dev/nt/build/linux-debug` directory was reconfigured with `cmake --fresh` to
+resolve the changed shared-vcpkg fingerprint. The configure reused the published
+vcpkg, bgfx, RmlUi, rmlui-bgfx and LIEF packages and regenerated the native schema.
+The incremental build of all five affected suites and the standalone allocation
+test completed successfully, as did `cxx-policy`, `public-header-probes` and
+`module-dependency-inventory`. The compiler policy verified 380 first-party,
+386 dependency and 240 fetched RmlUi commands. Full clang-format passed for
+802 files. The allocation CTest passed, and the rebuilt suites passed under the
+normal native/Xvfb test environments:
+
+| Suite | Cases | Assertions |
+| --- | ---: | ---: |
+| Domain | 29 | 313 |
+| Presentation | 213 | 26,809 |
+| Host | 167 | 3,312 |
+| Render backend | 121 | 2,936 |
+| Tween | 11 | 9,554 |
+| Total | 541 | 42,924 |
+
+The configured headless CLI closure links only the Twink math archive at the
+#702 boundary. The existing production CLI also passed the full public contract
+suite (including Reactive Driver validation, formatting and package export) with
+its embedded compiler identity. This is unchanged-authoring baseline evidence,
+not a newly built CLI qualification. A concurrent #703 fast-forward occurred
+near the end of the suite build, without changing the Reactive Driver solver or
+its tests; these results certify the #702 slice, not the exact final combined
+revision. Full combined fresh-build, CLI and cross-platform qualification belong
+to #704. Feature Lab records are unchanged.
