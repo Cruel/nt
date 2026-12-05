@@ -507,6 +507,58 @@ process.exit(result.status ?? 1);
     expect(generate(fixture.root).result.stderr).toContain('modified license bytes');
   });
 
+  it('attests the same pinned source through direct and cached archive resolution', () => {
+    const fixture = webFixture();
+    const version = rules.fetched['bgfx.cmake']!.version!;
+    const prefix = path.join(
+      fixture.build,
+      '_deps/bgfx.cmake-subbuild/bgfx.cmake-populate-prefix/src',
+    );
+    const metadata = path.join(prefix, 'bgfx.cmake-populate-stamp/bgfx.cmake-populate-urlinfo.txt');
+    const original = readFileSync(metadata, 'utf8');
+    const archive = path.join(prefix, `bgfx.cmake-${version}.tar.gz`);
+    const bytes = readFileSync(archive);
+    const checksum = hash(bytes);
+    const recipe =
+      `set(NOVELTEA_BGFX_VERSION "${version}")\n` +
+      `set(NOVELTEA_BGFX_ARCHIVE_SHA256 "${checksum}")\n` +
+      'noveltea_cached_source(source-archive\n' +
+      '  "https://fixture.invalid/bgfx.cmake-${NOVELTEA_BGFX_VERSION}.tar.gz"\n' +
+      '  "${NOVELTEA_BGFX_ARCHIVE_SHA256}" _noveltea_bgfx_archive)\n' +
+      'FetchContent_Declare(\n  bgfx.cmake\n  URL "${_noveltea_bgfx_archive}"\n' +
+      '  URL_HASH SHA256=${NOVELTEA_BGFX_ARCHIVE_SHA256}\n)\n';
+    write(fixture.root, 'repository/cmake/bgfx.cmake.cmake', recipe);
+    const direct = generate(fixture.root);
+    expect(direct.result.status, direct.result.stderr).toBe(0);
+    const directIndex = getIndex(direct.stage);
+
+    const cache = path.join(fixture.root, 'cache');
+    const cached = path.join(cache, 'dependencies/source-archive', 'a'.repeat(64), 'source.tar.gz');
+    write(cache, path.relative(cache, cached), bytes);
+    writeFileSync(metadata, original.replace(/^url\(s\)=.+$/m, `url(s)=${cached}`));
+    const cacheFile = path.join(fixture.build, 'CMakeCache.txt');
+    writeFileSync(
+      cacheFile,
+      readFileSync(cacheFile, 'utf8') + `NOVELTEA_BUILD_CACHE_ROOT:PATH=${cache}\n`,
+    );
+    const resolved = generate(fixture.root);
+    expect(resolved.result.status, resolved.result.stderr).toBe(0);
+    expect(getIndex(resolved.stage)).toEqual(directIndex);
+
+    writeFileSync(cached, 'corrupt cached archive');
+    expect(generate(fixture.root).result.stderr).toContain('archive checksum mismatch');
+    writeFileSync(cached, bytes);
+    write(
+      fixture.root,
+      'repository/cmake/bgfx.cmake.cmake',
+      recipe.replace(
+        '"${NOVELTEA_BGFX_ARCHIVE_SHA256}" _noveltea_bgfx_archive',
+        `"${'0'.repeat(64)}" _noveltea_bgfx_archive`,
+      ),
+    );
+    expect(generate(fixture.root).result.stderr).toContain('Cached source declaration disagrees');
+  });
+
   it('rejects a Git source moved away from its pin or carrying modified notice bytes', () => {
     const fixture = webFixture();
     const source = path.join(fixture.build, '_deps/sol2-src');

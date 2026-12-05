@@ -100,23 +100,54 @@ const cmakeDeclarations = [
   ...readdirSync(path.join(root, 'cmake')).filter((name) => name.endsWith('.cmake'))
     .map((name) => path.join(root, 'cmake', name)),
 ].map((file) => readFileSync(file, 'utf8'));
-const bgfxVersion = /set\(NOVELTEA_BGFX_VERSION\s+"([^"]+)"\)/.exec(
-  readFileSync(path.join(root, 'cmake/NovelTeaBgfxVersion.cmake'), 'utf8'),
-)?.[1];
-function verifyFetchedVersion(name, pinned) {
-  const declarations = cmakeDeclarations.flatMap((source) =>
+const pinVariables = Object.fromEntries(cmakeDeclarations.flatMap((cmake) =>
+  [...cmake.matchAll(/set\((NOVELTEA_[A-Z0-9_]+)\s+"([^"]+)"\)/g)]
+    .map((match) => [match[1], match[2]])));
+function expandPin(value, name) {
+  return value.replace(/\$\{(NOVELTEA_[A-Z0-9_]+)\}/g, (_, key) => {
+    if (!pinVariables[key]) throw new Error(`Unresolved FetchContent pin variable ${key} for ${name}`);
+    return pinVariables[key];
+  });
+}
+
+// The source-cache wrapper resolves to the original URL for private builds
+// and to an immutable archive for eligible native builds. Resolve the actual
+// declared origin/hash rather than treating its output variable as a URL.
+const cachedArchives = Object.fromEntries(cmakeDeclarations.flatMap((cmake) =>
+  [...cmake.matchAll(/noveltea_cached_source\(source-archive\s+"([^"]+)"\s+"([^"]+)"\s+(_noveltea_[a-z0-9_]+)\s*\)/g)]
+    .map((match) => [match[3], { origin: expandPin(match[1], match[3]), sha256: expandPin(match[2], match[3]) }])));
+
+function fetchedDeclarations(name) {
+  return cmakeDeclarations.flatMap((source) =>
     [...source.matchAll(/FetchContent_Declare\(\s*([\w.]+)([\s\S]*?)\n\s*\)/gi)]
       .filter((match) => match[1].toLowerCase() === name.toLowerCase())
       .map((match) => match[2]),
   );
+}
+
+function archiveDeclaration(entry, name) {
+  const rawUrl = /\bURL\s+"?([^\s"\)]+)/i.exec(entry)?.[1];
+  if (!rawUrl) return null;
+  const rawHash = /\bURL_HASH\s+(SHA256|SHA512)=([^\s"\)]+)/i.exec(entry);
+  const hash = rawHash ? `${rawHash[1].toUpperCase()}=${expandPin(rawHash[2], name)}` : null;
+  const cached = cachedArchives[/^\$\{(_noveltea_[a-z0-9_]+)\}$/.exec(rawUrl)?.[1]];
+  if (cached && hash !== `SHA256=${cached.sha256}`)
+    throw new Error(`Cached source declaration disagrees with FetchContent hash pin for ${name}`);
+  return { url: cached?.origin ?? expandPin(rawUrl, name), hash, cached: !!cached };
+}
+
+function verifyFetchedVersion(name, pinned) {
+  const declarations = fetchedDeclarations(name);
   if (!declarations.length)
     throw new Error(`No CMake FetchContent declaration for pinned license source '${name}'.`);
   const versionTokens = pinned.split(/[._-]/g).map((part) =>
     part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   const versionPattern = new RegExp(`(^|[^0-9])${versionTokens.join('[._-]')}(?![0-9])`, 'i');
   if (!declarations.some((entry) => {
-    const expanded = entry.replaceAll('${NOVELTEA_BGFX_VERSION}', bgfxVersion ?? '');
-    return versionPattern.test(expanded);
+    const archive = archiveDeclaration(entry, name);
+    const tag = /\bGIT_TAG\s+"?([^\s"\)]+)/i.exec(entry)?.[1];
+    return (archive && versionPattern.test(archive.url)) ||
+      (tag && versionPattern.test(expandPin(tag, name)));
   }))
     throw new Error(`Stale license version pin for '${name}': ${pinned} differs from CMake's resolved source declaration.`);
 }
@@ -146,20 +177,9 @@ function verifyResolvedFetchedSource(name, source, licenseSources) {
   if (!resolved || (path.resolve(resolved) !== path.resolve(source) && !relocated))
     throw new Error(`Resolved FetchContent source path mismatch for ${name}: ${resolved ?? '<unknown>'}`);
 
-  const declaration = cmakeDeclarations.flatMap((cmake) =>
-    [...cmake.matchAll(/FetchContent_Declare\(\s*([\w.]+)([\s\S]*?)\n\s*\)/gi)]
-      .filter((match) => match[1].toLowerCase() === name.toLowerCase())
-      .map((match) => match[2]),
-  );
+  const declaration = fetchedDeclarations(name);
   if (!declaration.length)
     throw new Error(`No FetchContent declaration for resolved source ${name}`);
-  const vars = Object.fromEntries(cmakeDeclarations.flatMap((cmake) =>
-    [...cmake.matchAll(/set\((NOVELTEA_[A-Z0-9_]+)\s+"([^"]+)"\)/g)]
-      .map((match) => [match[1], match[2]])));
-  const expand = (value) => value.replace(/\$\{(NOVELTEA_[A-Z0-9_]+)\}/g, (_, key) => {
-    if (!vars[key]) throw new Error(`Unresolved FetchContent pin variable ${key} for ${name}`);
-    return vars[key];
-  });
 
   const relativeSources = licenseSources.filter((file) =>
     path.resolve(file).startsWith(`${path.resolve(source)}${path.sep}`));
@@ -167,7 +187,7 @@ function verifyResolvedFetchedSource(name, source, licenseSources) {
     if (!existsSync(path.join(source, '.git')))
       throw new Error(`Resolved Git source ${name} is not a Git checkout: ${source}`);
     const tags = declaration.map((entry) => /\bGIT_TAG\s+"?([^\s"\)]+)/i.exec(entry)?.[1])
-      .filter(Boolean).map(expand);
+      .filter(Boolean).map((value) => expandPin(value, name));
     if (!tags.length) throw new Error(`No pinned GIT_TAG for ${name}`);
     const rev = (ref) => execFileSync('git', ['-C', source, 'rev-parse', `${ref}^{commit}`],
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
@@ -193,13 +213,16 @@ function verifyResolvedFetchedSource(name, source, licenseSources) {
   const url = /^url\(s\)=(\S+)/m.exec(info)?.[1];
   const pinnedHash = /^hash=(SHA256|SHA512)=([a-f0-9]+)$/mi.exec(info);
   if (!url || !pinnedHash) throw new Error(`Unpinned downloaded source ${name}`);
-  const urls = declaration.map((entry) => /\bURL\s+"?([^\s"\)]+)/i.exec(entry)?.[1])
-    .filter(Boolean).map(expand);
-  const hashes = declaration.map((entry) => /\bURL_HASH\s+(SHA256|SHA512)=([^\s"\)]+)/i.exec(entry))
-    .filter(Boolean).map((match) => `${match[1].toUpperCase()}=${expand(match[2])}`);
-  if (!urls.includes(url) || !hashes.includes(`${pinnedHash[1].toUpperCase()}=${pinnedHash[2]}`))
+  const archives = declaration.map((entry) => archiveDeclaration(entry, name)).filter(Boolean);
+  const expectedHash = `${pinnedHash[1].toUpperCase()}=${pinnedHash[2]}`;
+  const cacheRoot = /^NOVELTEA_BUILD_CACHE_ROOT:[^=]*=(.+)$/m.exec(cacheContents)?.[1];
+  const localCacheArchive = cacheRoot && path.isAbsolute(url) &&
+    /^dependencies\/source-archive\/[a-f0-9]{64}\/source\.tar\.gz$/.test(
+      path.relative(cacheRoot, url).split(path.sep).join('/'));
+  if (!archives.some((entry) => entry.hash === expectedHash &&
+      (entry.url === url || (entry.cached && localCacheArchive))))
     throw new Error(`Resolved download for ${name} disagrees with CMake URL/hash pin`);
-  const archive = path.join(prefix, path.posix.basename(new URL(url).pathname));
+  const archive = localCacheArchive ? url : path.join(prefix, path.posix.basename(new URL(url).pathname));
   if (!existsSync(archive))
     throw new Error(`Cannot attest extracted ${name} without downloaded archive: ${archive}`);
   const actualHash = createHash(pinnedHash[1].toLowerCase()).update(readFileSync(archive)).digest('hex');
