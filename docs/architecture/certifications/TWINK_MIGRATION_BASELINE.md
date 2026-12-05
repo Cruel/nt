@@ -177,3 +177,22 @@ render backend and host test objects with the new service and certified math obj
 These relinks are integration witnesses, not fresh whole-application builds.
 Emscripten 6.0.0 compiled all eleven Twink implementation translation units and the new
 service with C++20, no RTTI, no exceptions and the forced runtime policy header.
+
+Fresh `linux-debug` configure, all three Twink component targets, `cxx-policy`, the
+five rebuilt test suites (538 cases / 42,853 assertions), and `noveltea-player` passed.
+The player completed the Spatial Reference A 120-frame smoke with screenshot and exit 0.
+The generated player link graph contains only the evaluation and math archives.
+The dependency checker verified 338 first-party and 386 dependency commands; all eleven
+Twink commands explicitly use `-std=c++20 -fno-rtti -fno-exceptions` and the policy header.
+The configure reused unchanged pregenerated native schema artifacts and the existing host CLI.
+Full pinned clang-format (801 files) and whitespace checks passed.
+
+The actual `web-editor-preview` CMake configure and `twink` / `cxx-dependency-policy`
+targets also passed (197 first-party and 338 dependency commands), with the same eleven
+Twink commands verified individually and the same evaluation/math-only preview link graph.
+The full `noveltea-editor-preview` and `cxx-policy` targets passed. The existing
+`editor/scripts/certify-builtin-viewport.cjs` Electron/native WASM readback witness passed
+under Xvfb against the freshly built preview, including the hit-region feedback fade and
+its hold/release behavior. It reused the unchanged #700 editor source and installed Node
+dependencies, not a previously built WASM preview.
+Android configuration/compilation is unverified: this host has no located Android SDK/NDK.
