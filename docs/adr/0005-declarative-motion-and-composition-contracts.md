@@ -28,9 +28,10 @@ foundation (ADR `0003`):
      (`gameplay | unscaled`). Simultaneous writers targeting the same `(node, property)` within the
      same blend layer fail validation; `visible` and `pivot` are replace-only.
    - `noveltea_domain` remains backend-neutral. The dependency-free `twink::math` and
-     `twink::evaluation` components of Twink v0.2.0 are approved as private implementation
+     `twink::evaluation` components of the certified Twink v0.2 series are approved as private implementation
      dependencies for pure math, typed immutable animation definitions, and pure traversal. The
-     certified dependency cutover (#701) pins v0.2.0; #702 privately links `twink::math`
+     certified dependency cutover (#701) pinned v0.2.0; #704 adopts the recertified v0.2.1
+     after upstream reactive projection optimization #16. #702 privately links `twink::math`
      for the domain reactive solvers, and #703 migrates the Motion Track evaluator. No full
      `twink::twink`, Player, Manager, Binding, callback or playback-header dependency is admitted
      to the domain. Public domain interfaces and authored/persisted records remain NovelTea-owned.

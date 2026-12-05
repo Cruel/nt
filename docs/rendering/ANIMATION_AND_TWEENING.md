@@ -58,7 +58,7 @@ reconstructs realization from current desired state.
 
 ## Twink integration
 
-Twink v0.2.0 is a mandatory private dependency of the engine animation layer. NovelTea explicitly
+Twink v0.2.1 is a mandatory private dependency of the engine animation layer. NovelTea explicitly
 maps its own 31 `TweenEasing` presets to Twink presets, so Twink types do not leak into public engine
 APIs. Each retained track owns a pure `Tween<double>` definition and one canonical nanosecond
 playhead. The definition supplies the scalar sample and raw normalized progress; completion is an

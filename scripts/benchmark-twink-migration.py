@@ -12,7 +12,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = "cb8d8d561deb01e3bbf070d4f38caf4bb3fd99ea"
 LEGACY_TWINK = "6ea7d7a6816fd80c4d25d8c2d20711595201fc2b"
-CERTIFIED_TWINK = "5b2c7bfc3a001bf791d4c1fba559dd8f1a0595ee"
+PRE_OPTIMIZATION_TWINK = "5b2c7bfc3a001bf791d4c1fba559dd8f1a0595ee"
+CERTIFIED_TWINK = "ede964ff3c47127c8c92ea1c131c4e4f43e1561e"
 SOURCES = (
     "engine/src/animation/tween_service.cpp",
     "engine/src/core/motion_track.cpp",
@@ -38,6 +39,7 @@ def main():
     parser.add_argument("--repetitions", type=int, default=3)
     parser.add_argument("--current-only", action="store_true")
     parser.add_argument("--reactive-only", action="store_true", help="Run mixed, spring-only and damping-only frame workloads")
+    parser.add_argument("--include-v020", action="store_true", help="Compare the current adapter against certified v0.2.0 as well")
     parser.add_argument("--sanitize", action="store_true", help="ASan/UBSan correctness, not timing evidence")
     args = parser.parse_args()
     if args.repetitions < 1:
@@ -51,6 +53,8 @@ def main():
     print("# Current NovelTea:", subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip(), flush=True)
     print("# Baseline NovelTea:", BASELINE, flush=True)
     print("# Twink old/new:", LEGACY_TWINK, CERTIFIED_TWINK, flush=True)
+    if args.include_v020:
+        print("# Pre-optimization Twink:", PRE_OPTIMIZATION_TWINK, flush=True)
     print("# Current source is the working checkout; use a clean tree for final certification.", flush=True)
     with tempfile.TemporaryDirectory(prefix="noveltea-twink-benchmark-") as directory:
         temp = Path(directory)
@@ -59,6 +63,8 @@ def main():
             legacy = temp / "legacy-nt"
             archive(ROOT, BASELINE, legacy, ["engine/include", *SOURCES])
             versions.append(("legacy", legacy, LEGACY_TWINK))
+        if args.include_v020:
+            versions.append(("v020", ROOT, PRE_OPTIMIZATION_TWINK))
         versions.append(("current", ROOT, CERTIFIED_TWINK))
         executables = []
         for label, source, sha in versions:
