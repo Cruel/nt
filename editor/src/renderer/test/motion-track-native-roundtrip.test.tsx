@@ -76,6 +76,8 @@ describe.skipIf(!addon || !cli)('Motion Track physical YAML round-trip', () => {
       );
       const originalStage = await readFile(stageFile, 'utf8');
       const originalComposition = await readFile(compositionFile, 'utf8');
+      const originalPackage = path.join(scratch, 'original.ntpkg');
+      const originalExport = command('package', 'export', '--output', originalPackage);
       handle = binding.open(root);
       const opened = JSON.parse(binding.snapshot(handle));
       expect(opened.valid, JSON.stringify(opened.diagnostics)).toBe(true);
@@ -119,10 +121,25 @@ describe.skipIf(!addon || !cli)('Motion Track physical YAML round-trip', () => {
       ]);
       expect(onError.mock.calls.filter(([message]) => message !== null)).toEqual([]);
 
+      // Undo/redo must reach the same native revision stream as ordinary edits.
+      // Keep the intermediate state so the real native replay can prove that
+      // it did not merely retain the last compiled timeline.
+      const undoPatchStart = fixture.patch.mock.calls.length;
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+      const undoneComposition =
+        useProjectStore.getState().admittedProject!.compositions.panel!.data.motionTracks!;
+      expect(undoneComposition).not.toEqual(expectedComposition);
+      const redoPatchStart = fixture.patch.mock.calls.length;
+      expect(redoPatchStart).toBeGreaterThan(undoPatchStart);
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+      expect(
+        useProjectStore.getState().admittedProject!.compositions.panel!.data.motionTracks,
+      ).toEqual(expectedComposition);
+
       // Capture the exact CommandBus patch batches, not a second handcrafted
       // animation representation. Replay them through the real C++ authority.
       let revision = opened.workingRevision;
-      for (const [, , patches] of fixture.patch.mock.calls) {
+      for (const [index, [, , patches]] of fixture.patch.mock.calls.entries()) {
         const result = accepted(
           binding.patch(
             handle,
@@ -131,7 +148,17 @@ describe.skipIf(!addon || !cli)('Motion Track physical YAML round-trip', () => {
           ),
         );
         revision = result.workingRevision;
+        if (index + 1 === redoPatchStart) {
+          const undone = accepted(binding.prepareCompleteWorking(handle, revision, ''));
+          expect(undone.completeProject.compositions.panel.data.motionTracks).toMatchObject(
+            undoneComposition,
+          );
+        }
       }
+      const redone = accepted(binding.prepareCompleteWorking(handle, revision, ''));
+      expect(redone.completeProject.compositions.panel.data.motionTracks).toMatchObject(
+        expectedComposition,
+      );
       expect(await readFile(stageFile, 'utf8')).toBe(originalStage);
       expect(await readFile(compositionFile, 'utf8')).toBe(originalComposition);
       const stageSave = accepted(
@@ -167,6 +194,17 @@ describe.skipIf(!addon || !cli)('Motion Track physical YAML round-trip', () => {
       expect(
         command('entity', 'inspect', 'compositions', 'panel').record.data.motionTracks,
       ).toMatchObject(expectedComposition);
+      // Export twice from the saved source, proving that the changed timeline
+      // is accepted by the native compiler and the cached export is stable.
+      const firstPackage = path.join(scratch, 'first.ntpkg');
+      const secondPackage = path.join(scratch, 'second.ntpkg');
+      const firstExport = command('package', 'export', '--output', firstPackage);
+      const secondExport = command('package', 'export', '--output', secondPackage);
+      expect(firstExport.native.checksums).not.toEqual(originalExport.native.checksums);
+      expect(await readFile(firstPackage)).not.toEqual(await readFile(originalPackage));
+      expect(secondExport.native.manifest).toEqual(firstExport.native.manifest);
+      expect(secondExport.native.checksums).toEqual(firstExport.native.checksums);
+      expect(await readFile(secondPackage)).toEqual(await readFile(firstPackage));
     } finally {
       cleanup();
       if (handle !== undefined) binding.close(handle);

@@ -46,6 +46,33 @@ def package(output, cli, variant):
     source = directory / "source"
     family = variant.split("-")[0]
     shutil.copytree(ROOT / "tests/projects" / f"spatial-reference-{family}", source)
+    if variant == "b-motion":
+        # A certification-only derived Project: the exact same authored track
+        # is used by a Stage node and a mounted Composition node. No synthetic
+        # renderer override or second, handcrafted compiled representation.
+        (source / "records/stages/foreground.yaml").write_text(
+            'id: foreground\nlabel: Foreground\ndata:\n  space: canvas-2d\n'
+            '  nodes:\n'
+            '    - id: camera\n      camera: {projection: canvas-2d, referenceSize: [1920, 1080]}\n'
+            '    - id: marker\n      bounds: {x: -40, "y": -40, width: 80, height: 80}\n'
+            '      visual: {kind: image, image: white}\n      motion: {track: drift}\n'
+            '    - id: mount\n      transform: {position: [0, 400, 0]}\n      composition: panel\n'
+            '  outputs:\n    - camera: {compositionInstances: [], terminal: [camera]}\n'
+            '      target: {kind: viewport, admitsInput: false}\n')
+        compositions = source / "records/compositions"
+        compositions.mkdir(exist_ok=True)
+        (compositions / "panel.yaml").write_text(
+            'id: panel\nlabel: Panel\ndata:\n  nodes:\n'
+            '    - id: marker\n      bounds: {x: -40, "y": -40, width: 80, height: 80}\n'
+            '      visual: {kind: image, image: white}\n      motion: {track: drift}\n')
+        tracks = source / "records/motion-tracks"
+        tracks.mkdir(exist_ok=True)
+        (tracks / "drift.yaml").write_text(
+            'id: drift\nlabel: Drift\ndata:\n  durationMs: 1000\n  loop: once\n'
+            '  root:\n    type: keyframes\n    durationMs: 1000\n'
+            '    target: self\n    property: position\n    frames:\n'
+            '      - {timeMs: 0, value: [300, 200, 0]}\n'
+            '      - {timeMs: 1000, value: [1500, 200, 0]}\n')
     if variant in ("a-pan", "b-staged", "b-cross-staged"):
         manifest_path = source / "project.yaml"
         manifest = manifest_path.read_text()
@@ -100,6 +127,22 @@ def readback(output, variant):
         for name in COLORS:
             if f"assets/images/{name}.png" not in archive.namelist():
                 raise RuntimeError(f"{variant}: missing asset {name}")
+        if variant == "b-motion":
+            track = next(track for track in game["motionTracks"] if track["id"] == "drift")
+            if track["durationMs"] != 1000 or track["root"]["frames"] != [
+                {"timeMs": 0, "value": [300, 200, 0]},
+                {"timeMs": 1000, "value": [1500, 200, 0]},
+            ]:
+                raise RuntimeError(f"{variant}: unexpected compiled Motion Track: {track}")
+            for collection, owner in [("stages", "foreground"), ("compositions", "panel")]:
+                record = next(record for record in game[collection] if record["id"] == owner)
+                marker = next(node for node in record["nodes"] if node["id"] == "marker")
+                if marker["motion"]["track"] != {"kind": "motion-track", "id": "drift"}:
+                    raise RuntimeError(f"{variant}: {owner} lost the authored motion binding")
+            # The Electron witness reads the actual exported package, including
+            # the compiled Motion Track and its resource bytes.
+            for name in ("game", "assets/images/white.png"):
+                archive.extract(name, directory / "compiled")
     print(f"{variant}: archive hash, features, Save Contract, Stage mounts and assets: pass")
 
 
@@ -145,7 +188,16 @@ def read_ppm(path):
 
 def verify(output, variant):
     width, pixels = read_ppm(output / variant / "frame.ppm")
-    if variant == "a":
+    if variant == "b-motion":
+        # The 120-frame smoke uses a fixed 1/60 second delta. The once track
+        # must have reached its held endpoint regardless of admission frame.
+        samples = [("Stage Motion Track endpoint", 1000, 133, COLORS["white"]),
+                   ("Composition Motion Track endpoint", 1000, 400, COLORS["white"])]
+        for x, y in [(200, 133), (200, 400)]:
+            offset = (y * width + x) * 3
+            if all(channel > 220 for channel in pixels[offset:offset + 3]):
+                raise RuntimeError(f"{variant}: stale initial pose at ({x}, {y})")
+    elif variant == "a":
         samples = [
             ("far layer", 210, 190, COLORS["blue"]),
             ("near layer", 210, 430, COLORS["red"]),
@@ -223,7 +275,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=["package", "readback", "capture", "verify"])
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--fixture", choices=[*VARIANTS, "both"],
+    parser.add_argument("--fixture", choices=[*VARIANTS, "both", "b-motion"],
                         default="both")
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--player", type=Path)

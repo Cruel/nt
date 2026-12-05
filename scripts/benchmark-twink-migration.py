@@ -37,6 +37,7 @@ def main():
     parser.add_argument("--twink-source", type=Path, default=ROOT / "build/linux-debug/_deps/twink-src")
     parser.add_argument("--repetitions", type=int, default=3)
     parser.add_argument("--current-only", action="store_true")
+    parser.add_argument("--reactive-only", action="store_true", help="Run mixed, spring-only and damping-only frame workloads")
     parser.add_argument("--sanitize", action="store_true", help="ASan/UBSan correctness, not timing evidence")
     args = parser.parse_args()
     if args.repetitions < 1:
@@ -79,7 +80,7 @@ def main():
         print("revision,repetition,workload,iterations,ns_per_iteration,cpp_allocations,checksum", flush=True)
         for repetition in range(1, args.repetitions + 1):
             for label, executable in executables:
-                output = subprocess.check_output([str(executable)], text=True)
+                output = subprocess.check_output([str(executable), *(["reactive"] if args.reactive_only else [])], text=True)
                 for line in output.splitlines()[1:]:
                     print(f"{label},{repetition},{line}", flush=True)
 

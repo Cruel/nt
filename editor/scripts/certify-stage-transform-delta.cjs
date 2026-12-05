@@ -420,6 +420,136 @@ async function main() {
   };
   await wait((m) => m.type === 'ready', 'ready');
   await send({ type: 'set-preview-mode', mode: 'stage' });
+  if (process.argv.includes('--motion-pose-only')) {
+    assert.ok(fixtureRoot, 'Motion pose witness requires the compiled b-motion fixture');
+    const game = JSON.parse(fs.readFileSync(path.join(fixtureRoot, 'game'), 'utf8'));
+    const stage = game.stages.find((item) => item.id === 'foreground');
+    const composition = game.compositions.find((item) => item.id === 'panel');
+    const track = game.motionTracks.find((item) => item.id === 'drift');
+    const asset = game.resources.assets.find((item) => item.id === 'white');
+    assert.ok(stage && composition && track && asset);
+    const bytes = fs.readFileSync(path.join(fixtureRoot, asset.path));
+    const document = makeDocument('canvas-2d');
+    document.recordId = stage.id;
+    document.data.stages = [stage];
+    document.data.mounts = [stage.id];
+    document.data.compositions = [composition];
+    document.data.motionTracks = [track];
+    document.resources = [
+      {
+        resourceId: `asset:${asset.id}`,
+        sourceKind: 'authoring-asset',
+        assetId: asset.id,
+        usageRoles: ['stage-preview'],
+        fetchUrl: `noveltea-asset://source/${asset.path}`,
+        logicalPath: `project:/${asset.path}`,
+        contentHash: sha(bytes),
+        byteSize: bytes.length,
+        kind: asset.kind,
+        sampling: asset.sampling,
+      },
+    ];
+    document.resourceRevision = sha(JSON.stringify(document.resources));
+    await evaluate(`(() => {
+      const module = document.querySelector('iframe').contentWindow.Module;
+      const ccall = module.ccall;
+      window.motionScrubSamples = [];
+      module.ccall = function(name, ...args) {
+        if (name !== 'noveltea_preview_set_focused_sample_time') return ccall.call(this, name, ...args);
+        const start = performance.now();
+        const result = ccall.call(this, name, ...args);
+        if (result) window.motionScrubSamples.push(performance.now() - start);
+        return result;
+      };
+    })()`);
+    const whiteAt = (image, x, y) => {
+      const { width, height } = image.getSize();
+      const bitmap = image.toBitmap();
+      const px = Math.round((x / 1920) * width);
+      const py = Math.round((y / 1080) * height);
+      for (let row = py - 2; row <= py + 2; row++)
+        for (let col = px - 2; col <= px + 2; col++) {
+          const i = (row * width + col) * 4;
+          if (Math.min(bitmap[i], bitmap[i + 1], bitmap[i + 2]) < 220) return false;
+        }
+      return true;
+    };
+    const verifyScrub = async (doc, ys) => {
+      doc.revision = sha(JSON.stringify(doc.data));
+      await send({ type: 'apply-focused-editor-document', document: doc });
+      const generation = sequence;
+      let requestSeq = 0;
+      const times = [0, 500, 1000, 250, 750, 0, 1000];
+      const ackSamples = [];
+      for (const time of times) {
+        const started = performance.now();
+        await send({
+          type: 'set-focused-preview-sample-time',
+          generation,
+          requestSeq: ++requestSeq,
+          sampleTimeMs: time,
+        });
+        ackSamples.push(performance.now() - started);
+        const x = 300 + 1.2 * time;
+        let matched = false;
+        for (let retry = 0; retry < 100; retry++) {
+          const image = await win.webContents.capturePage();
+          if (
+            ys.every((y) => whiteAt(image, x, y)) &&
+            ys.every((y) =>
+              [300, 600, 900, 1200, 1500].every(
+                (other) => other === x || !whiteAt(image, other, y),
+              ),
+            )
+          ) {
+            matched = true;
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        assert.ok(matched, `${doc.kind}: sampled pose at ${time} ms (x=${x}, ys=${ys})`);
+      }
+      // Measure actual native scrub calls separately from message polling and
+      // compositor readback. The pose witness above is intentionally separate.
+      await evaluate('window.motionScrubSamples = []');
+      const loopStarted = performance.now();
+      for (let i = 0; i < 64; i++) {
+        await send({
+          type: 'set-focused-preview-sample-time',
+          generation,
+          requestSeq: ++requestSeq,
+          sampleTimeMs: (137 * i) % 1001,
+        });
+      }
+      const loopMs = performance.now() - loopStarted;
+      const nativeSamples = await evaluate('window.motionScrubSamples');
+      assert.equal(nativeSamples.length, 64, 'each scrub must exercise the native evaluator');
+      console.log(
+        JSON.stringify({
+          phase: 'motion-pose',
+          kind: doc.kind,
+          times,
+          ackSamples,
+          loopMs,
+          nativeSamples,
+        }),
+      );
+    };
+    await verifyScrub(document, [200, 600]);
+    const compositionDocument = structuredClone(document);
+    compositionDocument.kind = 'composition-preview';
+    compositionDocument.recordId = composition.id;
+    const { stages: _stages, mounts: _mounts, ...data } = compositionDocument.data;
+    compositionDocument.data = {
+      ...data,
+      schema: 'noveltea.composition-preview',
+      compositionContext: { compositionId: composition.id, space: 'canvas-2d', inputs: {} },
+    };
+    await verifyScrub(compositionDocument, [200]);
+    console.log('PASS: compiled Motion Track Stage and Composition pixel scrubs');
+    win.destroy();
+    return;
+  }
   if (outlineMode) {
     const document = makeDocument('world-3d');
     const stage = document.data.stages[0];

@@ -54,7 +54,7 @@ void scalar()
     });
 }
 
-void reactive()
+void reactive(const char* name, bool springs, bool damping_drivers)
 {
     const ReactiveDriver spring{
         ReactiveProperty::Position, {}, LayoutClockDomain::Gameplay, ReactiveSpring{100, .5, 2}};
@@ -62,12 +62,13 @@ void reactive()
         ReactiveProperty::Position, {}, LayoutClockDomain::Gameplay, ReactiveSmoothDamp{50, 2}};
     std::array<ReactiveFilterState, 64> states{};
     measure(
-        "reactive-frame-64", 4096,
+        name, 4096,
         [&](int frame) {
             double total = 0;
             for (std::size_t i = 0; i < states.size(); ++i) {
                 const auto input = static_cast<float>((frame + static_cast<int>(i)) % 13 - 6);
-                const auto sample = step_reactive_driver(i % 2 ? spring : damping, states[i],
+                const bool use_spring = springs && (!damping_drivers || i % 2);
+                const auto sample = step_reactive_driver(use_spring ? spring : damping, states[i],
                                                          Vec3{input, 2 * input, -input}, {1, -1},
                                                          .016, 17, frame % 127 == 0);
                 total += std::get<Vec3>(sample).x;
@@ -144,11 +145,19 @@ void motion(int count, const char* owning_name, const char* prepare_name, const 
 }
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
     std::puts("workload,iterations,ns_per_iteration,cpp_allocations,checksum");
+    if (argc == 2 && std::string_view(argv[1]) == "reactive") {
+        reactive("reactive-frame-64", true, true);
+        reactive("reactive-spring-frame-64", true, false);
+        reactive("reactive-damp-frame-64", false, true);
+        return 0;
+    }
     scalar();
-    reactive();
+    reactive("reactive-frame-64", true, true);
+    reactive("reactive-spring-frame-64", true, false);
+    reactive("reactive-damp-frame-64", false, true);
     motion(2, "motion-small-owning", "motion-small-prepare", "motion-small-first",
            "motion-small-prepared");
     motion(64, "motion-large-owning", "motion-large-prepare", "motion-large-first",

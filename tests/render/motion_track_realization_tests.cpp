@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/presentation/presentation_coordinator.hpp"
 #include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "noveltea/presentation/room_stage_projection.hpp"
@@ -13,6 +14,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <numbers>
 #include <string>
@@ -156,6 +160,91 @@ Vec2 command_origin(const QuadCommand& command)
 }
 
 } // namespace
+
+// Explicit package certification: this hidden case requires the actual CLI
+// export produced by spatial-reference-fixtures.py --fixture b-motion.
+// Normal unit suites do not depend on an out-of-tree generated package.
+TEST_CASE("Exported Motion Track pose agrees across pure evaluation and Stage realization",
+          "[.motion-package-certification]")
+{
+    const auto* game = std::getenv("NOVELTEA_MOTION_CERT_GAME");
+    REQUIRE(game != nullptr);
+    std::ifstream input(game, std::ios::binary);
+    REQUIRE(input.is_open());
+    const std::string json((std::istreambuf_iterator<char>(input)),
+                           std::istreambuf_iterator<char>());
+    auto project = decode_compiled_project_json(json, game);
+    REQUIRE(project);
+    REQUIRE(project.value().spatial());
+    const auto& defs = *project.value().spatial();
+    const auto track = defs.motion_tracks.find(id<MotionTrackId>("drift"));
+    REQUIRE(track != defs.motion_tracks.end());
+    const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              id<StageMountSlotId>("main")};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(defs, {{mount, id<StageId>("foreground")}}));
+    const auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(snapshot->stages.size() == 1);
+    const auto& nodes = snapshot->stages.front().nodes;
+    const StageNodePath marker{id<StageNodeId>("marker")};
+    const auto direct = std::ranges::find_if(nodes, [&](const auto& node) {
+        return node.key.address.terminal == marker &&
+               node.key.address.composition_instances.empty();
+    });
+    const auto nested = std::ranges::find_if(nodes, [&](const auto& node) {
+        return node.key.address.terminal == marker &&
+               !node.key.address.composition_instances.empty();
+    });
+    REQUIRE(direct != nodes.end());
+    REQUIRE(nested != nodes.end());
+    REQUIRE(direct->occurrence != nested->occurrence);
+
+    MotionTestResources resources;
+    StagePresentationBackend stages(resources);
+    StageTransitionBackend transitions(stages);
+    const auto revision = PresentationSnapshotRevision::from_number(1);
+    const Size viewport{1920, 1080};
+    REQUIRE(stages.reconcile(snapshot, revision, viewport));
+    const auto verify = [&](std::int64_t time) {
+        CAPTURE(time);
+        auto pure = evaluate_motion_track(track->second, time);
+        REQUIRE(pure);
+        REQUIRE(pure.value().channels.size() == 1);
+        const auto pose = std::get<Vec3>(pure.value().channels.begin()->second.value);
+        CHECK(pose.x == Catch::Approx(300.0 + 1.2 * std::min<std::int64_t>(time, 1000)));
+        CHECK(pose.y == 200);
+        REQUIRE(stages.frame());
+        const auto* first = find_node_command(*stages.frame(), direct->occurrence);
+        const auto* second = find_node_command(*stages.frame(), nested->occurrence);
+        REQUIRE(first);
+        REQUIRE(second);
+        CHECK(command_origin(*first).x == Catch::Approx(pose.x - 40).margin(0.05));
+        CHECK(command_origin(*first).y == Catch::Approx(pose.y - 40).margin(0.05));
+        CHECK(command_origin(*second).x == Catch::Approx(pose.x - 40).margin(0.05));
+        CHECK(command_origin(*second).y == Catch::Approx(pose.y + 400 - 40).margin(0.05));
+        CHECK(transitions.take_motion_markers().empty());
+    };
+    std::int64_t previous = 0;
+    for (const std::int64_t time : {0, 250, 500, 750, 1000, 1500}) {
+        stages.realize(make_clock(time, time, time - previous, time - previous));
+        verify(time);
+        previous = time;
+    }
+    RuntimePresentationSnapshot focused;
+    focused.revision = PresentationSnapshotRevision::from_number(2);
+    focused.stages = snapshot;
+    auto candidate = stages.prepare_replacement(resources, focused, viewport);
+    REQUIRE(candidate);
+    stages.adopt_replacement(*candidate.value());
+    const auto generation = stages.generation();
+    const auto* resident = stages.frame();
+    for (const std::int64_t time : {0, 500, 1000, 250, 750, 0, 1000}) {
+        REQUIRE(stages.set_focused_preview_sample_time(time));
+        verify(time);
+        CHECK(stages.generation() == generation);
+        CHECK(stages.frame() == resident);
+    }
+}
 
 TEST_CASE("Ambient Motion Tracks animate transforms, visibility, opacity, and material parameters "
           "across gameplay and unscaled clocks without dispatching ambient markers",
