@@ -63,6 +63,9 @@ noveltea_domain
 miniaudio, Twink, text backends, optional ImGui, JSON boundary implementation, and Lua/sol2 are
 private or link-only requirements. The exact graph and platform-specific providers are recorded in
 `HOST_MODULE_DEPENDENCY_AUDIT.md` and enforced by `MODULE_BOUNDARY_POLICY.md`.
+ADR 0005 admits private domain implementation use of the independent pure Twink math and evaluation
+components after the certified cutover; full Twink remains engine-private and public domain
+interfaces remain dependency-clean.
 
 Developer observation is also engine-owned. When `NOVELTEA_ENABLE_DEVTOOLS` is compiled in,
 `EngineTooling` advertises versioned devtools capabilities and exposes one canonical

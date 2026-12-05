@@ -67,6 +67,94 @@ TEST_CASE("Reactive smooth damp obeys speed cap and spring bounds displacement",
     CHECK(std::abs(sample(spring, state, 100, 0.1)) <= 2);
 }
 
+TEST_CASE("Reactive first-order damping retains its time constant and radial vector speed cap",
+          "[reactive-driver]")
+{
+    ReactiveFilterState state;
+    const auto scalar = scalar_driver(ReactiveSmoothDamp{100, {}});
+    CHECK(sample(scalar, state, 0, 0) == 0);
+    CHECK(sample(scalar, state, 10, .1) == Approx(-3.678794411714423).margin(1e-9));
+    CHECK(sample(scalar, state, 10, .05) == Approx(-2.231301601484298).margin(1e-9));
+    CHECK(sample(scalar, state, 5, 0) == Approx(2.768698398515702).margin(1e-9));
+    CHECK(sample(scalar, state, 5, -1) == Approx(2.768698398515702).margin(1e-9));
+    CHECK(sample(scalar, state, 5, std::numeric_limits<double>::infinity()) ==
+          Approx(2.768698398515702).margin(1e-9));
+    CHECK(sample(scalar, state, std::numeric_limits<double>::quiet_NaN(), .1) == 0);
+    CHECK(sample(scalar, state, 12, .1) == 0);
+
+    const ReactiveDriver vector{
+        ReactiveProperty::Position, {}, LayoutClockDomain::Gameplay, ReactiveSmoothDamp{50, 2}};
+    const auto step = [&](Vec3 target, double dt, bool scrub = false) {
+        return std::get<Vec3>(step_reactive_driver(vector, state, target, {}, dt, 17, scrub));
+    };
+    state = {};
+    CHECK(step({}, 0) == Vec3{});
+    auto offset = step({3, 4, 0}, .1);
+    CHECK(offset.x == Approx(-2.88).margin(1e-6));
+    CHECK(offset.y == Approx(-3.84).margin(1e-6));
+    CHECK(offset.z == 0);
+    offset = step({3, 4, 0}, .1);
+    CHECK(offset.x == Approx(-2.76).margin(1e-6));
+    CHECK(offset.y == Approx(-3.68).margin(1e-6));
+    CHECK(step({3, 4, 0}, .1, true) == Vec3{});
+    CHECK(step({8, 6, 4}, .1) == Vec3{});
+}
+
+TEST_CASE("Reactive pointer parallax clamps before first-order smoothing", "[reactive-driver]")
+{
+    ReactiveFilterState state;
+    const ReactiveDriver driver{ReactiveProperty::Position,
+                                {},
+                                LayoutClockDomain::Gameplay,
+                                PointerParallax{Vec3{3, 4, 9}, 2, 100}};
+    const auto step = [&](double dt) {
+        return std::get<Vec3>(step_reactive_driver(driver, state, Vec3{}, {1, 1}, dt, 17));
+    };
+    CHECK(step(0) == Vec3{});
+    const auto offset = step(.1);
+    CHECK(offset.x == Approx(.7585446705942692).margin(1e-6));
+    CHECK(offset.y == Approx(1.0113928941256922).margin(1e-6));
+    CHECK(offset.z == 0);
+    CHECK(step(0) == offset);
+    state = {};
+    const auto immediate = scalar_driver(PointerParallax{3., 2, 0});
+    CHECK(sample(immediate, state, 0, 0) == 0);
+    CHECK(sample(immediate, state, 0, .01) == 2);
+}
+
+TEST_CASE("Reactive springs retain analytical responses and vector displacement constraints",
+          "[reactive-driver]")
+{
+    // Unit step from rest, natural frequency 10 rad/s, evaluated after 0.1 s.
+    const std::array<std::pair<double, double>, 4> references{{
+        {.5, -.6597001533917017},
+        {1, -.7357588823428847},
+        {1.0000001, -.7357588823428847},
+        {2, -.8222634239018094},
+    }};
+    for (const auto& [ratio, expected] : references) {
+        CAPTURE(ratio);
+        ReactiveFilterState state;
+        const auto driver = scalar_driver(ReactiveSpring{100, ratio, 10});
+        CHECK(sample(driver, state, 0, 0) == 0);
+        CHECK(sample(driver, state, 1, .1) == Approx(expected).margin(1e-7));
+    }
+    ReactiveFilterState state;
+    const ReactiveDriver driver{
+        ReactiveProperty::Position, {}, LayoutClockDomain::Gameplay, ReactiveSpring{100, 1, 2}};
+    const auto step = [&](Vec3 target, double dt) {
+        return std::get<Vec3>(step_reactive_driver(driver, state, target, {}, dt, 17));
+    };
+    CHECK(step({}, 0) == Vec3{});
+    auto offset = step({3, 4, 0}, .1);
+    CHECK(offset.x == Approx(-1.2).margin(1e-6));
+    CHECK(offset.y == Approx(-1.6).margin(1e-6));
+    offset = step({3, 4, 0}, .1);
+    CHECK(offset.x == Approx(-.8829106588114616).margin(1e-6));
+    CHECK(offset.y == Approx(-1.1772142117486155).margin(1e-6));
+    CHECK(offset.z == 0);
+}
+
 TEST_CASE("Reactive drift is deterministic and bounded with an occurrence-independent seed",
           "[reactive-driver]")
 {

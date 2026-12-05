@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "noveltea/animation/tween_service.hpp"
+#include "../support/twink_legacy_easing_reference.hpp"
 
 #include <limits>
 
@@ -132,4 +133,67 @@ TEST_CASE("TweenService samples independent of clock partition")
     CHECK(partitioned.sample(*b.value_if())->completed);
     CHECK(single.sample(*a.value_if())->value == spec.to);
     CHECK(partitioned.sample(*b.value_if())->value == spec.to);
+}
+
+TEST_CASE("TweenService retains exact completion and invalidates cancelled or reset handles")
+{
+    TweenService tweens;
+    const ScalarTweenSpec spec{
+        .from = -3.25f, .to = 7.125f, .duration = std::chrono::microseconds{7}};
+    const auto started = tweens.start_scalar(spec);
+    REQUIRE(started);
+    const auto handle = *started.value_if();
+    CHECK_FALSE(tweens.release(handle));
+    tweens.advance(std::chrono::microseconds{-100});
+    REQUIRE(tweens.sample(handle));
+    CHECK(tweens.sample(handle)->value == spec.from);
+    tweens.advance(std::chrono::microseconds::max());
+    REQUIRE(tweens.sample(handle));
+    CHECK(tweens.sample(handle)->value == spec.to);
+    CHECK(tweens.sample(handle)->normalized_time == 1);
+    CHECK(tweens.sample(handle)->completed);
+    tweens.advance(std::chrono::seconds{1});
+    REQUIRE(tweens.sample(handle));
+    CHECK(tweens.sample(handle)->value == spec.to);
+    CHECK(tweens.release(handle));
+    CHECK_FALSE(tweens.sample(handle));
+    CHECK_FALSE(tweens.release(handle));
+
+    const auto cancelled = tweens.start_scalar(spec);
+    REQUIRE(cancelled);
+    CHECK(tweens.cancel(*cancelled.value_if()));
+    CHECK_FALSE(tweens.sample(*cancelled.value_if()));
+    CHECK_FALSE(tweens.cancel(*cancelled.value_if()));
+    const auto reset = tweens.start_scalar(spec);
+    REQUIRE(reset);
+    tweens.reset();
+    CHECK_FALSE(tweens.sample(*reset.value_if()));
+    const auto fresh = tweens.start_scalar(spec);
+    REQUIRE(fresh);
+    CHECK_FALSE(tweens.sample(*reset.value_if()));
+    CHECK(tweens.active_count() == 1);
+}
+
+TEST_CASE("TweenService scalar presets match the independent legacy easing reference")
+{
+    TweenService tweens;
+    for (const auto& reference : noveltea::test::legacy_easing_references<TweenEasing>()) {
+        CAPTURE(static_cast<int>(reference.preset));
+        const auto started = tweens.start_scalar({.from = 0,
+                                                  .to = 1,
+                                                  .duration = std::chrono::milliseconds{100},
+                                                  .easing = reference.preset});
+        REQUIRE(started);
+        const auto handle = *started.value_if();
+        for (std::size_t step = 0; step < reference.samples.size(); ++step) {
+            CAPTURE(step);
+            const auto sample = tweens.sample(handle);
+            REQUIRE(sample);
+            CHECK(sample->value == Catch::Approx(reference.samples[step]).epsilon(0).margin(1e-5));
+            CHECK(sample->completed == (step == 100));
+            if (step < 100)
+                tweens.advance(std::chrono::milliseconds{1});
+        }
+        CHECK(tweens.release(handle));
+    }
 }

@@ -256,7 +256,6 @@ target_link_libraries(noveltea_presentation_tests PRIVATE
     noveltea_content
     noveltea_domain
     nlohmann_json::nlohmann_json
-    twink::twink
     Catch2::Catch2WithMain
 )
 catch_discover_tests(noveltea_presentation_tests)

@@ -53,8 +53,12 @@ are independent definitions; active-binding arbitration belongs to realization. 
 leaf; child-group stagger offsets children in authored order. Internal visibility steps are
 left-continuous; the terminal sample is exact. Numeric easing preserves the pinned Twink
 equations, including corrected quintic-out, quintic-in-out and circular-in curves; authored
-keyframe endpoints are sampled exactly. Twink is used only by engine finite operations and
-the test-only easing parity oracle, not by `noveltea_domain`.
+keyframe endpoints are sampled exactly. The legacy pin is used only by engine finite operations;
+the easing reference samples are frozen independently of the implementation. ADR 0005 and
+[the module boundary policy](MODULE_BOUNDARY_POLICY.md) approve only private pure Twink math and
+evaluation in the domain for the subsequent migration. See
+[migration parity contracts](certifications/TWINK_MIGRATION_BASELINE.md) for canonical time,
+baseline fixtures and the downstream gates.
 
 The internal Lua ergonomics probe (#660) is compiled only into the script/runtime
 test executable. Its disposable adapter augments a copy of the mounted Stage for

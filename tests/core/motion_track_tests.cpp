@@ -1,8 +1,8 @@
 #include "noveltea/core/motion_track.hpp"
+#include "../support/twink_legacy_easing_reference.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <twink/easing.hpp>
 #include <cmath>
 #include <limits>
 
@@ -227,6 +227,128 @@ TEST_CASE("Motion cubic bezier solves time before evaluating value", "[motion-tr
     CHECK_FALSE(valid_motion_easing(MotionBezier{-.1, 0, .5, 1}));
 }
 
+TEST_CASE("Motion continuous time preserves fractional samples and exact discrete boundaries",
+          "[motion-track]")
+{
+    const MotionChannel visible{{}, MotionProperty::Visible, {}};
+    auto motion = track(
+        {100,
+         MotionParallel{{translation(100, 0, 10),
+                         {100, MotionKeyframes{visible, {{0, true}, {50, false}, {100, true}}}}}}});
+    const auto sample_at = [&](double time) {
+        auto sample = evaluate_motion_track_at(motion, time);
+        REQUIRE(sample);
+        return sample.value();
+    };
+    CHECK(std::get<Vec3>(sample_at(12.125).channels.at(position).value).x ==
+          Approx(1.2125).margin(1e-6));
+    CHECK(std::get<bool>(sample_at(49.999998).channels.at(visible).value));
+    CHECK(std::get<bool>(sample_at(50).channels.at(visible).value));
+    CHECK_FALSE(std::get<bool>(sample_at(50.000002).channels.at(visible).value));
+    CHECK(std::get<bool>(sample_at(100).channels.at(visible).value));
+    CHECK(sample_at(-.125) == sample_at(0));
+    CHECK(sample_at(1e12) == sample_at(100));
+    motion.loop = MotionTrackLoop::Loop;
+    CHECK(sample_at(1000000000.125) == sample_at(.125));
+    CHECK(sample_at(1e13 + 25) == sample_at(25));
+    CHECK(evaluate_motion_track(motion, max_motion_time_ms + 1).value() == sample_at(0));
+    CHECK(sample_at(max_motion_time_ms + 1.) != sample_at(0));
+    motion.playback_rate = 1e-12;
+    REQUIRE(validate_motion_track(motion));
+    CHECK(std::get<Vec3>(sample_at(1e12).channels.at(position).value).x == Approx(.1).margin(1e-6));
+    motion.playback_rate = 1;
+    motion.loop = MotionTrackLoop::PingPong;
+    CHECK(sample_at(125.125) == sample_at(74.875));
+    motion.playback_rate = .5;
+    CHECK(std::get<Vec3>(sample_at(24.25).channels.at(position).value).x ==
+          Approx(1.2125).margin(1e-6));
+    for (const auto invalid :
+         {std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(),
+          std::numeric_limits<double>::quiet_NaN()}) {
+        const auto result = evaluate_motion_track_at(motion, invalid);
+        REQUIRE_FALSE(result);
+        CHECK(result.error().front().code == "motion.invalid_time");
+    }
+}
+
+TEST_CASE("Motion keyframes preserve segment holds and outgoing easing", "[motion-track]")
+{
+    const MotionChannel gain{{}, MotionProperty::MaterialParameter, "gain"};
+    const auto motion = track({100, MotionKeyframes{gain,
+                                                    {{10, 2., MotionEasingPreset::QuadraticIn},
+                                                     {50, 10., MotionEasingPreset::QuadraticOut},
+                                                     {90, 18.}}}});
+    const auto value_at = [&](double time) {
+        const auto result = evaluate_motion_track_at(motion, time);
+        REQUIRE(result);
+        return std::get<double>(result.value().channels.at(gain).value);
+    };
+    CHECK(value_at(0) == 2);
+    CHECK(value_at(10) == 2);
+    CHECK(value_at(30) == Approx(4));
+    CHECK(value_at(50) == 10);
+    CHECK(value_at(70) == Approx(16));
+    CHECK(value_at(90) == 18);
+    CHECK(value_at(100) == 18);
+}
+
+TEST_CASE("Motion rejects same-channel instantaneous writers at occupied boundaries",
+          "[motion-track]")
+{
+    const MotionSegment instant{0, MotionKeyframes{position, {{0, Vec3{1, 0, 0}}}}};
+    const auto simultaneous = track({0, MotionSequence{{instant, instant}}});
+    const auto adjacent = track({100, MotionSequence{{instant, translation(100, 2, 3)}}});
+    for (const auto& motion : {simultaneous, adjacent}) {
+        const auto result = validate_motion_track(motion);
+        REQUIRE_FALSE(result);
+        CHECK(result.error().front().code == "motion.simultaneous_writers");
+    }
+}
+
+TEST_CASE("Nested Motion scheduling distinguishes absent, held and later writers", "[motion-track]")
+{
+    const MotionChannel opacity{{}, MotionProperty::Opacity, {}};
+    const MotionChannel pivot{{}, MotionProperty::Pivot, {}};
+    const MotionSegment pivot_leaf{100, MotionKeyframes{pivot, {{0, Vec3{1, 0, 0}}}}};
+    const MotionSegment opacity_leaf{100, MotionKeyframes{opacity, {{0, .2}, {100, .8}}}};
+    const MotionSegment delayed{200, MotionSequence{{pivot_leaf, opacity_leaf}}};
+    const MotionSegment parallel{200, MotionParallel{{translation(100, 0, 10), delayed}}};
+    const auto motion = track({300, MotionSequence{{parallel, translation(100, 30, 40)}}});
+    REQUIRE(validate_motion_track(motion));
+    const auto before = evaluate_motion_track_at(motion, 99.5);
+    REQUIRE(before);
+    CHECK_FALSE(before.value().channels.contains(opacity));
+    CHECK(x_at(motion, 150) == 10);
+    CHECK(std::get<double>(evaluate_motion_track(motion, 150).value().channels.at(opacity).value) ==
+          Approx(.5));
+    CHECK(x_at(motion, 200) == 30);
+    CHECK(x_at(motion, 250) == 35);
+    CHECK(std::get<double>(evaluate_motion_track(motion, 250).value().channels.at(opacity).value) ==
+          Approx(.8));
+}
+
+TEST_CASE("Finite Motion marker queries preserve authored ties and forward-only windows",
+          "[motion-track]")
+{
+    auto motion = track(translation(100, 0, 1));
+    motion.markers = {{50, "first", {}, "signal"},
+                      {0, "start", {}, "signal"},
+                      {50, "annotation", {}},
+                      {50, "second", {}, "signal"},
+                      {100, "end", {}, "signal"}};
+    REQUIRE(validate_motion_track(motion));
+    const auto crossings = collect_motion_marker_crossings(motion, 0, 50, true);
+    REQUIRE(crossings.size() == 3);
+    CHECK(crossings[0].authored_index == 1);
+    CHECK(crossings[1].authored_index == 0);
+    CHECK(crossings[2].authored_index == 3);
+    const auto tail = collect_motion_marker_crossings(motion, 50, 100, false);
+    REQUIRE(tail.size() == 1);
+    CHECK(tail[0].authored_index == 4);
+    CHECK(collect_motion_marker_crossings(motion, 50, 50, false).empty());
+    CHECK(collect_motion_marker_crossings(motion, 100, 0, false).empty());
+}
+
 TEST_CASE("Motion additive numeric channels compose offsets before opacity clamping",
           "[motion-track]")
 {
@@ -250,32 +372,13 @@ TEST_CASE("Motion additive numeric channels compose offsets before opacity clamp
     CHECK_FALSE(blend_motion_value(MotionProperty::Visible, true, false, MotionBlend::Additive));
 }
 
-TEST_CASE("All Motion Track easing presets match the pinned Twink equations", "[motion-track]")
+TEST_CASE("All Motion Track easing presets match the legacy reference samples", "[motion-track]")
 {
-    using twink::TweenEquations;
-    const std::array<const twink::TweenEquation*, 31> equations{
-        &TweenEquations::easeInOutLinear, &TweenEquations::easeInQuad,
-        &TweenEquations::easeOutQuad,     &TweenEquations::easeInOutQuad,
-        &TweenEquations::easeInCubic,     &TweenEquations::easeOutCubic,
-        &TweenEquations::easeInOutCubic,  &TweenEquations::easeInQuart,
-        &TweenEquations::easeOutQuart,    &TweenEquations::easeInOutQuart,
-        &TweenEquations::easeInQuint,     &TweenEquations::easeOutQuint,
-        &TweenEquations::easeInOutQuint,  &TweenEquations::easeInSine,
-        &TweenEquations::easeOutSine,     &TweenEquations::easeInOutSine,
-        &TweenEquations::easeInExpo,      &TweenEquations::easeOutExpo,
-        &TweenEquations::easeInOutExpo,   &TweenEquations::easeInCirc,
-        &TweenEquations::easeOutCirc,     &TweenEquations::easeInOutCirc,
-        &TweenEquations::easeInBack,      &TweenEquations::easeOutBack,
-        &TweenEquations::easeInOutBack,   &TweenEquations::easeInBounce,
-        &TweenEquations::easeOutBounce,   &TweenEquations::easeInOutBounce,
-        &TweenEquations::easeInElastic,   &TweenEquations::easeOutElastic,
-        &TweenEquations::easeInOutElastic};
-    for (std::size_t preset = 0; preset < equations.size(); ++preset) {
-        for (int step = 0; step <= 100; ++step) {
-            CAPTURE(preset, step);
-            const auto t = step / 100.f;
-            CHECK(evaluate_motion_easing(static_cast<MotionEasingPreset>(preset), t) ==
-                  Approx(equations[preset]->compute(t)).epsilon(0).margin(1e-5));
+    for (const auto& reference : noveltea::test::legacy_easing_references<MotionEasingPreset>()) {
+        for (std::size_t step = 0; step < reference.samples.size(); ++step) {
+            CAPTURE(static_cast<int>(reference.preset), step);
+            CHECK(evaluate_motion_easing(reference.preset, step / 100.f) ==
+                  Approx(reference.samples[step]).epsilon(0).margin(1e-5));
         }
     }
 }

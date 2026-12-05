@@ -27,11 +27,17 @@ foundation (ADR `0003`):
      (`once | loop | ping-pong`), `blend` (`replace | additive`), and `clock`
      (`gameplay | unscaled`). Simultaneous writers targeting the same `(node, property)` within the
      same blend layer fail validation; `visible` and `pivot` are replace-only.
-   - `noveltea_domain` stays zero-external-dependency: it implements pure easing + numeric
-     cubic-bezier evaluation matching `TweenEasing` / `twink::TweenEquations` directly, while
-     `TweenService` (`noveltea_engine` + `twink`) continues backing `PresentationCoordinator`'s
-     finite operations. `twink::TweenManager` is not used for scrubbable `Motion Track`s because its
-     forward-stepping stateful model conflicts with random-access scrubbing and rollback.
+   - `noveltea_domain` remains backend-neutral. The dependency-free `twink::math` and
+     `twink::evaluation` components of Twink v0.2.0 are approved as private implementation
+     dependencies for pure math, typed immutable animation definitions, and pure traversal. The
+     current legacy pin remains engine-private until the certified dependency cutover (#701);
+     #702 and #703 migrate the domain solvers and evaluator respectively. No full
+     `twink::twink`, Player, Manager, Binding, callback or playback-header dependency is admitted
+     to the domain. Public domain interfaces and authored/persisted records remain NovelTea-owned.
+     `TweenService` continues backing finite operations under `PresentationCoordinator` authority.
+     Prepared definitions do not own clocks, dispatch gameplay signals or mutate state.
+     See [module boundary policy](../architecture/MODULE_BOUNDARY_POLICY.md) and
+     [migration parity contracts](../architecture/certifications/TWINK_MIGRATION_BASELINE.md).
    - **`Reactive Driver`s** (`pointer-parallax`, `spring`, `smooth-damp`, `noise-drift`) are
      strictly non-seekable `Disposable` realization filters evaluated after `Motion Track`s. They
      never serialize into saves, reset cleanly on Load/Rollback/unmount, clamp `dt <= 100 ms` per
@@ -142,11 +148,12 @@ foundation (ADR `0003`):
 
 ## Considered Options
 
-- **Route `Motion Track` through `TweenService` / `twink::TweenManager`:** Rejected because
-  `twink::Timeline` is unimplemented and `TweenManager` is forward-stepping and mutable; scrubbable
-  timelines need pure $f(t)$ evaluation in `noveltea_domain`.
+- **Route `Motion Track` through `TweenService` / mutable Twink playback:** Rejected because
+  scrubbable timelines need pure $f(t)$ evaluation in `noveltea_domain`. Twink's newer
+  independent evaluation component supplies that capability without Player or Manager.
 - **Admit `twink::twink` into `noveltea_domain`:** Rejected to preserve `noveltea_domain`'s
-  zero-external-dependency boundary in `CheckModuleBoundaryPolicy.cmake`.
+  pure, backend-neutral boundary in `CheckModuleBoundaryPolicy.cmake`; admitting only the
+  independently consumable math and evaluation components avoids playback coupling.
 - **Allow ambient looping `Motion Track` markers to fire gameplay signals (or serialize ambient
   phase):** Rejected because ambient phase is disposable realization (ADR `0003`); serializing
   millisecond ambient phase bloats saves and couples gameplay checkpoints to decorative loops,

@@ -19,6 +19,7 @@ function(write_base_fixture fixture_root)
         "${fixture_root}/engine/include/noveltea"
         "${fixture_root}/engine/src")
     file(WRITE "${fixture_root}/engine/include/noveltea/core/domain.hpp" "#pragma once\n")
+    file(WRITE "${fixture_root}/engine/src/domain.cpp" "#include <noveltea/core/domain.hpp>\n")
     file(WRITE "${fixture_root}/engine/include/noveltea/core/content.hpp"
         "#pragma once\n#include <noveltea/core/domain.hpp>\n#include <nlohmann/json_fwd.hpp>\n")
     file(WRITE "${fixture_root}/engine/include/noveltea/runtime/runtime.hpp"
@@ -39,7 +40,8 @@ set(NOVELTEA_MODULE_CLASSIFICATION_TARGETS
     noveltea_script_lua
     noveltea_engine)
 set(NOVELTEA_MODULE_FILES_noveltea_domain
-    engine/include/noveltea/core/domain.hpp)
+    engine/include/noveltea/core/domain.hpp
+    engine/src/domain.cpp)
 set(NOVELTEA_MODULE_FILES_noveltea_content
     engine/include/noveltea/core/content.hpp)
 set(NOVELTEA_MODULE_FILES_noveltea_runtime
@@ -90,6 +92,8 @@ function(expect_rejected name mutation_kind mutation_value allowlist_text docume
     write_base_fixture("${fixture_root}")
     if(mutation_kind STREQUAL "domain-header")
         file(APPEND "${fixture_root}/engine/include/noveltea/core/domain.hpp" "${mutation_value}")
+    elseif(mutation_kind STREQUAL "domain-source")
+        file(APPEND "${fixture_root}/engine/src/domain.cpp" "${mutation_value}")
     elseif(mutation_kind STREQUAL "runtime-header")
         file(APPEND "${fixture_root}/engine/include/noveltea/runtime/runtime.hpp" "${mutation_value}")
     elseif(mutation_kind STREQUAL "cmake")
@@ -112,6 +116,46 @@ function(expect_rejected name mutation_kind mutation_value allowlist_text docume
 endfunction()
 
 expect_accepted(allowed-graph)
+
+set(pure_twink_fixture "${temp_root}/pure-twink")
+write_base_fixture("${pure_twink_fixture}")
+file(APPEND "${pure_twink_fixture}/engine/src/domain.cpp"
+    "#include <twink/math.hpp>\n#include <twink/math/easing.hpp>\n#include <twink/evaluation.hpp>\n#include <twink/evaluation/timeline.hpp>\n")
+file(APPEND "${pure_twink_fixture}/engine/CMakeLists.txt"
+    "target_link_libraries(noveltea_domain PRIVATE twink::math twink::evaluation)\n")
+run_checker("${pure_twink_fixture}" pure_twink_result)
+if(NOT pure_twink_result EQUAL 0)
+    message(FATAL_ERROR "The module boundary checker rejected private pure Twink components")
+endif()
+
+expect_rejected(twink-public-header domain-header
+    "#include <twink/math/easing.hpp>\n" "" "")
+expect_rejected(twink-full-header domain-source
+    "#include <twink/twink.hpp>\n" "" "")
+expect_rejected(twink-playback-header domain-source
+    "#include <twink/playback/player.hpp>\n" "" "")
+expect_rejected(twink-detail-header domain-source
+    "#include <twink/evaluation/detail/traversal.hpp>\n" "" "")
+expect_rejected(twink-legacy-header domain-source
+    "#include <twink/easing.hpp>\n" "" "")
+expect_rejected(twink-other-module runtime-header
+    "#include <twink/evaluation.hpp>\n" "" "")
+expect_rejected(twink-full-target cmake
+    "target_link_libraries(noveltea_domain PRIVATE twink::twink)\n" "" "")
+expect_rejected(twink-playback-target cmake
+    "target_link_libraries(noveltea_domain PRIVATE twink::playback)\n" "" "")
+expect_rejected(twink-public-target cmake
+    "target_link_libraries(noveltea_domain PUBLIC twink::math)\n" "" "")
+expect_rejected(twink-interface-target cmake
+    "target_link_libraries(noveltea_domain INTERFACE twink::evaluation)\n" "" "")
+expect_rejected(twink-unscoped-target cmake
+    "target_link_libraries(noveltea_domain twink::math)\n" "" "")
+expect_rejected(twink-other-target cmake
+    "target_link_libraries(noveltea_runtime PRIVATE twink::math)\n" "" "")
+expect_rejected(domain-renderer-header domain-source
+    "#include <bgfx/bgfx.h>\n" "" "")
+expect_rejected(domain-renderer-target cmake
+    "target_link_libraries(noveltea_domain PRIVATE bgfx::bgfx)\n" "" "")
 
 set(build_tree_fixture "${temp_root}/build-tree-exclusion")
 write_base_fixture("${build_tree_fixture}")

@@ -43,6 +43,8 @@ Use this entrypoint before changing top-level engine/framework architecture, sub
   persistence, checkpoint classes, state-versus-operation boundaries, and transition behavior.
 - `docs/architecture/SPATIAL_STAGE_CONTRACTS.md` defines the backend-neutral Stage foundation,
   occurrence identity, spatial math and shared Feature Contract dependency closure introduced by #654.
+- `docs/architecture/certifications/TWINK_MIGRATION_BASELINE.md` records the pre-cutover animation
+  parity witnesses, canonical-time boundary and downstream Twink migration gates.
 - `docs/OVERVIEW.md` maps the full documentation hierarchy.
 - `docs/build/OVERVIEW.md` describes build/toolchain documentation.
 - `docs/migration/OVERVIEW.md` describes migration status and legacy-reference policy.
