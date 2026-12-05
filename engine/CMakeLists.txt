@@ -169,7 +169,7 @@ target_link_libraries(noveltea_engine
         nlohmann_json::nlohmann_json
         PNG::PNG
         FastFloat::fast_float
-        twink::twink
+        twink::evaluation
 )
 target_compile_definitions(noveltea_engine PRIVATE ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
 include(NovelTeaAudio)

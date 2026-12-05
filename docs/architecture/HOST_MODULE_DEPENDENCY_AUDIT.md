@@ -27,12 +27,12 @@ They are written to `build/<preset>/reports/module-dependency-inventory.txt`.
 
 | Target | Public NovelTea edges | Private compile/link ownership | Public contract |
 | --- | --- | --- | --- |
-| `noveltea_domain` | none | no third-party runtime dependency at the legacy Twink pin; private `twink::math` and `twink::evaluation` approved for the certified migration | Immutable model, strong IDs, state/value contracts, Flow and presentation contracts |
+| `noveltea_domain` | none | no third-party runtime dependency yet; private `twink::math` and `twink::evaluation` approved for the subsequent pure Motion Track migration | Immutable model, strong IDs, state/value contracts, Flow and presentation contracts |
 | `noveltea_content` | `noveltea_domain` | nlohmann-json and miniz headers | Package/model/bootstrap/shader contracts; named JSON codec/adapter headers remain explicit boundary APIs |
 | `noveltea_runtime` | `noveltea_domain`, `noveltea_content` | none | Running-game/session execution, commands, ports, checkpoint and save-slot services |
 | `noveltea_presentation` | `noveltea_domain`, `noveltea_runtime` | none | Presentation projection, coordinator operations, mounted-Layout policy and system-layout services |
 | `noveltea_script_lua` | `noveltea_domain`, `noveltea_runtime` | Lua and sol2 | Lua implementation of runtime script ports and sol2 bindings over `runtime::RuntimeCapabilitySet` |
-| `noveltea_engine` | `noveltea_domain`, `noveltea_content`, `noveltea_runtime`, `noveltea_presentation` | SDL, bgfx/bimg/bx, RmlUi/RmlUi Lua/rmlui-bgfx, miniaudio, text libraries, Twink, ImGui when enabled, nlohmann-json, miniz headers, Lua/sol2 and `noveltea_script_lua` | Application lifecycle facade plus engine/tooling contracts |
+| `noveltea_engine` | `noveltea_domain`, `noveltea_content`, `noveltea_runtime`, `noveltea_presentation` | SDL, bgfx/bimg/bx, RmlUi/RmlUi Lua/rmlui-bgfx, miniaudio, text libraries, `twink::evaluation` (transitive `twink::math`), ImGui when enabled, nlohmann-json, miniz headers, Lua/sol2 and `noveltea_script_lua` | Application lifecycle facade plus engine/tooling contracts |
 
 All backend, JSON, Lua, and adapter dependencies owned privately by a static library appear in
 CMake's configured `INTERFACE_LINK_LIBRARIES` as `$<LINK_ONLY:...>` where final-link closure requires

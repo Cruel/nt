@@ -197,3 +197,79 @@ TEST_CASE("TweenService scalar presets match the independent legacy easing refer
         CHECK(tweens.release(handle));
     }
 }
+
+TEST_CASE("TweenService rejects durations beyond canonical time and clamps large deltas exactly")
+{
+    using Microseconds = std::chrono::microseconds;
+    constexpr auto maximum = Microseconds{std::numeric_limits<std::int64_t>::max() / 1000};
+    TweenService tweens;
+    const auto oversized = tweens.start_scalar({.duration = maximum + Microseconds{1}});
+    REQUIRE_FALSE(oversized);
+    CHECK(oversized.error().code == "animation.tween_spec_invalid");
+    CHECK(tweens.active_count() == 0);
+
+    const auto started = tweens.start_scalar({.from = -1, .to = 2, .duration = maximum});
+    REQUIRE(started);
+    const auto handle = *started.value_if();
+    tweens.advance(maximum - Microseconds{1});
+    REQUIRE(tweens.sample(handle));
+    CHECK_FALSE(tweens.sample(handle)->completed);
+    tweens.advance(Microseconds::min());
+    CHECK_FALSE(tweens.sample(handle)->completed);
+    tweens.advance(Microseconds::max());
+    CHECK(tweens.sample(handle) == ScalarTweenSample{2, 1, true});
+    CHECK(tweens.release(handle));
+    CHECK_FALSE(tweens.sample(handle));
+}
+
+TEST_CASE("TweenService reconstructs the viewport diagnostic fade at identical elapsed time")
+{
+    using namespace std::chrono_literals;
+    const ScalarTweenSpec fade{
+        .from = 1, .to = 0, .duration = 500ms, .easing = TweenEasing::SineInOut};
+    TweenService live;
+    const auto started = live.start_scalar(fade);
+    REQUIRE(started);
+    const auto handle = *started.value_if();
+    live.advance(125ms);
+    REQUIRE(live.sample(handle));
+    CHECK(live.sample(handle)->value == Catch::Approx(0.85355339f));
+    CHECK(live.sample(handle)->normalized_time == 0.25f);
+
+    TweenService reconstructed;
+    const auto replay = reconstructed.start_scalar(fade);
+    REQUIRE(replay);
+    reconstructed.advance(100ms);
+    reconstructed.advance(25ms);
+    CHECK(reconstructed.sample(*replay.value_if()) == live.sample(handle));
+    live.advance(375ms);
+    CHECK(live.sample(handle) == ScalarTweenSample{0, 1, true});
+    CHECK(live.release(handle));
+    CHECK_FALSE(live.sample(handle));
+}
+
+TEST_CASE("TweenService preserves overshoot and saturates only unrepresentable float samples")
+{
+    using namespace std::chrono_literals;
+    TweenService tweens;
+    const auto ordinary = tweens.start_scalar(
+        {.from = 0, .to = 1, .duration = 100ms, .easing = TweenEasing::BackOut});
+    const auto extreme = tweens.start_scalar({.from = 0,
+                                              .to = std::numeric_limits<float>::max(),
+                                              .duration = 100ms,
+                                              .easing = TweenEasing::BackOut});
+    REQUIRE(ordinary);
+    REQUIRE(extreme);
+    tweens.advance(60ms);
+    REQUIRE(tweens.sample(*ordinary.value_if()));
+    CHECK(tweens.sample(*ordinary.value_if())->value > 1);
+    CHECK(tweens.sample(*ordinary.value_if())->normalized_time == 0.6f);
+    CHECK_FALSE(tweens.sample(*ordinary.value_if())->completed);
+    REQUIRE(tweens.sample(*extreme.value_if()));
+    CHECK(tweens.sample(*extreme.value_if())->value == std::numeric_limits<float>::max());
+    CHECK_FALSE(tweens.sample(*extreme.value_if())->completed);
+    tweens.advance(40ms);
+    CHECK(tweens.sample(*ordinary.value_if()) == ScalarTweenSample{1, 1, true});
+    CHECK(tweens.sample(*extreme.value_if()) ==
+          ScalarTweenSample{std::numeric_limits<float>::max(), 1, true});
+}

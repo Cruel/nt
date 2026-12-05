@@ -91,7 +91,9 @@ The old public seams are not interchangeable:
   API accepts nonnegative signed microsecond durations beyond the nanosecond range
   (greater than floor(INT64_MAX / 1000) microseconds). #701 must make the deterministic
   representability decision explicit, including any rejection diagnostic; no accidental wrap
-  or partially admitted state. This baseline does not change duration validation.
+  or partially admitted state. This baseline does not change duration validation. In #701 the
+  public seam rejects durations greater than `floor(INT64_MAX / 1000)` microseconds with
+  `animation.tween_spec_invalid` and saturates a positive advance before conversion/addition.
 - Reactive drivers own their Disposable state in NovelTea, not a serialized Twink object.
   Legacy delta is seconds, non-finite/negative delta is zero, positive delta is capped at
   100 ms, and scrub or invalid target/definition resets to exact neutral. #702 converts the
@@ -155,3 +157,23 @@ and `git diff --check` also passed. The isolated configure reused the existing h
 generated native schema artifacts (`NOVELTEA_NATIVE_SCHEMA_PREGENERATED=ON`); no schema inputs
 changed in this slice. Other test targets and cross-platform certification are not claimed by
 this verification; #704 owns the combined migration certification.
+
+### #701 scalar cutover evidence
+
+The [v0.2.0 release](https://github.com/Cruel/twink/releases/tag/v0.2.0) points at
+`5b2c7bfc3a001bf791d4c1fba559dd8f1a0595ee`, the production commit from upstream
+[certification run 47496636542](https://github.com/Cruel/twink/actions/runs/47496636542)
+after #15. All ten jobs passed; the subsequent upstream commit only records certification.
+NovelTea links `twink::evaluation` privately (`twink::math` transitively), not the full
+playback component. All three targets use C++20 and NovelTea's runtime compiler policy.
+
+Focused tests built directly with the certified source and C++20/no-exceptions/no-RTTI
+passed 11 cases and 9,554 assertions, also under ASan/UBSan. They include the frozen
+31-preset references, checked canonical duration limits, fade reconstruction and extreme
+float overshoot. The new duration-rejection case failed on the legacy service as expected.
+The unchanged domain and presentation suites from #700 passed again. Relinking the existing
+render backend and host test objects with the new service and certified math objects passed
+121 cases / 2,936 assertions and 167 cases / 3,312 assertions, respectively, under Xvfb.
+These relinks are integration witnesses, not fresh whole-application builds.
+Emscripten 6.0.0 compiled all eleven Twink implementation translation units and the new
+service with C++20, no RTTI, no exceptions and the forced runtime policy header.

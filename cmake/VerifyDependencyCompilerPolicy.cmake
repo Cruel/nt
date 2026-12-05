@@ -40,6 +40,7 @@ set(required_source_fragments
 set(found_dependency_commands 0)
 set(found_first_party_commands 0)
 set(found_rmlui_commands 0)
+set(found_twink_components "")
 if(platform_name STREQUAL "windows")
     set(required_compiler_flags
         "/GR-"
@@ -111,6 +112,15 @@ foreach(index RANGE 0 ${last_command})
     endif()
 
     set(is_required FALSE)
+    # Match the actual component object target, also when FetchContent uses a
+    # developer-provided source override outside the conventional _deps path.
+    if(output MATCHES "CMakeFiles[/\\\\](twink_math|twink_evaluation|twink)\\.dir[/\\\\]")
+        list(APPEND found_twink_components "${CMAKE_MATCH_1}")
+        set(is_required TRUE)
+        if(NOT command MATCHES "${required_policy_include}[^ ]*compiler_policy\\.hpp")
+            message(FATAL_ERROR "Twink compile command lacks forced compiler_policy.hpp: ${source}")
+        endif()
+    endif()
     foreach(fragment IN LISTS required_source_fragments)
         string(FIND "${source}" "${fragment}" fragment_position)
         if(NOT fragment_position EQUAL -1)
@@ -161,6 +171,11 @@ if(found_rmlui_commands EQUAL 0)
         "No fetched RmlUi C++ compile commands were found; all production platforms must build "
         "the pinned patched source instead of consuming an unverified binary package")
 endif()
+foreach(component IN ITEMS twink_math twink_evaluation twink)
+    if(NOT component IN_LIST found_twink_components)
+        message(FATAL_ERROR "No compile commands for Twink component ${component}")
+    endif()
+endforeach()
 
 if(platform_name STREQUAL "linux")
     set(link_file "${BUILD_DIR}/apps/player/CMakeFiles/noveltea-player.dir/link.txt")

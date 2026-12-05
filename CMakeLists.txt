@@ -527,16 +527,24 @@ include(FetchContent)
 set(TWINK_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(TWINK_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(TWINK_INSTALL OFF CACHE BOOL "" FORCE)
+# Twink's standalone strict option enforces exact C++17; use the runtime policy on
+# each compiled component instead so this consumer retains C++20.
+set(TWINK_STRICT OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(
     twink
     GIT_REPOSITORY https://github.com/Cruel/twink.git
-    GIT_TAG 6ea7d7a6816fd80c4d25d8c2d20711595201fc2b
+    GIT_TAG 5b2c7bfc3a001bf791d4c1fba559dd8f1a0595ee # v0.2.0 (certified #14/#15)
 )
 FetchContent_MakeAvailable(twink)
-if(NOT TARGET twink::twink)
-    message(FATAL_ERROR "twink::twink is required for NovelTea backend-local interpolation")
-endif()
-noveltea_apply_runtime_dependency_policy(twink::twink)
+foreach(_twink_component IN ITEMS twink::math twink::evaluation twink::twink)
+    if(NOT TARGET ${_twink_component})
+        message(FATAL_ERROR "Missing required Twink component ${_twink_component}")
+    endif()
+    # Upstream sets CXX_STANDARD to 17 even without TWINK_STRICT.
+    get_target_property(_twink_target ${_twink_component} ALIASED_TARGET)
+    set_target_properties(${_twink_target} PROPERTIES CXX_STANDARD 20)
+    noveltea_apply_runtime_dependency_policy(${_twink_component})
+endforeach()
 
 # --- RmlUi + RmlUi Lua: mandatory for the engine ---
 
