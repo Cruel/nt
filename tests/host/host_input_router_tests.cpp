@@ -310,6 +310,39 @@ TEST_CASE("HostInputRouter suppresses captured RuntimeUI gameplay input while pa
     CHECK(result.diagnostics.front().code == "host.input.runtime_ui_input_paused");
 }
 
+TEST_CASE("HostInputRouter gates stationary synthetic mouse motion like physical motion",
+          "[spatial]")
+{
+    HostInputRouter router;
+    const auto presentation = test_presentation();
+    const NormalizedHostEvent motion{.kind = NormalizedHostEventKind::MouseMotion,
+                                     .host_position = {320, 180},
+                                     .has_host_position = true,
+                                     .proposed_runtime_input = std::nullopt};
+    HostInputRoutingContext context{};
+    context.presentation = &presentation;
+    context.effective_pause.paused = true;
+    const auto consumers = HostInputConsumers{.runtime_ui = [] {
+        RuntimeUiInputResult result;
+        result.runtime_inputs.emplace_back(core::ContinueInput{});
+        return result;
+    }};
+    auto paused = router.route(motion, context, consumers);
+    CHECK(paused.runtime_inputs.empty());
+    REQUIRE_FALSE(paused.diagnostics.empty());
+    CHECK(paused.diagnostics.front().code == "host.input.runtime_ui_input_paused");
+    context.effective_pause.paused = false;
+    context.layout_admission.gameplay = GameplayInputDisposition::BlockedByLayout;
+    auto blocked = router.route(motion, context, consumers);
+    CHECK(blocked.runtime_inputs.empty());
+    REQUIRE_FALSE(blocked.diagnostics.empty());
+    CHECK(blocked.diagnostics.front().code == "host.input.runtime_ui_input_blocked_by_layout");
+    context.layout_admission.gameplay = GameplayInputDisposition::Eligible;
+    auto admitted = router.route(motion, context, consumers);
+    REQUIRE(admitted.runtime_inputs.size() == 1);
+    CHECK(std::holds_alternative<core::ContinueInput>(admitted.runtime_inputs.front()));
+}
+
 TEST_CASE("HostInputRouter distinguishes modal and BlockGameplay admission")
 {
     const auto presentation = test_presentation();

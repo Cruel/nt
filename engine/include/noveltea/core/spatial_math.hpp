@@ -1,0 +1,136 @@
+#pragma once
+
+#include "noveltea/math/geometry.hpp"
+
+#include <array>
+#include <optional>
+#include <variant>
+
+namespace noveltea::core {
+
+using Mat4 = std::array<float, 16>; // Column major, column vectors.
+inline constexpr Mat4 identity_matrix{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+
+struct Quaternion {
+    float x = 0, y = 0, z = 0, w = 1;
+    bool operator==(const Quaternion&) const = default;
+};
+
+enum class Billboard {
+    None,
+    YAxis,
+    Full
+};
+
+struct Transform {
+    Vec3 position{};
+    Quaternion rotation{};
+    Vec3 scale{1, 1, 1};
+    Vec3 pivot{};
+    Billboard billboard = Billboard::None;
+    bool operator==(const Transform&) const = default;
+};
+
+// Sparse layers replace only explicitly supplied fields.
+struct TransformOverride {
+    std::optional<Vec3> position;
+    std::optional<Quaternion> rotation;
+    std::optional<Vec3> scale;
+    std::optional<Vec3> pivot;
+    std::optional<Billboard> billboard;
+    bool operator==(const TransformOverride&) const = default;
+};
+
+struct EvaluatedTransform {
+    Transform local;
+    Mat4 world;
+};
+
+[[nodiscard]] Quaternion euler_yxz_degrees(Vec3 degrees);
+[[nodiscard]] Quaternion slerp(Quaternion a, Quaternion b, float fraction);
+[[nodiscard]] Mat4 multiply(const Mat4& a, const Mat4& b);
+[[nodiscard]] Vec3 transform_point(const Mat4& matrix, Vec3 point);
+[[nodiscard]] Vec3 transform_vector(const Mat4& matrix, Vec3 vector);
+[[nodiscard]] std::optional<Mat4> inverse_affine(const Mat4& matrix);
+[[nodiscard]] std::optional<Mat4> local_matrix(const Transform& transform);
+[[nodiscard]] std::optional<EvaluatedTransform>
+evaluate_transform(const Transform& authored, const TransformOverride& desired,
+                   const TransformOverride& finite_operation, const TransformOverride& disposable,
+                   const Mat4& parent = identity_matrix);
+[[nodiscard]] std::optional<EvaluatedTransform>
+evaluate_transform(const Transform& authored, const TransformOverride& desired,
+                   const TransformOverride& motion_replace,
+                   const TransformOverride& finite_operation,
+                   const TransformOverride& motion_additive, const TransformOverride& disposable,
+                   const Mat4& parent = identity_matrix);
+
+struct Canvas2D {
+    // The owning node's XY position pans relative to the reference canvas center.
+    Size reference_size{1920, 1080};
+    float zoom = 1;
+    float parallax_reference_distance = 1000;
+    bool operator==(const Canvas2D&) const = default;
+};
+struct Orthographic3D {
+    float vertical_size = 10;
+    float near_clip = 0.1f;
+    float far_clip = 1000;
+    bool operator==(const Orthographic3D&) const = default;
+};
+struct Perspective3D {
+    float vertical_fov_degrees = 60;
+    float near_clip = 0.1f;
+    float far_clip = 1000;
+    bool operator==(const Perspective3D&) const = default;
+};
+using CameraProjection = std::variant<Canvas2D, Orthographic3D, Perspective3D>;
+
+struct SpatialRay {
+    Vec3 origin;
+    Vec3 direction; // Unit world vector.
+    float minimum_distance;
+    float maximum_distance;
+};
+
+[[nodiscard]] bool valid_projection(const CameraProjection& projection);
+struct CameraMatrices {
+    Mat4 view;
+    Mat4 projection; // Right-handed canonical clip depth [-1, 1].
+};
+enum class ClipDepthRange {
+    NegativeOneToOne,
+    ZeroToOne
+};
+// Remap only clip Z; preserve X, Y and W so picking stays backend-neutral.
+[[nodiscard]] Mat4 projection_for_clip_depth(const Mat4& canonical, ClipDepthRange range);
+[[nodiscard]] std::optional<CameraMatrices>
+camera_matrices(const CameraProjection& projection, const Mat4& camera_world, Rect viewport);
+// Viewport coordinates are top-left, Y-down. A 3D camera looks along local -Z.
+[[nodiscard]] std::optional<SpatialRay> camera_ray(const CameraProjection& projection,
+                                                   const Mat4& camera_world, Rect viewport,
+                                                   Vec2 pointer);
+[[nodiscard]] std::optional<Vec2> canvas_point(const Canvas2D& projection, const Mat4& camera_world,
+                                               Rect viewport, Vec2 pointer, float zpos, bool zzoom);
+[[nodiscard]] std::optional<Mat4> canvas_view_matrix(const Canvas2D& projection,
+                                                     const Mat4& camera_world, Rect viewport,
+                                                     float zpos, bool zzoom);
+[[nodiscard]] std::optional<Mat4> billboard_matrix(const Mat4& world, Billboard mode,
+                                                   const Mat4& camera_world,
+                                                   const CameraProjection& projection,
+                                                   Vec3 pivot = {});
+
+struct SpatialIntersection {
+    Vec3 local_position;
+    Vec3 world_position;
+    float distance;
+    std::optional<Vec2> uv;
+    std::optional<Vec3> normal;
+};
+
+// Local rectangle lies in XY at Z=0; bounds are local and support mirrored transforms.
+[[nodiscard]] std::optional<SpatialIntersection>
+intersect_rectangle(const SpatialRay& ray, const Mat4& world, Rect bounds);
+[[nodiscard]] std::optional<SpatialIntersection>
+intersect_box(const SpatialRay& ray, const Mat4& world, Vec3 minimum, Vec3 maximum);
+
+} // namespace noveltea::core

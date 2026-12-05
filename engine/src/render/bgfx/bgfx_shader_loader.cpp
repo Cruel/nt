@@ -16,6 +16,10 @@ const char* system_shader_name(SystemShader shader)
         return "triangle";
     case SystemShader::Quad:
         return "quad";
+    case SystemShader::WorldMesh:
+        return "world_mesh";
+    case SystemShader::WorldSurface:
+        return "world_surface";
     case SystemShader::VideoAlpha:
         return "video_alpha";
     case SystemShader::PremultipliedQuad:

@@ -32,6 +32,7 @@
 #include <optional>
 #include <unordered_map>
 #include <sstream>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -647,7 +648,8 @@ Result<void, Diagnostics> certify_compiled_export(const nlohmann::json& project,
 }
 
 std::optional<nlohmann::json> compiled_project_from_request(const nlohmann::json& request,
-                                                            nlohmann::json& error_response)
+                                                            nlohmann::json& error_response,
+                                                            std::set<std::string>* features = nullptr)
 {
     const auto project_it = request.find("project");
     if (project_it == request.end()) {
@@ -668,6 +670,8 @@ std::optional<nlohmann::json> compiled_project_from_request(const nlohmann::json
             "Compiled project validation failed.", compiled_diagnostics_to_json(decoded.error()));
         return std::nullopt;
     }
+    if (features)
+        *features = decoded.value().required_features();
     return project;
 }
 
@@ -1528,6 +1532,14 @@ nlohmann::json run_command(std::string_view command, const nlohmann::json& reque
                    {"diagnostics", shader_compile_diagnostics_to_json(diagnostics)}});
     }
 
+    if (command == "compiled-project-features") {
+        nlohmann::json error_response;
+        std::set<std::string> features;
+        if (!compiled_project_from_request(request, error_response, &features))
+            return error_response;
+        return ok({{"requiredFeatures", features}});
+    }
+
     if (command == "export-package") {
         nlohmann::json error_response;
         auto project = compiled_project_from_request(request, error_response);
@@ -1660,6 +1672,16 @@ extern "C" std::uint64_t noveltea_tooling_run_ui_test_json(const std::uint8_t* r
 {
     return noveltea::tooling::copy_result(
         noveltea::tooling::run_ui_test(noveltea::tooling::request_view(request, request_size)),
+        response, response_capacity);
+}
+
+extern "C" std::uint64_t noveltea_tooling_compiled_project_features_json(
+    const std::uint8_t* request, std::uint64_t request_size, std::uint8_t* response,
+    std::uint64_t response_capacity)
+{
+    return noveltea::tooling::copy_result(
+        noveltea::tooling::invoke_json_operation(
+            "compiled-project-features", noveltea::tooling::request_view(request, request_size)),
         response, response_capacity);
 }
 

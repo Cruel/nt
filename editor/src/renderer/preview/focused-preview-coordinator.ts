@@ -19,15 +19,27 @@ import type {
   FocusedPreviewHostCapabilities,
   FocusedRecordPreviewDocument,
   PreviewRootKey,
+  StageTransformDelta,
 } from '../../shared/focused-preview-contracts';
+import { stageTransformDeltaSchema } from '../../shared/focused-preview-contracts';
+import { sha256PrefixedUtf8 } from '../../shared/web-crypto';
+import { certifiedGraphGeneration, directStageTransforms } from './stage-transform-delta';
 import type { AuthoringProject } from '../../shared/project-schema/authoring-project';
 import type { AuthoringSourceAnalysisArtifact } from '../../shared/project-schema/authoring-lua-analysis';
 import type { PreviewHostLease } from './preview-host-pool';
+import { measureProjectEdit } from '@/commands/project-edit-timings';
 import {
   canonicalFocusedPreviewInputRevision,
   focusedPreviewAdapterFor,
   validateFocusedPreviewInputs,
 } from './focused-preview-adapters';
+
+/** Captured from the queue owning the dispatched overlay prefix, not from
+ * whatever queue or revision happens to be current when the host replies. */
+export interface StageOverlayRetirement {
+  ids: readonly string[];
+  acknowledge(): void;
+}
 
 export interface FocusedPreviewDesiredState {
   project: AuthoringProject;
@@ -35,6 +47,7 @@ export interface FocusedPreviewDesiredState {
   projectInstanceId: string;
   projectRevision: number;
   affectedPaths: readonly string[];
+  prepareOverlayRetirement?: (workingRevision: number) => StageOverlayRetirement | undefined;
   graph: AuthoringDependencyGraphSnapshot | null;
   previousGraph?: AuthoringDependencyGraphSnapshot | null;
   sourceAnalysis: readonly AuthoringSourceAnalysisArtifact<AuthoringDependencyGraphDiagnostic>[];
@@ -108,7 +121,14 @@ export class FocusedPreviewFreshnessCoordinator {
       throw new Error(
         'Authored Shader focused previews were removed; shader source previews use source tabs.',
       );
-    const collection = state.root.kind === 'layout-preview' ? 'layouts' : 'rooms';
+    const collection =
+      state.root.kind === 'layout-preview'
+        ? 'layouts'
+        : state.root.kind === 'stage-preview'
+          ? 'stages'
+          : state.root.kind === 'composition-preview'
+            ? 'compositions'
+            : 'rooms';
     return serializeAuthoringDependencyNodeKey(recordNodeKey(collection, state.root.recordId));
   }
 
@@ -258,7 +278,13 @@ export class FocusedPreviewFreshnessCoordinator {
     });
   }
 
-  private contentKey(document: FocusedRecordPreviewDocument, activeShaderVariant: string): string {
+  private contentKey(
+    document: Pick<
+      FocusedRecordPreviewDocument,
+      'projectInstanceId' | 'kind' | 'recordId' | 'revision'
+    >,
+    activeShaderVariant: string,
+  ): string {
     return [
       'focused',
       document.projectInstanceId,
@@ -267,6 +293,65 @@ export class FocusedPreviewFreshnessCoordinator {
       document.revision,
       activeShaderVariant,
     ].join(':');
+  }
+
+  private async prepareDelta(
+    state: FocusedPreviewDesiredState,
+    inputRevision: string,
+    activeShaderVariant: string,
+    transportGeneration: number | null,
+    retirement: StageOverlayRetirement | undefined,
+  ): Promise<StageTransformDelta | null> {
+    const base = this.lastApplied;
+    if (
+      state.root.kind !== 'stage-preview' ||
+      !base ||
+      base.leaseId !== state.lease.leaseId ||
+      base.transportGeneration !== transportGeneration ||
+      base.projectInstanceId !== state.projectInstanceId ||
+      base.result.kind !== 'stage-preview' ||
+      base.result.recordId !== state.root.recordId ||
+      base.inputRevision !== inputRevision ||
+      base.activeShaderVariant !== activeShaderVariant ||
+      state.projectRevision !== base.projectRevision + 1 ||
+      !state.graph ||
+      state.graph.projectInstanceId !== state.projectInstanceId ||
+      state.graph.projectRevision !== state.projectRevision ||
+      !('nativeGraph' in state.graph)
+    )
+      return null;
+    const graph = (state.graph as NativeRendererGraphSnapshot).nativeGraph;
+    const generation = certifiedGraphGeneration(graph);
+    if (generation === null || generation !== certifiedGraphGeneration(base.nativeGraph))
+      return null;
+    if (
+      !base.nativeGraph ||
+      graph.projectSessionId !== state.projectSessionId ||
+      graph.projectSessionId !== base.nativeGraph.projectSessionId ||
+      graph.workingRevision !== base.nativeGraph.workingRevision + 1
+    )
+      return null;
+    const transforms = directStageTransforms(
+      state.project,
+      state.root.recordId,
+      state.affectedPaths,
+    );
+    if (!transforms) return null;
+    const delta = stageTransformDeltaSchema.safeParse({
+      projectInstanceId: state.projectInstanceId,
+      recordId: state.root.recordId,
+      baseRevision: base.revision,
+      nextRevision: await sha256PrefixedUtf8(
+        JSON.stringify({
+          baseRevision: base.revision,
+          projectRevision: state.projectRevision,
+          transforms,
+        }),
+      ),
+      retiredOverlayIds: [...(retirement?.ids ?? [])],
+      transforms,
+    });
+    return delta.success ? delta.data : null;
   }
 
   private async flush(): Promise<void> {
@@ -305,18 +390,135 @@ export class FocusedPreviewFreshnessCoordinator {
         return;
       }
       const { inputRevision, activeShaderVariant } = prepared;
+      const graph =
+        state.graph && 'nativeGraph' in state.graph
+          ? (state.graph as NativeRendererGraphSnapshot).nativeGraph
+          : null;
+      const retirement =
+        graph && (state.root.kind === 'stage-preview' || state.root.kind === 'composition-preview')
+          ? state.prepareOverlayRetirement?.(graph.workingRevision)
+          : undefined;
+      // Even an identical document revision needs a host round trip when
+      // released gestures still have to be retired (e.g. a net-zero edit pair).
+      const needsRetirement = Boolean(retirement?.ids.length);
       const reconcileVisibility = () => {
         if (state.revealOnApplied === false) state.lease.conceal();
         else state.lease.reveal();
       };
-      if (!replay && !this.impacted(state, inputRevision, activeShaderVariant)) {
+      if (
+        !needsRetirement &&
+        !replay &&
+        !this.impacted(state, inputRevision, activeShaderVariant)
+      ) {
+        if (
+          (state.root.kind === 'stage-preview' || state.root.kind === 'composition-preview') &&
+          this.lastApplied
+        )
+          state.onApplied?.(this.lastApplied.result);
         reconcileVisibility();
         state.onLoadingChange?.(false);
         return;
       }
+      const current = () =>
+        !this.disposed &&
+        this.desired === state &&
+        desiredGeneration === this.desiredGeneration &&
+        transportGeneration === state.lease.transportGeneration();
+      const sameStageTarget = () =>
+        !this.disposed &&
+        (state.root.kind === 'stage-preview' || state.root.kind === 'composition-preview') &&
+        this.desired?.root.kind === state.root.kind &&
+        this.desired.root.recordId === state.root.recordId &&
+        this.desired.projectInstanceId === state.projectInstanceId &&
+        this.desired.projectSessionId === state.projectSessionId &&
+        this.desired.lease.leaseId === state.lease.leaseId &&
+        transportGeneration === state.lease.transportGeneration() &&
+        transportGeneration === this.desired.lease.transportGeneration();
+      const publish = (result: AppliedPreviewDocumentResult, contentKey: string) => {
+        this.lastApplied = {
+          leaseId: state.lease.leaseId,
+          revision: result.revision,
+          transportGeneration,
+          projectInstanceId: state.projectInstanceId,
+          projectRevision: state.projectRevision,
+          graphRevision: state.graph?.graphRevision ?? null,
+          nativeGraph:
+            state.graph && 'nativeGraph' in state.graph
+              ? (state.graph as NativeRendererGraphSnapshot).nativeGraph
+              : null,
+          rootKeyText: this.rootKeyText(state),
+          inputRevision,
+          activeShaderVariant,
+          result,
+        };
+        state.lease.commitContent(contentKey);
+        state.lease.commitFocusedResult(result);
+        // A verified earlier Stage application is still the host's base.
+        // It must not publish freshness, reveal, or loading state for a newer request.
+        if (!current()) return;
+        state.onApplied?.(result);
+        reconcileVisibility();
+        state.onLoadingChange?.(false);
+      };
+      let forceFullReplacement = needsRetirement;
+      try {
+        const delta = await this.prepareDelta(
+          state,
+          inputRevision,
+          activeShaderVariant,
+          transportGeneration,
+          retirement,
+        );
+        if (!current()) return;
+        if (delta) {
+          forceFullReplacement = true;
+          const sequence = state.lease.nextFocusedApplySequence();
+          this.currentApplySequence = sequence;
+          const resourceGeneration = this.lastApplied!.result.resourceStageGeneration;
+          // Dispatch may mutate the host even when its acknowledgment is lost
+          // or superseded. No previous proof can authorize content reuse then.
+          this.lastApplied = null;
+          state.lease.commitContent(null);
+          state.lease.commitFocusedResult(null);
+          const startedAt = performance.now();
+          const result = await state.lease.send((controller) =>
+            controller.applyStageTransformDelta(delta, sequence),
+          );
+          measureProjectEdit('stage-focused-delta', startedAt, {
+            path: `/stages/${state.root.recordId}`,
+            sequence: state.projectRevision,
+          });
+          if (sequence !== this.currentApplySequence || !sameStageTarget()) return;
+          if (
+            result.disposition === 'applied' &&
+            result.kind === 'stage-preview' &&
+            result.projectInstanceId === delta.projectInstanceId &&
+            result.recordId === delta.recordId &&
+            result.revision === delta.nextRevision &&
+            result.resourceStageGeneration === resourceGeneration
+          ) {
+            retirement?.acknowledge();
+            publish(result, this.contentKey(result, activeShaderVariant));
+            return;
+          }
+          // An untrustworthy acknowledgment cannot authorize another delta.
+          this.lastApplied = null;
+          if (!current()) return;
+        }
+      } catch {
+        if (!current()) return;
+        // Native rejection, timeout, or unavailable delta transport: rebuild.
+        this.lastApplied = null;
+      }
       let document: FocusedRecordPreviewDocument;
       try {
+        const startedAt = performance.now();
         document = await this.build(state, prepared);
+        if (state.root.kind === 'stage-preview')
+          measureProjectEdit('stage-focused-build', startedAt, {
+            path: `/stages/${state.root.recordId}`,
+            sequence: state.projectRevision,
+          });
       } catch (error) {
         if (
           !this.disposed &&
@@ -348,7 +550,7 @@ export class FocusedPreviewFreshnessCoordinator {
             retainedResult.revision === document.revision
           ? retainedResult
           : null;
-      if (retainedContent && reusableResult) {
+      if (!forceFullReplacement && retainedContent && reusableResult) {
         state.onApplied?.(reusableResult);
         if (state.revealOnApplied === false) state.lease.conceal();
         else state.lease.reveal();
@@ -357,19 +559,28 @@ export class FocusedPreviewFreshnessCoordinator {
       }
       const retainedContentNeedsResult = retainedContent && !reusableResult;
       const impactedResult =
+        forceFullReplacement ||
         retainedContentNeedsResult ||
         replay ||
         this.impacted(state, inputRevision, activeShaderVariant);
       if (!impactedResult) {
+        if (
+          (state.root.kind === 'stage-preview' || state.root.kind === 'composition-preview') &&
+          this.lastApplied
+        )
+          state.onApplied?.(this.lastApplied.result);
         reconcileVisibility();
         state.onLoadingChange?.(false);
         return;
       }
       if (
+        !forceFullReplacement &&
         !replay &&
         this.lastApplied?.leaseId === state.lease.leaseId &&
         this.lastApplied.revision === document.revision
       ) {
+        if (state.root.kind === 'stage-preview' || state.root.kind === 'composition-preview')
+          state.onApplied?.(this.lastApplied.result);
         reconcileVisibility();
         state.onLoadingChange?.(false);
         return;
@@ -378,37 +589,41 @@ export class FocusedPreviewFreshnessCoordinator {
       const sequence = state.lease.nextFocusedApplySequence();
       this.currentApplySequence = sequence;
       try {
+        const startedAt = performance.now();
+        const retired = retirement?.ids ?? [];
+        if (state.root.kind === 'stage-preview' || state.root.kind === 'composition-preview') {
+          this.lastApplied = null;
+          state.lease.commitContent(null);
+          state.lease.commitFocusedResult(null);
+        }
         const result = await state.lease.send((controller) =>
-          controller.applyFocusedEditorDocument(document, sequence),
+          retired.length
+            ? controller.applyFocusedEditorDocument(document, sequence, [...retired])
+            : controller.applyFocusedEditorDocument(document, sequence),
         );
-        if (
-          this.desired?.lease.leaseId !== state.lease.leaseId ||
-          sequence !== this.currentApplySequence ||
-          desiredGeneration !== this.desiredGeneration
-        )
-          return;
-        this.lastApplied = {
-          leaseId: state.lease.leaseId,
-          revision: document.revision,
-          transportGeneration,
-          projectInstanceId: state.projectInstanceId,
-          projectRevision: state.projectRevision,
-          graphRevision: state.graph?.graphRevision ?? null,
-          nativeGraph:
-            state.graph && 'nativeGraph' in state.graph
-              ? (state.graph as NativeRendererGraphSnapshot).nativeGraph
-              : null,
-          rootKeyText: this.rootKeyText(state),
-          inputRevision,
-          activeShaderVariant,
-          result,
-        };
-        state.onApplied?.(result);
-        state.lease.commitContent(contentKey);
-        state.lease.commitFocusedResult(result);
-        if (state.revealOnApplied === false) state.lease.conceal();
-        else state.lease.reveal();
-        state.onLoadingChange?.(false);
+        if (state.root.kind === 'stage-preview')
+          measureProjectEdit('stage-focused-apply', startedAt, {
+            path: `/stages/${state.root.recordId}`,
+            sequence: state.projectRevision,
+          });
+        if (sequence !== this.currentApplySequence) return;
+        if (state.root.kind === 'stage-preview' || state.root.kind === 'composition-preview') {
+          if (!sameStageTarget()) return;
+          if (
+            result.disposition === 'superseded' ||
+            result.kind !== document.kind ||
+            result.projectInstanceId !== document.projectInstanceId ||
+            result.recordId !== document.recordId ||
+            result.revision !== document.revision
+          ) {
+            this.lastApplied = null;
+            state.lease.commitContent(null);
+            state.lease.commitFocusedResult(null);
+            throw new Error('Stage preview acknowledgment did not match the dispatched document.');
+          }
+          retirement?.acknowledge();
+        } else if (!current()) return;
+        publish(result, contentKey);
       } catch (error) {
         if (
           this.desired?.lease.leaseId === state.lease.leaseId &&

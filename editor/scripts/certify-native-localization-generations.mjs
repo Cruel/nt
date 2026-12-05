@@ -46,8 +46,8 @@ function patch(revision, text) {
   );
 }
 
-function hasTranslationError(snapshot) {
-  return snapshot.diagnostics.some((issue) => issue.path === translationPath);
+function hasTranslationError(diagnostics) {
+  return diagnostics.some((issue) => issue.path === translationPath);
 }
 
 try {
@@ -68,19 +68,23 @@ try {
   assert.equal(initial.valid, true, JSON.stringify(initial.diagnostics));
 
   const invalid = patch(initial.workingRevision, 'Guide {name}');
-  assert.equal(invalid.snapshot.valid, false);
-  assert.equal(hasTranslationError(invalid.snapshot), true);
+  assert.equal(invalid.projectValid, false);
+  assert.equal(hasTranslationError(invalid.projectDiagnostics), true);
   const published = parse(binding.snapshot(handle));
-  assert.equal(hasTranslationError(published), true, 'Addon snapshot publishes new diagnostics');
+  assert.equal(
+    hasTranslationError(published.diagnostics),
+    true,
+    'Addon snapshot publishes new diagnostics',
+  );
 
-  const restored = patch(invalid.snapshot.workingRevision, 'Pilot Guide');
-  assert.equal(restored.snapshot.valid, true, JSON.stringify(restored.snapshot.diagnostics));
-  assert.equal(hasTranslationError(restored.snapshot), false);
-  assert.equal(hasTranslationError(parse(binding.snapshot(handle))), false);
+  const restored = patch(invalid.workingRevision, 'Pilot Guide');
+  assert.equal(restored.projectValid, true, JSON.stringify(restored.projectDiagnostics));
+  assert.equal(hasTranslationError(restored.projectDiagnostics), false);
+  assert.equal(hasTranslationError(parse(binding.snapshot(handle)).diagnostics), false);
   const stale = parse(
     binding.patch(
       handle,
-      invalid.snapshot.workingRevision,
+      invalid.workingRevision,
       JSON.stringify([
         {
           operation: 'replace',
@@ -91,24 +95,24 @@ try {
     ),
   );
   assert.equal(stale.accepted, false, 'Stale revision cannot revive the invalid source');
-  assert.equal(hasTranslationError(stale.snapshot), false);
+  assert.equal(hasTranslationError(stale.projectDiagnostics), false);
 
-  let revision = restored.snapshot.workingRevision;
+  let revision = restored.workingRevision;
   for (const label of ['Saved Character Name A', 'Saved Character Name B']) {
     const modified = patch(revision, label);
-    assert.equal(modified.snapshot.valid, true);
+    assert.equal(modified.projectValid, true);
     const saved = accepted(
       'Consecutive native owner Save',
       binding.saveOwners(
         handle,
-        modified.snapshot.workingRevision,
+        modified.workingRevision,
         JSON.stringify([character]),
         false,
         'keep',
       ),
     );
     assert.equal(saved.snapshot.valid, true);
-    assert.equal(hasTranslationError(saved.snapshot), false);
+    assert.equal(hasTranslationError(saved.snapshot.diagnostics), false);
     revision = saved.snapshot.workingRevision;
   }
   assert.match(
@@ -124,7 +128,7 @@ try {
     reopened.snapshot.recordSnapshots[character].normalized.data.displayName,
     'Saved Character Name B',
   );
-  assert.equal(hasTranslationError(reopened.snapshot), false);
+  assert.equal(hasTranslationError(reopened.snapshot.diagnostics), false);
   console.log('Native addon localization invalidation, rejection, own-write and reopen passed.');
 } finally {
   if (handle !== undefined) binding.close(handle);

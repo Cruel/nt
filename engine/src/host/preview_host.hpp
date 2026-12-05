@@ -68,7 +68,8 @@ public:
         ShaderMaterialProject& shader_materials;
         assets::AssetManager& assets;
         AssetWorldPresentationResourceResolver* world_resources = nullptr;
-        WorldPresentationBackend* world = nullptr;
+        StagePresentationBackend* stage = nullptr;
+        decltype(FocusedPreviewPresenter::Dependencies::admit_stage) admit_stage;
         AudioSystem& audio_backend;
         LayoutRealizer& layout_realizer;
         std::function<bool(GameHostLoadRequest)> load_game;
@@ -149,6 +150,10 @@ public:
     [[nodiscard]] bool apply_editor_document(core::editor::TypedEditorPreviewDocument document);
     [[nodiscard]] bool
     apply_focused_editor_document(core::editor::FocusedEditorDocumentRequest request);
+    [[nodiscard]] bool
+    apply_stage_transform_delta(const core::editor::StageTransformDeltaRequest& request);
+    [[nodiscard]] bool
+    set_focused_preview_sample_time(const core::editor::FocusedPreviewSampleTimeRequest& request);
     void update_focused_preview();
     void clear_focused_preview() noexcept;
     void route_focused_runtime_input(core::RuntimeInputMessage input);
@@ -195,7 +200,7 @@ private:
     Dependencies m_dependencies;
     AudioPreviewAdapter m_audio_preview;
     AssetWorldPresentationResourceResolver m_fallback_world_resources;
-    WorldPresentationBackend m_fallback_world;
+    StagePresentationBackend m_fallback_stage;
     core::Diagnostics m_preview_diagnostics;
     std::uint64_t m_host_generation = 1;
     std::unique_ptr<FocusedPreviewPresenter> m_focused_presenter;

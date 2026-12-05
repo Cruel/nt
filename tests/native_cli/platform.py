@@ -197,6 +197,30 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-platform-') as temporar
     validated = run(*requested, '--check', '--allow-untrusted-template')
     assert validated['success'] and validated['signingApplied'] is False
     assert validated['templateToken'] == 'sample@v1'
+    stages = platform_project / 'records/stages'
+    stages.mkdir(exist_ok=True)
+    world = stages / 'world.yaml'
+    world.write_text('id: world\nlabel: World\ndata:\n  space: world-3d\n  nodes:\n'
+                     '    - id: camera\n      camera: {projection: perspective-3d}\n')
+    assert run(*requested, '--check', '--allow-untrusted-template', code=4)[
+        'diagnostics'][0]['code'] == 'template-incompatible'
+    spatial_descriptor = {
+        **descriptor, 'buildId': 'spatial',
+        'compiledFeatures': [*descriptor['compiledFeatures'], 'spatial-3d'],
+    }
+    spatial_archive = root / 'spatial-template.zip'
+    with zipfile.ZipFile(spatial_archive, 'w') as writer:
+        for file in staging.rglob('*'):
+            if file.is_file():
+                name = file.relative_to(staging).as_posix()
+                writer.writestr(name, json.dumps(spatial_descriptor).encode()
+                                if name == 'template.json' else file.read_bytes())
+    assert run('platform', 'template', 'install', spatial_archive)['success']
+    spatial_request = tuple('sample@spatial' if arg == 'sample@v1' else arg
+                            for arg in requested)
+    assert run(*spatial_request, '--check', '--allow-untrusted-template')['success']
+    assert run('platform', 'template', 'remove', 'sample@spatial', '--force')['removed']
+    world.unlink()
     standard_manifest = manifest_file.read_text()
     manifest_file.write_text(standard_manifest.replace(
         'buildFlavor: debug', 'buildFlavor: debug\n      playerVariant: devtools'))

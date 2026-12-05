@@ -6,6 +6,7 @@ import {
 } from '@/project/json-pointer';
 import { cloneJsonValue, jsonValuesEqual, type JsonValue } from '@/project/json-value';
 import type { JsonPatchOperation } from '@/project/json-patch';
+import { nativePathIsDirty, type NativeDirtyIndex } from '@/project/native-dirty-index';
 import { resolveSaveUnitForResource, resolveSaveUnitForTab } from '@/project/save-unit-registry';
 import type { SaveUnitDescriptor, SaveUnitId } from '@/project/save-unit-types';
 import type { WorkbenchResource, WorkbenchTab } from './workbench-types';
@@ -53,6 +54,7 @@ export function getResourceDirtyState(
   currentDocument: JsonValue | null,
   savedDocument: JsonValue | null,
   editorType = 'placeholder-entity',
+  nativeDirtyIndex: NativeDirtyIndex | null = null,
 ): ResourceDirtyState {
   const resolution = resolveSaveUnitForResource(resource, editorType, currentDocument);
   if (resolution.status !== 'savable') {
@@ -70,6 +72,7 @@ export function getResourceDirtyState(
     currentDocument,
     savedDocument,
     resourcePathForDirtyCheck(resource),
+    nativeDirtyIndex,
   );
 }
 
@@ -78,6 +81,7 @@ export function getSaveUnitDirtyState(
   currentDocument: JsonValue | null,
   savedDocument: JsonValue | null,
   primaryPath: JsonPointer | null = null,
+  nativeDirtyIndex: NativeDirtyIndex | null = null,
 ): ResourceDirtyState {
   const states = descriptor.ownedPaths.map((path) => ({
     path,
@@ -86,10 +90,12 @@ export function getSaveUnitDirtyState(
   }));
   const first = states.find(({ path }) => path === primaryPath) ?? states[0];
   return {
-    dirty: states.some(
-      ({ current, saved }) =>
-        current.exists !== saved.exists || !jsonDeepEqual(current.value, saved.value),
-    ),
+    dirty: nativeDirtyIndex
+      ? descriptor.ownedPaths.some((path) => nativePathIsDirty(nativeDirtyIndex, path))
+      : states.some(
+          ({ current, saved }) =>
+            current.exists !== saved.exists || !jsonDeepEqual(current.value, saved.value),
+        ),
     path: first?.path ?? null,
     paths: descriptor.ownedPaths,
     saveUnitId: descriptor.id,
@@ -106,6 +112,7 @@ export function getTabDirtyState(
   pendingSaveUnitIds: ReadonlySet<SaveUnitId> = new Set(),
   recoveryDirtySaveUnitIds: ReadonlySet<SaveUnitId> = new Set(),
   unresolvedFieldSaveUnitIds: ReadonlySet<SaveUnitId> = new Set(),
+  nativeDirtyIndex: NativeDirtyIndex | null = null,
 ): TabDirtyState {
   const resolution = resolveSaveUnitForTab(tab, currentDocument);
   const resource =
@@ -115,6 +122,7 @@ export function getTabDirtyState(
           currentDocument,
           savedDocument,
           resourcePathForDirtyCheck(tab.resource),
+          nativeDirtyIndex,
         )
       : {
           dirty: false,

@@ -1,5 +1,7 @@
 #include "noveltea/runtime/runtime_session.hpp"
 
+#include "noveltea/core/stage_motion.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/runtime/runtime_executor.hpp"
 
 #include <cmath>
@@ -122,17 +124,43 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_motion(MotionReque
         m_pending_presentation)
         return reject("Motion requires a published occurrence and no pending presentation request");
     const auto& snapshot = m_current_publication->presentation;
-    const core::PresentationInteractable* selected = nullptr;
-    for (const auto& entry : snapshot.interactables) {
-        if (entry.interactable != request.interactable)
-            continue;
-        if (selected)
-            return reject("Motion requires one unambiguous Interactable occurrence");
-        selected = &entry;
+    const core::StageInteractableBinding* selected = nullptr;
+    bool visible = false;
+    if (snapshot.stages) {
+        for (const auto& stage : snapshot.stages->stages) {
+            if (!core::stage_has_visible_viewport(stage))
+                continue;
+            for (const auto& node : stage.nodes) {
+                const auto binding = snapshot.stages->semantic_bindings.find(node.key);
+                if (binding == snapshot.stages->semantic_bindings.end())
+                    continue;
+                const auto* entry = std::get_if<core::StageInteractableBinding>(&binding->second);
+                if (!entry || entry->interactable != request.interactable)
+                    continue;
+                if (selected)
+                    return reject("Motion requires one unambiguous Interactable occurrence");
+                selected = entry;
+                visible = core::stage_node_visible(stage, node);
+            }
+        }
     }
-    if (!selected || !selected->visible || !selected->visual)
+    if (!selected || !visible)
         return reject("Motion requires a visible placed Interactable occurrence");
-    const auto* visual = std::get_if<core::compiled::AnimationVisual>(&*selected->visual);
+    core::InteractableMotionOperationTarget target{request.interactable, selected->placement};
+    if (selected->occurrence)
+        target.occurrence = std::visit(
+            [](const auto& value) -> core::InteractableMotionOperationOccurrence {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, core::RoomInteractableEntryId>)
+                    return value;
+                else if constexpr (std::is_same_v<T, core::DynamicRoomInteractableOccurrenceId>)
+                    return core::DynamicInteractableMotionOccurrence{value.interactable};
+                else
+                    return core::FallbackInteractableMotionOccurrence{value.interactable};
+            },
+            *selected->occurrence);
+    const auto* visual =
+        snapshot.stages ? core::mounted_motion_visual(*snapshot.stages, target) : nullptr;
     const auto* animation = visual ? m_project.find_animation(visual->animation) : nullptr;
     if (!animation || request.playback.repeat != core::MotionRepeat::Once ||
         request.playback.loop_range)
@@ -157,11 +185,11 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_motion(MotionReque
         request.await_completion ? active_blocker<core::ScriptFlowBlocker>(*m_kernel) : nullptr;
     if (request.await_completion && !script)
         return reject("Awaited motion requires an active yield-capable Lua invocation");
-    auto candidate = m_kernel->state();
     if (request.transition_target) {
         if (request.transition_target->target !=
             core::MotionSelectionTarget{core::InteractableMotionTarget{request.interactable}})
             return reject("Transition target must select the exact requested Interactable");
+        auto candidate = m_kernel->state();
         auto changed = candidate.upsert_motion_selection(m_project, *request.transition_target);
         if (!changed)
             return changed;
@@ -173,24 +201,20 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_motion(MotionReque
             return Result::failure(handle.error());
         completion = core::PresentationFlowCompletion{script->owner, *handle.value_if()};
     }
-    core::InteractableMotionOperationTarget target{request.interactable, selected->placement};
-    if (selected->occurrence)
-        target.occurrence = std::visit(
-            [](const auto& value) -> core::InteractableMotionOperationOccurrence {
-                using T = std::decay_t<decltype(value)>;
-                if constexpr (std::is_same_v<T, core::RoomInteractableEntryId>)
-                    return value;
-                else if constexpr (std::is_same_v<T, core::DynamicRoomInteractableOccurrenceId>)
-                    return core::DynamicInteractableMotionOccurrence{value.interactable};
-                else
-                    return core::FallbackInteractableMotionOccurrence{value.interactable};
-            },
-            *selected->occurrence);
     const auto source = m_kernel->state();
     std::optional<core::RoomPresentationResolution> source_room;
     if (m_kernel->room_presentation())
         source_room = *m_kernel->room_presentation();
-    m_kernel->state() = std::move(candidate);
+    // Lua may request this motion while the Scene executor holds a borrowed
+    // frame and ScriptFlowBlocker. Replacing SessionState here invalidates
+    // those borrows and rewinds the freshly allocated completion handle.
+    // Apply the already validated selection without replacing the Flow stack.
+    if (request.transition_target) {
+        auto changed =
+            m_kernel->state().upsert_motion_selection(m_project, *request.transition_target);
+        if (!changed)
+            return changed;
+    }
     m_kernel->stage_pending_presentation(
         PendingMotionOperation{
             target, request.motion,

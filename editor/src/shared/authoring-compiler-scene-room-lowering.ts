@@ -667,6 +667,21 @@ function compileSceneStep(
             signalId: step.signalId,
             skippable: step.skippable,
           };
+        case 'composition-signal':
+          return {
+            ...base,
+            kind: 'wait-composition-signal',
+            owner: step.owner,
+            signalId: step.signalId,
+            skippable: step.skippable,
+            target:
+              step.target.kind === 'instance'
+                ? step.target
+                : {
+                    kind: 'composition',
+                    composition: { kind: 'composition', id: step.target.composition.$ref.id },
+                  },
+          };
       }
     case 'conditional-branch':
       return {
@@ -754,6 +769,73 @@ function compileSceneStep(
         order: step.order,
         clock: step.clock,
       };
+    case 'set-composition-inputs': {
+      const kinds = {
+        assets: 'asset',
+        animations: 'animation',
+        materials: 'material',
+        'motion-tracks': 'motion-track',
+      } as const;
+      return {
+        ...base,
+        kind: 'set-composition-inputs',
+        owner: step.owner,
+        target: step.target,
+        set: Object.fromEntries(
+          Object.entries(step.set).map(([name, value]) => [
+            name,
+            typeof value === 'object' && !Array.isArray(value) && '$ref' in value
+              ? { kind: kinds[value.$ref.collection], id: value.$ref.id }
+              : value,
+          ]),
+        ),
+        clear: step.clear,
+        resetAll: step.resetAll,
+      };
+    }
+    case 'stage-motion': {
+      const target = {
+        slotId: step.target.slotId,
+        address: {
+          compositionInstances: step.target.address.compositionInstances.map((segment) => [
+            ...segment,
+          ]),
+          terminal: [...step.target.address.terminal],
+        },
+      };
+      const lowerTrack = (
+        track: { kind: 'record'; track: { $ref: { id: string } } } | { kind: 'inline'; id: string },
+      ) =>
+        track.kind === 'record'
+          ? { kind: 'record' as const, id: track.track.$ref.id }
+          : { kind: 'inline' as const, id: track.id };
+      if (step.mode === 'ambient') {
+        return {
+          ...base,
+          kind: 'stage-motion',
+          owner: step.owner,
+          target,
+          mode: 'ambient',
+          action: step.action,
+          track: step.track ? lowerTrack(step.track) : null,
+          enabled: step.enabled,
+          playbackRate: step.playbackRate,
+        };
+      }
+      return {
+        ...base,
+        kind: 'stage-motion',
+        owner: step.owner,
+        target,
+        mode: 'once',
+        track: lowerTrack(step.track),
+        persistence: step.persistence,
+        await: step.await,
+        skippable: step.skippable,
+        clock: step.clock,
+        playbackRate: step.playbackRate,
+      };
+    }
     case 'transition-group':
       return {
         ...base,

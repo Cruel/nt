@@ -1,0 +1,2439 @@
+const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { app, BrowserWindow, protocol, net, nativeImage, ipcMain } = require('electron');
+const { pathToFileURL } = require('node:url');
+
+const applicationIndex = process.argv.findIndex((arg) =>
+  /certify-(stage-transform-delta|editor-viewport-pixels)\.cjs$/.test(arg),
+);
+const positional = process.argv.slice(applicationIndex + 1).filter((arg) => !arg.startsWith('--'));
+const root = path.resolve(
+  positional[0] ?? path.join(__dirname, '../../build/web-editor-preview/apps/editor_preview'),
+);
+assert.ok(fs.existsSync(path.join(root, 'index.html')), `Preview index.html missing in ${root}`);
+// Optional extracted native package export of tests/projects/spatial-reference-b.
+// Use the real compiled Stage, image resources and diegetic monitor, without
+// maintaining another handwritten representation of its spatial geometry.
+const fixtureRoot = positional[1] ? path.resolve(positional[1]) : null;
+const outlineMode = process.argv.includes('--outline-pixels');
+if (fixtureRoot || outlineMode)
+  protocol.registerSchemesAsPrivileged([
+    {
+      scheme: 'noveltea-asset',
+      privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+    },
+  ]);
+const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'noveltea-stage-delta-'));
+app.setPath('userData', userData);
+app.commandLine.appendSwitch('use-gl', 'angle');
+app.commandLine.appendSwitch('use-angle', 'swiftshader');
+app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+const sha = (value) => 'sha256:' + createHash('sha256').update(value).digest('hex');
+const address = { compositionInstances: [], terminal: ['sprite'] };
+const makeDocument = (space) => {
+  const world = space === 'world-3d';
+  return {
+    kind: 'stage-preview',
+    recordId: 'hall',
+    revision: sha(space),
+    projectInstanceId: 'viewport-cert',
+    projectRevision: 1,
+    inputRevision: sha('input'),
+    resourceRevision: sha('[]'),
+    resources: [],
+    data: {
+      schema: 'noveltea.stage-preview',
+      environment: {
+        profile: {
+          name: 'project',
+          nativeResolution: { width: 1920, height: 1080 },
+          scalePolicy: { ui: 'inherit', text: 'inherit' },
+        },
+        project: {
+          referenceResolution: { width: 1920, height: 1080 },
+          worldRasterPolicy: 'capped',
+          barColor: '#000000',
+          accessibility: {
+            uiScale: { enabled: true, minimum: 1, maximum: 2 },
+            textScale: { enabled: true, minimum: 1, maximum: 2 },
+          },
+        },
+      },
+      stages: [
+        {
+          id: 'hall',
+          space,
+          outputs: [
+            {
+              camera: { compositionInstances: [], terminal: ['camera'] },
+              target: { kind: 'viewport' },
+            },
+          ],
+          nodes: [
+            {
+              id: 'camera',
+              camera: world
+                ? { projection: 'perspective-3d', fovDeg: 60, near: 1, far: 20 }
+                : { projection: 'canvas-2d', referenceSize: [1920, 1080] },
+            },
+            world
+              ? {
+                  id: 'sprite',
+                  transform: { position: [0, 0, -4] },
+                  mesh: { primitive: 'plane', size: [2, 2, 1] },
+                }
+              : {
+                  id: 'sprite',
+                  transform: { position: [960, 540, 0] },
+                  bounds: { x: -100, y: -100, width: 200, height: 200 },
+                },
+            world
+              ? {
+                  id: 'other',
+                  transform: { position: [-2, 0, -4] },
+                  mesh: { primitive: 'plane', size: [0.5, 0.5, 1] },
+                }
+              : {
+                  id: 'other',
+                  transform: { position: [480, 540, 0] },
+                  bounds: { x: -60, y: -60, width: 120, height: 120 },
+                },
+          ],
+        },
+      ],
+      compositions: [],
+      mounts: ['hall'],
+      animations: [],
+      layouts: [],
+      shaderMaterials: { schema: 'noveltea.shader-materials', shaders: {}, materials: {} },
+      sampleTimeMs: 0,
+    },
+  };
+};
+
+let hostBundle;
+const server = http.createServer((req, res) => {
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+  const url = new URL(req.url, 'http://127.0.0.1');
+  if (url.pathname === '/host-parent') {
+    res.setHeader('Content-Type', 'text/html');
+    return res.end(`<style>html,body,#host,iframe{margin:0;width:100%;height:100%;border:0}
+      [data-stage-viewport-input]{position:absolute;inset:0;z-index:10}</style>
+      <div id="host"></div><script src="/host-bundle.js"></script>`);
+  }
+  if (url.pathname === '/host-bundle.js') {
+    res.setHeader('Content-Type', 'text/javascript');
+    return res.end(hostBundle);
+  }
+  if (url.pathname === '/parent') {
+    res.setHeader('Content-Type', 'text/html');
+    return res.end(`<style>html,body,iframe{margin:0;width:100%;height:100%;border:0}</style>
+      <script>window.messages=[];window.addEventListener('message',e=>{
+        if(e.data?.type==='noveltea-preview-hello'&&!window.port){
+          const ch=new MessageChannel();window.port=ch.port1;port.onmessage=e=>messages.push(e.data);
+          e.source.postMessage({type:'noveltea-preview-connect',version:1,sessionToken:'cert'},'*',[ch.port2]);
+        }
+      })</script><iframe src="/index.html?sessionToken=cert"></iframe>`);
+  }
+  const fixtureResource = fixtureRoot && url.pathname.startsWith('/project-assets/');
+  const fileRoot = fixtureResource ? fixtureRoot : root;
+  const file = path.resolve(
+    fileRoot,
+    '.' + (fixtureResource ? url.pathname.slice('/project-assets'.length) : url.pathname),
+  );
+  if (
+    !file.startsWith(fileRoot + path.sep) ||
+    !fs.existsSync(file) ||
+    !fs.statSync(file).isFile()
+  ) {
+    res.statusCode = 404;
+    return res.end();
+  }
+  res.setHeader(
+    'Content-Type',
+    {
+      '.wasm': 'application/wasm',
+      '.js': 'text/javascript',
+      '.html': 'text/html',
+      '.data': 'application/octet-stream',
+    }[path.extname(file)] || 'application/octet-stream',
+  );
+  fs.createReadStream(file).pipe(res);
+});
+
+async function certifyHostHover() {
+  // Bundle the same renderer input/transport components and production preload
+  // used by the editor. No mock IPC API is substituted for the production one.
+  const { build } = await import('vite');
+  const { default: react } = await import('@vitejs/plugin-react');
+  const editorRoot = path.join(__dirname, '..');
+  const bundle = async (entry, format, external = []) => {
+    const result = await build({
+      root: editorRoot,
+      configFile: false,
+      logLevel: 'error',
+      define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+      plugins: [react()],
+      resolve: { alias: { '@': path.join(editorRoot, 'src/renderer') } },
+      build: {
+        write: false,
+        minify: false,
+        lib: { entry, name: 'ViewportCertification', formats: [format] },
+        rollupOptions: { external },
+      },
+    });
+    const outputs = Array.isArray(result) ? result.flatMap((item) => item.output) : result.output;
+    const chunks = outputs.filter((item) => item.type === 'chunk');
+    assert.equal(chunks.length, 1);
+    return chunks[0].code;
+  };
+  hostBundle = await bundle(path.join(__dirname, 'certify-stage-hover-host.tsx'), 'iife');
+  const preload = path.join(userData, 'cert-hover-preload.cjs');
+  fs.writeFileSync(
+    preload,
+    (await bundle(path.join(editorRoot, 'src/preload.ts'), 'cjs', ['electron'])) +
+      `\n;(() => {
+        const { contextBridge, ipcRenderer } = require('electron');
+        contextBridge.exposeInMainWorld('certHoverProbe', {
+          send: () => ipcRenderer.send('cert-hover-send'),
+          sync: () => ipcRenderer.sendSync('cert-hover-sync')
+        });
+      })();`,
+  );
+  const host = new BrowserWindow({
+    width: 960,
+    height: 540,
+    useContentSize: true,
+    webPreferences: { preload, backgroundThrottling: false },
+  });
+  const observed = [];
+  const record = (_event, channel) => observed.push(channel);
+  host.webContents.on('ipc-message', record);
+  host.webContents.on('ipc-message-sync', record);
+  // Handle every production invoke channel, including the session and project
+  // channels. The real preload getAppInfo invocation is the positive control.
+  const { IPC_CHANNELS } = await import('../src/shared/ipc-channels.ts');
+  const appInfo = IPC_CHANNELS.GET_APP_INFO;
+  const channels = [...new Set(Object.values(IPC_CHANNELS))];
+  for (const channel of channels) {
+    ipcMain.handle(channel, () => {
+      observed.push(channel);
+      if (channel === appInfo) return { certification: true };
+      throw new Error('Unexpected production IPC: ' + channel);
+    });
+  }
+  const syncProbe = (event) => {
+    event.returnValue = true;
+  };
+  ipcMain.on('cert-hover-sync', syncProbe);
+  try {
+    await host.loadURL('http://127.0.0.1:' + server.address().port + '/host-parent');
+    const run = (source) => host.webContents.executeJavaScript(source);
+    for (let i = 0; i < 300 && !(await run('!!window.hostWitness?.ready')); i++)
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(
+      await run('!!window.hostWitness?.ready'),
+      'real renderer handshake: ' + JSON.stringify(await run('window.hostWitness?.errors ?? null')),
+    );
+    assert.deepEqual(await run('window.noveltea.getAppInfo()'), { certification: true });
+    assert.equal(await run('window.certHoverProbe.sync()'), true);
+    await run('window.certHoverProbe.send()');
+    for (let i = 0; i < 50 && !observed.includes('cert-hover-send'); i++)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    for (const channel of [appInfo, 'cert-hover-sync', 'cert-hover-send'])
+      assert.ok(observed.includes(channel), 'IPC positive control: ' + channel);
+    await run("hostWitness.transport.setPreviewMode('stage')");
+    const document = makeDocument('world-3d');
+    const ack = await run(
+      'hostWitness.transport.applyFocusedEditorDocument(' + JSON.stringify(document) + ', 1)',
+    );
+    const configuration = {
+      configurationId: 'host-sweep',
+      routeId: 'cert-host-route',
+      projectInstanceId: document.projectInstanceId,
+      recordId: document.recordId,
+      revision: ack.revision,
+      nodePath: ['sprite'],
+      selectionPath: ['sprite'],
+      space: 'world-3d',
+      tool: 'move',
+      showGrid: false,
+    };
+    await run('hostWitness.transport.setStageViewportEdit(' + JSON.stringify(configuration) + ')');
+    for (
+      let i = 0;
+      i < 100 && !(await run("!!document.querySelector('[data-stage-viewport-input]')"));
+      i++
+    )
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    const before = observed.length;
+    const samples = await run(`(async () => {
+      const element = document.querySelector('[data-stage-viewport-input]');
+      const frame = () => new Promise(requestAnimationFrame);
+      hostWitness.inputs.length = 0;
+      for (let i = 0; i < 120; i++) {
+        const x = 300 + i * 3;
+        for (let j = 0; j < 3; j++) {
+          element.dispatchEvent(new PointerEvent('pointermove', {
+            clientX: x + j, clientY: 270, pointerId: 1, isPrimary: true, bubbles: true
+          }));
+        }
+        await frame();
+      }
+      await frame();
+      return hostWitness.inputs.filter(sample => sample.kind === 'hover');
+    })()`);
+    assert.equal(samples.length, 120, '360 pointer events coalesce to 120 native samples');
+    for (let i = 0; i < samples.length; i++) {
+      assert.ok(Math.abs(samples[i].point[0] - (302 + i * 3) / 960) < 0.0001);
+      if (i) assert.ok(samples[i].hoverEpoch > samples[i - 1].hoverEpoch);
+    }
+    // The native response must cross the real transport back to the host.
+    const last = samples.at(-1).hoverEpoch;
+    for (let i = 0; i < 100; i++) {
+      if (
+        await run(
+          `hostWitness.messages.some(m => m.type === 'stage-viewport-hover' && m.hoverEpoch === ${last})`,
+        )
+      )
+        break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.ok(
+      await run(
+        `hostWitness.messages.some(m => m.type === 'stage-viewport-hover' && m.hoverEpoch === ${last})`,
+      ),
+    );
+    assert.equal(observed.length, before, 'zero Electron main IPC during sustained hover');
+    assert.deepEqual(await run('hostWitness.errors'), []);
+    console.log(
+      JSON.stringify({
+        phase: 'production-host-hover',
+        pointerEvents: 360,
+        samples: samples.length,
+        mainIpc: observed.length - before,
+      }),
+    );
+  } finally {
+    for (const channel of channels) ipcMain.removeHandler(channel);
+    ipcMain.removeListener('cert-hover-sync', syncProbe);
+    host.destroy();
+  }
+}
+
+async function main() {
+  await app.whenReady();
+  const cutoutPixels = Buffer.alloc(32 * 32 * 4);
+  for (let y = 0; y < 32; y++)
+    for (let x = 0; x < 32; x++)
+      if (x < 8 || x >= 24 || y < 8 || y >= 24)
+        cutoutPixels.fill(255, (y * 32 + x) * 4, (y * 32 + x + 1) * 4);
+  const cutout = nativeImage.createFromBitmap(cutoutPixels, { width: 32, height: 32 }).toPNG();
+  if (fixtureRoot || outlineMode)
+    protocol.handle('noveltea-asset', async (request) => {
+      const url = new URL(request.url);
+      if (outlineMode && url.host === 'source' && url.pathname === '/outline-cutout.png')
+        return new Response(cutout, {
+          headers: {
+            'Content-Type': 'image/png',
+            'Access-Control-Allow-Origin': '*',
+            'Cross-Origin-Resource-Policy': 'cross-origin',
+          },
+        });
+      if (!fixtureRoot) return new Response(null, { status: 404 });
+      const file = path.resolve(fixtureRoot, '.' + decodeURIComponent(url.pathname));
+      if (url.host !== 'source' || !file.startsWith(fixtureRoot + path.sep) || !fs.existsSync(file))
+        return new Response(null, { status: 404 });
+      const response = await net.fetch(pathToFileURL(file).href);
+      return new Response(response.body, {
+        headers: {
+          'Access-Control-Allow-Origin': '*',
+          'Cross-Origin-Resource-Policy': 'cross-origin',
+        },
+      });
+    });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  if (process.argv.includes('--host-hover-only')) {
+    await certifyHostHover();
+    return;
+  }
+  const win = new BrowserWindow({
+    width: 960,
+    height: 540,
+    useContentSize: true,
+    webPreferences: { backgroundThrottling: false },
+  });
+  const evaluate = (source) => win.webContents.executeJavaScript(source);
+  win.webContents.on('console-message', (event) => {
+    if (event.level === 'error' || event.level === 'warning')
+      console.error('preview:', event.message);
+  });
+  await win.loadURL('http://127.0.0.1:' + server.address().port + '/parent');
+  const wait = async (predicate, label) => {
+    for (let i = 0; i < 600; i++) {
+      const messages = await evaluate('window.messages');
+      const match = messages.find(predicate);
+      if (match) return match;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    const diagnostics = await evaluate(`(() => {
+      const frame = document.querySelector('iframe').contentWindow;
+      return {messages: window.messages.slice(-10), status: frame.document.getElementById('status')?.textContent,
+        module: !!frame.Module, connected: !!window.port, isolated: frame.crossOriginIsolated,
+        href: frame.location.href, body: frame.document.body?.textContent?.slice(0, 200)};
+    })()`);
+    throw new Error('Timed out: ' + label + '\n' + JSON.stringify(diagnostics));
+  };
+  let sequence = 0;
+  const send = async (message, accepted = true) => {
+    const requestId = 'cert-' + ++sequence;
+    await evaluate(
+      'port.postMessage(' +
+        JSON.stringify({ version: 1, requestId, applySequence: sequence, ...message }) +
+        ')',
+    );
+    const result = await wait(
+      (m) => m.type === 'command-result' && m.requestId === requestId,
+      requestId,
+    );
+    assert.equal(result.ok, accepted, JSON.stringify(result));
+    if (!accepted) return result;
+    if (
+      message.type === 'apply-focused-editor-document' ||
+      message.type === 'apply-stage-transform-delta'
+    ) {
+      const ack = await wait(
+        (m) => m.type === 'focused-document-applied' && m.requestId === requestId,
+        requestId,
+      );
+      assert.ok(['applied', 'unchanged'].includes(ack.result.disposition));
+      assert.equal(ack.result.revision, message.delta?.nextRevision ?? message.document.revision);
+      assert.equal(ack.result.recordId, message.delta?.recordId ?? message.document.recordId);
+      return ack.result;
+    }
+    return result;
+  };
+  await wait((m) => m.type === 'ready', 'ready');
+  await send({ type: 'set-preview-mode', mode: 'stage' });
+  if (outlineMode) {
+    const document = makeDocument('world-3d');
+    const stage = document.data.stages[0];
+    // A foreground plane covers only the right edge of the selected plane.
+    // The selected plane's left edge is outside both meshes, while the right
+    // edge lies inside the foreground mesh. Neither region contains handles.
+    stage.nodes.push({
+      id: 'occluder',
+      transform: { position: [0.7, 0, -3] },
+      mesh: { primitive: 'plane', size: [0.8, 2.4, 1] },
+    });
+    const full = await send({ type: 'apply-focused-editor-document', document });
+    const defaultStyle = {
+      gizmoSize: 80,
+      gizmoThickness: 1.5,
+      gizmoOpacity: 1,
+      pickTolerance: 0.1,
+      selectionStyle: 'both',
+      outlineWidth: 2,
+      editableColor: '#ff9d32',
+      readOnlyColor: '#b38aff',
+      occludedBounds: true,
+    };
+    const style = (overrides = {}, showHitRegions = false) =>
+      send({
+        type: 'set-stage-viewport-style',
+        style: { ...defaultStyle, ...overrides },
+        showHitRegions,
+      });
+    // Isolate the silhouette classification from the independently tested
+    // bounds and keep the legacy fixture's explicitly sampled handle radius.
+    await style({ selectionStyle: 'silhouette', gizmoSize: 36 });
+    const config = {
+      configurationId: 'outline-pixels',
+      routeId: 'outline-route',
+      projectInstanceId: document.projectInstanceId,
+      recordId: document.recordId,
+      revision: full.revision,
+      space: 'world-3d',
+      nodePath: ['sprite'],
+      selectionPath: ['sprite'],
+      tool: 'move',
+      axis: 'free',
+      hostInput: true,
+      showGrid: false,
+    };
+    const capture = async () => {
+      const image = await win.webContents.capturePage();
+      return { ...image.getSize(), bytes: image.toBitmap() };
+    };
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 350));
+    const verifyRingOpacity = async (background) => {
+      await settle();
+      const opaqueRing = await capture();
+      await style({ selectionStyle: 'silhouette', gizmoOpacity: 0.25 });
+      await settle();
+      const translucentRing = await capture();
+      // The outer ring lies entirely inside the white plane. Its nearest
+      // surface should blend exactly once, regardless of tessellation order.
+      const samples = [];
+      let ringSamples = 0,
+        incorrectBlend = 0;
+      const dpr = opaqueRing.width / 960;
+      for (let y = 0; y < opaqueRing.height; y++) {
+        for (let x = 0; x < opaqueRing.width; x++) {
+          const radius = Math.hypot(x / dpr - 480, y / dpr - 270);
+          if (radius < 89 || radius > 95) continue;
+          const i = (y * opaqueRing.width + x) * 4;
+          if (Math.abs(opaqueRing.bytes[i] - background.bytes[i]) < 40) continue;
+          ringSamples++;
+          const expected = background.bytes[i] + 0.25 * (opaqueRing.bytes[i] - background.bytes[i]);
+          if (Math.abs(translucentRing.bytes[i] - expected) > 5) {
+            incorrectBlend++;
+            if (samples.length < 12)
+              samples.push([
+                x,
+                y,
+                background.bytes[i],
+                opaqueRing.bytes[i],
+                translucentRing.bytes[i],
+                expected,
+              ]);
+          }
+        }
+      }
+      console.log(JSON.stringify({ phase: 'ring-opacity', ringSamples, incorrectBlend, samples }));
+      assert.ok(
+        ringSamples > 100 && incorrectBlend / ringSamples < 0.03,
+        'translucent ring must blend only its visible surface',
+      );
+      await style({ selectionStyle: 'silhouette' });
+    };
+    if (process.argv.includes('--gizmo-opacity-only')) {
+      const ortho = makeDocument('world-3d');
+      ortho.data.stages[0].nodes[0].camera = {
+        projection: 'orthographic-3d',
+        verticalSize: 4,
+        near: 1,
+        far: 20,
+      };
+      ortho.revision = sha(JSON.stringify(ortho.data));
+      const ack = await send({ type: 'apply-focused-editor-document', document: ortho });
+      await settle();
+      const base = await capture();
+      await style({ selectionStyle: 'silhouette' });
+      await send({
+        type: 'set-stage-viewport-edit',
+        configuration: {
+          ...config,
+          configurationId: 'opacity-only',
+          revision: ack.revision,
+          tool: 'select',
+        },
+      });
+      await verifyRingOpacity(base);
+      win.destroy();
+      return;
+    }
+    await settle();
+    const baseline = await capture();
+    const region = (image, x0, x1, base = baseline, y0 = 0.35, y1 = 0.65) => {
+      let changed = 0,
+        strong = 0,
+        dim = 0,
+        violet = 0,
+        dimViolet = 0;
+      const colors = {};
+      for (let y = Math.floor(image.height * y0); y < image.height * y1; y++) {
+        for (let x = Math.floor(image.width * x0); x < image.width * x1; x++) {
+          const i = (y * image.width + x) * 4;
+          const [b, g, r] = image.bytes.subarray(i, i + 3);
+          const [bb, bg, br] = base.bytes.subarray(i, i + 3);
+          if (Math.max(Math.abs(b - bb), Math.abs(g - bg), Math.abs(r - br)) <= 12) continue;
+          changed++;
+          const key = `${br},${bg},${bb} -> ${r},${g},${b}`;
+          colors[key] = (colors[key] ?? 0) + 1;
+          if (r - b > 95 && g > b) strong++;
+          if (r - b > 12 && r - b < 95 && g > b) dim++;
+          if (b - g > 75 && r > g) violet++;
+          if (b - g > 10 && b - g < 75 && r > g) dimViolet++;
+        }
+      }
+      return { changed, strong, dim, violet, dimViolet, colors };
+    };
+    await send({ type: 'set-stage-viewport-edit', configuration: config });
+    await settle();
+    const selected = await capture();
+    // Exercise both validation boundaries, including a call that deliberately
+    // bypasses the widget's wire validation. Neither can mutate appearance.
+    await send(
+      {
+        type: 'set-stage-viewport-style',
+        style: { ...defaultStyle, gizmoSize: 121 },
+        showHitRegions: false,
+      },
+      false,
+    );
+    const nativeInvalid =
+      await evaluate(`document.querySelector('iframe').contentWindow.Module.ccall(
+      'noveltea_viewport_edit_style', 'number', ['string', 'number'],
+      [${JSON.stringify(JSON.stringify({ ...defaultStyle, editableColor: '#oops' }))}, 0])`);
+    assert.equal(nativeInvalid, 0);
+    await settle();
+    assert.equal(
+      region(await capture(), 0, 1, selected, 0, 1).changed,
+      0,
+      'rejected style does not change the admitted frame',
+    );
+    const visible = region(selected, 0.365, 0.395);
+    const hidden = region(selected, 0.605, 0.635);
+    console.log(JSON.stringify({ phase: 'depth-feasibility', visible, hidden }));
+    assert.ok(visible.strong > 80, 'visible silhouette must be solid orange');
+    // A 2-logical-pixel outline occupies four times the area at 2× DPR.
+    const logicalCoverage = visible.strong / (selected.width / 960) ** 2;
+    assert.ok(
+      logicalCoverage >= 250 && logicalCoverage <= 420,
+      'outline logical width must be independent of DPR: ' + logicalCoverage,
+    );
+    assert.ok(hidden.dim > 30, 'occluded silhouette must retain dim orange coverage');
+    assert.ok(hidden.strong < visible.strong / 4, 'occluded outline must not be solid');
+    // Apply appearance without changing the focused document or edit configuration.
+    await style({ selectionStyle: 'bounds', gizmoSize: 36 });
+    await settle();
+    const boundsOnly = await capture();
+    assert.ok(region(boundsOnly, 0.365, 0.395).changed > 30, 'bounds-only visible edge');
+    await style({ selectionStyle: 'bounds', gizmoSize: 36, occludedBounds: false });
+    await settle();
+    const visibleBounds = await capture();
+    assert.ok(
+      region(visibleBounds, 0.605, 0.635, boundsOnly).changed > 15,
+      'occluded bounds toggle',
+    );
+    await style({ selectionStyle: 'both', gizmoSize: 36 });
+    await settle();
+    const both = await capture();
+    assert.ok(region(both, 0.365, 0.395).strong > 80, 'Both retains the strong silhouette');
+    await style({ selectionStyle: 'both', gizmoSize: 36 }, true);
+    await settle();
+    assert.ok(
+      region(await capture(), 0.45, 0.55, both, 0.4, 0.6).changed > 15,
+      'native hit region diagnostic changes visible pixels',
+    );
+    await style({ selectionStyle: 'silhouette', gizmoSize: 36 });
+    await settle();
+    const hoverAt = async (configuration, point, epoch) => {
+      await evaluate(
+        'port.postMessage(' +
+          JSON.stringify({
+            version: 1,
+            type: 'stage-viewport-input',
+            kind: 'hover',
+            configurationId: configuration.configurationId,
+            routeId: configuration.routeId,
+            point,
+            hoverEpoch: epoch,
+            shiftKey: false,
+            ctrlKey: false,
+            altKey: false,
+            metaKey: false,
+            spaceKey: false,
+          }) +
+          ')',
+      );
+      const reply = await wait(
+        (m) =>
+          m.type === 'stage-viewport-hover' &&
+          m.hoverEpoch === epoch &&
+          m.configurationId === configuration.configurationId,
+        'outline hover',
+      );
+      await settle();
+      return reply;
+    };
+    await hoverAt(config, [0.42, 0.4], 1);
+    const combined = await capture();
+    const combinedVisible = region(combined, 0.365, 0.395, selected);
+    assert.ok(combinedVisible.changed > 80, 'selected hover must increase intensity');
+    await send({
+      type: 'set-stage-viewport-edit',
+      configuration: {
+        ...config,
+        nodePath: [],
+        selectionPath: [],
+      },
+    });
+    await hoverAt(config, [0.42, 0.4], 2);
+    const hoverOnly = region(await capture(), 0.365, 0.395);
+    assert.ok(
+      hoverOnly.changed > 80 && hoverOnly.dim > 80 && hoverOnly.strong === 0,
+      'unselected hover must retain a subtle ownership silhouette',
+    );
+    await evaluate(
+      'port.postMessage(' +
+        JSON.stringify({
+          version: 1,
+          type: 'stage-viewport-input',
+          kind: 'hover-clear',
+          configurationId: config.configurationId,
+          routeId: config.routeId,
+        }) +
+        ')',
+    );
+    await settle();
+    assert.equal(region(await capture(), 0.365, 0.395).changed, 0);
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    await settle();
+    const preview = await capture();
+    assert.equal(region(preview, 0.365, 0.395).changed, 0);
+    assert.equal(region(preview, 0.605, 0.635).changed, 0);
+
+    // Put a different renderable directly under the X handle. Its outline
+    // must not light up while the foreground gizmo owns the pointer.
+    const overlap = makeDocument('world-3d');
+    overlap.data.stages[0].nodes.push({
+      id: 'under-handle',
+      transform: { position: [0.2, 0, -3] },
+      mesh: { primitive: 'plane', size: [0.6, 1.6, 1] },
+    });
+    overlap.revision = sha(JSON.stringify(overlap.data));
+    const overlapAck = await send({ type: 'apply-focused-editor-document', document: overlap });
+    const overlapConfig = {
+      ...config,
+      configurationId: 'gizmo-hover-precedence',
+      revision: overlapAck.revision,
+    };
+    await send({ type: 'set-stage-viewport-edit', configuration: overlapConfig });
+    await settle();
+    const overlapSelected = await capture();
+    await hoverAt(overlapConfig, [0.5 + 60 / 1920, 0.5], 1);
+    const overlapHovered = await capture();
+    const handleRegion = region(overlapHovered, 0.52, 0.55, overlapSelected, 0.47, 0.53);
+    assert.ok(handleRegion.changed > 5, 'hover must change the gizmo handle pixels');
+    const underHandleEdge = (image, base) => region(image, 0.47, 0.59, base, 0.25, 0.3);
+    assert.equal(
+      underHandleEdge(overlapHovered, overlapSelected).changed,
+      0,
+      'gizmo hover must not highlight the renderable underneath it',
+    );
+    await send({
+      type: 'set-stage-viewport-edit',
+      configuration: { ...overlapConfig, nodePath: [], selectionPath: [] },
+    });
+    await settle();
+    const overlapUnselected = await capture();
+    await hoverAt(overlapConfig, [0.5 + 60 / 1920, 0.5], 2);
+    assert.ok(
+      underHandleEdge(await capture(), overlapUnselected).changed > 20,
+      'the same ray must highlight the underlying renderable without a gizmo',
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+
+    const nested = structuredClone(document);
+    const nestedStage = nested.data.stages[0];
+    const nestedSprite = nestedStage.nodes.find((node) => node.id === 'sprite');
+    nestedStage.nodes = nestedStage.nodes.filter((node) => node.id !== 'sprite');
+    nestedStage.nodes.push({ id: 'instance', composition: { kind: 'composition', id: 'nested' } });
+    nested.data.compositions = [{ id: 'nested', nodes: [nestedSprite] }];
+    nested.revision = sha(JSON.stringify(nested.data));
+    const nestedAck = await send({ type: 'apply-focused-editor-document', document: nested });
+    await settle();
+    const nestedBaseline = await capture();
+    const nestedConfig = {
+      ...config,
+      configurationId: 'nested-outline',
+      revision: nestedAck.revision,
+      nodePath: [],
+      selectionPath: ['instance', 'composition:', 'sprite'],
+    };
+    await send({ type: 'set-stage-viewport-edit', configuration: nestedConfig });
+    await settle();
+    const nestedSelected = await capture();
+    const violetVisible = region(nestedSelected, 0.365, 0.395, nestedBaseline);
+    const violetHidden = region(nestedSelected, 0.605, 0.635, nestedBaseline);
+    console.log(JSON.stringify({ phase: 'read-only', violetVisible, violetHidden }));
+    assert.ok(
+      violetVisible.violet > 80 && violetHidden.dimViolet > 30 && violetHidden.violet === 0,
+    );
+    await hoverAt(nestedConfig, [0.42, 0.4], 3);
+    const violetCombined = region(await capture(), 0.365, 0.395, nestedSelected);
+    assert.ok(violetCombined.changed > 80 && violetCombined.violet > 80);
+    // Select the read-only rear plane and hover a distinct, overlapping writable
+    // foreground plane. The two occurrences must retain independent ownership.
+    await hoverAt(nestedConfig, [0.61, 0.42], 4);
+    const mixed = await capture();
+    const mixedRear = region(mixed, 0.365, 0.395, nestedBaseline);
+    const mixedFront = region(mixed, 0.667, 0.692, nestedBaseline);
+    assert.ok(mixedRear.violet > 80, 'selected rear plane must remain violet');
+    assert.ok(
+      mixedFront.dim > 20 && mixedFront.violet === 0,
+      'hovered foreground plane must be orange: ' + JSON.stringify(mixedFront),
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+
+    // A second screen output has its own depth and covers only the right half
+    // of the first output. Its opaque plane must cover the first output's mask.
+    const stacked = structuredClone(document);
+    const stackedStage = stacked.data.stages[0];
+    stackedStage.nodes.push(
+      {
+        id: 'camera-two',
+        transform: { position: [100, 0, 0] },
+        camera: { projection: 'perspective-3d', fovDeg: 60, near: 1, far: 20 },
+      },
+      {
+        id: 'second-plane',
+        transform: { position: [100, 0, -3] },
+        mesh: { primitive: 'plane', size: [8, 8, 1] },
+      },
+    );
+    stackedStage.outputs.push({
+      camera: { compositionInstances: [], terminal: ['camera-two'] },
+      target: { kind: 'viewport', bounds: { x: 0.5, y: 0, width: 0.5, height: 1 } },
+    });
+    stacked.revision = sha(JSON.stringify(stacked.data));
+    const stackAck = await send({ type: 'apply-focused-editor-document', document: stacked });
+    await settle();
+    const stackBaseline = await capture();
+    await send({
+      type: 'set-stage-viewport-edit',
+      configuration: {
+        ...config,
+        configurationId: 'stacked-outline',
+        revision: stackAck.revision,
+      },
+    });
+    await settle();
+    const stackPixels = await capture();
+    assert.ok(region(stackPixels, 0.365, 0.395, stackBaseline).strong > 80);
+    assert.equal(
+      region(stackPixels, 0.605, 0.635, stackBaseline).changed,
+      0,
+      'later opaque World output must cover the earlier outline',
+    );
+    const stackConfig = {
+      ...config,
+      configurationId: 'stacked-outline',
+      revision: stackAck.revision,
+    };
+    const handlePoint = [0.5 + 60 / 1920, 0.5];
+    const earlierHandle = (image, base) => region(image, 0.52, 0.55, base, 0.47, 0.53);
+    const rightEdge = (image, base) => region(image, 0.605, 0.635, base, 0.42, 0.58);
+    assert.ok(earlierHandle(selected, baseline).changed > 5, 'unstacked X handle control');
+    assert.equal(
+      earlierHandle(stackPixels, stackBaseline).changed,
+      0,
+      'opaque stack clips X handle',
+    );
+
+    // Exercise the same host-input point used for the pixel witness, without
+    // bypassing widget routing or inferring ownership from cursor alone.
+    const clickAt = async (configuration, point) => {
+      const start = await evaluate('window.messages.length');
+      for (const kind of ['down', 'up']) {
+        await evaluate(
+          'port.postMessage(' +
+            JSON.stringify({
+              version: 1,
+              type: 'stage-viewport-input',
+              configurationId: configuration.configurationId,
+              routeId: configuration.routeId,
+              point,
+              kind,
+              pointerId: 27,
+              button: 0,
+              buttons: kind === 'down' ? 1 : 0,
+              shiftKey: false,
+            }) +
+            ')',
+        );
+      }
+      await settle();
+      return evaluate('window.messages.slice(' + start + ')');
+    };
+    const assertLaterPick = async (configuration, point) => {
+      const events = await clickAt(configuration, point);
+      const began = events.find((m) => m.type === 'stage-viewport-drag' && m.phase === 'begin');
+      assert.deepEqual(began?.nodePath, ['second-plane'], 'later World mesh owns the click');
+      assert.ok(events.some((m) => m.type === 'stage-viewport-drag' && m.phase === 'cancel'));
+    };
+    assert.equal((await hoverAt(stackConfig, handlePoint, 5)).cursor, 'move');
+    await assertLaterPick(stackConfig, handlePoint);
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+
+    const clearStack = structuredClone(stacked);
+    clearStack.data.stages[0].nodes = clearStack.data.stages[0].nodes.filter(
+      (node) => node.id !== 'second-plane',
+    );
+    clearStack.revision = sha(JSON.stringify(clearStack.data));
+    const clearAck = await send({ type: 'apply-focused-editor-document', document: clearStack });
+    await settle();
+    const clearBase = await capture();
+    const clearConfig = {
+      ...config,
+      configurationId: 'stacked-clear',
+      revision: clearAck.revision,
+    };
+    await send({ type: 'set-stage-viewport-edit', configuration: clearConfig });
+    await settle();
+    const clearPixels = await capture();
+    assert.equal(
+      rightEdge(clearBase, baseline).changed,
+      0,
+      'later clear preserves authored pixels',
+    );
+    assert.ok(
+      rightEdge(clearPixels, clearBase).dim > 15,
+      'rear outline survives transparent clear',
+    );
+    // The current whole-viewport blocker intentionally clips and rejects earlier
+    // gizmos even where the later World output contributes no visible pixels.
+    // This is a characterization, not transparent Room ownership certification.
+    assert.equal(earlierHandle(clearPixels, clearBase).changed, 0);
+    assert.equal((await hoverAt(clearConfig, handlePoint, 6)).cursor, 'crosshair');
+    assert.equal(earlierHandle(await capture(), clearPixels).changed, 0);
+    const clearEvents = await clickAt(clearConfig, handlePoint);
+    assert.equal(
+      clearEvents.some((m) => m.type === 'stage-viewport-drag' && m.phase === 'begin'),
+      false,
+      'transparent later viewport currently blocks earlier gizmo admission',
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+
+    const alpha = makeDocument('world-3d');
+    alpha.data.stages[0].nodes[1].mesh.texture = { kind: 'asset', id: 'cutout' };
+    alpha.resources = [
+      {
+        resourceId: 'asset:cutout',
+        sourceKind: 'authoring-asset',
+        assetId: 'cutout',
+        usageRoles: ['stage-preview'],
+        fetchUrl: 'noveltea-asset://source/outline-cutout.png',
+        logicalPath: 'project:/outline-cutout.png',
+        contentHash: sha(cutout),
+        byteSize: cutout.length,
+        kind: 'image',
+        sampling: 'nearest',
+      },
+    ];
+    alpha.resourceRevision = sha(JSON.stringify(alpha.resources));
+    alpha.revision = sha(JSON.stringify(alpha.data));
+    const alphaAck = await send({ type: 'apply-focused-editor-document', document: alpha });
+    await settle();
+    const alphaBaseline = await capture();
+    await send({
+      type: 'set-stage-viewport-edit',
+      configuration: {
+        ...config,
+        configurationId: 'alpha-outline',
+        revision: alphaAck.revision,
+      },
+    });
+    await settle();
+    const alphaPixels = await capture();
+    // The texture's 50%-width transparent central hole introduces a real
+    // silhouette edge at x ~= .439, away from the selected pivot and gizmo.
+    assert.ok(
+      region(alphaPixels, 0.43, 0.45, alphaBaseline, 0.41, 0.47).strong > 15,
+      'the alpha cutout must produce an internal silhouette',
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+
+    const cutoutStack = structuredClone(stacked);
+    cutoutStack.resources = alpha.resources;
+    cutoutStack.resourceRevision = alpha.resourceRevision;
+    const laterPlane = cutoutStack.data.stages[0].nodes.find((node) => node.id === 'second-plane');
+    laterPlane.transform.position = [99, 0, -3];
+    laterPlane.mesh.size = [2.2, 1.8, 1];
+    laterPlane.mesh.texture = { kind: 'asset', id: 'cutout' };
+    laterPlane.mesh.transparent = true;
+    cutoutStack.revision = sha(JSON.stringify(cutoutStack.data));
+    const cutoutStackAck = await send({
+      type: 'apply-focused-editor-document',
+      document: cutoutStack,
+    });
+    await settle();
+    const cutoutStackBase = await capture();
+    const cutoutStackConfig = {
+      ...config,
+      configurationId: 'stacked-cutout',
+      revision: cutoutStackAck.revision,
+    };
+    await send({ type: 'set-stage-viewport-edit', configuration: cutoutStackConfig });
+    await settle();
+    const cutoutStackPixels = await capture();
+    const hole = rightEdge(cutoutStackPixels, cutoutStackBase);
+    const stripe = region(cutoutStackPixels, 0.605, 0.635, cutoutStackBase, 0.31, 0.35);
+    assert.equal(
+      rightEdge(cutoutStackBase, clearBase).changed,
+      0,
+      'cutout hole preserves the rear',
+    );
+    assert.ok(hole.dim > 15, 'rear outline survives a later alpha hole');
+    assert.equal(stripe.changed, 0, 'opaque cutout stripe covers the earlier outline');
+    assert.equal(
+      earlierHandle(cutoutStackBase, clearBase).changed,
+      0,
+      'X handle lies in alpha hole',
+    );
+    assert.equal(earlierHandle(cutoutStackPixels, cutoutStackBase).changed, 0);
+    // Mesh picking is geometric, not alpha-sampled. The later plane owns the
+    // pointer even in the hole; the visually clipped earlier gizmo cannot start.
+    assert.equal((await hoverAt(cutoutStackConfig, handlePoint, 7)).cursor, 'move');
+    await assertLaterPick(cutoutStackConfig, handlePoint);
+    console.log(JSON.stringify({ phase: 'stacked-cutout', hole, stripe }));
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+
+    const cutoutOccluder = structuredClone(document);
+    cutoutOccluder.resources = alpha.resources;
+    cutoutOccluder.resourceRevision = alpha.resourceRevision;
+    const cutoutMesh = cutoutOccluder.data.stages[0].nodes.find((n) => n.id === 'occluder').mesh;
+    cutoutMesh.size = [0.8, 1.8, 1];
+    cutoutMesh.texture = { kind: 'asset', id: 'cutout' };
+    cutoutMesh.transparent = true;
+    cutoutOccluder.revision = sha(JSON.stringify(cutoutOccluder.data));
+    const cutoutAck = await send({
+      type: 'apply-focused-editor-document',
+      document: cutoutOccluder,
+    });
+    await settle();
+    const cutoutBase = await capture();
+    await send({
+      type: 'set-stage-viewport-edit',
+      configuration: {
+        ...config,
+        configurationId: 'cutout-occluder',
+        revision: cutoutAck.revision,
+      },
+    });
+    await settle();
+    const cutoutOutline = await capture();
+    const throughHole = region(cutoutOutline, 0.605, 0.635, cutoutBase, 0.42, 0.58);
+    const behindStripe = region(cutoutOutline, 0.605, 0.635, cutoutBase, 0.31, 0.35);
+    console.log(JSON.stringify({ phase: 'cutout-occluder', throughHole, behindStripe }));
+    assert.ok(throughHole.strong > 50, 'rear outline is visible through an alpha hole');
+    assert.ok(
+      behindStripe.dim > 15 && behindStripe.strong === 0,
+      'opaque texels in blended foreground occlude the rear outline',
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+
+    const grid = makeDocument('world-3d');
+    grid.data.stages[0].nodes[0].transform = { position: [0, 3, 0], rotationDeg: [-25, 0, 0] };
+    grid.revision = sha(JSON.stringify(grid.data));
+    const gridAck = await send({ type: 'apply-focused-editor-document', document: grid });
+    await settle();
+    const gridBaseline = await capture();
+    const gridConfig = {
+      ...config,
+      configurationId: 'grid-outline',
+      revision: gridAck.revision,
+      nodePath: [],
+      selectionPath: [],
+    };
+    await send({
+      type: 'set-stage-viewport-edit',
+      configuration: { ...gridConfig, showGrid: true },
+    });
+    await settle();
+    assert.ok(
+      region(await capture(), 0.1, 0.9, gridBaseline, 0.65, 0.95).changed > 500,
+      'visible XZ grid with an elevated camera',
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: gridConfig });
+    await settle();
+    assert.equal(
+      region(await capture(), 0.1, 0.9, gridBaseline, 0.65, 0.95).changed,
+      0,
+      'grid disabled must restore authored pixels',
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+
+    // Orthographic top-down camera keeps the grid footprint identical as its
+    // height changes. Only the distance fade should change the pixels.
+    const gridEnergy = async (height) => {
+      const doc = makeDocument('world-3d');
+      doc.data.stages[0].nodes = [
+        {
+          id: 'camera',
+          transform: { position: [0, height, 0], rotationDeg: [-90, 0, 0] },
+          camera: { projection: 'orthographic-3d', verticalSize: 12, near: 0.1, far: 120 },
+        },
+      ];
+      doc.revision = sha(JSON.stringify(doc.data));
+      const ack = await send({ type: 'apply-focused-editor-document', document: doc });
+      await settle();
+      const base = await capture();
+      await send({
+        type: 'set-stage-viewport-edit',
+        configuration: {
+          ...gridConfig,
+          configurationId: 'grid-fade-' + height,
+          revision: ack.revision,
+          showGrid: true,
+        },
+      });
+      await settle();
+      const pixels = await capture();
+      let energy = 0;
+      for (let i = 0; i < pixels.bytes.length; i += 4)
+        for (let channel = 0; channel < 3; channel++)
+          energy += Math.abs(pixels.bytes[i + channel] - base.bytes[i + channel]);
+      await send({ type: 'set-stage-viewport-edit', configuration: null });
+      return energy;
+    };
+    const nearEnergy = await gridEnergy(5);
+    const middleEnergy = await gridEnergy(45);
+    const farEnergy = await gridEnergy(85);
+    console.log(JSON.stringify({ phase: 'grid-fade', nearEnergy, middleEnergy, farEnergy }));
+    assert.ok(
+      nearEnergy > 10000 &&
+        middleEnergy > nearEnergy * 0.2 &&
+        middleEnergy < nearEnergy * 0.8 &&
+        farEnergy === 0,
+      'smooth grid distance fade',
+    );
+
+    // Non-renderable nodes and billboards are witnessed in the same native
+    // Stage overlay. Keep pixel regions away from the pivot and axis handles.
+    const helpers = makeDocument('world-3d');
+    helpers.data.stages[0].nodes = [
+      helpers.data.stages[0].nodes[0],
+      {
+        id: 'camera-helper',
+        transform: { position: [0, 0, -4] },
+        camera: { projection: 'perspective-3d', fovDeg: 60, near: 0.1, far: 20 },
+      },
+      {
+        id: 'ortho-helper',
+        transform: { position: [0, 0, -4] },
+        camera: { projection: 'orthographic-3d', verticalSize: 2, near: 0.1, far: 2 },
+      },
+      { id: 'empty', transform: { position: [0, 0, -4] } },
+      {
+        id: 'region',
+        transform: { position: [0, 0, -4] },
+        inputRegion: { shape: 'box', minimum: [-1, -1, -0.5], maximum: [1, 1, 0.5] },
+      },
+      {
+        id: 'billboard',
+        transform: { position: [0, 0, -4], rotationDeg: [0, 85, 0], billboard: 'full' },
+        mesh: { primitive: 'plane', size: [2, 2, 1] },
+      },
+    ];
+    helpers.revision = sha(JSON.stringify(helpers.data));
+    const helperAck = await send({ type: 'apply-focused-editor-document', document: helpers });
+    await settle();
+    const helperBaseline = await capture();
+    for (const [node, x0, x1, y0, y1, count] of [
+      ['camera-helper', 0.43, 0.46, 0.4, 0.6, 8],
+      ['ortho-helper', 0.3, 0.43, 0.3, 0.7, 20],
+      ['empty', 0.49, 0.51, 0.46, 0.54, 8],
+      ['region', 0.35, 0.42, 0.35, 0.65, 20],
+      ['billboard', 0.365, 0.395, 0.35, 0.65, 80],
+    ]) {
+      await send({
+        type: 'set-stage-viewport-edit',
+        configuration: {
+          ...config,
+          configurationId: 'helper-' + node,
+          revision: helperAck.revision,
+          nodePath: [node],
+          selectionPath: [node],
+        },
+      });
+      await settle();
+      const result = region(await capture(), x0, x1, helperBaseline, y0, y1);
+      assert.ok(result.changed > count, node + ' helper coverage: ' + JSON.stringify(result));
+    }
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    // The indexed Move mesh must retain its screen-space handle size under
+    // orthographic projection, rather than falling back to a 2D line.
+    const ortho = makeDocument('world-3d');
+    ortho.data.stages[0].nodes[0].camera = {
+      projection: 'orthographic-3d',
+      verticalSize: 4,
+      near: 1,
+      far: 20,
+    };
+    ortho.revision = sha(JSON.stringify(ortho.data));
+    const orthoAck = await send({ type: 'apply-focused-editor-document', document: ortho });
+    await settle();
+    const orthoBase = await capture();
+    const orthoConfig = { ...config, configurationId: 'ortho-gizmo', revision: orthoAck.revision };
+    await send({ type: 'set-stage-viewport-edit', configuration: orthoConfig });
+    await settle();
+    const orthoEdit = await capture();
+    const orthoHandle = earlierHandle(orthoEdit, orthoBase);
+    assert.ok(orthoHandle.changed > 5, 'orthographic indexed X handle');
+    assert.equal((await hoverAt(orthoConfig, handlePoint, 8)).cursor, 'move');
+    assert.ok(
+      earlierHandle(await capture(), orthoEdit).changed > 5,
+      'orthographic hover highlight',
+    );
+    // The combined Transform tool must admit its outer view-roll ring. A
+    // style update during capture must not change the admitted gizmo or
+    // cancel the gesture, and must take effect after release.
+    await style({ selectionStyle: 'silhouette' });
+    const rollConfig = { ...orthoConfig, configurationId: 'transform-roll', tool: 'select' };
+    await send({ type: 'set-stage-viewport-edit', configuration: rollConfig });
+    await verifyRingOpacity(orthoBase);
+    const startRoll = [0.5, 0.5 - 92 / 540];
+    assert.equal((await hoverAt(rollConfig, startRoll, 9)).cursor, 'grab');
+    const rollInput = async (kind, point, buttons) =>
+      evaluate(
+        'port.postMessage(' +
+          JSON.stringify({
+            version: 1,
+            type: 'stage-viewport-input',
+            kind,
+            point,
+            buttons,
+            button: 0,
+            pointerId: 72,
+            configurationId: rollConfig.configurationId,
+            routeId: rollConfig.routeId,
+            shiftKey: false,
+            ctrlKey: false,
+            altKey: false,
+            metaKey: false,
+          }) +
+          ')',
+      );
+    await rollInput('down', startRoll, 1);
+    const rollBegin = await wait(
+      (m) =>
+        m.type === 'stage-viewport-drag' &&
+        m.configurationId === rollConfig.configurationId &&
+        m.phase === 'begin',
+      'Transform view-roll begin',
+    );
+    await settle();
+    const frozen = await capture();
+    await style({ selectionStyle: 'silhouette', gizmoSize: 36, gizmoOpacity: 0.25 });
+    await settle();
+    assert.equal(
+      region(await capture(), 0, 1, frozen, 0, 1).changed,
+      0,
+      'active roll retains admitted appearance',
+    );
+    const endRoll = [0.5 + 92 / 960, 0.5];
+    await rollInput('move', endRoll, 1);
+    await rollInput('up', endRoll, 0);
+    const rollRelease = await wait(
+      (m) =>
+        m.type === 'stage-viewport-drag' && m.dragId === rollBegin.dragId && m.phase === 'release',
+      'Transform view-roll release',
+    );
+    assert.ok(
+      Math.abs(Math.abs(rollRelease.transform.rotationDeg[2]) - 90) < 0.1,
+      'style update must preserve view-roll math',
+    );
+    await settle();
+    const deferred = await capture();
+    await style({ selectionStyle: 'silhouette' });
+    await settle();
+    assert.ok(
+      region(await capture(), 0.43, 0.57, deferred, 0.3, 0.7).changed > 100,
+      'deferred appearance becomes active after release',
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    await settle();
+    assert.equal(region(await capture(), 0, 1, orthoBase, 0, 1).changed, 0);
+    console.log(JSON.stringify({ phase: 'orthographic-gizmo', changed: orthoHandle.changed }));
+
+    // Exercise an actual image under a nontrivial parallax zoom, with a
+    // camera whose rotation is frozen for the pivot gesture.
+    const canvas = makeDocument('canvas-2d');
+    const canvasStage = canvas.data.stages[0];
+    canvasStage.nodes[0].camera.parallaxReferenceDistance = 1000;
+    canvasStage.nodes[0].camera.zoom = 1.2;
+    canvasStage.nodes[0].transform = { rotationDeg: [0, 0, 20] };
+    Object.assign(canvasStage.nodes[1], {
+      visual: { kind: 'image', image: { kind: 'asset', id: 'cutout' } },
+      zpos: 1000,
+      zzoom: false,
+    });
+    canvasStage.nodes[1].transform.rotationDeg = [0, 0, 30];
+    canvas.resources = alpha.resources;
+    canvas.resourceRevision = alpha.resourceRevision;
+    const withoutImage = structuredClone(canvas);
+    delete withoutImage.data.stages[0].nodes[1].visual;
+    withoutImage.revision = sha(JSON.stringify(withoutImage.data));
+    await send({ type: 'apply-focused-editor-document', document: withoutImage });
+    await settle();
+    const emptyCanvas = await capture();
+    canvas.revision = sha(JSON.stringify(canvas.data));
+    const canvasAck = await send({ type: 'apply-focused-editor-document', document: canvas });
+    await settle();
+    const canvasBase = await capture();
+    assert.ok(
+      region(canvasBase, 0.45, 0.55, emptyCanvas, 0.41, 0.59).changed > 100,
+      'Canvas parallax fixture must render its image',
+    );
+    const canvasConfig = {
+      ...config,
+      space: 'canvas-2d',
+      configurationId: 'canvas-parallax',
+      revision: canvasAck.revision,
+    };
+    await send({ type: 'set-stage-viewport-edit', configuration: canvasConfig });
+    await settle();
+    const canvasEdit = await capture();
+    const bounds = region(canvasEdit, 0.45, 0.55, canvasBase, 0.41, 0.59);
+    assert.ok(bounds.changed > 40, 'Canvas parallax bounds');
+    await send({
+      type: 'set-stage-viewport-edit',
+      configuration: { ...canvasConfig, pivotEdit: true },
+    });
+    await settle();
+    const pivot = region(await capture(), 0.48, 0.52, canvasEdit, 0.46, 0.54);
+    assert.ok(pivot.changed > 5, 'Canvas parallax pivot crosshair');
+    const dragInput = async (kind, point, buttons) =>
+      evaluate(
+        'port.postMessage(' +
+          JSON.stringify({
+            version: 1,
+            type: 'stage-viewport-input',
+            kind,
+            point,
+            buttons,
+            button: 0,
+            pointerId: 71,
+            configurationId: canvasConfig.configurationId,
+            routeId: canvasConfig.routeId,
+            shiftKey: false,
+            ctrlKey: false,
+            altKey: false,
+            metaKey: false,
+          }) +
+          ')',
+      );
+    await dragInput('down', [0.5, 0.5], 1);
+    const pivotBegin = await wait(
+      (m) =>
+        m.type === 'stage-viewport-drag' &&
+        m.configurationId === canvasConfig.configurationId &&
+        m.phase === 'begin',
+      'parallax pivot begin',
+    );
+    await dragInput('move', [0.54, 0.53], 1);
+    await dragInput('up', [0.54, 0.53], 0);
+    const pivotRelease = await wait(
+      (m) =>
+        m.type === 'stage-viewport-drag' && m.dragId === pivotBegin.dragId && m.phase === 'release',
+      'parallax pivot release',
+    );
+    assert.deepEqual(Object.keys(pivotRelease.transform).sort(), ['pivot', 'position']);
+    // The gesture emits a sparse pair; StageTransformDelta carries the full
+    // authored transform, as constructed by directStageTransforms.
+    const pivotAck = await send({
+      type: 'apply-stage-transform-delta',
+      delta: {
+        projectInstanceId: canvas.projectInstanceId,
+        recordId: canvas.recordId,
+        baseRevision: canvasAck.revision,
+        nextRevision: sha(canvasAck.revision + 'pivot'),
+        retiredOverlayIds: [pivotRelease.dragId],
+        transforms: [
+          {
+            nodeAddress: address,
+            transform: { ...canvasStage.nodes[1].transform, ...pivotRelease.transform },
+          },
+        ],
+      },
+    });
+    assert.equal(pivotAck.resourceStageGeneration, canvasAck.resourceStageGeneration);
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    await settle();
+    const canvasAfter = await capture();
+    const canvasDifference = region(canvasAfter, 0, 1, canvasBase, 0, 1);
+    console.log(
+      JSON.stringify({
+        phase: 'canvas-parallax-pivot',
+        bounds: bounds.changed,
+        crosshair: pivot.changed,
+        transform: pivotRelease.transform,
+        difference: canvasDifference,
+      }),
+    );
+    assert.equal(
+      canvasDifference.changed,
+      0,
+      'compensated parallax image must remain stationary in Preview',
+    );
+    console.log(
+      'PASS: visible/occluded World3D outlines, hover precedence, read-only hue, stacked outputs, alpha cutouts, grid, helpers, billboard, orthographic gizmos, Canvas parallax pivot and Preview clearance',
+    );
+    win.destroy();
+    return;
+  }
+  // Capture compositor output (not WebGL's non-preserved drawing buffer).
+  // Canvas uses cyan, World3D uses orange. Fixture meshes are neutral.
+  const selectionPixels = async () => {
+    const bitmap = (await win.webContents.capturePage()).toBitmap();
+    let count = 0;
+    for (let i = 0; i < bitmap.length; i += 4) {
+      const b = bitmap[i],
+        g = bitmap[i + 1],
+        r = bitmap[i + 2];
+      if (
+        (b > 145 && g > 100 && r < g * 0.65 && b >= g) ||
+        (r > 145 && g > 80 && r - b > 95 && g > b)
+      )
+        count++;
+    }
+    return count;
+  };
+  const gizmoPixels = async (highlight = false) => {
+    const image = await win.webContents.capturePage();
+    const bitmap = image.toBitmap();
+    const { width, height } = image.getSize();
+    let count = 0;
+    for (let i = 0; i < bitmap.length; i += 4) {
+      const b = bitmap[i],
+        g = bitmap[i + 1],
+        r = bitmap[i + 2];
+      const x = (i / 4) % width;
+      const y = Math.floor(i / 4 / width);
+      const radius = 105 * (width / 960);
+      if (Math.abs(x - width / 2) > radius || Math.abs(y - height / 2) > radius) continue;
+      if (
+        highlight
+          ? r > 145 && g > 125 && b < g * 0.65 && r >= g
+          : (r > 130 && g < r * 0.6 && b < r * 0.6) || (g > 130 && r < g * 0.6 && b < g * 0.6)
+      )
+        count++;
+    }
+    return count;
+  };
+  const waitForPixels = async (predicate, label, readPixels = selectionPixels) => {
+    for (let i = 0; i < 50; i++) {
+      const count = await readPixels();
+      if (predicate(count)) return count;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error(label + ': actual pixels=' + (await readPixels()));
+  };
+  await evaluate(`(() => {
+    const frame = document.querySelector('iframe').contentWindow;
+    const module = frame.Module;
+    const ccall = module.ccall;
+    window.samples = [];
+    window.gestureSamples = [];
+    module.ccall = function (name, ...args) {
+      if (name === 'noveltea_viewport_edit_update') {
+        const start = performance.now();
+        const result = ccall.call(this, name, ...args);
+        if (result) window.gestureSamples.push(performance.now() - start);
+        return result;
+      }
+      if (name !== 'noveltea_preview_apply_stage_transform_delta') return ccall.call(this, name, ...args);
+      const start = performance.now();
+      const result = ccall.call(this, name, ...args);
+      if (result) window.samples.push(performance.now() - start);
+      return result;
+    };
+  })()`);
+  for (const space of ['canvas-2d', 'world-3d']) {
+    const document = makeDocument(space);
+    const full = await send({ type: 'apply-focused-editor-document', document });
+    let revision = full.revision;
+    await evaluate('window.samples=[]');
+    const delta = (transform, retiredOverlayIds = []) => ({
+      type: 'apply-stage-transform-delta',
+      delta: {
+        projectInstanceId: document.projectInstanceId,
+        recordId: document.recordId,
+        baseRevision: revision,
+        nextRevision: sha(revision + sequence),
+        retiredOverlayIds,
+        transforms: [{ nodeAddress: address, transform }],
+      },
+    });
+    const world = space === 'world-3d';
+    const baselineCyan = await selectionPixels();
+    const baselineGizmo = world ? await gizmoPixels() : 0;
+    const config = {
+      configurationId: space,
+      routeId: 'cert-route',
+      projectInstanceId: document.projectInstanceId,
+      recordId: document.recordId,
+      revision,
+      nodePath: ['sprite'],
+      selectionPath: ['sprite'],
+      space,
+      tool: 'move',
+      orientation: 'world',
+      axis: 'free',
+      showGrid: false,
+    };
+    await send({ type: 'set-stage-viewport-edit', configuration: { ...config, hostInput: true } });
+    await waitForPixels((count) => count > baselineCyan + 40, space + ' timing overlay active');
+    const timingHover = {
+      version: 1,
+      type: 'stage-viewport-input',
+      kind: 'hover',
+      configurationId: space,
+      routeId: config.routeId,
+      point: [0.5, 0.5],
+      hoverEpoch: 1000,
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      spaceKey: false,
+    };
+    for (let i = 0; i < 110; i++) {
+      const sample = { ...timingHover, hoverEpoch: 1000 + i, point: [0.48 + (i % 5) * 0.01, 0.5] };
+      await evaluate('port.postMessage(' + JSON.stringify(sample) + ')');
+      await wait(
+        (m) =>
+          m.type === 'stage-viewport-hover' &&
+          m.configurationId === space &&
+          m.hoverEpoch === sample.hoverEpoch,
+        space + ' timing hover ' + i,
+      );
+      const ack = await send(
+        delta({ position: world ? [i % 2 ? 0.1 : 0, 0, -4] : [960 + (i % 2), 540, 0] }),
+      );
+      assert.equal(ack.resourceStageGeneration, full.resourceStageGeneration);
+      revision = ack.revision;
+    }
+    const durations = (await evaluate('window.samples')).slice(10).sort((a, b) => a - b);
+    assert.equal(durations.length, 100);
+    const p95 = durations[94];
+    console.log(
+      JSON.stringify({
+        space,
+        samples: durations.length,
+        p50Ms: durations[49],
+        p95Ms: p95,
+        maxMs: durations[99],
+      }),
+    );
+    assert.ok(p95 < 5, space + ' native WASM delta p95 exceeded 5 ms');
+    const invalid = delta({ position: [0, 0, 0] });
+    invalid.delta.baseRevision = sha('stale');
+    assert.equal((await send(invalid, false)).errorCode, 'focused-preview.delta-rejected');
+    const current = await send(delta({ position: world ? [0, 0, -4] : [960, 540, 0] }));
+    assert.equal(current.resourceStageGeneration, full.resourceStageGeneration);
+    // Real widget input exercises the exported release and retirement ABI.
+    revision = current.revision;
+    config.revision = revision;
+    await send({ type: 'set-stage-viewport-edit', configuration: { ...config, hostInput: true } });
+    const selectedCyan = await waitForPixels(
+      (count) => count > baselineCyan + 40,
+      space + ' Layers selection is rendered',
+    );
+    const hover = {
+      version: 1,
+      type: 'stage-viewport-input',
+      kind: 'hover',
+      configurationId: space,
+      routeId: config.routeId,
+      point: [0.5, 0.5],
+      hoverEpoch: 1,
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      spaceKey: false,
+    };
+    if (world) {
+      const visible = await waitForPixels(
+        (count) => count > baselineGizmo + 15,
+        'World indexed-mesh gizmo pixels',
+        gizmoPixels,
+      );
+      const baselineHighlight = await gizmoPixels(true);
+      const axisHover = { ...hover, hoverEpoch: 2, point: [0.5 + 140 / 1920, 0.5] };
+      await evaluate('port.postMessage(' + JSON.stringify(axisHover) + ')');
+      assert.equal(
+        (
+          await wait(
+            (m) =>
+              m.type === 'stage-viewport-hover' &&
+              m.configurationId === space &&
+              m.hoverEpoch === 2,
+            'World axis hover',
+          )
+        ).cursor,
+        'move',
+      );
+      const highlighted = await waitForPixels(
+        (count) => count > baselineHighlight + 5,
+        'World native handle highlight',
+        () => gizmoPixels(true),
+      );
+      await evaluate(
+        'port.postMessage(' +
+          JSON.stringify({
+            ...hover,
+            kind: 'hover-clear',
+          }) +
+          ')',
+      );
+      await waitForPixels(
+        (count) => count <= baselineHighlight + 3,
+        'World highlight clears on leave',
+        () => gizmoPixels(true),
+      );
+      console.log(
+        JSON.stringify({ space, phase: 'gizmo-readback', baselineGizmo, visible, highlighted }),
+      );
+    }
+    await evaluate('port.postMessage(' + JSON.stringify(hover) + ')');
+    const hoverReply = await wait(
+      (m) => m.type === 'stage-viewport-hover' && m.configurationId === space && m.hoverEpoch === 1,
+      space + ' native hover',
+    );
+    assert.equal(hoverReply.cursor, 'move');
+    // Reject a candidate before admission. The currently visible overlay must remain.
+    const invalidDocument = structuredClone(document);
+    invalidDocument.revision = sha(revision + 'invalid');
+    invalidDocument.data.stages[0].outputs[0].camera.terminal = ['missing-camera'];
+    await send({ type: 'apply-focused-editor-document', document: invalidDocument }, false);
+    await waitForPixels(
+      (count) => count > baselineCyan + 40,
+      space + ' rejected candidate preserves overlay',
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    await waitForPixels((count) => count <= baselineCyan + 15, space + ' Preview hides overlay');
+    if (world)
+      await waitForPixels(
+        (count) => count <= baselineGizmo + 5,
+        'Preview hides indexed-mesh gizmo',
+        gizmoPixels,
+      );
+    await send({ type: 'set-stage-viewport-edit', configuration: config });
+    await waitForPixels((count) => count > baselineCyan + 40, space + ' Edit restores overlay');
+    console.log(JSON.stringify({ space, phase: 'overlay-readback', baselineCyan, selectedCyan }));
+    win.focus();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const [width, height] = win.getContentSize();
+    const x = Math.floor(width / 2),
+      y = Math.floor(height / 2);
+    // Measure the actual active native sampling ABI, independently of the
+    // Chromium event/frame scheduler and native authoring acknowledgment.
+    await evaluate(`window.gestureSamples=[]`);
+    win.webContents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+    await wait(
+      (m) => m.type === 'stage-viewport-drag' && m.configurationId === space && m.phase === 'begin',
+      space + ' begin',
+    );
+    win.webContents.sendInputEvent({
+      type: 'mouseMove',
+      x: x + 40,
+      y: y + 20,
+      modifiers: ['leftButtonDown'],
+    });
+    await wait(
+      (m) =>
+        m.type === 'stage-viewport-drag' && m.configurationId === space && m.phase === 'update',
+      space + ' update',
+    );
+    // Directly sample the active gesture at alternating coordinates through
+    // the same WASM export as the widget. Restore its last pointer before up.
+    await evaluate(`(() => {
+      const frame = document.querySelector('iframe').contentWindow;
+      const module = frame.Module;
+      const canvas = frame.document.querySelector('canvas');
+      const rect = canvas.getBoundingClientRect();
+      const dx = 40 / rect.width;
+      const dy = 20 / rect.height;
+      for (let i=0;i<110;i++)
+        module.ccall('noveltea_viewport_edit_update','string',['number','number','number'],[0.5+dx+(i%2?0:0.001),0.5+dy,0]);
+      module.ccall('noveltea_viewport_edit_update','string',['number','number','number'],[0.5+dx,0.5+dy,0]);
+    })()`);
+    const sampling = (await evaluate('window.gestureSamples')).slice(10).sort((a, b) => a - b);
+    assert.ok(sampling.length >= 100);
+    const samplingP95 = sampling[Math.ceil(sampling.length * 0.95) - 1];
+    console.log(
+      JSON.stringify({
+        space,
+        phase: 'active-native-gesture-sampling',
+        samples: sampling.length,
+        p50Ms: sampling[Math.ceil(sampling.length * 0.5) - 1],
+        p95Ms: samplingP95,
+        maxMs: sampling.at(-1),
+      }),
+    );
+    assert.ok(samplingP95 < 1, space + ' active WASM gesture sampling p95 exceeded 1 ms');
+    win.webContents.sendInputEvent({
+      type: 'mouseUp',
+      x: x + 40,
+      y: y + 20,
+      button: 'left',
+      clickCount: 1,
+    });
+    const released = await wait(
+      (m) =>
+        m.type === 'stage-viewport-drag' && m.configurationId === space && m.phase === 'release',
+      space + ' release',
+    );
+    const transform = released.transform ?? { position: released.position };
+    // No native acknowledgment or reconfiguration is sent here. A subsequent
+    // pointer-down must sample the released pose, not the committed base.
+    const dragAgain = async (fromX, fromY, dx, dy, earlier, label) => {
+      win.webContents.sendInputEvent({
+        type: 'mouseDown',
+        x: fromX,
+        y: fromY,
+        button: 'left',
+        clickCount: 1,
+      });
+      const began = await wait(
+        (m) =>
+          m.type === 'stage-viewport-drag' &&
+          m.configurationId === space &&
+          m.phase === 'begin' &&
+          Number(m.dragId) > Number(earlier),
+        label + ' begin without acknowledgment',
+      );
+      win.webContents.sendInputEvent({
+        type: 'mouseMove',
+        x: fromX + dx,
+        y: fromY + dy,
+        modifiers: ['leftButtonDown'],
+      });
+      await wait(
+        (m) =>
+          m.type === 'stage-viewport-drag' && m.dragId === began.dragId && m.phase === 'update',
+        label + ' update',
+      );
+      win.webContents.sendInputEvent({
+        type: 'mouseUp',
+        x: fromX + dx,
+        y: fromY + dy,
+        button: 'left',
+        clickCount: 1,
+      });
+      return wait(
+        (m) =>
+          m.type === 'stage-viewport-drag' && m.dragId === began.dragId && m.phase === 'release',
+        label + ' release',
+      );
+    };
+    const second = await dragAgain(x + 40, y + 20, 20, 10, released.dragId, space + ' same node');
+    const secondTransform = second.transform ?? { position: second.position };
+    const basePosition = world ? [0, 0, -4] : [960, 540, 0];
+    for (let axis = 0; axis < 2; axis++) {
+      const firstDisplacement = transform.position[axis] - basePosition[axis];
+      const secondDisplacement = secondTransform.position[axis] - basePosition[axis];
+      assert.ok(
+        Math.abs(secondDisplacement - 1.5 * firstDisplacement) < 0.01,
+        space + ' second drag must accumulate from the first displayed pose',
+      );
+    }
+    // The Canvas fixture has bounds but no image resource. Select the second
+    // node through the ordinary Edit configuration (same lease and revision).
+    await send({
+      type: 'set-stage-viewport-edit',
+      configuration: {
+        configurationId: space,
+        routeId: 'cert-route',
+        projectInstanceId: document.projectInstanceId,
+        recordId: document.recordId,
+        revision,
+        nodePath: ['other'],
+        selectionPath: ['other'],
+        tool: 'move',
+        axis: 'free',
+      },
+    });
+    const otherX = world
+      ? Math.round(x - height / (2 * Math.tan(Math.PI / 6)) / 2)
+      : Math.round(width / 4);
+    const third = await dragAgain(otherX, y, -10, 10, second.dragId, space + ' different node');
+    const thirdTransform = third.transform ?? { position: third.position };
+    assert.notDeepEqual(
+      thirdTransform.position,
+      document.data.stages[0].nodes[2].transform.position,
+    );
+    // A base update without retirement must not discard the pending speculative sample.
+    // A retirement of an unknown ID must fail without consuming it.
+    const unrelated = await send(delta({ position: world ? [0, 0, -4] : [960, 540, 0] }));
+    revision = unrelated.revision;
+    assert.equal(
+      (await send(delta(transform, ['unknown-overlay']), false)).errorCode,
+      'focused-preview.delta-rejected',
+    );
+    const applied = await send(delta(transform, [released.dragId]));
+    assert.equal(applied.resourceStageGeneration, full.resourceStageGeneration);
+    revision = applied.revision;
+    const appliedSecond = await send(delta(secondTransform, [second.dragId]));
+    revision = appliedSecond.revision;
+    // Compatible full replacement retires the last queued overlay by identity.
+    document.revision = sha(revision + 'compatible');
+    document.data.stages[0].nodes[1].transform = secondTransform;
+    document.data.stages[0].nodes[2].transform = thirdTransform;
+    await send({
+      type: 'apply-focused-editor-document',
+      document,
+      retiredOverlayIds: [third.dragId],
+    });
+    revision = document.revision;
+    // A previously retired overlay cannot be retired again.
+    assert.equal(
+      (await send(delta(transform, [released.dragId]), false)).errorCode,
+      'focused-preview.delta-rejected',
+    );
+    // Full document replacement remains usable after a rejected delta.
+    document.revision = sha(revision + 'fallback');
+    document.data.stages[0].nodes[1].transform = secondTransform;
+    await send({ type: 'apply-focused-editor-document', document });
+    revision = document.revision;
+    // A full same-revision replay preserves unretired releases, while a
+    // successful unrelated full revision must discard them without losing
+    // the admitted selection or preventing a subsequent gesture.
+    const pending = await dragAgain(
+      otherX - 10,
+      y + 10,
+      -10,
+      10,
+      third.dragId,
+      space + ' pending external replacement',
+    );
+    await send({ type: 'apply-focused-editor-document', document });
+    const pendingTransform = pending.transform ?? { position: pending.position };
+    document.revision = sha(revision + 'external');
+    await send({ type: 'apply-focused-editor-document', document });
+    revision = document.revision;
+    assert.equal(
+      (await send(delta(pendingTransform, [pending.dragId]), false)).errorCode,
+      'focused-preview.delta-rejected',
+      'external full replacement must invalidate unretired releases',
+    );
+    const abandoned = await dragAgain(
+      otherX - 10,
+      y + 10,
+      -10,
+      10,
+      pending.dragId,
+      space + ' lease loss',
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    assert.equal(
+      (
+        await send(
+          delta(abandoned.transform ?? { position: abandoned.position }, [abandoned.dragId]),
+          false,
+        )
+      ).errorCode,
+      'focused-preview.delta-rejected',
+      'lease loss must clear the old speculative overlay',
+    );
+    if (!world) {
+      // Exercise the real native hover/resize/rotation routing (not a mock
+      // of the WASM exports). Clear each disposable release before the next
+      // independent witness so the authored bounds remain the same.
+      const manipulatorDocument = makeDocument(space);
+      manipulatorDocument.revision = sha(revision + 'manipulator');
+      revision = (
+        await send({
+          type: 'apply-focused-editor-document',
+          document: manipulatorDocument,
+        })
+      ).revision;
+      const configureManipulator = () =>
+        send({
+          type: 'set-stage-viewport-edit',
+          configuration: { ...config, revision, hostInput: true, space, tool: 'select' },
+        });
+      await configureManipulator();
+      const rx = 100 / 1920,
+        ry = 100 / 1080;
+      const handles = [
+        [-rx, -ry, 'nwse-resize'],
+        [0, -ry, 'ns-resize'],
+        [rx, -ry, 'nesw-resize'],
+        [rx, 0, 'ew-resize'],
+        [rx, ry, 'nwse-resize'],
+        [0, ry, 'ns-resize'],
+        [-rx, ry, 'nesw-resize'],
+        [-rx, 0, 'ew-resize'],
+      ];
+      const postInput = (input) =>
+        evaluate('port.postMessage(' + JSON.stringify({ ...hover, ...input }) + ')');
+      let hoverEpoch = 100;
+      for (const [dx, dy, cursor] of handles) {
+        const epoch = ++hoverEpoch;
+        await postInput({ point: [0.5 + dx, 0.5 + dy], hoverEpoch: epoch });
+        const reply = await wait(
+          (m) =>
+            m.type === 'stage-viewport-hover' &&
+            m.configurationId === space &&
+            m.hoverEpoch === epoch,
+          'Canvas resize handle ' + cursor,
+        );
+        assert.equal(reply.cursor, cursor);
+      }
+      const hostDrag = async (start, end, modifiers, previous, label) => {
+        const input = { ...modifiers, pointerId: 77, button: 0 };
+        await postInput({ ...input, kind: 'down', point: start, buttons: 1 });
+        const began = await wait(
+          (m) =>
+            m.type === 'stage-viewport-drag' &&
+            m.configurationId === space &&
+            m.phase === 'begin' &&
+            Number(m.dragId) > Number(previous),
+          label + ' begin',
+        );
+        await postInput({ ...input, kind: 'move', point: end, buttons: 1 });
+        await wait(
+          (m) =>
+            m.type === 'stage-viewport-drag' && m.dragId === began.dragId && m.phase === 'update',
+          label + ' update',
+        );
+        await postInput({ ...input, kind: 'up', point: end, buttons: 0 });
+        return wait(
+          (m) =>
+            m.type === 'stage-viewport-drag' && m.dragId === began.dragId && m.phase === 'release',
+          label + ' release',
+        );
+      };
+      const edge = await hostDrag(
+        [0.5 + rx, 0.5],
+        [0.5 + rx + 40 / 1920, 0.5],
+        {},
+        abandoned.dragId,
+        'Canvas east edge',
+      );
+      assert.equal(edge.intent.kind, 'bounds');
+      assert.ok(Math.abs(edge.intent.bounds.width - 240) < 0.01);
+      assert.ok(Math.abs(edge.intent.bounds.height - 200) < 0.01);
+      await send({ type: 'set-stage-viewport-edit', configuration: null });
+      await configureManipulator();
+      const corner = await hostDrag(
+        [0.5 + rx, 0.5 + ry],
+        [0.5 + rx + 40 / 1920, 0.5 + ry + 10 / 1080],
+        { shiftKey: true, altKey: true },
+        edge.dragId,
+        'Canvas symmetric aspect lock',
+      );
+      assert.equal(corner.intent.kind, 'bounds');
+      for (const [key, expected] of Object.entries({ x: -140, y: -140, width: 280, height: 280 }))
+        assert.ok(Math.abs(corner.intent.bounds[key] - expected) < 0.01, key);
+      await send({ type: 'set-stage-viewport-edit', configuration: null });
+      await configureManipulator();
+      // Exterior rotation zones sit 18 logical pixels outward from the corner.
+      const dx = rx + 18 / Math.SQRT2 / width;
+      const dy = ry + 18 / Math.SQRT2 / height;
+      const rotation = await hostDrag(
+        [0.5 + dx, 0.5 + dy],
+        [0.5 - (dy * height) / width, 0.5 + (dx * width) / height],
+        {},
+        corner.dragId,
+        'Canvas exterior rotation',
+      );
+      assert.deepEqual(Object.keys(rotation.transform), ['rotationDeg']);
+      assert.ok(Math.abs(rotation.transform.rotationDeg[2] - 90) < 0.01);
+      console.log(
+        JSON.stringify({
+          space,
+          phase: 'canvas-manipulator',
+          handles: handles.length,
+          edge: edge.intent.bounds,
+          symmetric: corner.intent.bounds,
+          rotation: rotation.transform.rotationDeg,
+        }),
+      );
+      await send({ type: 'set-stage-viewport-edit', configuration: null });
+      const pivotDocument = makeDocument(space);
+      pivotDocument.revision = sha(revision + 'pivot');
+      const pivotBase = await send({
+        type: 'apply-focused-editor-document',
+        document: pivotDocument,
+      });
+      revision = pivotBase.revision;
+      await send({
+        type: 'set-stage-viewport-edit',
+        configuration: { ...config, revision, pivotEdit: true },
+      });
+      const firstPivot = await dragAgain(x, y, 24, 12, rotation.dragId, 'pivot first');
+      assert.deepEqual(Object.keys(firstPivot.transform).sort(), ['pivot', 'position']);
+      const secondPivot = await dragAgain(x + 24, y + 12, 12, 6, firstPivot.dragId, 'pivot queued');
+      assert.deepEqual(Object.keys(secondPivot.transform).sort(), ['pivot', 'position']);
+      for (let axis = 0; axis < 3; axis++) {
+        assert.ok(
+          Math.abs(
+            secondPivot.transform.position[axis] -
+              basePosition[axis] -
+              secondPivot.transform.pivot[axis],
+          ) < 0.01,
+        );
+        assert.ok(
+          Math.abs(secondPivot.transform.pivot[axis] - 1.5 * firstPivot.transform.pivot[axis]) <
+            0.01,
+        );
+      }
+      const firstAck = await send(delta(firstPivot.transform, [firstPivot.dragId]));
+      revision = firstAck.revision;
+      const secondAck = await send(delta(secondPivot.transform, [secondPivot.dragId]));
+      assert.equal(secondAck.resourceStageGeneration, pivotBase.resourceStageGeneration);
+      console.log(
+        JSON.stringify({
+          space,
+          phase: 'paired-pivot-retirement',
+          transform: secondPivot.transform,
+        }),
+      );
+      await send({ type: 'set-stage-viewport-edit', configuration: null });
+    }
+  }
+  {
+    // Exercise the actual Composition owner, sample-time export, qualified
+    // input handle paths, and full-publication retirement through the widget.
+    const document = makeDocument('canvas-2d');
+    document.kind = 'composition-preview';
+    document.recordId = 'panel';
+    document.revision = sha('composition-initial');
+    const { stages, mounts: _mounts, ...data } = document.data;
+    document.data = {
+      ...data,
+      schema: 'noveltea.composition-preview',
+      compositionContext: {
+        compositionId: 'panel',
+        space: 'canvas-2d',
+        inputs: { offset: [1200, 540] },
+      },
+      compositions: [
+        {
+          id: 'panel',
+          inputs: { offset: { type: 'vec2', default: [960, 540], viewportHandle: true } },
+          nodes: [
+            {
+              id: 'free',
+              transform: { position: [480, 540, 0] },
+              bounds: { x: -80, y: -80, width: 160, height: 160 },
+            },
+            {
+              id: 'bound',
+              bindings: { 'transform.position': 'offset' },
+              bounds: { x: -80, y: -80, width: 160, height: 160 },
+            },
+          ],
+        },
+      ],
+    };
+    const applied = await send({ type: 'apply-focused-editor-document', document });
+    const generation = sequence;
+    const appliedCount = await evaluate(
+      "window.messages.filter(m=>m.type==='focused-document-applied').length",
+    );
+    const scrub = (requestSeq, sampleTimeMs, accepted = true, gen = generation) =>
+      send(
+        { type: 'set-focused-preview-sample-time', generation: gen, requestSeq, sampleTimeMs },
+        accepted,
+      );
+    await scrub(1, 250);
+    await scrub(3, 50);
+    await scrub(2, 100, false);
+    await scrub(4, null);
+    assert.equal(
+      await evaluate("window.messages.filter(m=>m.type==='focused-document-applied').length"),
+      appliedCount,
+    );
+    const config = {
+      configurationId: 'composition-cert',
+      routeId: 'composition-cert',
+      projectInstanceId: document.projectInstanceId,
+      recordId: document.recordId,
+      ownerKind: document.kind,
+      revision: applied.revision,
+      nodePath: ['free'],
+      selectionPath: ['free'],
+      tool: 'move',
+      axis: 'free',
+      space: 'canvas-2d',
+      hostInput: true,
+    };
+    const drag = async (config, point, label) => {
+      await send({ type: 'set-stage-viewport-edit', configuration: config });
+      const input = (kind, position, buttons) =>
+        evaluate(
+          'port.postMessage(' +
+            JSON.stringify({
+              version: 1,
+              type: 'stage-viewport-input',
+              configurationId: config.configurationId,
+              routeId: config.routeId,
+              kind,
+              point: position,
+              pointerId: 27,
+              button: 0,
+              buttons,
+              shiftKey: false,
+            }) +
+            ')',
+        );
+      await input('down', point, 1);
+      const began = await wait(
+        (m) =>
+          m.type === 'stage-viewport-drag' &&
+          m.configurationId === config.configurationId &&
+          m.phase === 'begin',
+        label + ' begin',
+      );
+      assert.deepEqual(began.nodePath, config.nodePath);
+      const end = [point[0] + 0.025, point[1] + 0.025];
+      await input('move', end, 1);
+      await wait(
+        (m) =>
+          m.type === 'stage-viewport-drag' && m.dragId === began.dragId && m.phase === 'update',
+        label + ' update',
+      );
+      await input('up', end, 0);
+      const released = await wait(
+        (m) =>
+          m.type === 'stage-viewport-drag' && m.dragId === began.dragId && m.phase === 'release',
+        label + ' release',
+      );
+      return { id: released.dragId, position: released.transform?.position ?? released.position };
+    };
+    const free = await drag(config, [0.25, 0.5], 'standalone Composition');
+    assert.ok(Math.abs(free.position[0] - 528) < 1);
+    document.data.compositions[0].nodes[0].transform.position = free.position;
+    document.revision = sha('composition-edited');
+    await send({ type: 'apply-focused-editor-document', document, retiredOverlayIds: [free.id] });
+    await scrub(5, 10, false);
+    const pick = async (point) =>
+      JSON.parse(
+        await evaluate(
+          'document.querySelector("iframe").contentWindow.Module.ccall(' +
+            JSON.stringify('noveltea_viewport_edit_pick') +
+            ',"string",["number","number"],' +
+            JSON.stringify(point) +
+            ')',
+        ),
+      );
+    assert.deepEqual(
+      await pick([0.625, 0.5]),
+      ['bound'],
+      'ephemeral input is visible at its test position',
+    );
+    // Switch to a Stage with a same-ID record to exercise the distinct owner.
+    document.kind = 'stage-preview';
+    document.revision = sha('mounted-panel');
+    delete document.data.compositionContext;
+    document.data.schema = 'noveltea.stage-preview';
+    document.data.mounts = ['panel'];
+    document.data.stages = [
+      {
+        id: 'panel',
+        space: 'canvas-2d',
+        outputs: stages[0].outputs,
+        nodes: [
+          stages[0].nodes[0],
+          { id: 'mount', composition: { kind: 'composition', id: 'panel' } },
+          {
+            id: 'sibling',
+            composition: { kind: 'composition', id: 'panel' },
+            inputs: { offset: [1440, 540] },
+          },
+        ],
+      },
+    ];
+    await send({ type: 'apply-focused-editor-document', document });
+    const handlePath = ['mount', 'composition:', 'bound'];
+    const handle = await drag(
+      {
+        ...config,
+        configurationId: 'mounted-cert',
+        ownerKind: 'stage-preview',
+        revision: document.revision,
+        nodePath: handlePath,
+        selectionPath: handlePath,
+      },
+      [0.5, 0.5],
+      'mounted input handle',
+    );
+    assert.ok(Math.abs(handle.position[0] - 1008) < 1);
+    document.data.stages[0].nodes[1].inputs = { offset: handle.position.slice(0, 2) };
+    document.revision = sha('mounted-override');
+    await send({ type: 'apply-focused-editor-document', document, retiredOverlayIds: [handle.id] });
+    assert.deepEqual(
+      await pick([handle.position[0] / 1920, handle.position[1] / 1080]),
+      handlePath,
+    );
+    assert.deepEqual(await pick([0.75, 0.5]), ['sibling', 'composition:', 'bound']);
+    // Reset one mount, change the shared default, and confirm its explicit
+    // sibling still displays the value stored by the mounting Stage.
+    delete document.data.stages[0].nodes[1].inputs;
+    document.data.compositions[0].inputs.offset.default = [1152, 540];
+    document.revision = sha('mounted-default-refresh');
+    await send({ type: 'apply-focused-editor-document', document });
+    assert.deepEqual(await pick([0.6, 0.5]), handlePath);
+    assert.deepEqual(await pick([0.75, 0.5]), ['sibling', 'composition:', 'bound']);
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    console.log(
+      'PASS: standalone Composition scrub, native gesture, mounted handle and retirement',
+    );
+  }
+  if (fixtureRoot) {
+    const game = JSON.parse(fs.readFileSync(path.join(fixtureRoot, 'game'), 'utf8'));
+    assert.equal(game.project.id, 'spatial-reference-b');
+    const stage = game.stages.find((item) => item.id === 'world');
+    const material = JSON.parse(
+      fs.readFileSync(path.join(fixtureRoot, 'shader-materials.json'), 'utf8'),
+    );
+    const document = makeDocument('world-3d');
+    document.recordId = 'world';
+    document.projectInstanceId = 'spatial-reference-b';
+    document.data.stages = [stage];
+    document.data.mounts = ['world'];
+    document.data.shaderMaterials = material;
+    document.data.layouts = game.resources.layouts.map((layout) => ({
+      schema: 'noveltea.layout-preview',
+      contentMode: 'layout',
+      layoutId: layout.id,
+      layoutKind: layout.kind,
+      templateId: null,
+      sourceUrl: `project:/records/layouts/${layout.id}/layout.rml`,
+      defaultParent: layout.mount.defaultParent,
+      scopedStyles: layout.mount.scopedStyles,
+      script: layout.script,
+      rml: layout.rml,
+      rcss: layout.rcss,
+      lua: layout.lua,
+      scalePolicy: layout.scalePolicy,
+      contract: { inputs: [], signals: [], state: null },
+      sampleState: {},
+      environment: document.data.environment,
+      cursors: {
+        defaultCursor: 'default',
+        pointerCursor: 'pointer',
+        hotspotCursor: 'pointer',
+        named: [],
+      },
+      shaderMaterials: { schema: 'noveltea.shader-materials', shaders: {}, materials: {} },
+    }));
+    document.resources = game.resources.assets.map((asset) => {
+      const bytes = fs.readFileSync(path.join(fixtureRoot, asset.path));
+      return {
+        resourceId: `asset:${asset.id}`,
+        sourceKind: 'authoring-asset',
+        assetId: asset.id,
+        usageRoles: ['stage-preview'],
+        fetchUrl: `noveltea-asset://source/${asset.path}`,
+        logicalPath: `project:/${asset.path}`,
+        contentHash: sha(bytes),
+        byteSize: bytes.length,
+        kind: asset.kind,
+        sampling: asset.sampling,
+      };
+    });
+    for (const [shaderId, shader] of Object.entries(material.shaders)) {
+      for (const [shaderStage, stageData] of Object.entries(shader.stages)) {
+        const shaderVariant = 'essl-300';
+        const output = stageData.compiled[shaderVariant];
+        document.resources.push({
+          resourceId: `shader:${shaderId}:${shaderStage}:${shaderVariant}`,
+          sourceKind: 'shader-compiled-output',
+          shaderId,
+          shaderStage,
+          shaderVariant,
+          usageRoles: ['material-shader'],
+          fetchProjectRelativePath: output.runtimePath.slice('project:/'.length),
+          logicalPath: output.runtimePath,
+          contentHash: output.byteHash,
+          byteSize: output.byteSize,
+          kind: 'shader-binary',
+        });
+      }
+    }
+    document.resourceRevision = sha(JSON.stringify(document.resources));
+    document.revision = sha(JSON.stringify(document.data));
+    await send({ type: 'apply-focused-editor-document', document });
+    const base = await selectionPixels();
+    const redPixels = async () => {
+      const bitmap = (await win.webContents.capturePage()).toBitmap();
+      let count = 0;
+      for (let i = 0; i < bitmap.length; i += 4)
+        if (bitmap[i + 2] > 145 && bitmap[i + 1] < 80 && bitmap[i] < 80) count++;
+      return count;
+    };
+    const authoredRed = await waitForPixels(
+      (count) => count > 1000,
+      'reference B red box',
+      redPixels,
+    );
+    const config = {
+      configurationId: 'reference-b',
+      routeId: 'reference-b',
+      projectInstanceId: document.projectInstanceId,
+      recordId: document.recordId,
+      revision: document.revision,
+      nodePath: ['box'],
+      selectionPath: ['box'],
+      tool: 'move',
+      axis: 'free',
+      space: 'world-3d',
+      hostInput: true,
+    };
+    await send({ type: 'set-stage-viewport-edit', configuration: config });
+    const selected = await waitForPixels(
+      (count) => count > base + 40,
+      'reference B box Layers selection',
+    );
+    await send({ type: 'apply-focused-editor-document', document });
+    await waitForPixels(
+      (count) => count > base + 40,
+      'reference B same revision preserves selection',
+    );
+    await evaluate(
+      'port.postMessage(' +
+        JSON.stringify({
+          version: 1,
+          type: 'stage-viewport-input',
+          configurationId: config.configurationId,
+          routeId: config.routeId,
+          kind: 'wheel',
+          point: [0.5, 0.5],
+          delta: -400,
+        }) +
+        ')',
+    );
+    await waitForPixels(
+      (count) => Math.abs(count - authoredRed) > 1000,
+      'reference B workspace camera changes box coverage',
+      redPixels,
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    await waitForPixels((count) => count <= base + 15, 'reference B Preview hides selection');
+    await waitForPixels(
+      (count) => Math.abs(count - authoredRed) < 50,
+      'reference B Preview restores authored camera',
+      redPixels,
+    );
+    await send({
+      type: 'set-stage-viewport-edit',
+      configuration: { ...config, nodePath: [], selectionPath: [] },
+    });
+    const point = [0.5 - 1 / (2 * 6 * Math.tan((25 * Math.PI) / 180) * (16 / 9)), 0.5];
+    const hostInput = (kind, extra) =>
+      evaluate(
+        'port.postMessage(' +
+          JSON.stringify({
+            version: 1,
+            type: 'stage-viewport-input',
+            configurationId: config.configurationId,
+            routeId: config.routeId,
+            kind,
+            point,
+            pointerId: 17,
+            button: 0,
+            buttons: kind === 'down' ? 1 : 0,
+            shiftKey: false,
+            ...extra,
+          }) +
+          ')',
+      );
+    await hostInput('down');
+    const began = await wait(
+      (message) =>
+        message.type === 'stage-viewport-drag' &&
+        message.configurationId === config.configurationId &&
+        message.phase === 'begin',
+      'reference B viewport pick',
+    );
+    assert.deepEqual(began.nodePath, ['box']);
+    await waitForPixels((count) => count > base + 40, 'reference B viewport selection renders');
+    await hostInput('up');
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    await waitForPixels((count) => count <= base + 15, 'reference B returns to Preview');
+    // Hover-only on the real, material-sampled LayoutSurface: no selected
+    // Input Region helper or gizmo may account for the changed pixels.
+    const monitorBase = await win.webContents.capturePage();
+    const monitorConfig = {
+      ...config,
+      configurationId: 'reference-b-monitor',
+      nodePath: [],
+      selectionPath: [],
+      showGrid: false,
+    };
+    await send({ type: 'set-stage-viewport-edit', configuration: monitorConfig });
+    await evaluate(
+      'port.postMessage(' +
+        JSON.stringify({
+          version: 1,
+          type: 'stage-viewport-input',
+          configurationId: monitorConfig.configurationId,
+          routeId: monitorConfig.routeId,
+          kind: 'hover',
+          point: [0.68, 0.23],
+          hoverEpoch: 10000,
+          shiftKey: false,
+          ctrlKey: false,
+          altKey: false,
+          metaKey: false,
+          spaceKey: false,
+        }) +
+        ')',
+    );
+    await wait(
+      (message) =>
+        message.type === 'stage-viewport-hover' &&
+        message.configurationId === monitorConfig.configurationId &&
+        message.hoverEpoch === 10000,
+      'reference B LayoutSurface hover',
+    );
+    const monitorPixels = async () => {
+      const image = await win.webContents.capturePage();
+      const { width, height } = image.getSize();
+      const before = monitorBase.toBitmap(),
+        after = image.toBitmap();
+      let count = 0;
+      for (let y = Math.floor(height * 0.14); y < height * 0.32; y++)
+        for (let x = Math.floor(width * 0.6); x < width * 0.77; x++) {
+          const i = (y * width + x) * 4;
+          if (
+            Math.abs(after[i + 2] - before[i + 2]) > 10 &&
+            after[i + 2] > after[i] + 10 &&
+            after[i + 1] > after[i]
+          )
+            count++;
+        }
+      return count;
+    };
+    const monitorHover = await waitForPixels(
+      (count) => count > 30,
+      'reference B LayoutSurface hover silhouette',
+      monitorPixels,
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    await waitForPixels(
+      (count) => count === 0,
+      'reference B LayoutSurface Preview clearance',
+      monitorPixels,
+    );
+    console.log(
+      JSON.stringify({
+        fixture: 'spatial-reference-b/world',
+        baselineCyan: base,
+        selectedCyan: selected,
+        authoredRed,
+        monitorHover,
+      }),
+    );
+  }
+  await certifyHostHover();
+  console.log('PASS: optimized Electron/WASM Stage transform delta certification');
+  win.destroy();
+}
+
+main().then(
+  () => {
+    server.close();
+    app.exit(0);
+  },
+  (error) => {
+    console.error(error);
+    server.close();
+    app.exit(1);
+  },
+);
+app.on('quit', () => fs.rmSync(userData, { recursive: true, force: true }));

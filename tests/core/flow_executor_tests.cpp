@@ -158,7 +158,7 @@ CompiledProject make_project(compiled::Entrypoint entrypoint)
                      {false, true, "Start", "", std::nullopt}},
         .entrypoint = std::move(entrypoint),
         .bootstrap_module = id<ScriptId>("bootstrap"),
-        .save_contract = "sc1:00000000000000000000000000000000",
+        .save_contract = "sc2:00000000000000000000000000000000",
         .localization = {"en", "en", {{"en", std::nullopt, true}}, {{"en", {}}}},
         .properties = {flag_property()},
         .traits = {},
@@ -845,7 +845,7 @@ TEST_CASE("Room lifecycle stages are atomic and cannot be skipped")
                      {false, true, "Start", "", std::nullopt}},
         .entrypoint = hall,
         .bootstrap_module = id<ScriptId>("bootstrap"),
-        .save_contract = "sc1:00000000000000000000000000000000",
+        .save_contract = "sc2:00000000000000000000000000000000",
         .localization = {"en", "en", {{"en", std::nullopt, true}}, {{"en", {}}}},
         .properties = {flag_property()},
         .traits = {},
@@ -928,8 +928,8 @@ TEST_CASE("awaited Scene and Room finite operations register exact causal owners
     CHECK(accepted_room.value().metadata.checkpoint_class == CheckpointClass::CausalBarrier);
     CHECK(std::get<PresentationFlowCompletion>(accepted_room.value().metadata.completion) ==
           completion);
-    CHECK(std::holds_alternative<RoomNavigationOperationTarget>(
-        operation_target(FinitePresentationOperation{room_operation})));
+    CHECK(std::holds_alternative<WholeStageOperationTarget>(
+        operation_target(lower_finite_operation(AuthoredPresentationOperation{room_operation}))));
 }
 
 TEST_CASE("detached Scene start failure preserves foreground Flow state")

@@ -401,7 +401,7 @@ decode_runtime_package_manifest(const nlohmann::json& value, std::string source_
     if (!decoder.object(value, "",
                         {"format", "runtime_api_version", "kind", "created_by", "project",
                          "display", "accessibility", "platform", "shader_variants",
-                         "shader_materials", "entries", "checksums"}))
+                         "shader_materials", "entries", "checksums", "required_features"}))
         return Result<RuntimePackageManifest, Diagnostics>::failure(decoder.take());
 
     const auto* format = decoder.required(value, "format", "");
@@ -454,6 +454,15 @@ decode_runtime_package_manifest(const nlohmann::json& value, std::string source_
         auto decoded = decode_strings(decoder, *variants, "/shader_variants");
         if (decoded)
             output.shader_variants = std::move(*decoded);
+    }
+    if (const auto features = value.find("required_features"); features != value.end()) {
+        if (auto decoded = decode_strings(decoder, *features, "/required_features")) {
+            output.required_features.insert(decoded->begin(), decoded->end());
+            if (decoded->empty() || output.required_features.size() != decoded->size() ||
+                output.required_features.contains(""))
+                decoder.error("invalid_features", "Expected unique, nonempty compiled features.",
+                              "/required_features");
+        }
     }
     if (display)
         output.display = decode_display(decoder, *display, "/display");

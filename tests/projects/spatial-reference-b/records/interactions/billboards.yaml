@@ -1,0 +1,24 @@
+id: billboards
+label: Billboard picking witness
+data:
+  rules:
+    - id: inspect-billboard
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject:
+                kind: feature
+                feature: {ownerKind: room, room: hall, featureId: rear}
+            - kind: exact
+              subject:
+                kind: feature
+                feature: {ownerKind: room, room: hall, featureId: front}
+      offer: {slotId: target, rank: 10, primary: true}
+      priority: 10
+      program:
+        instructions:
+          - id: picked
+            kind: run-lua
+            source: assert(noveltea.layouts.mount('picked', 'picked', {owner='current-room', input='none'}))

@@ -3,9 +3,15 @@
 #include "host/presentation_layout_reconciler.hpp"
 #include "script/lua/script_runtime_internal.hpp"
 
+#include "noveltea/assets/mandatory_asset_gate.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/presentation/presentation_coordinator.hpp"
+#include "noveltea/stage_input.hpp"
+#include "noveltea/stage_transition.hpp"
+
 #include "noveltea/core/editor_runtime_protocol.hpp"
 #include "noveltea/jobs/inline_job_executor.hpp"
+#include "noveltea/stage_presentation.hpp"
 #include "fake_script_source.hpp"
 #include "fake_video_texture_source.hpp"
 
@@ -174,18 +180,13 @@ public:
         return documents.contains(document_id);
     }
 
-    bool load_builtin(RuntimeLayoutBuiltinDocument document, const core::MountedLayoutPolicy&,
-                      LayoutCompositionGroup, core::MountedLayoutOwner, core::LayoutScalePolicy,
+    bool load_builtin(const std::string& id, RuntimeLayoutBuiltinDocument,
+                      const core::MountedLayoutPolicy&, LayoutCompositionGroup,
+                      core::MountedLayoutOwner, core::LayoutScalePolicy,
                       LayoutContextCompatibilityGroup) override
     {
-        const std::string id = builtin_id(document);
         calls.push_back("load-builtin:" + id);
-        if (fail_next_load) {
-            fail_next_load = false;
-            return false;
-        }
-        documents.insert(id);
-        return true;
+        return load(id);
     }
 
     bool load_path(const std::string& document_id, const std::string& logical_path,
@@ -247,7 +248,7 @@ public:
     }
 
     bool set_mount_context(const std::string& document_id,
-                           const presentation::RuntimeMountedLayout& layout) override
+                           const presentation::RuntimeMountedLayout& layout, bool) override
     {
         calls.push_back("mount-context:" + document_id);
         mount_contexts.insert_or_assign(document_id, layout);
@@ -281,6 +282,24 @@ public:
         order = ordered_document_ids;
         return !fail_order && std::all_of(order.begin(), order.end(),
                                           [&](const auto& id) { return documents.contains(id); });
+    }
+
+    core::Result<void, core::Diagnostics>
+    prepare_publication(const std::vector<std::string>& ordered,
+                        const std::vector<std::string>& retired) override
+    {
+        using Result = core::Result<void, core::Diagnostics>;
+        if (fail_visibility)
+            return Result::failure({{.code = "layout_realizer.visibility_failed"}});
+        if (fail_order)
+            return Result::failure({{.code = "layout_realizer.order_failed"}});
+        if (fail_unload_once && std::ranges::find(retired, *fail_unload_once) != retired.end()) {
+            fail_unload_once.reset();
+            return Result::failure({{.code = "layout_realizer.remove_failed"}});
+        }
+        for (const auto& id : ordered)
+            REQUIRE(document_exists(id));
+        return Result::success();
     }
 
     bool unload(const std::string& document_id) override
@@ -343,11 +362,19 @@ public:
             fail_next_load = false;
             return false;
         }
+        if (fail_load_after) {
+            if (*fail_load_after == 0) {
+                fail_load_after.reset();
+                return false;
+            }
+            --*fail_load_after;
+        }
         documents.insert(document_id);
         return true;
     }
 
     bool fail_next_load = false;
+    std::optional<unsigned> fail_load_after;
     bool fail_policy = false;
     bool fail_visibility = false;
     bool fail_order = false;
@@ -514,6 +541,158 @@ TEST_CASE("PresentationLayoutReconciler re-primes an exact retained contextual L
     CHECK(layouts.mounted_layouts().front().mounted.instance == original_instance);
 }
 
+TEST_CASE("PresentationLayoutReconciler does not expose an earlier update when a later load fails")
+{
+    assets::AssetManager assets;
+    FakeLayoutBackend backend;
+    LayoutRealizer realizer(assets, backend, LayoutRealizer::BorrowedBackendForTesting{});
+    const auto project = load_project("minimal.json");
+    REQUIRE(realizer.bind_session(project, *HostGeneration::from_number(7)));
+    presentation::RuntimeLayoutManager layouts;
+    layouts.bind_document_host(&realizer);
+    PresentationLayoutReconciler reconciler(layouts, realizer);
+    reconciler.bind_project(project);
+
+    const auto owner = core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)};
+    const auto make_mount = [&](const char* key, std::string_view layout) {
+        return core::PresentationMountedLayout{
+            .key = core::ScopedLayoutMountKey{core::ScopedLayoutInstanceId::create(key).value()},
+            .owner = owner,
+            .layout = core::LayoutId::create(std::string(layout)).value(),
+            .policy = policy(0, core::LayoutVisibility::Visible),
+            .composition_group = core::PresentationCompositionGroup::Interface,
+        };
+    };
+    core::RuntimePresentationSnapshot source;
+    source.revision = core::PresentationSnapshotRevision::from_number(1);
+    source.layouts = {make_mount("a-existing", core::compiled::builtin_verb_menu_layout_id)};
+    REQUIRE(reconciler.reconcile(source));
+    REQUIRE(layouts.mounted_layouts().size() == 1);
+    const auto original = layouts.mounted_layouts().front();
+    const auto document = realizer.document_id(original.mounted.instance);
+    REQUIRE(document);
+    REQUIRE(backend.visible_documents.contains(*document));
+    const auto previous_order = backend.order;
+
+    auto candidate = source;
+    candidate.revision = core::PresentationSnapshotRevision::from_number(2);
+    candidate.layouts.front().policy.visibility = core::LayoutVisibility::Hidden;
+    candidate.layouts.front().policy.input = core::LayoutInputMode::None;
+    candidate.layouts.push_back(make_mount("z-late", core::compiled::builtin_inventory_layout_id));
+    backend.fail_load_after = 1;
+    auto failed = reconciler.reconcile(candidate);
+    REQUIRE_FALSE(failed);
+    CHECK(reconciler.current_revision() == source.revision);
+    REQUIRE(layouts.mounted_layouts().size() == 1);
+    CHECK(layouts.mounted_layouts().front().mounted == original.mounted);
+    CHECK(backend.visible_documents.contains(*document));
+    CHECK(backend.order == previous_order);
+    CHECK(realizer.document_id(original.mounted.instance) == document);
+    CHECK(backend.mount_contexts.at(*document).publication_revision == source.revision);
+
+    REQUIRE(reconciler.reconcile(candidate));
+    CHECK(reconciler.current_revision() == candidate.revision);
+    REQUIRE(layouts.mounted_layouts().size() == 2);
+    CHECK_FALSE(backend.document_exists(*document));
+    const auto replacement = realizer.document_id(original.mounted.instance);
+    REQUIRE(replacement);
+    CHECK(replacement != document);
+    CHECK_FALSE(backend.visible_documents.contains(*replacement));
+}
+
+TEST_CASE("PresentationLayoutReconciler admits diegetic documents with their Stage revision",
+          "[spatial]")
+{
+    assets::AssetManager assets;
+    FakeLayoutBackend backend;
+    LayoutRealizer realizer(assets, backend, LayoutRealizer::BorrowedBackendForTesting{});
+    const auto project = load_project("canonical-exploration.json");
+    REQUIRE(realizer.bind_session(project, *HostGeneration::from_number(7)));
+    presentation::RuntimeLayoutManager layouts;
+    layouts.bind_document_host(&realizer);
+    PresentationLayoutReconciler reconciler(layouts, realizer);
+    reconciler.bind_project(project);
+    const core::PresentationOwner owner =
+        core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)};
+    const auto stage_id = core::StageId::create("world").value();
+    const auto layout = core::LayoutId::create("stateful-overlay").value();
+    core::StageNode camera{.id = core::StageNodeId::create("camera").value()};
+    camera.attachments.emplace_back(core::Camera{core::Orthographic3D{4, 1, 20}});
+    core::StageNode panel{.id = core::StageNodeId::create("panel").value()};
+    panel.attachments.emplace_back(
+        core::Mesh{.primitive = core::MeshPrimitive::Plane, .size = {2, 2, 1}});
+    panel.attachments.emplace_back(
+        core::LayoutSurface{layout, core::RenderSurfaceId::create("screen").value(), std::nullopt});
+    core::SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id,
+                               core::Stage{stage_id,
+                                           core::StageSpace::World3D,
+                                           {camera, panel},
+                                           {{{{}, {camera.id}}, core::ViewportOutput{}}}});
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(
+        definitions, {{{owner, core::StageMountSlotId::create("world").value()}, stage_id}}));
+    const auto snapshot = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
+    const auto node = snapshot->stages.front().nodes.back().occurrence;
+    core::RuntimePresentationSnapshot source;
+    source.revision = core::PresentationSnapshotRevision::from_number(1);
+    RealizedStageFrame frame{};
+    frame.snapshot = snapshot;
+    frame.viewport = {100, 100};
+    frame.layout_surfaces.emplace(
+        node, StageSurfacePass{std::make_shared<RetainedRenderSurface>(
+                                   RetainedRenderSurface{{1, 1}, {100, 100}}),
+                               {0, 0, 100, 100},
+                               LayoutSurfaceBatch{source.revision, node, layout}});
+    REQUIRE(reconciler.reconcile(source, {}, &frame));
+    const auto document = reconciler.surface_document(source.revision, node);
+    REQUIRE(document);
+    CHECK(backend.visible_documents.contains(*document));
+    REQUIRE(layouts.mounted_layouts().size() == 1);
+    CHECK(layouts.mounted_layouts().front().composition_group ==
+          core::PresentationCompositionGroup::LayoutSurface);
+    auto candidate = source;
+    candidate.revision = core::PresentationSnapshotRevision::from_number(2);
+    std::get<LayoutSurfaceBatch>(frame.layout_surfaces.at(node).content).revision =
+        candidate.revision;
+    backend.fail_next_load = true;
+    REQUIRE_FALSE(reconciler.reconcile(candidate, {}, &frame));
+    CHECK(reconciler.current_revision() == source.revision);
+    CHECK(reconciler.surface_document(source.revision, node) == document);
+    CHECK_FALSE(reconciler.surface_document(candidate.revision, node));
+    CHECK(backend.visible_documents.contains(*document));
+    bool admitted = false;
+    std::optional<std::string> rejected_document;
+    REQUIRE_FALSE(reconciler.reconcile(
+        candidate,
+        [&] {
+            admitted = true;
+            return core::Result<void, core::Diagnostics>::success();
+        },
+        &frame,
+        [&](const StageSurfacePass& pass, const std::string& staged) {
+            CHECK(std::get<LayoutSurfaceBatch>(pass.content).revision == candidate.revision);
+            CHECK(staged != *document);
+            CHECK(backend.document_exists(staged));
+            CHECK_FALSE(backend.visible_documents.contains(staged));
+            CHECK(backend.visible_documents.contains(*document));
+            rejected_document = staged;
+            return core::Result<void, core::Diagnostics>::failure(
+                {{.code = "stage.layout_surface_pass_capacity",
+                  .message = "Exhausted private RmlUi views"}});
+        }));
+    REQUIRE(rejected_document);
+    CHECK_FALSE(admitted);
+    CHECK_FALSE(backend.document_exists(*rejected_document));
+    CHECK(reconciler.current_revision() == source.revision);
+    CHECK(reconciler.surface_document(source.revision, node) == document);
+    CHECK(backend.visible_documents.contains(*document));
+    REQUIRE(reconciler.reconcile(candidate, {}, &frame));
+    CHECK(reconciler.surface_document(source.revision, node) == document);
+    REQUIRE(reconciler.surface_document(candidate.revision, node));
+    CHECK(reconciler.surface_document(candidate.revision, node) != document);
+}
+
 TEST_CASE("PresentationLayoutReconciler remounts authored Layouts across runtime sessions")
 {
     assets::AssetManager assets;
@@ -552,6 +731,67 @@ TEST_CASE("PresentationLayoutReconciler remounts authored Layouts across runtime
     REQUIRE(reconciler.reconcile(snapshot));
     REQUIRE(layouts.mounted_layouts().size() == 1);
     CHECK(layouts.mounted_layouts().front().mounted.instance != old_instance);
+}
+
+TEST_CASE("LayoutRealizer reserves distinct diegetic producer slots before staging", "[spatial]")
+{
+    assets::AssetManager assets;
+    FakeLayoutBackend backend;
+    LayoutRealizer realizer(assets, backend, LayoutRealizer::BorrowedBackendForTesting{});
+    const auto project = load_project("minimal.json");
+    REQUIRE(realizer.bind_session(project, *HostGeneration::from_number(7)));
+    std::vector<RuntimeMountedLayout> panels;
+    for (std::uint32_t i = 0; i < layout_surface_producer_capacity; ++i) {
+        auto item =
+            memory_layout(i + 1, "panel-" + std::to_string(i), 0, "<rml><body>panel</body></rml>");
+        item.composition_group = core::PresentationCompositionGroup::LayoutSurface;
+        item.mounted.policy.plane = core::PresentationPlane::WorldContent;
+        panels.push_back(std::move(item));
+    }
+    REQUIRE(realizer.reconcile_layouts(panels));
+    CHECK(realizer.realized_count() == layout_surface_producer_capacity);
+    std::unordered_set<LayoutContextCompatibilityGroup> slots;
+    for (const auto& context : backend.context_policies)
+        slots.insert(context.compatibility_group);
+    CHECK(slots.size() == layout_surface_producer_capacity);
+    const auto old_order = backend.order;
+    auto extra = memory_layout(layout_surface_producer_capacity + 1, "excess", 0,
+                               "<rml><body>excess</body></rml>");
+    extra.composition_group = core::PresentationCompositionGroup::LayoutSurface;
+    extra.mounted.policy.plane = core::PresentationPlane::WorldContent;
+    panels.push_back(std::move(extra));
+    const auto failed = realizer.reconcile_layouts(panels);
+    REQUIRE_FALSE(failed);
+    CHECK(failed.error().front().code == "stage.layout_surface_pass_capacity");
+    CHECK(backend.order == old_order);
+    CHECK(realizer.realized_count() == layout_surface_producer_capacity);
+}
+
+TEST_CASE("LayoutRealizer excludes a retired but queued panel producer slot", "[spatial]")
+{
+    assets::AssetManager assets;
+    FakeLayoutBackend backend;
+    LayoutRealizer realizer(assets, backend, LayoutRealizer::BorrowedBackendForTesting{});
+    const auto project = load_project("minimal.json");
+    REQUIRE(realizer.bind_session(project, *HostGeneration::from_number(7)));
+    bool slot_zero_queued = true;
+    realizer.set_layout_surface_slot_reservation(
+        [&](std::uint16_t slot) { return slot_zero_queued && slot == 0; });
+    auto panel = memory_layout(1, "new-panel", 0, "<rml><body>panel</body></rml>");
+    panel.composition_group = core::PresentationCompositionGroup::LayoutSurface;
+    panel.mounted.policy.plane = core::PresentationPlane::WorldContent;
+    REQUIRE(realizer.reconcile_layouts({panel}));
+    REQUIRE_FALSE(backend.context_policies.empty());
+    CHECK(backend.context_policies.back().compatibility_group == 1);
+    slot_zero_queued = false;
+    auto next_panel = memory_layout(2, "next-panel", 0, "<rml><body>panel</body></rml>");
+    next_panel.composition_group = core::PresentationCompositionGroup::LayoutSurface;
+    next_panel.mounted.policy.plane = core::PresentationPlane::WorldContent;
+    REQUIRE(realizer.reconcile_layouts({panel, next_panel}));
+    REQUIRE_FALSE(backend.context_policies.empty());
+    CHECK(std::ranges::any_of(backend.context_policies, [](const auto& context) {
+        return context.compatibility_group == 0;
+    }));
 }
 
 TEST_CASE("LayoutRealizer deterministically reconciles logical mounted Layout state")
@@ -660,7 +900,164 @@ TEST_CASE("LayoutRealizer replacement validates and loads before retiring the ol
     CHECK(load < unload);
 }
 
-TEST_CASE("LayoutRealizer restores prior documents when removal fails partway")
+TEST_CASE("LayoutRealizer keeps the predecessor when final publication admission fails")
+{
+    assets::AssetManager assets;
+    FakeLayoutBackend backend;
+    LayoutRealizer realizer(assets, backend, LayoutRealizer::BorrowedBackendForTesting{});
+    auto project = load_project("minimal.json");
+    REQUIRE(realizer.bind_session(project, *HostGeneration::from_number(4)));
+
+    auto first = memory_layout(1, "first", 0, "<rml><body>first</body></rml>");
+    first.system_role = core::compiled::SystemLayoutRole::GameHud;
+    auto second = memory_layout(2, "second", 1, "<rml><body>second</body></rml>");
+    second.system_role = core::compiled::SystemLayoutRole::PauseMenu;
+    REQUIRE(realizer.reconcile_layouts({first}));
+    const auto predecessor = realizer.document_id(first.mounted.instance);
+    REQUIRE(predecessor);
+
+    first.mounted.policy.visibility = core::LayoutVisibility::Hidden;
+    backend.calls.clear();
+    bool attempted = false;
+    const auto failed = realizer.reconcile_layouts({second}, [&] {
+        attempted = true;
+        return core::Result<void, core::Diagnostics>::failure(
+            {{.code = "test.stale_candidate", .message = "Candidate leases no longer match"}});
+    });
+    REQUIRE(attempted);
+    REQUIRE_FALSE(failed);
+    CHECK(failed.error().front().code == "test.stale_candidate");
+    CHECK(realizer.document_id(first.mounted.instance) == predecessor);
+    CHECK(backend.document_exists(*predecessor));
+    CHECK(backend.documents.size() == 1);
+    CHECK(backend.visible_documents == std::unordered_set<std::string>{*predecessor});
+    CHECK(backend.order == std::vector<std::string>{*predecessor});
+    CHECK_FALSE(realizer.document_id(second.mounted.instance));
+    CHECK(std::find(backend.calls.begin(), backend.calls.end(), "unload:" + *predecessor) ==
+          backend.calls.end());
+    CHECK(std::none_of(backend.calls.begin(), backend.calls.end(), [&](const std::string& call) {
+        return call.starts_with("show:") && call != "show:" + *predecessor;
+    }));
+    REQUIRE(backend.system_layout_documents.size() == 1);
+    CHECK(backend.system_layout_documents.front().role ==
+          core::compiled::SystemLayoutRole::GameHud);
+    CHECK(backend.system_layout_documents.front().document_id == *predecessor);
+}
+
+TEST_CASE("Layout publication failure leaves Stage, capture, leases and tween admitted",
+          "[spatial]")
+{
+    using namespace core;
+    class EmptyResources : public SpriteResourceResolver {
+    public:
+        Result<PreparedSpriteVisual, Diagnostics>
+        resolve(std::optional<AssetId>, std::optional<core::MaterialId>, std::string_view) override
+        {
+            return Result<PreparedSpriteVisual, Diagnostics>::success({});
+        }
+    } resources;
+    assets::AssetManager assets;
+    assets::MandatoryPublicationScope leases(assets, assets::AssetLeaseLookupScope::Runtime);
+    auto previous_leases =
+        leases.begin_transaction_on_owner({}, assets.source_generation_on_owner());
+    REQUIRE(previous_leases.commit_on_owner(false));
+    FakeLayoutBackend backend;
+    LayoutRealizer realizer(assets, backend, LayoutRealizer::BorrowedBackendForTesting{});
+    const auto project = load_project("minimal.json");
+    REQUIRE(realizer.bind_session(project, *HostGeneration::from_number(4)));
+    const auto layout = memory_layout(1, "prior", 0, "<rml><body>prior</body></rml>");
+    REQUIRE(realizer.reconcile_layouts({layout}));
+    const auto document = realizer.document_id(layout.mounted.instance);
+    REQUIRE(document);
+
+    StagePresentationBackend stages(resources);
+    StageTransitionBackend transitions(stages);
+    PresentationCoordinator coordinator(nullptr, &transitions);
+    StageInputController input(stages);
+    RuntimePresentationSnapshot snapshot;
+    snapshot.mode = PresentationRuntimeMode::Room;
+    snapshot.current_room = RoomId::create("room").value();
+    const auto stage_id = StageId::create("stage").value();
+    const auto exit =
+        compiled::RoomExitRef{*snapshot.current_room, RoomExitId::create("exit").value()};
+    StageNode camera{.id = StageNodeId::create("camera").value(),
+                     .attachments = {Camera{Canvas2D{{100, 100}, 1, 100}}}};
+    StageNode target{.id = StageNodeId::create("target").value(),
+                     .attachments = {InputRegion{.id = InputRegionId::create("exit").value(),
+                                                 .shape = Rect{0, 0, 100, 100},
+                                                 .target = exit}}};
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {camera, target},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(
+        definitions, {{{CurrentRoomPresentationOwner{RoomVisitInstanceId::from_number(1),
+                                                     *snapshot.current_room},
+                        StageMountSlotId::create("main").value()},
+                       stage_id}}));
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    for (const auto revision : {1u, 2u}) {
+        snapshot.revision = PresentationSnapshotRevision::from_number(revision);
+        REQUIRE(stages.reconcile(snapshot, {100, 100}));
+    }
+    const auto operation = [&](std::uint64_t id, std::uint64_t source,
+                               std::uint64_t target_revision) {
+        return SceneTransitionGroupOperation{
+            .common = {.id = PresentationOperationId::from_number(id),
+                       .duration = std::chrono::milliseconds{100},
+                       .revisions = {PresentationSnapshotRevision::from_number(source),
+                                     PresentationSnapshotRevision::from_number(target_revision)}},
+            .kind = compiled::TransitionKind::Fade,
+            .color = "#000000",
+            .completion = std::nullopt};
+    };
+    REQUIRE(coordinator.accept(PresentationOperation{operation(1, 1, 2)}));
+    REQUIRE(coordinator.deliver_pending());
+    REQUIRE(transitions.take_acknowledgements().size() == 1);
+    RuntimeClockUpdate clock;
+    clock.gameplay_delta = std::chrono::milliseconds{25};
+    transitions.advance(clock);
+    const auto tween = transitions.render_state();
+    REQUIRE(tween);
+    const auto* published = stages.frame();
+    const Vec2 point{20, 20};
+    REQUIRE(input.handle({WorldPointerEventKind::MouseDown, point, point, 0, true, true}).consumed);
+
+    snapshot.revision = PresentationSnapshotRevision::from_number(3);
+    const auto replacement = operation(2, 2, 3);
+    REQUIRE(coordinator.accept(PresentationOperation{replacement}));
+    const auto pending = coordinator.pending_finite_delivery(replacement.common.id);
+    REQUIRE(pending);
+    auto candidate_leases =
+        leases.begin_transaction_on_owner({}, assets.source_generation_on_owner());
+    backend.fail_order = true;
+    const auto failed = stages.reconcile(snapshot, {100, 100}, [&](const auto& frame) {
+        return realizer.reconcile_layouts({}, [&] {
+            return transitions.realize_candidate(*pending, frame, snapshot, [&] {
+                REQUIRE(candidate_leases.commit_on_owner(true));
+                return Result<void, Diagnostics>::success();
+            });
+        });
+    });
+    REQUIRE_FALSE(failed);
+    CHECK(failed.error().front().code == "layout_realizer.order_failed");
+    CHECK(assets.has_candidate_leases_on_owner());
+    CHECK(assets.has_published_leases_on_owner());
+    CHECK_FALSE(assets.has_previous_published_leases_on_owner());
+    candidate_leases.rollback_on_owner();
+    CHECK_FALSE(assets.has_candidate_leases_on_owner());
+    CHECK(stages.frame() == published);
+    CHECK_FALSE(stages.frame(snapshot.revision));
+    CHECK(transitions.render_state() == tween);
+    CHECK(transitions.take_acknowledgements().empty());
+    CHECK(backend.visible_documents.contains(*document));
+    CHECK(input.handle({WorldPointerEventKind::MouseUp, point, point, 0, true, true}).target ==
+          compiled::ResolvedHotspotTarget{exit});
+}
+
+TEST_CASE("LayoutRealizer preserves prior documents when retirement preparation fails")
 {
     assets::AssetManager assets;
     FakeLayoutBackend backend;
@@ -678,13 +1075,15 @@ TEST_CASE("LayoutRealizer restores prior documents when removal fails partway")
     REQUIRE(first_document);
     REQUIRE(second_document);
 
+    backend.calls.clear();
     backend.fail_unload_once = *second_document;
     auto failed = realizer.reconcile_layouts({});
     REQUIRE_FALSE(failed);
     CHECK(realizer.realized_count() == 2);
     CHECK(backend.document_exists(*first_document));
     CHECK(backend.document_exists(*second_document));
-    CHECK(backend.system_layout_publication_count > publications_before_failure);
+    CHECK(backend.calls.empty());
+    CHECK(backend.system_layout_publication_count == publications_before_failure);
     REQUIRE(backend.system_layout_documents.size() == 1);
     CHECK(backend.system_layout_documents.front().document_id == *first_document);
 
@@ -1217,7 +1616,16 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     FakeLayoutBackend backend;
     LayoutRealizer layouts(assets, backend, LayoutRealizer::BorrowedBackendForTesting{});
     AssetWorldPresentationResourceResolver world(assets);
-    WorldPresentationBackend world_backend(world);
+    std::uint64_t surface_generation = 0;
+    const auto allocate_surface = [&](Rect viewport) {
+        ++surface_generation;
+        return core::Result<RenderSurfaceLease, core::Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{
+                {static_cast<std::uint16_t>(surface_generation), surface_generation},
+                {static_cast<std::uint16_t>(viewport.width),
+                 static_cast<std::uint16_t>(viewport.height)}}));
+    };
+    StagePresentationBackend world_backend(world, allocate_surface, allocate_surface);
     REQUIRE(world_backend.resize({1920.0f, 1080.0f}));
     test_support::MemoryScriptSource script_sources;
     script::ScriptRuntime scripts;
@@ -1233,10 +1641,23 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     std::size_t legacy_preview_retirements = 0;
     std::vector<std::string> focused_cursor_commands;
     bool ui_values_succeed = false;
+    bool stage_admission_succeeds = true;
     FocusedPreviewPresenter presenter({
         .assets = assets,
         .world_resources = world,
-        .world = world_backend,
+        .stage = world_backend,
+        .admit_stage =
+            [&](StagePresentationBackend& prepared,
+                const core::editor::FocusedEditorDocumentRequest&) {
+                const auto& frame = *prepared.frame();
+                if (!stage_admission_succeeds)
+                    return core::Result<void, core::Diagnostics>::failure(
+                        {{.code = "test.stage_admission_failed",
+                          .message = "Injected late Stage failure"}});
+                for (const auto& [node, _] : frame.layout_surfaces)
+                    REQUIRE(layouts.focused_surface_document(node, true));
+                return core::Result<void, core::Diagnostics>::success();
+            },
         .layouts = layouts,
         .scripts = scripts,
         .prepare_environment =
@@ -1647,7 +2068,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                                     {"visible", true},
                                     {"occurrenceVisible", true},
                                     {"order", 0}}});
-        auto video_request = make_request(core::editor::FocusedEditorDocumentKind::Room,
+        auto video_request = make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                           "room-video", video_room, 2);
         video_request.resources = {
             {.resource_id = "asset:prepared-video-test-stream",
@@ -1673,14 +2094,14 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         publish_video();
         INFO(last_diagnostic);
         REQUIRE(completions.back() == std::pair<std::string, std::string>{"room-video", "applied"});
-        REQUIRE(world_backend.frame()->draws.size() == 1);
+        REQUIRE(world_backend.frame()->sprites.size() == 1);
         const auto video_decode_count = [&] {
             return std::ranges::count_if(focused_textures.requests, [](const auto& request) {
                 return request.path.starts_with("project:/.noveltea/build/prepared-media/");
             });
         };
         CHECK(video_decode_count() == 1);
-        REQUIRE(world_backend.frame()->draws.front().video_stream);
+        REQUIRE(world_backend.frame()->sprites.begin()->second.resource.video_stream);
         core::RuntimeClockUpdate video_clock;
         world_backend.realize(video_clock);
         video_clock.gameplay_time = std::chrono::milliseconds{75};
@@ -1690,12 +2111,13 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         CHECK(video_decode_count() == 2);
         REQUIRE(focused_textures.requests.back().video_sample);
         CHECK(focused_textures.requests.back().video_sample->time_ms == 100);
-        CHECK((*world_backend.frame()->draws.front().texture_lease)->path.ends_with("opaque.webm"));
+        CHECK((*world_backend.frame()->sprites.begin()->second.displayed_lease)
+                  ->path.ends_with("opaque.webm"));
         presenter.clear();
         return;
     }
     REQUIRE(presenter.apply(
-        make_request(core::editor::FocusedEditorDocumentKind::Room, "room-fail", room, 2)));
+        make_request(core::editor::FocusedEditorDocumentKind::Stage, "room-fail", room, 2)));
     presenter.update();
     CHECK(presenter.committed_owner().kind == FocusedContentKind::Layout);
     CHECK(completions.back() == std::pair<std::string, std::string>{"room-fail", "failed"});
@@ -1719,28 +2141,284 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
 
     ui_values_succeed = true;
     REQUIRE(presenter.apply(
-        make_request(core::editor::FocusedEditorDocumentKind::Room, "room-one", room, 4)));
+        make_request(core::editor::FocusedEditorDocumentKind::Stage, "room-one", room, 4)));
     REQUIRE(presenter.apply(
-        make_request(core::editor::FocusedEditorDocumentKind::Room, "room-two", room, 5)));
+        make_request(core::editor::FocusedEditorDocumentKind::Stage, "room-two", room, 5)));
     CHECK(std::find(completions.begin(), completions.end(),
                     std::pair<std::string, std::string>{"room-one", "superseded"}) !=
           completions.end());
     presenter.update();
-    CHECK(presenter.committed_owner().kind == FocusedContentKind::Room);
+    CHECK(presenter.committed_owner().kind == FocusedContentKind::Stage);
     CHECK(presenter.committed_owner().apply_sequence == 5);
     CHECK(world_presentation_changes > 0);
     CHECK(completions.back() == std::pair<std::string, std::string>{"room-two", "applied"});
     REQUIRE(presenter.committed_room_resolution_for_testing() != nullptr);
     CHECK(presenter.committed_room_resolution_for_testing()->presentation.hotspots.empty());
 
+    SECTION("Standalone Composition uses native mount bindings and transient camera")
+    {
+        nlohmann::json document = {
+            {"schema", "noveltea.composition-preview"},
+            {"environment", environment},
+            {"shaderMaterials", shader["shaderMaterials"]},
+            {"compositionContext",
+             {{"compositionId", "record"},
+              {"space", "canvas-2d"},
+              {"inputs", {{"offset", {12, 34}}}}}},
+            {"compositions",
+             nlohmann::json::array(
+                 {{{"id", "record"},
+                   {"inputs", {{"offset", {{"type", "vec2"}, {"default", {1, 2}}}}}},
+                   {"nodes",
+                    nlohmann::json::array(
+                        {{{"id", "bound"}, {"bindings", {{"transform.position", "offset"}}}}})}}})},
+            {"sampleTimeMs", 0}};
+        auto submit = [&](nlohmann::json data, std::uint64_t seq) {
+            auto request = make_request(core::editor::FocusedEditorDocumentKind::Stage,
+                                        "composition", std::move(data), seq);
+            request.room_adapter = false;
+            request.composition_adapter = true;
+            return presenter.apply(std::move(request));
+        };
+        REQUIRE(submit(document, 6));
+        presenter.update();
+        INFO(last_diagnostic);
+        REQUIRE(completions.back().second == "applied");
+        REQUIRE(presenter.committed_owner().composition_adapter);
+        REQUIRE(world_backend.frame());
+        const auto& stage = world_backend.frame()->snapshot->stages.front();
+        CHECK(stage.stage.text() == "preview-composition");
+        CHECK(stage.space == core::StageSpace::Canvas2D);
+        REQUIRE(stage.nodes.size() == 3);
+        CHECK(stage.nodes.back().authored_transform.position == Vec3{12, 34, 0});
+        REQUIRE(presenter.set_sample_time({6, 1, 250}));
+        const auto* committed = world_backend.frame();
+        auto invalid = document;
+        invalid["compositionContext"]["inputs"]["offset"] = true;
+        CHECK_FALSE(submit(invalid, 7));
+        CHECK(world_backend.frame() == committed);
+        invalid = document;
+        invalid["compositions"][0]["nodes"][0]["mesh"] = {{"primitive", "box"}};
+        CHECK_FALSE(submit(invalid, 8));
+        CHECK(world_backend.frame() == committed);
+        document["compositionContext"]["space"] = "world-3d";
+        document["compositionContext"]["inputs"] = nlohmann::json::object();
+        document["compositions"][0]["nodes"][0]["mesh"] = {{"primitive", "box"},
+                                                           {"size", {4, 2, 2}}};
+        REQUIRE(submit(document, 9));
+        presenter.update();
+        REQUIRE(completions.back().second == "applied");
+        REQUIRE(world_backend.frame()->outputs.front().world);
+        const auto& framed_camera = world_backend.frame()->snapshot->stages.front().nodes.front();
+        CHECK(framed_camera.authored_transform.position.x == 1);
+        CHECK(framed_camera.authored_transform.position.y == 2);
+        CHECK(framed_camera.authored_transform.position.z > 2);
+        CHECK(world_backend.frame()
+                  ->snapshot->stages.front()
+                  .nodes.back()
+                  .authored_transform.position == Vec3{1, 2, 0});
+        CHECK_FALSE(presenter.set_sample_time({6, 2, 10}));
+
+        // A real authored Stage must retain sibling instance overrides when
+        // the shared Composition definition's default changes.
+        document["schema"] = "noveltea.stage-preview";
+        document.erase("compositionContext");
+        document["mounts"] = nlohmann::json::array({"record"});
+        document["stages"] = nlohmann::json::array(
+            {{{"id", "record"},
+              {"space", "world-3d"},
+              {"nodes",
+               nlohmann::json::array(
+                   {{{"id", "camera"}, {"camera", {{"projection", "perspective-3d"}}}},
+                    {{"id", "first"}, {"composition", {{"kind", "composition"}, {"id", "record"}}}},
+                    {{"id", "second"},
+                     {"composition", {{"kind", "composition"}, {"id", "record"}}},
+                     {"inputs", {{"offset", {5, 6}}}}}})}}});
+        auto submit_stage = [&](std::uint64_t seq) {
+            auto request = make_request(core::editor::FocusedEditorDocumentKind::Stage, "stage",
+                                        document, seq);
+            request.room_adapter = false;
+            REQUIRE(presenter.apply(std::move(request)));
+            presenter.update();
+            REQUIRE(completions.back().second == "applied");
+        };
+        submit_stage(10);
+        const auto check_siblings = [&](Vec3 inherited) {
+            const auto& nodes = world_backend.frame()->snapshot->stages.front().nodes;
+            REQUIRE(nodes.size() == 5);
+            CHECK(nodes[2].authored_transform.position == inherited);
+            CHECK(nodes[4].authored_transform.position == Vec3{5, 6, 0});
+        };
+        check_siblings({1, 2, 0});
+        document["compositions"][0]["inputs"]["offset"]["default"] = {7, 8};
+        submit_stage(11);
+        check_siblings({7, 8, 0});
+        return;
+    }
+
+    SECTION("Authored Canvas and World share atomic publication and retain the prior frame")
+    {
+        auto canvas = nlohmann::json{
+            {"schema", "noveltea.stage-preview"},
+            {"environment", environment},
+            {"shaderMaterials", shader["shaderMaterials"]},
+            {"mounts", nlohmann::json::array({"record"})},
+            {"stages",
+             nlohmann::json::array(
+                 {{{"id", "record"},
+                   {"space", "canvas-2d"},
+                   {"nodes", nlohmann::json::array({{{"id", "camera"},
+                                                     {"camera",
+                                                      {{"projection", "canvas-2d"},
+                                                       {"referenceSize", {1920, 1080}}}}}})}}})},
+            {"sampleTimeMs", 75}};
+        auto submit = [&](std::string id, nlohmann::json data, std::uint64_t seq) {
+            auto request = make_request(core::editor::FocusedEditorDocumentKind::Stage,
+                                        std::move(id), std::move(data), seq);
+            request.room_adapter = false;
+            return presenter.apply(std::move(request));
+        };
+        REQUIRE(submit("canvas", canvas, 6));
+        presenter.update();
+        INFO(last_diagnostic);
+        REQUIRE(completions.back() == std::pair<std::string, std::string>{"canvas", "applied"});
+        REQUIRE(world_backend.frame());
+        REQUIRE(world_backend.fixed_clock());
+        CHECK(world_backend.fixed_clock()->gameplay_time == std::chrono::milliseconds{75});
+        core::RuntimeClockUpdate later;
+        later.gameplay_time = later.unscaled_presentation_time = std::chrono::seconds{12};
+        world_backend.realize(later);
+        REQUIRE(world_backend.fixed_clock());
+        CHECK(world_backend.fixed_clock()->gameplay_time == std::chrono::milliseconds{75});
+        CHECK_FALSE(presenter.committed_owner().room_adapter);
+        CHECK(presenter.committed_room_resolution_for_testing() == nullptr);
+        CHECK(world_backend.frame()->snapshot->stages.front().space == core::StageSpace::Canvas2D);
+        const auto* previous_frame = world_backend.frame();
+        const auto previous_revision = world_backend.revision();
+        const auto previous_generation = world_backend.generation();
+        const auto previous_rebuilds = world_backend.rebuild_counts().first;
+        const auto previous_completions = completions.size();
+        const auto previous_environment_commits = environment_commits;
+        REQUIRE(presenter.set_sample_time({6, 2, 250}));
+        REQUIRE(world_backend.fixed_clock());
+        CHECK(world_backend.fixed_clock()->gameplay_time == std::chrono::milliseconds{250});
+        CHECK_FALSE(presenter.set_sample_time({6, 1, 100}));
+        CHECK_FALSE(presenter.set_sample_time({5, 3, 100}));
+        CHECK(world_backend.fixed_clock()->gameplay_time == std::chrono::milliseconds{250});
+        REQUIRE(presenter.set_sample_time({6, 3, 0}));
+        CHECK(world_backend.fixed_clock()->gameplay_time == std::chrono::milliseconds{0});
+        REQUIRE(presenter.set_sample_time({6, 4, std::nullopt}));
+        CHECK_FALSE(world_backend.fixed_clock());
+        world_backend.realize(later);
+        CHECK(world_backend.frame() == previous_frame);
+        CHECK(world_backend.revision() == previous_revision);
+        CHECK(world_backend.generation() == previous_generation);
+        CHECK(world_backend.rebuild_counts().first == previous_rebuilds);
+        CHECK(completions.size() == previous_completions);
+        CHECK(environment_commits == previous_environment_commits);
+        auto invalid = canvas;
+        invalid["stages"][0]["nodes"][0]["unknownField"] = true;
+        CHECK_FALSE(submit("invalid", invalid, 7));
+        CHECK_FALSE(presenter.set_sample_time({6, 5, 125}));
+        CHECK(world_backend.frame() == previous_frame);
+        CHECK(world_backend.revision() == previous_revision);
+        auto missing = canvas;
+        missing["stages"][0]["nodes"].push_back(
+            {{"id", "missing-image"},
+             {"visual",
+              {{"kind", "image"}, {"image", {{"kind", "asset"}, {"id", "not-admitted"}}}}}});
+        CHECK_FALSE(submit("missing", missing, 8));
+        CHECK(world_backend.frame() == previous_frame);
+        auto world_document = canvas;
+        world_document["stages"][0]["space"] = "world-3d";
+        world_document["stages"][0]["nodes"] = nlohmann::json::array(
+            {{{"id", "camera"},
+              {"camera",
+               {{"projection", "perspective-3d"}, {"fovDeg", 60}, {"near", 1}, {"far", 20}}}},
+             {{"id", "panel"},
+              {"transform", {{"position", {0, 0, -4}}}},
+              {"mesh", {{"primitive", "plane"}, {"size", {2, 2, 1}}}},
+              {"inputRegion",
+               {{"shape", "rect"}, {"rect", {{"x", -1}, {"y", -1}, {"width", 2}, {"height", 2}}}}},
+              {"layoutSurface",
+               {{"layout", {{"kind", "layout"}, {"id", "record"}}},
+                {"surface", "panel-surface"}}}}});
+        world_document["layouts"] = nlohmann::json::array({layout});
+        backend.on_show = {};
+        stage_admission_succeeds = false;
+        REQUIRE(submit("world-late-failure", world_document, 9));
+        presenter.update();
+        CHECK(completions.back() ==
+              std::pair<std::string, std::string>{"world-late-failure", "failed"});
+        CHECK(world_backend.frame() == previous_frame);
+        CHECK(world_backend.revision() == previous_revision);
+        stage_admission_succeeds = true;
+        REQUIRE(submit("world", world_document, 10));
+        presenter.update();
+        INFO(last_diagnostic);
+        REQUIRE(completions.back() == std::pair<std::string, std::string>{"world", "applied"});
+        REQUIRE(world_backend.frame()->outputs.front().world);
+        REQUIRE(world_backend.frame()->layout_surfaces.size() == 1);
+        const auto panel_node = world_backend.frame()->layout_surfaces.begin()->first;
+        REQUIRE(layouts.focused_surface_document(panel_node));
+        CHECK_FALSE(layouts.focused_surface_document(panel_node, true));
+        CHECK(world_backend.frame(*previous_revision) == previous_frame);
+        auto hit = world_backend.pick({960, 540});
+        REQUIRE(hit);
+        CHECK(hit->node == panel_node);
+        REQUIRE(hit->uv);
+        const auto resource_generation = world_backend.generation();
+        const auto surface_count = surface_generation;
+        const auto panel_surface = world_backend.frame()->layout_surfaces.begin()->second;
+        core::Transform transformed;
+        transformed.position = {1, 0, -4};
+        core::editor::StageTransformDeltaRequest delta{
+            .request_id = "world-transform",
+            .apply_sequence = 11,
+            .resource_stage_generation = 0,
+            .delta = {.project_instance_id = "project",
+                      .record_id = "record",
+                      .base_revision = presenter.committed_owner().revision,
+                      .next_revision = "sha256:" + std::string(64, 'c'),
+                      .retired_overlay_ids = {},
+                      .transforms = {
+                          {{{}, {*core::StageNodeId::create("panel").value_if()}}, transformed}}}};
+        auto wrong_owner = delta;
+        wrong_owner.delta.project_instance_id = "other";
+        CHECK_FALSE(presenter.apply_transform_delta(wrong_owner));
+        auto wrong_revision = delta;
+        wrong_revision.delta.base_revision = "sha256:" + std::string(64, 'd');
+        CHECK_FALSE(presenter.apply_transform_delta(wrong_revision));
+        auto missing_node = delta;
+        missing_node.delta.transforms.front().first.terminal = {
+            *core::StageNodeId::create("missing").value_if()};
+        CHECK_FALSE(presenter.apply_transform_delta(missing_node));
+        CHECK(presenter.committed_owner().revision == delta.delta.base_revision);
+        REQUIRE(presenter.apply_transform_delta(delta));
+        CHECK_FALSE(presenter.set_sample_time({10, 1, 25}));
+        REQUIRE(presenter.set_sample_time({11, 1, 25}));
+        CHECK(presenter.committed_owner().revision == delta.delta.next_revision);
+        CHECK(world_backend.generation() == resource_generation);
+        CHECK(surface_generation == surface_count);
+        CHECK(world_backend.frame()->layout_surfaces.begin()->second.target ==
+              panel_surface.target);
+        CHECK(layouts.focused_surface_document(panel_node));
+        CHECK_FALSE(presenter.apply_transform_delta(delta));
+        presenter.clear();
+        CHECK_FALSE(presenter.set_sample_time({11, 2, 50}));
+        CHECK_FALSE(layouts.focused_surface_document(panel_node));
+        CHECK_FALSE(world_backend.frame());
+        return;
+    }
+
     auto lua_text_room = room;
     lua_text_room["ui"]["description"]["source"] = {
         {"kind", "lua-expression"},
         {"source", "local prefix = 'focused'\nreturn prefix .. ' text'"}};
-    REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Room,
+    REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                          "room-lua-text", lua_text_room, 6)));
     presenter.update();
-    CHECK(presenter.committed_owner().kind == FocusedContentKind::Room);
+    CHECK(presenter.committed_owner().kind == FocusedContentKind::Stage);
     CHECK(presenter.committed_owner().apply_sequence == 6);
     REQUIRE(presenter.committed_room_resolution_for_testing() != nullptr);
     CHECK(presenter.committed_room_resolution_for_testing()->view.description == "focused text");
@@ -1751,7 +2429,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         nlohmann::json::array({{{"id", "secret"}, {"type", "integer"}, {"value", 7}}});
     unadmitted_room["ui"]["description"]["source"] = {
         {"kind", "lua-expression"}, {"source", "return tostring(assert(Game.prop('secret')))"}};
-    CHECK_FALSE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Room,
+    CHECK_FALSE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                              "room-unadmitted", unadmitted_room, 7)));
     CHECK(presenter.committed_owner().apply_sequence == 6);
     CHECK(completions.back() == std::pair<std::string, std::string>{"room-unadmitted", "failed"});
@@ -1763,9 +2441,9 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     lua_predicate_room["world"]["placements"] = nlohmann::json::array(
         {{{"id", "condition-slot"},
           {"bounds", {{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}}},
-          {"layoutOrder", nullptr},
+          {"layoutOrder", 0},
           {"label", nullptr},
-          {"layoutId", nullptr}}});
+          {"layoutId", "focused-layout"}}});
     const auto focused_prop = [](std::string id, nlohmann::json condition, std::int32_t order) {
         return nlohmann::json{{"propId", std::move(id)},
                               {"condition", std::move(condition)},
@@ -1778,24 +2456,26 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                               {"order", order}};
     };
     lua_predicate_room["world"]["props"] = nlohmann::json::array(
-        {focused_prop("lua-true", {{"kind", "lua-predicate"}, {"source", "return true"}}, 1),
-         focused_prop("lua-false", {{"kind", "lua-predicate"}, {"source", "return false"}}, 2),
-         focused_prop("not-lua-true",
-                      {{"kind", "not"},
-                       {"condition", {{"kind", "lua-predicate"}, {"source", "return true"}}}},
-                      3),
-         focused_prop("not-lua-false",
-                      {{"kind", "not"},
-                       {"condition", {{"kind", "lua-predicate"}, {"source", "return false"}}}},
-                      4)});
+        {focused_prop("lua-true", {{"kind", "lua-predicate"}, {"source", "true"}}, 1),
+         focused_prop("lua-false", {{"kind", "lua-predicate"}, {"source", "false"}}, 2),
+         focused_prop(
+             "not-lua-true",
+             {{"kind", "not"}, {"condition", {{"kind", "lua-predicate"}, {"source", "true"}}}}, 3),
+         focused_prop(
+             "not-lua-false",
+             {{"kind", "not"}, {"condition", {{"kind", "lua-predicate"}, {"source", "false"}}}},
+             4)});
     lua_predicate_room["world"]["overlays"] = nlohmann::json::array(
         {{{"overlayId", "focused-overlay"},
           {"condition", {{"kind", "lua-predicate"}, {"source", "Game.prop('count') == 2"}}},
           {"layoutId", "focused-layout"},
           {"visible", true},
           {"order", 0}}});
-    REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Room,
-                                         "room-lua-predicate", lua_predicate_room, 8)));
+    const auto predicate_applied =
+        presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
+                                     "room-lua-predicate", lua_predicate_room, 8));
+    INFO(last_diagnostic);
+    REQUIRE(predicate_applied);
     presenter.update();
     CHECK(presenter.committed_owner().apply_sequence == 8);
     REQUIRE(presenter.committed_room_resolution_for_testing() != nullptr);
@@ -1808,6 +2488,14 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     CHECK(presenter.committed_room_resolution_for_testing()->presentation.props[1].prop.text() ==
           "not-lua-false");
     CHECK(completed_room_prop_ids == std::vector<std::string>{"lua-true", "not-lua-false"});
+    REQUIRE(world_backend.frame());
+    REQUIRE(world_backend.frame()->snapshot->stages.size() == 1);
+    const auto& room_nodes = world_backend.frame()->snapshot->stages.front().nodes;
+    const auto placeholder = std::ranges::find_if(
+        room_nodes, [](const auto& node) { return node.authoring_layout_placeholder; });
+    REQUIRE(placeholder != room_nodes.end());
+    CHECK(placeholder->canvas_bounds == Rect{0, 0, 1920, 1080});
+    CHECK(placeholder->attachments.empty());
 
     auto composition_room = room;
     composition_room["world"]["placements"] = nlohmann::json::array(
@@ -1823,6 +2511,8 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                                 {"placementId", "table"},
                                 {"visual", nullptr},
                                 {"materialId", nullptr},
+                                {"materialParameters", nlohmann::json::array()},
+                                {"materialTextures", nlohmann::json::array()},
                                 {"enabled", true},
                                 {"visible", true},
                                 {"occurrenceVisible", true},
@@ -1857,8 +2547,10 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
           {"text", "return { compose = function(context, presentation) "
                    "presentation.set_character_visible('hero', false); "
                    "presentation.set_interactable_visible('key', false) end }"}}}};
-    REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Room,
-                                         "room-composition", composition_room, 9)));
+    const auto composed = presenter.apply(make_request(
+        core::editor::FocusedEditorDocumentKind::Stage, "room-composition", composition_room, 9));
+    INFO(last_diagnostic);
+    REQUIRE(composed);
     presenter.update();
     CHECK(presenter.committed_owner().apply_sequence == 9);
     REQUIRE(presenter.committed_room_resolution_for_testing() != nullptr);
@@ -1909,7 +2601,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     auto dedicated_layout_room = room;
     mount_overlay(dedicated_layout_room);
     dedicated_layout_room["layouts"] = nlohmann::json::array({scripted_layout(true, false)});
-    REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Room,
+    REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                          "room-layout-lua", dedicated_layout_room, 10)));
     presenter.update();
     INFO(last_diagnostic);
@@ -1920,7 +2612,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     auto failed_layout = scripted_layout(true, false);
     failed_layout["source"]["lua"]["text"] = "error('dedicated layout failure')";
     failed_layout_room["layouts"] = nlohmann::json::array({std::move(failed_layout)});
-    REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Room,
+    REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                          "room-layout-lua-failure", failed_layout_room, 11)));
     presenter.update();
     CHECK(presenter.committed_owner().apply_sequence == 10);
@@ -1930,7 +2622,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     auto rml_lua_room = room;
     mount_overlay(rml_lua_room);
     rml_lua_room["layouts"] = nlohmann::json::array({scripted_layout(false, true)});
-    REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Room,
+    REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                          "room-rml-lua", rml_lua_room, 12)));
     presenter.update();
     CHECK(presenter.committed_owner().apply_sequence == 12);
@@ -1943,7 +2635,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Layout,
                                          "layout-apply-failure", layout, 13)));
     presenter.update();
-    CHECK(presenter.committed_owner().kind == FocusedContentKind::Room);
+    CHECK(presenter.committed_owner().kind == FocusedContentKind::Stage);
     CHECK(presenter.committed_owner().apply_sequence == 12);
     CHECK(material_applies == material_applies_before_failure);
     CHECK(environment_commits == environment_commits_before_failure);
@@ -1952,7 +2644,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     CHECK(completions.back() ==
           std::pair<std::string, std::string>{"layout-apply-failure", "failed"});
 
-    auto conflicting_resources = make_request(core::editor::FocusedEditorDocumentKind::Room,
+    auto conflicting_resources = make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                               "room-resource-conflict", room, 14);
     conflicting_resources.resources = {
         {.resource_id = "shader:glsl",
@@ -1969,7 +2661,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     CHECK_FALSE(presenter.apply(std::move(conflicting_resources)));
     CHECK(script::detail::ScriptRuntimeAccess::environment_count(scripts) ==
           environments_before_resource_conflict);
-    CHECK(presenter.committed_owner().kind == FocusedContentKind::Room);
+    CHECK(presenter.committed_owner().kind == FocusedContentKind::Stage);
     CHECK(presenter.committed_owner().apply_sequence == 12);
     CHECK(completions.back() ==
           std::pair<std::string, std::string>{"room-resource-conflict", "failed"});
@@ -1982,7 +2674,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Shader,
                                          "shader-apply-failure", shader, 15)));
     presenter.update();
-    CHECK(presenter.committed_owner().kind == FocusedContentKind::Room);
+    CHECK(presenter.committed_owner().kind == FocusedContentKind::Stage);
     CHECK(presenter.committed_owner().apply_sequence == 12);
     CHECK(material_applies == materials_before_shader_failure);
     CHECK(environment_commits == environments_before_shader_failure);
@@ -1999,7 +2691,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     REQUIRE(refreshed);
     REQUIRE(*refreshed.value_if() != candidate_generation);
     presenter.update();
-    CHECK(presenter.committed_owner().kind == FocusedContentKind::Room);
+    CHECK(presenter.committed_owner().kind == FocusedContentKind::Stage);
     CHECK(presenter.committed_owner().apply_sequence == 12);
     CHECK(backend.documents == documents_before_stale_generation);
     CHECK(assets.has_focused_published_leases_on_owner());
@@ -2065,7 +2757,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
             {"shader", "fx"},
             {"textures", {{"s_texColor", {{"address", "repeat"}, {"filter", "nearest"}}}}}}}}}};
     auto renderer_owned_texture_request =
-        make_request(core::editor::FocusedEditorDocumentKind::Room, "room-renderer-owned-texture",
+        make_request(core::editor::FocusedEditorDocumentKind::Stage, "room-renderer-owned-texture",
                      renderer_owned_texture_room, 19);
     renderer_owned_texture_request.resources = {
         {.resource_id = "shader:variant-marker",
@@ -2120,11 +2812,14 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                               {"anchor", {{"x", 0.5}, {"y", 1.0}}},
                               {"visible", true}};
     };
-    animated_room["world"]["persistentCharacters"] = nlohmann::json::array(
-        {{{"characterId", "guide"},
+    animated_room["world"]["cast"] = nlohmann::json::array(
+        {{{"entryId", "guide-cast"},
+          {"characterId", "guide"},
+          {"condition", {{"kind", "always"}}},
           {"placementId", animated_room["world"]["placements"][0]["id"]},
           {"enabled", true},
           {"visible", true},
+          {"occurrenceVisible", true},
           {"order", 1},
           {"visual",
            {{"profileId", "stage"},
@@ -2141,7 +2836,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                                            {"motionId", nullptr},
                                            {"playback", nullptr}}),
                   character_layer("face", {{"kind", "image"}, {"assetId", "frame-a"}})})}}}}});
-    auto animation_request = make_request(core::editor::FocusedEditorDocumentKind::Room,
+    auto animation_request = make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                           "room-animation", animated_room, 20);
     animation_request.resources = {
         {.resource_id = "shader:variant-marker",
@@ -2160,42 +2855,49 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
          .kind = "image",
          .sampling = "linear",
          .asset_id = "frame-b"}};
-    REQUIRE(presenter.apply(animation_request));
+    const auto animation_applied = presenter.apply(animation_request);
+    INFO(last_diagnostic);
+    REQUIRE(animation_applied);
     const auto publish = [&]() {
         for (std::size_t attempt = 0; attempt < 32; ++attempt) {
+            assets.service_asset_progress_on_owner();
             (void)asset_executor.advance_one_step();
             (void)asset_executor.dispatch_owner_completions(
                 std::numeric_limits<std::size_t>::max());
+            assets.service_asset_progress_on_owner();
             presenter.update();
         }
     };
     publish();
+    INFO(last_diagnostic);
+    CAPTURE(completions.back().first, completions.back().second);
     REQUIRE(completions.back() == std::pair<std::string, std::string>{"room-animation", "applied"});
     REQUIRE(world_backend.frame());
-    REQUIRE(world_backend.frame()->draws.size() == 4);
-    CHECK(world_backend.frame()->draws[1].family == WorldDrawFamily::Actor);
-    CHECK(world_backend.frame()->draws[1].raster_animation_frames.size() == 2);
-    CHECK(world_backend.frame()->draws[2].raster_animation_frames.empty());
-    REQUIRE(world_backend.frame()->draws.front().raster_animation_frames[1].texture_lease);
-    CHECK(world_backend.frame()->draws.front().family == WorldDrawFamily::Interactable);
+    REQUIRE(world_backend.frame()->sprites.size() == 4);
+    REQUIRE(world_backend.frame()->outputs.size() == 1);
+    const auto& sprite_draws = world_backend.frame()->outputs.front().geometry.sprites;
+    REQUIRE(sprite_draws.size() == 4);
+    const auto sprite_resource = [&](std::size_t index) -> const StageSpriteResource& {
+        const auto& draw = world_backend.frame()->outputs.front().geometry.sprites[index];
+        return world_backend.frame()->sprites.at({draw.node, draw.attachment_index});
+    };
+    CHECK(sprite_resource(1).resource.animation_frames.size() == 2);
+    CHECK(sprite_resource(2).resource.animation_frames.empty());
+    REQUIRE(sprite_resource(0).resource.animation_frames[1].texture_lease);
     CHECK_FALSE(assets.has_published_leases_on_owner());
     CHECK(assets.has_focused_published_leases_on_owner());
     core::RuntimeClockUpdate clock;
     world_backend.realize(clock);
-    CHECK(world_backend.frame()->base_world_composition_batch.commands().front().texture.handle ==
-          1);
+    CHECK(world_backend.frame()->outputs.front().batch.commands().front().texture.handle == 1);
     clock.unscaled_presentation_time = std::chrono::milliseconds{75};
     world_backend.realize(clock);
-    CHECK(world_backend.frame()->base_world_composition_batch.commands().back().texture.handle ==
-          2);
-    CHECK(world_backend.frame()->base_world_composition_batch.commands().front().texture.handle ==
-          1);
+    CHECK(world_backend.frame()->outputs.front().batch.commands().back().texture.handle == 2);
+    CHECK(world_backend.frame()->outputs.front().batch.commands().front().texture.handle == 1);
     clock.gameplay_time = std::chrono::milliseconds{75};
     world_backend.realize(clock);
-    CHECK(world_backend.frame()->base_world_composition_batch.commands().front().texture.handle ==
-          2);
-    CHECK(world_backend.frame()->base_world_composition_batch.commands()[1].texture.handle == 2);
-    CHECK(world_backend.frame()->base_world_composition_batch.commands()[2].texture.handle == 1);
+    CHECK(world_backend.frame()->outputs.front().batch.commands().front().texture.handle == 2);
+    CHECK(world_backend.frame()->outputs.front().batch.commands()[1].texture.handle == 2);
+    CHECK(world_backend.frame()->outputs.front().batch.commands()[2].texture.handle == 1);
 
     animation_request.request_id = "room-animation-republish";
     animation_request.apply_sequence = 21;
@@ -2207,8 +2909,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
             std::pair<std::string, std::string>{"room-animation-republish", "applied"});
     clock.unscaled_presentation_time += std::chrono::milliseconds{25};
     world_backend.realize(clock);
-    CHECK(world_backend.frame()->base_world_composition_batch.commands().front().texture.handle ==
-          2);
+    CHECK(world_backend.frame()->outputs.front().batch.commands().front().texture.handle == 2);
 
     animation_request.request_id = "room-animation-outside-manifest";
     animation_request.apply_sequence = 22;
@@ -2216,12 +2917,10 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     CHECK_FALSE(presenter.apply(animation_request));
     CHECK(presenter.committed_owner().apply_sequence == 21);
     CHECK(last_diagnostic.find("editor_preview.manifest_asset_missing") != std::string::npos);
-    CHECK(world_backend.frame()->base_world_composition_batch.commands().front().texture.handle ==
-          2);
+    CHECK(world_backend.frame()->outputs.front().batch.commands().front().texture.handle == 2);
 
     auto obsolete_character = animated_room;
-    auto& obsolete_layer =
-        obsolete_character["world"]["persistentCharacters"][0]["visual"]["layers"][0];
+    auto& obsolete_layer = obsolete_character["world"]["cast"][0]["visual"]["layers"][0];
     obsolete_layer.erase("visual");
     obsolete_layer["spriteAssetId"] = "frame-a";
     CHECK_FALSE(core::editor::decode_editor_preview_document_text("room-preview",

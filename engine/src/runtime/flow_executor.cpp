@@ -290,53 +290,6 @@ void assign_position(FlowFrame& frame, FlowFramePosition position)
 
 } // namespace
 
-const FlowFrameId& flow_frame_id(const FlowFrame& frame) noexcept
-{
-    return std::visit([](const auto& value) -> const FlowFrameId& { return value.frame_id; },
-                      frame);
-}
-
-const ReturnDestination& flow_return_destination(const FlowFrame& frame) noexcept
-{
-    return std::visit(
-        [](const auto& value) -> const ReturnDestination& { return value.destination; }, frame);
-}
-
-FlowFramePosition flow_frame_position(const FlowFrame& frame)
-{
-    return std::visit([](const auto& value) -> FlowFramePosition { return value.position; }, frame);
-}
-
-const FlowFrameId& flow_blocker_owner(const FlowBlocker& blocker) noexcept
-{
-    return std::visit([](const auto& value) -> const FlowFrameId& { return value.owner; }, blocker);
-}
-
-AnyFlowBlockerHandle flow_blocker_handle(const FlowBlocker& blocker)
-{
-    return std::visit([](const auto& value) -> AnyFlowBlockerHandle { return value.handle; },
-                      blocker);
-}
-
-FlowBlockerKind flow_blocker_kind(const FlowBlocker& blocker) noexcept
-{
-    return std::visit(
-        [](const auto& value) {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, InputFlowBlocker>)
-                return FlowBlockerKind::Input;
-            else if constexpr (std::is_same_v<T, DurationFlowBlocker>)
-                return FlowBlockerKind::Duration;
-            else if constexpr (std::is_same_v<T, PresentationFlowBlocker>)
-                return FlowBlockerKind::Presentation;
-            else if constexpr (std::is_same_v<T, AudioFlowBlocker>)
-                return FlowBlockerKind::Audio;
-            else
-                return FlowBlockerKind::Script;
-        },
-        blocker);
-}
-
 const compiled::RoomDefinition* FlowExecutor::room_definition(const RoomId& room) const noexcept
 {
     return m_world->resolved_configuration(room);

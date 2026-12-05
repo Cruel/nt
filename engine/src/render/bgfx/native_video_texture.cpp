@@ -5,6 +5,7 @@
 #include "media/native_video_decoder.hpp"
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "render/bgfx/bgfx_shader_loader.hpp"
+#include "render/bgfx/bgfx_renderer_internal.hpp"
 
 #include <bgfx/bgfx.h>
 #include <algorithm>
@@ -115,6 +116,38 @@ public:
     {
         presented_texture = handle;
     }
+    std::shared_ptr<const assets::VideoTextureReplayPin>
+    retain_replay_page_on_owner(std::uint16_t handle) override
+    {
+        if (!surfaces)
+            return {};
+        for (std::size_t i = 0; i < surfaces->output.size(); ++i) {
+            if (!bgfx::isValid(surfaces->output[i]) ||
+                bgfx::getTexture(surfaces->output[i]).idx != handle)
+                continue;
+            auto pin = replay_pages[i].lock();
+            if (!pin) {
+                pin = std::make_shared<assets::VideoTextureReplayPin>();
+                replay_pages[i] = pin;
+            }
+            return pin;
+        }
+        return {};
+    }
+    std::optional<unsigned> upload_page() const noexcept
+    {
+        if (!surfaces || seed_only)
+            return 0;
+        for (unsigned i = 0; i < surfaces->output.size(); ++i)
+            if (bgfx::getTexture(surfaces->output[i]).idx != presented_texture &&
+                replay_pages[i].expired())
+                return i;
+        return std::nullopt;
+    }
+    bool replay_upload_available_on_owner() const noexcept override
+    {
+        return upload_page().has_value();
+    }
     std::unique_ptr<Task> create_texture_preparation_task(Request request) override;
     std::shared_ptr<assets::VideoTextureResidencyPin>
     retain_residency(const assets::AssetLease<Texture>& lease) override
@@ -146,6 +179,7 @@ public:
     const bool seed_only;
     std::uint64_t uploads = 0;
     std::uint16_t presented_texture = assets::invalid_typed_asset_handle;
+    std::array<std::weak_ptr<const assets::VideoTextureReplayPin>, 2> replay_pages;
 };
 
 std::shared_ptr<assets::VideoTextureSession> SourceFactory::create_session()
@@ -176,7 +210,7 @@ core::Result<Texture, core::Diagnostics> upload(Session& session, const Request&
              .video_source = session.factory,
              .video_session = session.shared_from_this()});
     }
-    if (next_upload_view >= 256)
+    if (next_upload_view >= native_video_view_capacity)
         return core::Result<Texture, core::Diagnostics>::failure(
             error("upload_capacity", "Per-frame media conversion view resources are exhausted."));
     if (!session.surfaces) {
@@ -206,6 +240,10 @@ core::Result<Texture, core::Diagnostics> upload(Session& session, const Request&
         session.surfaces = std::move(surfaces);
     }
     auto& surfaces = *session.surfaces;
+    const auto page = session.upload_page();
+    if (!page)
+        return core::Result<Texture, core::Diagnostics>::failure(
+            error("replay_capacity", "All video output pages are retained by presentation."));
     // Texture updates precede all draw views; repeated session updates in one bgfx frame would
     // overwrite an earlier conversion's input. WorldVideoStream admits only one pending sample.
     const std::array<const std::vector<std::uint8_t>*, 3> planes{&frame.y, &frame.u, &frame.v};
@@ -238,10 +276,7 @@ core::Result<Texture, core::Diagnostics> upload(Session& session, const Request&
     std::memcpy(indices.data, triangles.data(), sizeof(triangles));
     const auto view = next_upload_view++;
     // A discarded seek result does not release the surface still held by presentation.
-    surfaces.last_output =
-        !session.seed_only && bgfx::getTexture(surfaces.output[0]).idx == session.presented_texture
-            ? 1u
-            : 0u;
+    surfaces.last_output = *page;
     const auto output = surfaces.output[surfaces.last_output];
     bgfx::setViewName(view, "Native video YUV conversion");
     bgfx::setViewRect(view, 0, 0, frame.width, frame.height);

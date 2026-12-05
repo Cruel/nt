@@ -40,6 +40,9 @@ import { CandidateRepairEditor } from '@/editors/source/CandidateRepairEditor';
 import { EngineShaderSourceEditor } from '@/editors/source/EngineShaderSourceEditor';
 import { VerbEditor } from '@/editors/verbs/VerbEditor';
 import { RoomEditor } from '@/editors/rooms/RoomEditor';
+import { StageEditor } from '@/editors/stages/StageEditor';
+import { CompositionEditor } from '@/editors/stages/CompositionEditor';
+import { MotionTrackPresetEditor } from '@/editors/stages/MotionTrackTimeline';
 import { SceneEditor } from '@/editors/scenes/SceneEditor';
 import { TestsEditor } from '@/editors/tests/TestsEditor';
 import { TestSuiteEditor } from '@/editors/tests/TestSuiteEditor';
@@ -136,6 +139,28 @@ export const defaultEditorRegistrations: WorkbenchEditorRegistration[] = [
     component: RoomEditor,
     previewHostPolicy: 'dedicated-while-open',
     previewPersistence: 'derived',
+  },
+  {
+    type: 'stage-detail',
+    label: 'Stage',
+    icon: Layers,
+    component: StageEditor,
+    previewHostPolicy: 'dedicated-while-open',
+    previewPersistence: 'derived',
+  },
+  {
+    type: 'composition-detail',
+    label: 'Composition',
+    icon: Layers,
+    component: CompositionEditor,
+    previewHostPolicy: 'dedicated-while-open',
+    previewPersistence: 'derived',
+  },
+  {
+    type: 'motion-track-detail',
+    label: 'Motion Track',
+    icon: Clapperboard,
+    component: MotionTrackPresetEditor,
   },
   {
     type: 'interactable-detail',

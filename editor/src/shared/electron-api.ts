@@ -71,6 +71,7 @@ interface NovelTeaElectronApiContract {
   ): () => void;
   getEnginePreviewSession(projectSessionId: string): Promise<EnginePreviewSession>;
   reloadEnginePreview(projectSessionId: string): Promise<EnginePreviewSession>;
+  getBuiltinPreviewSession(scene: 'viewport-demo'): Promise<EnginePreviewSession>;
   createProject(request: CreateProjectRequest): Promise<SaveProjectResponse>;
   takePendingProjectImport(): Promise<
     import('./project-import-handoff').DesktopProjectImportRequest | null
@@ -105,9 +106,7 @@ interface NovelTeaElectronApiContract {
     expectedRevision: number,
     patches: import('../renderer/project/json-patch').JsonPatchOperation[],
     layoutCopySources?: Record<string, string>,
-  ): Promise<
-    import('../main/services/native-authoring-worker-contract').NativeAuthoringPatchResult
-  >;
+  ): Promise<import('../main/services/native-authoring-worker-contract').PatchAck>;
   /** Revisioned native logical Save. The main-owned worker resolves physical
    * owners and performs the complete transactional source write. */
   nativeProjectSaveUnit(
@@ -157,7 +156,8 @@ interface NovelTeaElectronApiContract {
   nativeProjectSemanticGraph(
     projectSessionId: string,
     expectedRevision: number,
-  ): Promise<import('../main/services/native-authoring-worker-contract').NativeSemanticGraph>;
+    knownGraphGeneration?: number,
+  ): Promise<import('../main/services/native-authoring-worker-contract').NativeSemanticGraphReply>;
   nativeProjectReconcile(
     projectSessionId: string,
     expectedRevision: number,

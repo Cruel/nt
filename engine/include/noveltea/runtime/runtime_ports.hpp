@@ -21,7 +21,8 @@
 
 namespace noveltea::core {
 class CompiledProject;
-}
+struct StageProjectionTransaction;
+} // namespace noveltea::core
 
 namespace noveltea::runtime {
 
@@ -256,7 +257,8 @@ public:
     project(const core::CompiledProject& project, const RuntimeWorld& world,
             const core::SessionState& state,
             const core::ResolvedRoomPresentation* room_presentation = nullptr,
-            const std::vector<core::SceneStageRoomPresentation>* scene_stages = nullptr) const = 0;
+            const std::vector<core::SceneStageRoomPresentation>* scene_stages = nullptr,
+            core::StageProjectionTransaction* stages = nullptr) const = 0;
 };
 
 struct PresentationAcceptance {
@@ -270,6 +272,17 @@ public:
 
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
     reconcile_snapshot(const core::RuntimePresentationSnapshot& snapshot) = 0;
+    [[nodiscard]] virtual core::Result<void, core::Diagnostics>
+    reconcile_operation_snapshot(const core::RuntimePresentationSnapshot& snapshot,
+                                 core::PresentationOperationId)
+    {
+        return reconcile_snapshot(snapshot);
+    }
+    [[nodiscard]] virtual bool
+    operation_publication_pending(core::PresentationOperationId) const noexcept
+    {
+        return false;
+    }
     [[nodiscard]] virtual core::Result<PresentationAcceptance, core::Diagnostics>
     accept(const core::PresentationOperation& operation) = 0;
     [[nodiscard]] virtual core::Result<PresentationAcceptance, core::Diagnostics>
@@ -278,6 +291,16 @@ public:
     checkpoint_status() const noexcept = 0;
     [[nodiscard]] virtual bool
     presentation_operation_active(core::PresentationOperationId) const noexcept
+    {
+        return false;
+    }
+    // Marker deliveries are consumed exactly once by the runtime, even if
+    // their finite operation has already completed on the presentation side.
+    [[nodiscard]] virtual bool composition_signal_deliveries_pending() const noexcept
+    {
+        return false;
+    }
+    [[nodiscard]] virtual bool consume_composition_marker(const core::CompositionSignalInput&)
     {
         return false;
     }

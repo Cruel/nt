@@ -1,0 +1,297 @@
+#include "noveltea/core/composition_contract.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <set>
+
+namespace noveltea::core {
+namespace {
+Result<void, Diagnostics> invalid(std::string_view path, std::string message)
+{
+    return Result<void, Diagnostics>::failure({Diagnostic{.code = "composition.contract",
+                                                          .message = std::move(message),
+                                                          .json_pointer = std::string(path)}});
+}
+
+bool numeric(CompositionInputKind kind)
+{
+    return kind == CompositionInputKind::Number || kind == CompositionInputKind::Integer;
+}
+
+bool vector(CompositionInputKind kind)
+{
+    return kind == CompositionInputKind::Vec2 || kind == CompositionInputKind::Vec3;
+}
+
+bool valid_name(const std::string& name)
+{
+    return !name.empty() && name.find_first_of("./~") == std::string::npos;
+}
+
+std::optional<Color> parse_color(std::string_view value)
+{
+    if ((value.size() != 7 && value.size() != 9) || value.front() != '#')
+        return std::nullopt;
+    unsigned channels[4]{0, 0, 0, 255};
+    for (std::size_t i = 0; i < (value.size() - 1) / 2; ++i) {
+        const auto* start = value.data() + 1 + i * 2;
+        const auto parsed = std::from_chars(start, start + 2, channels[i], 16);
+        if (parsed.ec != std::errc{} || parsed.ptr != start + 2)
+            return std::nullopt;
+    }
+    return Color::from_rgba8(channels[0], channels[1], channels[2], channels[3]);
+}
+
+CompositionValue normalized(const CompositionInputType& type, const CompositionValue& value)
+{
+    if (type.kind == CompositionInputKind::Color)
+        if (const auto* text = std::get_if<std::string>(&value))
+            return *parse_color(*text);
+    return value;
+}
+} // namespace
+
+std::string composition_pointer_child(std::string_view path, std::string_view key)
+{
+    std::string result(path);
+    result += '/';
+    for (char c : key) {
+        if (c == '~')
+            result += "~0";
+        else if (c == '/')
+            result += "~1";
+        else
+            result += c;
+    }
+    return result;
+}
+
+Result<void, Diagnostics> validate_composition_type(const CompositionInputType& type,
+                                                    std::string_view path)
+{
+    using K = CompositionInputKind;
+    if (type.kind == K::Enum) {
+        std::set<std::string> unique(type.enum_values.begin(), type.enum_values.end());
+        if (unique.empty() || unique.size() != type.enum_values.size() || unique.contains(""))
+            return invalid(composition_pointer_child(path, "values"),
+                           "Enum requires non-empty unique string values");
+    } else if (!type.enum_values.empty()) {
+        return invalid(composition_pointer_child(path, "values"), "Only enum has values");
+    }
+    if (type.kind == K::Asset) {
+        const std::set<compiled::AssetKind> unique(type.allowed_kinds.begin(),
+                                                   type.allowed_kinds.end());
+        if (unique.empty() || unique.size() != type.allowed_kinds.size() ||
+            *unique.rbegin() > compiled::AssetKind::Binary)
+            return invalid(composition_pointer_child(path, "allowedKinds"),
+                           "Asset input requires unique allowed asset kinds");
+    } else if (!type.allowed_kinds.empty()) {
+        return invalid(composition_pointer_child(path, "allowedKinds"),
+                       "Only an asset input has allowed asset kinds");
+    }
+    return Result<void, Diagnostics>::success();
+}
+
+Result<void, Diagnostics> validate_composition_value(const CompositionInputType& type,
+                                                     const CompositionValue& value,
+                                                     std::string_view path,
+                                                     const CompositionAssetKinds* assets)
+{
+    using K = CompositionInputKind;
+    const auto checked = validate_composition_type(type, path);
+    if (!checked)
+        return checked;
+    const auto finite = [](float v) { return std::isfinite(v); };
+    const auto unit = [&](float v) { return finite(v) && v >= 0 && v <= 1; };
+    bool matches = false;
+    switch (type.kind) {
+    case K::Boolean:
+        matches = std::holds_alternative<bool>(value);
+        break;
+    case K::Integer:
+        matches = std::holds_alternative<std::int64_t>(value);
+        break;
+    case K::Number:
+        matches = std::holds_alternative<std::int64_t>(value) ||
+                  (std::holds_alternative<double>(value) && std::isfinite(std::get<double>(value)));
+        break;
+    case K::String:
+        matches = std::holds_alternative<std::string>(value);
+        break;
+    case K::Enum:
+        if (const auto* v = std::get_if<std::string>(&value))
+            matches = std::ranges::find(type.enum_values, *v) != type.enum_values.end();
+        break;
+    case K::Color:
+        if (const auto* v = std::get_if<Color>(&value))
+            matches = unit(v->r) && unit(v->g) && unit(v->b) && unit(v->a);
+        else if (const auto* text = std::get_if<std::string>(&value))
+            matches = parse_color(*text).has_value();
+        break;
+    case K::Vec2:
+        if (const auto* v = std::get_if<Vec2>(&value))
+            matches = finite(v->x) && finite(v->y);
+        break;
+    case K::Vec3:
+        if (const auto* v = std::get_if<Vec3>(&value))
+            matches = finite(v->x) && finite(v->y) && finite(v->z);
+        break;
+    case K::Asset:
+        if (const auto* v = std::get_if<AssetId>(&value)) {
+            matches = true;
+            if (assets) {
+                const auto found = assets->find(*v);
+                matches = found != assets->end() &&
+                          std::ranges::find(type.allowed_kinds, found->second) !=
+                              type.allowed_kinds.end();
+            }
+        }
+        break;
+    case K::Animation:
+        matches = std::holds_alternative<AnimationId>(value);
+        break;
+    case K::Material:
+        matches = std::holds_alternative<MaterialId>(value);
+        break;
+    case K::MotionTrack:
+        matches = std::holds_alternative<MotionTrackId>(value);
+        break;
+    }
+    return matches ? Result<void, Diagnostics>::success()
+                   : invalid(path, "Value does not match the declared Composition input type");
+}
+
+Result<void, Diagnostics> validate_composition_contract(const CompositionContract& contract,
+                                                        std::string_view path,
+                                                        const CompositionAssetKinds* assets)
+{
+    for (const auto& [name, input] : contract.inputs) {
+        const auto p = composition_pointer_child(composition_pointer_child(path, "inputs"), name);
+        if (!valid_name(name))
+            return invalid(p, "Invalid Composition input name");
+        if (auto checked = validate_composition_type(input.type, p); !checked)
+            return checked;
+        if (auto checked = validate_composition_value(
+                input.type, input.default_value, composition_pointer_child(p, "default"), assets);
+            !checked)
+            return checked;
+        if (input.viewport_handle && !vector(input.type.kind))
+            return invalid(composition_pointer_child(p, "viewportHandle"),
+                           "A viewport handle requires a vector input");
+        for (const auto* hint : {&input.min, &input.max, &input.step})
+            if (*hint &&
+                ((!numeric(input.type.kind) && !vector(input.type.kind)) || !std::isfinite(**hint)))
+                return invalid(p, "Invalid numeric editor hint");
+        if ((input.min && input.max && *input.min > *input.max) || (input.step && *input.step <= 0))
+            return invalid(p, "Invalid editor hint range or step");
+    }
+    for (const auto& [name, fields] : contract.signals) {
+        const auto p = composition_pointer_child(composition_pointer_child(path, "signals"), name);
+        if (!valid_name(name))
+            return invalid(p, "Invalid Composition Signal name");
+        for (const auto& [field, type] : fields) {
+            const auto fp = composition_pointer_child(p, field);
+            if (!valid_name(field))
+                return invalid(fp, "Invalid Composition Signal field name");
+            if (auto checked = validate_composition_type(type, fp); !checked)
+                return checked;
+        }
+    }
+    return Result<void, Diagnostics>::success();
+}
+
+Result<CompositionInputs, Diagnostics>
+resolve_composition_inputs(const CompositionContract& contract, const CompositionInputs& mount,
+                           const CompositionInputs& desired, std::string_view path,
+                           const CompositionAssetKinds* assets)
+{
+    CompositionInputs result;
+    for (const auto& [name, input] : contract.inputs) {
+        if (auto checked = validate_composition_value(
+                input.type, input.default_value, composition_pointer_child(path, name), assets);
+            !checked)
+            return Result<CompositionInputs, Diagnostics>::failure(std::move(checked.error()));
+        result.emplace(name, normalized(input.type, input.default_value));
+    }
+    for (const auto* layer : {&mount, &desired}) {
+        for (const auto& [name, value] : *layer) {
+            const auto p = composition_pointer_child(path, name);
+            const auto found = contract.inputs.find(name);
+            if (found == contract.inputs.end())
+                return Result<CompositionInputs, Diagnostics>::failure(
+                    invalid(p, "Unknown Composition input").error());
+            if (auto checked = validate_composition_value(found->second.type, value, p, assets);
+                !checked)
+                return Result<CompositionInputs, Diagnostics>::failure(std::move(checked.error()));
+            result.insert_or_assign(name, normalized(found->second.type, value));
+        }
+    }
+    return Result<CompositionInputs, Diagnostics>::success(std::move(result));
+}
+
+bool composition_type_assignable(const CompositionInputType& source,
+                                 const CompositionInputType& destination)
+{
+    using K = CompositionInputKind;
+    if (source.kind == K::Integer && destination.kind == K::Number)
+        return true;
+    if (source.kind == K::Enum && destination.kind == K::String)
+        return true;
+    if (source.kind != destination.kind)
+        return false;
+    const auto subset = [](const auto& a, const auto& b) {
+        return std::ranges::all_of(
+            a, [&](const auto& v) { return std::ranges::find(b, v) != b.end(); });
+    };
+    return subset(source.enum_values, destination.enum_values) &&
+           subset(source.allowed_kinds, destination.allowed_kinds);
+}
+
+Result<CompositionInputs, Diagnostics>
+resolve_composition_signal(const CompositionContract& contract, const CompositionInputs& inputs,
+                           const CompositionSignalEmission& emission, std::string_view path,
+                           const CompositionAssetKinds* assets)
+{
+    const auto fail = [&](std::string_view p, std::string message) {
+        return Result<CompositionInputs, Diagnostics>::failure(
+            invalid(p, std::move(message)).error());
+    };
+    const auto found = contract.signals.find(emission.name);
+    if (found == contract.signals.end())
+        return fail(composition_pointer_child(path, "name"), "Unknown Composition Signal");
+    const auto payload_path = composition_pointer_child(path, "payload");
+    CompositionInputs result;
+    for (const auto& [name, source] : emission.payload) {
+        const auto p = composition_pointer_child(payload_path, name);
+        const auto field = found->second.find(name);
+        if (field == found->second.end())
+            return fail(p, "Unknown Composition Signal payload field");
+        const CompositionValue* value = std::get_if<CompositionValue>(&source);
+        if (!value) {
+            const auto& reference = std::get<CompositionInputReference>(source);
+            const auto input = contract.inputs.find(reference.input);
+            const auto effective = inputs.find(reference.input);
+            if (input == contract.inputs.end() || effective == inputs.end() ||
+                !composition_type_assignable(input->second.type, field->second))
+                return fail(composition_pointer_child(p, "input"), "Invalid signal input binding");
+            value = &effective->second;
+        }
+        if (auto checked = validate_composition_value(
+                field->second, *value,
+                composition_pointer_child(
+                    p, std::holds_alternative<CompositionValue>(source) ? "literal" : "input"),
+                assets);
+            !checked)
+            return Result<CompositionInputs, Diagnostics>::failure(std::move(checked.error()));
+        result.emplace(name, normalized(field->second, *value));
+    }
+    for (const auto& [name, type] : found->second) {
+        (void)type;
+        if (!result.contains(name))
+            return fail(composition_pointer_child(payload_path, name),
+                        "Missing Composition Signal payload field");
+    }
+    return Result<CompositionInputs, Diagnostics>::success(std::move(result));
+}
+} // namespace noveltea::core

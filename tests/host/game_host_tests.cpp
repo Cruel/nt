@@ -4,10 +4,15 @@
 #if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
 #include "core/editor_asset_profiler_service.hpp"
 #endif
+#include "noveltea/assets/asset_residency.hpp"
 #include "noveltea/assets/asset_source.hpp"
+#include "noveltea/assets/mandatory_asset_gate.hpp"
+#include "noveltea/boundary/running_game_loader.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/package_export.hpp"
+#include "noveltea/jobs/inline_job_executor.hpp"
 #include "noveltea/script/script_runtime.hpp"
+#include "noveltea/world_transition.hpp"
 #include "ui/rmlui/runtime_ui_facade_access.hpp"
 #include "ui/rmlui/runtime_ui_playback_driver.hpp"
 #include "ui/runtime_ui_lifecycle_fixture.hpp"
@@ -23,6 +28,7 @@
 #include <functional>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <type_traits>
@@ -519,6 +525,32 @@ constexpr const char* kRuntimeUiGenerationDocument = R"(
   </body>
 </rml>
 )";
+
+TEST_CASE("Package and loose gameplay load require host support for a 3D Stage")
+{
+    auto project = nlohmann::json::parse(minimal_compiled_project_fixture());
+    project["stages"] = nlohmann::json::parse(
+        R"([{"id":"world","space":"world-3d","nodes":[
+             {"id":"camera","camera":{"projection":"perspective-3d"}}
+        ]}])");
+    const auto gameplay = project.dump();
+    const auto source = runtime_package_source(gameplay);
+    const auto package = runtime::resolve_running_game_package_source(source, "game.ntpkg");
+    REQUIRE_FALSE(package);
+    CHECK(package.error().front().code == "content.compiled_feature_unsupported");
+
+    auto loose_source = std::make_shared<assets::MemoryAssetSource>();
+    loose_source->add("project:/game.json", assets::AssetBytes(gameplay.begin(), gameplay.end()));
+    assets::AssetManager assets;
+    assets.mount("project", std::move(loose_source));
+    const auto loose = runtime::resolve_running_game_source(assets, "project:/game.json");
+    REQUIRE_FALSE(loose);
+    CHECK(loose.error().front().code == "content.compiled_feature_unsupported");
+
+    const std::set<std::string> features{"spatial-3d"};
+    CHECK(runtime::resolve_running_game_package_source(source, "game.ntpkg", {}, features));
+    CHECK(runtime::resolve_running_game_source(assets, "project:/game.json", {}, features));
+}
 
 TEST_CASE("GameHost owns runtime integration state and borrows explicit host dependencies")
 {
@@ -1644,7 +1676,9 @@ TEST_CASE("GameHost rolls back when initial predecessor realization fails")
     const auto previous_session_generation = host.session_generation();
     const auto previous_backend_generation = host.backend_generation();
 
-    const auto failing_backend = [](const core::RuntimePresentationSnapshot&) {
+    const auto failing_backend = [](const core::RuntimePresentationSnapshot&,
+                                    const RuntimePresentationBridge::SnapshotAdmission&,
+                                    const core::CoordinatedOperationDelivery*) {
         return core::Result<void, core::Diagnostics>::failure(
             {{.code = "host.test_predecessor_realization_failed",
               .message = "Exact predecessor realization failed for test"}});
@@ -2453,6 +2487,287 @@ TEST_CASE("GameHost suspend backend reset and shutdown ordering is idempotent")
     CHECK(host.session_generation() == final_session);
     CHECK(host.backend_generation() == final_backend);
     CHECK(host.project_script_runtime() == nullptr);
+}
+
+TEST_CASE("GameHost backend reset cancels a pending deferred publication instead of committing it")
+{
+    jobs::InlineJobExecutor executor;
+    struct ExecutorShutdown {
+        jobs::InlineJobExecutor& exec;
+        ~ExecutorShutdown() { exec.begin_shutdown(); }
+    } shutdown_guard{executor};
+    assets::AssetManager assets;
+    auto residency = std::make_shared<assets::AssetResidencyManager>(assets::ResidencyBudget{
+        .source_bytes = 64 * 1024 * 1024,
+        .prepared_cpu_bytes = 64 * 1024 * 1024,
+        .gpu_bytes = 64 * 1024 * 1024,
+        .audio_bytes = 64 * 1024 * 1024,
+        .temporary_bytes = 64 * 1024 * 1024,
+    });
+    REQUIRE(assets.configure_async_requests(executor, residency));
+
+    auto project = nlohmann::json::parse(navigable_compiled_project_fixture(), nullptr, false);
+    REQUIRE_FALSE(project.is_discarded());
+    project["definitions"]["rooms"][0]["exits"][0]["transition"] = {
+        {"color", "#000000"}, {"durationMs", 250}, {"kind", "fade"}, {"skippable", true}};
+    const auto fixture = project.dump();
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    project_assets->add("navigable.json", assets::AssetBytes(fixture.begin(), fixture.end()),
+                        "game-host-reset-pending-test");
+    assets.mount("project", project_assets);
+
+    FakeScriptInvocationPort scripts;
+    script::ScriptRuntime script_certifier;
+    REQUIRE(script_certifier.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    AudioSystem audio;
+    core::RuntimeClock runtime_clock;
+    GameHostHostValues host_values;
+    FakeSystemLayoutHost system_layout_host;
+
+    class AcceptingTransitionBackend final : public PresentationTransitionBackend {
+    public:
+        core::Result<void, core::Diagnostics>
+        realize(const core::CoordinatedOperationDelivery& delivery) override
+        {
+            m_acks.push_back({delivery.metadata.operation, delivery.metadata.sequence,
+                              delivery.metadata.owner, core::BackendOperationRunning{}});
+            return core::Result<void, core::Diagnostics>::success();
+        }
+        void reset(core::PresentationCancellationReason) override { m_acks.clear(); }
+        void advance(const core::RuntimeClockUpdate&) override {}
+        void snap_to_target(core::PresentationOperationRef) override {}
+        void fail_active(core::Diagnostic) override {}
+        void fail_operation(core::PresentationOperationRef, core::Diagnostic) override {}
+        std::vector<core::BackendOperationAcknowledgement> take_acknowledgements() override
+        {
+            auto acks = std::move(m_acks);
+            m_acks.clear();
+            return acks;
+        }
+        std::vector<CharacterGestureCueCrossing> take_gesture_cues() override { return {}; }
+        const std::optional<WorldTransitionRenderState>& render_state() const noexcept override
+        {
+            return m_render_state;
+        }
+        std::vector<LayoutTransitionRenderState> layout_render_states() const override
+        {
+            return {};
+        }
+        std::vector<core::PresentationSnapshotRevision> active_revisions() const override
+        {
+            return {};
+        }
+
+    private:
+        std::vector<core::BackendOperationAcknowledgement> m_acks;
+        std::optional<WorldTransitionRenderState> m_render_state;
+    } world_transitions;
+
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = runtime_clock,
+                   .host_values = host_values,
+                   .system_layout_host = system_layout_host,
+                   .world_transitions = &world_transitions,
+                   .script_certifier = script_certifier,
+                   .diagnostic_sink = {}});
+
+    assets::MandatoryAssetGate gate(assets);
+    GameHostLoadHooks hooks;
+    hooks.commit_candidate_resources = [&](const runtime::RunningGame& candidate,
+                                           const runtime::RuntimePublication&) {
+        auto bound = gate.bind_package_on_owner(candidate.package(), "glsl-330",
+                                                assets.source_generation_on_owner(), "en");
+        if (!bound)
+            return core::Result<void, core::Diagnostics>::failure({std::move(bound).error()});
+        host.runtime_presentation().bind_mandatory_asset_gate(&gate);
+        return core::Result<void, core::Diagnostics>::success();
+    };
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/navigable.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = false,
+                                        .stop_runtime_after_load = false},
+                                       hooks));
+    REQUIRE(host.flush_runtime_presentation());
+    REQUIRE(host.runtime_publication());
+    REQUIRE(host.runtime_publication()->gameplay_ui.room);
+    CHECK(host.runtime_publication()->gameplay_ui.room->room.text() == "start");
+    const auto initial_revision = host.runtime_publication()->revision;
+
+    // Advance defers presentation flush, leaving the navigation candidate pending admission.
+    // The trailing AdvanceTimeInput is blocked by the pending mandatory publication.
+    const auto exit_id = core::RoomExitId::create("north-exit");
+    REQUIRE(exit_id);
+    host.enqueue_runtime_input(core::RuntimeInputMessage{core::NavigateRoomInput{exit_id.value()}});
+    const auto frame = runtime_clock.advance(0.016, false, false);
+    REQUIRE(frame);
+    (void)host.advance({.frame_clock = *frame.value_if(),
+                        .effective_gameplay_pause = {},
+                        .runtime_input_admitted = true});
+    REQUIRE(host.runtime_presentation().mandatory_assets_pending());
+    CHECK(host.runtime_publication()->revision == initial_revision);
+
+    REQUIRE(host.begin_backend_reset());
+    REQUIRE(host.finish_backend_reset());
+
+    REQUIRE(host.runtime_publication());
+    CHECK(host.runtime_publication()->revision == initial_revision);
+    REQUIRE(host.runtime_publication()->gameplay_ui.room);
+    CHECK(host.runtime_publication()->gameplay_ui.room->room.text() == "start");
+    REQUIRE(host.running_game());
+    CHECK(std::get<core::RoomMode>(host.running_game()->session().presentation_state().mode())
+              .room.text() == "start");
+    CHECK_FALSE(host.running_game()->session().presentation_state().blocker());
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    auto saved = host.submit_runtime_input(core::RuntimeInputMessage{core::SaveRuntimeInput{slot}});
+    CHECK(saved.accepted());
+
+    // Retrying the same navigation after backend reset must succeed cleanly.
+    auto retried = host.submit_runtime_input(
+        core::RuntimeInputMessage{core::NavigateRoomInput{exit_id.value()}});
+    CHECK(retried.accepted());
+    REQUIRE(host.runtime_publication()->gameplay_ui.room);
+    CHECK(host.runtime_publication()->gameplay_ui.room->room.text() == "hall");
+    host.runtime_presentation().bind_mandatory_asset_gate(nullptr);
+    gate.clear_package_on_owner();
+}
+
+TEST_CASE("GameHost rejected startup finite operation rolls back without deadlocking Flow")
+{
+    jobs::InlineJobExecutor executor;
+    struct ExecutorShutdown {
+        jobs::InlineJobExecutor& exec;
+        ~ExecutorShutdown() { exec.begin_shutdown(); }
+    } shutdown_guard{executor};
+    assets::AssetManager assets;
+    auto residency = std::make_shared<assets::AssetResidencyManager>(assets::ResidencyBudget{
+        .source_bytes = 64 * 1024 * 1024,
+        .prepared_cpu_bytes = 64 * 1024 * 1024,
+        .gpu_bytes = 64 * 1024 * 1024,
+        .audio_bytes = 64 * 1024 * 1024,
+        .temporary_bytes = 64 * 1024 * 1024,
+    });
+    REQUIRE(assets.configure_async_requests(executor, residency));
+
+    auto project = nlohmann::json::parse(minimal_compiled_project_fixture(), nullptr, false);
+    REQUIRE_FALSE(project.is_discarded());
+    project["definitions"]["scenes"].push_back(
+        {{"displayName", {{"markup", "plain"}, {"source", {{"kind", "message"}, {"id", 1}}}}},
+         {"id", "startup-transition"},
+         {"inputs", nlohmann::json::array()},
+         {"outcomes", nlohmann::json::array()},
+         {"program",
+          {{"events",
+            nlohmann::json::array(
+                {{{"completionDependencies", nlohmann::json::array()},
+                  {"id", "startup-fade"},
+                  {"instruction",
+                   {{"children", nlohmann::json::array({{{"asset", nullptr},
+                                                         {"color", "#000000"},
+                                                         {"fit", "cover"},
+                                                         {"id", "startup-background"},
+                                                         {"kind", "set-background"},
+                                                         {"material", nullptr}}})},
+                    {"color", "#000000"},
+                    {"durationMs", 250},
+                    {"id", "startup-fade"},
+                    {"kind", "transition-group"},
+                    {"owner", "invocation"},
+                    {"skippable", true},
+                    {"transitionKind", "fade"},
+                    {"waitForCompletion", true}}},
+                  {"timeline", {{"durationMs", 0}, {"startMs", 0}, {"trackId", "main"}}}}})}}},
+         {"stage",
+          {{"background",
+            {{"asset", nullptr}, {"color", "#101010"}, {"fit", "cover"}, {"material", nullptr}}},
+           {"kind", "blank"},
+           {"layout", nullptr}}},
+         {"terminal", {{"kind", "complete-game"}}}});
+    project["entrypoint"] = {{"kind", "scene"},
+                             {"scene", {{"id", "startup-transition"}, {"kind", "scene"}}}};
+    const auto fixture = project.dump();
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    project_assets->add("startup-transition.json",
+                        assets::AssetBytes(fixture.begin(), fixture.end()),
+                        "game-host-startup-op-reject-test");
+    assets.mount("project", project_assets);
+
+    FakeScriptInvocationPort scripts;
+    script::ScriptRuntime script_certifier;
+    REQUIRE(script_certifier.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    AudioSystem audio;
+    core::RuntimeClock runtime_clock;
+    GameHostHostValues host_values;
+    FakeSystemLayoutHost system_layout_host;
+
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = runtime_clock,
+                   .host_values = host_values,
+                   .system_layout_host = system_layout_host,
+                   .world_transitions = nullptr,
+                   .script_certifier = script_certifier,
+                   .diagnostic_sink = {}});
+
+    assets::MandatoryAssetGate gate(assets);
+    bool reject_candidate = false;
+    REQUIRE(host.runtime_presentation().bind_snapshot_backend(
+        [&](const core::RuntimePresentationSnapshot&,
+            const RuntimePresentationBridge::SnapshotAdmission&,
+            const core::CoordinatedOperationDelivery*) {
+            if (reject_candidate) {
+                return core::Result<void, core::Diagnostics>::failure(
+                    {{.code = "host.test_startup_candidate_rejected",
+                      .message = "Startup candidate rejected for test"}});
+            }
+            return core::Result<void, core::Diagnostics>::success();
+        }));
+    GameHostLoadHooks hooks;
+    hooks.commit_candidate_resources = [&](const runtime::RunningGame& candidate,
+                                           const runtime::RuntimePublication&) {
+        auto bound = gate.bind_package_on_owner(candidate.package(), "glsl-330",
+                                                assets.source_generation_on_owner(), "en");
+        if (!bound)
+            return core::Result<void, core::Diagnostics>::failure({std::move(bound).error()});
+        host.runtime_presentation().bind_mandatory_asset_gate(&gate);
+        return core::Result<void, core::Diagnostics>::success();
+    };
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/startup-transition.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = false,
+                                        .stop_runtime_after_load = false},
+                                       hooks));
+    REQUIRE(host.runtime_presentation().mandatory_assets_pending());
+
+    reject_candidate = true;
+    core::Diagnostics flush_diagnostics;
+    CHECK_FALSE(host.flush_runtime_presentation(&flush_diagnostics));
+    REQUIRE_FALSE(flush_diagnostics.empty());
+    REQUIRE(host.running_game());
+    CHECK_FALSE(host.running_game()->session().presentation_state().blocker());
+
+    // Once the candidate backend recovers, advancing time must progress Flow rather than deadlock.
+    reject_candidate = false;
+    auto resumed = host.submit_runtime_input(
+        core::RuntimeInputMessage{core::AdvanceTimeInput{std::chrono::milliseconds{0}}});
+    CHECK(resumed.accepted());
+    CHECK(host.running_game()->session().presentation_state().blocker().has_value());
+    host.runtime_presentation().bind_mandatory_asset_gate(nullptr);
+    gate.clear_package_on_owner();
 }
 
 } // namespace

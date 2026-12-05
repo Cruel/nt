@@ -938,6 +938,9 @@ The #522 manual acceptance cases remain separate and open.
 - Closing a non-final duplicate view does not prompt for shared save-unit dirtiness alone. A
   tab-local dirty draft still requires resolution before that visual view can close. Closing the
   final dirty view uses the shared Save / Don't Save / Cancel dialog for the logical save unit.
+  Identical tab-close requests share one pending speculative-gesture flush.
+  Deferred close requests resume only within their originating Project instance;
+  a failed flush does not close the requested views.
 
 In native editor sessions, metadata-only persistence uses
 `main/services/project-editor-metadata-service.ts` directly. It validates only the editor-state
@@ -962,6 +965,14 @@ Quarantine uses exclusive same-directory hard-link publication before unlinking 
 entry; linked/unsafe recovery files or directories and failed archive operations remain explicit
 non-destructive errors rather than being ignored. Reopening a replacement healthy checkpoint does
 not create another archive or repeat a warning.
+
+Ordinary native Patch acknowledgments update the resident owner table and dirty
+owner index incrementally. Checkpoint capture reuses detached immutable evidence
+for untouched owners, retains exact native tombstone revisions, and captures its
+working-source publication snapshot at the same revision before persistence.
+The atomic checkpoint write and fsync still complete before the editor receives
+an accepted mutation acknowledgment; the smaller transport is not a weaker
+durability contract.
 
 Native Project Copy As copies the saved source bytes and preserves an independently acknowledged,
 unsaved native recovery checkpoint in `.noveltea/editor/native-dirty-state.json`. The checkpoint is

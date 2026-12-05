@@ -1,6 +1,6 @@
 # Replace specialized world presentation families with a unified spatial Stage runtime
 
-Status: proposed (Phase 1 spatial foundation).
+Status: accepted (Phase 1 spatial foundation; 2026-12-02, #664).
 
 ## Decision
 

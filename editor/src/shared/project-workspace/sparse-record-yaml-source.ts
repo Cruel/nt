@@ -21,6 +21,9 @@ export type SparseRecordFamily =
   | 'animations'
   | 'materials'
   | 'rooms'
+  | 'stages'
+  | 'compositions'
+  | 'motion-tracks'
   | 'maps'
   | 'characters'
   | 'interactables'
@@ -54,6 +57,9 @@ const defaults: Record<ConversionFamily, Readonly<Record<string, unknown>>> = {
   assets: {},
   animations: {},
   materials: {},
+  stages: {},
+  compositions: {},
+  'motion-tracks': {},
   rooms: {
     'data.background': room.background,
     'data.description': room.description,
@@ -566,6 +572,9 @@ function convert(
           animations: 'animation',
           materials: 'material',
           rooms: 'room',
+          stages: 'stage',
+          compositions: 'composition',
+          'motion-tracks': 'motion-track',
           maps: 'map',
           characters: 'character',
           interactables: 'interactable',

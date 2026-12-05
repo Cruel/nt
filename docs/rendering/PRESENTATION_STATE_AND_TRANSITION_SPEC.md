@@ -210,15 +210,16 @@ Compiled definitions
         -> world renderer / RmlUi / audio realization
 ```
 
-Finite operations use the same published target:
+Finite operations bind the settled source and the staged target:
 
 ```text
 settled source publication
-    -> validate and commit desired target
-    -> publish target revision
-    -> accept typed operation bound to source and target revisions
-    -> realize, replace, skip, complete, cancel, or fail
-    -> converge to target publication
+    -> stage target state and bind the typed operation to exact revisions
+    -> accept the operation for deferred admission
+    -> prepare assets, Stage, Layouts and the finite effect
+    -> commit leases and publish the admitted target and operation
+    -> settle checkpoint eligibility and resume authored execution
+    -> progress, replace, skip, complete, cancel, or fail
 ```
 
 The coordinator does not calculate gameplay state. The renderer does not infer operations from a
@@ -860,10 +861,17 @@ domain values, clocks, durations, target keys, source/target publication revisio
 completion ownership, and checkpoint class derivation. They contain no JSON, callback, renderer,
 RmlUi, or backend object.
 
-The runtime stages the complete target, reconciles its immutable
-snapshot synchronously, accepts the revision-bound operation, and only then settles checkpoint
-eligibility. A failed target reconciliation or precommit acceptance restores the staged source;
-accepted disposable work creates no barrier, while accepted causal work is visible to settlement.
+The runtime stages the complete target and submits its immutable snapshot for deferred admission.
+The coordinator accepts the revision-bound request while the host can still be preparing mandatory
+assets. The host prepares Stage geometry and render targets, hidden Layout documents and their final
+contexts, and the operation's exact endpoints. It validates visibility, ordering, retirement, and
+any producer and transition reservations before committing candidate leases. Successful admission
+allows the backend to replace playback, publish Layouts and Stage, and transfer input ownership.
+A rejection discards the candidate, restores the source desired state and occurrence registry,
+and settles a typed failure. The prior Stage, documents, pointer capture, leases, and playback
+remain live through that rejection. Checkpoint settlement waits on pending publication. An admitted
+causal operation continues to block checkpoint replacement until its exact terminal acknowledgement.
+An admitted disposable operation adds no causal barrier.
 Scene groups, standalone finite changes, and Room navigation all use this transaction seam without
 sharing semantic target types or Flow completion ownership. Renderer realization remains a backend
 responsibility.
@@ -921,9 +929,10 @@ committed.
 
 The live runtime implements this ordering with an exact prepared-target commit. It does not rederive
 the target visit through the baseline `commit_room_entry()` helper. Source current-Room records are
-removed and target Room overlays/world presentation are published in the same logical commit before
-operation acceptance. Precommit failure retains the source; postcommit backend failure retains the
-target and faults the navigation Flow.
+removed and target Room overlays and world presentation publish in the same logical commit when
+the revision-bound operation is admitted. A precommit failure retains the source and returns
+control to Exploration. A backend failure after publication retains the target and faults the
+navigation Flow.
 
 A `Cut` navigation completes synchronously. A future deliberately nonblocking teleport operation
 would require a separate typed contract; it is not inferred by `wait=false` on ordinary Room
@@ -941,7 +950,7 @@ They remain intact during condition evaluation, before hooks, and failed navigat
 An animated background change operates on the typed background target domain. The initial animated
 kind is cross-fade. Immediate `none`/`cut` changes require zero duration and allocate no lifecycle.
 
-The desired target is committed before the finite operation is accepted.
+The desired target publishes with admission of the finite operation.
 
 ### Actor interpolation
 
@@ -1022,11 +1031,11 @@ direct mutation of runtime blockers or checkpoint status.
 
 Every emitted finite desired-state operation forms an outer runtime publication boundary:
 
-1. commit the desired target;
-2. publish and reconcile its target snapshot;
-3. accept and deliver the operation;
-4. register any causal barrier;
-5. only then allow later authored instructions to execute.
+1. Stage the desired target and immutable snapshot while retaining the source for rollback.
+2. Accept the exact revision-bound operation and suspend settlement while assets or backend admission are pending.
+3. Prepare all mandatory leases, Stage and Layout realization, and operation-specific reservations.
+4. Commit the leases and publish the target, replacing prior same-target playback only after admission succeeds.
+5. Settle checkpoint eligibility against the admitted operation and then allow later authored execution.
 
 This applies to non-awaited operations as well. It prevents ordered operations from collapsing into a
 later unrelated snapshot.
@@ -1385,8 +1394,8 @@ retained concept for auditability.
 | Current concept | Final disposition |
 | --- | --- |
 | `PresentationCoordinator` lifecycle, sequencing, barrier status | Retained and extended to the final typed operations/targets. |
-| `RuntimePresentationSnapshotPublisher` | Retained as the publication role with complete snapshot content and coherent revision integration. |
-| `PresentationActor` keyed by `ActorSlotKey` | Replaced with generalized `ActorPresentationKey`. |
+| `RuntimePresentationSnapshotPublisher` | Removed; RuntimeSession owns revision integration and transactionally commits the mounted Stage graph. |
+| `PresentationActor` keyed by `ActorSlotKey` | Character authoring lowers through generalized `ActorPresentationKey` to mounted Stage Nodes and semantic bindings; no Actor-family realization snapshot is published. |
 | Separate `PresentationRoomOverlay` | Replaced by normal mounted Layout records. |
 | `PresentationLayoutSlot` and `SessionState::m_layouts` as general gameplay Layout state | Replaced by stable scoped mounted-instance records; reserved authoring shorthands lower to typed keys. |
 | One `PresentationAudioChannel` per channel | Replaced by desired-loop instances plus transient playback operations. |

@@ -1,8 +1,21 @@
 import { z } from 'zod';
+import { compiledMotionTrackSchema } from './authoring-motion-tracks';
+import {
+  compositionBindingsSchema,
+  compiledCompositionSchemas,
+  compositionSignalsSchema,
+} from './authoring-composition-contract';
 import { entityIdSchema, layoutContractIdSchema } from './authoring-common';
 import { imageSamplingValues } from './authoring-assets';
 import { motionPlaybackPolicySchema, animationMarkerSchema } from './authoring-animations';
 import { MAX_REFERENCE_RESOLUTION_DIMENSION } from './project-display-contract';
+import {
+  spatialCameraSchema,
+  reactiveDriverSchema,
+  spatialGridMeshSchema,
+  spatialOutputSchema,
+  spatialTransformSchema,
+} from './authoring-spatial';
 
 /**
  * The sole gameplay JSON contract for the native decoder. This is
@@ -10,7 +23,7 @@ import { MAX_REFERENCE_RESOLUTION_DIMENSION } from './project-display-contract';
  */
 export const COMPILED_PROJECT_SCHEMA = 'noveltea.compiled.project' as const;
 export const COMPILED_PROJECT_FORMAT_VERSION = 1 as const;
-export const COMPILED_PROJECT_SAVE_CONTRACT_PATTERN = /^sc1:[0-9a-f]{32}$/u;
+export const COMPILED_PROJECT_SAVE_CONTRACT_PATTERN = /^sc2:[0-9a-f]{32}$/u;
 
 const strict = <Shape extends z.ZodRawShape>(shape: Shape) => z.object(shape).strict();
 const id = entityIdSchema;
@@ -1853,6 +1866,30 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
   }),
   strict({
     ...sceneInstructionCommon,
+    kind: z.literal('wait-composition-signal'),
+    owner: z.enum(['invocation', 'active-room']),
+    target: z.discriminatedUnion('kind', [
+      strict({
+        kind: z.literal('instance'),
+        slotId: id,
+        address: strict({
+          compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+          terminal: z.array(id).min(1).max(128),
+        }),
+      }),
+      strict({
+        kind: z.literal('composition'),
+        composition: strict({ kind: z.literal('composition'), id }),
+      }),
+    ]),
+    signalId: z
+      .string()
+      .min(1)
+      .regex(/^[^./~]+$/u),
+    skippable: z.boolean(),
+  }),
+  strict({
+    ...sceneInstructionCommon,
     branches: z.array(strict({ condition: compiledConditionSchema, id, targetInstructionId: id })),
     fallbackInstructionId: id,
     kind: z.literal('conditional-branch'),
@@ -1915,6 +1952,67 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     order: z.number().int(),
     clock: z.enum(['gameplay', 'unscaled-presentation']),
   }),
+  strict({
+    ...sceneInstructionCommon,
+    kind: z.literal('set-composition-inputs'),
+    owner: z.enum(['invocation', 'active-room']),
+    target: strict({
+      slotId: id,
+      address: strict({
+        compositionInstances: z.array(z.array(id).min(1)).max(0),
+        terminal: z.array(id).min(1).max(128),
+      }),
+    }),
+    set: compiledCompositionSchemas.values,
+    clear: z.array(z.string().min(1)),
+    resetAll: z.boolean(),
+  }),
+  z.discriminatedUnion('mode', [
+    strict({
+      ...sceneInstructionCommon,
+      kind: z.literal('stage-motion'),
+      owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+      target: strict({
+        slotId: id,
+        address: strict({
+          compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+          terminal: z.array(id).min(1).max(128),
+        }),
+      }),
+      mode: z.literal('ambient'),
+      action: z.enum(['set', 'disable', 'clear']),
+      track: z
+        .discriminatedUnion('kind', [
+          strict({ kind: z.literal('record'), id }),
+          strict({ kind: z.literal('inline'), id }),
+        ])
+        .nullable(),
+      enabled: z.boolean(),
+      playbackRate: finiteNumber.positive().max(64),
+    }),
+    strict({
+      ...sceneInstructionCommon,
+      kind: z.literal('stage-motion'),
+      owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+      target: strict({
+        slotId: id,
+        address: strict({
+          compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+          terminal: z.array(id).min(1).max(128),
+        }),
+      }),
+      mode: z.literal('once'),
+      track: z.discriminatedUnion('kind', [
+        strict({ kind: z.literal('record'), id }),
+        strict({ kind: z.literal('inline'), id }),
+      ]),
+      persistence: z.enum(['commit', 'transient']),
+      await: z.boolean(),
+      skippable: z.boolean(),
+      clock: z.enum(['gameplay', 'unscaled']),
+      playbackRate: finiteNumber.positive().max(64),
+    }),
+  ]),
   strict({
     ...sceneInstructionCommon,
     children: z.array(transitionGroupChildSchema).min(1),
@@ -2632,7 +2730,126 @@ export const compiledDiagnosticSchema = strict({
   sortKey: strict({ code: z.string(), jsonPointer: z.string(), sourcePath: z.string() }),
 });
 
+const spatialMaterialApplicationSchema = strict({
+  material: materialReferenceSchema,
+  parameters: z.array(compiledMaterialApplicationParameterOverrideSchema),
+  textures: z.array(compiledMaterialApplicationTextureOverrideSchema),
+});
+const spatialRectSchema = strict({
+  x: finiteNumber,
+  y: finiteNumber,
+  width: positiveFiniteNumber,
+  height: positiveFiniteNumber,
+});
+const spatialVec3Schema = z.tuple([finiteNumber, finiteNumber, finiteNumber]);
+const stageNodeWireFields = strict({
+  id,
+  transform: spatialTransformSchema.optional(),
+  visible: z.boolean().optional(),
+  bounds: spatialRectSchema.optional(),
+  zpos: finiteNumber.optional(),
+  zzoom: z.boolean().optional(),
+  flatten: z.boolean().optional(),
+  gridMesh: spatialGridMeshSchema.optional(),
+  flattenMaterialApplication: spatialMaterialApplicationSchema.optional(),
+  visual: compiledVisualSchema.optional(),
+  materialApplication: spatialMaterialApplicationSchema.optional(),
+  mesh: strict({
+    primitive: z.enum(['box', 'plane']),
+    size: z.tuple([positiveFiniteNumber, positiveFiniteNumber, positiveFiniteNumber]).optional(),
+    texture: assetReferenceSchema.optional(),
+    materialApplication: spatialMaterialApplicationSchema.optional(),
+    transparent: z.boolean().optional(),
+  }).optional(),
+  camera: spatialCameraSchema.optional(),
+  inputRegion: strict({
+    shape: z.enum(['bounds', 'rect', 'box']),
+    rect: spatialRectSchema.optional(),
+    minimum: spatialVec3Schema.optional(),
+    maximum: spatialVec3Schema.optional(),
+    alphaMask: assetReferenceSchema.optional(),
+    alphaThreshold: finiteNumber.min(0).max(1).optional(),
+    sampleVisualAlpha: z.boolean().optional(),
+    signal: compiledCompositionSchemas.emission.optional(),
+    target: z
+      .discriminatedUnion('kind', [
+        strict({ kind: z.literal('feature'), room: roomReferenceSchema, feature: id }),
+        strict({ kind: z.literal('exit'), room: roomReferenceSchema, exit: id }),
+      ])
+      .optional(),
+  }).optional(),
+  layoutSurface: strict({
+    layout: layoutReferenceSchema,
+    surface: id,
+    materialApplication: spatialMaterialApplicationSchema.optional(),
+  }).optional(),
+  composition: typedReference('composition').optional(),
+  inputs: compiledCompositionSchemas.values.optional(),
+  bindings: compositionBindingsSchema.optional(),
+  motion: strict({
+    track: typedReference('motion-track'),
+    playbackRate: positiveFiniteNumber.max(64).optional(),
+    enabled: z.boolean().optional(),
+  }).optional(),
+  reactiveDrivers: z.array(reactiveDriverSchema).max(64).optional(),
+});
+export type StageNodeWire = z.infer<typeof stageNodeWireFields> & { children?: StageNodeWire[] };
+const stageNodeWireSchema: z.ZodType<StageNodeWire> = z.lazy(() =>
+  stageNodeWireFields.extend({ children: z.array(stageNodeWireSchema).optional() }),
+);
 export const compiledProjectWireSchema = strict({
+  stages: z
+    .array(
+      strict({
+        id,
+        space: z.enum(['canvas-2d', 'world-3d']),
+        nodes: z.array(stageNodeWireSchema),
+        outputs: z.array(spatialOutputSchema).optional(),
+        motionTracks: z.array(compiledMotionTrackSchema).optional(),
+      }),
+    )
+    .optional(),
+  compositions: z
+    .array(
+      strict({
+        id,
+        nodes: z.array(stageNodeWireSchema),
+        motionTracks: z.array(compiledMotionTrackSchema).optional(),
+        inputs: compiledCompositionSchemas.inputs.optional(),
+        signals: compositionSignalsSchema.optional(),
+      }),
+    )
+    .optional(),
+  motionTracks: z.array(compiledMotionTrackSchema).optional(),
+  roomStageMounts: z
+    .record(
+      id,
+      z.array(
+        strict({
+          slotId: id,
+          stage: typedReference('stage'),
+          signalBindings: z
+            .array(
+              strict({
+                instance: strict({
+                  compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+                  terminal: z.array(id).min(1).max(128),
+                }),
+                signalId: z
+                  .string()
+                  .min(1)
+                  .regex(/^[^./~]+$/u),
+                target: z.discriminatedUnion('kind', [
+                  strict({ kind: z.literal('feature'), id }),
+                  strict({ kind: z.literal('exit'), id }),
+                ]),
+              }),
+            )
+            .optional(),
+        }),
+      ),
+    )
+    .optional(),
   archetypes: z.array(archetypeDefinitionSchema),
   definitions: strict({
     characters: z.array(characterDefinitionSchema),
@@ -2867,7 +3084,7 @@ function fnv1a32(value: string, seed: number): string {
  * deliberately excluded; persistent declarations, executable checkpoint-addressable definitions,
  * Bootstrap/module code, and referenced resource identities are included.
  */
-export function computeCompiledProjectSaveContract(project: CompiledProjectWire): `sc1:${string}` {
+export function computeCompiledProjectSaveContract(project: CompiledProjectWire): `sc2:${string}` {
   const projection: CanonicalJson = {
     bootstrapModule: project.bootstrapModule as CanonicalJson,
     archetypes: project.archetypes as CanonicalJson,
@@ -2901,12 +3118,38 @@ export function computeCompiledProjectSaveContract(project: CompiledProjectWire)
       scripts: project.resources.scripts as CanonicalJson,
     },
     traits: project.traits as CanonicalJson,
+    ...(project.stages !== undefined
+      ? {
+          stages: project.stages.map(({ motionTracks, ...stage }) => ({
+            ...stage,
+            ...(motionTracks?.length ? { motionTracks } : {}),
+          })) as CanonicalJson,
+        }
+      : {}),
+    ...(project.compositions !== undefined
+      ? {
+          compositions: project.compositions.map(
+            ({ motionTracks, inputs, signals, ...composition }) => ({
+              ...composition,
+              ...(motionTracks?.length ? { motionTracks } : {}),
+              ...(inputs && Object.keys(inputs).length ? { inputs } : {}),
+              ...(signals && Object.keys(signals).length ? { signals } : {}),
+            }),
+          ) as CanonicalJson,
+        }
+      : {}),
+    ...(project.motionTracks?.length
+      ? { motionTracks: project.motionTracks as CanonicalJson }
+      : {}),
+    ...(project.roomStageMounts !== undefined
+      ? { roomStageMounts: project.roomStageMounts as CanonicalJson }
+      : {}),
   };
   const canonical = JSON.stringify(canonicalizeJson(projection));
   const digest = [2166136261, 2246822507, 3266489909, 668265263]
     .map((seed) => fnv1a32(canonical, seed))
     .join('');
-  return `sc1:${digest}`;
+  return `sc2:${digest}`;
 }
 
 /**

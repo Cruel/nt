@@ -92,8 +92,10 @@ Json references(const Json& source)
               std::pair{"interactableDefinitions", "interactable-definition"},
               std::pair{"verbs", "verb"}, std::pair{"traits", "trait"},
               std::pair{"materials", "material"}, std::pair{"assets", "asset"},
-              std::pair{"layouts", "layout"}, std::pair{"archetypes", "archetype"},
-              std::pair{"variables", "property"}, std::pair{"scripts", "script"}})
+              std::pair{"animations", "animation"}, std::pair{"motion-tracks", "motion-track"},
+              std::pair{"compositions", "composition"}, std::pair{"layouts", "layout"},
+              std::pair{"archetypes", "archetype"}, std::pair{"variables", "property"},
+              std::pair{"scripts", "script"}})
             if (collection == name)
                 return ref(source, kind);
         throw std::runtime_error("Unsupported normalized reference collection '" + collection +
@@ -411,8 +413,9 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
         result.update(fields(step, {"source", "mayYield", "autosaveSafePoint"}));
     } else if (type == "wait") {
         const auto kind = str(step, "waitKind");
-        const std::set<std::string> kinds = {"duration",  "input", "condition",
-                                             "operation", "audio", "layout-signal"};
+        const std::set<std::string> kinds = {"duration",          "input", "condition",
+                                             "operation",         "audio", "layout-signal",
+                                             "composition-signal"};
         if (!kinds.contains(kind))
             throw std::runtime_error("Unsupported Scene wait '" + kind + "'.");
         result["kind"] = "wait-" + kind;
@@ -424,7 +427,9 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
             result.erase("durationMs");
         if (kind != "operation" && kind != "audio")
             result.erase("eventId");
-        if (kind != "layout-signal")
+        if (kind == "composition-signal")
+            result["target"] = references(step.at("target"));
+        if (kind != "layout-signal" && kind != "composition-signal")
             for (const auto field : {"owner", "slot", "signalId"})
                 result.erase(field);
     } else if (type == "conditional-branch") {
@@ -466,6 +471,44 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
     } else if (type == "postprocess-effect") {
         result.update(fields(step, {"owner", "action", "instanceId", "scope", "order", "clock"}));
         result.update(material_application(optional(step, "materialApplication")));
+    } else if (type == "set-composition-inputs") {
+        result.update(fields(step, {"owner", "target", "set", "clear", "resetAll"}));
+        if (!result.contains("set"))
+            result["set"] = Json::object();
+        if (!result.contains("clear"))
+            result["clear"] = Json::array();
+        if (!result.contains("resetAll"))
+            result["resetAll"] = false;
+    } else if (type == "stage-motion") {
+        result["owner"] = step.at("owner");
+        result["target"] = step.at("target");
+        const auto mode = str(step, "mode");
+        result["mode"] = mode;
+        const auto lower_track = [](const Json& value) -> Json {
+            if (value.is_null())
+                return nullptr;
+            const auto track_kind = str(value, "kind");
+            if (track_kind == "record") {
+                const auto& ref = object(value.at("track"), "$ref");
+                return {{"kind", "record"}, {"id", str(ref, "id")}};
+            }
+            return {{"kind", "inline"}, {"id", str(value, "id")}};
+        };
+        if (mode == "ambient") {
+            result["action"] = step.at("action");
+            result["track"] = lower_track(optional(step, "track"));
+            result["enabled"] = step.contains("enabled") ? step.at("enabled") : Json(true);
+            result["playbackRate"] =
+                step.contains("playbackRate") ? step.at("playbackRate") : Json(1);
+        } else {
+            result["track"] = lower_track(step.at("track"));
+            result["persistence"] = step.at("persistence");
+            result["await"] = step.at("await");
+            result["skippable"] = step.at("skippable");
+            result["clock"] = step.at("clock");
+            result["playbackRate"] =
+                step.contains("playbackRate") ? step.at("playbackRate") : Json(1);
+        }
     } else if (type == "transition-group") {
         result.update(
             fields(step, {"owner", "durationMs", "color", "waitForCompletion", "skippable"}));

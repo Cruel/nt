@@ -248,7 +248,7 @@ public:
         m_probe->finalizations.fetch_add(1, std::memory_order_relaxed);
         m_probe->prepared_bytes.store(prepared.bytes.size(), std::memory_order_relaxed);
         const auto alpha_bytes =
-            prepared.alpha_coverage ? prepared.alpha_coverage->occupancy_bits.capacity() : 0u;
+            prepared.alpha_coverage ? prepared.alpha_coverage->retained_bytes() : 0u;
         auto probe = m_probe;
         return core::Result<assets::PreparedAsset<assets::TextureAsset>, core::Diagnostics>::
             success(
@@ -857,6 +857,16 @@ TEST_CASE("Texture alpha coverage sampling uses exact fixed bit layout and clamp
     auto malformed = coverage;
     malformed.row_stride_bytes = 1;
     CHECK_FALSE(assets::texture_alpha_coverage_contains(malformed, 0.0f, 0.0f));
+
+    const assets::TextureAlphaCoverage graded{
+        .width = 3,
+        .height = 1,
+        .occupancy_bits = {},
+        .alpha_samples = {0, 128, 255},
+    };
+    CHECK(assets::sample_texture_alpha_coverage(graded, 0.0f, 0.0f) == 0.0f);
+    CHECK(assets::sample_texture_alpha_coverage(graded, 0.5f, 0.0f) == 128.0f / 255.0f);
+    CHECK(assets::sample_texture_alpha_coverage(graded, 1.0f, 0.0f) == 1.0f);
 }
 
 TEST_CASE("Texture prefetch expands its reservation from encoded dimensions before decoding")

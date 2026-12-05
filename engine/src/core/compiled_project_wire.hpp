@@ -247,6 +247,7 @@ struct SharedProject {
     std::vector<SceneDefinition> scenes;
     std::vector<DialogueDefinition> dialogues;
     std::vector<MapDefinition> maps;
+    std::shared_ptr<const SpatialDefinitions> spatial = {};
 };
 
 [[nodiscard]] Result<SharedProject, Diagnostics>

@@ -109,6 +109,9 @@ add_custom_target(format
 option(NOVELTEA_BUILD_SANDBOX "Build the sandbox application" ON)
 option(NOVELTEA_BUILD_EDITOR_PREVIEW "Build the Web-only editor preview application" OFF)
 option(NOVELTEA_BUILD_PLAYER "Build the release-facing player application" ON)
+option(NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    "Build the application-owned native editor viewport overlay"
+    ${NOVELTEA_BUILD_EDITOR_PREVIEW})
 # The preview and player share a single engine target; combining them would link
 # the player-facing ImGui frontend into the editor preview when devtools are on.
 # Keep the editor preview a separate instrumentation-only build instead.
@@ -199,7 +202,7 @@ endif()
 set(NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS "JSON_NOEXCEPTION=1" CACHE STRING
     "Semicolon-separated compile definitions for direct nlohmann-json consumers")
 set(NOVELTEA_RMLUI_BGFX_GIT_REPOSITORY "https://github.com/Cruel/rmlui-bgfx.git" CACHE STRING "rmlui-bgfx Git repository used when NOVELTEA_FETCH_RMLUI_BGFX is enabled")
-set(NOVELTEA_RMLUI_BGFX_GIT_TAG "master" CACHE STRING "rmlui-bgfx Git ref used when NOVELTEA_FETCH_RMLUI_BGFX is enabled")
+set(NOVELTEA_RMLUI_BGFX_GIT_TAG "a1b330d3f9205f120bfec3b7004b1b4dc45d303d" CACHE STRING "rmlui-bgfx Git ref used when NOVELTEA_FETCH_RMLUI_BGFX is enabled")
 set(NOVELTEA_LOCAL_RMLUI_BGFX_DIR "${CMAKE_SOURCE_DIR}/rmlui-bgfx" CACHE PATH "Local rmlui-bgfx checkout used when NOVELTEA_USE_LOCAL_RMLUI_BGFX is enabled")
 include(NovelTeaLocalPackages)
 include(NovelTeaCachedSources)
@@ -427,9 +430,7 @@ elseif(NOVELTEA_FETCH_BGFX)
             message(FATAL_ERROR "Cannot apply pinned bgfx Android surface lifecycle fix")
         endif()
     endif()
-    if(NOT EMSCRIPTEN)
-        target_compile_definitions(bgfx PRIVATE BGFX_CONFIG_MAX_VIEWS=512)
-    endif()
+    target_compile_definitions(bgfx PRIVATE BGFX_CONFIG_MAX_VIEWS=1024)
     FetchContent_GetProperties(bgfx.cmake SOURCE_DIR NOVELTEA_BGFX_SOURCE_DIR)
     if(NOVELTEA_BUILD_HOST_TOOLS AND NOT EMSCRIPTEN AND NOT CMAKE_SYSTEM_NAME STREQUAL "Android" AND
        NOT TARGET texturec)
@@ -526,7 +527,7 @@ set(TWINK_INSTALL OFF CACHE BOOL "" FORCE)
 noveltea_fetchcontent_declare(
     twink
     GIT_REPOSITORY https://github.com/Cruel/twink.git
-    GIT_TAG ea488b2d6a0c032ffefdeb0e5e064749706e29fd
+    GIT_TAG 6ea7d7a6816fd80c4d25d8c2d20711595201fc2b
 )
 FetchContent_MakeAvailable(twink)
 if(NOT TARGET twink::twink)

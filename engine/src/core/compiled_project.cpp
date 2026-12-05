@@ -1,4 +1,5 @@
 #include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/feature_contract_graph.hpp"
 
 #include "compiled_project_validation.hpp"
 
@@ -39,6 +40,34 @@ compiled::hotspot_motion_coverage_regions(const RectHotspotShape& shape)
     return regions;
 }
 
+std::optional<compiled::NormalizedRect>
+compiled::sample_hotspot_shape(const RectHotspotShape& shape,
+                               const std::optional<AnimationMotionId>& motion, long double time_ms)
+{
+    if (!motion)
+        return shape.bounds;
+    const auto track = std::ranges::find_if(
+        shape.motion_tracks, [&](const auto& candidate) { return candidate.motion_id == *motion; });
+    if (track == shape.motion_tracks.end() || track->keyframes.empty())
+        return shape.bounds;
+    const auto next = std::ranges::find_if(
+        track->keyframes, [&](const auto& keyframe) { return time_ms < keyframe.time_ms; });
+    if (next == track->keyframes.begin())
+        return shape.bounds;
+    const auto& current = *(next - 1);
+    if (!current.active)
+        return std::nullopt;
+    if (current.interpolation != RectHotspotShape::Interpolation::Linear ||
+        next == track->keyframes.end() || !next->active || next->time_ms <= current.time_ms)
+        return current.bounds;
+    const auto t =
+        static_cast<double>((time_ms - current.time_ms) / (next->time_ms - current.time_ms));
+    return NormalizedRect{std::lerp(current.bounds.x, next->bounds.x, t),
+                          std::lerp(current.bounds.y, next->bounds.y, t),
+                          std::lerp(current.bounds.width, next->bounds.width, t),
+                          std::lerp(current.bounds.height, next->bounds.height, t)};
+}
+
 namespace {
 
 Diagnostics duplicate_id(std::string_view collection, std::string_view id)
@@ -55,7 +84,7 @@ Diagnostics invalid_model(std::string message)
 
 bool valid_save_contract(std::string_view value) noexcept
 {
-    if (!value.starts_with("sc1:") || value.size() != 36)
+    if (!value.starts_with("sc2:") || value.size() != 36)
         return false;
     for (const char character : value.substr(4))
         if (!((character >= '0' && character <= '9') || (character >= 'a' && character <= 'f')))
@@ -794,10 +823,120 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
     if (!diagnostics.empty())
         return Result<CompiledProject, Diagnostics>::failure(std::move(diagnostics));
 
-    return Result<CompiledProject, Diagnostics>::success(CompiledProject(std::move(input)));
+    std::shared_ptr<const FeatureContractGraph> features;
+    const auto scene_motion_roots = collect_scene_motion_track_roots(input.scenes);
+    const SpatialDefinitions empty_spatial;
+    const auto& spatial = input.spatial ? *input.spatial : empty_spatial;
+    auto composition_roots = collect_scene_composition_override_roots(spatial, input.scenes);
+    if (!composition_roots)
+        return Result<CompiledProject, Diagnostics>::failure(std::move(composition_roots.error()));
+    for (const auto& scene : input.scenes) {
+        for (const auto& instruction : scene.program.instructions) {
+            const auto* wait =
+                std::get_if<compiled::WaitCompositionSignalInstruction>(&instruction);
+            if (!wait)
+                continue;
+            auto declares = [&](const CompositionId& id) {
+                const auto composition = spatial.compositions.find(id);
+                return composition != spatial.compositions.end() &&
+                       composition->second.contract.signals.contains(wait->signal);
+            };
+            bool valid = false;
+            if (const auto* named = std::get_if<CompositionId>(&wait->target)) {
+                valid = declares(*named);
+            } else {
+                const auto& target =
+                    std::get<compiled::CompositionSignalInstanceTarget>(wait->target);
+                auto in_room = [&](const RoomId& room) {
+                    const auto* node =
+                        find_composition_mount(spatial, room, target.slot, target.address);
+                    return node && declares(*node->composition);
+                };
+                if (wait->owner == compiled::ScenePresentationOwner::Invocation) {
+                    if (const auto* staged =
+                            std::get_if<compiled::StagedRoomSceneStage>(&scene.stage))
+                        valid = in_room(staged->room);
+                } else {
+                    valid = std::ranges::any_of(spatial.room_mounts, [&](const auto& entry) {
+                        return in_room(entry.first);
+                    });
+                }
+            }
+            if (!valid)
+                return Result<CompiledProject, Diagnostics>::failure(
+                    invalid_model("Unknown Composition Signal wait target in Scene: " +
+                                  scene.identity.id.text()));
+        }
+    }
+    if (input.spatial || !scene_motion_roots.empty()) {
+        for (const auto& [room, mounts] : spatial.room_mounts) {
+            const auto room_index = rooms_index.find(room);
+            if (room_index == rooms_index.end())
+                return Result<CompiledProject, Diagnostics>::failure(
+                    invalid_model("Unknown spatial mount Room: " + room.text()));
+            const auto& definition = input.rooms[room_index->second];
+            for (const auto& mount : mounts) {
+                std::set<std::pair<StageNodeAddress, std::string>> signals;
+                for (const auto& binding : mount.signal_bindings) {
+                    const auto* node =
+                        find_composition_mount(spatial, room, mount.slot, binding.instance);
+                    const auto contract = node ? spatial.compositions.find(*node->composition)
+                                               : spatial.compositions.end();
+                    if (contract == spatial.compositions.end() ||
+                        !contract->second.contract.signals.contains(binding.signal) ||
+                        !signals.emplace(binding.instance, binding.signal).second)
+                        return Result<CompiledProject, Diagnostics>::failure(
+                            invalid_model("Invalid or duplicate Room Composition Signal binding: " +
+                                          room.text()));
+                    const bool valid_target = std::visit(
+                        [&](const auto& id) {
+                            using T = std::decay_t<decltype(id)>;
+                            if constexpr (std::is_same_v<T, FeatureId>)
+                                return std::ranges::any_of(
+                                    definition.features,
+                                    [&](const auto& feature) { return feature.identity.id == id; });
+                            else
+                                return std::ranges::any_of(definition.exits, [&](const auto& exit) {
+                                    return exit.id == id;
+                                });
+                        },
+                        binding.target);
+                    if (!valid_target)
+                        return Result<CompiledProject, Diagnostics>::failure(invalid_model(
+                            "Unknown Room Composition Signal binding target: " + room.text()));
+                }
+            }
+        }
+        std::vector<MotionTrackId> motion_roots = scene_motion_roots;
+        for (const auto& [id, track] : spatial.motion_tracks) {
+            (void)track;
+            if (std::ranges::find(motion_roots, id) == motion_roots.end())
+                motion_roots.push_back(id);
+        }
+        CompositionAssetKinds asset_kinds;
+        for (const auto& asset : input.assets)
+            asset_kinds.emplace(asset.id, asset.kind);
+        auto graph = FeatureContractGraph::compile(
+            spatial,
+            compiled_feature_resources(input.assets, input.animations, input.layouts,
+                                       input.material_interfaces),
+            motion_roots, composition_roots.value(), &asset_kinds);
+        if (!graph)
+            return Result<CompiledProject, Diagnostics>::failure(std::move(graph.error()));
+        features = std::make_shared<const FeatureContractGraph>(std::move(graph.value()));
+    }
+    return Result<CompiledProject, Diagnostics>::success(
+        CompiledProject(std::move(input), std::move(features)));
 }
 
-CompiledProject::CompiledProject(compiled::CompiledProjectInput input)
+const std::set<std::string>& CompiledProject::required_features() const noexcept
+{
+    static const std::set<std::string> empty;
+    return m_feature_contract ? m_feature_contract->required_features() : empty;
+}
+
+CompiledProject::CompiledProject(compiled::CompiledProjectInput input,
+                                 std::shared_ptr<const FeatureContractGraph> features)
     : m_identity(std::move(input.identity)), m_settings(std::move(input.settings)),
       m_entrypoint(std::move(input.entrypoint)),
       m_flow_prediction(std::move(input.flow_prediction)),
@@ -814,7 +953,8 @@ CompiledProject::CompiledProject(compiled::CompiledProjectInput input)
       m_verbs(std::move(input.verbs)), m_interactions(std::move(input.interactions)),
       m_undefined_interaction_program(std::move(input.undefined_interaction_program)),
       m_scenes(std::move(input.scenes)), m_dialogues(std::move(input.dialogues)),
-      m_maps(std::move(input.maps))
+      m_maps(std::move(input.maps)), m_spatial(std::move(input.spatial)),
+      m_feature_contract(std::move(features))
 {
     Diagnostics unused;
 #define INDEX(id_type, singular, plural, expression, label)                                        \

@@ -1,5 +1,19 @@
 include("${CMAKE_CURRENT_LIST_DIR}/NovelTeaShaderManifest.cmake")
 
+function(noveltea_select_shader_programs out_var)
+    if(NOVELTEA_SHADER_SET STREQUAL "editor")
+        if(NOT NOVELTEA_ENABLE_EDITOR_VIEWPORT)
+            message(FATAL_ERROR "Editor shaders require NOVELTEA_ENABLE_EDITOR_VIEWPORT=ON")
+        endif()
+        include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/NovelTeaEditorShaderManifest.cmake")
+        set(${out_var} "${NOVELTEA_EDITOR_SHADER_PROGRAMS}" PARENT_SCOPE)
+    elseif(NOT NOVELTEA_SHADER_SET OR NOVELTEA_SHADER_SET STREQUAL "runtime")
+        set(${out_var} "${NOVELTEA_SHADER_PROGRAMS}" PARENT_SCOPE)
+    else()
+        message(FATAL_ERROR "Unknown shader set: ${NOVELTEA_SHADER_SET}")
+    endif()
+endfunction()
+
 function(noveltea_default_shader_variants out_var)
     if(EMSCRIPTEN)
         set(_variants essl-300)
@@ -34,6 +48,7 @@ endfunction()
 
 function(noveltea_collect_shader_outputs)
     cmake_parse_arguments(ARG "" "OUTPUT_ROOT;OUT_VAR" "VARIANTS" ${ARGN})
+    noveltea_select_shader_programs(NOVELTEA_SHADER_PROGRAMS)
     set(_outputs)
     foreach(_variant IN LISTS ARG_VARIANTS)
         noveltea_get_shader_variant(VARIANT "${_variant}" OUT_PLATFORM _platform OUT_PROFILE _profile)
@@ -50,12 +65,18 @@ function(noveltea_collect_shader_outputs)
 endfunction()
 
 function(noveltea_collect_shader_inputs source_dir out_var)
+    noveltea_select_shader_programs(NOVELTEA_SHADER_PROGRAMS)
     set(_cmake_dir "${CMAKE_SOURCE_DIR}/cmake")
     set(_inputs
         "${_cmake_dir}/NovelTeaShaderManifest.cmake"
         "${_cmake_dir}/NovelTeaShaders.cmake"
         "${_cmake_dir}/CompileNovelTeaShaders.cmake"
-        "${source_dir}/varying.def.sc")
+        "${source_dir}/varying.def.sc"
+        "${source_dir}/world/varying.def.sc")
+    if(NOVELTEA_SHADER_SET STREQUAL "editor")
+        list(APPEND _inputs "${_cmake_dir}/NovelTeaEditorShaderManifest.cmake"
+            "${source_dir}/editor/varying.def.sc")
+    endif()
     list(LENGTH NOVELTEA_SHADER_PROGRAMS _len)
     math(EXPR _last "${_len} - 1")
     foreach(_i RANGE 0 ${_last} 3)
@@ -111,7 +132,15 @@ function(noveltea_find_shader_tools)
 endfunction()
 
 function(noveltea_add_shader_target)
-    cmake_parse_arguments(ARG "" "TARGET;NOVELTEA;SOURCE_DIR;OUTPUT_ROOT;BGFX_INCLUDE_DIR" "VARIANTS" ${ARGN})
+    cmake_parse_arguments(ARG "EDITOR_ONLY" "TARGET;NOVELTEA;SOURCE_DIR;OUTPUT_ROOT;BGFX_INCLUDE_DIR" "VARIANTS" ${ARGN})
+    set(NOVELTEA_SHADER_SET runtime)
+    set(_kind shaders)
+    set(_manifest_inputs)
+    if(ARG_EDITOR_ONLY)
+        set(NOVELTEA_SHADER_SET editor)
+        set(_kind editor-shaders)
+        list(APPEND _manifest_inputs --input=cmake/NovelTeaEditorShaderManifest.cmake)
+    endif()
     noveltea_collect_shader_outputs(VARIANTS ${ARG_VARIANTS} OUTPUT_ROOT "${ARG_OUTPUT_ROOT}" OUT_VAR _outputs)
     noveltea_collect_shader_inputs("${ARG_SOURCE_DIR}" _inputs)
     list(JOIN ARG_VARIANTS ";" _variants_arg)
@@ -123,18 +152,21 @@ function(noveltea_add_shader_target)
         add_custom_command(
             OUTPUT ${_outputs}
             COMMAND "${_noveltea_cache_node}" "${CMAKE_SOURCE_DIR}/scripts/build-cache.mjs"
-                materialize-shaders "--kind=shaders"
+                materialize-shaders "--kind=${_kind}"
                 "--root=${NOVELTEA_BUILD_CACHE_ROOT}" "--source=${CMAKE_SOURCE_DIR}"
                 "--build=${CMAKE_BINARY_DIR}" "--output=${ARG_OUTPUT_ROOT}"
                 "--cmake=${CMAKE_COMMAND}"
                 --input=cmake/NovelTeaShaderManifest.cmake
                 --input=cmake/NovelTeaShaders.cmake --input=cmake/CompileNovelTeaShaders.cmake
+                ${_manifest_inputs}
                 "--external-input=${ARG_SOURCE_DIR}" "--external-input=${ARG_BGFX_INCLUDE_DIR}"
                 "--external-input=${ARG_NOVELTEA}"
                 "--option=-DNOVELTEA_CLI_EXECUTABLE=${ARG_NOVELTEA}"
                 "--option=-DNOVELTEA_SHADER_SOURCE_DIR=${ARG_SOURCE_DIR}"
                 "--option=-DNOVELTEA_SHADER_VARIANTS=${_variants_arg}"
                 "--option=-DNOVELTEA_BGFX_SHADER_INCLUDE_DIR=${ARG_BGFX_INCLUDE_DIR}"
+                "--option=-DNOVELTEA_SHADER_SET=${NOVELTEA_SHADER_SET}"
+                "--option=-DNOVELTEA_ENABLE_EDITOR_VIEWPORT=${ARG_EDITOR_ONLY}"
             DEPENDS ${_inputs} ${_shader_includes} "${ARG_NOVELTEA}"
                 "${CMAKE_SOURCE_DIR}/scripts/build-cache.mjs"
             COMMENT "Resolving cached NovelTea bgfx shader assets"
@@ -150,6 +182,8 @@ function(noveltea_add_shader_target)
             "-DNOVELTEA_SHADER_OUTPUT_ROOT=${ARG_OUTPUT_ROOT}"
             "-DNOVELTEA_SHADER_VARIANTS=${_variants_arg}"
             "-DNOVELTEA_BGFX_SHADER_INCLUDE_DIR=${ARG_BGFX_INCLUDE_DIR}"
+            "-DNOVELTEA_SHADER_SET=${NOVELTEA_SHADER_SET}"
+            "-DNOVELTEA_ENABLE_EDITOR_VIEWPORT=${ARG_EDITOR_ONLY}"
             -P "${CMAKE_SOURCE_DIR}/cmake/CompileNovelTeaShaders.cmake"
         DEPENDS ${_inputs} "${ARG_NOVELTEA}"
         COMMENT "Compiling NovelTea bgfx shaders"

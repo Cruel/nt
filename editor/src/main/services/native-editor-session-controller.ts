@@ -24,6 +24,7 @@ import type {
 import { buildRuntimeTestCatalog } from '../../shared/runtime-test-catalog';
 import { invokeNovelTeaNativeOperation } from '../../shared/noveltea-cli-subprocess';
 import { NativeDirtyCheckpointStore } from './native-dirty-checkpoint-store';
+import { profileProjectEdit } from './project-edit-profile';
 import { patchOwner, type NativeDirtyCheckpoint } from './native-authoring-working-project';
 import { NativeAssetStagingService } from './native-asset-staging-service';
 import type { ProjectSourceStructuralRequest } from '../../shared/project-source-files';
@@ -97,6 +98,8 @@ export class NativeEditorSessionController {
       | 'stageTextSource'
       | 'saveTextSources'
       | 'snapshot'
+      | 'workingRevision'
+      | 'recoverySnapshot'
       | 'reconcile'
       | 'useDiskUnit'
       | 'dirtyCheckpoint'
@@ -104,7 +107,8 @@ export class NativeEditorSessionController {
       | 'reopenAndReplay'
       | 'markExternalWorkingConflicts'
       | 'setPendingFieldText'
-    >,
+    > &
+      Partial<Pick<NativeAuthoringWorkingProject, 'dirtyOwnerPaths'>>,
     private readonly checkpoints: Pick<
       NativeDirtyCheckpointStore,
       'readResult' | 'write'
@@ -155,13 +159,17 @@ export class NativeEditorSessionController {
     const root = this.authority.requireActiveProjectRoot(projectSessionId);
     const projectId = this.projectIdentity;
     if (!projectId) throw new Error('Native recovery Project identity is unavailable.');
+    const checkpointStarted = performance.now();
     const checkpoint = this.working.dirtyCheckpoint();
+    // Capture the same revision as the checkpoint before awaiting fsync.
+    const nativeSnapshot = this.working.recoverySnapshot();
     const next = this.checkpointWrites.then(() =>
       this.checkpoints.write(root, projectId, checkpoint),
     );
     this.checkpointWrites = next.catch(() => undefined);
     try {
       await next;
+      profileProjectEdit('recovery-checkpoint', checkpointStarted);
     } catch (error) {
       this.recoveryFailure = `Native recovery checkpoint failed: ${error instanceof Error ? error.message : String(error)}. Reopen this Project before editing.`;
       this.activeId = null;
@@ -170,7 +178,6 @@ export class NativeEditorSessionController {
     }
     if (generation !== this.generation || !this.isAdmitted(projectSessionId))
       throw new Error('Native Project was superseded during recovery checkpoint publication.');
-    const nativeSnapshot = this.working.snapshot();
     if (nativeSnapshot && Array.isArray(nativeSnapshot.dirtyPatches))
       this.workingSourcePublisher.schedule(root, projectId, nativeSnapshot, checkpoint);
   }
@@ -181,7 +188,7 @@ export class NativeEditorSessionController {
   ): Promise<WorkingSourceRepresentations> {
     if (!this.isAdmitted(projectSessionId))
       throw new Error('Working-source publication requires the admitted Project session.');
-    const expectedRevision = this.working.snapshot()?.workingRevision;
+    const expectedRevision = this.working.workingRevision();
     await this.checkpointWrites;
     await this.workingSourcePublisher.flush();
     if (!this.isAdmitted(projectSessionId))
@@ -246,7 +253,7 @@ export class NativeEditorSessionController {
       if (generation !== this.generation || !this.authority.isCurrent(projectSessionId))
         throw new Error('Offline working-source admission was superseded.');
       try {
-        if (revision !== undefined && this.working.snapshot()?.workingRevision !== revision)
+        if (revision !== undefined && this.working.workingRevision() !== revision)
           throw new Error(
             'Native working revision changed during import; retry against the new revision.',
           );
@@ -256,10 +263,10 @@ export class NativeEditorSessionController {
         const expected = artifact.startsWith('pending/') ? change.pendingObserved : change.observed;
         if ((await workingSourceRevision(root, artifact)) !== expected)
           throw new Error('Agent changed working source during admission.');
-        if (revision !== undefined && this.working.snapshot()?.workingRevision !== revision)
+        if (revision !== undefined && this.working.workingRevision() !== revision)
           throw new Error('Native editor advanced while working-file bytes were inspected.');
         if (change.patches.length) {
-          const currentRevision = revision ?? this.working.snapshot()?.workingRevision;
+          const currentRevision = revision ?? this.working.workingRevision();
           if (currentRevision === undefined)
             throw new Error('Native Project revision is unavailable.');
           const result = await this.working.applyRevisionedPatches(currentRevision, change.patches);
@@ -297,7 +304,7 @@ export class NativeEditorSessionController {
           acknowledged = true;
           affectedOwners.add(change.owner);
         }
-        if (revision !== undefined) revision = this.working.snapshot()?.workingRevision;
+        if (revision !== undefined) revision = this.working.workingRevision();
         if ((await workingSourceRevision(root, artifact)) !== expected)
           throw new Error('Agent edited the working file again during admission.');
         if (!change.conflicts.length) {
@@ -382,6 +389,7 @@ export class NativeEditorSessionController {
         accepted: true,
         error: '',
         snapshot: latest,
+        dirtyOwnerPaths: this.working.dirtyOwnerPaths?.(),
         affectedRecords: imported.affectedOwners,
         diagnosticsAdded: [],
         diagnosticsRemoved: [],
@@ -481,6 +489,7 @@ export class NativeEditorSessionController {
    * identity. No TypeScript workspace or caller-supplied Project is required. */
   async admitFromNative(projectSessionId: string): Promise<{
     revision: number;
+    dirtyOwnerPaths?: import('../../shared/native-dirty-owner-paths').NativeDirtyOwnerPaths;
     savedProject: AuthoringProject;
     sourceRevisions: Record<string, string>;
     diagnostics: {
@@ -624,6 +633,7 @@ export class NativeEditorSessionController {
         this.workingSourcePublisher.schedule(root, native.project.id, recoveredSnapshot, retained);
       return {
         revision: finalRevision,
+        dirtyOwnerPaths: this.working.dirtyOwnerPaths?.(),
         savedProject: native,
         sourceRevisions: { ...prepared.sourceRevisions },
         diagnostics: [
@@ -658,7 +668,7 @@ export class NativeEditorSessionController {
   currentRevision(projectSessionId: string): number {
     if (!this.isAdmitted(projectSessionId))
       throw new Error('Native Project is not admitted for this editor session.');
-    const revision = this.working.snapshot()?.workingRevision;
+    const revision = this.working.workingRevision();
     if (revision === undefined) throw new Error('Native Project working revision is unavailable.');
     return revision;
   }
@@ -819,7 +829,11 @@ export class NativeEditorSessionController {
       if (generation !== this.generation || !this.isAdmitted(projectSessionId))
         throw new Error('Native source folder operation was superseded.');
       await this.persistAcknowledged(projectSessionId, generation);
-      return { ...plan.response, nativeWorkingRevision: this.currentRevision(projectSessionId) };
+      return {
+        ...plan.response,
+        nativeWorkingRevision: this.currentRevision(projectSessionId),
+        nativeDirtyOwnerPaths: this.working.dirtyOwnerPaths?.(),
+      };
     }
     if (!plan.transition) throw new Error('Native source transaction has no physical targets.');
     let patched = false;
@@ -856,7 +870,11 @@ export class NativeEditorSessionController {
       if (generation !== this.generation || !this.isAdmitted(projectSessionId))
         throw new Error('Native Project changed after source transaction.');
       await this.persistAcknowledged(projectSessionId, generation);
-      return { ...plan.response, nativeWorkingRevision: this.currentRevision(projectSessionId) };
+      return {
+        ...plan.response,
+        nativeWorkingRevision: this.currentRevision(projectSessionId),
+        nativeDirtyOwnerPaths: this.working.dirtyOwnerPaths?.(),
+      };
     } catch (error) {
       if (patched && generation === this.generation && this.isAdmitted(projectSessionId)) {
         try {
@@ -908,20 +926,34 @@ export class NativeEditorSessionController {
 
   /** Preparatory native query seam for the #521 renderer migration. Caller
    * identity and latest working revision must still match after worker I/O. */
-  async semanticGraph(projectSessionId: string, expectedRevision: number) {
+  async semanticGraph(
+    projectSessionId: string,
+    expectedRevision: number,
+    knownGraphGeneration?: undefined,
+  ): Promise<import('./native-authoring-worker-contract').NativeSemanticGraph>;
+  async semanticGraph(
+    projectSessionId: string,
+    expectedRevision: number,
+    knownGraphGeneration?: number,
+  ): Promise<import('./native-authoring-worker-contract').NativeSemanticGraphReply>;
+  async semanticGraph(
+    projectSessionId: string,
+    expectedRevision: number,
+    knownGraphGeneration?: number,
+  ) {
     if (!this.isAdmitted(projectSessionId))
       throw new Error('Native Project graph requires the active admitted session.');
     const generation = this.generation;
     this.authority.requireActiveProjectRoot(projectSessionId);
-    if (this.working.snapshot()?.workingRevision !== expectedRevision)
+    if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native Project graph query revision.');
-    const graph = await this.working.semanticGraph();
+    const graph = await this.working.semanticGraph(knownGraphGeneration);
     if (
       generation !== this.generation ||
       !this.isAdmitted(projectSessionId) ||
       graph.projectSessionId !== projectSessionId ||
       graph.workingRevision !== expectedRevision ||
-      this.working.snapshot()?.workingRevision !== expectedRevision
+      this.working.workingRevision() !== expectedRevision
     )
       throw new Error('Native Project graph completed for a superseded session or revision.');
     return graph;
@@ -940,9 +972,11 @@ export class NativeEditorSessionController {
       throw new Error('Native Project is not admitted for this editor session.');
     const generation = this.generation;
     this.authority.requireActiveProjectRoot(projectSessionId);
+    const workerStarted = performance.now();
     const result = layoutCopySources
       ? await this.working.applyRevisionedPatches(expectedRevision, patches, layoutCopySources)
       : await this.working.applyRevisionedPatches(expectedRevision, patches);
+    profileProjectEdit('worker-roundtrip-and-main-merge', workerStarted);
     if (generation !== this.generation || !this.isAdmitted(projectSessionId))
       throw new Error('Native Project mutation completed for a superseded session.');
     if (result.accepted) await this.persistAcknowledged(projectSessionId, generation);
@@ -962,12 +996,12 @@ export class NativeEditorSessionController {
       assetTransition?: import('../../shared/editor-tooling').ProjectWorkspaceCommitOptions['assetTransition'];
       saveMode?: 'journaled' | 'explicit-single-file';
     },
-  ) {
+  ): Promise<NativeAuthoringPatchResult> {
     if (!this.isAdmitted(projectSessionId))
       throw new Error('Native Project is not admitted for this editor session.');
     const generation = this.generation;
     this.authority.requireActiveProjectRoot(projectSessionId);
-    if (this.working.snapshot()?.workingRevision !== expectedRevision)
+    if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native Project Save revision.');
     if (options.assetTransition?.kind === 'publish' && !this.assetStaging)
       throw new Error('Native Asset staging authority is unavailable.');
@@ -1038,7 +1072,9 @@ export class NativeEditorSessionController {
       }
       return { ...result, commentImpacts: impacts.slice(0, 256) };
     }
-    return result;
+    return result.accepted
+      ? { ...result, dirtyOwnerPaths: this.working.dirtyOwnerPaths?.() }
+      : result;
   }
 
   /** Stage in native working memory and journal the exact source bytes through
@@ -1051,12 +1087,12 @@ export class NativeEditorSessionController {
     diskRevision: string,
     text: string,
     keepMine = false,
-  ) {
+  ): Promise<NativeAuthoringPatchResult> {
     if (!this.isAdmitted(projectSessionId))
       throw new Error('Native Project is not admitted for this editor session.');
     const generation = this.generation;
     this.authority.requireActiveProjectRoot(projectSessionId);
-    if (this.working.snapshot()?.workingRevision !== expectedRevision)
+    if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native text source Save revision.');
     const staged = await this.working.stageTextSource(
       path,
@@ -1072,7 +1108,7 @@ export class NativeEditorSessionController {
     if (generation !== this.generation || !this.isAdmitted(projectSessionId))
       throw new Error('Native text source Save was superseded by another Project.');
     if (saved.accepted) await this.persistAcknowledged(projectSessionId, generation);
-    return saved;
+    return { ...saved, dirtyOwnerPaths: this.working.dirtyOwnerPaths?.() };
   }
 
   async stageText(
@@ -1081,33 +1117,41 @@ export class NativeEditorSessionController {
     path: string,
     diskRevision: string,
     text: string,
-  ) {
+  ): Promise<NativeAuthoringPatchResult> {
     if (!this.isAdmitted(projectSessionId))
       throw new Error('Native Project is not admitted for this editor session.');
     const generation = this.generation;
     this.authority.requireActiveProjectRoot(projectSessionId);
-    if (this.working.snapshot()?.workingRevision !== expectedRevision)
+    if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native text source stage revision.');
     const staged = await this.working.stageTextSource(path, text, diskRevision);
     if (generation !== this.generation || !this.isAdmitted(projectSessionId))
       throw new Error('Native text source stage completed for a superseded Project.');
     if (staged.accepted) await this.persistAcknowledged(projectSessionId, generation);
-    return staged;
+    return staged.accepted
+      ? { ...staged, dirtyOwnerPaths: this.working.dirtyOwnerPaths?.() }
+      : staged;
   }
 
   /** Reconcile one native source owner; never trust renderer-supplied disk values. */
-  async reconcile(projectSessionId: string, expectedRevision: number, owner: string) {
+  async reconcile(
+    projectSessionId: string,
+    expectedRevision: number,
+    owner: string,
+  ): Promise<NativeAuthoringPatchResult> {
     if (!this.isAdmitted(projectSessionId))
       throw new Error('Native Project is not admitted for this editor session.');
     const generation = this.generation;
     this.authority.requireActiveProjectRoot(projectSessionId);
-    if (this.working.snapshot()?.workingRevision !== expectedRevision)
+    if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native Project reconciliation revision.');
     const result = await this.working.reconcile(owner);
     if (generation !== this.generation || !this.isAdmitted(projectSessionId))
       throw new Error('Native reconciliation completed for a superseded Project.');
     if (result.accepted) await this.persistAcknowledged(projectSessionId, generation);
-    return result;
+    return result.accepted
+      ? { ...result, dirtyOwnerPaths: this.working.dirtyOwnerPaths?.() }
+      : result;
   }
 
   /** Adopt only conflicting native logical paths, preserving other dirty
@@ -1117,18 +1161,20 @@ export class NativeEditorSessionController {
     expectedRevision: number,
     saveUnitId: string,
     discardAll = false,
-  ) {
+  ): Promise<NativeAuthoringPatchResult> {
     if (!this.isAdmitted(projectSessionId))
       throw new Error('Native Project is not admitted for this editor session.');
     const generation = this.generation;
     this.authority.requireActiveProjectRoot(projectSessionId);
-    if (this.working.snapshot()?.workingRevision !== expectedRevision)
+    if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native Use Disk revision.');
     const result = await this.working.useDiskUnit(saveUnitId, { conflictsOnly: !discardAll });
     if (generation !== this.generation || !this.isAdmitted(projectSessionId))
       throw new Error('Native Use Disk completed for a superseded Project.');
     if (result.accepted) await this.persistAcknowledged(projectSessionId, generation);
-    return result;
+    return result.accepted
+      ? { ...result, dirtyOwnerPaths: this.working.dirtyOwnerPaths?.() }
+      : result;
   }
 
   async validate(projectSessionId: string, expectedRevision: number, fullStages = false) {
@@ -1136,13 +1182,13 @@ export class NativeEditorSessionController {
       throw new Error('Native Project is not admitted for this editor session.');
     const generation = this.generation;
     this.authority.requireActiveProjectRoot(projectSessionId);
-    if (this.working.snapshot()?.workingRevision !== expectedRevision)
+    if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native validation working revision.');
     const validated = await this.working.validateWorking();
     if (
       generation !== this.generation ||
       !this.isAdmitted(projectSessionId) ||
-      this.working.snapshot()?.workingRevision !== expectedRevision ||
+      this.working.workingRevision() !== expectedRevision ||
       validated.workingRevision !== expectedRevision
     )
       throw new Error('Native Project validation was superseded by another edit or Project.');
@@ -1402,7 +1448,7 @@ export class NativeEditorSessionController {
       throw new Error('Native Project is not admitted for this editor session.');
     const generation = this.generation;
     const root = this.authority.requireActiveProjectRoot(projectSessionId);
-    if (this.working.snapshot()?.workingRevision !== expectedRevision)
+    if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native runtime preparation revision.');
     const prepared = await this.working.prepareCompleteWorking();
     const effective = prepared.accepted ? projectFromNativeCompletePreparation(prepared) : null;
@@ -1426,7 +1472,7 @@ export class NativeEditorSessionController {
     if (
       generation !== this.generation ||
       !this.isAdmitted(projectSessionId) ||
-      this.working.snapshot()?.workingRevision !== expectedRevision
+      this.working.workingRevision() !== expectedRevision
     ) {
       if (result.status === 'prepared') await result.dispose();
       throw new Error('Native runtime preparation was superseded by another edit or Project.');
@@ -1454,7 +1500,7 @@ export class NativeEditorSessionController {
     if (
       generation !== this.generation ||
       !this.isAdmitted(projectSessionId) ||
-      this.working.snapshot()?.workingRevision !== expectedRevision
+      this.working.workingRevision() !== expectedRevision
     )
       throw new Error('Native runtime preparation was superseded during publication.');
     return {
@@ -1474,7 +1520,7 @@ export class NativeEditorSessionController {
       throw new Error('Native Project is not admitted for this editor session.');
     const generation = this.generation;
     const root = this.authority.requireActiveProjectRoot(projectSessionId);
-    if (this.working.snapshot()?.workingRevision !== expectedRevision)
+    if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native Test readiness revision.');
     const prepared = await this.working.prepareCompleteWorking(testId);
     const result = await this.runtimeCache.prepare({
@@ -1488,7 +1534,7 @@ export class NativeEditorSessionController {
       if (
         generation !== this.generation ||
         !this.isAdmitted(projectSessionId) ||
-        this.working.snapshot()?.workingRevision !== expectedRevision
+        this.working.workingRevision() !== expectedRevision
       )
         throw new Error('Native Test readiness was superseded.');
       readiness =
@@ -1513,7 +1559,7 @@ export class NativeEditorSessionController {
     if (
       generation !== this.generation ||
       !this.isAdmitted(projectSessionId) ||
-      this.working.snapshot()?.workingRevision !== expectedRevision
+      this.working.workingRevision() !== expectedRevision
     )
       throw new Error('Native Test readiness was superseded during lease release.');
     return readiness;
@@ -1528,7 +1574,7 @@ export class NativeEditorSessionController {
       throw new Error('Native Project is not admitted for this editor session.');
     const generation = this.generation;
     const root = this.authority.requireActiveProjectRoot(projectSessionId);
-    if (this.working.snapshot()?.workingRevision !== expectedRevision)
+    if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native Test execution revision.');
     const prepared = await this.working.prepareCompleteWorking(testId);
     const result = await this.runtimeCache.prepare({
@@ -1541,7 +1587,7 @@ export class NativeEditorSessionController {
       if (
         generation !== this.generation ||
         !this.isAdmitted(projectSessionId) ||
-        this.working.snapshot()?.workingRevision !== expectedRevision
+        this.working.workingRevision() !== expectedRevision
       )
         throw new Error('Native Test preparation was superseded.');
       if (result.status === 'blocked')
@@ -1560,7 +1606,7 @@ export class NativeEditorSessionController {
       if (
         generation !== this.generation ||
         !this.isAdmitted(projectSessionId) ||
-        this.working.snapshot()?.workingRevision !== expectedRevision
+        this.working.workingRevision() !== expectedRevision
       )
         throw new Error('Native Test result was superseded by a Project edit.');
       if (
@@ -1584,7 +1630,7 @@ export class NativeEditorSessionController {
       throw new Error('Native Project is not admitted for this editor session.');
     const generation = this.generation;
     const root = this.authority.requireActiveProjectRoot(projectSessionId);
-    if (this.working.snapshot()?.workingRevision !== expectedRevision)
+    if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native Test-suite execution revision.');
     const prepared = await this.working.prepareCompleteWorking();
     const result = await this.runtimeCache.prepare({
@@ -1597,7 +1643,7 @@ export class NativeEditorSessionController {
       if (
         generation !== this.generation ||
         !this.isAdmitted(projectSessionId) ||
-        this.working.snapshot()?.workingRevision !== expectedRevision
+        this.working.workingRevision() !== expectedRevision
       )
         throw new Error('Native Test suite preparation was superseded.');
       if (result.status === 'blocked')
@@ -1622,7 +1668,7 @@ export class NativeEditorSessionController {
       if (
         generation !== this.generation ||
         !this.isAdmitted(projectSessionId) ||
-        this.working.snapshot()?.workingRevision !== expectedRevision
+        this.working.workingRevision() !== expectedRevision
       )
         throw new Error('Native Test-suite result was superseded by a Project edit.');
       if (

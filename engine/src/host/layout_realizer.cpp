@@ -1,9 +1,12 @@
 #include "host/layout_realizer.hpp"
 
 #include "noveltea/core/layout_policies.hpp"
+#include "noveltea/render/stage_surface_pass.hpp"
 #include "ui/rmlui/runtime_ui.hpp"
 
 #include <algorithm>
+#include <bitset>
+#include <cassert>
 #include <cctype>
 #include <cmath>
 #include <limits>
@@ -28,14 +31,15 @@ public:
         return m_runtime_ui.has_document(document_id);
     }
 
-    bool load_builtin(RuntimeLayoutBuiltinDocument document,
+    bool load_builtin(const std::string& document_id, RuntimeLayoutBuiltinDocument document,
                       const core::MountedLayoutPolicy& policy,
                       LayoutCompositionGroup composition_group, core::MountedLayoutOwner owner,
                       core::LayoutScalePolicy scale_policy,
                       LayoutContextCompatibilityGroup compatibility_group) override
     {
         return m_runtime_ui.load_builtin_for_layout(document, false, policy, composition_group,
-                                                    owner, scale_policy, compatibility_group);
+                                                    owner, scale_policy, compatibility_group,
+                                                    document_id);
     }
 
     bool load_path(const std::string& document_id, const std::string& logical_path,
@@ -80,8 +84,8 @@ public:
         return m_runtime_ui.set_document_opacity(document_id, opacity);
     }
 
-    bool set_mount_context(const std::string& document_id,
-                           const RuntimeMountedLayout& layout) override
+    bool set_mount_context(const std::string& document_id, const RuntimeMountedLayout& layout,
+                           bool staged) override
     {
         if (layout.semantic_owner && layout.semantic_key && layout.occurrence) {
             m_runtime_ui.set_layout_mount_context(
@@ -91,9 +95,10 @@ public:
                     layout.connected_signals, layout.state_shape, layout.state_values,
                     layout.material_parameters, layout.material_camera_zoom, layout.trigger_context,
                     layout.material_textures, layout.mounted.layout.text(),
-                    layout.mounted.policy.local_order, layout.room_geometry});
+                    layout.mounted.policy.local_order, layout.room_geometry},
+                staged);
         } else {
-            m_runtime_ui.set_layout_mount_context(document_id, std::nullopt);
+            m_runtime_ui.set_layout_mount_context(document_id, std::nullopt, staged);
         }
         return true;
     }
@@ -118,6 +123,18 @@ public:
     bool apply_order(const std::vector<std::string>& ordered_document_ids) override
     {
         return m_runtime_ui.apply_layout_order(ordered_document_ids);
+    }
+
+    core::Result<void, core::Diagnostics>
+    prepare_publication(const std::vector<std::string>& ordered_document_ids,
+                        const std::vector<std::string>& retired_document_ids) override
+    {
+        using Result = core::Result<void, core::Diagnostics>;
+        if (!m_runtime_ui.can_publish_layouts(ordered_document_ids, retired_document_ids))
+            return Result::failure(
+                {{.code = "layout_realizer.document_unavailable",
+                  .message = "Layout publication requires live document contexts"}});
+        return Result::success();
     }
 
     bool unload(const std::string& document_id) override
@@ -532,6 +549,16 @@ core::Result<void, core::Diagnostics> LayoutRealizer::stage_focused_preview_impl
                 scripts->clear_runtime_capabilities();
         }
     } clear_capabilities{scripts};
+    std::bitset<layout_surface_producer_capacity> panel_slots;
+    if (m_layout_surface_slot_reserved)
+        for (std::uint16_t slot = 0; slot < layout_surface_producer_capacity; ++slot)
+            if (m_layout_surface_slot_reserved(slot))
+                panel_slots.set(slot);
+    for (const auto& [_, realized] : m_realized)
+        if (realized.desired.composition_group == core::PresentationCompositionGroup::LayoutSurface)
+            panel_slots.set(realized.compatibility_group);
+    for (const auto& [_, surface] : m_focused_committed_surfaces)
+        panel_slots.set(surface.second);
     ++m_focused_candidate_generation;
     for (std::size_t index = 0; index < layouts.size(); ++index) {
         const auto& layout = layouts[index];
@@ -557,9 +584,27 @@ core::Result<void, core::Diagnostics> LayoutRealizer::stage_focused_preview_impl
         auto staging_policy = committed_policy;
         staging_policy.visibility = core::LayoutVisibility::Hidden;
         m_focused_candidate_visibility.insert_or_assign(document_id, committed_policy.visibility);
-        const auto composition_group =
-            layout_composition_group(game_hud ? core::PresentationCompositionGroup::Interface
-                                              : core::PresentationCompositionGroup::World);
+        const auto composition = layout.surface_node
+                                     ? core::PresentationCompositionGroup::LayoutSurface
+                                 : game_hud ? core::PresentationCompositionGroup::Interface
+                                            : core::PresentationCompositionGroup::World;
+        const auto composition_group = layout_composition_group(composition);
+        std::uint16_t compatibility_group = 0;
+        if (layout.surface_node) {
+            std::size_t slot = 0;
+            while (slot < panel_slots.size() && panel_slots.test(slot))
+                ++slot;
+            if (slot == panel_slots.size()) {
+                rollback_focused_preview();
+                return core::Result<void, core::Diagnostics>::failure(
+                    {{.code = "stage.layout_surface_pass_capacity",
+                      .message = "Focused LayoutSurface producer reservations are exhausted"}});
+            }
+            compatibility_group = static_cast<std::uint16_t>(slot);
+            panel_slots.set(slot);
+            m_focused_candidate_surfaces.emplace(*layout.surface_node,
+                                                 std::pair{document_id, compatibility_group});
+        }
 
         if (layout.synthetic_semantic_mount) {
             if (!layout.layout_id) {
@@ -638,8 +683,9 @@ core::Result<void, core::Diagnostics> LayoutRealizer::stage_focused_preview_impl
                           .message = "Focused Room Layout mount requires a Room preview context",
                           .source_path = layout.source_url}});
                 }
-                auto scoped =
-                    core::ScopedLayoutInstanceId::create("focused-preview-" + *layout.layout_id);
+                auto scoped = core::ScopedLayoutInstanceId::create(
+                    "focused-preview-" +
+                    (layout.surface_node ? layout.instance_id : *layout.layout_id));
                 if (!scoped) {
                     rollback_focused_preview();
                     return core::Result<void, core::Diagnostics>::failure(
@@ -724,8 +770,7 @@ core::Result<void, core::Diagnostics> LayoutRealizer::stage_focused_preview_impl
                 .material_textures = {},
                 .material_camera_zoom = 1.0,
                 .trigger_context = std::nullopt,
-                .composition_group = game_hud ? core::PresentationCompositionGroup::Interface
-                                              : core::PresentationCompositionGroup::World,
+                .composition_group = composition,
                 .publication_revision = core::PresentationSnapshotRevision::from_number(0),
                 .room_geometry = std::nullopt,
             };
@@ -793,16 +838,17 @@ core::Result<void, core::Diagnostics> LayoutRealizer::stage_focused_preview_impl
         bool loaded = false;
         switch (layout.source_kind) {
         case core::editor::TypedFocusedRoomLayoutDefinition::SourceKind::BuiltinGameHud:
-            loaded = m_backend.load_path(
-                document_id, "system:/ui/runtime/runtime_game.rml", staging_policy,
-                composition_group, core::MountedLayoutOwner::Gameplay, layout.scale_policy, 0);
+            loaded = m_backend.load_path(document_id, "system:/ui/runtime/runtime_game.rml",
+                                         staging_policy, composition_group,
+                                         core::MountedLayoutOwner::Gameplay, layout.scale_policy,
+                                         compatibility_group);
             break;
         case core::editor::TypedFocusedRoomLayoutDefinition::SourceKind::Authored:
-            loaded =
-                authored_document && !authored_document->empty() &&
-                m_backend.load_memory(document_id, *authored_document, layout.source_url,
-                                      staging_policy, composition_group,
-                                      core::MountedLayoutOwner::Gameplay, layout.scale_policy, 0);
+            loaded = authored_document && !authored_document->empty() &&
+                     m_backend.load_memory(document_id, *authored_document, layout.source_url,
+                                           staging_policy, composition_group,
+                                           core::MountedLayoutOwner::Gameplay, layout.scale_policy,
+                                           compatibility_group);
             break;
         }
         if (!loaded || !m_backend.set_visible(document_id, false)) {
@@ -839,6 +885,8 @@ void LayoutRealizer::commit_focused_preview() noexcept
     auto previous_documents = std::move(m_focused_committed_documents);
     m_focused_committed_documents = std::move(m_focused_candidate_documents);
     m_focused_candidate_documents.clear();
+    m_focused_committed_surfaces = std::move(m_focused_candidate_surfaces);
+    m_focused_candidate_surfaces.clear();
     m_focused_committed_visibility = std::move(m_focused_candidate_visibility);
     m_focused_candidate_visibility.clear();
     m_focused_committed_mounts = std::move(m_focused_candidate_mounts);
@@ -877,6 +925,7 @@ void LayoutRealizer::rollback_focused_preview() noexcept
             (void)m_backend.unload(document_id);
     }
     m_focused_candidate_documents.clear();
+    m_focused_candidate_surfaces.clear();
     m_focused_candidate_visibility.clear();
     m_focused_candidate_mounts.clear();
     m_focused_candidate_contracts.clear();
@@ -892,10 +941,19 @@ void LayoutRealizer::clear_focused_preview() noexcept
             (void)m_backend.unload(document_id);
     }
     m_focused_committed_documents.clear();
+    m_focused_committed_surfaces.clear();
     m_focused_committed_visibility.clear();
     m_focused_committed_mounts.clear();
     m_focused_committed_contracts.clear();
     m_focused_preview_state.clear();
+}
+
+std::optional<std::string> LayoutRealizer::focused_surface_document(core::StageOccurrenceId node,
+                                                                    bool candidate) const
+{
+    const auto& surfaces = candidate ? m_focused_candidate_surfaces : m_focused_committed_surfaces;
+    const auto found = surfaces.find(node);
+    return found == surfaces.end() ? std::nullopt : std::optional{found->second.first};
 }
 
 bool LayoutRealizer::submit_focused_preview_input(const core::RuntimeInputMessage& input)
@@ -1000,9 +1058,10 @@ bool LayoutRealizer::submit_focused_preview_input(const core::RuntimeInputMessag
 }
 
 core::Result<void, core::Diagnostics>
-LayoutRealizer::reconcile_layouts(const std::vector<RuntimeMountedLayout>& desired)
+LayoutRealizer::reconcile_layouts(const std::vector<RuntimeMountedLayout>& desired,
+                                  const presentation::LayoutPublicationAdmission& admit)
 {
-    return reconcile(desired, false);
+    return reconcile(desired, false, admit);
 }
 
 LayoutRealizationResult LayoutRealizer::apply_layout_realization(LayoutRealizationRequest request)
@@ -1175,6 +1234,7 @@ LayoutRealizer::apply_policy(core::MountedLayoutInstanceId instance,
     }
     realized.desired.mounted.policy = std::move(policy);
     realized.scale_policy = std::move(*scale_policy.value_if());
+    realized.composition_group = composition_group;
     return core::Result<void, core::Diagnostics>::success();
 }
 
@@ -1232,6 +1292,14 @@ std::optional<std::string> LayoutRealizer::document_id(core::MountedLayoutInstan
 }
 
 std::optional<std::string>
+LayoutRealizer::candidate_document_id(core::MountedLayoutInstanceId instance) const
+{
+    const auto found = m_admission_documents.find(instance.number());
+    return found == m_admission_documents.end() ? std::nullopt
+                                                : std::optional<std::string>(found->second);
+}
+
+std::optional<std::string>
 LayoutRealizer::document_id(const core::ScopedLayoutInstanceId& semantic_instance) const
 {
     std::optional<std::string> result;
@@ -1263,7 +1331,8 @@ std::optional<std::string> LayoutRealizer::document_id(const core::LayoutId& lay
 }
 
 core::Result<void, core::Diagnostics>
-LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recreate)
+LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recreate,
+                          const presentation::LayoutPublicationAdmission& admit)
 {
     auto session = require_session(desired.empty() ? nullptr : &desired.front(), "reconcile");
     if (!session)
@@ -1271,7 +1340,7 @@ LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recrea
     std::sort(desired.begin(), desired.end(), ordered_before);
 
     std::unordered_set<std::uint64_t> instances;
-    std::unordered_set<std::string> document_ids;
+    std::unordered_set<std::string> builtin_ids;
     std::unordered_set<std::uint8_t> system_roles;
     std::vector<CandidateLayout> candidates;
     candidates.reserve(desired.size());
@@ -1322,31 +1391,23 @@ LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recrea
         const bool content_same = old != m_realized.end() &&
                                   old->second.desired.mounted.layout == item.mounted.layout &&
                                   old->second.desired.source == item.source;
-        const bool load_required = recreate || !content_same;
-        const std::uint64_t version =
-            old == m_realized.end()
-                ? 1
-                : old->second.realization_version + static_cast<std::uint64_t>(load_required);
-        std::string candidate_document_id =
-            prepared_value.kind == PreparedSource::Kind::Builtin
-                ? builtin_document_id(prepared_value.builtin)
-                : (content_same && !recreate ? old->second.document_id
-                                             : generated_document_id(item, version));
-        if (candidate_document_id.empty() || !document_ids.insert(candidate_document_id).second) {
-            const LayoutRealizationSource source = item.source;
+        if (prepared_value.kind == PreparedSource::Kind::Builtin &&
+            !builtin_ids.insert(builtin_document_id(prepared_value.builtin)).second) {
             return core::Result<void, core::Diagnostics>::failure(
-                {diagnostic("layout_realizer.document_conflict", "validate", &item, &source,
-                            "desired Layouts resolve to the same document ID")});
+                {diagnostic("layout_realizer.document_conflict", "validate", &item, &item.source,
+                            "desired Layouts resolve to the same built-in document")});
         }
         candidates.push_back(
             {.realized = {.desired = item,
-                          .document_id = std::move(candidate_document_id),
-                          .realization_version = version,
+                          .document_id = content_same ? old->second.document_id : std::string{},
+                          .realization_version =
+                              old == m_realized.end() ? 1 : old->second.realization_version,
                           .opacity = old == m_realized.end() ? 1.0f : old->second.opacity,
                           .scale_policy = std::move(*scale_policy.value_if()),
+                          .composition_group = layout_composition_group(item.composition_group),
                           .font_leases = std::move(font_leases)},
              .prepared = std::move(prepared_value),
-             .load_required = load_required});
+             .load_required = recreate || !content_same});
     }
 
     struct ContextCompatibility {
@@ -1362,9 +1423,46 @@ LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recrea
     std::optional<ContextCompatibility> previous_compatibility;
     bool previous_isolated_mount = false;
     LayoutContextCompatibilityGroup compatibility_group = 0;
+    // Existing and staged panel documents can coexist throughout admission.
+    // Keep their producer slots disjoint until the transaction commits.
+    std::bitset<layout_surface_producer_capacity> panel_slots;
+    if (m_layout_surface_slot_reserved)
+        for (std::uint16_t slot = 0; slot < layout_surface_producer_capacity; ++slot)
+            if (m_layout_surface_slot_reserved(slot))
+                panel_slots.set(slot);
+    for (const auto& [_, realized] : m_realized) {
+        if (realized.desired.composition_group == core::PresentationCompositionGroup::LayoutSurface)
+            panel_slots.set(realized.compatibility_group);
+    }
     for (auto& candidate : candidates) {
         const auto& desired_layout = candidate.realized.desired;
         const auto& mounted = desired_layout.mounted;
+        if (desired_layout.composition_group == core::PresentationCompositionGroup::LayoutSurface) {
+            const auto existing = m_realized.find(mounted.instance.number());
+            if (existing != m_realized.end() &&
+                existing->second.desired.composition_group ==
+                    core::PresentationCompositionGroup::LayoutSurface &&
+                !candidate.load_required &&
+                existing->second.desired.mounted.policy.plane == mounted.policy.plane &&
+                existing->second.desired.mounted.policy.clock == mounted.policy.clock &&
+                existing->second.desired.mounted.policy.input == mounted.policy.input &&
+                existing->second.desired.mounted.owner == mounted.owner &&
+                existing->second.scale_policy == candidate.realized.scale_policy) {
+                candidate.realized.compatibility_group = existing->second.compatibility_group;
+            } else {
+                std::size_t slot = 0;
+                while (slot < panel_slots.size() && panel_slots.test(slot))
+                    ++slot;
+                if (slot == panel_slots.size())
+                    return core::Result<void, core::Diagnostics>::failure(
+                        {{.code = "stage.layout_surface_pass_capacity",
+                          .message = "LayoutSurface producer reservations are exhausted"}});
+                panel_slots.set(slot);
+                candidate.realized.compatibility_group =
+                    static_cast<LayoutContextCompatibilityGroup>(slot);
+            }
+            continue;
+        }
         const ContextCompatibility compatibility{
             .plane = mounted.policy.plane,
             .composition_group = desired_layout.composition_group,
@@ -1382,101 +1480,111 @@ LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recrea
         previous_isolated_mount = isolated_mount;
     }
 
-    std::vector<std::string> previous_order;
-    previous_order.reserve(m_realized.size());
-    std::vector<const RealizedLayout*> previous_sorted;
-    previous_sorted.reserve(m_realized.size());
-    for (const auto& [_, realized] : m_realized)
-        previous_sorted.push_back(&realized);
-    std::sort(previous_sorted.begin(), previous_sorted.end(), [](const auto* lhs, const auto* rhs) {
-        return ordered_before(lhs->desired, rhs->desired);
-    });
-    for (const auto* realized : previous_sorted)
-        previous_order.push_back(realized->document_id);
-
-    std::vector<std::string> staged;
-    for (const auto& candidate : candidates) {
-        if (!candidate.load_required)
-            continue;
-        if (!load_candidate(candidate)) {
-            for (auto it = staged.rbegin(); it != staged.rend(); ++it)
-                (void)m_backend.unload(*it);
-            const LayoutRealizationSource source = candidate.realized.desired.source;
-            return core::Result<void, core::Diagnostics>::failure(
-                {diagnostic("layout_realizer.create_failed", "create", &candidate.realized.desired,
-                            &source, "RuntimeUI failed to load validated Layout source")});
-        }
-        const auto old = m_realized.find(candidate.realized.desired.mounted.instance.number());
-        if (old == m_realized.end() || old->second.document_id != candidate.realized.document_id)
-            staged.push_back(candidate.realized.document_id);
-    }
-
-    const auto rollback = [&]() {
-        for (auto it = staged.rbegin(); it != staged.rend(); ++it)
-            (void)m_backend.unload(*it);
-        (void)restore_previous_backend_state(m_realized, previous_order);
-    };
-
     std::vector<std::string> next_order;
-    next_order.reserve(candidates.size());
-    for (const auto& candidate : candidates) {
-        const auto& realized = candidate.realized;
-        const auto composition_group = layout_composition_group(realized.desired.composition_group);
-        if (!m_backend.apply_policy(realized.document_id, realized.desired.mounted.policy,
-                                    composition_group, realized.desired.mounted.owner,
-                                    realized.scale_policy, realized.compatibility_group)) {
-            rollback();
-            const LayoutRealizationSource source = realized.desired.source;
-            return core::Result<void, core::Diagnostics>::failure(
-                {diagnostic("layout_realizer.policy_failed", "policy", &realized.desired, &source,
-                            "RuntimeUI rejected Layout policy")});
+    for (auto& candidate : candidates) {
+        auto& realized = candidate.realized;
+        const auto& mounted = realized.desired.mounted;
+        const auto old = m_realized.find(mounted.instance.number());
+        if (old != m_realized.end()) {
+            const auto& previous = old->second;
+            const auto& policy = previous.desired.mounted.policy;
+            candidate.load_required |=
+                policy.plane != mounted.policy.plane || policy.clock != mounted.policy.clock ||
+                policy.input != mounted.policy.input ||
+                previous.desired.mounted.owner != mounted.owner ||
+                previous.scale_policy != realized.scale_policy ||
+                previous.composition_group != realized.composition_group ||
+                previous.compatibility_group != realized.compatibility_group ||
+                !m_backend.document_exists(previous.document_id);
+            realized.realization_version += static_cast<std::uint64_t>(candidate.load_required);
         }
-        if (!m_backend.set_mount_context(realized.document_id, realized.desired)) {
-            rollback();
-            const LayoutRealizationSource source = realized.desired.source;
-            return core::Result<void, core::Diagnostics>::failure({diagnostic(
-                "layout_realizer.mount_context_failed", "mount-context", &realized.desired, &source,
-                "RuntimeUI rejected Layout Mount Context publication")});
-        }
-        if (!m_backend.set_opacity(realized.document_id, realized.opacity)) {
-            rollback();
-            const LayoutRealizationSource source = realized.desired.source;
-            return core::Result<void, core::Diagnostics>::failure(
-                {diagnostic("layout_realizer.opacity_failed", "opacity", &realized.desired, &source,
-                            "RuntimeUI rejected Layout opacity")});
-        }
-        const bool visible =
-            realized.desired.mounted.policy.visibility == core::LayoutVisibility::Visible;
-        if (!m_backend.set_visible(realized.document_id, visible)) {
-            rollback();
-            const LayoutRealizationSource source = realized.desired.source;
-            return core::Result<void, core::Diagnostics>::failure(
-                {diagnostic("layout_realizer.visibility_failed", "visibility", &realized.desired,
-                            &source, "RuntimeUI rejected Layout visibility")});
+        if (candidate.load_required) {
+            auto builtin = candidate.prepared.kind == PreparedSource::Kind::Builtin
+                               ? builtin_document_id(candidate.prepared.builtin)
+                               : std::string{};
+            realized.document_id =
+                !builtin.empty() && !m_backend.document_exists(builtin)
+                    ? std::move(builtin)
+                    : generated_document_id(realized.desired, realized.realization_version);
         }
         next_order.push_back(realized.document_id);
     }
-    if (!m_backend.apply_order(next_order)) {
-        rollback();
-        return core::Result<void, core::Diagnostics>::failure(
-            {{.code = "layout_realizer.order_failed",
-              .message = "operation=order layout=multiple instance=multiple source=multiple "
-                         "owner=multiple plane=multiple: RuntimeUI rejected deterministic Layout "
-                         "order"}});
+
+    const std::unordered_set<std::string> next_documents(next_order.begin(), next_order.end());
+    std::vector<const RealizedLayout*> obsolete;
+    for (const auto& [_, previous] : m_realized)
+        if (!next_documents.contains(previous.document_id) &&
+            m_backend.document_exists(previous.document_id))
+            obsolete.push_back(&previous);
+    std::ranges::sort(obsolete, [](const auto* lhs, const auto* rhs) {
+        return ordered_before(lhs->desired, rhs->desired);
+    });
+    std::vector<std::string> retired;
+    for (const auto* previous : obsolete)
+        retired.push_back(previous->document_id);
+
+    std::vector<std::string> staged;
+    const auto discard_staged = [&]() {
+        for (auto it = staged.rbegin(); it != staged.rend(); ++it)
+            (void)m_backend.unload(*it);
+    };
+    for (const auto& candidate : candidates) {
+        if (!candidate.load_required)
+            continue;
+        const auto& realized = candidate.realized;
+        if (!load_candidate(candidate)) {
+            discard_staged();
+            return core::Result<void, core::Diagnostics>::failure({diagnostic(
+                "layout_realizer.create_failed", "create", &realized.desired,
+                &realized.desired.source, "RuntimeUI failed to load validated Layout source")});
+        }
+        staged.push_back(realized.document_id);
+        if (!m_backend.set_opacity(realized.document_id, realized.opacity)) {
+            discard_staged();
+            return core::Result<void, core::Diagnostics>::failure(
+                {diagnostic("layout_realizer.opacity_failed", "opacity", &realized.desired,
+                            &realized.desired.source, "RuntimeUI rejected Layout opacity")});
+        }
     }
 
-    std::unordered_set<std::string> next_documents(next_order.begin(), next_order.end());
-    for (const auto* previous : previous_sorted) {
-        if (next_documents.contains(previous->document_id))
-            continue;
-        (void)m_backend.set_visible(previous->document_id, false);
-        if (!m_backend.unload(previous->document_id)) {
-            rollback();
-            const LayoutRealizationSource source = previous->desired.source;
-            return core::Result<void, core::Diagnostics>::failure(
-                {diagnostic("layout_realizer.remove_failed", "remove", &previous->desired, &source,
-                            "RuntimeUI failed to remove obsolete Layout document")});
+    auto prepared = m_backend.prepare_publication(next_order, retired);
+    if (!prepared) {
+        discard_staged();
+        return prepared;
+    }
+    if (admit) {
+        for (const auto& candidate : candidates)
+            m_admission_documents.emplace(candidate.realized.desired.mounted.instance.number(),
+                                          candidate.realized.document_id);
+        auto admitted = admit();
+        m_admission_documents.clear();
+        if (!admitted) {
+            discard_staged();
+            return admitted;
         }
+    }
+
+    // Admission is the last fallible step. The staged and retained documents already have
+    // their final context keys. Publish metadata before Show can dispatch authored handlers.
+    const auto published = [](bool success) {
+        assert(success && "Prepared Layout publication invalidated during commit");
+        (void)success;
+    };
+    for (const auto& document : retired)
+        published(m_backend.unload(document));
+    for (const auto& candidate : candidates) {
+        const auto& realized = candidate.realized;
+        published(m_backend.set_mount_context(realized.document_id, realized.desired));
+        published(m_backend.apply_policy(realized.document_id, realized.desired.mounted.policy,
+                                         realized.composition_group, realized.desired.mounted.owner,
+                                         realized.scale_policy, realized.compatibility_group));
+    }
+    published(m_backend.apply_order(next_order));
+    for (const auto& candidate : candidates) {
+        const auto& realized = candidate.realized;
+        published(m_backend.set_visible(realized.document_id,
+                                        realized.desired.mounted.policy.visibility ==
+                                            core::LayoutVisibility::Visible));
     }
 
     RealizedMap next;
@@ -1687,15 +1795,14 @@ LayoutRealizer::layout_source_text(const core::compiled::LayoutSource& source,
 bool LayoutRealizer::load_candidate(const CandidateLayout& candidate)
 {
     const auto& realized = candidate.realized;
+    if (m_backend.document_exists(realized.document_id))
+        return false;
     auto staging_policy = realized.desired.mounted.policy;
-    staging_policy.input = core::LayoutInputMode::None;
-    staging_policy.gameplay_pause = core::GameplayPausePolicy::Continue;
     staging_policy.visibility = core::LayoutVisibility::Hidden;
-    staging_policy.escape_dismissal = core::EscapeDismissalPolicy::Ignore;
-    staging_policy.entrance_operation.reset();
-    staging_policy.exit_operation.reset();
 
-    if (!m_backend.set_mount_context(realized.document_id, realized.desired))
+    if (!m_backend.set_mount_context(realized.document_id, realized.desired,
+                                     realized.desired.composition_group !=
+                                         core::PresentationCompositionGroup::LayoutSurface))
         return false;
 
     if (std::holds_alternative<ProjectLayoutRealizationSource>(realized.desired.source) &&
@@ -1716,9 +1823,9 @@ bool LayoutRealizer::load_candidate(const CandidateLayout& candidate)
     bool loaded = false;
     switch (candidate.prepared.kind) {
     case PreparedSource::Kind::Builtin:
-        loaded = m_backend.load_builtin(candidate.prepared.builtin, staging_policy, group,
-                                        realized.desired.mounted.owner, realized.scale_policy,
-                                        realized.compatibility_group);
+        loaded = m_backend.load_builtin(realized.document_id, candidate.prepared.builtin,
+                                        staging_policy, group, realized.desired.mounted.owner,
+                                        realized.scale_policy, realized.compatibility_group);
         break;
     case PreparedSource::Kind::Path:
         loaded = m_backend.load_path(realized.document_id, candidate.prepared.logical_path,
@@ -1736,64 +1843,14 @@ bool LayoutRealizer::load_candidate(const CandidateLayout& candidate)
         m_backend.clear_mount_context(realized.document_id);
         return false;
     }
-    if (!m_backend.set_visible(realized.document_id, false)) {
+    if (!m_backend.set_mount_context(realized.document_id, realized.desired,
+                                     realized.desired.composition_group !=
+                                         core::PresentationCompositionGroup::LayoutSurface)) {
         (void)m_backend.unload(realized.document_id);
         m_backend.clear_mount_context(realized.document_id);
         return false;
     }
     return true;
-}
-
-core::Result<void, core::Diagnostics>
-LayoutRealizer::restore_previous_backend_state(const RealizedMap& previous,
-                                               const std::vector<std::string>& previous_order)
-{
-    core::Diagnostics diagnostics;
-    for (const auto& [_, realized] : previous) {
-        if (!m_backend.document_exists(realized.document_id)) {
-            auto prepared = prepare_source(realized.desired);
-            if (!prepared) {
-                core::append_diagnostics(diagnostics, std::move(prepared).error());
-                continue;
-            }
-            const CandidateLayout candidate{
-                .realized = realized,
-                .prepared = std::move(*prepared.value_if()),
-                .load_required = true,
-            };
-            if (!load_candidate(candidate)) {
-                const LayoutRealizationSource source = realized.desired.source;
-                diagnostics.push_back(diagnostic(
-                    "layout_realizer.rollback_reload_failed", "rollback-reload", &realized.desired,
-                    &source, "failed to restore removed previous RuntimeUI document"));
-                continue;
-            }
-        }
-        const auto group = layout_composition_group(realized.desired.composition_group);
-        if (!m_backend.apply_policy(realized.document_id, realized.desired.mounted.policy, group,
-                                    realized.desired.mounted.owner, realized.scale_policy,
-                                    realized.compatibility_group) ||
-            !m_backend.set_mount_context(realized.document_id, realized.desired) ||
-            !m_backend.set_opacity(realized.document_id, realized.opacity) ||
-            !m_backend.set_visible(realized.document_id,
-                                   realized.desired.mounted.policy.visibility ==
-                                       core::LayoutVisibility::Visible)) {
-            const LayoutRealizationSource source = realized.desired.source;
-            diagnostics.push_back(diagnostic("layout_realizer.rollback_failed", "rollback",
-                                             &realized.desired, &source,
-                                             "failed to restore previous RuntimeUI state"));
-        }
-    }
-    if (!previous_order.empty() && !m_backend.apply_order(previous_order)) {
-        diagnostics.push_back({.code = "layout_realizer.rollback_order_failed",
-                               .message = "operation=rollback-order layout=multiple "
-                                          "instance=multiple source=multiple owner=multiple "
-                                          "plane=multiple: failed to restore previous order"});
-    }
-    publish_system_layout_documents(previous);
-    if (!diagnostics.empty())
-        return core::Result<void, core::Diagnostics>::failure(std::move(diagnostics));
-    return core::Result<void, core::Diagnostics>::success();
 }
 
 void LayoutRealizer::publish_system_layout_documents(const RealizedMap& realized)

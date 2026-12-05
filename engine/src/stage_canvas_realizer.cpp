@@ -1,0 +1,348 @@
+#include "stage_realizers.hpp"
+#include "noveltea/render/material_parameter_value.hpp"
+
+#include <algorithm>
+#include <limits>
+
+namespace noveltea::stage_detail {
+
+core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realized,
+                                                     const core::MountedStage& stage,
+                                                     const core::StageOutputSnapshot& output,
+                                                     std::span<const RealizedStageOutput> previous,
+                                                     SpriteResourceResolver& resources,
+                                                     const SurfaceAllocator& surfaces)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    // A flattened group is a painter-order atom. All descendants are
+    // captured by their nearest flattened ancestor, even when their own
+    // plane or painter order would otherwise interleave with other nodes.
+    std::map<core::StageOccurrenceId, bool> visible;
+    std::map<core::StageOccurrenceId, std::optional<core::StageOccurrenceId>> containing;
+    for (const auto& node : stage.nodes) {
+        realized.node_order.emplace(node.occurrence, realized.node_order.size());
+        const auto parent_visibility = node.parent ? visible.find(*node.parent) : visible.end();
+        const bool shown =
+            node.visible &&
+            (!node.parent || (parent_visibility != visible.end() && parent_visibility->second));
+        visible.emplace(node.occurrence, shown);
+        std::optional<core::StageOccurrenceId> group;
+        if (node.parent) {
+            const auto parent = containing.find(*node.parent);
+            if (parent != containing.end())
+                group = parent->second;
+        }
+        if (shown && node.flatten) {
+            if (!surfaces)
+                return failure<void>("stage.surface_allocator_unavailable",
+                                     "Flatten requires a color surface allocator");
+            auto surface = surfaces(realized.geometry.viewport);
+            if (!surface)
+                return Result::failure(std::move(surface).error());
+            if (!surface.value())
+                return failure<void>("stage.surface_allocator_invalid",
+                                     "Flatten allocator returned an empty lease");
+            QuadCommand composite;
+            composite.rect = realized.geometry.viewport;
+            composite.surface_source = surface.value()->surface;
+            if (node.grid_mesh)
+                composite.grid = std::array{node.grid_mesh->columns, node.grid_mesh->rows};
+            RealizedStageOutput::Group entry{
+                node.occurrence,      group, node.canvas, std::move(surface).value(),
+                std::move(composite), {},    {}};
+            if (node.flatten_material) {
+                const auto& application = *node.flatten_material;
+                entry.application = application;
+                if (!previous.empty()) {
+                    for (const auto& old_output : previous) {
+                        if (old_output.geometry.stage != realized.geometry.stage ||
+                            old_output.geometry.camera != realized.geometry.camera)
+                            continue;
+                        const auto old =
+                            std::ranges::find_if(old_output.groups, [&](const auto& value) {
+                                return value.node == node.occurrence &&
+                                       value.application == entry.application;
+                            });
+                        if (old != old_output.groups.end()) {
+                            entry.started_at = old->started_at;
+                            break;
+                        }
+                    }
+                }
+                auto material =
+                    resources.resolve(std::nullopt, application.material,
+                                      "stage/flatten/" + std::to_string(node.occurrence.number()));
+                if (!material)
+                    return Result::failure(std::move(material).error());
+                entry.material = std::move(material).value();
+                if (!entry.material.material)
+                    return failure<void>("stage.flatten_material_missing",
+                                         "Flatten Material was not prepared");
+                entry.composite.material = *entry.material.material;
+                for (const auto& texture : application.textures) {
+                    auto resource =
+                        resources.resolve(texture.source, std::nullopt, "stage/flatten");
+                    if (!resource)
+                        return Result::failure(std::move(resource).error());
+                    if (!resource.value().texture || !resource.value().texture_lease)
+                        return failure<void>("stage.flatten_texture_missing",
+                                             "Flatten Material texture has no resident lease");
+                    entry.composite.material_texture_overrides.push_back(
+                        {texture.name, resource.value().texture->path});
+                    entry.texture_leases.push_back(*resource.value().texture_lease);
+                }
+                for (const auto& parameter : application.parameters) {
+                    std::optional<ShaderUniformValue> value;
+                    if (const auto* literal =
+                            std::get_if<core::compiled::MaterialApplicationLiteralSource>(
+                                &parameter.source)) {
+                        value = render_material_parameter_value(literal->value);
+                    } else if (const auto* facet = std::get_if<
+                                   core::compiled::MaterialApplicationStandardFacetSource>(
+                                   &parameter.source)) {
+                        using Facet = core::compiled::MaterialApplicationStandardFacet;
+                        float scalar = 0;
+                        switch (facet->facet) {
+                        case Facet::OccurrenceTime:
+                            break;
+                        case Facet::PaintWidth:
+                        case Facet::ViewportWidth:
+                            scalar = realized.geometry.viewport.width;
+                            break;
+                        case Facet::PaintHeight:
+                        case Facet::ViewportHeight:
+                            scalar = realized.geometry.viewport.height;
+                            break;
+                        case Facet::CameraZoom:
+                            scalar = realized.geometry.camera_zoom;
+                            break;
+                        }
+                        value = ShaderUniformValue{scalar};
+                    }
+                    if (!value)
+                        return failure<void>("stage.flatten_parameter_invalid",
+                                             "Flatten Material parameter is unresolved or invalid");
+                    entry.composite.material_uniform_overrides.push_back({parameter.name, *value});
+                }
+            }
+            realized.groups.push_back(std::move(entry));
+            group = node.occurrence;
+        }
+        containing.emplace(node.occurrence, group);
+        if (group)
+            realized.sprite_groups.emplace(node.occurrence, *group);
+    }
+    if (!realized.groups.empty()) {
+        using Rank = std::tuple<core::PresentationPlane, std::int32_t, std::size_t>;
+        std::map<core::StageOccurrenceId, std::vector<Rank>> ranks;
+        for (const auto& node : stage.nodes) {
+            const auto order = realized.node_order.find(node.occurrence);
+            if (order == realized.node_order.end())
+                continue;
+            std::vector<Rank> rank{{node.canvas.plane, node.canvas.painter_order, order->second}};
+            const auto parent = containing.find(node.occurrence);
+            auto group = parent != containing.end() ? parent->second : std::nullopt;
+            if (group == node.occurrence) {
+                const auto own = std::ranges::find_if(
+                    realized.groups, [&](const auto& entry) { return entry.node == *group; });
+                group = own == realized.groups.end() ? std::nullopt : own->parent;
+            }
+            if (group) {
+                const auto enclosing = ranks.find(*group);
+                if (enclosing != ranks.end())
+                    rank.insert(rank.begin(), enclosing->second.begin(), enclosing->second.end());
+            }
+            ranks.emplace(node.occurrence, std::move(rank));
+        }
+        // Compare the same hierarchical painter keys used by composition.
+        std::stable_sort(realized.geometry.regions.begin(), realized.geometry.regions.end(),
+                         [&](const auto& a, const auto& b) {
+                             const auto left = ranks.find(a.node), right = ranks.find(b.node);
+                             return left != ranks.end() && right != ranks.end() &&
+                                    left->second > right->second;
+                         });
+    }
+    if (const auto* surface_id = std::get_if<core::RenderSurfaceId>(&output.target)) {
+        if (!surfaces)
+            return failure<void>("stage.surface_allocator_unavailable",
+                                 "Camera output requires a color surface allocator");
+        auto surface = surfaces(realized.geometry.viewport);
+        if (!surface)
+            return Result::failure(std::move(surface).error());
+        if (!surface.value())
+            return failure<void>("stage.surface_allocator_invalid",
+                                 "Camera output allocator returned an empty lease");
+        realized.surface_id = *surface_id;
+        realized.surface = std::move(surface).value();
+    }
+    return Result::success();
+}
+void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, Size viewport,
+                    const Clock& clock, core::Diagnostics& diagnostics, bool sample_media,
+                    const StageMotionNodeSamples* motion)
+{
+    for (const auto& draw : output.geometry.sprites) {
+        const auto found = sprites.find({draw.node, draw.attachment_index});
+        if (found == sprites.end())
+            continue;
+        auto& sprite = found->second;
+        auto command = canvas_sprite(draw, sprite, output.geometry, viewport, clock, diagnostics,
+                                     sample_media, motion);
+        output.input_transforms_sampled |= output.geometry.admits_input && command.affine_corners &&
+                                           *command.affine_corners != draw.corners;
+        output.batch.draw(std::move(command));
+    }
+}
+void sample_canvas_groups(RealizedStageOutput& output, const core::RuntimeClockUpdate& clock)
+{
+    for (auto& group : output.groups) {
+        if (!group.application)
+            continue;
+        if (!group.started_at)
+            group.started_at = clock.gameplay_time;
+        for (const auto& parameter : group.application->parameters) {
+            const auto* facet = std::get_if<core::compiled::MaterialApplicationStandardFacetSource>(
+                &parameter.source);
+            if (!facet ||
+                facet->facet != core::compiled::MaterialApplicationStandardFacet::OccurrenceTime)
+                continue;
+            auto uniform = std::ranges::find_if(
+                group.composite.material_uniform_overrides,
+                [&](const auto& value) { return value.name == parameter.name; });
+            if (uniform != group.composite.material_uniform_overrides.end())
+                uniform->value = std::chrono::duration<float>(
+                                     elapsed_since(clock.gameplay_time, group.started_at))
+                                     .count();
+        }
+    }
+}
+
+} // namespace noveltea::stage_detail
+
+namespace noveltea {
+
+CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
+                                              const CanvasHighlight* highlight)
+{
+    struct Item {
+        core::CanvasPlacement placement;
+        QuadCommand command;
+        std::size_t order;
+    };
+    std::map<core::StageOccurrenceId, std::vector<Item>> groups;
+    std::vector<Item> screen;
+    const auto& commands = output.batch.commands();
+    const auto rank = [&](core::StageOccurrenceId id) {
+        const auto found = output.node_order.find(id);
+        return found == output.node_order.end() ? output.node_order.size() : found->second;
+    };
+    const auto append = [&](std::optional<core::StageOccurrenceId> group, Item item) {
+        if (group)
+            groups[*group].push_back(std::move(item));
+        else
+            screen.push_back(std::move(item));
+    };
+    for (std::size_t i = 0; i < commands.size(); ++i) {
+        if (i >= output.geometry.sprites.size()) {
+            append(std::nullopt, {{.plane = core::PresentationPlane::WorldOverlay,
+                                   .painter_order = std::numeric_limits<std::int32_t>::max()},
+                                  commands[i],
+                                  i});
+            continue;
+        }
+        const auto& sprite = output.geometry.sprites[i];
+        const auto found = output.sprite_groups.find(sprite.node);
+        const auto group =
+            found == output.sprite_groups.end() ? std::nullopt : std::optional{found->second};
+        append(group, {sprite.canvas, commands[i], rank(sprite.node)});
+        if (highlight && highlight->sprite == i)
+            append(group, {sprite.canvas, highlight->command, rank(sprite.node)});
+    }
+    const auto sort = [](std::vector<Item>& items) {
+        std::stable_sort(items.begin(), items.end(), [](const auto& a, const auto& b) {
+            return std::tie(a.placement.plane, a.placement.painter_order, a.order) <
+                   std::tie(b.placement.plane, b.placement.painter_order, b.order);
+        });
+    };
+    CanvasOutputComposition result;
+    // Mounted nodes are parent-before-child. Reverse traversal gives a valid
+    // producer-before-consumer order, including nested flatten groups.
+    for (auto group = output.groups.rbegin(); group != output.groups.rend(); ++group) {
+        auto& items = groups[group->node];
+        sort(items);
+        // Fit the composite mesh to the evaluated subtree, clipped to its
+        // output. The leased allocation covers the viewport so finite samples
+        // can change the subtree bounds without reallocating GPU resources.
+        float left = std::numeric_limits<float>::infinity();
+        float top = left;
+        float right = -left;
+        float bottom = -left;
+        const auto include = [&](Vec2 point) {
+            left = std::min(left, point.x);
+            top = std::min(top, point.y);
+            right = std::max(right, point.x);
+            bottom = std::max(bottom, point.y);
+        };
+        for (const auto& item : items) {
+            const auto& command = item.command;
+            if (command.affine_corners) {
+                for (const auto point : *command.affine_corners)
+                    include(point);
+            } else {
+                include({command.rect.x, command.rect.y});
+                include(
+                    {command.rect.x + command.rect.width, command.rect.y + command.rect.height});
+            }
+        }
+        const auto& viewport = output.geometry.viewport;
+        left = std::max(left, viewport.x);
+        top = std::max(top, viewport.y);
+        right = std::min(right, viewport.x + viewport.width);
+        bottom = std::min(bottom, viewport.y + viewport.height);
+        if (right <= left || bottom <= top)
+            continue;
+        const Rect bounds{left, top, right - left, bottom - top};
+        QuadBatch batch;
+        for (auto& item : items)
+            batch.draw(std::move(item.command));
+        result.passes.push_back({group->surface, bounds, std::move(batch)});
+        auto composite = group->composite;
+        composite.rect = bounds;
+        if (group->application) {
+            for (const auto& parameter : group->application->parameters) {
+                const auto* facet =
+                    std::get_if<core::compiled::MaterialApplicationStandardFacetSource>(
+                        &parameter.source);
+                if (!facet)
+                    continue;
+                auto uniform = std::ranges::find_if(
+                    composite.material_uniform_overrides,
+                    [&](const auto& value) { return value.name == parameter.name; });
+                if (uniform == composite.material_uniform_overrides.end())
+                    continue;
+                using Facet = core::compiled::MaterialApplicationStandardFacet;
+                if (facet->facet == Facet::PaintWidth)
+                    uniform->value = bounds.width;
+                else if (facet->facet == Facet::PaintHeight)
+                    uniform->value = bounds.height;
+                else if (facet->facet == Facet::CameraZoom)
+                    uniform->value = output.geometry.camera_zoom;
+            }
+        }
+        append(group->parent, {group->placement, std::move(composite), rank(group->node)});
+    }
+    sort(screen);
+    for (auto& item : screen) {
+        result.placements.push_back(item.placement);
+        result.batch.draw(std::move(item.command));
+    }
+    if (output.surface) {
+        result.passes.push_back(
+            {output.surface, output.geometry.viewport, std::move(result.batch)});
+        result.batch.clear();
+        result.placements.clear();
+    }
+    return result;
+}
+
+} // namespace noveltea

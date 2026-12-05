@@ -2,15 +2,48 @@ import { z } from 'zod';
 import type { PreviewDisplayPreference } from './preview-display';
 import { assetKindValues, imageSamplingValues } from './project-schema/authoring-assets';
 import { shaderVariantSchema, type ShaderVariant } from './shader-variants';
+import { entityIdSchema } from './project-schema/authoring-common';
+import { spatialTransformSchema } from './project-schema/authoring-spatial';
+import { compositionSchemas } from './project-schema/authoring-composition-contract';
 
 const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
 export const sha256Schema = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 export type Sha256 = `sha256:${string}`;
 
+export const stageTransformDeltaSchema = strict({
+  projectInstanceId: z.string().min(1).max(16384),
+  recordId: entityIdSchema,
+  baseRevision: sha256Schema,
+  nextRevision: sha256Schema,
+  retiredOverlayIds: z.array(z.string().min(1).max(16384)).max(8192),
+  transforms: z
+    .array(
+      strict({
+        nodeAddress: strict({
+          compositionInstances: z.tuple([]),
+          terminal: z.array(entityIdSchema).min(1).max(128),
+        }),
+        transform: spatialTransformSchema,
+      }),
+    )
+    .min(1)
+    .max(8192),
+}).refine(
+  (delta) =>
+    delta.baseRevision !== delta.nextRevision &&
+    new Set(delta.retiredOverlayIds).size === delta.retiredOverlayIds.length &&
+    new Set(delta.transforms.map(({ nodeAddress }) => JSON.stringify(nodeAddress.terminal)))
+      .size === delta.transforms.length,
+  'Stage transform delta must advance revision and contain unique targets and retired overlays.',
+);
+export type StageTransformDelta = z.infer<typeof stageTransformDeltaSchema>;
+
 export const focusedPreviewDocumentKindValues = [
   'layout-preview',
   'shader-preview',
   'room-preview',
+  'stage-preview',
+  'composition-preview',
 ] as const;
 export const focusedPreviewDocumentKindSchema = z.enum(focusedPreviewDocumentKindValues);
 export type FocusedPreviewDocumentKind = (typeof focusedPreviewDocumentKindValues)[number];
@@ -44,6 +77,14 @@ export const roomPreviewInputsSchema = strict({
 export type RoomPreviewInputs = z.infer<typeof roomPreviewInputsSchema>;
 export const layoutPreviewInputsSchema = strict({
   displayPreference: previewDisplayPreferenceSchema,
+});
+export const stagePreviewInputsSchema = strict({
+  displayPreference: previewDisplayPreferenceSchema,
+  sampleTimeMs: z.number().int().nonnegative().max(86_400_000).nullable().default(null),
+});
+export const compositionPreviewInputsSchema = stagePreviewInputsSchema.extend({
+  space: z.enum(['canvas-2d', 'world-3d']).default('canvas-2d'),
+  testInputs: compositionSchemas.values.default({}),
 });
 export type LayoutPreviewInputs = z.infer<typeof layoutPreviewInputsSchema>;
 export const shaderPreviewInputsSchema = strict({});
@@ -458,8 +499,18 @@ export const appliedPreviewDocumentResultSchema = strict({
     propIds: z.array(z.string().min(1)),
     environmentIds: z.array(z.string().min(1)),
   }).optional(),
+}).superRefine((result, context) => {
+  if (result.roomResolution && result.kind !== 'room-preview')
+    context.addIssue({
+      code: 'custom',
+      path: ['roomResolution'],
+      message: 'Room resolution belongs only to the frozen Room adapter.',
+    });
 });
-export type AppliedPreviewDocumentResult = z.infer<typeof appliedPreviewDocumentResultSchema>;
+export type AppliedPreviewDocumentResult = z.infer<typeof appliedPreviewDocumentResultSchema> & {
+  /** Transport-local token taken from the native acknowledgment envelope. */
+  sampleGeneration?: number;
+};
 export interface PreviewDiagnosticScope {
   hostId: string;
   leaseId: string;

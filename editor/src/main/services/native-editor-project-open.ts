@@ -104,6 +104,7 @@ export async function openNativeEditorProject(
       projectFilePath: manifestPath,
       projectSessionId,
       nativeWorkingRevision: admitted.revision,
+      nativeDirtyOwnerPaths: admitted.dirtyOwnerPaths,
       ...(recovered ? { nativeRecoveredContentProject: recovered } : {}),
       ...(recovered ? { nativeRecoveredConflicts: native.recoveredConflicts() } : {}),
       ...(recovered && native.recoveredInvalidDrafts

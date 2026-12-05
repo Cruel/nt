@@ -310,10 +310,26 @@ void scene_local(ValidationResult& result, const Json& data)
                             ? target_kind == "audio-cue"
                             : (target_kind == "set-background" || target_kind == "actor-cue" ||
                                target_kind == "set-layout" || target_kind == "material-parameter" ||
+                               (target_kind == "stage-motion" &&
+                                str(target->second, "mode") == "once") ||
                                target_kind == "transition-group");
                     if (!valid)
                         issue(result, base + "/eventId", "scene.wait.wrong-type",
                               "Wait targets an Event with an incompatible kind.");
+                }
+            }
+            if (kind == "stage-motion") {
+                if (str(&event, "mode") == "ambient") {
+                    const auto action = str(&event, "action");
+                    const auto* track = field(&event, "track");
+                    const bool has_track = track && !track->is_null();
+                    if (action == "set" && !has_track)
+                        issue(result, base + "/track", "scene.stage-motion.track-required",
+                              "Ambient stage-motion set requires a Motion Track.");
+                    if (action != "set" && has_track)
+                        issue(
+                            result, base + "/track", "scene.stage-motion.track-forbidden",
+                            "Ambient stage-motion disable/clear cannot configure a Motion Track.");
                 }
             }
             if (kind == "gameplay-effect-batch") {
@@ -554,7 +570,8 @@ ValidationResult validate_dialogue_scene_dependencies(
                             (type == "wait" && (str(&step, "waitKind") == "input" ||
                                                 str(&step, "waitKind") == "operation" ||
                                                 str(&step, "waitKind") == "audio" ||
-                                                str(&step, "waitKind") == "layout-signal"))) {
+                                                str(&step, "waitKind") == "layout-signal" ||
+                                                str(&step, "waitKind") == "composition-signal"))) {
                             safe = false;
                             break;
                         }
@@ -563,6 +580,11 @@ ValidationResult validate_dialogue_scene_dependencies(
                             "material-parameter", "transition-group", "audio-cue"};
                         if (presentation.contains(type) && field(&step, "waitForCompletion") &&
                             step.at("waitForCompletion") == true) {
+                            safe = false;
+                            break;
+                        }
+                        if (type == "stage-motion" && str(&step, "mode") == "once" &&
+                            field(&step, "await") && step.at("await") == true) {
                             safe = false;
                             break;
                         }

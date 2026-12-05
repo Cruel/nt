@@ -1,0 +1,62 @@
+#pragma once
+
+#include "noveltea/core/stage_node_key.hpp"
+#include "noveltea/core/diagnostic.hpp"
+
+namespace noveltea::core {
+
+enum class ReactiveProperty {
+    Position,
+    Rotation,
+    Scale,
+    Pivot,
+    MaterialParameter
+};
+using ReactiveValue = std::variant<double, Vec3>;
+
+struct PointerParallax {
+    ReactiveValue axis_scale;
+    double max_offset;
+    double smooth_time_ms = 0;
+    bool operator==(const PointerParallax&) const = default;
+};
+struct ReactiveSpring {
+    double stiffness, damping_ratio, max_displacement;
+    bool operator==(const ReactiveSpring&) const = default;
+};
+struct ReactiveSmoothDamp {
+    double smooth_time_ms;
+    std::optional<double> max_speed;
+    bool operator==(const ReactiveSmoothDamp&) const = default;
+};
+struct NoiseDrift {
+    double frequency_hz;
+    ReactiveValue amplitude;
+    bool operator==(const NoiseDrift&) const = default;
+};
+struct ReactiveDriver {
+    ReactiveProperty property;
+    std::string parameter;
+    LayoutClockDomain clock = LayoutClockDomain::Gameplay;
+    std::variant<PointerParallax, ReactiveSpring, ReactiveSmoothDamp, NoiseDrift> filter;
+    bool operator==(const ReactiveDriver&) const = default;
+};
+
+// Only realization owns instances of this state. It has no save or semantic codec.
+struct ReactiveFilterState {
+    bool initialized = false;
+    std::array<double, 3> value{}, velocity{};
+    double elapsed = 0;
+};
+
+[[nodiscard]] bool valid_reactive_driver(const ReactiveDriver& driver);
+[[nodiscard]] std::uint64_t reactive_driver_seed(const StageNodeKey& key, std::size_t index);
+// Returns a visual offset relative to the supplied pre-driver channel value.
+// Scrubbing is exactly neutral and clears the filter for the next live sample.
+[[nodiscard]] ReactiveValue step_reactive_driver(const ReactiveDriver& driver,
+                                                 ReactiveFilterState& state,
+                                                 const ReactiveValue& target,
+                                                 Vec2 normalized_pointer, double dt_seconds,
+                                                 std::uint64_t seed, bool static_scrub = false);
+
+} // namespace noveltea::core

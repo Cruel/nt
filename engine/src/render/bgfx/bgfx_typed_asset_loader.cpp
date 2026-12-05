@@ -267,6 +267,16 @@ build_alpha_coverage(std::span<const std::uint8_t> rgba8, std::uint16_t width, s
     assets::TextureAlphaCoverage coverage;
     coverage.width = width;
     coverage.height = height;
+    const auto pixel_count = static_cast<std::size_t>(width) * height;
+    for (std::size_t index = 0; index < pixel_count; ++index) {
+        const auto alpha = rgba8[index * 4u + 3u];
+        if (alpha == 0 || alpha == 255)
+            continue;
+        coverage.alpha_samples.resize(pixel_count);
+        for (std::size_t pixel = 0; pixel < pixel_count; ++pixel)
+            coverage.alpha_samples[pixel] = rgba8[pixel * 4u + 3u];
+        return coverage;
+    }
     coverage.row_stride_bytes = (static_cast<std::uint32_t>(width) + 7u) / 8u;
     coverage.occupancy_bits.assign(static_cast<std::size_t>(coverage.row_stride_bytes) * height,
                                    0u);
@@ -484,7 +494,7 @@ public:
             const std::uint64_t base_bytes =
                 saturating_multiply(saturating_multiply(dimensions->width, dimensions->height), 4u);
             const std::uint64_t alpha_bytes =
-                saturating_multiply((dimensions->width + 7u) / 8u, dimensions->height);
+                saturating_multiply(dimensions->width, dimensions->height);
             std::uint64_t peak = m_source_bytes.size();
             peak = saturating_add(peak, saturating_multiply(base_bytes, 2u));
             peak = saturating_add(peak, alpha_bytes);
@@ -572,7 +582,7 @@ public:
                       .message = "texture alpha enrichment was finalized before it was ready"}});
         }
         m_finalized = true;
-        const std::uint64_t alpha_bytes = m_coverage->occupancy_bits.capacity();
+        const std::uint64_t alpha_bytes = m_coverage->retained_bytes();
         auto coverage = std::make_shared<assets::TextureAlphaCoverage>(std::move(*m_coverage));
         return core::Result<assets::PreparedAssetEnrichment<assets::TextureAsset>,
                             core::Diagnostics>::success({.additional_cost = {.prepared_cpu_bytes =
@@ -721,7 +731,7 @@ jobs::JobStepOutcome TexturePreparationTask::step(jobs::JobContext& context) noe
                 : 0u;
         const std::uint64_t alpha_bytes =
             m_impl->request.retain_alpha_coverage
-                ? saturating_multiply((dimensions->width + 7u) / 8u, dimensions->height)
+                ? saturating_multiply(dimensions->width, dimensions->height)
                 : 0u;
         std::uint64_t peak = m_impl->source_bytes.size();
         peak = saturating_add(peak, saturating_multiply(base_bytes, 2u));
@@ -1250,7 +1260,7 @@ BgfxTypedAssetLoader::finalize_texture_on_owner(PreparedTextureUpload prepared) 
 
     const std::uint64_t gpu_bytes = prepared.bytes.size();
     const std::uint64_t alpha_bytes =
-        prepared.alpha_coverage ? prepared.alpha_coverage->occupancy_bits.capacity() : 0u;
+        prepared.alpha_coverage ? prepared.alpha_coverage->retained_bytes() : 0u;
     const bgfx::TextureHandle handle = bgfx::createTexture2D(
         prepared.width, prepared.height, prepared.mip_count > 1, 1, bgfx::TextureFormat::RGBA8,
         bgfx_sampler_flags(prepared.request.sampler),

@@ -82,7 +82,7 @@ within the motion; `start` and `end` are implicit markers. Markers never invoke 
 
 `StructuredPrefetch` expands sprite motions into ordinary Image Asset dependencies. Mandatory
 publication pins selected sprite frames and the Engine2D Material before realization.
-`AssetWorldPresentationResourceResolver` resolves those leases, and `WorldPresentationBackend`
+`AssetWorldPresentationResourceResolver` resolves those leases, and `StagePresentationBackend`
 samples the texture through the existing raster quad/Engine2D Material path. Source frame dimensions
 do not change occurrence placement.
 
@@ -225,8 +225,9 @@ endpoint before acknowledging completion, and reports media failure rather than 
 or a stale prior frame as success. While a finite motion owns an occurrence, transient
 pause/restart/seek controls are rejected rather than mutating the underlying playback anchor.
 
-`WorldPresentationBackend::control_motion` targets one live `WorldVisualOccurrence` with typed
-pause, resume, restart, seek-time, or seek-frame commands; `motion_position` exposes motion time
+`StageTransitionBackend::control_motion` targets one live `StageSpriteKey` (mounted Stage Node
+occurrence and Visual attachment) with typed pause, resume, restart, seek-time, or seek-frame
+commands; `StagePresentationBackend::motion_position` exposes motion time
 and frame index/count when the concrete representation supports frame addressing. The current
 prepared-video representation supports indexed frame seek and introspection; future opaque
 video representations may expose only time-based seeking. Deferred video endpoints are accepted

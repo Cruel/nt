@@ -28,6 +28,7 @@ import { MUTATION_SURFACE_ATTRIBUTIONS } from '@/project/save-unit-registry';
 import { saveActiveSaveUnit } from '@/project/project-save-coordinator';
 import {
   buildCurrentEditorRecoveryState,
+  currentTabRecoveryDirtySaveUnitIds,
   buildEditorProjectStateSnapshot,
   discardLoadedRecoverySaveUnits,
   editorProjectStateFromProject,
@@ -50,6 +51,7 @@ export function DirtyCloseDialog() {
   const tabsById = useWorkbenchStore((state) => state.tabsById);
   const project = useProjectStore((state) => state.document);
   const savedDocument = useProjectStore((state) => state.savedDocument);
+  const nativeDirtyIndex = useProjectStore((state) => state.nativeDirtyIndex);
   const setProjectSaving = useProjectStore((state) => state.setSaving);
   const setProjectSaveError = useProjectStore((state) => state.setSaveError);
   const setDiagnostics = useWorkspaceStore((state) => state.setDiagnostics);
@@ -62,8 +64,9 @@ export function DirtyCloseDialog() {
     () => selectPendingSaveUnitIds({ entriesBySaveUnitId: pendingInputEntries }),
     [pendingInputEntries],
   );
-  const recovery = buildCurrentEditorRecoveryState();
-  const recoveryDirtySaveUnitIds = new Set(Object.keys(recovery.saveUnitsById));
+  const recoveryDirtySaveUnitIds = pendingClose
+    ? currentTabRecoveryDirtySaveUnitIds()
+    : new Set<string>();
   const unresolvedFieldSaveUnitIds = unresolvedNativeFieldOwners().saveUnitIds;
   const clearDraftDirtyForTab = useDraftDirtyStore((state) => state.clearDraftDirtyForTab);
   const pendingTabs = useMemo(
@@ -85,6 +88,7 @@ export function DirtyCloseDialog() {
       pendingSaveUnitIds,
       recoveryDirtySaveUnitIds,
       unresolvedFieldSaveUnitIds,
+      nativeDirtyIndex,
     ),
   }));
   const requestedTabIds = useMemo(
@@ -290,6 +294,7 @@ export function DirtyCloseDialog() {
                   document: mergeEditorProjectState(projected.working, workingEditorState),
                   savedDocument: mergeEditorProjectState(projected.saved, savedEditorState),
                   scriptSourcePaths: state.scriptSourcePaths,
+                  nativeDirtyOwnerPaths: acknowledged.dirtyOwnerPaths,
                   affectedPaths: [
                     ...projected.affectedPaths,
                     ...patches.map((patch) => patch.path),

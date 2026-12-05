@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "noveltea/presentation/presentation_operation_requests.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include <bit>
 #include <chrono>
@@ -312,10 +313,15 @@ TEST_CASE("coordinator snapshot reconciliation is idempotent and operation deliv
 
     auto next_snapshot = snapshot;
     next_snapshot.revision = PresentationSnapshotRevision::from_number(8);
+    const auto previous_checkpoint = coordinator.checkpoint_status();
     backend.fail_reconcile = true;
     auto failed_reconcile = coordinator.reconcile_snapshot(next_snapshot);
     REQUIRE_FALSE(failed_reconcile);
     CHECK(failed_reconcile.error().front().code == "fake.reconcile");
+    CHECK(coordinator.desired_snapshot() == snapshot);
+    CHECK(coordinator.checkpoint_status().revision == previous_checkpoint.revision);
+    CHECK(coordinator.checkpoint_status().reconstructible_activity ==
+          previous_checkpoint.reconstructible_activity);
     REQUIRE(coordinator.reconcile_snapshot(next_snapshot));
     REQUIRE(coordinator.reconcile_snapshot(next_snapshot));
     CHECK(backend.snapshot_attempts == std::vector<std::uint64_t>{7, 8, 8});
@@ -416,16 +422,80 @@ TEST_CASE("finite presentation requests preserve typed targets and revision meta
     REQUIRE(coordinator.deliver_pending());
     REQUIRE(backend.deliveries.size() == 1);
     const auto* delivered =
-        std::get_if<SceneTransitionGroupOperation>(&backend.deliveries.front().operation);
+        std::get_if<FinitePresentationOperation>(&backend.deliveries.front().operation);
     REQUIRE(delivered != nullptr);
+    const auto* whole = std::get_if<WholeStageFiniteEffect>(&delivered->effect);
+    REQUIRE(whole);
+    CHECK(whole->kind == compiled::TransitionKind::Fade);
+    CHECK(whole->color == group.color);
     CHECK(delivered->common.revisions.source.number() == 1);
     CHECK(delivered->common.revisions.target.number() == 2);
-    CHECK(operation_skippable(FinitePresentationOperation{*delivered}));
-    CHECK(std::holds_alternative<WorldCompositionOperationTarget>(
-        operation_target(FinitePresentationOperation{*delivered})));
+    CHECK(operation_skippable(*delivered));
+    CHECK(std::holds_alternative<WholeStageOperationTarget>(operation_target(*delivered)));
     REQUIRE(
         coordinator.acknowledge(acknowledgement(accepted.value(), BackendOperationCompleted{})));
     CHECK_FALSE(coordinator.has_active_visual_operation());
+}
+
+TEST_CASE("finite Stage Node operations bind mount identity before replacement")
+{
+    FakeBackend backend;
+    PresentationCoordinator coordinator(&backend, &backend);
+    const auto actor_key = ActorPresentationKey{CharacterActorKey{id<CharacterId>("hero")}};
+    const auto address = stage_actor_address(actor_key);
+    const auto owner =
+        PresentationOwner{SessionPresentationOwner{PresentationSessionId::from_number(1)}};
+    const StageMountKey first{owner, id<StageMountSlotId>("first")};
+    const StageMountKey second{owner, id<StageMountSlotId>("second")};
+
+    SpatialDefinitions definitions;
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    const Stage stage{id<StageId>("test"),
+                      StageSpace::Canvas2D,
+                      {camera, StageNode{.id = address.terminal.front()}},
+                      {{{{}, {camera.id}}, ViewportOutput{}}}};
+    definitions.stages.emplace(stage.id, stage);
+    StageOccurrences occurrences;
+    const auto reconcile = [&](std::uint64_t revision, std::vector<StageMount> mounts) {
+        REQUIRE(occurrences.recompose(definitions, mounts));
+        RuntimePresentationSnapshot snapshot;
+        snapshot.revision = PresentationSnapshotRevision::from_number(revision);
+        snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+        REQUIRE(coordinator.reconcile_snapshot(snapshot));
+    };
+
+    reconcile(2, {{first, stage.id}});
+    REQUIRE(coordinator.accept(PresentationOperation{actor(1, "hero")}));
+    REQUIRE(coordinator.deliver_pending());
+    REQUIRE(backend.deliveries.size() == 1);
+    const auto* operation =
+        std::get_if<FinitePresentationOperation>(&backend.deliveries.front().operation);
+    REQUIRE(operation);
+    const auto* node = std::get_if<StageNodeFiniteEffect>(&operation->effect);
+    REQUIRE(node);
+    CHECK(node->target.mount == first);
+    CHECK(node->target.address == address);
+    CHECK(std::get<StageNodeBlendKind>(node->effect) == StageNodeBlendKind::CrossFade);
+
+    reconcile(3, {{second, stage.id}});
+    auto next = actor(2, "hero");
+    next.common = finite_common(2, 2, 3);
+    REQUIRE(coordinator.accept(PresentationOperation{next}));
+    REQUIRE(coordinator.lifecycles().size() == 2);
+    CHECK(std::holds_alternative<PresentationOperationAccepted>(coordinator.lifecycles()[0].state));
+    REQUIRE(coordinator.deliver_pending());
+    REQUIRE(backend.deliveries.size() == 2);
+    const auto& delivered =
+        std::get<FinitePresentationOperation>(backend.deliveries.back().operation);
+    CHECK(std::get<StageNodeFiniteEffect>(delivered.effect).target.mount == second);
+
+    reconcile(4, {{first, stage.id}, {second, stage.id}});
+    next.common = finite_common(3, 3, 4);
+    auto ambiguous = coordinator.accept(PresentationOperation{next});
+    REQUIRE_FALSE(ambiguous);
+    CHECK(ambiguous.error().front().code == "presentation.ambiguous_stage_operation_target");
+    CHECK(coordinator.lifecycles().size() == 2);
 }
 
 TEST_CASE("camera finite operations are typed disposable operations with shared replacement target")
@@ -444,12 +514,12 @@ TEST_CASE("camera finite operations are typed disposable operations with shared 
     REQUIRE(pan);
     CHECK(pan.value().metadata.checkpoint_class == CheckpointClass::Disposable);
     CHECK(std::holds_alternative<CameraOperationTarget>(
-        operation_target(FinitePresentationOperation{CameraPanOperation{
+        operation_target(lower_finite_operation(AuthoredPresentationOperation{CameraPanOperation{
             .common = pan_common,
             .target = {},
             .source_view = source,
             .target_view = panned,
-        }})));
+        }}))));
 
     auto zoom = coordinator.accept(PresentationOperation{CameraZoomOperation{
         .common = finite_common(11, 2, 3),
@@ -472,13 +542,14 @@ TEST_CASE("camera finite operations are typed disposable operations with shared 
     }});
     REQUIRE(focus);
     CHECK(focus.value().metadata.checkpoint_class == CheckpointClass::Disposable);
-    CHECK(operation_skippable(FinitePresentationOperation{CameraFocusOperation{
-        .common = finite_common(13, 4, 5),
-        .target = {},
-        .capture = {RoomAnchorFocusSource{id<RoomId>("room"), id<RoomAnchorId>("desk")},
-                    {200.0, 300.0, 400.0, 250.0}},
-        .return_view = {{720.0, 540.0}, 1.5, 0.0},
-    }}));
+    CHECK(operation_skippable(
+        lower_finite_operation(AuthoredPresentationOperation{CameraFocusOperation{
+            .common = finite_common(13, 4, 5),
+            .target = {},
+            .capture = {RoomAnchorFocusSource{id<RoomId>("room"), id<RoomAnchorId>("desk")},
+                        {200.0, 300.0, 400.0, 250.0}},
+            .return_view = {{720.0, 540.0}, 1.5, 0.0},
+        }})));
 }
 
 TEST_CASE("camera finite operations validate axis-specific and captured-focus semantics")
@@ -510,24 +581,45 @@ TEST_CASE("coordinator reports reconstructible desired activity independently of
     PresentationCoordinator coordinator;
     RuntimePresentationSnapshot snapshot;
     snapshot.revision = PresentationSnapshotRevision::from_number(4);
-    snapshot.actors.push_back(PresentationActor{
-        .key = CharacterActorKey{CharacterId::create("alice").value()},
-        .character = CharacterId::create("alice").value(),
-        .profile = CharacterPresentationProfileId::create("stage").value(),
-        .pose = CharacterPoseId::create("idle").value(),
-        .expression = CharacterExpressionId::create("neutral").value(),
-        .appearance = std::nullopt,
-        .idle = compiled::CharacterIdle{.id = CharacterIdleId::create("breathing").value(),
-                                        .kind = compiled::CharacterIdleKind::Sway,
-                                        .amplitude = 0.05,
-                                        .period_ms = 1000,
-                                        .clock = LayoutClockDomain::Gameplay},
-        .visible = true});
-    snapshot.environments.push_back(PresentationEnvironment{
-        .instance = PresentationEnvironmentInstanceId::create("rain").value(),
-        .owner = SessionPresentationOwner{PresentationSessionId::from_number(1)},
-        .stop_key = PresentationEnvironmentStopKey::create("weather").value(),
-        .material = MaterialId::create("rain-material").value()});
+    const auto alice = id<CharacterId>("alice");
+    const auto rain = id<PresentationEnvironmentInstanceId>("rain");
+    const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              id<StageMountSlotId>("default")};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{}});
+    StageNode actor{.id = id<StageNodeId>("alice")};
+    StageNode layer{.id = id<StageNodeId>("body")};
+    layer.attachments.emplace_back(Visual{.color = noveltea::Color{1, 1, 1, 1}});
+    layer.ambient_motion = MotionTrack{
+        .id = id<MotionTrackId>("idle-sway"),
+        .duration_ms = 1000,
+        .root = MotionSegment{1000, MotionOscillate{.target = {},
+                                                    .kind = MotionOscillationKind::Horizontal,
+                                                    .amplitude = 0.05,
+                                                    .period_ms = 1000,
+                                                    .space = MotionSpace::Viewport,
+                                                    .clock = LayoutClockDomain::Gameplay}},
+        .loop = MotionTrackLoop::Loop,
+        .blend = MotionBlend::Additive,
+        .clock = LayoutClockDomain::Gameplay,
+    };
+    actor.children.push_back(layer);
+    StageNode environment{.id = id<StageNodeId>("rain")};
+    environment.attachments.emplace_back(Visual{.color = noveltea::Color{1, 1, 1, 1}});
+    const auto stage_id = id<StageId>("stage");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {camera, actor, environment},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {{mount, stage_id}}));
+    occurrences.bind_semantic_bindings(
+        {{{mount, {{}, {actor.id}}},
+          StageCharacterBinding{CharacterActorKey{alice}, alice,
+                                id<CharacterPresentationProfileId>("stage")}},
+         {{mount, {{}, {environment.id}}}, rain}});
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
     snapshot.desired_audio.push_back(PresentationDesiredAudio{
         .instance = DesiredAudioInstanceId::create("ambience").value(),
         .owner = SessionPresentationOwner{PresentationSessionId::from_number(1)},
@@ -754,7 +846,7 @@ TEST_CASE("TransitionGroup target construction is atomic and rejects excluded pl
     const PresentationOwner owner = RoomPresentationOwner{id<RoomId>("room")};
     const ActorPresentationKey actor_key = CharacterActorKey{id<CharacterId>("hero")};
     PresentationTargetDraft source;
-    source.actors.push_back({
+    const auto feature = stage_node_mutation(DesiredActorPresentation{
         .key = actor_key,
         .owner = owner,
         .character = id<CharacterId>("hero"),
@@ -766,6 +858,7 @@ TEST_CASE("TransitionGroup target construction is atomic and rejects excluded pl
         .visible = true,
         .presentation_complete = true,
     });
+    source.nodes.emplace(feature.target, *feature.replacement);
 
     DesiredMountedLayout invalid_layout{
         .key = ReservedLayoutMountKey{compiled::LayoutSlot::Overlay},
@@ -783,27 +876,168 @@ TEST_CASE("TransitionGroup target construction is atomic and rejects excluded pl
         .composition_group = PresentationCompositionGroup::Interface,
     };
     std::vector<TransitionGroupTargetMutation> invalid_mutations;
-    invalid_mutations.push_back(TransitionGroupRemoveActorTarget{actor_key, owner});
-    invalid_mutations.push_back(TransitionGroupUpsertLayoutTarget{invalid_layout});
+    invalid_mutations.push_back(
+        TransitionGroupStageNodeMutation{stage_actor_key(owner, actor_key), std::nullopt});
+    invalid_mutations.push_back(layout_mutation(invalid_layout));
     auto rejected = build_transition_group_target(source, invalid_mutations);
     REQUIRE_FALSE(rejected);
     CHECK(rejected.error().front().code == "presentation.excluded_transition_group_plane");
-    REQUIRE(source.actors.size() == 1);
+    REQUIRE(source.nodes.size() == 1);
     CHECK(source.layouts.empty());
 
     auto valid_layout = invalid_layout;
     valid_layout.policy.plane = PresentationPlane::WorldOverlay;
     valid_layout.composition_group = PresentationCompositionGroup::World;
     const DesiredCameraView camera{owner, {{640.0, 360.0}, 1.5, 12.0}};
-    auto built =
-        build_transition_group_target(source, {TransitionGroupRemoveActorTarget{actor_key, owner},
-                                               TransitionGroupUpsertCameraTarget{camera},
-                                               TransitionGroupUpsertLayoutTarget{valid_layout}});
+    auto built = build_transition_group_target(
+        source, {TransitionGroupStageNodeMutation{stage_actor_key(owner, actor_key), std::nullopt},
+                 stage_node_mutation(camera), layout_mutation(valid_layout)});
     REQUIRE(built);
-    CHECK(built.value().actors.empty());
-    REQUIRE(built.value().camera_views.size() == 1);
-    CHECK(built.value().camera_views.front() == camera);
+    CHECK_FALSE(built.value().nodes.contains(stage_actor_key(owner, actor_key)));
+    REQUIRE(built.value().nodes.size() == 1);
+    REQUIRE(stage_feature<DesiredCameraView>(built.value().nodes, stage_camera_key(owner)));
+    CHECK(*stage_feature<DesiredCameraView>(built.value().nodes, stage_camera_key(owner)) ==
+          camera);
     REQUIRE(built.value().layouts.size() == 1);
-    REQUIRE(source.actors.size() == 1);
+    REQUIRE(source.nodes.size() == 1);
     CHECK(source.layouts.empty());
+}
+
+TEST_CASE("StageMotionOperation classifies CausalBarrier when awaited or declaring routable "
+          "markers and Disposable otherwise")
+{
+    const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              id<StageMountSlotId>("default")};
+    const StageNodeOperationTarget target{{{}, {id<StageNodeId>("actor")}}, mount};
+    const auto make_track = [](std::vector<MotionMarker> markers) {
+        return MotionTrack{
+            .id = id<MotionTrackId>("track"),
+            .duration_ms = 300,
+            .root = MotionSegment{300, MotionKeyframes{{{}, MotionProperty::Position, {}},
+                                                       {{0, noveltea::Vec3{0, 0, 0}},
+                                                        {300, noveltea::Vec3{10, 0, 0}}}}},
+            .loop = MotionTrackLoop::Once,
+            .blend = MotionBlend::Replace,
+            .playback_rate = 1.0,
+            .clock = LayoutClockDomain::Gameplay,
+            .markers = std::move(markers),
+        };
+    };
+
+    SECTION("unawaited track with only visual annotation marker is Disposable")
+    {
+        PresentationCoordinator coordinator;
+        StageMotionOperation op{
+            .common = finite_common(1),
+            .target = target,
+            .track = make_track({{100, "note", std::nullopt, std::nullopt}}),
+            .track_kind = MotionTrackRefKind::Record,
+            .persistence = compiled::StageMotionPersistence::Transient,
+            .completion = std::nullopt,
+        };
+        auto lifecycle = coordinator.accept(op);
+        REQUIRE(lifecycle);
+        CHECK(coordinator.checkpoint_status().active_barriers.empty());
+        const auto delivery = coordinator.pending_finite_delivery(
+            std::get<PresentationOperationId>(lifecycle.value().metadata.operation));
+        REQUIRE(delivery.has_value());
+        CHECK(delivery->metadata.checkpoint_class == CheckpointClass::Disposable);
+    }
+
+    SECTION("unawaited track with signal != null marker is CausalBarrier until completion")
+    {
+        PresentationCoordinator coordinator;
+        StageMotionOperation op{
+            .common = finite_common(1),
+            .target = target,
+            .track = make_track({{100, "cue", std::nullopt, std::string{"sig.hit"}}}),
+            .track_kind = MotionTrackRefKind::Record,
+            .persistence = compiled::StageMotionPersistence::Commit,
+            .completion = std::nullopt,
+        };
+        auto lifecycle = coordinator.accept(op);
+        REQUIRE(lifecycle);
+        REQUIRE(coordinator.checkpoint_status().active_barriers.size() == 1);
+        const auto delivery = coordinator.pending_finite_delivery(
+            std::get<PresentationOperationId>(lifecycle.value().metadata.operation));
+        REQUIRE(delivery.has_value());
+        CHECK(delivery->metadata.checkpoint_class == CheckpointClass::CausalBarrier);
+        const BackendOperationAcknowledgement done{
+            delivery->metadata.operation, delivery->metadata.sequence, delivery->metadata.owner,
+            BackendOperationCompleted{}};
+        REQUIRE(coordinator.acknowledge(done));
+        CHECK(coordinator.checkpoint_status().active_barriers.empty());
+    }
+
+    SECTION("awaited track with zero markers is CausalBarrier")
+    {
+        PresentationCoordinator coordinator;
+        StageMotionOperation op{
+            .common = finite_common(1),
+            .target = target,
+            .track = make_track({}),
+            .track_kind = MotionTrackRefKind::Record,
+            .persistence = compiled::StageMotionPersistence::Transient,
+            .completion = PresentationFlowCompletion{std::bit_cast<FlowFrameId>(std::uint64_t{101}),
+                                                     std::bit_cast<PresentationFlowBlockerHandle>(
+                                                         std::uint64_t{201})},
+        };
+        auto lifecycle = coordinator.accept(op);
+        REQUIRE(lifecycle);
+        REQUIRE(coordinator.checkpoint_status().active_barriers.size() == 1);
+        const auto delivery = coordinator.pending_finite_delivery(
+            std::get<PresentationOperationId>(lifecycle.value().metadata.operation));
+        REQUIRE(delivery.has_value());
+        CHECK(delivery->metadata.checkpoint_class == CheckpointClass::CausalBarrier);
+    }
+}
+
+TEST_CASE("coordinator reflects desired stage motion overrides in reconstructible activity")
+{
+    PresentationCoordinator coordinator;
+    RuntimePresentationSnapshot snapshot;
+    snapshot.revision = PresentationSnapshotRevision::from_number(5);
+    const auto alice = id<CharacterId>("alice");
+    const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              id<StageMountSlotId>("default")};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{}});
+    StageNode actor{.id = id<StageNodeId>("alice")};
+    StageNode layer{.id = id<StageNodeId>("body")};
+    layer.attachments.emplace_back(Visual{.color = noveltea::Color{1, 1, 1, 1}});
+    layer.ambient_motion = MotionTrack{
+        .id = id<MotionTrackId>("idle-sway"),
+        .duration_ms = 1000,
+        .root = MotionSegment{1000, MotionOscillate{.target = {},
+                                                    .kind = MotionOscillationKind::Horizontal,
+                                                    .amplitude = 0.05,
+                                                    .period_ms = 1000,
+                                                    .space = MotionSpace::Viewport,
+                                                    .clock = LayoutClockDomain::Gameplay}},
+        .loop = MotionTrackLoop::Loop,
+        .blend = MotionBlend::Additive,
+        .clock = LayoutClockDomain::Gameplay,
+    };
+    actor.children.push_back(layer);
+
+    const auto stage_id = id<StageId>("stage");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {camera, actor},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {{mount, stage_id}}));
+    occurrences.bind_semantic_bindings(
+        {{{mount, {{}, {actor.id}}},
+          StageCharacterBinding{CharacterActorKey{alice}, alice,
+                                id<CharacterPresentationProfileId>("stage")}}});
+
+    // Disabling the ambient motion via desired_motion clears actor_idles from activity.
+    REQUIRE(occurrences.bind_desired_motion(
+        {{{mount, {{}, {actor.id, layer.id}}}, DisabledStageNodeMotion{}}}));
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(coordinator.reconcile_snapshot(snapshot));
+    REQUIRE(coordinator.checkpoint_status().reconstructible_activity.has_value());
+    CHECK(coordinator.checkpoint_status().reconstructible_activity->actor_idles.empty());
 }

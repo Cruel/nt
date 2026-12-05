@@ -937,10 +937,27 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
 {
     Decoder decoder(source_path);
     if (!decoder.object(document, "",
-                        {"archetypes", "bootstrapModule", "definitions", "entrypoint",
-                         "flowPrediction", "interactableInstances", "inventories", "localization",
-                         "project", "properties", "resources", "saveContract", "schema",
-                         "schemaVersion", "settings", "traits", "undefinedInteractionProgram"}))
+                        {"archetypes",
+                         "bootstrapModule",
+                         "definitions",
+                         "entrypoint",
+                         "flowPrediction",
+                         "interactableInstances",
+                         "inventories",
+                         "localization",
+                         "project",
+                         "properties",
+                         "resources",
+                         "saveContract",
+                         "schema",
+                         "schemaVersion",
+                         "settings",
+                         "traits",
+                         "undefinedInteractionProgram",
+                         "stages",
+                         "compositions",
+                         "motionTracks",
+                         "roomStageMounts"}))
         return Result<SharedProject, Diagnostics>::failure(decoder.take_diagnostics());
 
     const auto* schema_value = decoder.member(document, "schema", "");
@@ -965,6 +982,7 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
     const auto undefined_interaction_iter = document.find("undefinedInteractionProgram");
     const auto* undefined_interaction_value =
         undefined_interaction_iter == document.end() ? nullptr : &*undefined_interaction_iter;
+    auto spatial = decode_spatial_definitions(decoder, document);
 
     auto schema = schema_value ? decoder.string(*schema_value, "/schema") : std::nullopt;
     if (schema && *schema != "noveltea.compiled.project") {
@@ -1021,9 +1039,9 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
         const bool lowercase_hex = std::ranges::all_of(suffix, [](const char character) {
             return (character >= '0' && character <= '9') || (character >= 'a' && character <= 'f');
         });
-        if (!save_contract->starts_with("sc1:") || save_contract->size() != 36 || !lowercase_hex) {
+        if (!save_contract->starts_with("sc2:") || save_contract->size() != 36 || !lowercase_hex) {
             decoder.error("compiled_project.invalid_save_contract",
-                          "Save Contract must use canonical 'sc1:' identity spelling.",
+                          "Save Contract must use canonical 'sc2:' identity spelling.",
                           "/saveContract");
             save_contract.reset();
         }
@@ -1645,7 +1663,8 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                       std::move(undefined_interaction_program),
                       std::move(*scenes),
                       std::move(*dialogues),
-                      std::move(*maps)});
+                      std::move(*maps),
+                      std::move(spatial)});
 }
 
 } // namespace noveltea::core::compiled::wire

@@ -312,11 +312,11 @@ jobs:
           graphics: "true"
           xvfb: "true"
 
-      - name: Resolve rmlui-bgfx master revision
+      - name: Read pinned rmlui-bgfx revision
         id: rmlui-bgfx-revision
         run: |
-          revision="$(git ls-remote https://github.com/Cruel/rmlui-bgfx.git refs/heads/master | awk 'NR == 1 { print $1 }')"
-          test -n "$revision"
+          revision="$(sed -n 's/^set(NOVELTEA_RMLUI_BGFX_GIT_TAG "\([0-9a-f]\{40\}\)" CACHE STRING.*/\1/p' CMakeLists.txt)"
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
           echo "commit=$revision" >> "$GITHUB_OUTPUT"
 
       - name: Set up vcpkg

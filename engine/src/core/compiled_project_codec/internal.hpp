@@ -2,6 +2,7 @@
 
 #include "../compiled_project_wire.hpp"
 #include "../json_decoder.hpp"
+#include "noveltea/core/spatial_math.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -51,13 +52,20 @@ public:
     {
         std::unordered_set<std::string> ids;
         for (std::size_t index = 0; index < records.size(); ++index) {
-            const auto& text = get_id(records[index]).text();
+            const auto& id = get_id(records[index]);
+            const auto& text = id.text();
             if (!ids.insert(text).second)
                 error(k_code_duplicate, "Duplicate ID '" + text + "'.",
                       pointer_child(pointer_index(pointer, index), "id"));
         }
     }
 };
+
+std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder&,
+                                                                     const nlohmann::json&);
+Transform decode_spatial_transform(Decoder&, const nlohmann::json&, const std::string&);
+std::optional<CompositionValue> decode_composition_value(Decoder&, const nlohmann::json&,
+                                                         const std::string&);
 
 template<class T> bool assign(std::optional<T>& source, T& destination)
 {

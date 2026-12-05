@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -82,6 +83,7 @@ struct RuntimePackageManifest {
     std::vector<std::string> shader_variants;
     std::optional<RuntimePackageShaderMaterials> shader_materials;
     std::vector<RuntimePackageEntry> entries;
+    std::set<std::string> required_features{};
 };
 
 // Archive readers calculate this inventory from actual package entries. The manifest decoder does

@@ -1,7 +1,9 @@
 #include "noveltea/core/editor_runtime_protocol.hpp"
 #include "motion_policy_codec.hpp"
+#include "compiled_project_codec/internal.hpp"
 
 #include "noveltea/core/json_access.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/render/material_codec.hpp"
 
 #include <algorithm>
@@ -1783,6 +1785,7 @@ nlohmann::json encode_event(const runtime::RuntimeEvent& event)
 nlohmann::json encode_publication(const runtime::RuntimePublication& publication)
 {
     const auto& presentation = publication.presentation;
+    const auto counts = stage_semantic_counts(presentation.stages.get());
     nlohmann::json observations = nlohmann::json::array();
     for (const auto& observation : publication.observations.values)
         observations.push_back(encode_observation(observation));
@@ -1836,10 +1839,10 @@ nlohmann::json encode_publication(const runtime::RuntimePublication& publication
         {"gameplayUi", encode_view(publication.gameplay_ui)},
         {"presentation",
          {{"revision", presentation.revision.number()},
-          {"actorCount", presentation.actors.size()},
-          {"interactableCount", presentation.interactables.size()},
-          {"propCount", presentation.props.size()},
-          {"environmentCount", presentation.environments.size()},
+          {"actorCount", counts.characters},
+          {"interactableCount", counts.interactables},
+          {"propCount", counts.props},
+          {"environmentCount", counts.environments},
           {"layoutCount", presentation.layouts.size()},
           {"desiredAudioCount", presentation.desired_audio.size()}}},
         {"observations", std::move(observations)},
@@ -2419,8 +2422,12 @@ decode_focused_editor_document_request_text(std::string_view request_text,
         else if (*kind == "shader-preview")
             result.kind = FocusedEditorDocumentKind::Shader;
         else if (*kind == "room-preview")
-            result.kind = FocusedEditorDocumentKind::Room;
-        else
+            result.kind = FocusedEditorDocumentKind::Stage;
+        else if (*kind == "stage-preview" || *kind == "composition-preview") {
+            result.kind = FocusedEditorDocumentKind::Stage;
+            result.room_adapter = false;
+            result.composition_adapter = *kind == "composition-preview";
+        } else
             diagnostics.push_back(error("editor_preview.invalid_kind",
                                         "Focused preview document kind is unsupported.", "/kind"));
     }
@@ -2629,6 +2636,329 @@ decode_focused_editor_document_request_text(std::string_view request_text,
     if (!diagnostics.empty())
         return Result<FocusedEditorDocumentRequest, Diagnostics>::failure(std::move(diagnostics));
     return Result<FocusedEditorDocumentRequest, Diagnostics>::success(std::move(result));
+}
+
+Result<FocusedPreviewSampleTimeRequest, Diagnostics>
+decode_focused_preview_sample_time_request_text(std::string_view request_text,
+                                                const FocusedEditorDocumentLimits& limits)
+{
+    using ResultType = Result<FocusedPreviewSampleTimeRequest, Diagnostics>;
+    if (request_text.size() > limits.max_request_bytes)
+        return ResultType::failure(
+            {error("editor_preview.size_limit", "Focused sample time exceeds size limit.")});
+    const auto document = nlohmann::json::parse(request_text, nullptr, false);
+    namespace wire = compiled::wire::detail;
+    wire::Decoder decoder("focused-preview-sample-time");
+    if (!decoder.object(
+            document, "/",
+            {"protocol", "protocolVersion", "generation", "requestSeq", "sampleTimeMs"}))
+        return ResultType::failure(decoder.take_diagnostics());
+    if (json_access::member_as<std::string>(document, "protocol") !=
+            "noveltea.focused-preview-sample-time" ||
+        json_access::member_as<int>(document, "protocolVersion") != editor_runtime_protocol_version)
+        decoder.error(wire::k_code_enum, "Unsupported focused sample time protocol.", "/");
+    const auto integer = [&](std::string_view field, std::uint64_t maximum, bool allow_zero) {
+        const auto* value = decoder.member(document, field, "/");
+        auto number = value ? nonnegative_integer(*value) : std::nullopt;
+        if (!number || *number > maximum || (!allow_zero && *number == 0))
+            decoder.error(wire::k_code_number, "Invalid focused sample time integer.",
+                          wire::pointer_child("/", field));
+        return number.value_or(0);
+    };
+    constexpr std::uint64_t max_safe_integer = 9007199254740991;
+    FocusedPreviewSampleTimeRequest request;
+    request.generation = integer("generation", max_safe_integer, false);
+    request.request_seq = integer("requestSeq", max_safe_integer, false);
+    const auto* sample = decoder.member(document, "sampleTimeMs", "/");
+    if (sample && !sample->is_null())
+        request.sample_time_ms = integer("sampleTimeMs", 86'400'000, true);
+    auto diagnostics = decoder.take_diagnostics();
+    if (!diagnostics.empty())
+        return ResultType::failure(std::move(diagnostics));
+    return ResultType::success(std::move(request));
+}
+
+Result<StageTransformDeltaRequest, Diagnostics>
+decode_stage_transform_delta_request_text(std::string_view request_text,
+                                          const FocusedEditorDocumentLimits& limits)
+{
+    using ResultType = Result<StageTransformDeltaRequest, Diagnostics>;
+    if (request_text.size() > limits.max_request_bytes)
+        return ResultType::failure(
+            {error("editor_preview.size_limit", "Stage transform delta exceeds size limit.")});
+    const auto document = nlohmann::json::parse(request_text, nullptr, false);
+    namespace wire = compiled::wire::detail;
+    wire::Decoder decoder("focused-stage-transform");
+    StageTransformDeltaRequest request;
+    if (!decoder.object(document, "/",
+                        {"protocol", "protocolVersion", "requestId", "applySequence",
+                         "resourceStageGeneration", "delta"}))
+        return ResultType::failure(decoder.take_diagnostics());
+    const auto read_string = [&](const auto& object, const std::string& path,
+                                 std::string_view field, std::string& target) {
+        const auto* value = decoder.member(object, field, path);
+        if (!value)
+            return;
+        auto string = decoder.string(*value, wire::pointer_child(path, field));
+        if (!string || string->empty() || string->size() > limits.max_string_bytes) {
+            decoder.error(wire::k_code_type, "Expected bounded nonempty string.",
+                          wire::pointer_child(path, field));
+            return;
+        }
+        target = std::move(*string);
+    };
+    std::string protocol;
+    read_string(document, "/", "protocol", protocol);
+    if (protocol != "noveltea.stage-transform-delta" ||
+        json_access::member_as<int>(document, "protocolVersion") != editor_runtime_protocol_version)
+        decoder.error(wire::k_code_enum, "Unsupported Stage transform delta protocol.", "/");
+    read_string(document, "/", "requestId", request.request_id);
+    const auto sequence = json_access::member_as<std::uint64_t>(document, "applySequence");
+    const auto resource =
+        json_access::member_as<std::uint64_t>(document, "resourceStageGeneration");
+    constexpr std::uint64_t max_safe_integer = 9007199254740991;
+    if (!sequence || *sequence == 0 || *sequence > max_safe_integer || !resource ||
+        *resource > max_safe_integer)
+        decoder.error(wire::k_code_number, "Invalid apply or resource generation.", "/");
+    else {
+        request.apply_sequence = *sequence;
+        request.resource_stage_generation = *resource;
+    }
+    auto& delta = request.delta;
+    const auto* body = decoder.member(document, "delta", "/");
+    if (body && decoder.object(*body, "/delta",
+                               {"projectInstanceId", "recordId", "baseRevision", "nextRevision",
+                                "retiredOverlayIds", "transforms"})) {
+        read_string(*body, "/delta", "projectInstanceId", delta.project_instance_id);
+        read_string(*body, "/delta", "recordId", delta.record_id);
+        read_string(*body, "/delta", "baseRevision", delta.base_revision);
+        read_string(*body, "/delta", "nextRevision", delta.next_revision);
+        const auto revision = [](const std::string& value) {
+            return value.size() == 71 && value.starts_with("sha256:") &&
+                   std::ranges::all_of(value.substr(7), [](char c) {
+                       return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+                   });
+        };
+        if (!revision(delta.base_revision) || !revision(delta.next_revision) ||
+            delta.base_revision == delta.next_revision)
+            decoder.error(wire::k_code_type, "Invalid transform delta revisions.", "/delta");
+        const auto* retired = decoder.member(*body, "retiredOverlayIds", "/delta");
+        std::set<std::string> overlay_ids;
+        if (!retired || !retired->is_array() || retired->size() > limits.max_items_per_array)
+            decoder.error(wire::k_code_type, "Invalid retired overlay list.",
+                          "/delta/retiredOverlayIds");
+        else
+            for (const auto& item : *retired) {
+                auto id = decoder.string(item, "/delta/retiredOverlayIds");
+                if (!id || id->empty() || id->size() > limits.max_string_bytes ||
+                    !overlay_ids.insert(*id).second)
+                    decoder.error(wire::k_code_type, "Invalid or duplicate overlay ID.",
+                                  "/delta/retiredOverlayIds");
+                else
+                    delta.retired_overlay_ids.push_back(std::move(*id));
+            }
+        const auto* transforms = decoder.member(*body, "transforms", "/delta");
+        std::set<StageNodeAddress> addresses;
+        if (!transforms || !transforms->is_array() || transforms->empty() ||
+            transforms->size() > limits.max_items_per_array)
+            decoder.error(wire::k_code_type, "Expected nonempty transform list.",
+                          "/delta/transforms");
+        else
+            for (std::size_t i = 0; i < transforms->size(); ++i) {
+                const auto path = wire::pointer_index("/delta/transforms", i);
+                const auto& item = (*transforms)[i];
+                if (!decoder.object(item, path, {"nodeAddress", "transform"}))
+                    continue;
+                const auto* address = decoder.member(item, "nodeAddress", path);
+                const auto* value = decoder.member(item, "transform", path);
+                if (!address || !value ||
+                    !decoder.object(*address, path + "/nodeAddress",
+                                    {"compositionInstances", "terminal"}))
+                    continue;
+                const auto* compositions = decoder.member(*address, "compositionInstances", path);
+                const auto* terminal = decoder.member(*address, "terminal", path);
+                if (!compositions || !compositions->is_array() || !compositions->empty() ||
+                    !terminal || !terminal->is_array() || terminal->empty() ||
+                    terminal->size() > max_stage_node_depth) {
+                    decoder.error(wire::k_code_type, "Expected direct Stage Node address.", path);
+                    continue;
+                }
+                StageNodeAddress target;
+                for (const auto& part : *terminal)
+                    if (auto id = decoder.id<StageNodeId>(part, path + "/nodeAddress/terminal"))
+                        target.terminal.push_back(std::move(*id));
+                auto transform =
+                    wire::decode_spatial_transform(decoder, *value, path + "/transform");
+                if (!addresses.insert(target).second)
+                    decoder.error(wire::k_code_duplicate, "Duplicate Stage Node address.", path);
+                else
+                    delta.transforms.emplace_back(std::move(target), std::move(transform));
+            }
+    }
+    auto diagnostics = decoder.take_diagnostics();
+    if (!diagnostics.empty())
+        return ResultType::failure(std::move(diagnostics));
+    return ResultType::success(std::move(request));
+}
+
+Result<TypedEditorStagePreviewDocument, Diagnostics> decode_editor_stage_preview_document_text(
+    std::string_view data_text, const FocusedEditorDocumentLimits& limits, bool composition_preview)
+{
+    using ResultType = Result<TypedEditorStagePreviewDocument, Diagnostics>;
+    if (data_text.size() > limits.max_request_bytes)
+        return ResultType::failure(
+            {error("editor_preview.size_limit", "Stage preview document exceeds size limit.")});
+    auto document = nlohmann::json::parse(data_text, nullptr, false);
+    if (document.is_discarded() || !document.is_object())
+        return ResultType::failure(
+            {error("editor_preview.malformed_json", "Malformed Stage preview JSON.")});
+    Diagnostics diagnostics;
+    if (composition_preview)
+        exact_fields(document,
+                     {"schema", "environment", "compositionContext", "compositions", "animations",
+                      "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks"},
+                     diagnostics, "/");
+    else
+        exact_fields(document,
+                     {"schema", "environment", "stages", "compositions", "mounts", "animations",
+                      "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks"},
+                     diagnostics, "/");
+    if (json_access::member_as<std::string>(document, "schema") !=
+        (composition_preview ? "noveltea.composition-preview" : "noveltea.stage-preview"))
+        diagnostics.push_back(error("editor_preview.invalid_schema",
+                                    "Unexpected spatial preview schema.", "/schema"));
+    const EditorRuntimeProtocolLimits nested_limits{.max_document_bytes = limits.max_request_bytes,
+                                                    .max_string_bytes = limits.max_string_bytes};
+    TypedEditorStagePreviewDocument result;
+    if (auto environment = preview_authored_environment(document, diagnostics, nested_limits))
+        result.environment = std::move(*environment);
+    namespace wire = compiled::wire::detail;
+    wire::Decoder decoder("focused-stage");
+    result.definitions = wire::decode_spatial_definitions(decoder, document);
+    if (composition_preview) {
+        const auto* context = decoder.member(document, "compositionContext", "/");
+        const std::string path = "/compositionContext";
+        if (context && decoder.object(*context, path, {"compositionId", "space", "inputs"})) {
+            const auto* id = decoder.member(*context, "compositionId", path);
+            const auto* space = decoder.member(*context, "space", path);
+            const auto* inputs = decoder.member(*context, "inputs", path);
+            auto composition =
+                id ? decoder.id<CompositionId>(*id, path + "/compositionId") : std::nullopt;
+            auto stage_space =
+                space ? decoder.enumeration<StageSpace>(*space, path + "/space",
+                                                        {{"canvas-2d", StageSpace::Canvas2D},
+                                                         {"world-3d", StageSpace::World3D}})
+                      : std::nullopt;
+            CompositionInputs values;
+            if (inputs && inputs->is_object()) {
+                for (const auto& [name, value] : inputs->items())
+                    if (auto decoded = wire::decode_composition_value(
+                            decoder, value, wire::pointer_child(path + "/inputs", name)))
+                        values.emplace(name, std::move(*decoded));
+            } else
+                decoder.error(wire::k_code_type, "Expected test input mapping.", path + "/inputs");
+            if (composition && stage_space)
+                result.composition_context = TypedEditorStagePreviewDocument::CompositionContext{
+                    *composition, *stage_space, std::move(values)};
+        }
+        if (!result.composition_context || !result.definitions ||
+            !result.definitions->compositions.contains(result.composition_context->composition))
+            diagnostics.push_back(error("editor_preview.composition_missing",
+                                        "Composition preview requires a declared Composition.",
+                                        path));
+    }
+    if (!composition_preview && (!result.definitions || result.definitions->stages.empty()))
+        diagnostics.push_back(error("editor_preview.stage_missing",
+                                    "Stage preview requires at least one Stage.", "/stages"));
+    if (const auto* mounts = json_access::member(document, "mounts")) {
+        if (auto ids = decoder.array<StageId>(*mounts, "/mounts",
+                                              [&](const auto& value, const auto& path) {
+                                                  return decoder.id<StageId>(value, path);
+                                              }))
+            result.stages = std::move(*ids);
+    }
+    std::set<StageId> mounted;
+    for (const auto& id : result.stages)
+        if (!mounted.insert(id).second || !result.definitions ||
+            !result.definitions->stages.contains(id))
+            diagnostics.push_back(error("editor_preview.stage_mount_invalid",
+                                        "Missing or duplicate mounted Stage: " + id.text(),
+                                        "/mounts"));
+    if (!composition_preview && result.stages.empty())
+        diagnostics.push_back(error("editor_preview.stage_mount_missing",
+                                    "Stage preview requires a nonempty mounts array.", "/mounts"));
+    if (const auto* animations = json_access::member(document, "animations"))
+        if (auto decoded = decoder.array<compiled::AnimationResource>(
+                *animations, "/animations", [&](const auto& value, const auto& path) {
+                    return wire::decode_animation(decoder, value, path);
+                }))
+            result.animations = std::move(*decoded);
+    decoder.duplicate_ids(result.animations, "/animations", [](const auto& a) { return a.id; });
+    auto spatial_diagnostics = decoder.take_diagnostics();
+    diagnostics.insert(diagnostics.end(), std::make_move_iterator(spatial_diagnostics.begin()),
+                       std::make_move_iterator(spatial_diagnostics.end()));
+    if (result.definitions) {
+        for (const auto& [_, composition] : result.definitions->compositions) {
+            auto validated = validate_composition_definition(*result.definitions, composition);
+            if (!validated) {
+                auto errors = std::move(validated).error();
+                diagnostics.insert(diagnostics.end(), std::make_move_iterator(errors.begin()),
+                                   std::make_move_iterator(errors.end()));
+            }
+        }
+        for (const auto& [_, stage] : result.definitions->stages) {
+            auto validated = validate_stage_definition(*result.definitions, stage);
+            if (!validated) {
+                auto errors = std::move(validated).error();
+                diagnostics.insert(diagnostics.end(), std::make_move_iterator(errors.begin()),
+                                   std::make_move_iterator(errors.end()));
+            }
+        }
+    }
+    if (const auto* materials = json_access::member(document, "shaderMaterials")) {
+        auto parsed = parse_shader_material_project_json_value(*materials);
+        append_material_diagnostics(parsed.diagnostics, diagnostics, "/shaderMaterials");
+        if (parsed.project && !parsed.has_errors())
+            result.shader_materials = std::move(*parsed.project);
+        else if (diagnostics.empty())
+            diagnostics.push_back(
+                error("editor_preview.invalid_materials", "Invalid Stage Materials."));
+    } else {
+        diagnostics.push_back(
+            error("editor_preview.materials_missing", "Missing Stage Materials."));
+    }
+    std::set<std::string> layout_ids;
+    if (const auto* layouts = json_access::member(document, "layouts")) {
+        if (!layouts->is_array() || layouts->size() > limits.max_layouts)
+            diagnostics.push_back(
+                error("editor_preview.invalid_layouts", "Invalid Stage layouts."));
+        else
+            for (const auto& layout : *layouts) {
+                auto decoded = decode_editor_preview_document_text("layout-preview", layout.dump(),
+                                                                   nested_limits);
+                if (!decoded) {
+                    auto errors = std::move(decoded).error();
+                    diagnostics.insert(diagnostics.end(), std::make_move_iterator(errors.begin()),
+                                       std::make_move_iterator(errors.end()));
+                    continue;
+                }
+                auto value = std::get<TypedEditorLayoutPreviewDocument>(std::move(decoded).value());
+                if (!layout_ids.insert(value.layout_id).second)
+                    diagnostics.push_back(
+                        error("editor_preview.duplicate_layout", "Duplicate Stage Layout."));
+                result.layouts.push_back(std::move(value));
+            }
+    }
+    if (const auto* sample = json_access::member(document, "sampleTimeMs");
+        sample && !sample->is_null()) {
+        result.sample_time_ms = nonnegative_integer(*sample);
+        if (!result.sample_time_ms || *result.sample_time_ms > 86'400'000)
+            diagnostics.push_back(error("editor_preview.invalid_sample_time",
+                                        "sampleTimeMs must be between 0 and 86400000."));
+    }
+    if (!diagnostics.empty())
+        return ResultType::failure(std::move(diagnostics));
+    return ResultType::success(std::move(result));
 }
 
 Result<TypedEditorRoomPreviewDocument, Diagnostics>

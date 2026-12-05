@@ -95,9 +95,13 @@ contiguous.
 
 ## Snapshot-Driven World Presentation
 
-`WorldPresentationBackend` is the only production realization path for the ordinary engine-owned
-world. `RuntimePresentationBridge` supplies the immutable `RuntimePresentationSnapshot`; the backend
-does not inspect SessionState, Flow frames, or compiled gameplay definitions while drawing.
+`StagePresentationBackend` is the production realization path for the ordinary engine-owned
+world. `RuntimePresentationBridge` supplies the immutable presentation revision and its mounted
+Stage snapshot; the backend does not inspect SessionState, Flow frames, or compiled gameplay
+definitions while drawing. The retired World presentation and transition renderers are currently
+retained only as test support pending migration of their regression witnesses. Legacy semantic
+snapshot metadata and the Room Stage compatibility projection still require cleanup; this is not
+the final Phase 1 acceptance state.
 
 At project bind time, `AssetWorldPresentationResourceResolver` copies the narrow image catalog and
 uses `AssetManager` only to prepare typed textures and `engine-2d` materials. Reconciliation prepares
@@ -144,7 +148,7 @@ transparent. NovelTea enables the external renderer's opt-in `preserve_backbuffe
 an offscreen RmlUi root and alpha-composites it over the engine world instead of clearing or replacing
 the destination.
 
-`WorldTransitionBackend` owns transient realization for both complete world transitions and typed
+`StageTransitionBackend` owns transient realization for both complete world transitions and typed
 targeted operations. Scene `TransitionGroup` and Room navigation bind explicit source/target snapshot
 revisions. Background cross-fade, actor fade/slide, and Layout fade use the same coordinator
 lifecycle, engine clock, skip/reset handling, and exact terminal acknowledgement. The current target
@@ -162,7 +166,7 @@ See [`ANIMATION_AND_TWEENING.md`](ANIMATION_AND_TWEENING.md).
 Reconstructible long-lived visuals are ordinary snapshot state, not finite coordinator operations.
 Resolved actors may carry one compiled `bob`, `sway`, or `pulse` idle definition. Environment records
 carry a stable owner-plus-instance identity, stop key, resource/geometry parameters, and selected
-clock. `WorldPresentationBackend` owns disposable loop epochs and realizes actor motion, UV scroll,
+clock. `StagePresentationBackend` owns disposable loop epochs and realizes actor motion, UV scroll,
 and per-material shader time each frame. Reset/load discards those epochs; reconciliation starts the
 same target at phase zero. No epoch, shader time, GPU resource, or loop phase enters runtime state or
 save data.

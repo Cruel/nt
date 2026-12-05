@@ -44,6 +44,8 @@ bool is_gameplay_advancement(const core::RuntimeInputMessage& input) noexcept
     return std::visit(
         [](const auto& value) {
             using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, core::CompositionSignalInput>)
+                return !value.operation.has_value();
             return std::is_same_v<T, core::StartRuntimeInput> ||
                    std::is_same_v<T, core::AdvanceTimeInput> ||
                    std::is_same_v<T, core::ContinueInput> ||
@@ -52,6 +54,7 @@ bool is_gameplay_advancement(const core::RuntimeInputMessage& input) noexcept
                    std::is_same_v<T, core::SelectSceneChoiceInput> ||
                    std::is_same_v<T, core::SelectDialogueChoiceInput> ||
                    std::is_same_v<T, core::NavigateRoomInput> ||
+                   std::is_same_v<T, core::BlendWorldCameraInput> ||
                    std::is_same_v<T, core::PrimaryActivateInput> ||
                    std::is_same_v<T, core::OpenVerbMenuInput> ||
                    std::is_same_v<T, core::PresentInventoryInput> ||
@@ -203,7 +206,8 @@ bool active_scene_wait_skippable(const core::CompiledProject& project,
                                std::is_same_v<T, core::compiled::WaitConditionInstruction> ||
                                std::is_same_v<T, core::compiled::WaitOperationInstruction> ||
                                std::is_same_v<T, core::compiled::WaitAudioInstruction> ||
-                               std::is_same_v<T, core::compiled::WaitLayoutSignalInstruction>)
+                               std::is_same_v<T, core::compiled::WaitLayoutSignalInstruction> ||
+                               std::is_same_v<T, core::compiled::WaitCompositionSignalInstruction>)
                 return value.skippable;
             else
                 return false;
@@ -243,55 +247,69 @@ bool pending_is_room_navigation(const PendingPresentationOperation& operation) n
     return std::holds_alternative<PendingRoomNavigationOperation>(operation);
 }
 
-core::PresentationOperation materialize_operation(const PendingPresentationOperation& pending,
-                                                  core::PresentationOperationId operation,
-                                                  core::PresentationSnapshotRevision source,
-                                                  core::PresentationSnapshotRevision target)
+std::optional<core::PresentationOperation> materialize_operation(
+    const PendingPresentationOperation& pending, core::PresentationOperationId operation,
+    core::PresentationSnapshotRevision source, core::PresentationSnapshotRevision target)
 {
     const core::PresentationRevisionBinding revisions{source, target};
     return std::visit(
-        [&](const auto& value) -> core::PresentationOperation {
+        [&](const auto& value) -> std::optional<core::PresentationOperation> {
             using T = std::decay_t<decltype(value)>;
-            const core::FinitePresentationOperationCommon common{
-                operation, value.duration, value.skippable, core::LayoutClockDomain::Gameplay,
-                revisions};
-            if constexpr (std::is_same_v<T, PendingSceneTransitionGroupOperation>) {
-                return core::SceneTransitionGroupOperation{common, value.kind, value.color,
-                                                           value.completion};
-            } else if constexpr (std::is_same_v<T, PendingRoomNavigationOperation>) {
-                return core::RoomNavigationTransitionOperation{
-                    common,
-                    core::RoomNavigationOperationTarget{value.source_room, value.target_room},
-                    value.kind, value.color, value.completion};
-            } else if constexpr (std::is_same_v<T, PendingBackgroundOperation>) {
-                return core::BackgroundPresentationOperation{
-                    common, core::BackgroundOperationKind::CrossFade, value.completion};
-            } else if constexpr (std::is_same_v<T, PendingActorOperation>) {
-                return core::ActorPresentationOperation{
-                    common, {value.target}, value.kind, value.completion};
-            } else if constexpr (std::is_same_v<T, PendingLayoutOperation>) {
-                return core::LayoutFinitePresentationOperation{common,
-                                                               {value.target, value.owner},
-                                                               core::LayoutOperationKind::Fade,
-                                                               value.completion};
-            } else if constexpr (std::is_same_v<T, PendingMotionOperation>) {
-                auto motion_common = common;
-                motion_common.clock = value.playback.clock;
-                if (value.target_motion)
-                    return core::TransitionMotionOperation{motion_common,  value.target,
-                                                           value.motion,   *value.target_motion,
-                                                           value.playback, value.completion};
-                return core::PlayMotionOperation{motion_common, value.target, value.motion,
-                                                 value.playback, value.completion};
+            if constexpr (std::is_same_v<T, PendingCompositionInputOperation>) {
+                return std::nullopt;
             } else {
-                auto material_common = common;
-                material_common.clock = value.clock == core::MaterialClockPolicy::Gameplay
-                                            ? core::LayoutClockDomain::Gameplay
-                                            : core::LayoutClockDomain::UnscaledPresentation;
-                material_common.easing = value.easing;
-                return core::MaterialParameterTransitionOperation{
-                    material_common, value.target, value.source_value, value.target_value,
-                    value.completion};
+                const core::FinitePresentationOperationCommon common{
+                    operation, value.duration, value.skippable, core::LayoutClockDomain::Gameplay,
+                    revisions};
+                if constexpr (std::is_same_v<T, PendingSceneTransitionGroupOperation>) {
+                    return core::SceneTransitionGroupOperation{common, value.kind, value.color,
+                                                               value.completion};
+                } else if constexpr (std::is_same_v<T, PendingRoomNavigationOperation>) {
+                    return core::RoomNavigationTransitionOperation{
+                        common,
+                        core::RoomNavigationOperationTarget{value.source_room, value.target_room},
+                        value.kind, value.color, value.completion};
+                } else if constexpr (std::is_same_v<T, PendingBackgroundOperation>) {
+                    return core::BackgroundPresentationOperation{
+                        common, core::BackgroundOperationKind::CrossFade, value.completion};
+                } else if constexpr (std::is_same_v<T, PendingActorOperation>) {
+                    return core::ActorPresentationOperation{
+                        common, {value.target}, value.kind, value.completion};
+                } else if constexpr (std::is_same_v<T, PendingLayoutOperation>) {
+                    return core::LayoutFinitePresentationOperation{common,
+                                                                   {value.target, value.owner},
+                                                                   core::LayoutOperationKind::Fade,
+                                                                   value.completion};
+                } else if constexpr (std::is_same_v<T, PendingMotionOperation>) {
+                    auto motion_common = common;
+                    motion_common.clock = value.playback.clock;
+                    if (value.target_motion)
+                        return core::TransitionMotionOperation{motion_common,  value.target,
+                                                               value.motion,   *value.target_motion,
+                                                               value.playback, value.completion};
+                    return core::PlayMotionOperation{motion_common, value.target, value.motion,
+                                                     value.playback, value.completion};
+                } else if constexpr (std::is_same_v<T, PendingWorldCameraPoseOperation>) {
+                    auto camera_common = common;
+                    camera_common.easing = value.easing;
+                    return core::WorldCameraPoseOperation{camera_common, value.target,
+                                                          value.completion};
+                } else if constexpr (std::is_same_v<T, PendingStageMotionOperation>) {
+                    auto motion_common = common;
+                    motion_common.clock = value.clock;
+                    return core::StageMotionOperation{motion_common,     value.target,
+                                                      value.track,       value.track_kind,
+                                                      value.persistence, value.completion};
+                } else {
+                    auto material_common = common;
+                    material_common.clock = value.clock == core::MaterialClockPolicy::Gameplay
+                                                ? core::LayoutClockDomain::Gameplay
+                                                : core::LayoutClockDomain::UnscaledPresentation;
+                    material_common.easing = value.easing;
+                    return core::MaterialParameterTransitionOperation{
+                        material_common, value.target, value.source_value, value.target_value,
+                        value.completion};
+                }
             }
         },
         pending);
@@ -510,7 +528,9 @@ core::Diagnostics RuntimeSession::settle_transaction()
         .output_queue_settled = true,
         .script_input_queue_settled = m_script_inputs.empty(),
         .deferred_command_queue_settled = m_kernel->gateway().command_queue().empty(),
-        .presentation_acknowledgements_settled = true,
+        .presentation_acknowledgements_settled =
+            !m_pending_operation_publication &&
+            !m_presentation.composition_signal_deliveries_pending(),
         .immediate_script_invocation_active = false,
         .flow_blocker = m_kernel->state().blocker(),
         .detached_flow_blockers =
@@ -583,12 +603,18 @@ core::Diagnostics RuntimeSession::run_kernel(std::vector<runtime::RuntimeEvent>&
                                              std::vector<core::RuntimeObservation>& observations,
                                              bool fast_forward)
 {
+    if (m_pending_operation_publication && m_pending_operation_publication->composition_cut)
+        return {};
     auto semantic_wait = m_kernel->resume_scene_semantic_wait_if_ready();
     if (!semantic_wait)
         return semantic_wait.error();
     if (*semantic_wait.value_if())
         record_structural_mutation();
     auto diagnostics = run_kernel_once(events, observations, fast_forward);
+    if (m_kernel->pending_presentation_operation() &&
+        std::holds_alternative<PendingCompositionInputOperation>(
+            *m_kernel->pending_presentation_operation()))
+        return diagnostics;
     if (!has_blocking_diagnostic(diagnostics)) {
         drain_deferred_commands(events, observations, diagnostics);
     } else {
@@ -1075,6 +1101,17 @@ core::Diagnostics RuntimeSession::execute_deferred_command(const DeferredRuntime
                                                             payload.layout);
                 if (!changed)
                     diagnostics = std::move(changed).error();
+            } else if constexpr (std::is_same_v<T, runtime::SetStageNodeTransformCommand>) {
+                const auto* node = m_stage_occurrences.resolve(payload.occurrence);
+                if (!node || node->key != payload.key) {
+                    diagnostics.push_back(diagnostic("runtime.stale_stage_node",
+                                                     "Stage Node occurrence is no longer mounted"));
+                    return;
+                }
+                auto changed = m_kernel->state().set_stage_node_transform(m_project, payload.key,
+                                                                          payload.transform);
+                if (!changed)
+                    diagnostics = std::move(changed).error();
             } else {
                 static_assert(always_false<T>, "Unhandled DeferredRuntimeCommandPayload");
             }
@@ -1270,6 +1307,7 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
     m_script_view = gameplay_ui;
 
     const auto* room_resolution = m_kernel->room_presentation();
+    core::StageProjectionTransaction stages{m_stage_occurrences};
     core::Result<core::RuntimePresentationSnapshot, core::Diagnostics> presentation =
         retain_previous_presentation && m_current_publication
             ? core::Result<core::RuntimePresentationSnapshot, core::Diagnostics>::success(
@@ -1277,10 +1315,12 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
             : m_presentation_model.project(
                   m_project, m_kernel->world(), m_kernel->state(),
                   room_resolution == nullptr ? nullptr : &room_resolution->presentation,
-                  &m_kernel->scene_stage_presentations());
+                  &m_kernel->scene_stage_presentations(), &stages);
     if (!presentation) {
         core::append_diagnostics(result.diagnostics, std::move(presentation).error());
         result.disposition = runtime::RuntimeInputDisposition::Failed;
+        if (m_kernel->pending_presentation_operation())
+            m_kernel->rollback_pending_presentation();
         return;
     }
 
@@ -1303,9 +1343,14 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
                 return;
             }
             const auto* source_room = m_kernel->pending_presentation_source_room();
+            core::StageProjectionTransaction source_stages{m_stage_occurrences};
             auto projected_source = m_presentation_model.project(
                 m_project, m_kernel->world(), *source_state,
-                source_room == nullptr ? nullptr : &source_room->presentation);
+                source_room == nullptr ? nullptr : &source_room->presentation,
+                std::holds_alternative<PendingCompositionInputOperation>(*pending)
+                    ? &m_kernel->scene_stage_presentations()
+                    : nullptr,
+                &source_stages);
             if (!projected_source) {
                 core::append_diagnostics(result.diagnostics, std::move(projected_source).error());
                 result.disposition = runtime::RuntimeInputDisposition::Failed;
@@ -1313,6 +1358,29 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
                 return;
             }
             source_snapshot = std::move(*projected_source.value_if());
+            if (source_stages.candidate) {
+                source_snapshot->stages = std::make_shared<const core::StageSnapshot>(
+                    source_stages.candidate->snapshot());
+                // A first-operation predecessor is not yet in the committed registry.
+                // Prepare its destination from that registry to preserve live node lineage.
+                core::StageProjectionTransaction destination_stages{*source_stages.candidate};
+                auto projected_destination = m_presentation_model.project(
+                    m_project, m_kernel->world(), m_kernel->state(),
+                    room_resolution == nullptr ? nullptr : &room_resolution->presentation,
+                    &m_kernel->scene_stage_presentations(), &destination_stages);
+                if (!projected_destination) {
+                    core::append_diagnostics(result.diagnostics,
+                                             std::move(projected_destination).error());
+                    result.disposition = runtime::RuntimeInputDisposition::Failed;
+                    m_kernel->rollback_pending_presentation();
+                    return;
+                }
+                presentation_value = std::move(projected_destination).value();
+                stages.candidate = std::move(destination_stages.candidate);
+                stages.missing_desired = std::move(destination_stages.missing_desired);
+                stages.missing_desired_motion =
+                    std::move(destination_stages.missing_desired_motion);
+            }
             source_snapshot->revision = core::PresentationSnapshotRevision::from_number(1);
             auto reconciled_source = m_presentation.reconcile_snapshot(*source_snapshot);
             if (!reconciled_source) {
@@ -1324,6 +1392,17 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         }
     }
 
+    const bool stage_changed =
+        stages.candidate && stages.candidate->snapshot() != m_stage_occurrences.snapshot();
+    auto published_stages = m_current_publication ? m_current_publication->stages : nullptr;
+    if (source_snapshot && source_snapshot->stages && stages.candidate &&
+        *source_snapshot->stages == stages.candidate->snapshot())
+        published_stages = source_snapshot->stages;
+    else if (stage_changed)
+        published_stages =
+            std::make_shared<const core::StageSnapshot>(stages.candidate->snapshot());
+    presentation_value.stages = published_stages;
+
     bool presentation_changed = true;
     if (m_current_publication) {
         presentation_value.revision = m_current_publication->presentation.revision;
@@ -1333,7 +1412,8 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         presentation_changed = !same_snapshot_value(presentation_value, *source_snapshot);
     }
 
-    if (pending && !std::holds_alternative<PendingMotionOperation>(*pending) && source_snapshot &&
+    if (pending && !std::holds_alternative<PendingMotionOperation>(*pending) &&
+        !std::holds_alternative<PendingStageMotionOperation>(*pending) && source_snapshot &&
         same_snapshot_value(presentation_value, *source_snapshot)) {
         const auto completion = pending_completion(*pending);
         if (completion) {
@@ -1363,7 +1443,8 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         m_transaction_impacts.contains(runtime::MutationImpact::GameplayUiInvalidated) ||
         m_transaction_impacts.contains(runtime::MutationImpact::PresentationInvalidated) ||
         m_transaction_impacts.contains(runtime::MutationImpact::ObservationInvalidated) ||
-        presentation_changed;
+        presentation_changed || stage_changed || !stages.missing_desired.empty() ||
+        !stages.missing_desired_motion.empty();
     if (!changed)
         return;
 
@@ -1381,7 +1462,7 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
             core::PresentationSnapshotRevision::from_number(source_snapshot->revision.number() + 1);
     } else if (!m_current_publication) {
         presentation_value.revision = core::PresentationSnapshotRevision::from_number(1);
-    } else if (presentation_changed) {
+    } else if (presentation_changed || stage_changed) {
         if (m_current_publication->presentation.revision.number() ==
             std::numeric_limits<std::uint64_t>::max()) {
             result.diagnostics.push_back(
@@ -1404,7 +1485,10 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         return;
     }
 
-    auto reconciled = m_presentation.reconcile_snapshot(presentation_value);
+    const auto operation_id = core::PresentationOperationId::from_number(m_next_presentation_id);
+    auto reconciled =
+        pending ? m_presentation.reconcile_operation_snapshot(presentation_value, operation_id)
+                : m_presentation.reconcile_snapshot(presentation_value);
     if (!reconciled) {
         core::append_diagnostics(result.diagnostics, std::move(reconciled).error());
         result.disposition = runtime::RuntimeInputDisposition::Failed;
@@ -1414,19 +1498,30 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
     }
 
     if (pending) {
-        const auto operation_id =
-            core::PresentationOperationId::from_number(m_next_presentation_id++);
+        ++m_next_presentation_id;
         auto operation = materialize_operation(*pending, operation_id, source_snapshot->revision,
                                                presentation_value.revision);
-        auto accepted = accept_presentation(operation);
-        if (!accepted) {
-            core::append_diagnostics(result.diagnostics, std::move(accepted).error());
-            result.disposition = runtime::RuntimeInputDisposition::Failed;
-            m_kernel->rollback_pending_presentation();
-            auto restored = m_presentation.reconcile_snapshot(*source_snapshot);
-            if (!restored)
-                core::append_diagnostics(result.diagnostics, std::move(restored).error());
-            return;
+        if (operation) {
+            auto accepted = accept_presentation(*operation);
+            if (!accepted) {
+                core::append_diagnostics(result.diagnostics, std::move(accepted).error());
+                result.disposition = runtime::RuntimeInputDisposition::Failed;
+                m_kernel->rollback_pending_presentation();
+                auto restored = m_presentation.reconcile_snapshot(*source_snapshot);
+                if (!restored)
+                    core::append_diagnostics(result.diagnostics, std::move(restored).error());
+                return;
+            }
+        }
+        const bool awaiting_admission = m_presentation.operation_publication_pending(operation_id);
+        if (awaiting_admission) {
+            m_pending_operation_publication = PendingOperationPublication{
+                operation_id,
+                std::move(m_current_publication),
+                std::nullopt,
+                m_pending_presentation,
+                m_last_checkpoint_observation,
+                std::holds_alternative<PendingCompositionInputOperation>(*pending)};
         }
         if (const auto completion = pending_completion(*pending)) {
             m_pending_presentation =
@@ -1434,13 +1529,13 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
                                               pending_is_room_navigation(*pending)};
             if (const auto* motion = std::get_if<PendingMotionOperation>(&*pending))
                 m_pending_presentation->script = motion->script;
-        } else {
+        } else if (operation) {
             record_scene_event_presentation_operation(operation_id);
         }
         // The host may have rebound or reset its realization backend since this source revision was
         // published. Re-prime the exact predecessor before every finite operation.
         result.presentation_predecessor = *source_snapshot;
-        m_kernel->commit_pending_presentation();
+        m_kernel->commit_pending_presentation(awaiting_admission);
     }
 
     std::vector<runtime::RuntimeGameplayInstanceSnapshot> gameplay_instances;
@@ -1688,6 +1783,38 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         build_prediction_context(navigation_context, active_scene_prediction,
                                  active_dialogue_prediction, resident_room_prediction);
 
+    for (const auto& key : stages.missing_desired) {
+        auto removed = m_kernel->state().set_stage_node_transform(m_project, key, {});
+        if (!removed) {
+            core::append_diagnostics(result.diagnostics, std::move(removed).error());
+            continue;
+        }
+        record_structural_mutation();
+        result.diagnostics.push_back(
+            {.code = "spatial.saved_node_missing",
+             .message = "Dropping desired transform for missing Stage Node: " +
+                        key.mount.slot.text() + "/" + key.address.terminal.back().text(),
+             .severity = core::ErrorSeverity::Warning});
+    }
+    for (const auto& key : stages.missing_desired_motion) {
+        auto removed = m_kernel->state().set_stage_node_motion(m_project, key, std::nullopt);
+        if (!removed) {
+            core::append_diagnostics(result.diagnostics, std::move(removed).error());
+            continue;
+        }
+        record_structural_mutation();
+        result.diagnostics.push_back(
+            {.code = "spatial.saved_node_missing",
+             .message = "Dropping desired motion for missing Stage Node: " + key.mount.slot.text() +
+                        "/" + key.address.terminal.back().text(),
+             .severity = core::ErrorSeverity::Warning});
+    }
+    if (stage_changed) {
+        if (m_pending_operation_publication)
+            m_pending_operation_publication->previous_stages.emplace(
+                std::move(m_stage_occurrences));
+        m_stage_occurrences = std::move(*stages.candidate);
+    }
     runtime::RuntimePublication publication{.revision = m_next_publication_revision,
                                             .gameplay_ui = std::move(gameplay_ui),
                                             .presentation = std::move(presentation_value),
@@ -1697,11 +1824,62 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
                                             .active_scene = std::move(active_scene),
                                             .active_dialogue = std::move(active_dialogue),
                                             .resident_room_prediction =
-                                                std::move(resident_room_prediction)};
+                                                std::move(resident_room_prediction),
+                                            .stages = std::move(published_stages)};
     m_next_publication_revision = *subsequent;
     m_current_publication = publication;
     result.publication = std::move(publication);
     m_force_publication = false;
+}
+
+bool RuntimeSession::settle_presentation_publication(core::PresentationOperationId operation,
+                                                     bool admitted)
+{
+    assert_owner_thread();
+    if (!m_pending_operation_publication || m_pending_operation_publication->operation != operation)
+        return false;
+
+    auto publication = std::move(*m_pending_operation_publication);
+    m_pending_operation_publication.reset();
+    if (admitted) {
+        m_kernel->commit_pending_presentation();
+        return true;
+    }
+
+    const auto rejected_completion = m_pending_presentation;
+    const bool preserve_script_flow = rejected_completion &&
+                                      rejected_completion->operation == operation &&
+                                      rejected_completion->script.has_value();
+    m_kernel->rollback_pending_presentation(preserve_script_flow);
+    m_current_publication = std::move(publication.previous);
+    if (publication.previous_stages)
+        m_stage_occurrences = std::move(*publication.previous_stages);
+    m_pending_presentation = std::move(publication.previous_completion);
+    if (rejected_completion && rejected_completion->operation == operation) {
+        if (m_dialogue_presentation_wait &&
+            m_dialogue_presentation_wait->frame == rejected_completion->owner &&
+            m_dialogue_presentation_wait->completion == rejected_completion->completion) {
+            m_dialogue_presentation_wait.reset();
+        }
+        // An awaited Lua motion captured source state after suspending behind ScriptFlowBlocker;
+        // release that blocker and coroutine while preserving the post-yield Flow position so
+        // rejected publication advances cleanly instead of deadlocking or re-running the script.
+        if (rejected_completion->script)
+            (void)m_kernel->cancel_script(rejected_completion->owner, *rejected_completion->script);
+    }
+    m_last_checkpoint_observation = std::move(publication.previous_checkpoint_observation);
+    m_script_view = m_current_publication ? m_current_publication->gameplay_ui
+                                          : core::TypedRuntimeUIViewState{};
+    prune_scene_event_presentation_operations();
+    return true;
+}
+
+bool RuntimeSession::cancel_pending_presentation_publication()
+{
+    assert_owner_thread();
+    if (!m_pending_operation_publication)
+        return false;
+    return settle_presentation_publication(m_pending_operation_publication->operation, false);
 }
 
 RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& input)
@@ -1712,6 +1890,12 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         result.disposition = runtime::RuntimeInputDisposition::Failed;
         result.diagnostics.push_back(diagnostic(
             "runtime.reentrant_dispatch", "Public runtime dispatch cannot be called recursively"));
+        return result;
+    }
+    if (m_pending_operation_publication && m_pending_operation_publication->composition_cut &&
+        (is_gameplay_advancement(input) ||
+         std::holds_alternative<core::CompositionSignalInput>(input))) {
+        result.disposition = runtime::RuntimeInputDisposition::Unhandled;
         return result;
     }
 
@@ -1810,6 +1994,9 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     m_force_publication = true;
                     result.diagnostics = run_kernel(result.events, result.observations);
                 } else if constexpr (std::is_same_v<T, core::StopRuntimeInput>) {
+                    if (m_pending_operation_publication)
+                        settle_presentation_publication(m_pending_operation_publication->operation,
+                                                        false);
                     m_running = false;
                     m_command_builder.reset();
                     m_kernel->flow().discard_all_detached();
@@ -2298,6 +2485,63 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                         m_transaction_impacts.record(
                             runtime::MutationImpact::GameplayUiInvalidated);
                     }
+                } else if constexpr (std::is_same_v<T, core::BlendWorldCameraInput>) {
+                    const auto* snapshot = m_current_publication && m_current_publication->stages
+                                               ? m_current_publication->stages.get()
+                                               : nullptr;
+                    bool camera = false;
+                    if (snapshot) {
+                        for (const auto& stage : snapshot->stages) {
+                            if (stage.space != core::StageSpace::World3D ||
+                                stage.key != value.camera.mount)
+                                continue;
+                            for (const auto& node : stage.nodes)
+                                if (node.key == value.camera &&
+                                    std::ranges::any_of(
+                                        node.attachments,
+                                        [](const auto& attachment) {
+                                            const auto* camera =
+                                                std::get_if<core::Camera>(&attachment);
+                                            return camera &&
+                                                   !std::holds_alternative<core::Canvas2D>(
+                                                       camera->projection);
+                                        }) &&
+                                    std::ranges::any_of(snapshot->outputs, [&](const auto& output) {
+                                        return output.stage == stage.key &&
+                                               output.camera == node.occurrence;
+                                    }))
+                                    camera = true;
+                        }
+                    }
+                    if (!camera || value.duration.count() <= 0 ||
+                        value.easing > core::PresentationEasing::EaseInOut ||
+                        m_pending_operation_publication ||
+                        m_kernel->pending_presentation_operation()) {
+                        result.diagnostics = {diagnostic(
+                            "runtime.world_camera_pose_invalid",
+                            "World Camera blend requires a mounted 3D camera, positive duration "
+                            "and no unsettled publication")};
+                    } else {
+                        auto source_state = m_kernel->state();
+                        auto changed = m_kernel->state().set_stage_node_transform(
+                            m_project, value.camera, value.transform);
+                        if (!changed) {
+                            result.diagnostics = std::move(changed).error();
+                        } else {
+                            std::optional<core::RoomPresentationResolution> source_room;
+                            if (m_kernel->room_presentation())
+                                source_room = *m_kernel->room_presentation();
+                            m_kernel->stage_pending_presentation(
+                                PendingWorldCameraPoseOperation{
+                                    {value.camera.address, value.camera.mount},
+                                    value.duration,
+                                    value.skippable,
+                                    value.easing,
+                                    std::nullopt},
+                                std::move(source_state), std::move(source_room));
+                            record_structural_mutation();
+                        }
+                    }
                 } else if constexpr (std::is_same_v<T, core::SetVariableDebugInput>) {
                     auto changed =
                         value.value
@@ -2310,6 +2554,76 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                         m_kernel->gateway().set_property(value.owner, value.property, value.value);
                     if (!changed)
                         result.diagnostics = std::move(changed).error();
+                } else if constexpr (std::is_same_v<T, core::CompositionSignalInput>) {
+                    if ((value.operation || value.marker_index) &&
+                        !m_presentation.consume_composition_marker(value)) {
+                        result.diagnostics.push_back(
+                            diagnostic("composition.stale_marker",
+                                       "Unknown or already consumed Composition marker"));
+                        return;
+                    }
+                    auto validated = core::validate_mounted_composition_signal(
+                        m_project, m_stage_occurrences.snapshot(), value.emission);
+                    if (!validated)
+                        result.diagnostics = std::move(validated).error();
+                    else {
+                        // A non-awaited stage-motion cue publishes before its next
+                        // Scene instruction is entered. Its time-zero crossing can
+                        // therefore arrive before the next frame's AdvanceTime.
+                        // Arm an immediately following signal wait before routing.
+                        if (value.operation && !m_kernel->state().blocker() &&
+                            !m_kernel->state().flow_stack().empty()) {
+                            const auto* frame = std::get_if<core::SceneFrame>(
+                                &m_kernel->state().flow_stack().back());
+                            if (frame && frame->position.next_step &&
+                                std::holds_alternative<core::SceneStepReady>(
+                                    frame->position.substate)) {
+                                const auto* definition = m_project.find_scene(frame->scene);
+                                if (definition &&
+                                    std::ranges::any_of(
+                                        definition->program.instructions,
+                                        [&](const auto& instruction) {
+                                            const auto* wait = std::get_if<
+                                                core::compiled::WaitCompositionSignalInstruction>(
+                                                &instruction);
+                                            return wait && wait->id == *frame->position.next_step;
+                                        })) {
+                                    result.diagnostics =
+                                        run_kernel(result.events, result.observations);
+                                    if (has_blocking_diagnostic(result.diagnostics))
+                                        return;
+                                }
+                            }
+                        }
+                        auto consumed = m_kernel->consume_composition_signal_wait(value.emission);
+                        if (!consumed)
+                            result.diagnostics = std::move(consumed).error();
+                        else if (*consumed.value_if()) {
+                            record_structural_mutation();
+                            result.diagnostics = run_kernel(result.events, result.observations);
+                        } else if (std::holds_alternative<core::RoomMode>(
+                                       m_kernel->state().mode())) {
+                            // The foreground Scene semantic wait always has first refusal.
+                            // Only the actual Current Room visit may route an Exploration action.
+                            if (const auto current =
+                                    m_kernel->state().current_room_presentation_owner())
+                                if (const auto target = core::room_composition_signal_target(
+                                        m_project, value.emission, *current))
+                                    result = std::visit(
+                                        [&](const auto& action) {
+                                            using A = std::decay_t<decltype(action)>;
+                                            if constexpr (std::is_same_v<
+                                                              A,
+                                                              core::compiled::InteractionSubject>)
+                                                return apply_input(
+                                                    core::PrimaryActivateInput{action});
+                                            else
+                                                return apply_input(
+                                                    core::NavigateRoomInput{action.exit_id});
+                                        },
+                                        *target);
+                        }
+                    }
                 } else if constexpr (std::is_same_v<T, core::LayoutSignalInput>) {
                     auto validated = m_kernel->state().validate_layout_signal(
                         m_project, value.owner, value.key, value.occurrence, value.signal,

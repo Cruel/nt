@@ -198,7 +198,29 @@ nlohmann::json encode_scene_position(const SceneFramePosition& position)
                             else if constexpr (std::is_same_v<W, SceneAudioOperationWaitTarget>)
                                 return {{"kind", "audio-operation"},
                                         {"event", target.event.text()}};
-                            else {
+                            else if constexpr (std::is_same_v<W,
+                                                              SceneCompositionSignalWaitTarget>) {
+                                nlohmann::json selector;
+                                if (const auto* instance =
+                                        std::get_if<compiled::CompositionSignalInstanceTarget>(
+                                            &target.target))
+                                    selector = {{"kind", "instance"},
+                                                {"slotId", instance->slot.text()},
+                                                {"address",
+                                                 encode_durable_stage_address(instance->address)}};
+                                else
+                                    selector = {{"kind", "composition"},
+                                                {"composition",
+                                                 std::get<CompositionId>(target.target).text()}};
+                                return {
+                                    {"kind", "composition-signal"},
+                                    {"owner",
+                                     target.owner == compiled::ScenePresentationOwner::Invocation
+                                         ? "invocation"
+                                         : "active-room"},
+                                    {"target", std::move(selector)},
+                                    {"signal", target.signal}};
+                            } else {
                                 const auto owner =
                                     target.owner == compiled::ScenePresentationOwner::Invocation
                                         ? "invocation"
@@ -304,6 +326,50 @@ std::optional<SceneFramePosition> decode_scene_position(Decoder& d, const nlohma
                             ? SceneSemanticWaitTarget{ScenePresentationOperationWaitTarget{
                                   *event_id}}
                             : SceneSemanticWaitTarget{SceneAudioOperationWaitTarget{*event_id}};
+            } else if (wait_kind && *wait_kind == "composition-signal") {
+                semantic_ok =
+                    d.object(*semantic, wait_pointer, {"kind", "owner", "target", "signal"});
+                const auto* owner_value = d.member(*semantic, "owner", wait_pointer);
+                const auto* target_value = d.member(*semantic, "target", wait_pointer);
+                const auto* signal_value = d.member(*semantic, "signal", wait_pointer);
+                auto owner = owner_value ? d.string(*owner_value, child(wait_pointer, "owner"))
+                                         : std::nullopt;
+                auto signal = signal_value ? d.string(*signal_value, child(wait_pointer, "signal"))
+                                           : std::nullopt;
+                const auto p = child(wait_pointer, "target");
+                std::optional<compiled::CompositionSignalSelector> target;
+                if (target_value && target_value->is_object()) {
+                    const auto* kind = d.member(*target_value, "kind", p);
+                    if (kind && *kind == "composition" &&
+                        d.object(*target_value, p, {"kind", "composition"})) {
+                        if (const auto* value = d.member(*target_value, "composition", p))
+                            if (auto id = d.id<CompositionId>(*value, child(p, "composition")))
+                                target = *id;
+                    } else if (kind && *kind == "instance" &&
+                               d.object(*target_value, p, {"kind", "slotId", "address"})) {
+                        const auto* slot_value = d.member(*target_value, "slotId", p);
+                        const auto* address_value = d.member(*target_value, "address", p);
+                        auto slot = slot_value
+                                        ? d.id<StageMountSlotId>(*slot_value, child(p, "slotId"))
+                                        : std::nullopt;
+                        auto address = address_value ? decode_durable_stage_address(
+                                                           d, *address_value, child(p, "address"))
+                                                     : std::nullopt;
+                        if (slot && address)
+                            target = compiled::CompositionSignalInstanceTarget{*slot,
+                                                                               std::move(*address)};
+                    }
+                }
+                semantic_ok = semantic_ok && owner &&
+                              (*owner == "invocation" || *owner == "active-room") && signal &&
+                              !signal->empty() && target;
+                if (semantic_ok)
+                    semantic_wait = SceneCompositionSignalWaitTarget{
+                        *owner == "invocation" ? compiled::ScenePresentationOwner::Invocation
+                                               : compiled::ScenePresentationOwner::ActiveRoom,
+                        std::move(*target), std::move(*signal)};
+                else
+                    d.error(k_value, "Invalid Composition Signal semantic wait.", wait_pointer);
             } else if (wait_kind && *wait_kind == "layout-signal") {
                 semantic_ok = d.object(*semantic, wait_pointer,
                                        {"kind", "owner", "slot", "occurrence", "signal"});

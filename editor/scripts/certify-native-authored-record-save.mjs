@@ -116,7 +116,7 @@ try {
       'Native patch must never write physical YAML before Save.',
     );
 
-  let revision = modified.snapshot.workingRevision;
+  let revision = modified.workingRevision;
   for (const [i, [family, id]] of owners.entries()) {
     const saved = accepted(
       `${family} owner Save`,
@@ -183,13 +183,13 @@ try {
     'Atomic Verb physical Save',
     binding.saveOwners(
       handle,
-      renamedPatch.snapshot.workingRevision,
+      renamedPatch.workingRevision,
       JSON.stringify([`verbs/${isolatedVerbId}`]),
       false,
       'keep',
     ),
   );
-  assert.ok(renamedSave.snapshot.workingRevision >= renamedPatch.snapshot.workingRevision);
+  assert.ok(renamedSave.snapshot.workingRevision >= renamedPatch.workingRevision);
   const savedVerb = await readRecord('verbs', isolatedVerbId);
   assert.equal(savedVerb.data.slots[0].id, 'target');
   assert.deepEqual(savedVerb.data.bindingOrder, ['target']);

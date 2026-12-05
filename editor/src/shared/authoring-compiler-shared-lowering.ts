@@ -5,7 +5,13 @@ import {
 } from './project-schema/authoring-archetypes';
 import { parseCharacterData } from './project-schema/authoring-characters';
 import { lowerLayoutContractForWire } from './layout-contract-lowering';
-import type { CompiledProjectWire, CompiledText } from './project-schema/compiled-project';
+import type {
+  CompiledProjectWire,
+  CompiledText,
+  StageNodeWire,
+} from './project-schema/compiled-project';
+import type { StageNodeData } from './project-schema/authoring-spatial';
+import type { MotionTrackData } from './project-schema/authoring-motion-tracks';
 import {
   COMPILED_PROJECT_SCHEMA,
   COMPILED_PROJECT_FORMAT_VERSION,
@@ -336,6 +342,202 @@ function compileMaterialApplicationFields(application: MaterialApplication) {
   return {
     material: materialRef(application.material)!,
     ...compileMaterialApplicationOverrides(application.parameters, application.textures),
+  };
+}
+
+type AuthoredCompositionValue = NonNullable<StageNodeData['inputs']>[string];
+type CompiledCompositionValue = NonNullable<StageNodeWire['inputs']>[string];
+export function lowerCompositionValue(value: AuthoredCompositionValue): CompiledCompositionValue {
+  if (typeof value !== 'object' || Array.isArray(value)) return value;
+  const { collection, id } = value.$ref;
+  switch (collection) {
+    case 'assets':
+      return { kind: 'asset', id };
+    case 'animations':
+      return { kind: 'animation', id };
+    case 'materials':
+      return { kind: 'material', id };
+    case 'motion-tracks':
+      return { kind: 'motion-track', id };
+  }
+}
+export function lowerSpatialAuthoringProject(
+  project: AuthoringProject,
+): Pick<CompiledProjectWire, 'stages' | 'compositions' | 'roomStageMounts' | 'motionTracks'> {
+  type AuthoredSignal = NonNullable<NonNullable<StageNodeData['inputRegion']>['signal']>;
+  const lowerSignal = (signal: AuthoredSignal) => ({
+    name: signal.name,
+    payload: Object.fromEntries(
+      Object.entries(signal.payload).map(([name, source]) => [
+        name,
+        'literal' in source ? { literal: lowerCompositionValue(source.literal) } : source,
+      ]),
+    ),
+  });
+  const lowerTrack = <T extends Omit<MotionTrackData, 'kind'>>(track: T) => {
+    const { markers, ...rest } = track;
+    return {
+      ...rest,
+      ...(markers
+        ? {
+            markers: markers.map(({ signal, ...marker }) => ({
+              ...marker,
+              ...(signal
+                ? { signal: typeof signal === 'string' ? signal : lowerSignal(signal) }
+                : {}),
+            })),
+          }
+        : {}),
+    };
+  };
+  const lowerApplication = (application: MaterialApplication, node: StageNodeData) => {
+    const parameters = { ...application.parameters };
+    const drivers = (node.reactiveDrivers ?? []).filter(
+      (driver) => driver.property === 'materialParameter',
+    );
+    if (drivers.length) {
+      const material = resolveMaterialData(project, application.material.$ref.id).data;
+      for (const driver of drivers) {
+        const parameter = material?.parameters[driver.parameter];
+        if (!parameters[driver.parameter] && parameter?.type === 'float' && !parameter.binding)
+          parameters[driver.parameter] = {
+            type: 'float',
+            source: {
+              kind: 'literal',
+              value: typeof parameter.value === 'number' ? parameter.value : 0,
+            },
+          };
+      }
+    }
+    const fields = compileMaterialApplicationFields({ ...application, parameters });
+    return {
+      material: fields.material,
+      parameters: fields.materialParameters ?? [],
+      textures: fields.materialTextures ?? [],
+    };
+  };
+  const lowerNode = (node: StageNodeData): StageNodeWire => {
+    const {
+      visual,
+      materialApplication,
+      flattenMaterialApplication,
+      mesh,
+      inputRegion,
+      layoutSurface,
+      composition,
+      inputs,
+      motion,
+      children,
+      ...common
+    } = node;
+    return {
+      ...common,
+      ...(visual ? { visual: compileVisual(visual)! } : {}),
+      ...(materialApplication
+        ? { materialApplication: lowerApplication(materialApplication, node) }
+        : {}),
+      ...(flattenMaterialApplication
+        ? { flattenMaterialApplication: lowerApplication(flattenMaterialApplication, node) }
+        : {}),
+      ...(composition ? { composition: { kind: 'composition', id: composition.$ref.id } } : {}),
+      ...(motion
+        ? { motion: { ...motion, track: { kind: 'motion-track', id: motion.track.$ref.id } } }
+        : {}),
+      ...(inputs
+        ? {
+            inputs: Object.fromEntries(
+              Object.entries(inputs).map(([name, value]) => [name, lowerCompositionValue(value)]),
+            ),
+          }
+        : {}),
+      ...(mesh
+        ? {
+            mesh: (() => {
+              const { texture, materialApplication, ...geometry } = mesh;
+              return {
+                ...geometry,
+                ...(texture ? { texture: assetRef(texture)! } : {}),
+                ...(materialApplication
+                  ? { materialApplication: lowerApplication(materialApplication, node) }
+                  : {}),
+              };
+            })(),
+          }
+        : {}),
+      ...(inputRegion
+        ? {
+            inputRegion: (() => {
+              const { alphaMask, target, signal, ...geometry } = inputRegion;
+              return {
+                ...geometry,
+                ...(alphaMask ? { alphaMask: assetRef(alphaMask)! } : {}),
+                ...(target ? { target: { ...target, room: roomRef(target.room.$ref.id) } } : {}),
+                ...(signal ? { signal: lowerSignal(signal) } : {}),
+              };
+            })(),
+          }
+        : {}),
+      ...(layoutSurface
+        ? {
+            layoutSurface: (() => {
+              const { layout, materialApplication, ...geometry } = layoutSurface;
+              return {
+                ...geometry,
+                layout: layoutRef(layout)!,
+                ...(materialApplication
+                  ? { materialApplication: lowerApplication(materialApplication, node) }
+                  : {}),
+              };
+            })(),
+          }
+        : {}),
+      ...(children ? { children: children.map(lowerNode) } : {}),
+    };
+  };
+  const stages = sortedEntries(project.stages ?? {}).map(([id, { data }]) => {
+    const { kind: _kind, nodes, motionTracks, ...rest } = data;
+    return {
+      id,
+      ...rest,
+      nodes: nodes.map(lowerNode),
+      ...(motionTracks?.length ? { motionTracks: motionTracks.map(lowerTrack) } : {}),
+    };
+  });
+  const compositions = sortedEntries(project.compositions ?? {}).map(([id, { data }]) => ({
+    id,
+    nodes: data.nodes.map(lowerNode),
+    ...(data.motionTracks?.length ? { motionTracks: data.motionTracks.map(lowerTrack) } : {}),
+    ...(data.inputs && Object.keys(data.inputs).length
+      ? {
+          inputs: Object.fromEntries(
+            Object.entries(data.inputs).map(([name, input]) => [
+              name,
+              { ...input, default: lowerCompositionValue(input.default) },
+            ]),
+          ),
+        }
+      : {}),
+    ...(data.signals && Object.keys(data.signals).length ? { signals: data.signals } : {}),
+  }));
+  const motionTracks = sortedEntries(project['motion-tracks'] ?? {}).map(([id, { data }]) => {
+    const { kind: _kind, ...track } = data;
+    return { id, ...lowerTrack(track) };
+  });
+  const roomStageMounts: NonNullable<CompiledProjectWire['roomStageMounts']> = {};
+  for (const [id, record] of sortedEntries(project.rooms)) {
+    const data = parseRoomData(resolveGameplayInstanceRecord(project, 'room', record)?.data);
+    if (data?.stages !== undefined)
+      roomStageMounts[id] = data.stages.map((mount) => ({
+        slotId: mount.slotId,
+        stage: { kind: 'stage', id: mount.stage.$ref.id },
+        ...(mount.signalBindings?.length ? { signalBindings: mount.signalBindings } : {}),
+      }));
+  }
+  return {
+    ...(stages.length ? { stages } : {}),
+    ...(compositions.length ? { compositions } : {}),
+    ...(motionTracks.length ? { motionTracks } : {}),
+    ...(Object.keys(roomStageMounts).length ? { roomStageMounts } : {}),
   };
 }
 
@@ -1772,6 +1974,30 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
   }
 
   const materialInterfaces: WireResources['materialInterfaces'] = [];
+  // A custom uniform driven by a spatial node must have a compiled interface
+  // declaration, even though it is not part of the preset's fixed interface.
+  const driven = new Map<string, Set<string>>();
+  const collectDriven = (node: StageNodeData) => {
+    for (const driver of node.reactiveDrivers ?? []) {
+      if (driver.property !== 'materialParameter') continue;
+      for (const application of [
+        node.materialApplication,
+        node.flattenMaterialApplication,
+        node.mesh?.materialApplication,
+        node.layoutSurface?.materialApplication,
+      ]) {
+        if (!application) continue;
+        const id = application.material.$ref.id;
+        const names = driven.get(id) ?? new Set<string>();
+        names.add(driver.parameter);
+        driven.set(id, names);
+      }
+    }
+    for (const child of node.children ?? []) collectDriven(child);
+  };
+  for (const family of [project.stages ?? {}, project.compositions ?? {}])
+    for (const record of Object.values(family))
+      for (const node of record.data.nodes) collectDriven(node);
   for (const [id] of sortedEntries(project.materials)) {
     const resolved = resolveMaterialData(project, id);
     if (!resolved.data) {
@@ -1789,6 +2015,7 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
         ...new Set([
           ...Object.keys(resolved.data.preset.uniforms),
           ...Object.keys(resolved.data.preset.standardUniforms),
+          ...(driven.get(id) ?? []),
         ]),
       ]
         .sort((left, right) => left.localeCompare(right))
@@ -1853,7 +2080,7 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
   const draft: CompiledProjectSharedDraft = {
     schema: COMPILED_PROJECT_SCHEMA,
     schemaVersion: COMPILED_PROJECT_FORMAT_VERSION,
-    saveContract: 'sc1:00000000000000000000000000000000',
+    saveContract: 'sc2:00000000000000000000000000000000',
     project: { ...project.project },
     settings: {
       display: {

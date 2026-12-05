@@ -16,6 +16,7 @@ import type { PreviewWheelPolicy } from '../../shared/preview-wheel-routing';
 
 const previewControllerMocks = vi.hoisted(() => ({
   setEngineSettings: vi.fn().mockResolvedValue(undefined),
+  setStageViewportStyle: vi.fn().mockResolvedValue(undefined),
   setPreviewActivity: vi.fn().mockResolvedValue(undefined),
   setPreviewWheelRouting: vi.fn().mockResolvedValue(undefined),
   requestPreviewState: vi.fn().mockResolvedValue(undefined),
@@ -63,6 +64,9 @@ vi.mock('@/hooks/use-engine-preview', () => ({
         sessionToken: 'test-token',
       }),
       setEngineSettings: previewControllerMocks.setEngineSettings,
+      setStageViewportStyle: previewControllerMocks.setStageViewportStyle,
+      stageInputConfiguration: () => null,
+      subscribeStageInputConfiguration: () => () => {},
       setPreviewActivity: previewControllerMocks.setPreviewActivity,
       setPreviewWheelRouting: previewControllerMocks.setPreviewWheelRouting,
       requestPreviewState: previewControllerMocks.requestPreviewState,
@@ -89,6 +93,7 @@ vi.mock('@/components/engine-preview-host', () => ({
 
 interface HarnessPane {
   ownerTabId: string;
+  mode?: 'room' | 'stage';
   paneId: string;
   revealOnLease?: boolean;
   policy?: PreviewPanePolicy;
@@ -127,7 +132,7 @@ function Harness({
             ownerTabId={pane.ownerTabId}
             paneId={pane.paneId}
             policy={pane.policy}
-            mode="room"
+            mode={pane.mode ?? 'room'}
             wheelPolicy={pane.wheelPolicy}
             className="h-48 w-64"
             onLease={(lease) => {
@@ -210,6 +215,8 @@ beforeEach(() => {
   });
   previewControllerMocks.setPreviewActivity.mockClear();
   previewControllerMocks.setEngineSettings.mockClear();
+  previewControllerMocks.setStageViewportStyle.mockClear();
+  usePreferencesStore.getState().resetWorldViewportStyle();
   previewControllerMocks.setPreviewWheelRouting.mockClear();
   previewControllerMocks.requestPreviewState.mockClear();
   previewControllerMocks.onMessages = [];
@@ -224,6 +231,51 @@ beforeEach(() => {
 });
 
 describe('PreviewHostPool', () => {
+  it('updates live and retained spatial hosts without replacing their iframes', async () => {
+    const panes: HarnessPane[] = ['tab:a', 'tab:b'].map((ownerTabId) => ({
+      ownerTabId,
+      paneId: 'main',
+      mode: 'stage',
+      policy: 'dedicated-while-open',
+      revealOnLease: true,
+      onLease: (lease) =>
+        lease?.commitFocusedResult({
+          disposition: 'applied',
+          projectInstanceId: 'project',
+          kind: ownerTabId === 'tab:a' ? 'stage-preview' : 'composition-preview',
+          recordId: ownerTabId,
+          revision: 'a'.repeat(64),
+          resourceStageGeneration: 1,
+        }),
+    }));
+    const { container, rerender } = render(
+      <Harness activeTabId="tab:a" panes={panes} retainedOwnerTabIds={['tab:a', 'tab:b']} />,
+    );
+    await waitFor(() => expect(previewControllerMocks.setStageViewportStyle).toHaveBeenCalled());
+    rerender(
+      <Harness activeTabId="tab:b" panes={panes} retainedOwnerTabIds={['tab:a', 'tab:b']} />,
+    );
+    await waitFor(() => expect(hostElements(container)).toHaveLength(2));
+    await waitFor(() =>
+      expect(previewControllerMocks.setStageViewportStyle.mock.calls.length).toBeGreaterThanOrEqual(
+        2,
+      ),
+    );
+    const frames = [...container.querySelectorAll('iframe')];
+    previewControllerMocks.setStageViewportStyle.mockClear();
+    act(() => {
+      usePreferencesStore.getState().setWorldViewportStyle({ gizmoSize: 90 });
+      usePreferencesStore.getState().setWorldViewportStyle({ gizmoSize: 110 });
+    });
+    await waitFor(() =>
+      expect(previewControllerMocks.setStageViewportStyle).toHaveBeenCalledTimes(2),
+    );
+    for (const [style, diagnostic] of previewControllerMocks.setStageViewportStyle.mock.calls) {
+      expect(style.gizmoSize).toBe(110);
+      expect(diagnostic).toBe(false);
+    }
+    expect([...container.querySelectorAll('iframe')]).toEqual(frames);
+  });
   it('applies live editor preview rendering settings to pooled hosts', async () => {
     render(<Harness activeTabId="tab:a" panes={[{ ownerTabId: 'tab:a', paneId: 'main' }]} />);
 

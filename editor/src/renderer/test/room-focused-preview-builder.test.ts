@@ -94,6 +94,14 @@ async function build(project = fixture(), override?: AuthoringDependencyGraphSna
   });
 }
 
+it('rejects authored Stage mounts at the focused Room boundary', async () => {
+  const project = fixture();
+  const room = defaultRoomData('Bedroom');
+  room.stages = [];
+  project.rooms.bedroom = { ...project.rooms.bedroom!, data: room };
+  await expect(build(project)).rejects.toThrow('cannot preview authored Stage mounts');
+});
+
 function fixtureWithRoomMaterial() {
   const project = fixture();
   project.materials.room = {

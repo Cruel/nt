@@ -6,10 +6,7 @@ import {
   SidebarMenuButton,
 } from '@/components/ui/sidebar';
 import { Puzzle, Settings } from 'lucide-react';
-import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useProjectStore } from '@/project/project-store';
-import { buildProjectTree, useWorkspaceStore } from '@/stores/workspace-store';
 import { buildComponentsTab, buildSettingsTab } from '@/workbench/editor-registry';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
 import { ProjectExplorer } from '@/workspace/ProjectExplorer';
@@ -21,19 +18,16 @@ const utilityItems = [
 
 export function AppSidebar() {
   const { t } = useTranslation('workspace');
-  const project = useProjectStore((state) => state.document);
-  const tests = useWorkspaceStore((state) => state.playbackTests);
   const openTab = useWorkbenchStore((state) => state.openTab);
   const tabsById = useWorkbenchStore((state) => state.tabsById);
   const activeGroupId = useWorkbenchStore((state) => state.activeGroupId);
   const groupsById = useWorkbenchStore((state) => state.groupsById);
-  const nodes = useMemo(() => buildProjectTree(project, tests), [project, tests]);
   const activeTabId = groupsById[activeGroupId]?.activeTabId ?? null;
 
   return (
     <>
       <SidebarContent className="overflow-hidden px-0 py-0">
-        <ProjectExplorer nodes={nodes} />
+        <ProjectExplorer />
       </SidebarContent>
       <SidebarFooter>
         <SidebarMenu>

@@ -16,7 +16,7 @@ import { useCloseGuardStore } from './close-guard-store';
 import { selectDraftDirtyByTabId, useDraftDirtyStore } from './draft-dirty-store';
 import { selectPendingSaveUnitIds, usePendingInputStore } from './pending-input-store';
 import { getTabDirtyState } from './dirty-state';
-import { currentRecoveryDirtySaveUnitIds } from './project-editor-state';
+import { currentTabRecoveryDirtySaveUnitIds } from './project-editor-state';
 import { useWorkbenchStore } from './workbench-store';
 import { WorkbenchTabContextMenu } from './WorkbenchTabContextMenu';
 import { workbenchTabGroupDndId } from './WorkbenchTabDndContext';
@@ -41,6 +41,7 @@ export function WorkbenchTabs({ group, tabs }: WorkbenchTabsProps) {
   });
   const project = useProjectStore((state) => state.document);
   const savedDocument = useProjectStore((state) => state.savedDocument);
+  const nativeDirtyIndex = useProjectStore((state) => state.nativeDirtyIndex);
   const projectInstanceId = useProjectStore((state) => state.projectInstanceId);
   const autosave = useConfigurationAutosaveStatus();
   const diagnostics = useWorkspaceStore((state) => state.diagnostics);
@@ -50,7 +51,7 @@ export function WorkbenchTabs({ group, tabs }: WorkbenchTabsProps) {
   const pendingSaveUnitIds = selectPendingSaveUnitIds({
     entriesBySaveUnitId: pendingInputEntries,
   });
-  const recoveryDirtySaveUnitIds = currentRecoveryDirtySaveUnitIds();
+  const recoveryDirtySaveUnitIds = currentTabRecoveryDirtySaveUnitIds();
   const activeTabId = group.activeTabId;
   const activeTab = activeTabId ? (tabs.find((tab) => tab.id === activeTabId) ?? null) : null;
 
@@ -118,6 +119,8 @@ export function WorkbenchTabs({ group, tabs }: WorkbenchTabsProps) {
             draftDirtyByTabId,
             pendingSaveUnitIds,
             recoveryDirtySaveUnitIds,
+            undefined,
+            nativeDirtyIndex,
           );
           const dirty = configurationTabShowsDirty(dirtyState, autosave, projectInstanceId);
           return (

@@ -321,7 +321,7 @@ async function main() {
       patches: [{ operation: 'replace', path: '/project/name', value: 'Unsaved editor draft' }],
     });
     assert.equal(changed.accepted, true, changed.error);
-    assert.equal(changed.snapshot.dirty, true);
+    assert.equal(changed.projectDirty, true);
     assert.equal((await readFile(manifestPath, 'utf8')).includes('Unsaved editor draft'), false);
     runCli(scratch, project, ['validate']);
     assert.equal(
@@ -345,7 +345,7 @@ async function main() {
       /^xxh3-128:[0-9a-f]{32}$/,
       'The editor observed an invalid native revision for the CLI-created Room',
     );
-    assert.equal(changed.snapshot.dirty, true);
+    assert.equal(changed.projectDirty, true);
     runCli(scratch, project, ['validate']);
     // An unsaved editor still owns the cache-writer lease. Neither the
     // independently validating CLI nor the second nonowner editor may
@@ -364,7 +364,7 @@ async function main() {
     // The editor's revision-checked Save is the only operation that publishes
     // its dirty name. A fresh CLI must see the new disk revision, not old cache.
     const saved = await editor.request('saveOwners', {
-      expectedRevision: changed.snapshot.workingRevision,
+      expectedRevision: changed.workingRevision,
       owners: ['project'],
       keepMine: false,
       comments: 'keep',
@@ -441,7 +441,7 @@ async function main() {
       'during-editor-save',
     ]);
     const concurrentSave = reopened.request('saveOwners', {
-      expectedRevision: racingPatch.snapshot.workingRevision,
+      expectedRevision: racingPatch.workingRevision,
       owners: ['project'],
       keepMine: false,
       comments: 'keep',

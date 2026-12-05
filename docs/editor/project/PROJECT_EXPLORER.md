@@ -20,6 +20,12 @@ Following the active workbench resource changes navigation mode only when the ac
 
 The Project Explorer is the left workbench sidebar for navigating and organizing authoring project content. It is intentionally an editor UI surface: hidden categories, expanded nodes, and chapters are saved under `project.editor` and are stripped from runtime package export.
 
+Both Project and Files trees flatten the expanded branches into stable placement-ID rows
+and virtualize the scroll viewport with TanStack Virtual. Following the active tab
+reveals its row by logical index, including when that row is not mounted yet.
+Record severity and collection counts share an index keyed by the immutable
+diagnostic publication; unrelated workspace updates do not rescan diagnostic owners.
+
 The empty-project sidebar lists recent projects. Their labels are refreshed from the current project
 name when a project opens, closes, or is saved as a copy. A failed attempt to open a recent project
 reports the failure and removes its stale entry.

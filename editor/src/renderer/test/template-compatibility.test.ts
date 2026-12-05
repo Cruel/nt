@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { evaluateTemplateCompatibility } from '../../shared/project-schema/template-compatibility';
+import {
+  evaluateTemplateCompatibility,
+  spatialRequiredFeatures,
+} from '../../shared/project-schema/template-compatibility';
 import {
   parsePlatformExportProfile,
   parseTemplateDescriptor,
+  type TemplateCompatibilityRequirements,
 } from '../../shared/project-schema/platform-export-contracts';
 
 const sha = 'a'.repeat(64);
@@ -59,6 +63,29 @@ describe('template compatibility', () => {
         requiredFeatures: ['lua'],
       }).compatible,
     ).toBe(true));
+  it('requires spatial support for 3D attachments in a Composition', () => {
+    const requiredFeatures = spatialRequiredFeatures(
+      [],
+      [{ nodes: [{ children: [{ mesh: { primitive: 'box' } }] }] }],
+    );
+    const requirements: TemplateCompatibilityRequirements = {
+      profile,
+      compiledProjectFormatVersion: 1,
+      playerRuntimeApiVersion: 1,
+      shaderVariants: ['glsl-330'],
+      graphicsBackends: [],
+      capabilities: [],
+      requiredFeatures,
+    };
+    const rejected = evaluateTemplateCompatibility(descriptor, requirements);
+    expect(rejected.diagnostics.map(({ code }) => code)).toEqual(['template-feature-mismatch']);
+    const compatible = evaluateTemplateCompatibility(
+      { ...descriptor, compiledFeatures: [...descriptor.compiledFeatures, 'spatial-3d'] },
+      requirements,
+    );
+    expect(compatible.compatible).toBe(true);
+  });
+
   it('selects optimized devtools templates independently of release packaging', () => {
     const developerProfile = parsePlatformExportProfile({ ...profile, playerVariant: 'devtools' });
     const standardMismatch = evaluateTemplateCompatibility(descriptor, {

@@ -1,16 +1,39 @@
 #pragma once
 
 #include <bgfx/bgfx.h>
+#include "noveltea/render/stage_surface_pass.hpp"
 
 namespace noveltea::bgfx_backend {
 
-#ifdef __EMSCRIPTEN__
-inline constexpr bgfx::ViewId presentation_view_base = 0;
-#else
 // Native media conversions run before consumers. This is a per-frame GPU work budget,
 // not an occurrence count: held videos use no conversion view.
-inline constexpr bgfx::ViewId presentation_view_base = 256;
+inline constexpr bgfx::ViewId native_video_view_capacity = 232;
+inline constexpr bgfx::ViewId layout_surface_view_begin = native_video_view_capacity;
+inline constexpr bgfx::ViewId layout_surface_view_end =
+    layout_surface_view_begin +
+    layout_surface_producer_capacity * layout_surface_views_per_producer - 1;
+// Each Stage geometry producer owns a scratch render and a promotion view.
+inline constexpr bgfx::ViewId presentation_view_base = layout_surface_view_end + 49;
+inline constexpr bgfx::ViewId render_view_capacity = 1024;
+// At most one producer per pooled surface. Keep these views before all screen
+// composition consumers and after native media conversion.
+inline constexpr bgfx::ViewId stage_producer_capacity = 24;
+inline constexpr bgfx::ViewId stage_producer_begin =
+    presentation_view_base - 2 * stage_producer_capacity;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+inline constexpr bgfx::ViewId editor_gizmo_view_count = 2;
+#else
+inline constexpr bgfx::ViewId editor_gizmo_view_count = 0;
 #endif
+static_assert(presentation_view_base + 255 + editor_gizmo_view_count < render_view_capacity);
+[[nodiscard]] constexpr bgfx::ViewId layout_surface_first_view(std::uint16_t slot) noexcept
+{
+    return layout_surface_view_begin + slot * layout_surface_views_per_producer;
+}
+[[nodiscard]] constexpr bgfx::ViewId layout_surface_last_view(std::uint16_t slot) noexcept
+{
+    return layout_surface_first_view(slot) + layout_surface_views_per_producer - 1;
+}
 
 // World postprocess resolves before GameUi; full-game postprocess precedes debug chrome.
 enum ViewId : bgfx::ViewId {
@@ -47,15 +70,19 @@ enum ViewId : bgfx::ViewId {
     ViewFullGamePostprocessBegin = presentation_view_base + 238,
     ViewFullGamePostprocessEnd = presentation_view_base + 241,
     ViewFullGamePostprocessComposite = ViewFullGamePostprocessBegin,
-    ViewRmlDebugBegin = presentation_view_base + 242,
-    ViewRmlDebugEnd = presentation_view_base + 247,
-    ViewRmlDebuggerHostBegin = presentation_view_base + 248,
-    ViewRmlDebuggerHostEnd = presentation_view_base + 254,
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    ViewEditorGizmoBegin = presentation_view_base + 242,
+    ViewEditorGizmoForemost = ViewEditorGizmoBegin + 1,
+#endif
+    ViewRmlDebugBegin = presentation_view_base + 242 + editor_gizmo_view_count,
+    ViewRmlDebugEnd = presentation_view_base + 247 + editor_gizmo_view_count,
+    ViewRmlDebuggerHostBegin = presentation_view_base + 248 + editor_gizmo_view_count,
+    ViewRmlDebuggerHostEnd = presentation_view_base + 254 + editor_gizmo_view_count,
     // Capture suppresses the debug plane, freeing these views for resize/readback.
-    ViewScreenshotResize = presentation_view_base + 253,
-    ViewScreenshotReadback = presentation_view_base + 254,
-    ViewScreenshotPresent = presentation_view_base + 255,
-    ViewDebugUI = presentation_view_base + 255,
+    ViewScreenshotResize = presentation_view_base + 253 + editor_gizmo_view_count,
+    ViewScreenshotReadback = presentation_view_base + 254 + editor_gizmo_view_count,
+    ViewScreenshotPresent = presentation_view_base + 255 + editor_gizmo_view_count,
+    ViewDebugUI = presentation_view_base + 255 + editor_gizmo_view_count,
     ViewGameLayerBackground = ViewWorldTargetBackground,
     ViewGameLayerMain = ViewWorldTargetContent,
     ViewTextLab = ViewGameUiUnderlay,

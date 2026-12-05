@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vite-plus/test';
 import { authoringCollectionKeys } from '../../shared/project-schema/authoring-collections';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import {
+  stageDataSchema,
+  compositionDataSchema,
+} from '../../shared/project-schema/authoring-spatial';
+import {
   assertNewEntityWizardCoverage,
   newEntityWizardCollectionKeys,
   newEntityWizardDefinition,
@@ -60,6 +64,31 @@ describe('new entity wizard registry', () => {
         (collection) => !newEntityWizardExcludedCollections.includes(collection as never),
       ),
     );
+  });
+
+  it.each(['canvas-2d', 'world-3d'] as const)('creates a usable %s Stage, not a Room', (space) => {
+    const definition = newEntityWizardDefinition('stages');
+    const data = stageDataSchema.parse(
+      definition.buildPayload({
+        project: createAuthoringProject(),
+        draft: draft('stages', { space }),
+      }).data,
+    );
+    expect(data.space).toBe(space);
+    expect(data.nodes[0]?.camera?.projection).toBe(
+      space === 'canvas-2d' ? 'canvas-2d' : 'perspective-3d',
+    );
+    expect(data.outputs).toEqual([
+      { camera: { compositionInstances: [], terminal: ['camera'] }, target: { kind: 'viewport' } },
+    ]);
+  });
+
+  it('creates an empty typed Composition for basic node authoring', () => {
+    const data = newEntityWizardDefinition('compositions').buildPayload({
+      project: createAuthoringProject(),
+      draft: draft('compositions'),
+    }).data;
+    expect(compositionDataSchema.parse(data)).toEqual({ kind: 'composition', nodes: [] });
   });
 
   it('defaults new Layouts to the stateful document starter', () => {

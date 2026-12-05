@@ -7,17 +7,23 @@ import {
   type AuthoredPreviewEnvironment,
   type PreviewDocument,
   type PreviewMode,
+  type StageViewportEditConfig,
+  type WorldViewportStyle,
+  type StageViewportInput,
   type PreviewToEditorMessage,
   type DevtoolsDebugReport,
   type RuntimeFastForwardResult,
   isPreviewToEditorMessage,
+  isStageViewportHoverInput,
   validatePreviewHandshake,
 } from '../../shared/preview-protocol';
 import type { AssetProfilerWirePayload } from '../../shared/asset-profiler-protocol';
 import type { PreviewWheelPolicy } from '../../shared/preview-wheel-routing';
+import { measureProjectEdit } from '@/commands/project-edit-timings';
 import type {
   AppliedPreviewDocumentResult,
   FocusedRecordPreviewDocument,
+  StageTransformDelta,
 } from '../../shared/focused-preview-contracts';
 
 type EditorCommandWithoutRequest = EditorToPreviewMessage extends infer Message
@@ -54,9 +60,10 @@ interface PreviewTransportOptions {
   iframeRef: RefObject<HTMLIFrameElement | null>;
   session: EnginePreviewSession | null;
   onReady: () => void;
-  onMessage: (message: PreviewToEditorMessage) => void;
+  onMessage: (message: PreviewToEditorMessage) => void | boolean;
   onError: (message: string) => void;
   timeoutMs?: number;
+  measureProjectViewport?: boolean;
 }
 
 export function usePreviewTransport({
@@ -66,9 +73,47 @@ export function usePreviewTransport({
   onMessage,
   onError,
   timeoutMs = 5000,
+  measureProjectViewport = true,
 }: PreviewTransportOptions) {
   const portRef = useRef<MessagePort | null>(null);
   const pendingRef = useRef(new Map<string, PendingRequest>());
+  const stageConfigRef = useRef<StageViewportEditConfig | null>(null);
+  const admittedStageConfig = useRef<{
+    sequence: number;
+    configuration: StageViewportEditConfig | null;
+  }>({
+    sequence: 0,
+    configuration: null,
+  });
+  const stageConfigListeners = useRef(new Set<() => void>());
+  const stageConfigSequence = useRef(0);
+  const stageConfigPending = useRef(false);
+  const publishStageConfiguration = useCallback((configuration: StageViewportEditConfig | null) => {
+    stageConfigRef.current = configuration;
+    for (const listener of stageConfigListeners.current) listener();
+  }, []);
+  const stageInputConfiguration = useCallback(() => stageConfigRef.current, []);
+  const subscribeStageInputConfiguration = useCallback((listener: () => void) => {
+    stageConfigListeners.current.add(listener);
+    return () => {
+      stageConfigListeners.current.delete(listener);
+    };
+  }, []);
+  const sendStageInput = useCallback((input: StageViewportInput) => {
+    if (input.kind === 'hover' && (stageConfigPending.current || !isStageViewportHoverInput(input)))
+      return;
+    const configuration = stageConfigRef.current;
+    if (
+      configuration?.configurationId !== input.configurationId ||
+      configuration.routeId !== input.routeId
+    )
+      return;
+    portRef.current?.postMessage({
+      version: PREVIEW_PROTOCOL_VERSION,
+      type: 'stage-viewport-input',
+      ...input,
+    });
+  }, []);
   const onReadyRef = useRef(onReady);
   const onMessageRef = useRef(onMessage);
   const onErrorRef = useRef(onError);
@@ -77,6 +122,10 @@ export function usePreviewTransport({
   onErrorRef.current = onError;
 
   const cleanupPort = useCallback(() => {
+    stageConfigSequence.current++;
+    admittedStageConfig.current = { sequence: stageConfigSequence.current, configuration: null };
+    stageConfigPending.current = false;
+    publishStageConfiguration(null);
     for (const pending of pendingRef.current.values()) {
       window.clearTimeout(pending.timeout);
       pending.reject(new Error('Preview disconnected before command completed.'));
@@ -84,7 +133,7 @@ export function usePreviewTransport({
     pendingRef.current.clear();
     portRef.current?.close();
     portRef.current = null;
-  }, []);
+  }, [publishStageConfiguration]);
 
   useEffect(() => cleanupPort, [cleanupPort]);
 
@@ -103,6 +152,7 @@ export function usePreviewTransport({
       const channel = new MessageChannel();
       portRef.current = channel.port1;
       channel.port1.onmessage = (portEvent) => {
+        if (portRef.current !== channel.port1) return;
         const message = portEvent.data;
         if (
           isRecord(message) &&
@@ -201,7 +251,26 @@ export function usePreviewTransport({
               );
             }
           } else {
-            pending.payload = message.result;
+            pending.payload = { ...message.result, sampleGeneration: message.applySequence };
+            const admitted = admittedStageConfig.current;
+            const configuration = admitted.configuration;
+            if (
+              configuration &&
+              message.result.disposition !== 'superseded' &&
+              message.result.kind === (configuration.ownerKind ?? 'stage-preview') &&
+              configuration.projectInstanceId === message.result.projectInstanceId &&
+              configuration.recordId === message.result.recordId
+            ) {
+              // Even a same-revision full application can publish a new native
+              // Stage generation. No old hover reply may cross that boundary.
+              const next = { ...configuration, revision: message.result.revision };
+              admittedStageConfig.current = { ...admitted, configuration: next };
+              if (
+                stageConfigRef.current?.configurationId === configuration.configurationId &&
+                stageConfigRef.current.routeId === configuration.routeId
+              )
+                publishStageConfiguration(next);
+            }
           }
         }
         if (message.type === 'command-result' || message.type === 'runtime-fast-forward-result') {
@@ -261,8 +330,9 @@ export function usePreviewTransport({
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener('message', handleMessage);
+      cleanupPort();
     };
-  }, [cleanupPort, iframeRef, session, timeoutMs]);
+  }, [cleanupPort, iframeRef, session, timeoutMs, publishStageConfiguration]);
 
   const send = useCallback(
     <TResult = void>(
@@ -309,6 +379,9 @@ export function usePreviewTransport({
   return useMemo(
     () => ({
       cleanupPort,
+      stageInputConfiguration,
+      subscribeStageInputConfiguration,
+      sendStageInput,
       reset: () => send({ type: 'runtime-reset' }),
       runtimeReset: () => send({ type: 'runtime-reset' }),
       loadCompiledProject: (
@@ -435,15 +508,110 @@ export function usePreviewTransport({
         environment === undefined
           ? send({ type: 'update-preview-document', document })
           : send({ type: 'update-preview-document', document, environment }),
-      applyFocusedEditorDocument: (document: FocusedRecordPreviewDocument, applySequence: number) =>
+      applyFocusedEditorDocument: (
+        document: FocusedRecordPreviewDocument,
+        applySequence: number,
+        retiredOverlayIds?: string[],
+      ) =>
         send<AppliedPreviewDocumentResult>(
-          { type: 'apply-focused-editor-document', document, applySequence },
+          {
+            type: 'apply-focused-editor-document',
+            document,
+            applySequence,
+            ...(retiredOverlayIds?.length ? { retiredOverlayIds } : {}),
+          },
           {
             expectedPayload: 'focused-document',
             timeoutMs: FOCUSED_PREVIEW_COMMAND_TIMEOUT_MS,
           },
         ),
       setPreviewMode: (mode: PreviewMode) => send({ type: 'set-preview-mode', mode }),
+      setFocusedPreviewSampleTime: (
+        generation: number,
+        requestSeq: number,
+        sampleTimeMs: number | null,
+      ) => send({ type: 'set-focused-preview-sample-time', generation, requestSeq, sampleTimeMs }),
+      applyStageTransformDelta: (delta: StageTransformDelta, applySequence: number) =>
+        send<AppliedPreviewDocumentResult>(
+          { type: 'apply-stage-transform-delta', delta, applySequence },
+          {
+            expectedPayload: 'focused-document',
+            timeoutMs: FOCUSED_PREVIEW_COMMAND_TIMEOUT_MS,
+          },
+        ),
+      setStageViewportEdit: async (configuration: StageViewportEditConfig | null) => {
+        const sequence = ++stageConfigSequence.current;
+        const port = portRef.current;
+        stageConfigPending.current = true;
+        // Keep the old surface until the replacement is acknowledged, but
+        // revoke input immediately when leaving Edit.
+        if (!configuration) {
+          publishStageConfiguration(null);
+        } else if (stageConfigRef.current) {
+          const old = stageConfigRef.current;
+          // Invalidate hover immediately, without interrupting a same-owner
+          // gesture while its replacement configuration is in flight.
+          publishStageConfiguration(
+            old.routeId === configuration.routeId &&
+              old.configurationId === configuration.configurationId &&
+              old.projectInstanceId === configuration.projectInstanceId &&
+              old.recordId === configuration.recordId
+              ? { ...old }
+              : null,
+          );
+        }
+        const next = configuration ? { ...configuration, hostInput: true } : null;
+        const startedAt = performance.now();
+        try {
+          await send({ type: 'set-stage-viewport-edit', configuration: next });
+          if (next && measureProjectViewport)
+            measureProjectEdit('stage-edit-configure', startedAt, {
+              path: `/stages/${next.recordId}`,
+              sequence,
+            });
+        } catch (error) {
+          if (sequence === stageConfigSequence.current) {
+            stageConfigPending.current = false;
+            // An earlier request may have succeeded while this one was pending.
+            // Recover the last acknowledged configuration, not the optimistic
+            // request or the surface snapshot kept during configuration.
+            const admitted = admittedStageConfig.current.configuration;
+            publishStageConfiguration(
+              configuration &&
+                admitted &&
+                admitted.configurationId === configuration.configurationId &&
+                admitted.routeId === configuration.routeId &&
+                admitted.projectInstanceId === configuration.projectInstanceId &&
+                admitted.recordId === configuration.recordId
+                ? { ...admitted }
+                : null,
+            );
+          }
+          throw error;
+        }
+        if (port && portRef.current === port && sequence > admittedStageConfig.current.sequence)
+          admittedStageConfig.current = { sequence, configuration: next };
+        if (sequence === stageConfigSequence.current) {
+          stageConfigPending.current = false;
+          publishStageConfiguration(next);
+        }
+      },
+      resetStageWorkspaceCamera: () => send({ type: 'reset-stage-workspace-camera' }),
+      setStageViewportStyle: (
+        style: WorldViewportStyle,
+        showHitRegions = false,
+        fadeHitRegions = false,
+      ) =>
+        send({
+          type: 'set-stage-viewport-style',
+          style,
+          showHitRegions,
+          ...(fadeHitRegions ? { fadeHitRegions } : {}),
+        }),
+      finishStageViewportDrag: (configurationId: string, dragId: string) =>
+        send({ type: 'finish-stage-viewport-drag', configurationId, dragId }),
+      clearStageViewportOverlays: (configurationId: string) =>
+        send({ type: 'clear-stage-viewport-overlays', configurationId }),
       setEngineSettings: (settings: EnginePreviewSettings) =>
         send({ type: 'set-engine-settings', settings }),
       setPreviewActivity: (active: boolean, visible?: boolean) =>
@@ -456,6 +624,14 @@ export function usePreviewTransport({
       requestPreviewSnapshot: (snapshotId: string) =>
         send({ type: 'request-preview-snapshot', snapshotId }),
     }),
-    [cleanupPort, send],
+    [
+      cleanupPort,
+      send,
+      publishStageConfiguration,
+      stageInputConfiguration,
+      subscribeStageInputConfiguration,
+      sendStageInput,
+      measureProjectViewport,
+    ],
   );
 }

@@ -368,6 +368,13 @@ describe('BottomPanel', () => {
         worldHovered: 'room/foyer/hotspot/door',
         worldPressed: null,
         worldTarget: null,
+        spatial: {
+          evaluated: true,
+          hit: null,
+          layoutSurfaceCandidate: null,
+          layoutSurfaceDocuments: [],
+          layoutSurfaceConsumed: false,
+        },
       },
       debuggerMutation: null,
       detail: '',
@@ -395,6 +402,13 @@ describe('BottomPanel', () => {
         worldEvaluated: false,
         worldHit: null,
         worldHovered: null,
+        spatial: {
+          evaluated: false,
+          hit: null,
+          layoutSurfaceCandidate: null,
+          layoutSurfaceDocuments: [],
+          layoutSurfaceConsumed: false,
+        },
       },
     };
     act(() => {

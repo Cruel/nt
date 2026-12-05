@@ -179,13 +179,13 @@ bool RmlUiDocumentRegistry::load_memory(const std::string& id, const std::string
 
 bool RmlUiDocumentRegistry::load_builtin(RuntimeLayoutBuiltinDocument document,
                                          const std::string& runtime_document_path, bool show,
-                                         ContextKey context)
+                                         ContextKey context, const std::string& id)
 {
     const auto descriptor = builtin_descriptor(document);
     if (!descriptor.id)
         return false;
     const std::string path = descriptor.path ? descriptor.path : runtime_document_path;
-    const bool loaded = load_path(descriptor.id, path, show, context, true);
+    const bool loaded = load_path(id.empty() ? descriptor.id : id, path, show, context, true);
     const char* kind =
         document == RuntimeLayoutBuiltinDocument::Title
             ? "title document"

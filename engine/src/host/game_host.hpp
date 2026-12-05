@@ -30,7 +30,7 @@
 
 namespace noveltea {
 
-class WorldTransitionBackend;
+class PresentationTransitionBackend;
 
 namespace script {
 class ScriptRuntime;
@@ -100,7 +100,7 @@ public:
         core::RuntimeClock& runtime_clock;
         GameHostHostValues& host_values;
         presentation::RuntimeSystemLayoutHost& system_layout_host;
-        WorldTransitionBackend* world_transitions = nullptr;
+        PresentationTransitionBackend* world_transitions = nullptr;
         script::ScriptRuntime& script_certifier;
         std::function<void(const script::ScriptDebugMessage&)> script_debug_sink;
         std::function<void(const script::ScriptDebugMessage&)> candidate_script_debug_sink;

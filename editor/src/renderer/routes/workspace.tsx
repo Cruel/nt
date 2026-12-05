@@ -1,4 +1,5 @@
 import { projectEdits } from '@/commands/project-editing';
+import { cancelSpeculativeGesture, flushSpeculativeGestures } from '@/commands/speculative-gesture';
 import { UntrackedAssetsDialog } from '@/assets/UntrackedAssetsDialog';
 import {
   dismissAssetCandidates,
@@ -533,6 +534,7 @@ export function WorkspacePage() {
     scriptSourcePaths: Record<string, string> | undefined,
     diagnostics: ToolDiagnostic[],
     nativeSession = false,
+    nativeDirtyOwnerPaths?: import('../../shared/native-dirty-owner-paths').NativeDirtyOwnerPaths,
   ) {
     setProjectPath(projectPathValue);
     setProjectFilePath(projectFilePathValue);
@@ -540,6 +542,7 @@ export function WorkspacePage() {
     loadProjectDocument({
       document,
       nativeSession,
+      nativeDirtyOwnerPaths,
       savedDocument,
       projectPath: projectPathValue,
       projectFilePath: projectFilePathValue,
@@ -793,7 +796,11 @@ export function WorkspacePage() {
     reason: 'debounce' | 'close-project' | 'window-close' | 'switch-project',
   ) {
     cancelScheduledProjectEditorMetadataFlush();
-    const run = () => performProjectEditorMetadataFlush(reason);
+    if (reason !== 'debounce') cancelSpeculativeGesture();
+    const run = async () => {
+      if (reason !== 'debounce') await flushSpeculativeGestures();
+      return performProjectEditorMetadataFlush(reason);
+    };
     const pending = metadataFlushPromiseRef.current.then(run, run);
     metadataFlushPromiseRef.current = pending;
     return pending;
@@ -1051,6 +1058,7 @@ export function WorkspacePage() {
         loaded.scriptSourcePaths,
         diagnostics,
         loaded.nativeWorkingRevision !== undefined,
+        loaded.nativeDirtyOwnerPaths,
       );
       if (loaded.nativeWorkingRevision !== undefined)
         useCommandStore.getState().enableNativeCommandMode(loaded.nativeWorkingRevision);
@@ -1214,6 +1222,7 @@ export function WorkspacePage() {
           savedDocument: saved,
           scriptSourcePaths: state.scriptSourcePaths,
           affectedPaths: reconciled.affectedPaths,
+          nativeDirtyOwnerPaths: result.dirtyOwnerPaths,
         })
       )
         throw new Error('Native reconciliation produced an inadmissible editor Project.');
@@ -1807,6 +1816,31 @@ export function WorkspacePage() {
         case 'toggle-terminal':
           toggleTerminalPanel();
           break;
+        case 'undo':
+          void undoProjectCommand();
+          break;
+        case 'redo':
+          void redoProjectCommand();
+          break;
+        case 'stage-select':
+        case 'stage-move':
+        case 'stage-rotate':
+        case 'stage-scale':
+        case 'stage-orientation':
+        case 'stage-pivot':
+        case 'stage-frame':
+        case 'stage-cancel': {
+          const workbench = useWorkbenchStore.getState();
+          const tabId = workbench.groupsById[workbench.activeGroupId]?.activeTabId;
+          if (tabId && workbench.tabsById[tabId]?.editorType === 'stage-detail') {
+            window.dispatchEvent(
+              new CustomEvent('noveltea:stage-tool', {
+                detail: { tabId, tool: command.slice('stage-'.length) },
+              }),
+            );
+          }
+          break;
+        }
         case 'toggle-sidebar':
           break;
       }
@@ -1923,6 +1957,7 @@ export function WorkspacePage() {
   }
 
   async function saveActiveProjectUnit() {
+    cancelSpeculativeGesture();
     setDismissedExternalConflict(null);
     const activeWorkbench = useWorkbenchStore.getState();
     const selected = activeWorkbench.groupsById[activeWorkbench.activeGroupId]?.activeTabId;
@@ -1944,6 +1979,8 @@ export function WorkspacePage() {
       const resolution = activeTab
         ? resolveSaveUnitForTab(activeTab, useProjectStore.getState().document)
         : null;
+      if (resolution?.status === 'savable')
+        await flushSpeculativeGestures(new Set([resolution.descriptor.id]));
       if (
         resolution?.status === 'savable' &&
         !(await flushNativeFields(resolution.descriptor.id))
@@ -2032,9 +2069,11 @@ export function WorkspacePage() {
   }, [addTimelineEntry, setBottomPanelVisible, setDiagnostics, setStatusMessage]);
 
   async function saveAllProjectUnits(additionalNativeOwners: readonly string[] = []) {
+    cancelSpeculativeGesture();
     if (!project) return false;
     setProjectSaving(true);
     try {
+      await flushSpeculativeGestures();
       const flushed = await projectEdits.flush();
       const unresolved = unresolvedNativeFieldOwners();
       if (!flushed && (unresolved.unattributed || unresolved.saveUnitIds.size === 0)) {

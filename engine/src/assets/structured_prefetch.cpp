@@ -3,6 +3,8 @@
 
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/feature_contract_graph.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -718,6 +720,38 @@ struct StructuredAssetDependencyIndex::Impl {
         }
     }
 
+    void append_spatial_resources(DescriptorAccumulator& output,
+                                  core::Result<core::FeatureClosure, core::Diagnostics> closure,
+                                  core::Diagnostics& diagnostics) const
+    {
+        if (!closure) {
+            const auto& errors = closure.error();
+            diagnostics.insert(diagnostics.end(), errors.begin(), errors.end());
+            return;
+        }
+        for (const auto& resource : closure.value_if()->resources) {
+            std::visit(
+                [&](const auto& id) {
+                    using T = std::decay_t<decltype(id)>;
+                    if constexpr (std::is_same_v<T, core::AssetId>) {
+                        if (const auto* asset = find_asset(id))
+                            append_asset(output, id, asset->kind, diagnostics, "Stage dependency");
+                    } else if constexpr (std::is_same_v<T, core::AnimationId>) {
+                        if (const auto* animation = package->project().find_animation(id))
+                            for (const auto& motion : animation->motions)
+                                append_visual(output,
+                                              core::compiled::AnimationVisual{id, motion.id},
+                                              diagnostics, "Stage dependency");
+                    } else if constexpr (std::is_same_v<T, core::LayoutId>) {
+                        append_layout(output, id, diagnostics, "Stage dependency");
+                    } else if constexpr (std::is_same_v<T, core::MaterialId>) {
+                        append_material(output, id, diagnostics, "Stage dependency");
+                    }
+                },
+                resource);
+        }
+    }
+
     void append_room(DescriptorAccumulator& output, const core::RoomId& id,
                      core::Diagnostics& collection_diagnostics) const
     {
@@ -728,6 +762,17 @@ struct StructuredAssetDependencyIndex::Impl {
             return;
         }
         const auto& room = *found->second;
+        const auto& project = package->project();
+        if (const auto* graph = project.feature_contract()) {
+            const auto& mounts = project.spatial()->room_mounts;
+            if (const auto slots = mounts.find(id); slots != mounts.end()) {
+                std::vector<core::StageId> predicted;
+                for (const auto& mount : slots->second)
+                    predicted.push_back(mount.stage);
+                append_spatial_resources(output, graph->speculative_prefetch(predicted),
+                                         collection_diagnostics);
+            }
+        }
         append_background(output, room.background, collection_diagnostics, "Room background");
         append_room_hotspots(output, room, collection_diagnostics);
         for (const auto& placement : room.placements) {
@@ -975,6 +1020,21 @@ MandatoryAssetDependencyCollector::MandatoryAssetDependencyCollector(
 {
 }
 
+MandatoryAssetDependencyClosure MandatoryAssetDependencyCollector::collect_spatial_residency(
+    const core::StageSnapshot* candidate, const core::StageSnapshot* predecessor) const
+{
+    MandatoryAssetDependencyClosure result;
+    const auto& impl = *m_index.m_impl;
+    if (const auto* graph = impl.package->project().feature_contract()) {
+        std::map<CacheIdentity, SeenDescriptorState> seen;
+        DescriptorAccumulator output(&seen);
+        impl.append_spatial_resources(output, graph->mounted_residency(candidate, predecessor),
+                                      result.diagnostics);
+        result.requests = output.take();
+    }
+    return result;
+}
+
 MandatoryAssetDependencyClosure
 MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext& context) const
 {
@@ -985,66 +1045,129 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
 
     DescriptorAccumulator current(&seen);
     if (const auto* snapshot = context.current_presentation) {
-        if (snapshot->background) {
-            core::compiled::BackgroundPresentation background{
-                .asset = snapshot->background->asset,
-                .color = snapshot->background->color,
-                .fit = snapshot->background->fit,
-                .material = snapshot->background->material,
-                .material_parameters = snapshot->background->material_parameters,
-                .material_textures = {},
+        if (snapshot->stages) {
+            const auto& project = m_index.m_impl->package->project();
+            const auto* graph = project.feature_contract();
+            if (graph)
+                m_index.m_impl->append_spatial_resources(
+                    current, graph->mounted_readiness(*snapshot->stages), current_diagnostics);
+            std::set<core::FeatureDependency> demand;
+            // The graph supplies resource closure. Occurrence attachments supply
+            // realization details such as alpha coverage and owner visibility.
+            const auto append_application = [&](const core::compiled::MaterialApplication& material,
+                                                bool authored) {
+                if (graph && authored) {
+                    demand.insert(material.material);
+                    for (const auto& texture : material.textures)
+                        demand.insert(texture.source);
+                    return;
+                }
+                m_index.m_impl->append_material(current, material.material, current_diagnostics,
+                                                "mounted Stage Material");
+                for (const auto& texture : material.textures)
+                    m_index.m_impl->append_asset(
+                        current, texture.source, core::compiled::AssetKind::Image,
+                        current_diagnostics, "mounted Stage Material texture");
             };
-            m_index.m_impl->append_background(current, background, current_diagnostics,
-                                              "current presentation background");
-        }
-        for (const auto& actor : snapshot->actors) {
-            if (!actor.enabled || !actor.visible)
-                continue;
-            for (const auto& layer : actor.layers) {
-                if (!layer.visible)
+            for (const auto& stage : snapshot->stages->stages) {
+                const bool authored =
+                    project.spatial() && project.spatial()->stages.contains(stage.stage);
+                // A mounted but hidden Room/Scene need not realize a second set
+                // of resources. A Render Surface output is a producer, not a
+                // hidden viewport.
+                const bool realizes = std::ranges::any_of(stage.outputs, [](const auto& output) {
+                    const auto* viewport = std::get_if<core::ViewportOutput>(&output.target);
+                    return !viewport || viewport->visible;
+                });
+                if (!realizes)
                     continue;
-                if (layer.visual)
-                    m_index.m_impl->append_visual(current, *layer.visual, current_diagnostics,
-                                                  "current actor layer");
-                if (layer.material)
-                    m_index.m_impl->append_material(current, *layer.material, current_diagnostics,
-                                                    "current actor layer");
-            }
-            // Clip resources must be pinned before automatic behavior or a Gesture can select them.
-            for (const auto& clip : actor.animation_clips)
-                for (const auto& frame : clip.frames)
-                    for (const auto& layer : frame.layers) {
-                        if (layer.visual.value)
-                            m_index.m_impl->append_visual(current, *layer.visual.value,
+                std::map<core::StageOccurrenceId, bool> visible;
+                for (const auto& node : stage.nodes) {
+                    const auto parent = node.parent ? visible.find(*node.parent) : visible.end();
+                    const bool shown =
+                        node.visible &&
+                        (!node.parent || (parent != visible.end() && parent->second));
+                    visible.emplace(node.occurrence, shown);
+                    if (!shown)
+                        continue;
+                    if (node.flatten_material)
+                        append_application(*node.flatten_material, authored);
+                    const bool sample_alpha =
+                        std::ranges::any_of(node.attachments, [](const auto& attachment) {
+                            const auto* region = std::get_if<core::InputRegion>(&attachment);
+                            return region && region->admits_input && region->sample_visual_alpha;
+                        });
+                    for (const auto& attachment : node.attachments) {
+                        if (const auto* visual = std::get_if<core::Visual>(&attachment)) {
+                            if (visual->source)
+                                m_index.m_impl->append_visual(current, *visual->source,
+                                                              current_diagnostics,
+                                                              "mounted Stage Visual", sample_alpha);
+                            if (visual->material)
+                                append_application(*visual->material, authored);
+                            // Stage lowering carries every Character choreography sample
+                            // as a Sprite track. Pin replacement resources before any
+                            // automatic or finite track can become active.
+                            for (const auto& track : visual->tracks)
+                                for (const auto& frame : track.frames) {
+                                    if (frame.source)
+                                        m_index.m_impl->append_visual(
+                                            current, *frame.source, current_diagnostics,
+                                            "mounted Stage Sprite track", sample_alpha);
+                                    if (frame.material)
+                                        append_application(*frame.material, authored);
+                                }
+                        } else if (const auto* region =
+                                       std::get_if<core::InputRegion>(&attachment)) {
+                            if (region->admits_input && region->alpha_mask &&
+                                !region->sample_visual_alpha)
+                                m_index.m_impl->append_asset(
+                                    current, *region->alpha_mask, core::compiled::AssetKind::Image,
+                                    current_diagnostics, "mounted Stage Input Region mask", true);
+                        } else if (const auto* layout =
+                                       std::get_if<core::LayoutSurface>(&attachment)) {
+                            m_index.m_impl->append_layout(current, layout->layout,
                                                           current_diagnostics,
-                                                          "current actor choreography");
-                        if (layer.material.value)
-                            m_index.m_impl->append_material(current, *layer.material.value,
-                                                            current_diagnostics,
-                                                            "current actor choreography");
-                        for (const auto& texture : layer.material_textures)
-                            m_index.m_impl->append_asset(
-                                current, texture.source, core::compiled::AssetKind::Image,
-                                current_diagnostics, "current actor choreography texture");
+                                                          "mounted Stage LayoutSurface");
+                            if (layout->material)
+                                append_application(*layout->material, authored);
+                        } else if (const auto* mesh = std::get_if<core::Mesh>(&attachment)) {
+                            if (mesh->texture)
+                                m_index.m_impl->append_asset(
+                                    current, *mesh->texture, core::compiled::AssetKind::Image,
+                                    current_diagnostics, "mounted Stage Mesh texture");
+                            if (mesh->material)
+                                append_application(*mesh->material, authored);
+                        }
                     }
+                }
+            }
+            if (!demand.empty()) {
+                const std::vector<core::FeatureDependency> roots(demand.begin(), demand.end());
+                m_index.m_impl->append_spatial_resources(current, graph->runtime_demand(roots),
+                                                         current_diagnostics);
+            }
         }
-        for (const auto& interactable : snapshot->interactables) {
-            if (!interactable.enabled || !interactable.visible)
-                continue;
-            const auto definition = m_index.m_impl->interactables.find(interactable.interactable);
-            const bool retain_alpha_coverage =
-                definition != m_index.m_impl->interactables.end() &&
-                std::holds_alternative<core::compiled::VisualAlphaHotspots>(
-                    definition->second->presentation.hotspots);
-            if (interactable.visual)
-                m_index.m_impl->append_visual(current, *interactable.visual, current_diagnostics,
-                                              "current interactable", retain_alpha_coverage);
-            if (interactable.material)
-                m_index.m_impl->append_material(current, *interactable.material,
-                                                current_diagnostics, "current interactable");
-            if (definition != m_index.m_impl->interactables.end()) {
-                m_index.m_impl->append_interactable_hotspots(
-                    current, interactable.interactable, *definition->second, current_diagnostics);
+        if (snapshot->stages) {
+            for (const auto& stage : snapshot->stages->stages) {
+                if (!core::stage_has_visible_viewport(stage))
+                    continue;
+                for (const auto& node : stage.nodes) {
+                    const auto binding = snapshot->stages->semantic_bindings.find(node.key);
+                    if (binding == snapshot->stages->semantic_bindings.end())
+                        continue;
+                    const auto* interactable =
+                        std::get_if<core::StageInteractableBinding>(&binding->second);
+                    if (!interactable || !interactable->enabled ||
+                        !core::stage_node_visible(stage, node))
+                        continue;
+                    const auto definition =
+                        m_index.m_impl->interactables.find(interactable->interactable);
+                    if (definition != m_index.m_impl->interactables.end())
+                        m_index.m_impl->append_interactable_hotspots(
+                            current, interactable->interactable, *definition->second,
+                            current_diagnostics);
+                }
             }
         }
         if (snapshot->current_room) {
@@ -1052,29 +1175,6 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                 room != m_index.m_impl->rooms.end()) {
                 m_index.m_impl->append_room_hotspots(current, *room->second, current_diagnostics);
             }
-        }
-        for (const auto& prop : snapshot->props) {
-            if (!prop.visible)
-                continue;
-            if (prop.asset)
-                m_index.m_impl->append_asset(current, *prop.asset, core::compiled::AssetKind::Image,
-                                             current_diagnostics, "current prop");
-            if (prop.material)
-                m_index.m_impl->append_material(current, *prop.material, current_diagnostics,
-                                                "current prop");
-        }
-        for (const auto& environment : snapshot->environments) {
-            if (!environment.visible)
-                continue;
-            if (environment.visual)
-                m_index.m_impl->append_visual(current, *environment.visual, current_diagnostics,
-                                              "current environment");
-            else if (environment.asset)
-                m_index.m_impl->append_asset(current, *environment.asset,
-                                             core::compiled::AssetKind::Image, current_diagnostics,
-                                             "current environment");
-            m_index.m_impl->append_material(current, environment.material, current_diagnostics,
-                                            "current environment");
         }
         for (const auto& layout : snapshot->layouts)
             m_index.m_impl->append_layout(current, layout.layout, current_diagnostics,

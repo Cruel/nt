@@ -9,6 +9,81 @@
 using namespace noveltea::core;
 using namespace noveltea::core::editor;
 
+TEST_CASE("Focused sample time admits only bounded ordered samples", "[editor-protocol][stage]")
+{
+    nlohmann::json request{{"protocol", "noveltea.focused-preview-sample-time"},
+                           {"protocolVersion", 1},
+                           {"generation", 4},
+                           {"requestSeq", 2},
+                           {"sampleTimeMs", 86400000}};
+    const auto decoded = decode_focused_preview_sample_time_request_text(request.dump());
+    REQUIRE(decoded);
+    CHECK(decoded.value().generation == 4);
+    CHECK(decoded.value().request_seq == 2);
+    CHECK(decoded.value().sample_time_ms == 86400000);
+    request["sampleTimeMs"] = nullptr;
+    const auto live = decode_focused_preview_sample_time_request_text(request.dump());
+    REQUIRE(live);
+    CHECK_FALSE(live.value().sample_time_ms);
+    SECTION("Missing sample") { request.erase("sampleTimeMs"); }
+    SECTION("Fractional time") { request["sampleTimeMs"] = 0.5; }
+    SECTION("Negative time") { request["sampleTimeMs"] = -1; }
+    SECTION("Too late") { request["sampleTimeMs"] = 86400001; }
+    SECTION("Zero sequence") { request["requestSeq"] = 0; }
+    SECTION("Negative generation") { request["generation"] = -1; }
+    SECTION("Unsafe sequence") { request["requestSeq"] = 9007199254740992ULL; }
+    SECTION("Unknown field") { request["revision"] = "unexpected"; }
+    SECTION("Wrong version") { request["protocolVersion"] = 2; }
+    CHECK_FALSE(decode_focused_preview_sample_time_request_text(request.dump()));
+}
+
+TEST_CASE("Stage transform delta admits only bounded direct targets", "[editor-protocol][stage]")
+{
+    const auto base = "sha256:" + std::string(64, 'a');
+    const auto next = "sha256:" + std::string(64, 'b');
+    const nlohmann::json target{
+        {"nodeAddress",
+         {{"compositionInstances", nlohmann::json::array()}, {"terminal", {"parent", "sprite"}}}},
+        {"transform", {{"position", {3, 5, 0}}, {"rotationDeg", {0, 0, 15}}}}};
+    nlohmann::json request{{"protocol", "noveltea.stage-transform-delta"},
+                           {"protocolVersion", 1},
+                           {"requestId", "delta-1"},
+                           {"applySequence", 2},
+                           {"resourceStageGeneration", 1},
+                           {"delta",
+                            {{"projectInstanceId", "project-one"},
+                             {"recordId", "hall"},
+                             {"baseRevision", base},
+                             {"nextRevision", next},
+                             {"retiredOverlayIds", {"drag-1"}},
+                             {"transforms", nlohmann::json::array({target})}}}};
+    const auto decoded = decode_stage_transform_delta_request_text(request.dump());
+    REQUIRE(decoded);
+    CHECK(decoded.value().delta.base_revision == base);
+    CHECK(decoded.value().delta.next_revision == next);
+    CHECK(decoded.value().delta.retired_overlay_ids == std::vector<std::string>{"drag-1"});
+    REQUIRE(decoded.value().delta.transforms.size() == 1);
+    CHECK(decoded.value().delta.transforms[0].first.terminal.size() == 2);
+    CHECK(decoded.value().delta.transforms[0].second.position == noveltea::Vec3{3, 5, 0});
+    SECTION("Composition occurrence")
+    {
+        request["delta"]["transforms"][0]["nodeAddress"]["compositionInstances"] = {{"instance"}};
+    }
+    SECTION("Unknown attachment field")
+    {
+        request["delta"]["transforms"][0]["transform"]["camera"] = "perspective";
+    }
+    SECTION("Duplicate node") { request["delta"]["transforms"].push_back(target); }
+    SECTION("Duplicate overlay") { request["delta"]["retiredOverlayIds"].push_back("drag-1"); }
+    SECTION("Non-advancing revision") { request["delta"]["nextRevision"] = base; }
+    SECTION("Wrong protocol version") { request["protocolVersion"] = 2; }
+    SECTION("Invalid coordinates")
+    {
+        request["delta"]["transforms"][0]["transform"]["position"] = {3, 5};
+    }
+    CHECK_FALSE(decode_stage_transform_delta_request_text(request.dump()));
+}
+
 namespace {
 noveltea::runtime::RuntimePublication publication(TypedRuntimeUIViewState view,
                                                   std::vector<RuntimeObservation> observations = {},
@@ -803,8 +878,8 @@ TEST_CASE("editor preview protocol decodes resolved documents and scalar tooling
     CHECK(std::holds_alternative<compiled::InteractableInteractionSubject>(subjects.value()[1]));
 }
 
-TEST_CASE("focused Layout and Shader envelopes preserve kind-specific native visual payloads",
-          "[.focused-preview]")
+TEST_CASE("focused Layout Shader and Stage envelopes preserve kind-specific native visual payloads",
+          "[focused-preview]")
 {
     const std::string revision = "sha256:" + std::string(64, 'a');
     const nlohmann::json environment = {
@@ -852,6 +927,11 @@ TEST_CASE("focused Layout and Shader envelopes preserve kind-specific native vis
                   {"lua", {{"kind", "inline"}, {"text", ""}}},
                   {"script", {{"enabled", false}, {"namespace", nullptr}}},
                   {"scalePolicy", {{"ui", "inherit"}, {"text", "inherit"}}},
+                  {"cursors",
+                   {{"defaultCursor", "default"},
+                    {"pointerCursor", "pointer"},
+                    {"hotspotCursor", "pointer"},
+                    {"named", nlohmann::json::array()}}},
                   {"shaderMaterials",
                    {{"schema", "noveltea.shader-materials"},
                     {"shaders", nlohmann::json::object()},
@@ -888,6 +968,70 @@ TEST_CASE("focused Layout and Shader envelopes preserve kind-specific native vis
     REQUIRE(typed_shader != nullptr);
     CHECK(typed_shader->template_id == "shader-square-v1");
     CHECK(typed_shader->active_shader_variant == EditorPreviewShaderVariant::Glsl330);
+
+    const auto stage_data = nlohmann::json{
+        {"schema", "noveltea.stage-preview"},
+        {"environment", environment},
+        {"shaderMaterials",
+         {{"schema", "noveltea.shader-materials"},
+          {"shaders", nlohmann::json::object()},
+          {"materials", nlohmann::json::object()}}},
+        {"mounts", nlohmann::json::array({"fixture-record"})},
+        {"stages",
+         nlohmann::json::array(
+             {{{"id", "fixture-record"},
+               {"space", "canvas-2d"},
+               {"nodes", nlohmann::json::array({{{"id", "camera"},
+                                                 {"camera",
+                                                  {{"projection", "canvas-2d"},
+                                                   {"referenceSize", {1920, 1080}}}}}})}}})},
+        {"sampleTimeMs", 75}};
+    auto stage_request =
+        decode_focused_editor_document_request_text(envelope("stage-preview", stage_data).dump());
+    REQUIRE(stage_request);
+    CHECK(stage_request.value().kind == FocusedEditorDocumentKind::Stage);
+    CHECK_FALSE(stage_request.value().room_adapter);
+    auto stage = decode_editor_stage_preview_document_text(stage_request.value().data_json);
+    REQUIRE(stage);
+    CHECK(stage.value().sample_time_ms == 75);
+    for (const auto& invalid_time : {nlohmann::json(-1), nlohmann::json(0.5),
+                                     nlohmann::json(86400001), nlohmann::json("75")}) {
+        auto invalid = stage_data;
+        invalid["sampleTimeMs"] = invalid_time;
+        CHECK_FALSE(decode_editor_stage_preview_document_text(invalid.dump()));
+    }
+    auto duplicate = stage_data;
+    duplicate["mounts"].push_back("fixture-record");
+    CHECK_FALSE(decode_editor_stage_preview_document_text(duplicate.dump()));
+    auto duplicate_stage = stage_data;
+    duplicate_stage["stages"].push_back(stage_data["stages"].front());
+    CHECK_FALSE(decode_editor_stage_preview_document_text(duplicate_stage.dump()));
+    auto foreign_schema = stage_data;
+    foreign_schema["schema"] = "noveltea.room-preview";
+    CHECK_FALSE(decode_editor_stage_preview_document_text(foreign_schema.dump()));
+    auto composition_data = stage_data;
+    composition_data["schema"] = "noveltea.composition-preview";
+    composition_data.erase("stages");
+    composition_data.erase("mounts");
+    composition_data["compositions"] =
+        nlohmann::json::array({{{"id", "fixture-record"}, {"nodes", nlohmann::json::array()}}});
+    composition_data["compositionContext"] = {{"compositionId", "fixture-record"},
+                                              {"space", "canvas-2d"},
+                                              {"inputs", nlohmann::json::object()}};
+    auto composition_request = decode_focused_editor_document_request_text(
+        envelope("composition-preview", composition_data).dump());
+    REQUIRE(composition_request);
+    CHECK(composition_request.value().composition_adapter);
+    CHECK_FALSE(composition_request.value().room_adapter);
+    auto composition =
+        decode_editor_stage_preview_document_text(composition_request.value().data_json, {}, true);
+    REQUIRE(composition);
+    REQUIRE(composition.value().composition_context);
+    CHECK(composition.value().definitions->stages.empty());
+    CHECK(composition.value().stages.empty());
+    CHECK_FALSE(decode_editor_stage_preview_document_text(composition_data.dump()));
+    composition_data["stages"] = stage_data["stages"];
+    CHECK_FALSE(decode_editor_stage_preview_document_text(composition_data.dump(), {}, true));
 }
 
 TEST_CASE("focused preview manifest image sampling is explicit and discriminated")
@@ -1499,7 +1643,7 @@ TEST_CASE("typed debug snapshot exposes checkpoint readiness without a safety ov
         .retained_metadata =
             SaveCheckpointMetadata{.project = ProjectId::create("preview-project").value(),
                                    .project_version = "9C",
-                                   .save_contract = "sc1:0123456789abcdef0123456789abcdef",
+                                   .save_contract = "sc2:0123456789abcdef0123456789abcdef",
                                    .play_time = std::chrono::milliseconds{1200},
                                    .generations = {}},
         .replay_distance = {2, 1, std::chrono::milliseconds{350}},
@@ -1514,7 +1658,7 @@ TEST_CASE("typed debug snapshot exposes checkpoint readiness without a safety ov
     CHECK(encoded["readinessRevision"] == 8);
     CHECK(encoded["retained"]["revision"] == 3);
     CHECK(encoded["retained"]["saveFileFormatVersion"] == save_file_format_version);
-    CHECK(encoded["retained"]["saveContract"] == "sc1:0123456789abcdef0123456789abcdef");
+    CHECK(encoded["retained"]["saveContract"] == "sc2:0123456789abcdef0123456789abcdef");
     CHECK(encoded["replayDistance"]["structuralGenerations"] == 2);
     CHECK(encoded["reconstructibleActivity"]["snapshotRevision"] == 5);
     CHECK(encoded["reconstructibleActivity"]["environmentLoopCount"] == 1);

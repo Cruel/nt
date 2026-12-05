@@ -2,6 +2,7 @@
 
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/layout_scale_policy.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/render/material.hpp"
 
 #include <cstdint>
@@ -55,7 +56,7 @@ struct FocusedEditorManifestProjection {
 enum class FocusedEditorDocumentKind : std::uint8_t {
     Layout,
     Shader,
-    Room
+    Stage
 };
 
 struct FocusedEditorDocumentRequest {
@@ -69,6 +70,31 @@ struct FocusedEditorDocumentRequest {
     std::string resource_revision;
     std::vector<FocusedEditorManifestProjection> resources;
     std::string data_json;
+    // Room Edit is a frozen transport adapter, not a separate presenter kind.
+    bool room_adapter = true;
+    bool composition_adapter = false;
+};
+
+struct StageTransformDelta {
+    std::string project_instance_id;
+    std::string record_id;
+    std::string base_revision;
+    std::string next_revision;
+    std::vector<std::string> retired_overlay_ids;
+    std::vector<std::pair<StageNodeAddress, Transform>> transforms;
+};
+
+struct StageTransformDeltaRequest {
+    std::string request_id;
+    std::uint64_t apply_sequence = 0;
+    std::uint64_t resource_stage_generation = 0;
+    StageTransformDelta delta;
+};
+
+struct FocusedPreviewSampleTimeRequest {
+    std::uint64_t generation = 0;
+    std::uint64_t request_seq = 0;
+    std::optional<std::uint64_t> sample_time_ms;
 };
 
 struct TypedFocusedRoomPreviewEnvironment {
@@ -132,6 +158,7 @@ struct TypedFocusedRoomLayoutDefinition {
     LayoutContract contract;
     std::vector<LayoutResolvedInput> preview_inputs;
     std::optional<PersistableValue> preview_state;
+    std::optional<StageOccurrenceId> surface_node = std::nullopt;
 };
 
 struct TypedFocusedRoomLuaAdmission {
@@ -498,6 +525,22 @@ struct TypedEditorShaderPreviewDocument {
     std::string shader_id;
     std::string template_id;
     EditorPreviewShaderVariant active_shader_variant = EditorPreviewShaderVariant::Glsl330;
+};
+
+struct TypedEditorStagePreviewDocument {
+    TypedEditorAuthoredPreviewEnvironment environment;
+    std::shared_ptr<const SpatialDefinitions> definitions;
+    std::vector<StageId> stages;
+    std::vector<compiled::AnimationResource> animations;
+    std::vector<TypedEditorLayoutPreviewDocument> layouts;
+    ShaderMaterialProject shader_materials;
+    std::optional<std::uint64_t> sample_time_ms;
+    struct CompositionContext {
+        CompositionId composition;
+        StageSpace space;
+        CompositionInputs inputs;
+    };
+    std::optional<CompositionContext> composition_context;
 };
 
 using TypedEditorPreviewDocument =

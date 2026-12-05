@@ -1,4 +1,8 @@
+#include "host/layout_realizer.hpp"
 #include "noveltea/assets/asset_request_orchestrator.hpp"
+#include "noveltea/assets/asset_cache_keys.hpp"
+#include "noveltea/assets/mandatory_asset_gate.hpp"
+#include "noveltea/render/shader_manifest.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/editor_preview_contracts.hpp"
 #include "noveltea/core/layout_policies.hpp"
@@ -7,6 +11,10 @@
 #include "noveltea/presentation/runtime_layout_manager.hpp"
 #include "noveltea/surface.hpp"
 #include "noveltea/world_presentation.hpp"
+#include "noveltea/platform.hpp"
+#include "noveltea/renderer.hpp"
+#include "platform/sdl/sdl_platform.hpp"
+#include "render/bgfx/bgfx_renderer_internal.hpp"
 #include "ui/rmlui/runtime_ui_facade_access.hpp"
 #include "ui/rmlui/rmlui_host.hpp"
 #include "ui/rmlui/runtime_ui_playback_driver.hpp"
@@ -25,6 +33,7 @@
 #include <SDL3/SDL_mouse.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <bgfx/bgfx.h>
 #include <lua.hpp>
 #include <nlohmann/json.hpp>
 
@@ -2158,6 +2167,430 @@ TEST_CASE("RuntimeUI routes pointer clicks to gameplay WorldOverlay Layouts")
     CHECK(input_sink.last_layout_owner == noveltea::core::MountedLayoutOwner::Gameplay);
 }
 
+TEST_CASE("LayoutSurface renders premultiplied RmlUi into a projected World mesh", "[gpu][spatial]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    constexpr std::uint16_t size = 128;
+    const Rect viewport{0, 0, size, size};
+    Platform platform;
+    REQUIRE(platform.initialize(
+        {.title = "LayoutSurface witness", .width = size, .height = size, .vsync = false}));
+    test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize_scripts_only());
+    fixture.assets().mount_directory("system",
+                                     std::string(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) + "/system");
+    const auto handles = platform.native_window_handles();
+    const auto presentation =
+        make_presentation_metrics(platform.surface(), {.reference = {.size = {size, size}}});
+    REQUIRE(presentation);
+    REQUIRE(fixture.configure_async_assets());
+    ShaderMaterialProject materials;
+    Renderer renderer;
+    REQUIRE(renderer.initialize({.native_display = handles.display,
+                                 .native_window = handles.window,
+                                 .native_window_type = handles.type,
+                                 .presentation = presentation.value(),
+                                 .vsync = false,
+                                 .assets = &fixture.assets()}));
+    REQUIRE(bgfx::getCaps()->limits.maxViews >= bgfx_backend::render_view_capacity);
+    CHECK(bgfx_backend::native_video_view_capacity == 232);
+    CHECK(bgfx_backend::layout_surface_first_view(0) == 232);
+    CHECK(bgfx_backend::layout_surface_last_view(0) < bgfx_backend::layout_surface_first_view(1));
+    bool authored_material = false;
+    SECTION("builtin mesh sampling") {}
+    SECTION("authored panel material sampling") { authored_material = true; }
+    assets::MandatoryPublicationScope publication(fixture.assets(),
+                                                  assets::AssetLeaseLookupScope::Runtime);
+    if (authored_material) {
+        const std::string variant = renderer.active_shader_variant();
+        const auto binary = [&](std::string_view suffix) {
+            return ShaderCompiledBinaryRef::trusted_system(
+                variant,
+                "system:/shaders/bgfx/" + variant + "/quad." + std::string(suffix) + ".bin");
+        };
+        ShaderDefinition shader;
+        shader.id = ShaderId("panel-quad");
+        shader.display_name = "Panel quad";
+        shader.roles = {ShaderRole::Engine2D};
+        ShaderStageDefinition vertex;
+        vertex.stage = ShaderStage::Vertex;
+        vertex.compiled = {binary("vs")};
+        ShaderStageDefinition fragment;
+        fragment.stage = ShaderStage::Fragment;
+        fragment.compiled = {binary("fs")};
+        shader.stages = {std::move(vertex), std::move(fragment)};
+        shader.samplers.push_back({.name = "s_texColor"});
+        MaterialDefinition material;
+        material.id = noveltea::MaterialId("panel-material");
+        material.shader = shader.id;
+        materials.shaders.push_back(std::move(shader));
+        materials.materials.push_back(std::move(material));
+        renderer.set_shader_material_project(&materials);
+        const auto resolved = resolve_material_shader_program(
+            materials, noveltea::MaterialId("panel-material"), variant);
+        REQUIRE(resolved.program);
+        assets::MaterialAssetRequest material_request;
+        material_request.id = "panel-material";
+        assets::ShaderProgramAssetRequest shader_request;
+        shader_request.resolution = *resolved.program;
+        const auto generation = fixture.assets().source_generation_on_owner();
+        assets::MandatoryAssetRequestGroup group(
+            fixture.assets(),
+            {{.request = material_request,
+              .cache_key = assets::make_material_cache_key(material_request, generation)},
+             {.request = shader_request,
+              .cache_key = assets::make_shader_program_cache_key(shader_request, generation)}});
+        for (int i = 0;
+             i < 64 && group.state_on_owner() == assets::MandatoryAssetGroupState::Pending; ++i) {
+            (void)fixture.run_asset_jobs_until_idle(64);
+            fixture.assets().service_asset_progress_on_owner();
+            group.poll_on_owner();
+        }
+        REQUIRE(group.state_on_owner() == assets::MandatoryAssetGroupState::Ready);
+        auto leases = group.take_ready_leases_on_owner();
+        REQUIRE(leases);
+        auto transaction = publication.begin_transaction_on_owner(std::move(*leases), generation);
+        REQUIRE(transaction.commit_on_owner());
+    }
+    ui::rmlui::RmlUiHost host;
+    REQUIRE(host.initialize({.assets = &fixture.assets(),
+                             .window = sdl_platform::native_window(platform),
+                             .lua_state = fixture.lua_state(),
+                             .presentation = presentation.value()}));
+    auto* context = host.context_for({.plane = PresentationPlane::WorldContent,
+                                      .composition_group = static_cast<std::uint32_t>(
+                                          PresentationCompositionGroup::LayoutSurface)});
+    REQUIRE(context);
+    auto* document = context->LoadDocumentFromMemory(
+        "<rml><head><style>body { margin: 0; width: 128px; height: 128px; background-color: "
+        "rgba(255,0,0,128); }</style></head><body></body></rml>");
+    REQUIRE(document);
+    document->Show();
+    host.begin_frame({});
+    host.update_contexts();
+    auto panel = renderer.allocate_stage_surface(viewport);
+    auto world = renderer.allocate_stage_surface(viewport, true);
+    REQUIRE(panel);
+    REQUIRE(world);
+    const auto camera = camera_matrices(Orthographic3D{4, 0.1f, 100}, identity_matrix, viewport);
+    REQUIRE(camera);
+    auto at = [](float z) {
+        auto matrix = identity_matrix;
+        matrix[14] = z;
+        return matrix;
+    };
+    std::vector<StageSurfacePass> passes{
+        {panel.value(), viewport,
+         LayoutSurfaceBatch{PresentationSnapshotRevision::from_number(1),
+                            StageOccurrenceId::from_number(1), LayoutId::create("panel").value()}},
+        {world.value(), viewport,
+         WorldMeshBatch{*camera,
+                        {{.shape = Rect{-4, -4, 8, 8}, .world = at(-5), .color = {0, 1, 0, 1}},
+                         {.shape = Rect{-1, -1, 2, 2},
+                          .world = at(-3),
+                          .transparent = true,
+                          .surface_source = panel.value()->surface}}}}};
+    if (authored_material) {
+        auto target = renderer.allocate_stage_surface(viewport);
+        REQUIRE(target);
+        QuadBatch material_batch;
+        material_batch.draw({.rect = viewport,
+                             .material = noveltea::MaterialId("panel-material"),
+                             .surface_source = panel.value()->surface});
+        std::get<WorldMeshBatch>(passes.back().content).commands.back().surface_source =
+            target.value()->surface;
+        passes.insert(passes.begin() + 1, {target.value(), viewport,
+                                           LayoutSurfaceMaterialBatch{std::move(material_batch)}});
+    }
+    CHECK_FALSE(renderer.validate_stage_surface_passes(std::span(passes).subspan(1)));
+    REQUIRE(renderer.validate_stage_surface_passes(passes));
+    struct Readback {
+        bgfx::TextureHandle color = BGFX_INVALID_HANDLE, readback = BGFX_INVALID_HANDLE;
+        bgfx::FrameBufferHandle framebuffer = BGFX_INVALID_HANDLE;
+        ~Readback()
+        {
+            if (bgfx::isValid(framebuffer))
+                bgfx::destroy(framebuffer);
+            if (bgfx::isValid(color))
+                bgfx::destroy(color);
+            if (bgfx::isValid(readback))
+                bgfx::destroy(readback);
+        }
+    } capture;
+    capture.color =
+        bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_RT);
+    capture.readback = bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8,
+                                             BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK);
+    REQUIRE(bgfx::isValid(capture.color));
+    REQUIRE(bgfx::isValid(capture.readback));
+    capture.framebuffer = bgfx::createFrameBuffer(1, &capture.color, false);
+    REQUIRE(bgfx::isValid(capture.framebuffer));
+    unsigned submissions = 0;
+    Diagnostics submission_errors;
+    bool exhaust_arena = false;
+    const auto render_panel = [&](RenderSurfaceExtent extent, std::uint16_t framebuffer) {
+        ++submissions;
+        auto result = host.submit_layout_surface(context, extent, framebuffer);
+        if (!result)
+            submission_errors = result.error();
+        return result;
+    };
+    const auto draw_and_read = [&] {
+        renderer.begin_frame();
+        bgfx::setViewFrameBuffer(bgfx_backend::ViewWorldTargetContent, capture.framebuffer);
+        bgfx::setViewClear(bgfx_backend::ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
+        if (exhaust_arena) {
+            bgfx::VertexLayout layout;
+            layout.begin().add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float).end();
+            bgfx::TransientVertexBuffer consumed;
+            const auto available = bgfx::getAvailTransientVertexBuffer(10000000, layout);
+            REQUIRE(available > 0);
+            bgfx::allocTransientVertexBuffer(&consumed, available, layout);
+        }
+        REQUIRE(renderer.draw_stage_surface_passes(
+            passes, [&](const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t) {
+                return renderer.render_layout_surface_transaction(passes.front(), 0, false,
+                                                                  render_panel);
+            }));
+        QuadBatch composite;
+        composite.draw({.rect = viewport, .surface_source = world.value()->surface});
+        renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
+        renderer.end_frame();
+        bgfx::TextureRegion readback_region, color_region;
+        readback_region.init(capture.readback, 0, 0, size, size);
+        color_region.init(capture.color, 0, 0, size, size);
+        bgfx::blit(0, readback_region, color_region);
+        std::vector<std::array<std::uint8_t, 4>> pixels(size * size);
+        const auto ready_frame = bgfx::read(readback_region, pixels.data());
+        bool ready = false;
+        for (unsigned frame = 0; frame < 16; ++frame) {
+            if (bgfx::frame() >= ready_frame) {
+                ready = true;
+                break;
+            }
+        }
+        REQUIRE(ready);
+        return pixels;
+    };
+    // Admission submits before begin_frame; the ordinary draw must reuse that
+    // submission, not reconfigure the same private views or clear the result.
+    REQUIRE(renderer.render_layout_surface_transaction(passes.front(), 0, true, render_panel));
+    const auto already_rendered = [](const LayoutSurfaceBatch&, RenderSurfaceExtent,
+                                     std::uint16_t) {
+        return Result<void, Diagnostics>::success();
+    };
+    REQUIRE(renderer.draw_stage_surface_passes(passes, already_rendered, true));
+    host.begin_frame({});
+    const auto pixels = draw_and_read();
+    CHECK(submissions == 1);
+    const auto center = pixels[(size / 2) * size + size / 2];
+    CHECK(center[0] >= 125);
+    CHECK(center[0] <= 131);
+    CHECK(center[1] >= 124);
+    CHECK(center[1] <= 131);
+    CHECK(center[2] == 0);
+    CHECK(center[3] == 255);
+    CHECK(pixels[4 * size + 4] == std::array<std::uint8_t, 4>{0, 255, 0, 255});
+
+    std::string effects;
+    for (unsigned i = 0; i < 12; ++i)
+        effects += "<div style='position:absolute;left:16px;top:16px;width:80px;"
+                   "height:80px;background-color:#00ff00;filter:blur(4px);'></div>";
+    document->SetInnerRML(effects);
+    host.begin_frame({});
+    host.update_contexts();
+    // A live, authored effect-heavy document exceeds its private pass budget.
+    // Geometry and authored panel Materials must still sample the last good image.
+    CHECK(draw_and_read() == pixels);
+    CHECK(submissions == 2);
+    REQUIRE_FALSE(submission_errors.empty());
+    CHECK(submission_errors.front().code == "stage.layout_surface_pass_capacity");
+
+    // A replacement cannot be admitted merely because its predecessor has a
+    // valid image, and rejected candidates keep their queued generations alive.
+    host.begin_frame({});
+    host.update_contexts();
+    auto candidate = renderer.allocate_stage_surface(viewport);
+    REQUIRE(candidate);
+    auto replacement = passes.front();
+    replacement.target = std::move(candidate).value();
+    const auto rejected =
+        renderer.render_layout_surface_transaction(replacement, 0, true, render_panel);
+    REQUIRE_FALSE(rejected);
+    REQUIRE_FALSE(rejected.error().empty());
+    CHECK(rejected.error().front().code == "stage.layout_surface_pass_capacity");
+    replacement.target.reset();
+    CHECK(draw_and_read() == pixels);
+    CHECK(submissions == 3);
+
+    document->SetInnerRML("");
+    REQUIRE(document->SetProperty("background-color", "rgba(0,0,255,128)"));
+    host.begin_frame({});
+    host.update_contexts();
+    submission_errors.clear();
+    const auto recovered = draw_and_read();
+    CHECK(submissions == 4);
+    CHECK(submission_errors.empty());
+    const auto recovered_center = recovered[(size / 2) * size + size / 2];
+    CHECK(recovered_center[0] == 0);
+    CHECK(recovered_center[1] >= 124);
+    CHECK(recovered_center[1] <= 131);
+    CHECK(recovered_center[2] >= 125);
+    CHECK(recovered_center[2] <= 131);
+    CHECK(recovered_center[3] == 255);
+    exhaust_arena = true;
+    host.begin_frame({});
+    host.update_contexts();
+    CHECK(draw_and_read() == recovered);
+    CHECK(renderer.retained_stage_sample());
+    exhaust_arena = false;
+
+    // Reject a valid but oversized candidate before it can consume the arena
+    // required by the admitted image. Then force the same failure for a live
+    // sample and prove that its World output is retained pixel-for-pixel.
+    auto oversized = passes;
+    auto candidate_world = renderer.allocate_stage_surface(viewport, true);
+    REQUIRE(candidate_world);
+    oversized.back().target = std::move(candidate_world).value();
+    auto& big = std::get<WorldMeshBatch>(oversized.back().content);
+    big.commands.resize(
+        100000, WorldMeshCommand{.shape = InputBox{{-1, -1, -1}, {1, 1, 1}}, .world = at(-3)});
+    REQUIRE(renderer.validate_stage_surface_passes(oversized));
+    const auto refused = renderer.draw_stage_surface_passes(oversized, already_rendered, true);
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error().front().code == "stage.transient_capacity");
+    host.begin_frame({});
+    host.update_contexts();
+    CHECK(draw_and_read() == recovered);
+    auto normal_mesh = std::get<WorldMeshBatch>(passes.back().content);
+    passes.back().content = std::move(big);
+    host.begin_frame({});
+    host.update_contexts();
+    CHECK(draw_and_read() == recovered);
+    CHECK(renderer.retained_stage_sample());
+    passes.back().content = std::move(normal_mesh);
+
+    if (authored_material) {
+        // Shader definition and pass graph are valid, but the actual binding
+        // cannot find the mandatory lease in this publication scope.
+        auto rejected_material = passes;
+        auto material_target = renderer.allocate_stage_surface(viewport);
+        auto world_target = renderer.allocate_stage_surface(viewport, true);
+        REQUIRE(material_target);
+        REQUIRE(world_target);
+        rejected_material[1].target = std::move(material_target).value();
+        rejected_material.back().target = std::move(world_target).value();
+        std::get<WorldMeshBatch>(rejected_material.back().content).commands.back().surface_source =
+            rejected_material[1].target->surface;
+        REQUIRE(renderer.validate_stage_surface_passes(rejected_material));
+        renderer.set_asset_lease_lookup_scope(assets::AssetLeaseLookupScope::FocusedPreview);
+        const auto failed =
+            renderer.draw_stage_surface_passes(rejected_material, already_rendered, true);
+        REQUIRE_FALSE(failed);
+        CHECK(failed.error().front().code == "stage.layout_surface_material_failed");
+        host.begin_frame({});
+        host.update_contexts();
+        CHECK(draw_and_read() == recovered);
+        CHECK(renderer.retained_stage_sample());
+        renderer.set_asset_lease_lookup_scope(assets::AssetLeaseLookupScope::Runtime);
+        host.begin_frame({});
+        host.update_contexts();
+        CHECK(draw_and_read() == recovered);
+    }
+}
+
+TEST_CASE("LayoutSurface routes UV pointer input and restores the cursor on exit", "[spatial]")
+{
+    noveltea::test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    const auto presentation =
+        noveltea::make_presentation_metrics(noveltea::make_host_surface_metrics(640, 360, 640, 360),
+                                            {.reference = {.size = {640, 360}}});
+    REQUIRE(presentation);
+    ui.resize(presentation.value());
+    auto policy = noveltea::core::room_overlay_policy(0, true);
+    policy.plane = noveltea::core::PresentationPlane::WorldContent;
+    REQUIRE(ui.load_document_from_memory_for_layout(
+        "panel", kDocument, "preview://panel.rml", true, policy,
+        static_cast<std::uint32_t>(noveltea::core::PresentationCompositionGroup::LayoutSurface),
+        noveltea::core::MountedLayoutOwner::Gameplay, {}, 0));
+    int activations = 0;
+    int leaves = 0;
+    REQUIRE(RuntimeUiFacadeAccess::add_event_listener(ui, "panel", "action", "click",
+                                                      [&] { ++activations; }) != 0);
+    REQUIRE(RuntimeUiFacadeAccess::add_event_listener(ui, "panel", "", "pointer_leave",
+                                                      [&] { ++leaves; }) != 0);
+    RecordingRuntimeUiInputSink input_sink;
+    ui.bind_input_sink(&input_sink);
+    ui.begin_frame({});
+    auto* driver = noveltea::ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    auto* action = driver->element("panel", "action");
+    REQUIRE(action);
+    const auto offset = action->GetAbsoluteOffset(Rml::BoxArea::Content);
+    const auto size = action->GetBox().GetSize(Rml::BoxArea::Content);
+    const noveltea::Vec2 uv{(offset.x + size.x * 0.5f) / 640.f, (offset.y + size.y * 0.5f) / 360.f};
+    SDL_Event motion{};
+    motion.type = SDL_EVENT_MOUSE_MOTION;
+    motion.motion.x = uv.x * 640;
+    motion.motion.y = uv.y * 360;
+    (void)ui.process_event(motion);
+    CHECK_FALSE(action->IsPseudoClassSet("hover"));
+    noveltea::WorldPointerEvent event{.kind = noveltea::WorldPointerEventKind::MouseMove,
+                                      .pointer_id = 0,
+                                      .primary = true,
+                                      .admitted = true};
+    CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
+    CHECK(action->IsPseudoClassSet("hover"));
+    CHECK(RuntimeUiFacadeAccess::cursor_inspection(ui).effective ==
+          noveltea::host::CursorShape::Hidden);
+    event.kind = noveltea::WorldPointerEventKind::MouseDown;
+    CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
+    event.kind = noveltea::WorldPointerEventKind::MouseUp;
+    // A release of a different button on the same SDL mouse pointer must
+    // never complete the captured left-button activation.
+    event.primary = false;
+    event.secondary = true;
+    CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
+    CHECK(activations == 0);
+    CHECK(action->IsPseudoClassSet("active"));
+    event.primary = true;
+    event.secondary = false;
+    CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
+    CHECK(activations == 1);
+    event.kind = noveltea::WorldPointerEventKind::MouseDown;
+    (void)ui.process_layout_surface_pointer(event, "panel", uv);
+    event.kind = noveltea::WorldPointerEventKind::MouseMove;
+    CHECK(ui.process_layout_surface_pointer(event, std::nullopt, std::nullopt).consumed);
+    CHECK(leaves == 1);
+    CHECK(activations == 1);
+    CHECK_FALSE(action->IsPseudoClassSet("hover"));
+    CHECK(RuntimeUiFacadeAccess::cursor_inspection(ui).effective !=
+          noveltea::host::CursorShape::Hidden);
+    event.kind = noveltea::WorldPointerEventKind::TouchDown;
+    event.pointer_id = 17;
+    CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
+    REQUIRE(action->IsPseudoClassSet("active"));
+    event.kind = noveltea::WorldPointerEventKind::TouchMove;
+    event.pointer_id = 18;
+    CHECK(ui.process_layout_surface_pointer(event, std::nullopt, std::nullopt).consumed);
+    CHECK(action->IsPseudoClassSet("active"));
+    CHECK(leaves == 1);
+    event.kind = noveltea::WorldPointerEventKind::Cancel;
+    CHECK(ui.process_layout_surface_pointer(event, std::nullopt, std::nullopt).consumed);
+    CHECK(action->IsPseudoClassSet("active"));
+    CHECK(leaves == 1);
+    event.kind = noveltea::WorldPointerEventKind::TouchUp;
+    CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
+    CHECK(activations == 1);
+    event.pointer_id = 17;
+    CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
+    CHECK(activations == 2);
+    ui.bind_input_sink(nullptr);
+}
+
 TEST_CASE("RuntimeUI input sink rebinding preserves gameplay revision and shell bindings")
 {
     noveltea::test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});
@@ -2842,7 +3275,7 @@ TEST_CASE("RuntimeUI authored system Layouts opt into model state without role-s
     const auto metadata = noveltea::core::SaveCheckpointMetadata{
         .project = noveltea::core::ProjectId::create("project").value(),
         .project_version = "9C",
-        .save_contract = "sc1:0123456789abcdef0123456789abcdef",
+        .save_contract = "sc2:0123456789abcdef0123456789abcdef",
         .play_time = std::chrono::milliseconds{3210},
         .generations = {}};
     const auto thumbnail = noveltea::core::SaveCheckpointThumbnail{
@@ -3904,6 +4337,98 @@ TEST_CASE("RuntimeUI composes Mount-owned Lua cursor intent by occurrence and pr
     inspection = RuntimeUiFacadeAccess::cursor_inspection(ui);
     CHECK(inspection.effective == noveltea::host::CursorShape::Progress);
     CHECK(inspection.source == "gameplay-lua");
+}
+
+TEST_CASE("Layout admission rejection preserves the live RmlUi document and its cursor",
+          "[spatial]")
+{
+    using namespace noveltea;
+    using host::LayoutRealizer;
+    test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize());
+    auto& runtime_ui = fixture.runtime_ui();
+    const auto metrics = make_presentation_metrics(make_host_surface_metrics(640, 360, 640, 360),
+                                                   {.reference = {.size = {640, 360}}});
+    REQUIRE(metrics);
+    runtime_ui.resize(metrics.value());
+    LayoutRealizer realizer(fixture.assets(), runtime_ui);
+    std::ifstream project_source(
+        std::string(NOVELTEA_SOURCE_DIR) +
+        "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
+    REQUIRE(project_source.good());
+    const auto project = core::decode_compiled_project(
+        nlohmann::json::parse(project_source, nullptr, false), "layout-admission");
+    REQUIRE(project);
+    REQUIRE(realizer.bind_session(project.value(), *host::HostGeneration::from_number(4)));
+    presentation::RuntimeMountedLayout layout{
+        .mounted = {.instance = core::MountedLayoutInstanceId::from_number(1),
+                    .layout = core::LayoutId::create("form").value(),
+                    .owner = core::MountedLayoutOwner::Gameplay,
+                    .policy = {.plane = core::PresentationPlane::GameUi,
+                               .clock = core::LayoutClockDomain::Gameplay,
+                               .input = core::LayoutInputMode::Normal,
+                               .gameplay_pause = core::GameplayPausePolicy::Continue,
+                               .visibility = core::LayoutVisibility::Visible,
+                               .escape_dismissal = core::EscapeDismissalPolicy::Ignore}},
+        .source =
+            presentation::RuntimeLayoutMemorySource{
+                .source_url = "memory://form.rml",
+                .rml = "<rml><body><input id='field' type='text'/></body></rml>"},
+    };
+    layout.semantic_owner =
+        core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)};
+    layout.semantic_key =
+        core::ScopedLayoutMountKey{core::ScopedLayoutInstanceId::create("form").value()};
+    layout.occurrence = core::LayoutMountOccurrenceId::from_number(1);
+    REQUIRE(realizer.reconcile_layouts({layout}));
+    const auto predecessor = realizer.document_id(layout.mounted.instance);
+    REQUIRE(predecessor);
+    auto* driver = ui::rmlui::RuntimeUiPlaybackDriver::from(runtime_ui);
+    REQUIRE(driver);
+    auto* document = driver->document(*predecessor);
+    auto* field = driver->element(*predecessor, "field");
+    REQUIRE(document);
+    REQUIRE(field);
+    field->SetAttribute("value", Rml::String{"typed"});
+    REQUIRE(field->Focus());
+    CHECK(document->GetContext()->GetFocusElement() == field);
+    REQUIRE(runtime_ui.with_layout_invocation(
+        *predecessor, [&] { return static_cast<bool>(runtime_ui.set_gameplay_cursor("wait")); }));
+
+    layout.mounted.policy.input = core::LayoutInputMode::Modal;
+    std::optional<std::string> staged;
+    const auto rejected = realizer.reconcile_layouts({layout}, [&] {
+        staged = realizer.candidate_document_id(layout.mounted.instance);
+        REQUIRE(staged);
+        REQUIRE(*staged != *predecessor);
+        auto* candidate = driver->document(*staged);
+        REQUIRE(candidate);
+        CHECK_FALSE(candidate->IsVisible());
+        CHECK(candidate->GetContext() != document->GetContext());
+        CHECK(driver->document(*predecessor) == document);
+        REQUIRE(runtime_ui.with_layout_invocation(*staged, [&] {
+            return static_cast<bool>(runtime_ui.set_gameplay_cursor("crosshair"));
+        }));
+        return core::Result<void, core::Diagnostics>::failure({{.code = "test.late_rejection"}});
+    });
+    REQUIRE_FALSE(rejected);
+    CHECK(rejected.error().front().code == "test.late_rejection");
+    REQUIRE(staged);
+    CHECK_FALSE(driver->document(*staged));
+    CHECK(driver->document(*predecessor) == document);
+    CHECK(document->IsVisible());
+    CHECK(document->GetContext()->GetFocusElement() == field);
+    CHECK(field->GetAttribute<Rml::String>("value", "") == "typed");
+    const auto cursor = ui::rmlui::RuntimeUiFacadeAccess::cursor_inspection(runtime_ui);
+    CHECK(cursor.effective == host::CursorShape::Wait);
+    CHECK(cursor.owner == *predecessor + "#1");
+
+    REQUIRE(realizer.reconcile_layouts({layout}));
+    CHECK_FALSE(driver->document(*predecessor));
+    REQUIRE(driver->document(*staged));
+    CHECK(driver->document(*staged)->IsVisible());
+    CHECK(RuntimeUiFacadeAccess::cursor_inspection(runtime_ui).effective !=
+          host::CursorShape::Crosshair);
 }
 
 TEST_CASE("RuntimeUI resolves Project named cursors from RCSS without Layout dependencies")

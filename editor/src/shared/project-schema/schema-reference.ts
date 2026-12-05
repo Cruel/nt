@@ -71,6 +71,8 @@ import {
   type SparseRecordFamily,
 } from '../project-workspace/sparse-record-yaml-source';
 import { defaultRoomData } from './authoring-rooms';
+import { stageNodeSchema } from './authoring-spatial';
+import { motionSegmentSchema } from './authoring-motion-tracks';
 import { defaultMapData } from './authoring-maps';
 import { defaultCharacterData } from './authoring-characters';
 import { defaultInteractableData } from './authoring-interactables';
@@ -147,6 +149,9 @@ export const schemaSources = {
   'records/archetypes.schema.json': authoringRecordSchemas.archetypes,
   'records/characters.schema.json': authoringRecordSchemas.characters,
   'records/rooms.schema.json': authoringRecordSchemas.rooms,
+  'records/stages.schema.json': authoringRecordSchemas.stages,
+  'records/compositions.schema.json': authoringRecordSchemas.compositions,
+  'records/motion-tracks.schema.json': authoringRecordSchemas['motion-tracks'],
   'records/interactables.schema.json': authoringRecordSchemas.interactables,
   'records/verbs.schema.json': authoringRecordSchemas.verbs,
   'records/interactions.schema.json': authoringRecordSchemas.interactions,
@@ -158,6 +163,7 @@ export const schemaSources = {
 } as const;
 
 const sharedReferenceSchemaSources = {
+  MotionSegment: motionSegmentSchema,
   Visual: visualSchema,
   AnimationRef: animationRefSchema,
   EntityId: entityIdSchema,
@@ -207,6 +213,7 @@ const sharedReferenceSchemaSources = {
   MaterialTextureOverride: materialApplicationTextureOverrideSchema,
   MaterialApplication: materialApplicationSchema,
   MaterialApplicationSpecialization: materialApplicationSpecializationSchema,
+  StageNode: stageNodeSchema,
 } as const satisfies Readonly<Record<string, z.ZodType>>;
 
 function canonicalizeJson(value: unknown): unknown {
@@ -245,7 +252,8 @@ function schemaTitle(relativePath: string): string {
   if (base === 'traits') return 'Traits';
   if (base === 'localization') return 'Localization';
   if (base === 'editor') return 'Tracked editor metadata';
-  return `${base.charAt(0).toUpperCase()}${base.slice(1)} record`;
+  const words = base.replaceAll('-', ' ');
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)} record`;
 }
 
 function sourceFamily(relativePath: string): SparseRecordFamily | 'layouts' | undefined {
@@ -560,7 +568,14 @@ export function createNovelTeaCompactReferenceFiles(): Readonly<Record<string, s
     ) {
       const family = document.id.slice('records/'.length) as Exclude<
         SparseRecordFamily,
-        'assets' | 'animations' | 'materials' | 'archetypes' | 'scripts'
+        | 'assets'
+        | 'animations'
+        | 'materials'
+        | 'archetypes'
+        | 'scripts'
+        | 'stages'
+        | 'compositions'
+        | 'motion-tracks'
       >;
       const label = {
         rooms: 'Example Room',

@@ -1,0 +1,24 @@
+id: staged
+label: Staged spatial room
+data:
+  displayName: Staged spatial room
+  stage:
+    kind: staged-room
+    room: hall
+  events:
+    - id: staged
+      label: staged
+      timeline:
+        trackId: main
+        startMs: 0
+        durationMs: 0
+      type: show-text
+      text:
+        source:
+          kind: inline
+          text: "Spatial reference: presentation-only staged Room."
+        markup: plain
+      speaker: null
+      wait: input
+  terminal:
+    kind: complete-game

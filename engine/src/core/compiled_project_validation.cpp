@@ -2,6 +2,7 @@
 
 #include "noveltea/core/data_asset.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include <algorithm>
 #include <functional>
@@ -80,6 +81,7 @@ public:
         validate_traits();
         validate_root_and_resources();
         validate_definitions();
+        validate_spatial_references();
         return std::move(m_diagnostics);
     }
 
@@ -833,7 +835,8 @@ private:
             owner->presentation.hotspots);
     }
 
-    void validate_interaction_subject(const InteractionSubject& subject, const std::string& path)
+    void validate_interaction_subject(const InteractionSubject& subject, const std::string& path,
+                                      std::string_view feature_field = "/featureId")
     {
         std::visit(
             [&](const auto& value) {
@@ -853,7 +856,7 @@ private:
                                     error("compiled_project.unresolved_nested_reference",
                                           "Feature reference does not identify a Feature in its "
                                           "owning Room.",
-                                          path + "/featureId");
+                                          path + std::string(feature_field));
                             } else {
                                 require(m_interactable_instances, reference.interactable,
                                         "interactable instance", path + "/interactable");
@@ -861,12 +864,125 @@ private:
                                     error("compiled_project.unresolved_nested_reference",
                                           "Feature reference does not identify a Feature in its "
                                           "owning Interactable.",
-                                          path + "/featureId");
+                                          path + std::string(feature_field));
                             }
                         },
                         value.feature);
             },
             subject);
+    }
+
+    void validate_spatial_references()
+    {
+        if (!m_input.spatial)
+            return;
+        const auto image = [&](const AssetId& id, const std::string& path) {
+            require(m_assets, id, "asset", path);
+            if (const auto* source = asset(id); source && source->kind != AssetKind::Image)
+                error("compiled_project.invalid_asset_kind",
+                      "Spatial texture or mask must reference an image Asset.", path);
+        };
+        const auto material = [&](const std::optional<MaterialApplication>& application,
+                                  const std::string& path) {
+            if (!application)
+                return;
+            require(m_material_interfaces, application->material, "material interface",
+                    path + "/material");
+            for (std::size_t i = 0; i < application->textures.size(); ++i)
+                image(application->textures[i].source, item(path + "/textures", i) + "/source");
+        };
+        const auto nodes = [&](const auto& self, const std::vector<StageNode>& values,
+                               const std::string& path, std::size_t depth) -> void {
+            if (depth >= max_stage_node_depth)
+                return; // The graph validates expansion and nesting limits.
+            for (std::size_t i = 0; i < values.size(); ++i) {
+                const auto& node = values[i];
+                const auto location = item(path, i);
+                for (std::size_t j = 0; j < node.reactive_drivers.size(); ++j) {
+                    const auto& driver = node.reactive_drivers[j];
+                    if (driver.property != ReactiveProperty::MaterialParameter)
+                        continue;
+                    std::size_t matches = 0;
+                    const auto check = [&](const std::optional<MaterialApplication>& application) {
+                        if (!application)
+                            return;
+                        const auto* interface = material_interface(application->material);
+                        if (!interface)
+                            return;
+                        const auto declaration =
+                            std::ranges::find(interface->parameters, driver.parameter,
+                                              &MaterialParameterDeclaration::name);
+                        if (declaration == interface->parameters.end() ||
+                            declaration->type != MaterialParameterType::Float ||
+                            declaration->renderer_binding)
+                            return;
+                        const auto binding =
+                            std::ranges::find(application->parameters, driver.parameter,
+                                              &MaterialApplicationParameterOverride::name);
+                        if (binding != application->parameters.end() &&
+                            binding->type == MaterialParameterType::Float &&
+                            std::holds_alternative<MaterialApplicationLiteralSource>(
+                                binding->source))
+                            ++matches;
+                    };
+                    check(node.flatten_material);
+                    for (const auto& attachment : node.attachments)
+                        std::visit(
+                            [&](const auto& feature) {
+                                if constexpr (requires { feature.material; })
+                                    check(feature.material);
+                            },
+                            attachment);
+                    if (matches != 1)
+                        error("spatial.invalid_reactive_material_parameter",
+                              "Reactive Driver requires one explicitly bound, non-renderer-owned "
+                              "float Material Parameter on its Stage Node.",
+                              item(location + "/reactiveDrivers", j) + "/parameter");
+                }
+                material(node.flatten_material, location + "/flattenMaterialApplication");
+                for (const auto& attachment : node.attachments) {
+                    if (const auto* visual = std::get_if<core::Visual>(&attachment)) {
+                        if (visual->source)
+                            validate_visual(*visual->source, location + "/visual");
+                        material(visual->material, location + "/materialApplication");
+                    } else if (const auto* mesh = std::get_if<Mesh>(&attachment)) {
+                        if (mesh->texture)
+                            image(*mesh->texture, location + "/mesh/texture");
+                        material(mesh->material, location + "/mesh/materialApplication");
+                    } else if (const auto* region = std::get_if<InputRegion>(&attachment)) {
+                        if (region->alpha_mask)
+                            image(*region->alpha_mask, location + "/inputRegion/alphaMask");
+                        if (!region->target)
+                            continue;
+                        const auto target_path = location + "/inputRegion/target";
+                        if (const auto* subject = std::get_if<InteractionSubject>(&*region->target))
+                            validate_interaction_subject(*subject, target_path, "/feature");
+                        else {
+                            const auto& target = std::get<RoomExitRef>(*region->target);
+                            if (!room(target.room))
+                                require(m_rooms, target.room, "room", target_path + "/room");
+                            else if (!exit(target))
+                                error("compiled_project.unresolved_nested_reference",
+                                      "Input Region target does not identify an exit in its owning "
+                                      "Room.",
+                                      target_path + "/exit");
+                        }
+                    } else if (const auto* surface = std::get_if<LayoutSurface>(&attachment)) {
+                        require(m_layouts, surface->layout, "layout",
+                                location + "/layoutSurface/layout");
+                        material(surface->material,
+                                 location + "/layoutSurface/materialApplication");
+                    }
+                }
+                self(self, node.children, location + "/children", depth + 1);
+            }
+        };
+        std::size_t index = 0;
+        for (const auto& entry : m_input.spatial->stages)
+            nodes(nodes, entry.second.nodes, item("/stages", index++) + "/nodes", 0);
+        index = 0;
+        for (const auto& entry : m_input.spatial->compositions)
+            nodes(nodes, entry.second.nodes, item("/compositions", index++) + "/nodes", 0);
     }
 
     void validate_subject_selector(const SubjectSelector& selector, const std::string& path)
@@ -3869,7 +3985,8 @@ private:
                                           std::is_same_v<T, WaitInputInstruction> ||
                                           std::is_same_v<T, WaitOperationInstruction> ||
                                           std::is_same_v<T, WaitAudioInstruction> ||
-                                          std::is_same_v<T, WaitLayoutSignalInstruction>)
+                                          std::is_same_v<T, WaitLayoutSignalInstruction> ||
+                                          std::is_same_v<T, WaitCompositionSignalInstruction>)
                                 return false;
                             else if constexpr (std::is_same_v<T, ShowTextInstruction>)
                                 return !std::holds_alternative<InputWait>(value.wait);
@@ -3882,6 +3999,7 @@ private:
                                                std::is_same_v<T, ActorCueInstruction> ||
                                                std::is_same_v<T, SetLayoutInstruction> ||
                                                std::is_same_v<T, MaterialParameterInstruction> ||
+                                               std::is_same_v<T, StageMotionInstruction> ||
                                                std::is_same_v<T, TransitionGroupInstruction>)
                                 return std::holds_alternative<ImmediateWait>(value.wait);
                             else if constexpr (std::is_same_v<T, AudioCueInstruction>)
@@ -4220,17 +4338,23 @@ private:
                                 const bool compatible = std::visit(
                                     [&](const auto& typed) {
                                         using Target = std::decay_t<decltype(typed)>;
-                                        if constexpr (std::is_same_v<T, WaitOperationInstruction>)
-                                            return std::is_same_v<Target,
-                                                                  SetBackgroundInstruction> ||
-                                                   std::is_same_v<Target, ActorCueInstruction> ||
-                                                   std::is_same_v<Target, SetLayoutInstruction> ||
-                                                   std::is_same_v<Target,
-                                                                  MaterialParameterInstruction> ||
-                                                   std::is_same_v<Target,
-                                                                  TransitionGroupInstruction>;
-                                        else if constexpr (std::is_same_v<Target,
-                                                                          AudioCueInstruction>)
+                                        if constexpr (std::is_same_v<T, WaitOperationInstruction>) {
+                                            if constexpr (std::is_same_v<Target,
+                                                                         StageMotionInstruction>)
+                                                return typed.mode == StageMotionMode::Once;
+                                            else
+                                                return std::is_same_v<Target,
+                                                                      SetBackgroundInstruction> ||
+                                                       std::is_same_v<Target,
+                                                                      ActorCueInstruction> ||
+                                                       std::is_same_v<Target,
+                                                                      SetLayoutInstruction> ||
+                                                       std::is_same_v<
+                                                           Target, MaterialParameterInstruction> ||
+                                                       std::is_same_v<Target,
+                                                                      TransitionGroupInstruction>;
+                                        } else if constexpr (std::is_same_v<Target,
+                                                                            AudioCueInstruction>)
                                             return typed.lifetime == AudioLifetime::OneShot;
                                         else
                                             return false;
@@ -4391,6 +4515,25 @@ private:
                                 error("compiled_project.material_parameter_not_interpolable",
                                       "Boolean and integer Material Parameters cannot be tweened.",
                                       instruction_path + "/transition");
+                        } else if constexpr (std::is_same_v<T, StageMotionInstruction>) {
+                            if (instruction.track &&
+                                instruction.track->kind == MotionTrackRefKind::Record) {
+                                const auto* spatial = m_input.spatial.get();
+                                const auto found_track =
+                                    spatial
+                                        ? spatial->motion_tracks.find(instruction.track->id)
+                                        : std::map<MotionTrackId, MotionTrack>::const_iterator{};
+                                if (!spatial || found_track == spatial->motion_tracks.end())
+                                    error("compiled_project.unresolved_motion_track",
+                                          "Stage motion instruction references a missing "
+                                          "standalone Motion Track.",
+                                          instruction_path + "/track");
+                                else if (instruction.mode == StageMotionMode::Once &&
+                                         found_track->second.loop != MotionTrackLoop::Once)
+                                    error("compiled_project.invalid_stage_motion_loop",
+                                          "Finite stage-motion requires a once-mode Motion Track.",
+                                          instruction_path + "/track");
+                            }
                         } else if constexpr (std::is_same_v<T, PostprocessEffectInstruction>) {
                             if (instruction.action == PostprocessEffectAction::Upsert &&
                                 instruction.material) {

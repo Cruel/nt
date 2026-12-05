@@ -637,6 +637,16 @@ function TracePanel() {
                   {record.input.worldHit ?? '—'} hovered={record.input.worldHovered ?? '—'} pressed=
                   {record.input.worldPressed ?? '—'} target={record.input.worldTarget ?? '—'}
                 </div>
+                <div>
+                  stage: evaluated={String(record.input.spatial.evaluated)} hit=
+                  {record.input.spatial.hit
+                    ? `${record.input.spatial.hit.node}/${record.input.spatial.hit.region}`
+                    : '—'}{' '}
+                  distance={record.input.spatial.hit?.rayDistance ?? '—'} panel=
+                  {record.input.spatial.layoutSurfaceCandidate ?? '—'} consumed=
+                  {String(record.input.spatial.layoutSurfaceConsumed)} routed=
+                  {record.input.spatial.layoutSurfaceDocuments.join(', ') || '—'}
+                </div>
               </div>
             ) : null}
             {record.debuggerMutation ? (

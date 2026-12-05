@@ -2,6 +2,7 @@
 
 #include "noveltea/math/geometry.hpp"
 #include "noveltea/render/material.hpp"
+#include "noveltea/render/render_surface.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -59,6 +60,13 @@ struct QuadCommand {
     float rotation_degrees = 0.0f;
     Vec2 rotation_origin{};
     GameLayer layer = GameLayer::Main;
+    // Stage sprites may have a full planar affine transform, including shear.
+    // Corners are in logical target coordinates (TL, TR, BR, BL).
+    std::optional<std::array<Vec2, 4>> affine_corners = std::nullopt;
+    // A composited surface is already premultiplied. Its opaque handle must
+    // be resolved through the current pass, never treated as an asset texture.
+    std::optional<RenderSurface> surface_source = std::nullopt;
+    std::optional<std::array<std::uint16_t, 2>> grid = std::nullopt;
 };
 
 class QuadBatch {

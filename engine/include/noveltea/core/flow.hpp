@@ -50,9 +50,15 @@ struct SceneLayoutSignalWaitTarget {
     std::uint64_t occurrence = 0;
     LayoutSignalId signal;
 };
+struct SceneCompositionSignalWaitTarget {
+    compiled::ScenePresentationOwner owner;
+    compiled::CompositionSignalSelector target;
+    std::string signal;
+};
 using SceneSemanticWaitTarget =
     std::variant<SceneConditionWaitTarget, ScenePresentationOperationWaitTarget,
-                 SceneAudioOperationWaitTarget, SceneLayoutSignalWaitTarget>;
+                 SceneAudioOperationWaitTarget, SceneLayoutSignalWaitTarget,
+                 SceneCompositionSignalWaitTarget>;
 struct SceneInstructionCompletionPosition {
     std::optional<SceneStepId> next_step;
     bool autosave_safe_point = false;

@@ -1,14 +1,81 @@
 # #607: Project-wide editor control audit and coverage gate
 
+The Stage editor introduced by #661 classifies Layers selection and
+Edit/Preview switching as local controls. Native viewport moves produce a
+disposable sample until release, then one manual-save CommandBus transform
+transaction attributed to the Stage record. Inherited Composition children
+are inspectable only. The coverage snapshot includes the Stage route and its
+lease/document callbacks; transaction and widget gesture tests exercise the
+release and cancellation boundaries.
+
+The resident Stage preview playhead is a local control (O): Live, Scrub, and
+time changes send generation-scoped preview commands, never Project patches or
+Command History entries. Stage editor tests cover the preview-only boundary.
+
+The shared Motion Track timeline extends O controls to play/pause, loop,
+zoom, row selection and preset inspection/navigation. Track structure, policies,
+keyframes and markers are S controls: one validated native CommandBus mutation
+per choice, blur/Enter or pointer release, with transient field/drag drafts
+registered for gesture cancellation. Inline edits use the Stage or Composition
+Save Unit; preset edits use the standalone Motion Track record Save Unit.
+`motion-track-timeline.test.tsx`, `stage-editor.test.tsx` and
+`composition-editor.test.tsx` cover canonical edits and owner boundaries.
+
+Composition preview space and test inputs are local controls (O), with
+numeric/vector/text drafts held until blur or Enter. Mounted Composition
+inputs use the same typed controls, but the commit is a Stage-owned semantic
+edit (S); reset removes the sparse override rather than writing a copy of the
+definition default. Composition and Stage editor tests exercise those boundaries.
+
+Composition Contract controls stage a local draft (O), registered with the
+workbench draft-dirty store. Applying that draft is one native Composition-owned
+semantic edit (S), including input declarations, defaults, signal declarations,
+and selected-node bindings and emissions. Applying a stale draft is rejected,
+and discarding it does not mutate the Project.
+
+Stage and Composition Edit share the native viewport transaction queue (S).
+Standalone gestures target only the Composition Save Unit, whereas mounted
+position/scale/pivot handles target the Stage's sparse input map. Selecting
+an exposed handle and choosing a tool are local controls (O). Preview
+space/input changes invalidate the previous gesture configuration.
+
+World3D Grid visibility and World/Local manipulation orientation (#691/#692)
+are local controls (O). They reconfigure the lease-scoped native preview
+without writing a Project field or adding Command History entries. The
+orientation selector adds one onChange callback and Grid adds one onClick;
+the existing tool callback also handles Select. The combined native
+viewport pixel and gesture certification exercises these configurations.
+#693 adds the local (O) Canvas Pivot Edit toggle to StageEditor. It changes
+the native viewport configuration only; a completed pivot drag submits one
+Stage- or standalone Composition-owned speculative CommandBus transaction (S)
+carrying both position and pivot. Both fields must be writable. Mounted
+Composition pivot-input handles and World3D retain raw pivot manipulation.
+Cancellation creates no history. The Stage editor and viewport
+pivot-edit tests cover the atomic command and wire boundaries.
+
+#694 adds local (O) snapping enable/step controls and Frame selection, with
+orientation and axis controls disabled for multi-node selection. These alter
+only the lease-scoped editor view or native gesture policy, not Project data.
+
+Phase 1 spatial authoring completion adds local Stage/Composition new-node
+drafts and selection (O), with explicit root/child creation and removal (S)
+committing only the owning record's tree through the native command queue.
+Room Stage selection for a new mount and opening the referenced Stage tab are
+local controls (O); adding, removing, reordering and restoring implicit Room
+presentation are native semantic list edits (S) owned by the Room Save unit.
+Stage, Composition and Room editor tests cover those boundaries, including
+undo, and native reconciliation tests exercise physical Save/reopen.
+
 This is the closed-world inventory of the editor's visible control callbacks
 following the immediate-native-field migrations in #603–#606. Its machine-readable
 counterpart is `editor/scripts/editor-control-coverage.json`. Every `.tsx` module
 under `editor/src/renderer/editors/` is inventoried, including nested property,
 selection, list, preview and import controls, whether or not it contains a JSX
-callback. The inventory currently covers **57 modules and 1,296 JSX callback
+callback. The inventory currently covers **64 modules and 1,370 JSX callback
 sites** (`onChange`, `onBlur`, `onClick`, `onValueChange`, custom semantic callbacks,
 etc.). This count is a *source coverage* measure, not a claim that there are
-1,296 distinct native mutations.
+1,324 distinct native mutations. The Stage focused-document failure callback
+retires a released speculative sample; it issues no Project mutation.
 
 The Play runtime startup recovery adds one non-content (`O`) Retry Play preparation
 button to `preview/FullGamePreviewEditor.tsx` (`onClick`: 34 → 35). It only
@@ -86,7 +153,7 @@ callbacks. `record:<collection>:<id>` is the logical Save unit unless noted.
 | --- | --- | --- | --- |
 | Asset Detail (`assets/AssetEditor`) | Sampling `/assets/<id>/data/sampling`; Asset tag chips `/editor/recordMetadata/assets/<id>/tags` | N: `useProjectField`, native `addAtPath` for optional sampling, semantic `entity.updateMetadata` for tags plus registry. Alias rename/import and deletion are separate explicit commands | N/S/F; `asset-editor.test.tsx` (500/1,000-ms tag hold) |
 | Asset Attachments (`assets/AssetAttachments`, `AssetEmbeddedMetadata`) | File paths, attachment-purpose, display names, sidecar metadata and preview | F/S: local relink/move/rename drafts; attachment purpose selection staged immediately across inspection/native acknowledgment with recoverable failure status; validated file transactions and typed attachment operations; inspection/preview is O. Do not turn a physical file or multi-asset operation into a field patch | F/S/O; `asset-attachments.test.ts`, `asset-editor.test.tsx` (500/1,000-ms purpose hold) |
-| Asset Library (`assets/AssetLibraryEditor`, `AssetPreview`) | Search/filter, tag filters, browse/selection; inline rename | O for filters, F for staged rename followed by `entity.updateMetadata`, workflow for import/generation | O/F; `asset-library-editor.test.tsx` |
+| Asset Library (`assets/AssetLibraryEditor`, `AssetPreview`) | Search/filter, tag filters, browse/selection; inline rename; drag Image Asset to Canvas viewport | O for filters and drag initiation (no mutation), F for staged rename followed by `entity.updateMetadata`, workflow for import/generation; drop commits a Stage-owned command only after native projection and revision checks | O/F; `asset-library-editor.test.tsx`, `stage-editor.test.tsx`, `stage-viewport-widget.test.ts` |
 | Archetypes (`archetypes/ArchetypeEditor`) | Kind `/archetypes/<id>/data/instanceKind`, base `/archetypes/<id>/data/base`, inherited property and override configuration | N: immediate `useProjectField` with semantic `archetype.setKind`/`archetype.setBase` that atomically clear incompatible overrides; F: explicit configuration/Property Manager Apply | N/S/F; `archetype-editor.test.tsx` (500/1,000-ms hold), `archetype-semantics.test.ts` |
 | Chapters (`project/ChaptersEditor`) | Existing chapter label and color `/editor/chapters/records/<id>/{label,color}`, chapter create/delete/assignment controls | N: `ProjectFieldInput` with `project.renameChapter`/`project.setChapterColor`; F/S: local create/assignment state until explicit structural command | N/F/S; `chapters-editor-buffering.test.tsx`, `project-chapters-operations.test.ts` |
 | Tags (`project/TagsEditor`) | Registry color `/editor/tags/records/<key>/color`; unused-tag deletion | N: shared Project field plus `project.setTagColor` (creates missing registry entries); S: explicit unused-tag remove | N/S; `tags-editor-buffering.test.tsx`, `authoring-tags.test.ts` |

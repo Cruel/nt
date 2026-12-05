@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/core/runtime_messages.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/runtime/runtime_command_gateway.hpp"
 #include "noveltea/runtime/runtime_commands.hpp"
 #include "noveltea/runtime/runtime_contracts.hpp"
@@ -41,6 +42,8 @@ public:
     ~RuntimeSession() override;
 
     [[nodiscard]] RuntimeDispatchResult dispatch(const core::RuntimeInputMessage& input);
+    bool settle_presentation_publication(core::PresentationOperationId operation, bool admitted);
+    bool cancel_pending_presentation_publication();
     [[nodiscard]] RuntimeDispatchResult publish_initial_state();
     [[nodiscard]] RuntimeDispatchResult commit_locale(std::string locale);
     [[nodiscard]] RuntimeDispatchResult reconcile_committed_locale_cues();
@@ -115,6 +118,15 @@ private:
         core::PresentationFlowBlockerHandle completion;
         bool room_navigation = false;
         std::optional<core::ScriptInvocationHandle> script = std::nullopt;
+    };
+
+    struct PendingOperationPublication {
+        core::PresentationOperationId operation;
+        std::optional<RuntimePublication> previous;
+        std::optional<core::StageOccurrences> previous_stages;
+        std::optional<PendingPresentationCompletion> previous_completion;
+        std::optional<core::CheckpointRuntimeObservation> previous_checkpoint_observation;
+        bool composition_cut = false;
     };
 
     struct SceneEventPresentationOperation {
@@ -257,6 +269,8 @@ private:
     bool m_dispatch_active = false;
     bool m_force_publication = false;
     std::optional<RuntimePublication> m_current_publication;
+    core::StageOccurrences m_stage_occurrences;
+    std::optional<PendingOperationPublication> m_pending_operation_publication;
     std::optional<PredictionRequirementsCache> m_prediction_requirements;
     RuntimePublicationRevision m_next_publication_revision =
         *RuntimePublicationRevision::from_number(1);

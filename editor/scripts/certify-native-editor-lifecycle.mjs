@@ -185,7 +185,7 @@ try {
     );
     if (!result.accepted) throw new Error('Host native patch rejected: ' + result.error);
     await api.nativeProjectFlushWorkingSources(${JSON.stringify(result.projectSessionId)});
-    return { revision: result.snapshot.workingRevision };
+    return { revision: result.workingRevision };
   })()`);
   const savedProjectPath = path.join(project, 'project.yaml');
   const workingProjectPath = path.join(project, '.noveltea/editor/working/files/project.yaml');

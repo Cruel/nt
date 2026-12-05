@@ -11,6 +11,7 @@
 #include "noveltea/core/session_operation_id.hpp"
 #include "noveltea/core/session_state.hpp"
 #include "noveltea/core/typed_save_slot_store.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include <chrono>
 #include <compare>
@@ -63,6 +64,14 @@ struct SelectDialogueChoiceInput {
 struct NavigateRoomInput {
     RoomExitId exit;
     auto operator<=>(const NavigateRoomInput&) const = default;
+};
+struct BlendWorldCameraInput {
+    StageNodeKey camera;
+    TransformOverride transform;
+    std::chrono::milliseconds duration{0};
+    bool skippable = true;
+    PresentationEasing easing = PresentationEasing::Linear;
+    bool operator==(const BlendWorldCameraInput&) const = default;
 };
 struct SelectInteractionSubjectsInput {
     std::vector<compiled::InteractionSubject> subjects;
@@ -146,6 +155,13 @@ struct LayoutSignalInput {
     std::vector<LayoutSignalFieldValue> fields;
     bool operator==(const LayoutSignalInput&) const = default;
 };
+struct CompositionSignalInput {
+    MountedCompositionSignal emission;
+    // Only finite presentation markers supply a causal operation identity.
+    std::optional<PresentationOperationId> operation = std::nullopt;
+    std::optional<std::size_t> marker_index = std::nullopt;
+    bool operator==(const CompositionSignalInput&) const = default;
+};
 struct CommitLayoutStateInput {
     PresentationOwner owner;
     MountedLayoutPresentationKey key;
@@ -221,23 +237,18 @@ struct AcknowledgeAudioTerminationInput {
 using RuntimeInputMessage = std::variant<
     StartRuntimeInput, StopRuntimeInput, ResetRuntimeInput, AdvanceTimeInput, ContinueInput,
     FastForwardInput, AdvanceDialogueRevealInput, SelectSceneChoiceInput, SelectDialogueChoiceInput,
-    NavigateRoomInput, SelectInteractionSubjectsInput, ClearInteractionSubjectSelectionInput,
-    PrimaryActivateInput, OpenVerbMenuInput, PresentInventoryInput, PresentContextualLayoutInput,
-    InvokeInteractionInput, BeginCommandBuilderInput, CommandBuilderSubjectPressInput,
-    UpdateCommandBuilderWatchInput, SubmitCommandBuilderInput, CancelCommandBuilderInput,
-    SetVariableDebugInput, SetPropertyDebugInput, LayoutSignalInput, CommitLayoutStateInput,
+    NavigateRoomInput, BlendWorldCameraInput, SelectInteractionSubjectsInput,
+    ClearInteractionSubjectSelectionInput, PrimaryActivateInput, OpenVerbMenuInput,
+    PresentInventoryInput, PresentContextualLayoutInput, InvokeInteractionInput,
+    BeginCommandBuilderInput, CommandBuilderSubjectPressInput, UpdateCommandBuilderWatchInput,
+    SubmitCommandBuilderInput, CancelCommandBuilderInput, SetVariableDebugInput,
+    SetPropertyDebugInput, LayoutSignalInput, CompositionSignalInput, CommitLayoutStateInput,
     ClearLayoutStateInput, DismissLayoutInput, SaveRuntimeInput, LoadRuntimeInput,
     BeginPlaybackInput, EndPlaybackInput, ClearPlaybackInput, UndoPlaybackStepInput,
     ReplayPlaybackInput, CompletePresentationInput, CancelPresentationInput, CompleteAudioInput,
     CancelAudioInput, AcknowledgeAudioTerminationInput>;
 
-using PresentationOperation =
-    std::variant<SceneTransitionGroupOperation, RoomNavigationTransitionOperation,
-                 BackgroundPresentationOperation, CameraPanOperation, CameraZoomOperation,
-                 CameraRotationOperation, CameraFocusOperation, CameraShakeOperation,
-                 CameraPunchOperation, CameraFlashOperation, ActorPresentationOperation,
-                 CharacterGestureOperation, PlayMotionOperation, TransitionMotionOperation,
-                 LayoutFinitePresentationOperation, MaterialParameterTransitionOperation>;
+using PresentationOperation = AuthoredPresentationOperation;
 
 struct NewAudioPlaybackTarget {
     auto operator<=>(const NewAudioPlaybackTarget&) const = default;

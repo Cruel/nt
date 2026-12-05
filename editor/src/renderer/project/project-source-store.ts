@@ -667,6 +667,8 @@ export const useProjectSourceStore = create<ProjectSourceStoreState>()((set, get
         error: null,
       }));
     }
+    if (result.nativeDirtyOwnerPaths !== undefined)
+      useProjectStore.getState().syncNativeDirtyOwners(result.nativeDirtyOwnerPaths);
     await get().refresh(state.projectSessionId);
     if (
       result.nativeWorkingRevision !== undefined &&

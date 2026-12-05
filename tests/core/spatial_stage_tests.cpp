@@ -1,0 +1,1033 @@
+#include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/core/feature_contract_graph.hpp"
+#include "noveltea/core/flow_executor.hpp"
+#include "noveltea/core/save_state_codec.hpp"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <fstream>
+#include <iterator>
+
+using namespace noveltea;
+using namespace noveltea::core;
+using Catch::Approx;
+
+namespace {
+
+template<class T> T id(const char* text) { return T::create(text).value(); }
+
+StageNode node(const char* name) { return StageNode{.id = id<StageNodeId>(name)}; }
+
+StageNodeAddress address(std::initializer_list<const char*> terminal,
+                         std::initializer_list<std::initializer_list<const char*>> instances = {})
+{
+    StageNodeAddress result;
+    for (const auto& instance : instances) {
+        StageNodePath path;
+        for (const auto* segment : instance)
+            path.push_back(id<StageNodeId>(segment));
+        result.composition_instances.push_back(std::move(path));
+    }
+    for (const auto* segment : terminal)
+        result.terminal.push_back(id<StageNodeId>(segment));
+    return result;
+}
+
+StageMount mount(PresentationOwner owner, const char* slot, const char* stage)
+{
+    return {{std::move(owner), id<StageMountSlotId>(slot)}, id<StageId>(stage)};
+}
+
+PresentationOwner shell()
+{
+    return ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+}
+
+SpatialDefinitions definitions()
+{
+    SpatialDefinitions result;
+    auto leaf_a = node("leaf-a");
+    auto leaf_b = node("leaf-b");
+    auto inner = id<CompositionId>("inner");
+    result.compositions.emplace(inner, Composition{inner, {leaf_a, leaf_b}});
+    auto nested = node("nested");
+    nested.composition = inner;
+    auto outer = id<CompositionId>("outer");
+    result.compositions.emplace(outer, Composition{outer, {nested}});
+    auto instance_a = node("instance-a");
+    instance_a.composition = outer;
+    auto instance_b = node("instance-b");
+    instance_b.composition = outer;
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Canvas2D{}});
+    const auto stage = id<StageId>("canvas");
+    result.stages.emplace(
+        stage, Stage{stage,
+                     StageSpace::Canvas2D,
+                     {node("direct-a"), node("direct-b"), instance_a, instance_b, camera},
+                     {{address({"camera"}), ViewportOutput{}}}});
+    return result;
+}
+
+CompiledProject scene_project(bool composition_mounts = false, bool composition_cue = false)
+{
+    std::ifstream input(
+        std::string(NOVELTEA_SOURCE_DIR) +
+        "/editor/src/renderer/test/fixtures/compiled-project-golden/scene-program.json");
+    REQUIRE(input.good());
+    const std::string text((std::istreambuf_iterator<char>(input)),
+                           std::istreambuf_iterator<char>());
+    auto document = nlohmann::json::parse(text, nullptr, false);
+    if (composition_mounts) {
+        for (auto& scene : document["definitions"]["scenes"])
+            if (scene["id"] == "opening") {
+                scene["stage"] = {{"kind", "staged-room"},
+                                  {"room", {{"kind", "room"}, {"id", "hall"}}}};
+                if (composition_cue) {
+                    scene["program"]["events"] = nlohmann::json::parse(R"json([
+                      {"id":"cue","timeline":{"trackId":"main","startMs":0,"durationMs":0},"completionDependencies":[],
+                       "instruction":{"kind":"set-composition-inputs","id":"cue","owner":"invocation",
+                       "target":{"slotId":"main","address":{"compositionInstances":[],"terminal":["instance-a"]}},
+                       "set":{"image":{"kind":"asset","id":"data-config"}},"clear":[],"resetAll":false}}
+                    ])json");
+                }
+            }
+        document["stages"] = nlohmann::json::parse(R"json([
+            {"id":"canvas","space":"canvas-2d","nodes":[
+                {"id":"instance-a","composition":{"kind":"composition","id":"badge"}},
+                {"id":"instance-b","composition":{"kind":"composition","id":"badge"},
+                 "inputs":{"image":{"kind":"asset","id":"image-arrival-dialogue"}}},
+                {"id":"camera","camera":{"projection":"canvas-2d"}}
+            ]}
+        ])json");
+        document["compositions"] = nlohmann::json::parse(R"json([
+            {"id":"badge","inputs":{
+                "visible":{"type":"boolean","default":true},
+                "offset":{"type":"vec2","default":[0,0]},
+                "image":{"type":"asset","allowedKinds":["image","data"],
+                         "default":{"kind":"asset","id":"image-main"}},
+                "tint":{"type":"color","default":"#ffffff"}
+            },"nodes":[{"id":"child","bindings":{"visible":"visible"}}]}
+        ])json");
+        document["roomStageMounts"] = nlohmann::json::parse(R"json(
+            {"hall":[{"slotId":"main","stage":{"kind":"stage","id":"canvas"}}]}
+        )json");
+    }
+    auto decoded = decode_compiled_project(document, "scene-program.json");
+    REQUIRE(decoded);
+    return std::move(decoded).value();
+}
+
+} // namespace
+
+TEST_CASE("Mounted Stage identity survives recomposition but never remount", "[spatial]")
+{
+    auto source = definitions();
+    StageOccurrences occurrences;
+    const auto first = mount(shell(), "main", "canvas");
+    const auto second = mount(shell(), "overlay", "canvas");
+    REQUIRE(occurrences.recompose(source, {first, second}));
+    const StageNodeKey a{first.key, address({"leaf-a"}, {{"instance-a"}, {"nested"}})};
+    const StageNodeKey b{first.key, address({"leaf-a"}, {{"instance-b"}, {"nested"}})};
+    const StageNodeKey sibling{first.key, address({"leaf-b"}, {{"instance-a"}, {"nested"}})};
+    const StageNodeKey another_stage{second.key, a.address};
+    REQUIRE(occurrences.resolve(a));
+    REQUIRE(occurrences.resolve(b));
+    REQUIRE(occurrences.resolve(sibling));
+    REQUIRE(occurrences.resolve(another_stage));
+    const auto old = occurrences.resolve(a)->occurrence;
+    CHECK(occurrences.resolve(a)->authored == occurrences.resolve(b)->authored);
+    CHECK(old != occurrences.resolve(b)->occurrence);
+    CHECK(old != occurrences.resolve(sibling)->occurrence);
+    CHECK(old != occurrences.resolve(another_stage)->occurrence);
+
+    StageDesiredState desired{{a, {.position = Vec3{10, 0, 0}}}, {b, {.position = Vec3{20, 0, 0}}}};
+    auto evaluated = evaluate_stage(occurrences.snapshot().stages.front(), desired, {}, {});
+    REQUIRE(evaluated);
+    auto x = [&](const StageNodeKey& key) {
+        const auto occurrence = occurrences.resolve(key)->occurrence;
+        auto it = std::find_if(evaluated.value().begin(), evaluated.value().end(),
+                               [&](const auto& e) { return e.occurrence == occurrence; });
+        REQUIRE(it != evaluated.value().end());
+        return transform_point(it->transform.world, {}).x;
+    };
+    CHECK(x(a) == Approx(10));
+    CHECK(x(b) == Approx(20));
+    CHECK(x(sibling) == Approx(0));
+
+    REQUIRE(occurrences.recompose(source, {second, first}));
+    CHECK(occurrences.resolve(a)->occurrence == old);
+    REQUIRE(occurrences.recompose(source, {second}));
+    CHECK_FALSE(occurrences.resolve(old));
+    REQUIRE(occurrences.recompose(source, {second, first}));
+    REQUIRE(occurrences.resolve(a));
+    CHECK(occurrences.resolve(a)->occurrence.number() > old.number());
+    CHECK_FALSE(occurrences.resolve(old));
+
+    StageOccurrences fresh_registry;
+    REQUIRE(fresh_registry.recompose(source, {first}));
+    CHECK_FALSE(fresh_registry.resolve(old));
+    CHECK(fresh_registry.resolve(a)->occurrence.number() > old.number());
+
+    const auto live = occurrences.resolve(a)->occurrence;
+    CHECK_FALSE(occurrences.recompose(source, {first, first}));
+    CHECK(occurrences.resolve(live));
+}
+
+TEST_CASE("Canvas output uses the same affine projection for sprites and alpha picking",
+          "[spatial]")
+{
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("canvas");
+    auto camera = node("camera");
+    camera.transform.position = {20, 0, 0};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    auto parent = node("parent");
+    parent.transform.position = {20, 10, 0};
+    auto sprite = node("sprite");
+    sprite.canvas.zpos = 100;
+    sprite.canvas.zzoom = false;
+    sprite.attachments.emplace_back(Visual{.source = std::nullopt,
+                                           .material = std::nullopt,
+                                           .color = Color{1, 1, 1, 1},
+                                           .bounds = {0, 0, 20, 20}});
+    sprite.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("region"),
+                                                .shape = Rect{0, 0, 20, 20},
+                                                .alpha_mask = std::nullopt,
+                                                .sample_visual_alpha = true});
+    parent.children.push_back(sprite);
+    auto hidden = node("hidden");
+    hidden.visible = false;
+    hidden.children.push_back(sprite);
+    source.stages.emplace(stage_id, Stage{stage_id,
+                                          StageSpace::Canvas2D,
+                                          {camera, parent, hidden},
+                                          {{address({"camera"}), ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const auto mounted = mount(shell(), "main", "canvas");
+    REQUIRE(occurrences.recompose(source, {mounted}));
+    const StageNodeKey key{mounted.key, address({"parent", "sprite"})};
+    REQUIRE(occurrences.bind_desired({{key, {.position = Vec3{10, 0, 0}}}}));
+    const auto& snapshot = occurrences.snapshot();
+    REQUIRE(snapshot.outputs.size() == 1);
+    const auto frame = evaluate_canvas_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                              {0, 0, 100, 100}, snapshot.desired);
+    REQUIRE(frame);
+    REQUIRE(frame.value().sprites.size() == 1);
+    REQUIRE(frame.value().regions.size() == 1);
+    const auto& draw = frame.value().sprites.front();
+    // At z=100, d=100: pan=10, zoom=0.5. World (30,10) maps to (35,30).
+    CHECK(draw.corners[0].x == Approx(35));
+    CHECK(draw.corners[0].y == Approx(30));
+    CHECK(draw.corners[2].x == Approx(45));
+    CHECK(draw.corners[2].y == Approx(40));
+    CHECK_FALSE(pick_canvas_output(frame.value(), {40, 35}));
+    CHECK_FALSE(
+        pick_canvas_output(frame.value(), {40, 35}, [](auto, const auto&, auto) { return 0.f; }));
+    const auto hit =
+        pick_canvas_output(frame.value(), {40, 35}, [&](auto occurrence, const auto&, Vec2 uv) {
+            CHECK(occurrence == draw.node);
+            CHECK(uv.x == Approx(0.5f));
+            CHECK(uv.y == Approx(0.5f));
+            return 1.f;
+        });
+    REQUIRE(hit);
+    CHECK(hit->node == draw.node);
+    CHECK(hit->local_position == Vec3{10, 10, 0});
+    CHECK(hit->world_position == Vec3{40, 20, 0});
+    CHECK_FALSE(
+        pick_canvas_output(frame.value(), {25, 35}, [](auto, const auto&, auto) { return 1.f; }));
+}
+
+TEST_CASE("World output evaluates camera, billboards, draw order and occluded ray hits",
+          "[spatial]")
+{
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("world");
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    auto target = node("target");
+    target.transform.position = {0, 0, -6};
+    target.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("click"),
+                                                .shape = Rect{-1, -1, 2, 2},
+                                                .sample_visual_alpha = true});
+    auto wall = node("wall");
+    wall.transform.position = {0, 0, -4};
+    wall.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Box, .size = {2, 2, 2}});
+    auto billboard = node("billboard");
+    billboard.transform.position = {0, 0, -8};
+    billboard.transform.billboard = Billboard::Full;
+    billboard.attachments.emplace_back(
+        Visual{.color = Color{1, 1, 1, 1}, .bounds = {-1, -1, 2, 2}});
+    source.stages.emplace(stage_id, Stage{stage_id,
+                                          StageSpace::World3D,
+                                          {camera, target, billboard, wall},
+                                          {{address({"camera"}), ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const auto mounted = mount(shell(), "main", "world");
+    REQUIRE(occurrences.recompose(source, {mounted}));
+    const auto evaluate = [&](const StageDesiredState& desired = {}) {
+        const auto& snapshot = occurrences.snapshot();
+        return evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                     {0, 0, 100, 100}, desired);
+    };
+    auto frame = evaluate();
+    REQUIRE(frame);
+    REQUIRE(frame.value().draws.size() == 2);
+    CHECK(frame.value().draws[0].node ==
+          occurrences.resolve({mounted.key, address({"wall"})})->occurrence);
+    CHECK(frame.value().draws[1].transparent);
+    CHECK_FALSE(
+        pick_world_output(frame.value(), {50, 50}, [](auto, const auto&, auto) { return 1.f; }));
+    frame = evaluate({{{mounted.key, address({"wall"})}, {.position = Vec3{4, 0, -4}}}});
+    REQUIRE(frame);
+    CHECK_FALSE(pick_world_output(frame.value(), {50, 50}));
+    CHECK_FALSE(
+        pick_world_output(frame.value(), {50, 50}, [](auto, const auto&, auto) { return 0.49f; }));
+    const auto hit =
+        pick_world_output(frame.value(), {50, 50}, [](auto, const auto&, auto) { return 0.5f; });
+    REQUIRE(hit);
+    CHECK(hit->node == occurrences.resolve({mounted.key, address({"target"})})->occurrence);
+    CHECK(hit->world_position == Vec3{0, 0, -6});
+    REQUIRE(hit->ray_distance);
+    CHECK(*hit->ray_distance == Approx(6));
+    REQUIRE(hit->uv);
+    CHECK(hit->uv->x == Approx(0.5f));
+    CHECK(hit->uv->y == Approx(0.5f));
+    frame = evaluate({{{mounted.key, address({"target"})}, {.position = Vec3{0, 0, -21}}},
+                      {{mounted.key, address({"wall"})}, {.position = Vec3{4, 0, -4}}}});
+    REQUIRE(frame);
+    CHECK_FALSE(
+        pick_world_output(frame.value(), {50, 50}, [](auto, const auto&, auto) { return 1.f; }));
+}
+
+TEST_CASE("LayoutSurface panels use same-node plane geometry and mesh UVs", "[spatial]")
+{
+    auto panel = node("monitor");
+    panel.transform.position = {0, 0, -4};
+    panel.attachments.emplace_back(
+        LayoutSurface{id<LayoutId>("monitor"), id<RenderSurfaceId>("screen"), std::nullopt});
+    CHECK_FALSE(validate_stage_node(panel, StageSpace::World3D));
+    panel.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Box, .size = {2, 2, 1}});
+    CHECK_FALSE(validate_stage_node(panel, StageSpace::World3D));
+    std::get<Mesh>(panel.attachments.back()).primitive = MeshPrimitive::Plane;
+    CHECK(validate_stage_node(panel, StageSpace::World3D));
+    CHECK_FALSE(validate_stage_node(panel, StageSpace::Canvas2D));
+    panel.attachments.emplace_back(
+        InputRegion{.id = id<InputRegionId>("buttons"), .shape = Rect{0, -1, 1, 2}});
+
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Orthographic3D{4, 1, 20}});
+    const auto stage_id = id<StageId>("world");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::World3D,
+                                               {camera, panel},
+                                               {{address({"camera"}), ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {mount(shell(), "main", "world")}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto output = evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                              {0, 0, 100, 100}, {});
+    REQUIRE(output);
+    REQUIRE(output.value().draws.size() == 1);
+    REQUIRE(output.value().draws.front().layout_surface);
+    CHECK(output.value().draws.front().layout_surface->surface == id<RenderSurfaceId>("screen"));
+    CHECK_FALSE(pick_world_output(output.value(), {37.5f, 50}));
+    const auto hit = pick_world_output(output.value(), {62.5f, 50});
+    REQUIRE(hit);
+    REQUIRE(hit->uv);
+    CHECK(hit->uv->x == Approx(0.75f));
+    CHECK(hit->uv->y == Approx(0.5f));
+}
+
+TEST_CASE("Saved Stage keys remap owners and distinguish direct and nested siblings", "[spatial]")
+{
+    const auto project = scene_project();
+    auto state = SessionState::create(project);
+    REQUIRE(state);
+    const auto& scene = std::get<SceneFrame>(state.value().flow_stack().back());
+    const PresentationOwner owner = ScenePresentationOwner{scene.frame_id, scene.scene};
+    const auto first = mount(owner, "main", "canvas");
+    const auto second = mount(owner, "overlay", "canvas");
+    const auto ephemeral = mount(shell(), "shell", "canvas");
+    auto source = definitions();
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {first, second, ephemeral}));
+    const auto a = address({"direct-a"});
+    const auto b = address({"direct-b"});
+    const auto c = address({"leaf-a"}, {{"instance-a"}, {"nested"}});
+    const auto d = address({"leaf-b"}, {{"instance-a"}, {"nested"}});
+    StageDesiredState desired{
+        {{first.key, a}, {.position = Vec3{1, 0, 0}}},
+        {{first.key, b}, {.position = Vec3{2, 0, 0}}},
+        {{first.key, c}, {.position = Vec3{3, 0, 0}}},
+        {{first.key, d}, {.position = Vec3{4, 0, 0}}},
+        {{second.key, a}, {.position = Vec3{5, 0, 0}}},
+        {{ephemeral.key, a}, {.position = Vec3{6, 0, 0}}},
+    };
+    for (const auto& [key, value] : desired) {
+        auto actual_key = key;
+        if (std::holds_alternative<ShellPresentationOwner>(key.mount.owner))
+            actual_key.mount.owner = state.value().shell_presentation_owner();
+        REQUIRE(state.value().set_stage_node_transform(project, actual_key, value));
+    }
+    const auto old = occurrences.resolve(StageNodeKey{first.key, c})->occurrence;
+    auto snapshot = make_save_state(project, state.value());
+    REQUIRE(snapshot);
+    const auto saved_frame =
+        std::get<SavedSceneFrame>(snapshot.value().flow_stack.back()).snapshot_id;
+    auto saved =
+        save_stage_desired_state(desired, state.value(), {{scene.frame_id.number(), saved_frame}});
+    REQUIRE(saved);
+    REQUIRE(saved.value().size() == 5);
+    CHECK(snapshot.value().stage_desired == saved.value());
+    CHECK(saved.value().contains(
+        {SavedScenePresentationOwner{saved_frame, scene.scene}, first.key.slot, c}));
+    CHECK(saved.value().contains(
+        {SavedScenePresentationOwner{saved_frame, scene.scene}, first.key.slot, d}));
+    auto encoded = encode_save_state(project, snapshot.value());
+    REQUIRE(encoded);
+    const auto& records = encoded.value()["presentation"]["stageNodes"];
+    REQUIRE(records.size() == 5);
+    for (const auto& record : records) {
+        CHECK(record.size() == 7);
+        CHECK(record["feature"].is_null());
+        CHECK(record["motion"].is_null());
+        CHECK(record["compositionInputs"].is_null());
+        CHECK_FALSE(record.contains("occurrence"));
+        CHECK_FALSE(record.contains("worldMatrix"));
+    }
+    auto decoded = decode_save_state(project, encoded.value(), "stage-save.json");
+    REQUIRE(decoded);
+    CHECK(decoded.value().stage_desired == saved.value());
+
+    auto invalid = encoded.value();
+    invalid["presentation"]["stageNodes"].push_back(records[0]);
+    CHECK_FALSE(decode_save_state_wire(invalid, "duplicate-stage-save.json"));
+    invalid = encoded.value();
+    invalid["presentation"]["stageNodes"][0]["address"]["terminal"] = nlohmann::json::array();
+    CHECK_FALSE(decode_save_state_wire(invalid, "missing-terminal-save.json"));
+    invalid = encoded.value();
+    invalid["presentation"]["stageNodes"][0]["transform"]["scale"] = {0, 1, 1};
+    CHECK_FALSE(decode_save_state_wire(invalid, "invalid-transform-save.json"));
+    // Generated by the pre-cutover native save codec using scene-program.json.
+    std::ifstream old_save(std::string(NOVELTEA_SOURCE_DIR) +
+                           "/tests/fixtures/pre-spatial-save.json");
+    REQUIRE(old_save.good());
+    auto retired = nlohmann::json::parse(old_save, nullptr, false);
+    REQUIRE_FALSE(retired.is_discarded());
+    CHECK_FALSE(decode_save_state_wire(retired, "pre-spatial-save.json"));
+    auto incompatible = decode_save_state(project, retired, "pre-spatial-save.json");
+    REQUIRE_FALSE(incompatible);
+    CHECK(incompatible.error().front().code == "save_codec.contract_mismatch");
+    retired["metadata"]["saveContract"] = project.save_contract();
+    CHECK_FALSE(decode_save_state(project, retired, "pre-spatial-save.json"));
+
+    auto restored = FlowExecutor::restore_session(project, decoded.value());
+    REQUIRE(restored);
+    const auto& fresh = std::get<SceneFrame>(restored.value().flow_stack().back());
+    const PresentationOwner fresh_owner = ScenePresentationOwner{fresh.frame_id, fresh.scene};
+    const auto fresh_first = mount(fresh_owner, "main", "canvas");
+    const auto fresh_second = mount(fresh_owner, "overlay", "canvas");
+    CHECK(restored.value().stage_desired_state().size() == 5);
+    CHECK(restored.value().stage_desired_state().at({fresh_first.key, a}).position->x == 1);
+    CHECK(restored.value().stage_desired_state().at({fresh_first.key, b}).position->x == 2);
+    CHECK(restored.value().stage_desired_state().at({fresh_first.key, c}).position->x == 3);
+    CHECK(restored.value().stage_desired_state().at({fresh_first.key, d}).position->x == 4);
+    REQUIRE(occurrences.recompose(source, {}));
+    auto& leaves = source.compositions.find(id<CompositionId>("inner"))->second.nodes;
+    leaves.erase(leaves.begin());
+    REQUIRE(occurrences.recompose(source, {fresh_first, fresh_second}));
+    CHECK_FALSE(occurrences.resolve(old));
+    const auto rebound = restore_stage_desired_state(saved.value(), occurrences, restored.value(),
+                                                     {{saved_frame.value, fresh.frame_id}});
+    CHECK(rebound.diagnostics.size() == 1);
+    CHECK(rebound.diagnostics.front().code == "spatial.saved_node_missing");
+    CHECK(rebound.desired.size() == 4);
+    CHECK(rebound.desired.find({fresh_first.key, d})->second.position->x == 4);
+    CHECK(rebound.desired.find({fresh_first.key, a})->second.position->x == 1);
+    CHECK(rebound.desired.find({fresh_first.key, b})->second.position->x == 2);
+    const auto missing = occurrences.bind_desired(restored.value().stage_desired_state());
+    REQUIRE(missing);
+    REQUIRE(missing.value().size() == 1);
+    CHECK(missing.value().front() == StageNodeKey{fresh_first.key, c});
+    CHECK(occurrences.snapshot().desired == rebound.desired);
+    const auto evaluated = evaluate_stage(occurrences.snapshot().stages.front(),
+                                          occurrences.snapshot().desired, {}, {});
+    REQUIRE(evaluated);
+    const auto* retained = occurrences.resolve(StageNodeKey{fresh_first.key, d});
+    REQUIRE(retained);
+    const auto node = std::ranges::find_if(evaluated.value(), [&](const auto& value) {
+        return value.occurrence == retained->occurrence;
+    });
+    REQUIRE(node != evaluated.value().end());
+    CHECK(transform_point(node->transform.world, {}).x == Approx(4));
+    CHECK(rebound.desired.find({fresh_second.key, a})->second.position->x == 5);
+}
+
+TEST_CASE("Feature Contract consumers use declared, mounted, predicted and retained roots",
+          "[spatial]")
+{
+    auto source = definitions();
+    const auto picture = id<AssetId>("picture");
+    const auto mask = id<AssetId>("mask");
+    const auto shader_texture = id<AssetId>("shader-texture");
+    const auto material = id<MaterialId>("sprite");
+    const auto mesh_texture = id<AssetId>("mesh-texture");
+    auto& leaf = source.compositions.find(id<CompositionId>("inner"))->second.nodes.front();
+    leaf.attachments.emplace_back(
+        Visual{compiled::ImageVisual{picture}, compiled::MaterialApplication{material}});
+    leaf.attachments.emplace_back(InputRegion{id<InputRegionId>("hit"), Rect{0, 0, 10, 10}, mask});
+    FeatureResources resources{{picture, {}},
+                               {mask, {}},
+                               {material, {shader_texture}},
+                               {shader_texture, {}},
+                               {mesh_texture, {}}};
+    auto graph = FeatureContractGraph::compile(source, resources);
+    REQUIRE(graph);
+    CHECK(graph.value().required_features().empty());
+    auto mesh = node("mesh");
+    mesh.attachments.emplace_back(Mesh{MeshPrimitive::Box, mesh_texture});
+    const auto world = id<StageId>("world");
+    source.stages.emplace(world, Stage{world, StageSpace::World3D, {mesh}, {}});
+    graph = FeatureContractGraph::compile(source, resources);
+    REQUIRE(graph);
+    CHECK(graph.value().required_features() == std::set<std::string>{"spatial-3d"});
+    CHECK(graph.value().missing_compiled_features({}) == std::set<std::string>{"spatial-3d"});
+    CHECK(graph.value().missing_compiled_features({"spatial-3d", "lua"}).empty());
+    CHECK(graph.value().validation().resources.size() == 5);
+    CHECK(graph.value().package_inclusion().resources.contains(mesh_texture));
+    const std::vector current{mount(shell(), "main", "canvas")};
+    const std::vector candidate{mount(shell(), "main", "world")};
+    auto mandatory = graph.value().mandatory_readiness(current);
+    REQUIRE(mandatory);
+    CHECK(mandatory.value().resources.size() == 4);
+    CHECK(mandatory.value().resources.contains(shader_texture));
+    CHECK(mandatory.value().required_features.empty());
+    CHECK_FALSE(mandatory.value().resources.contains(mesh_texture));
+    const std::vector predicted{world};
+    auto prefetch = graph.value().speculative_prefetch(predicted);
+    REQUIRE(prefetch);
+    CHECK(prefetch.value().resources == std::set<FeatureResource>{mesh_texture});
+    const std::vector<FeatureDependency> demand{material};
+    auto demanded = graph.value().runtime_demand(demand);
+    REQUIRE(demanded);
+    CHECK(demanded.value().resources == std::set<FeatureResource>{material, shader_texture});
+    auto resident = graph.value().residency(current, candidate, {});
+    REQUIRE(resident);
+    CHECK(resident.value().resources.size() == 5);
+    auto predecessor = graph.value().residency(candidate, {}, current);
+    REQUIRE(predecessor);
+    CHECK(predecessor.value().resources == resident.value().resources);
+
+    resources.erase(shader_texture);
+    CHECK_FALSE(FeatureContractGraph::compile(source, resources));
+}
+
+TEST_CASE("Unreachable Composition cycles and excessive nesting fail static validation",
+          "[spatial]")
+{
+    auto source = definitions();
+    const auto unused = id<CompositionId>("unused");
+    auto self = node("self");
+    self.composition = unused;
+    source.compositions.emplace(unused, Composition{unused, {self}});
+    auto graph = FeatureContractGraph::compile(source, {});
+    REQUIRE_FALSE(graph);
+    CHECK(graph.error().front().code == "spatial.composition_cycle");
+    source.compositions.erase(unused);
+    for (std::size_t i = 0; i < max_composition_depth + 2; ++i) {
+        auto key = CompositionId::create("chain-" + std::to_string(i)).value();
+        auto next = node("next");
+        if (i < max_composition_depth + 1)
+            next.composition = CompositionId::create("chain-" + std::to_string(i + 1)).value();
+        source.compositions.emplace(key, Composition{key, {next}});
+    }
+    graph = FeatureContractGraph::compile(source, {});
+    REQUIRE_FALSE(graph);
+    CHECK(graph.error().front().code == "spatial.composition_depth");
+}
+
+TEST_CASE("Feature Contract declared roots admit reusable Motion Track references", "[spatial]")
+{
+    auto source = definitions();
+    const auto track_id = id<MotionTrackId>("bob");
+    MotionTrack track{
+        track_id, 1000, {1000, MotionOscillate{{}, MotionOscillationKind::Vertical, 2, 1000}}};
+    source.motion_tracks.emplace(track_id, track);
+    auto graph = FeatureContractGraph::compile(source, {});
+    REQUIRE(graph);
+    CHECK_FALSE(graph.value().validation().reachable.contains(track_id));
+    const std::array roots{track_id};
+    graph = FeatureContractGraph::compile(source, {}, roots);
+    REQUIRE(graph);
+    CHECK(graph.value().validation().reachable.contains(track_id));
+    CHECK(graph.value().package_inclusion().reachable.contains(track_id));
+    const std::array missing{id<MotionTrackId>("missing")};
+    const auto rejected = FeatureContractGraph::compile(source, {}, missing);
+    REQUIRE_FALSE(rejected);
+    CHECK(rejected.error().front().code == "spatial.missing_dependency");
+
+    auto& stage = source.stages.begin()->second;
+    std::get<MotionOscillate>(track.root.body).target = address({"direct-a"}).terminal;
+    stage.motion_tracks.push_back(track);
+    REQUIRE(FeatureContractGraph::compile(source, {}, roots));
+    track.id = id<MotionTrackId>("another");
+    stage.motion_tracks.push_back(track);
+    CHECK(FeatureContractGraph::compile(source, {}));
+    stage.motion_tracks.back().id = stage.motion_tracks.front().id;
+    CHECK_FALSE(FeatureContractGraph::compile(source, {}));
+    stage.motion_tracks.back().id = track.id;
+    stage.motion_tracks.back().blend = MotionBlend::Additive;
+    CHECK(FeatureContractGraph::compile(source, {}));
+    std::get<MotionOscillate>(stage.motion_tracks.back().root.body).target =
+        address({"missing"}).terminal;
+    CHECK_FALSE(FeatureContractGraph::compile(source, {}));
+}
+
+TEST_CASE("Stage output order and Screen UI input policy precede region picking", "[spatial]")
+{
+    auto source = definitions();
+    StageOccurrences occurrences;
+    const auto first = mount(shell(), "main", "canvas");
+    const auto second = mount(shell(), "overlay", "canvas");
+    REQUIRE(occurrences.recompose(source, {first, second}));
+    CHECK(pick_stage_output(occurrences.snapshot(), {.5f, .5f}, LayoutInputMode::Normal, false) ==
+          1);
+    CHECK_FALSE(
+        pick_stage_output(occurrences.snapshot(), {.5f, .5f}, LayoutInputMode::Normal, true));
+    CHECK_FALSE(pick_stage_output(occurrences.snapshot(), {.5f, .5f},
+                                  LayoutInputMode::BlockGameplay, false));
+    CHECK_FALSE(
+        pick_stage_output(occurrences.snapshot(), {.5f, .5f}, LayoutInputMode::Modal, false));
+
+    const auto handle = occurrences.snapshot().outputs.back().camera;
+    const auto region =
+        InputRegion{id<InputRegionId>("hit"), Rect{-1, -1, 2, 2}, id<AssetId>("mask"), .5f};
+    const SpatialRay ray{{0, 0, 5}, {0, 0, -1}, .1f, 10};
+    CHECK_FALSE(pick_input_region(handle, region, ray, identity_matrix, .49f));
+    auto hit = pick_input_region(handle, region, ray, identity_matrix, .5f);
+    REQUIRE(hit);
+    CHECK(hit->ray_distance == 5);
+    CHECK_FALSE(pick_world_hit({{hit, 5}, {std::nullopt, 4, true}}));
+    CHECK(pick_world_hit({{hit, 5}, {std::nullopt, 6, true}})->node == handle);
+    const auto canvas_hit = pick_canvas_region(handle, region, {0, 0}, identity_matrix, 1.0f);
+    REQUIRE(canvas_hit);
+    CHECK_FALSE(canvas_hit->ray_distance);
+    CHECK(canvas_hit->uv->x == Approx(.5));
+}
+
+TEST_CASE("Canvas raster crops retain source UV and exclude authored interior edges", "[spatial]")
+{
+    const auto fit = fit_canvas_raster({100, 100}, {200, 100}, compiled::BackgroundFit::Cover);
+    CHECK(fit.bounds == Rect{0, 0, 100, 100});
+    CHECK(fit.source_uv == Rect{.25f, 0, .5f, 1});
+    const auto contain =
+        fit_canvas_raster({100, 100}, {200, 100}, compiled::BackgroundFit::Contain);
+    CHECK(contain.bounds == Rect{0, 25, 100, 50});
+    CHECK(contain.source_uv == Rect{0, 0, 1, 1});
+    const auto occurrence = StageOccurrenceId::from_number(1);
+    const InputRegion region{.id = id<InputRegionId>("hit"),
+                             .shape = Rect{0, 0, 50, 100},
+                             .alpha_mask = std::nullopt,
+                             .source_uv = Rect{.25f, 0, .25f, 1},
+                             .include_max_x = false};
+    const auto hit = pick_canvas_region(occurrence, region, {25, 50}, identity_matrix);
+    REQUIRE(hit);
+    REQUIRE(hit->uv);
+    CHECK(hit->uv->x == Approx(.375));
+    CHECK(hit->uv->y == Approx(.5));
+    CHECK_FALSE(pick_canvas_region(occurrence, region, {50, 50}, identity_matrix));
+
+    compiled::WorldPresentationSpace space;
+    const auto clamped = resolve_canvas_camera_view(space, {{0, 0}, 1, 0});
+    CHECK(clamped.center == space.default_view.center);
+    const Canvas2D camera{{1920, 1080}, 1};
+    const auto center =
+        canvas_point(camera, identity_matrix, {0, 0, 1920, 1080}, {960, 540}, 0, true);
+    REQUIRE(center);
+    CHECK(*center == Vec2{960, 540});
+}
+
+TEST_CASE("Canvas painter and World depth order are explicit and deterministic", "[spatial]")
+{
+    const std::vector<StageDrawItem> draws{
+        {{PresentationPlane::WorldContent, 5}, 12, true},
+        {{PresentationPlane::WorldBackground, 9}, 3, false},
+        {{PresentationPlane::WorldContent, 1}, 8, false, Billboard::YAxis},
+        {{PresentationPlane::WorldContent, 1}, 8, true},
+    };
+    auto canvas = stage_draw_order(StageSpace::Canvas2D, draws);
+    REQUIRE(canvas);
+    CHECK(canvas.value() == std::vector<std::size_t>{1, 2, 3, 0});
+    auto world = stage_draw_order(StageSpace::World3D, draws);
+    REQUIRE(world);
+    CHECK(world.value() == std::vector<std::size_t>{1, 0, 2, 3});
+}
+
+TEST_CASE("Animation and Material application dependencies share the spatial graph", "[spatial]")
+{
+    auto source = definitions();
+    const auto animation = id<AnimationId>("motion");
+    const auto frame = id<AssetId>("frame");
+    const auto texture = id<AssetId>("override");
+    const auto material = id<MaterialId>("material");
+    auto& leaf = source.compositions.find(id<CompositionId>("inner"))->second.nodes.front();
+    leaf.attachments.emplace_back(
+        Visual{compiled::AnimationVisual{animation, std::nullopt},
+               compiled::MaterialApplication{material, {}, {{"sampler", texture}}}});
+    const FeatureResources resources{
+        {animation, {frame}}, {frame, {}}, {texture, {}}, {material, {}}};
+    auto graph = FeatureContractGraph::compile(source, resources);
+    REQUIRE(graph);
+    CHECK(graph.value().package_inclusion().resources.size() == 4);
+    CHECK(graph.value().package_inclusion().resources.contains(frame));
+    CHECK(graph.value().package_inclusion().resources.contains(texture));
+}
+
+TEST_CASE("Phase 1 Material applications respect effective Stage space", "[spatial]")
+{
+    auto source = definitions();
+    const auto material = id<MaterialId>("material");
+    const auto layout = id<LayoutId>("panel");
+    const auto world = id<StageId>("world");
+    const FeatureResources resources{{material, {}}, {layout, {}}};
+    auto visual = node("visual");
+    visual.attachments.emplace_back(Visual{.material = compiled::MaterialApplication{material}});
+    auto mesh = node("mesh");
+    mesh.attachments.emplace_back(
+        Mesh{MeshPrimitive::Plane, std::nullopt, compiled::MaterialApplication{material}});
+    auto& inner = source.compositions.at(id<CompositionId>("inner")).nodes;
+    SECTION("Canvas Visual Material in a nested reusable Composition is valid")
+    {
+        inner.push_back(visual);
+        CHECK(FeatureContractGraph::compile(source, resources));
+    }
+    SECTION("World Visual Material is invalid directly and through nested Compositions")
+    {
+        source.stages.emplace(world, Stage{world, StageSpace::World3D, {visual}, {}});
+        CHECK_FALSE(FeatureContractGraph::compile(source, resources));
+        inner.push_back(visual);
+        auto instance = node("instance");
+        instance.composition = id<CompositionId>("outer");
+        source.stages.at(world).nodes = {instance};
+        CHECK_FALSE(FeatureContractGraph::compile(source, resources));
+    }
+    SECTION("Mesh Material is invalid even in an unused Composition")
+    {
+        source.stages.emplace(world, Stage{world, StageSpace::World3D, {mesh}, {}});
+        CHECK_FALSE(FeatureContractGraph::compile(source, resources));
+        source.stages.erase(world);
+        const auto unused = id<CompositionId>("unused");
+        source.compositions.emplace(unused, Composition{unused, {mesh}});
+        CHECK_FALSE(FeatureContractGraph::compile(source, resources));
+    }
+    SECTION("LayoutSurface Material remains valid on a primitive plane")
+    {
+        std::get<Mesh>(mesh.attachments.front()).material.reset();
+        mesh.attachments.emplace_back(LayoutSurface{layout, id<RenderSurfaceId>("surface"),
+                                                    compiled::MaterialApplication{material}});
+        source.stages.emplace(world, Stage{world, StageSpace::World3D, {mesh}, {}});
+        CHECK(FeatureContractGraph::compile(source, resources));
+    }
+}
+
+TEST_CASE("Canvas group flatten survives Composition mounting and shares resource closure",
+          "[spatial]")
+{
+    auto source = definitions();
+    const auto material = id<MaterialId>("flatten-material");
+    const auto inherited = id<AssetId>("material-texture");
+    const auto overridden = id<AssetId>("override-texture");
+    auto& group = source.compositions.at(id<CompositionId>("outer")).nodes.front();
+    group.flatten = true;
+    group.grid_mesh = CanvasGridMesh{4, 8};
+    group.flatten_material = compiled::MaterialApplication{material, {}, {{"sampler", overridden}}};
+    const std::vector mounts{mount(shell(), "main", "canvas")};
+    const FeatureResources resources{{material, {inherited}}, {inherited, {}}, {overridden, {}}};
+    const auto graph = FeatureContractGraph::compile(source, resources);
+    REQUIRE(graph);
+    CHECK(graph.value().required_features().empty());
+    const auto closure = graph.value().mandatory_readiness(mounts);
+    REQUIRE(closure);
+    CHECK(closure.value().resources == std::set<FeatureResource>{material, inherited, overridden});
+    CHECK(graph.value().package_inclusion().resources == closure.value().resources);
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, mounts));
+    const auto* mounted = occurrences.resolve(
+        StageNodeKey{mounts.front().key, address({"nested"}, {{"instance-a"}})});
+    REQUIRE(mounted);
+    CHECK(mounted->flatten);
+    CHECK(mounted->grid_mesh == group.grid_mesh);
+    CHECK(mounted->flatten_material == group.flatten_material);
+    CHECK_FALSE(FeatureContractGraph::compile(source, {}));
+    CHECK_FALSE(validate_stage_node(group, StageSpace::World3D));
+    group.grid_mesh = CanvasGridMesh{256, 256};
+    CHECK_FALSE(validate_stage_node(group, StageSpace::Canvas2D));
+    group.grid_mesh = CanvasGridMesh{0, 1};
+    CHECK_FALSE(validate_stage_node(group));
+    group.grid_mesh.reset();
+    group.flatten = false;
+    CHECK_FALSE(validate_stage_node(group));
+}
+
+TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects 5-key or "
+          "malformed rows fail-closed",
+          "[spatial][save]")
+{
+    auto project = scene_project();
+    const auto track_id = id<MotionTrackId>("ambient-hover");
+    auto state = SessionState::create(project);
+    REQUIRE(state);
+    const auto owner = state.value().session_presentation_owner();
+    const StageNodeKey disabled_key{{owner, id<StageMountSlotId>("main")},
+                                    address({"actor-disabled"})};
+    const StageNodeKey inline_key{{owner, id<StageMountSlotId>("main")}, address({"actor-inline"})};
+    REQUIRE(state.value().set_stage_node_motion(project, disabled_key, DisabledStageNodeMotion{}));
+    REQUIRE(state.value().set_stage_node_motion(
+        project, inline_key,
+        BoundStageNodeMotion{MotionTrackRef{MotionTrackRefKind::Inline, id<MotionTrackId>("idle")},
+                             true, 1.5}));
+    // Missing record motion track is rejected by SessionState.
+    const StageNodeKey bad_record_key{{owner, id<StageMountSlotId>("main")},
+                                      address({"actor-bad"})};
+    CHECK_FALSE(state.value().set_stage_node_motion(
+        project, bad_record_key,
+        BoundStageNodeMotion{MotionTrackRef{MotionTrackRefKind::Record, track_id}, true, 1.0}));
+
+    auto snapshot = make_save_state(project, state.value());
+    REQUIRE(snapshot);
+    REQUIRE(snapshot.value().stage_motion.size() == 2);
+    auto encoded = encode_save_state(project, snapshot.value());
+    REQUIRE(encoded);
+    const std::string contract = encoded.value()["metadata"]["saveContract"];
+    CHECK(contract.starts_with("sc2:"));
+    const auto& rows = encoded.value()["presentation"]["stageNodes"];
+    REQUIRE(rows.size() == 2);
+    for (const auto& row : rows) {
+        CHECK(row.size() == 7);
+        CHECK(row.contains("owner"));
+        CHECK(row.contains("slot"));
+        CHECK(row.contains("address"));
+        CHECK(row["transform"].is_null());
+        CHECK(row["feature"].is_null());
+        CHECK_FALSE(row["motion"].is_null());
+        CHECK(row["compositionInputs"].is_null());
+    }
+
+    // Round-trip decode & restore.
+    auto decoded = decode_save_state(project, encoded.value(), "motion-only-stage-nodes.json");
+    REQUIRE(decoded);
+    CHECK(decoded.value().stage_motion == snapshot.value().stage_motion);
+    auto restored = FlowExecutor::restore_session(project, decoded.value());
+    REQUIRE(restored);
+    auto re_saved = make_save_state(project, restored.value());
+    REQUIRE(re_saved);
+    CHECK(re_saved.value().stage_motion == snapshot.value().stage_motion);
+
+    // Reject 5-key legacy row (missing motion & compositionInputs).
+    auto five_key = encoded.value();
+    five_key["presentation"]["stageNodes"][0].erase("motion");
+    five_key["presentation"]["stageNodes"][0].erase("compositionInputs");
+    five_key["presentation"]["stageNodes"][0]["transform"] = {
+        {"position", {1, 2, 0}}, {"rotation", {0, 0, 0, 1}}, {"scale", {1, 1, 1}}};
+    CHECK_FALSE(decode_save_state_wire(five_key, "five-key-stage-node.json"));
+
+    // Reject unknown extra key.
+    auto extra_key = encoded.value();
+    extra_key["presentation"]["stageNodes"][0]["unexpected"] = true;
+    CHECK_FALSE(decode_save_state_wire(extra_key, "extra-key-stage-node.json"));
+
+    // Reject empty compositionInputs, which must instead be null.
+    auto non_null_inputs = encoded.value();
+    non_null_inputs["presentation"]["stageNodes"][0]["compositionInputs"] =
+        nlohmann::json::object();
+    CHECK_FALSE(decode_save_state_wire(non_null_inputs, "non-null-composition-inputs.json"));
+
+    // A composition-inputs-only row has the same seven keys. Resource references
+    // use their distinct typed wire representation rather than a bare string ID.
+    auto inputs_only = encoded.value();
+    auto& inputs_row = inputs_only["presentation"]["stageNodes"][0];
+    inputs_row["motion"] = nullptr;
+    inputs_row["compositionInputs"] = {
+        {"visible", false},
+        {"offset", {1.0, 2.0}},
+        {"image", {{"kind", "resource"}, {"type", "asset"}, {"id", "image-main"}}}};
+    auto inputs_decoded = decode_save_state_wire(inputs_only, "composition-inputs-only.json");
+    REQUIRE(inputs_decoded);
+    REQUIRE(inputs_decoded.value().stage_composition_inputs.size() == 1);
+    const auto& inputs = inputs_decoded.value().stage_composition_inputs.begin()->second;
+    CHECK(std::get<bool>(inputs.at("visible")) == false);
+    CHECK(std::get<Vec2>(inputs.at("offset")) == Vec2{1, 2});
+    CHECK(std::get<AssetId>(inputs.at("image")) == id<AssetId>("image-main"));
+    // This fixture has no mounted Composition contract, so project-aware decoding rejects it.
+    CHECK_FALSE(decode_save_state(project, inputs_only, "composition-inputs-only.json"));
+    inputs_row["compositionInputs"]["image"]["type"] = "layout";
+    CHECK_FALSE(decode_save_state_wire(inputs_only, "invalid-composition-resource.json"));
+
+    // Reject all-null payload row.
+    auto all_null = encoded.value();
+    all_null["presentation"]["stageNodes"][0]["motion"] = nullptr;
+    CHECK_FALSE(decode_save_state_wire(all_null, "all-null-stage-node.json"));
+
+    // Reject invalid playbackRate (<= 0 or > 64) and unknown motion mode.
+    auto bad_rate = encoded.value();
+    for (auto& row : bad_rate["presentation"]["stageNodes"]) {
+        if (row["motion"]["mode"] == "track")
+            row["motion"]["playbackRate"] = 65.0;
+    }
+    CHECK_FALSE(decode_save_state_wire(bad_rate, "bad-motion-rate.json"));
+
+    auto bad_mode = encoded.value();
+    bad_mode["presentation"]["stageNodes"][0]["motion"] = {{"mode", "paused"}};
+    CHECK_FALSE(decode_save_state_wire(bad_mode, "bad-motion-mode.json"));
+}
+
+TEST_CASE("Desired Composition inputs survive a save independently per public mount",
+          "[spatial][save][composition]")
+{
+    const auto project = scene_project(true);
+    auto state = SessionState::create(project);
+    REQUIRE(state);
+    const auto& frame = std::get<SceneFrame>(state.value().flow_stack().back());
+    const auto stage = mount(ScenePresentationOwner{frame.frame_id, frame.scene}, "main", "canvas");
+    const StageNodeKey a{stage.key, address({"instance-a"})};
+    const StageNodeKey b{stage.key, address({"instance-b"})};
+    const CompositionInputs overrides{{"visible", false},
+                                      {"offset", Vec2{1, 2}},
+                                      {"tint", std::string("#123456")},
+                                      {"image", id<AssetId>("image-arrival-dialogue")}};
+    REQUIRE(state.value().set_stage_composition_inputs(project, a, overrides));
+    CHECK_FALSE(state.value().set_stage_composition_inputs(project, a, {{"visible", 2.0}}));
+    CHECK_FALSE(state.value().set_stage_composition_inputs(project, a, {{"private", true}}));
+    CHECK_FALSE(state.value().set_stage_composition_inputs(
+        project, a, {{"image", id<AssetId>("data-config")}}));
+    CHECK_FALSE(state.value().set_stage_composition_inputs(
+        project, a, {{"image", id<AssetId>("audio-voice")}}));
+    CHECK(state.value().stage_composition_inputs().at(a) == overrides);
+    REQUIRE(state.value().set_stage_composition_inputs(project, b, {{"offset", Vec2{4, 5}}}));
+    REQUIRE(state.value().set_stage_node_motion(project, a, DisabledStageNodeMotion{}));
+
+    StageOccurrences previous;
+    auto candidate = previous.prepare_with_composition_inputs(
+        *project.spatial(), {stage}, {}, state.value().stage_composition_inputs());
+    REQUIRE(candidate);
+    CHECK_FALSE(candidate.value().resolve(a)->composition_inputs.at("visible") ==
+                CompositionValue{true});
+    CHECK(candidate.value().resolve(b)->composition_inputs.at("visible") == CompositionValue{true});
+
+    auto saved = make_save_state(project, state.value());
+    REQUIRE(saved);
+    auto encoded = encode_save_state(project, saved.value());
+    REQUIRE(encoded);
+    const auto& rows = encoded.value()["presentation"]["stageNodes"];
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0].size() == 7);
+    CHECK(rows[0]["motion"]["mode"] == "disabled");
+    CHECK(
+        rows[0]["compositionInputs"]["image"] ==
+        nlohmann::json{{"kind", "resource"}, {"type", "asset"}, {"id", "image-arrival-dialogue"}});
+    CHECK(rows[1]["motion"].is_null());
+    CHECK(rows[1]["compositionInputs"]["offset"] == nlohmann::json::array({4.0, 5.0}));
+    auto decoded = decode_save_state(project, encoded.value(), "composition-save.json");
+    REQUIRE(decoded);
+    auto restored = FlowExecutor::restore_session(project, decoded.value());
+    REQUIRE(restored);
+    auto resaved = make_save_state(project, restored.value());
+    REQUIRE(resaved);
+    CHECK(resaved.value().stage_composition_inputs == saved.value().stage_composition_inputs);
+
+    auto invalid = encoded.value();
+    invalid["presentation"]["stageNodes"][0]["compositionInputs"]["image"]["type"] = "material";
+    CHECK_FALSE(decode_save_state(project, invalid, "wrong-resource-type.json"));
+    invalid = encoded.value();
+    invalid["presentation"]["stageNodes"][0]["compositionInputs"]["image"]["id"] = "data-config";
+    CHECK_FALSE(decode_save_state(project, invalid, "outside-closure.json"));
+    REQUIRE(state.value().set_stage_composition_inputs(project, a, {}));
+    CHECK_FALSE(state.value().stage_composition_inputs().contains(a));
+    CHECK(state.value().stage_composition_inputs().contains(b));
+}
+
+TEST_CASE("Scene-only Composition cue operands extend the declared resource closure",
+          "[spatial][composition]")
+{
+    const auto project = scene_project(true, true);
+    REQUIRE(project.feature_contract());
+    const auto asset = id<AssetId>("data-config");
+    CHECK(
+        project.feature_contract()->package_inclusion().resources.contains(FeatureResource{asset}));
+    auto state = SessionState::create(project);
+    REQUIRE(state);
+    const auto& frame = std::get<SceneFrame>(state.value().flow_stack().back());
+    const auto stage = mount(ScenePresentationOwner{frame.frame_id, frame.scene}, "main", "canvas");
+    const StageNodeKey key{stage.key, address({"instance-a"})};
+    REQUIRE(state.value().set_stage_composition_inputs(project, key, {{"image", asset}}));
+    auto saved = make_save_state(project, state.value());
+    REQUIRE(saved);
+    auto encoded = encode_save_state(project, saved.value());
+    REQUIRE(encoded);
+    auto decoded = decode_save_state(project, encoded.value(), "scene-only-resource.json");
+    REQUIRE(decoded);
+    CHECK(decoded.value().stage_composition_inputs == saved.value().stage_composition_inputs);
+}
+
+TEST_CASE("FeatureContractGraph wires Scene stage-motion standalone track roots and rejects "
+          "missing tracks",
+          "[spatial][motion-track]")
+{
+    auto source = definitions();
+    const auto scene_only_id = id<MotionTrackId>("scene-only-cue");
+    source.motion_tracks.emplace(
+        scene_only_id,
+        MotionTrack{
+            .id = scene_only_id,
+            .duration_ms = 250,
+            .root =
+                MotionSegment{250, MotionKeyframes{{{}, MotionProperty::Position, {}},
+                                                   {{0, Vec3{0, 0, 0}}, {250, Vec3{10, 0, 0}}}}},
+            .loop = MotionTrackLoop::Once,
+            .blend = MotionBlend::Replace,
+        });
+
+    compiled::SceneDefinition scene{
+        .identity = {id<SceneId>("cue-scene")},
+        .display_name = "Cue Scene",
+        .stage = compiled::InheritedSceneStage{},
+        .inputs = {},
+        .outcomes = {},
+        .program = {{compiled::StageMotionInstruction{
+            .id = id<SceneStepId>("step-motion"),
+            .condition = std::nullopt,
+            .owner = compiled::ScenePresentationOwner::ActiveRoom,
+            .target = {id<StageMountSlotId>("main"), address({"actor"})},
+            .mode = compiled::StageMotionMode::Once,
+            .action = compiled::StageMotionAmbientAction::Clear,
+            .track = MotionTrackRef{MotionTrackRefKind::Record, scene_only_id},
+            .enabled = true,
+            .playback_rate = 1.0,
+            .persistence = compiled::StageMotionPersistence::Commit,
+            .wait = ImmediateWait{},
+            .skippable = true,
+            .clock = LayoutClockDomain::Gameplay,
+        }}},
+        .terminal = compiled::ReturnSceneTerminal{std::nullopt},
+    };
+
+    const std::vector<compiled::SceneDefinition> scenes{scene};
+    const auto scene_roots = collect_scene_motion_track_roots(scenes);
+    REQUIRE(scene_roots.size() == 1);
+    CHECK(scene_roots.front() == scene_only_id);
+
+    const auto graph = FeatureContractGraph::compile(source, {}, scene_roots);
+    REQUIRE(graph);
+
+    // Referencing a missing standalone track fails FeatureContractGraph::compile cleanly.
+    const std::vector<MotionTrackId> missing_roots{id<MotionTrackId>("does-not-exist")};
+    const auto invalid = FeatureContractGraph::compile(source, {}, missing_roots);
+    REQUIRE_FALSE(invalid);
+    CHECK(invalid.error().front().code == "spatial.missing_dependency");
+}

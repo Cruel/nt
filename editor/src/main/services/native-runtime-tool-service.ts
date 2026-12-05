@@ -38,6 +38,24 @@ export function runUiPlaybackSpec(
   });
 }
 
+export async function compiledProjectFeatures(project: unknown): Promise<string[]> {
+  const response = (await invokeNovelTeaNativeOperation('compiled-project-features', {
+    project,
+  })) as { ok?: unknown; requiredFeatures?: unknown; error?: unknown } | null;
+  if (
+    response?.ok !== true ||
+    !Array.isArray(response.requiredFeatures) ||
+    !response.requiredFeatures.every((feature): feature is string => typeof feature === 'string')
+  ) {
+    throw new Error(
+      typeof response?.error === 'string'
+        ? response.error
+        : 'Native compiled project feature inspection failed.',
+    );
+  }
+  return response.requiredFeatures;
+}
+
 export function exportPackage(
   project: unknown,
   outputPath: string,

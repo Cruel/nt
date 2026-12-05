@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 binary, source = map(Path, sys.argv[1:3])
 compiler_identity = os.environ.get('NOVELTEA_TEST_COMPILER_IDENTITY', '')
@@ -405,6 +406,8 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
             exported = envelope('--project', str(project_root), 'package', 'export',
                                 '--output', str(output), timeout=180)
             assert exported['success'] and output.is_file()
+        with zipfile.ZipFile(linked_package) as package:
+            assert 'required_features' not in json.loads(package.read('manifest.json'))
         assert linked_package.read_bytes() == unlinked_package.read_bytes(), (
             'Author-only narrativeRefs changed the native compiled runtime package.')
         print('Native compiled Runtime Package bytes unchanged by narrative-only references.')
@@ -418,6 +421,461 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
             assert blocked['diagnostics'][0]['code'] == 'CLI_NATIVE_RUNTIME_COMPILER_UNBOUND'
             assert not output.exists()
         print('Unbound native compiler correctly rejects both runtime package exports.')
+
+    # A World Stage is valid authoring even when this CLI has no player renderer.
+    spatial = root / 'authored-spatial'
+    envelope('project', 'create', str(spatial), '--name', 'Spatial Stage')
+    envelope('--project', str(spatial), 'entity', 'create', 'rooms', 'hall')
+    with (spatial / 'project.yaml').open('a', encoding='utf-8') as manifest:
+        manifest.write('\nentrypoint:\n  kind: room\n  id: hall\n')
+    room = spatial / 'records/rooms/hall.yaml'
+    with room.open('a', encoding='utf-8') as mounts:
+        mounts.write('  stages:\n    - slotId: world\n      stage: hall-world\n')
+    stages = spatial / 'records/stages'
+    compositions = spatial / 'records/compositions'
+    stages.mkdir(exist_ok=True)
+    compositions.mkdir(exist_ok=True)
+    (stages / 'hall-world.yaml').write_text(
+        'id: hall-world\nlabel: Hall World\ndata:\n  space: world-3d\n  nodes:\n'
+        '    - id: camera\n      transform: {position: [0, 0, 4]}\n'
+        '      camera: {projection: perspective-3d}\n'
+        '    - id: prop\n      composition: outer\n')
+    (stages / 'hud.yaml').write_text(
+        'id: hud\nlabel: Foreground\ndata:\n  space: canvas-2d\n  nodes:\n'
+        '    - id: camera\n      camera: {projection: canvas-2d}\n'
+        '    - id: group\n      flatten: true\n      gridMesh: {columns: 2, rows: 3}\n')
+    with room.open('a', encoding='utf-8') as mounts:
+        mounts.write('    - slotId: foreground\n      stage: hud\n')
+    (compositions / 'outer.yaml').write_text(
+        'id: outer\nlabel: Outer\ndata:\n  nodes:\n    - id: inner\n      composition: inner\n')
+    inner = compositions / 'inner.yaml'
+    lab = source / 'tests/projects/feature-lab'
+    relative_asset = Path('assets/images/stress-image-1.png')
+    (spatial / relative_asset).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(lab / relative_asset, spatial / relative_asset)
+    (spatial / 'records/assets').mkdir(exist_ok=True)
+    shutil.copy2(lab / 'records/assets/stress-image-1.yaml', spatial / 'records/assets')
+    box = ('id: inner\nlabel: Inner\ndata:\n  nodes:\n    - id: box\n'
+           '      mesh: {primitive: box, texture: stress-image-1}\n')
+    inner.write_text(box)
+    envelope('--project', str(spatial), 'fmt')
+    envelope('--project', str(spatial), 'validate')
+    # Phase 2 contracts must preserve Phase 1 save hashes when empty, and
+    # compile typed defaults, local bindings and sparse overrides natively.
+    original_inner = inner.read_text()
+    outer_path = compositions / 'outer.yaml'
+    original_outer = outer_path.read_text()
+    # Keep the resource declarations identical across the three exports, so
+    # the only save-contract change is the Composition contract itself.
+    extra_records = {
+        'animations/contract-animation.yaml': (
+            'id: contract-animation\nlabel: Contract Animation\ndata:\n'
+            '  canvas: {width: 64, height: 64}\n  defaultMotionId: idle\n'
+            '  motions:\n    - id: idle\n      kind: sprite-sequence\n'
+            '      frames: [{image: stress-image-1, durationMs: 100}]\n      markers: []\n'),
+        'materials/contract-material.yaml': (
+            'id: contract-material\nlabel: Contract Material\ndata:\n'
+            '  base: {kind: preset, preset: engine-2d}\n'
+            '  displayName: Contract Material\n  parameters: {}\n  textures: {}\n'),
+        'motion-tracks/contract-track.yaml': (
+            'id: contract-track\nlabel: Contract Track\ndata:\n'
+            '  durationMs: 1000\n  loop: once\n'
+            '  root: {type: oscillate, durationMs: 1000, target: self, kind: vertical, '
+            'amplitude: 4, periodMs: 1000}\n'),
+    }
+    for relative, contents in extra_records.items():
+        record = spatial / 'records' / relative
+        record.parent.mkdir(exist_ok=True)
+        record.write_text(contents)
+    envelope('--project', str(spatial), 'validate')
+    if compiler_identity:
+        phase_one_package = root / 'phase-one-composition.ntpkg'
+        envelope('--project', str(spatial), 'package', 'export', '--output',
+                 str(phase_one_package), timeout=180)
+    inner.write_text(box.replace('  nodes:', '  inputs: {}\n  signals: {}\n  nodes:'))
+    envelope('--project', str(spatial), 'validate')
+    if compiler_identity:
+        empty_package = root / 'empty-composition-contract.ntpkg'
+        envelope('--project', str(spatial), 'package', 'export', '--output',
+                 str(empty_package), timeout=180)
+    inner.write_text(box.replace(
+        '  nodes:',
+        '  inputs:\n    shown: {type: boolean, default: true}\n'
+        '    title: {type: string, default: hello}\n'
+        '    count: {type: integer, default: 7}\n'
+        '    rate: {type: number, default: 1.25}\n'
+        '    mode: {type: enum, values: [day, night], default: day}\n'
+        '    tint: {type: color, default: "#10203080"}\n'
+        '    offset: {type: vec2, default: [2, 3], label: Offset, group: Transform, '
+        'min: -10, max: 10, step: 0.5, viewportHandle: true}\n'
+        '    pivot: {type: vec3, default: [1, 2, 3]}\n'
+        '    image:\n      type: asset\n      allowedKinds: [image]\n'
+        '      default: {$ref: {collection: assets, id: stress-image-1}}\n'
+        '    animation: {type: animation, default: {$ref: {collection: animations, id: contract-animation}}}\n'
+        '    material: {type: material, default: {$ref: {collection: materials, id: contract-material}}}\n'
+        '    track: {type: motion-track, default: {$ref: {collection: motion-tracks, id: contract-track}}}\n'
+        '  signals: {selected: {shown: {type: boolean}}}\n  nodes:'
+    ).replace('      mesh:',
+              '      bindings: {visible: shown, transform.position: offset, transform.pivot: pivot}\n'
+              '      inputRegion:\n        shape: rect\n'
+              '        rect: {x: 0, "y": 0, width: 1, height: 1}\n'
+              '        signal:\n          name: selected\n'
+              '          payload:\n            shown: {input: shown}\n      mesh:'))
+    outer_path.write_text(
+        'id: outer\nlabel: Outer\ndata:\n  nodes:\n    - id: inner\n'
+        '      composition: inner\n      inputs: {shown: false}\n')
+    envelope('--project', str(spatial), 'validate')
+    envelope('--project', str(spatial), 'fmt')
+    envelope('--project', str(spatial), 'validate')
+    if compiler_identity:
+        typed_package = root / 'typed-composition-contract.ntpkg'
+        envelope('--project', str(spatial), 'package', 'export', '--output',
+                 str(typed_package), timeout=180)
+        with (zipfile.ZipFile(phase_one_package) as phase_one,
+              zipfile.ZipFile(empty_package) as empty, zipfile.ZipFile(typed_package) as typed):
+            empty_game = json.loads(empty.read('game'))
+            typed_game = json.loads(typed.read('game'))
+            assert json.loads(phase_one.read('game'))['saveContract'] == empty_game['saveContract']
+            assert empty_game['saveContract'] != typed_game['saveContract']
+            assert 'inputs' not in next(c for c in empty_game['compositions'] if c['id'] == 'inner')
+            inputs = next(c for c in typed_game['compositions'] if c['id'] == 'inner')['inputs']
+            assert inputs['shown']['default'] is True
+            assert inputs['title']['default'] == 'hello'
+            assert inputs['image']['default'] == {'kind': 'asset', 'id': 'stress-image-1'}
+            for name, kind, value in [
+                ('count', 'integer', 7), ('rate', 'number', 1.25),
+                ('mode', 'enum', 'day'), ('tint', 'color', '#10203080'),
+                ('offset', 'vec2', [2, 3]), ('pivot', 'vec3', [1, 2, 3]),
+                ('animation', 'animation', {'kind': 'animation', 'id': 'contract-animation'}),
+                ('material', 'material', {'kind': 'material', 'id': 'contract-material'}),
+                ('track', 'motion-track', {'kind': 'motion-track', 'id': 'contract-track'}),
+            ]:
+                assert inputs[name]['type'] == kind and inputs[name]['default'] == value, inputs[name]
+    outer_path.write_text(outer_path.read_text().replace('shown: false', 'private: false'))
+    failed = envelope('--project', str(spatial), 'validate', code=4)
+    assert any('/inputs/private' in diagnostic.get('path', '')
+               for diagnostic in failed['diagnostics']), failed
+    inner.write_text(original_inner)
+    outer_path.write_text(original_outer)
+    for relative in extra_records:
+        (spatial / 'records' / relative).unlink()
+    motion_dir = spatial / 'records/motion-tracks'
+    motion_dir.mkdir(exist_ok=True)
+    preset = motion_dir / 'bob.yaml'
+    preset_text = (
+        'id: bob\nlabel: Bob\ndata:\n  durationMs: 1000\n  loop: ping-pong\n'
+        '  blend: additive\n  markers:\n'
+        '    - {timeMs: 500, name: integer, payload: -7}\n'
+        '    - {timeMs: 750, name: fraction, payload: 1.25}\n'
+        '  root:\n    type: oscillate\n    durationMs: 1000\n'
+        '    target: self\n    kind: vertical\n    amplitude: 4\n    periodMs: 1000\n')
+    hud_file = stages / 'hud.yaml'
+    baseline_hud = hud_file.read_text()
+    baseline_inner = inner.read_text()
+    if compiler_identity:
+        before = root / 'before-motion.ntpkg'
+        envelope('--project', str(spatial), 'package', 'export', '--output', str(before), timeout=180)
+        with zipfile.ZipFile(before) as package:
+            baseline_hash = json.loads(package.read('game'))['saveContract']
+    preset.write_text(preset_text)
+    inline = (
+        '  motionTracks:\n    - id: move\n      durationMs: 100\n      root:\n'
+        '        type: keyframes\n        durationMs: 100\n        target: [TARGET]\n'
+        '        property: position\n        frames:\n'
+        '          - {timeMs: 0, value: [0, 0, 0]}\n'
+        '          - {timeMs: 100, value: [1, 2, 0], easing: {x1: 0.25, y1: 0.1, x2: 0.25, y2: 1}}\n'
+        '    - id: reset\n      durationMs: 200\n      root:\n'
+        '        type: sequence\n        durationMs: 200\n        children:\n'
+        '          - type: keyframes\n            durationMs: 100\n'
+        '            target: [TARGET]\n            property: position\n            frames:\n'
+        '              - {timeMs: 0, value: [1, 2, 0]}\n'
+        '              - {timeMs: 100, value: [0, 2, 0]}\n'
+        '          - type: keyframes\n            durationMs: 100\n'
+        '            target: [TARGET]\n            property: position\n            frames:\n'
+        '              - {timeMs: 0, value: [0, 2, 0]}\n'
+        '              - {timeMs: 100, value: [0, 0, 0]}\n')
+    hud_file.write_text(baseline_hud + inline.replace('TARGET', 'group'))
+    inner.write_text(baseline_inner + inline.replace('TARGET', 'box'))
+    envelope('--project', str(spatial), 'fmt')
+    envelope('--project', str(spatial), 'validate')
+    formatted_motion = [path.read_bytes() for path in (preset, hud_file, inner)]
+    envelope('--project', str(spatial), 'fmt')
+    assert formatted_motion == [path.read_bytes() for path in (preset, hud_file, inner)]
+    if compiler_identity:
+        with_motion = root / 'with-motion.ntpkg'
+        envelope('--project', str(spatial), 'package', 'export',
+                 '--output', str(with_motion), timeout=180)
+        with zipfile.ZipFile(with_motion) as package:
+            game = json.loads(package.read('game'))
+            assert game['motionTracks'][0]['id'] == 'bob'
+            markers = game['motionTracks'][0]['markers']
+            assert type(markers[0]['payload']) is int and markers[0]['payload'] == -7
+            assert type(markers[1]['payload']) is float and markers[1]['payload'] == 1.25
+            assert [t['id'] for t in next(s for s in game['stages'] if s['id'] == 'hud')['motionTracks']] == ['move', 'reset']
+            assert [t['id'] for t in next(s for s in game['compositions'] if s['id'] == 'inner')['motionTracks']] == ['move', 'reset']
+            assert game['saveContract'] != baseline_hash
+    preset.write_text(preset_text.replace('periodMs: 1000', 'periodMs: 0'))
+    rejected = envelope('--project', str(spatial), 'validate', code=4)
+    assert rejected['diagnostics'], rejected
+    # A schema-valid but domain-invalid scale track must identify its owning record.
+    preset.write_text(preset_text.replace('kind: vertical', 'kind: scale'))
+    rejected = envelope('--project', str(spatial), 'validate', code=4)
+    assert any(d['path'].startswith('/motion-tracks/bob/data')
+               for d in rejected['diagnostics']), rejected
+    preset.unlink()
+    hud_file.write_text(baseline_hud)
+    inner.write_text(baseline_inner)
+
+    # End-to-end packaged witness (#679): a standalone records/motion-tracks/
+    # record referenced exclusively by a Scene `stage-motion` cue must be
+    # preserved in FeatureContractGraph roots and survive package export, while
+    # a missing track ref fails validation.
+    scene_only_track = motion_dir / 'scene-only.yaml'
+    scene_only_track.write_text(
+        'id: scene-only\nlabel: Scene Only Cue\ndata:\n  durationMs: 250\n  loop: once\n'
+        '  blend: replace\n  markers:\n'
+        '    - {timeMs: 125, name: halfway, signal: cue.reached}\n'
+        '  root:\n    type: keyframes\n    durationMs: 250\n    target: self\n'
+        '    property: position\n    frames:\n'
+        '      - {timeMs: 0, value: [0, 0, 0]}\n'
+        '      - {timeMs: 250, value: [16, 0, 0]}\n')
+    scenes_dir = spatial / 'records/scenes'
+    scenes_dir.mkdir(exist_ok=True)
+    motion_scene = scenes_dir / 'motion-cue.yaml'
+    motion_scene_text = (
+        'id: motion-cue\nlabel: Motion Cue\ndata:\n  displayName: Motion Cue\n'
+        '  stage:\n    kind: inherited\n  events:\n'
+        '    - id: cue\n      label: Cue\n      enabled: true\n'
+        '      timeline: {trackId: main, startMs: 0, durationMs: 0}\n'
+        '      completionDependencies: []\n'
+        '      type: stage-motion\n      owner: active-room\n'
+        '      target:\n        slotId: foreground\n        address:\n'
+        '          compositionInstances: []\n          terminal: [group]\n'
+        '      mode: once\n'
+        '      track:\n        kind: record\n        track:\n'
+        '          $ref: {collection: motion-tracks, id: scene-only}\n'
+        '      persistence: commit\n      await: true\n      skippable: true\n'
+        '      clock: gameplay\n      playbackRate: 1\n'
+        '  terminal:\n    kind: return\n    outcome: null\n')
+    motion_scene.write_text(motion_scene_text)
+    envelope('--project', str(spatial), 'validate')
+    if compiler_identity:
+        scene_only_pkg = root / 'scene-only-motion.ntpkg'
+        envelope('--project', str(spatial), 'package', 'export',
+                 '--output', str(scene_only_pkg), timeout=180)
+        with zipfile.ZipFile(scene_only_pkg) as package:
+            game = json.loads(package.read('game'))
+            assert [t['id'] for t in game['motionTracks']] == ['scene-only']
+            assert game['motionTracks'][0]['markers'][0]['signal'] == 'cue.reached'
+            compiled_scene = next(s for s in game['definitions']['scenes'] if s['id'] == 'motion-cue')
+            stage_motion_inst = next(
+                e['instruction'] for e in compiled_scene['program']['events'] if e['id'] == 'cue')
+            assert stage_motion_inst['kind'] == 'stage-motion'
+            assert stage_motion_inst['mode'] == 'once'
+            assert stage_motion_inst['persistence'] == 'commit'
+            assert stage_motion_inst['track'] == {'kind': 'record', 'id': 'scene-only'}
+    motion_scene.write_text(motion_scene_text.replace('id: scene-only', 'id: missing-track'))
+    missing_motion = envelope('--project', str(spatial), 'validate', code=4)
+    assert missing_motion['diagnostics'], missing_motion
+    motion_scene.unlink()
+    scene_only_track.unlink()
+
+    # #683: a World-stage Composition's resource operand is referenced only
+    # by the Scene cue, not by a mount, default, or visual declaration.
+    scene_asset = Path('assets/images/stress-image-2.png')
+    shutil.copy2(lab / scene_asset, spatial / scene_asset)
+    scene_asset_record = spatial / 'records/assets/stress-image-2.yaml'
+    shutil.copy2(lab / 'records/assets/stress-image-2.yaml', scene_asset_record)
+    outer_path.write_text(original_outer.replace(
+        '  nodes:',
+        '  inputs:\n    portrait:\n      type: asset\n      allowedKinds: [image]\n'
+        '      default: {$ref: {collection: assets, id: stress-image-1}}\n'
+        '  signals: {selected: {}}\n  nodes:'
+    ) + '    - id: portrait\n      visual: {kind: image, image: stress-image-1}\n'
+        '      bindings: {visual.source: portrait}\n'
+        '      inputRegion:\n        shape: rect\n'
+        '        rect: {x: 0, "y": 0, width: 1, height: 1}\n'
+        '        signal: {name: selected, payload: {}}\n')
+    composition_scene = scenes_dir / 'composition-cue.yaml'
+    composition_scene_text = (
+        'id: composition-cue\nlabel: Composition Cue\ndata:\n  displayName: Composition Cue\n'
+        '  stage:\n    kind: inherited\n  events:\n'
+        '    - id: cue\n      label: Cue\n      enabled: true\n'
+        '      timeline: {trackId: main, startMs: 0, durationMs: 0}\n'
+        '      completionDependencies: []\n'
+        '      type: set-composition-inputs\n      owner: active-room\n'
+        '      target:\n        slotId: world\n        address:\n'
+        '          compositionInstances: []\n          terminal: [prop]\n'
+        '      set:\n        portrait: {$ref: {collection: assets, id: stress-image-2}}\n'
+        '      clear: []\n      resetAll: false\n'
+        '    - id: wait\n      label: Wait\n      enabled: true\n'
+        '      timeline: {trackId: main, startMs: 0, durationMs: 0}\n'
+        '      completionDependencies: []\n'
+        '      type: wait\n      waitKind: composition-signal\n      owner: active-room\n'
+        '      target:\n        kind: instance\n        slotId: world\n        address:\n'
+        '          compositionInstances: []\n          terminal: [prop]\n'
+        '      signalId: selected\n      skippable: true\n'
+        '  terminal:\n    kind: return\n    outcome: null\n')
+    if compiler_identity:
+        without_cue = root / 'without-composition-cue.ntpkg'
+        envelope('--project', str(spatial), 'package', 'export', '--output',
+                 str(without_cue), timeout=180)
+        with zipfile.ZipFile(without_cue) as package:
+            assert scene_asset.as_posix() not in package.namelist()
+    composition_scene.write_text(composition_scene_text)
+    envelope('--project', str(spatial), 'validate')
+    if compiler_identity:
+        with_cue = root / 'with-composition-cue.ntpkg'
+        envelope('--project', str(spatial), 'package', 'export', '--output',
+                 str(with_cue), timeout=180)
+        with zipfile.ZipFile(with_cue) as package:
+            assert scene_asset.as_posix() in package.namelist()
+            assert 'spatial-3d' in json.loads(package.read('manifest.json'))['required_features']
+            game = json.loads(package.read('game'))
+            compiled_scene = next(s for s in game['definitions']['scenes']
+                                  if s['id'] == 'composition-cue')
+            cue, wait = [event['instruction'] for event in compiled_scene['program']['events']]
+            assert cue['kind'] == 'set-composition-inputs'
+            assert cue['set'] == {'portrait': {'kind': 'asset', 'id': 'stress-image-2'}}
+            assert wait['kind'] == 'wait-composition-signal'
+            assert wait['target']['address']['terminal'] == ['prop']
+            assert game['saveContract'].startswith('sc2:')
+    composition_scene.write_text(composition_scene_text.replace('id: stress-image-2', 'id: missing'))
+    assert envelope('--project', str(spatial), 'validate', code=4)['diagnostics']
+    composition_scene.unlink()
+    scene_asset_record.unlink()
+    (spatial / scene_asset).unlink()
+    outer_path.write_text(original_outer)
+
+    drivers = (
+        '      reactiveDrivers:\n'
+        '        - {type: pointer-parallax, property: position, axisScale: [2, 3, 0], maxOffset: 5, smoothTimeMs: 50}\n'
+        '        - {type: spring, property: position, stiffness: 100, dampingRatio: 1, maxDisplacement: 3}\n'
+        '        - {type: smooth-damp, property: scale, smoothTimeMs: 100, maxSpeed: 2}\n'
+        '        - {type: noise-drift, property: rotationDeg, clock: unscaled, frequencyHz: 2, amplitude: [0, 0, 1]}\n')
+    inner.write_text(box + drivers)
+    envelope('--project', str(spatial), 'fmt')
+    envelope('--project', str(spatial), 'validate')
+    if compiler_identity:
+        with_drivers = root / 'with-drivers.ntpkg'
+        envelope('--project', str(spatial), 'package', 'export',
+                 '--output', str(with_drivers), timeout=180)
+        with zipfile.ZipFile(with_drivers) as package:
+            game = json.loads(package.read('game'))
+            compiled_drivers = next(s for s in game['compositions']
+                                    if s['id'] == 'inner')['nodes'][0]['reactiveDrivers']
+            assert [d['type'] for d in compiled_drivers] == [
+                'pointer-parallax', 'spring', 'smooth-damp', 'noise-drift']
+            assert game['saveContract'] != baseline_hash
+    for old, new in [
+        ('stiffness: 100', 'stiffness: 0'),
+        ('dampingRatio: 1', 'dampingRatio: -1'),
+        ('smoothTimeMs: 100', 'smoothTimeMs: 0'),
+        ('frequencyHz: 2', 'frequencyHz: 0'),
+        ('axisScale: [2, 3, 0]', 'axisScale: 2'),
+        ('property: position', 'property: sessionState'),
+        ('frequencyHz: 2', 'frequencyHz: 2, signal: gameplay'),
+        ('amplitude: [0, 0, 1]', 'amplitude: [0, 0, -1]'),
+    ]:
+        inner.write_text(box + drivers.replace(old, new, 1))
+        rejected = envelope('--project', str(spatial), 'validate', code=4)
+        assert rejected['diagnostics'], rejected
+    inner.write_text(baseline_inner)
+    if compiler_identity:
+        output = root / 'spatial.ntpkg'
+        envelope('--project', str(spatial), 'package', 'export',
+                 '--output', str(output), timeout=180)
+        with zipfile.ZipFile(output) as package:
+            assert json.loads(package.read('manifest.json'))['required_features'] == ['spatial-3d']
+            assert relative_asset.as_posix() in package.namelist()
+            game = json.loads(package.read('game'))
+            assert game['saveContract'].startswith('sc2:')
+            assert game['roomStageMounts']['hall'] == [
+                {'slotId': 'world', 'stage': {'kind': 'stage', 'id': 'hall-world'}},
+                {'slotId': 'foreground', 'stage': {'kind': 'stage', 'id': 'hud'}}]
+    inner.write_text(box + '      composition: outer\n')
+    rejected = envelope('--project', str(spatial), 'validate', code=4)
+    assert any('cycle' in d['message'].lower() for d in rejected['diagnostics']), rejected
+
+    # Validate Material applications in their effective Stage space, not just in
+    # the Composition record where the application was authored.
+    inner.write_text(box)
+    materials = spatial / 'records/materials'
+    materials.mkdir(exist_ok=True)
+    (materials / 'stage-material.yaml').write_text(
+        'id: stage-material\nlabel: Stage Material\ndata:\n'
+        '  base: {kind: preset, preset: engine-2d}\n'
+        '  displayName: Stage Material\n  parameters: {}\n  textures: {}\n')
+    application = '{material: stage-material, parameters: {}, textures: {}}'
+    visual_node = ('    - id: material-visual\n'
+                   '      visual: {kind: image, image: stress-image-1}\n'
+                   f'      materialApplication: {application}\n')
+    world = stages / 'hall-world.yaml'
+    hud = stages / 'hud.yaml'
+    world_text, hud_text = world.read_text(), hud.read_text()
+    material_composition = compositions / 'material-visual.yaml'
+    material_composition.write_text(
+        'id: material-visual\nlabel: Material Visual\ndata:\n  nodes:\n' + visual_node)
+    hud.write_text(hud_text + '    - id: material-instance\n      composition: material-visual\n')
+    envelope('--project', str(spatial), 'validate')
+    world.write_text(world_text + visual_node)
+    rejected = envelope('--project', str(spatial), 'validate', code=4)
+    assert any('World Visual' in d['message'] for d in rejected['diagnostics']), rejected
+    world.write_text(world_text)
+    outer = compositions / 'outer.yaml'
+    outer_text = outer.read_text()
+    outer.write_text(outer_text + '    - id: material-instance\n      composition: material-visual\n')
+    rejected = envelope('--project', str(spatial), 'validate', code=4)
+    assert any('World Visual' in d['message'] for d in rejected['diagnostics']), rejected
+    outer.write_text(outer_text)
+    mesh_node = ('    - id: material-mesh\n      mesh:\n        primitive: box\n'
+                 f'        materialApplication: {application}\n')
+    world.write_text(world_text + mesh_node)
+    envelope('--project', str(spatial), 'validate', code=4)
+    world.write_text(world_text)
+    unused = compositions / 'material-mesh.yaml'
+    unused.write_text('id: material-mesh\nlabel: Material Mesh\ndata:\n  nodes:\n' + mesh_node)
+    envelope('--project', str(spatial), 'validate', code=4)
+    unused.unlink()
+    envelope('--project', str(spatial), 'validate')
+    # Numeric Material targets must resolve to a unique occurrence binding, never a
+    # renderer-owned uniform or an arbitrary SessionState property.
+    shutil.copy2(lab / 'records/materials/engine2d-draw-contract.yaml', materials)
+    (spatial / 'shaders').mkdir(exist_ok=True)
+    shutil.copy2(lab / 'shaders/engine2d-draw-contract.fs.sc', spatial / 'shaders')
+    numeric_visual = (
+        '    - id: driven-material\n'
+        '      visual: {kind: image, image: stress-image-1}\n'
+        '      materialApplication:\n'
+        '        material: engine2d-draw-contract\n'
+        '        parameters:\n'
+        '          u_strength: {type: float, source: {kind: literal, value: 0.25}}\n'
+        '      reactiveDrivers:\n'
+        '        - {type: pointer-parallax, property: materialParameter, parameter: u_strength, axisScale: 0.25, maxOffset: 1}\n')
+    hud.write_text(hud_text + numeric_visual)
+    envelope('--project', str(spatial), 'fmt')
+    envelope('--project', str(spatial), 'validate')
+    implicit_numeric = numeric_visual.replace(
+        '        parameters:\n'
+        '          u_strength: {type: float, source: {kind: literal, value: 0.25}}\n', '')
+    hud.write_text(hud_text + implicit_numeric)
+    envelope('--project', str(spatial), 'validate')
+    if compiler_identity:
+        driven_material = root / 'driven-material.ntpkg'
+        envelope('--project', str(spatial), 'package', 'export',
+                 '--output', str(driven_material), timeout=180)
+        with zipfile.ZipFile(driven_material) as package:
+            game = json.loads(package.read('game'))
+            node = next(n for s in game['stages'] if s['id'] == 'hud'
+                        for n in s['nodes'] if n['id'] == 'driven-material')
+            assert node['materialApplication']['parameters'] == [
+                {'name': 'u_strength', 'type': 'float',
+                 'source': {'kind': 'literal', 'value': {'type': 'float', 'value': 0.25}}}]
+    hud.write_text(hud_text + numeric_visual.replace('parameter: u_strength', 'parameter: unknown'))
+    rejected = envelope('--project', str(spatial), 'validate', code=4)
+    assert any(d['path'].startswith('/stages/hud/data') for d in rejected['diagnostics']), rejected
+    hud.write_text(hud_text)
+    envelope('--project', str(spatial), 'validate')
 
     # Font coverage is a public validation contract, not only static YAML admission.
     coverage_root = root / 'font-coverage'

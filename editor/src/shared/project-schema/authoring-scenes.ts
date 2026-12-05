@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { compositionSchemas } from './authoring-composition-contract';
 import { narrativeRefsField } from './authoring-narrative-references';
 import { nativeOperation } from './native-schema-operations';
 import { parseAssetData } from './authoring-assets';
@@ -15,12 +16,14 @@ import {
   assetRefSchema,
   characterRefSchema,
   conditionSchema,
+  compositionRefSchema,
   dialogueRefSchema,
   gameplayCommandSchema,
   inlineTextContent,
   interactableRefSchema,
   layoutRefSchema,
   materialRefSchema,
+  motionTrackRefSchema,
   roomRefSchema,
   runtimeScalarSchema,
   sceneRefSchema,
@@ -67,6 +70,8 @@ export const sceneStepTypeValues = [
   'set-layout',
   'material-parameter',
   'postprocess-effect',
+  'stage-motion',
+  'set-composition-inputs',
   'transition-group',
   'comment',
 ] as const;
@@ -383,6 +388,28 @@ const waitStepSchema = z.discriminatedUnion('waitKind', [
     signalId: layoutContractIdSchema,
     skippable: z.boolean(),
   }),
+  strict({
+    ...commonRuntimeStep,
+    type: z.literal('wait'),
+    waitKind: z.literal('composition-signal'),
+    owner: z.enum(['invocation', 'active-room']),
+    target: z.discriminatedUnion('kind', [
+      strict({
+        kind: z.literal('instance'),
+        slotId: entityIdSchema,
+        address: strict({
+          compositionInstances: z.array(z.array(entityIdSchema).min(1).max(128)).max(16),
+          terminal: z.array(entityIdSchema).min(1).max(128),
+        }),
+      }),
+      strict({ kind: z.literal('composition'), composition: compositionRefSchema }),
+    ]),
+    signalId: z
+      .string()
+      .min(1)
+      .regex(/^[^./~]+$/u),
+    skippable: z.boolean(),
+  }),
 ]);
 const branchArmSchema = strict({
   id: entityIdSchema,
@@ -469,6 +496,58 @@ const postprocessEffectStepSchema = strict({
   order: z.number().int(),
   clock: z.enum(sceneMaterialClockValues),
 });
+const stageMotionTrackRefSchema = z.discriminatedUnion('kind', [
+  strict({ kind: z.literal('record'), track: motionTrackRefSchema }),
+  strict({ kind: z.literal('inline'), id: entityIdSchema }),
+]);
+const stageMotionTargetSchema = strict({
+  slotId: entityIdSchema,
+  address: strict({
+    compositionInstances: z.array(z.array(entityIdSchema).min(1).max(128)).max(16),
+    terminal: z.array(entityIdSchema).min(1).max(128),
+  }),
+});
+const setCompositionInputsStepSchema = strict({
+  ...commonRuntimeStep,
+  type: z.literal('set-composition-inputs'),
+  owner: z.enum(['invocation', 'active-room']),
+  target: strict({
+    slotId: entityIdSchema,
+    address: strict({
+      compositionInstances: z.array(z.array(entityIdSchema).min(1)).max(0),
+      terminal: z.array(entityIdSchema).min(1).max(128),
+    }),
+  }),
+  set: compositionSchemas.values.default({}),
+  clear: z.array(z.string().min(1)).default([]),
+  resetAll: z.boolean().default(false),
+});
+const stageMotionStepSchema = z.discriminatedUnion('mode', [
+  strict({
+    ...commonRuntimeStep,
+    type: z.literal('stage-motion'),
+    owner: z.enum(scenePresentationOwnerValues),
+    target: stageMotionTargetSchema,
+    mode: z.literal('ambient'),
+    action: z.enum(['set', 'disable', 'clear']),
+    track: stageMotionTrackRefSchema.nullable(),
+    enabled: z.boolean().default(true),
+    playbackRate: z.number().finite().positive().max(64).default(1),
+  }),
+  strict({
+    ...commonRuntimeStep,
+    type: z.literal('stage-motion'),
+    owner: z.enum(scenePresentationOwnerValues),
+    target: stageMotionTargetSchema,
+    mode: z.literal('once'),
+    track: stageMotionTrackRefSchema,
+    persistence: z.enum(['commit', 'transient']),
+    await: z.boolean(),
+    skippable: z.boolean(),
+    clock: z.enum(['gameplay', 'unscaled']),
+    playbackRate: z.number().finite().positive().max(64).default(1),
+  }),
+]);
 const transitionGroupChildSchema = z.discriminatedUnion('type', [
   strict({
     id: entityIdSchema,
@@ -548,6 +627,8 @@ export const sceneStepDataSchema = z.discriminatedUnion('type', [
   setLayoutStepSchema,
   materialParameterStepSchema,
   postprocessEffectStepSchema,
+  stageMotionStepSchema,
+  setCompositionInputsStepSchema,
   transitionGroupStepSchema,
   commentStepSchema,
 ]);
@@ -815,6 +896,28 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         scope: 'world',
         order: 0,
         clock: 'gameplay',
+      };
+    case 'set-composition-inputs':
+      return {
+        ...common,
+        type,
+        owner: 'invocation',
+        target: { slotId: 'default', address: { compositionInstances: [], terminal: ['node'] } },
+        set: {},
+        clear: [],
+        resetAll: true,
+      };
+    case 'stage-motion':
+      return {
+        ...common,
+        type,
+        owner: 'invocation',
+        target: { slotId: 'default', address: { compositionInstances: [], terminal: ['node'] } },
+        mode: 'ambient',
+        action: 'clear',
+        track: null,
+        enabled: true,
+        playbackRate: 1,
       };
     case 'transition-group':
       return {
@@ -1181,7 +1284,8 @@ export function validateSceneData(
           (candidate.waitKind === 'input' ||
             candidate.waitKind === 'operation' ||
             candidate.waitKind === 'audio' ||
-            candidate.waitKind === 'layout-signal')) ||
+            candidate.waitKind === 'layout-signal' ||
+            candidate.waitKind === 'composition-signal')) ||
         (candidate.type === 'run-lua' && candidate.mayYield)
       )
         return true;
@@ -1194,6 +1298,8 @@ export function validateSceneData(
           candidate.type === 'audio-cue') &&
         candidate.waitForCompletion
       )
+        return true;
+      if (candidate.type === 'stage-motion' && candidate.mode === 'once' && candidate.await)
         return true;
       if (candidate.type === 'call-scene' || candidate.type === 'start-detached-scene')
         return !detachedSceneSafe(candidate.scene.$ref.id, visiting);
@@ -1252,6 +1358,7 @@ export function validateSceneData(
               target.type === 'actor-cue' ||
               target.type === 'set-layout' ||
               target.type === 'material-parameter' ||
+              (target.type === 'stage-motion' && target.mode === 'once') ||
               target.type === 'transition-group'
             )
           )
@@ -1667,6 +1774,25 @@ export function validateSceneData(
               'Immediate Material Parameter assignments cannot wait for completion.',
             ),
           );
+      }
+    }
+    if (step.type === 'stage-motion') {
+      if (step.mode === 'ambient') {
+        if (step.action === 'set' && !step.track)
+          diagnostics.push(
+            diagnostic(`${path}/track`, 'Ambient stage-motion set requires a Motion Track.'),
+          );
+        if (step.action !== 'set' && step.track !== null)
+          diagnostics.push(
+            diagnostic(
+              `${path}/track`,
+              'Ambient stage-motion disable/clear cannot configure a Motion Track.',
+            ),
+          );
+        if (step.track?.kind === 'record')
+          requireRecord('motion-tracks', step.track.track.$ref.id, `${path}/track/track`);
+      } else if (step.track.kind === 'record') {
+        requireRecord('motion-tracks', step.track.track.$ref.id, `${path}/track/track`);
       }
     }
     if (step.type === 'postprocess-effect') {

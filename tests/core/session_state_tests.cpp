@@ -242,7 +242,7 @@ CompiledProject project()
                      {false, true, "Start", "", std::nullopt}},
         .entrypoint = child,
         .bootstrap_module = id<ScriptId>("bootstrap"),
-        .save_contract = "sc1:00000000000000000000000000000000",
+        .save_contract = "sc2:00000000000000000000000000000000",
         .localization = {"en", "en", {{"en", std::nullopt, true}}, {{"en", {}}}},
         .properties = std::move(properties),
         .traits = std::move(traits),
@@ -602,7 +602,7 @@ TEST_CASE("session state validates actors and shared Scene presentation state")
                              .replacement_key =
                                  id<DesiredAudioReplacementKey>("background-music")}));
 
-    CHECK(state.background_overrides().size() == 1);
+    CHECK(std::ranges::distance(state.background_overrides()) == 1);
     CHECK(state.mounted_layouts().size() == 1);
     CHECK(state.presented_text()->text == "Hello");
     CHECK(std::holds_alternative<SceneChoiceState>(*state.active_choice()));
@@ -766,7 +766,7 @@ TEST_CASE("desired presentation ownership isolates nested Scene invocations and 
                                                      {},
                                                      true,
                                                      true}));
-    REQUIRE(state.actors().size() == 2);
+    REQUIRE(std::ranges::distance(state.actors()) == 2);
 
     REQUIRE(flow.return_from_flow());
     REQUIRE(state.actor(root_key, root_owner) != nullptr);
@@ -806,10 +806,10 @@ TEST_CASE("desired presentation ownership isolates nested Scene invocations and 
     const PresentationOwner named_room = RoomPresentationOwner{id<RoomId>("start")};
     REQUIRE(state.upsert_presentation_environment(
         project, environment(environment_id, named_room, "room-loop")));
-    REQUIRE(state.presentation_environments().size() == 2);
+    REQUIRE(std::ranges::distance(state.presentation_environments()) == 2);
     REQUIRE(state.upsert_presentation_environment(
         project, environment(environment_id, state.shell_presentation_owner(), "shell-loop")));
-    CHECK(state.presentation_environments().size() == 3);
+    CHECK(std::ranges::distance(state.presentation_environments()) == 3);
 
     noveltea::runtime::RuntimeWorld world(project, state);
     noveltea::runtime::RuntimeCommandGateway gateway(
@@ -851,7 +851,7 @@ TEST_CASE("current Room presentation cleans up per visit while named Room state 
         environment(id<PresentationEnvironmentInstanceId>("room-loop"), named_start, "rain-loop")));
 
     REQUIRE(state.commit_room_entry(project, hall, std::nullopt));
-    CHECK(state.presentation_environments().size() == 1);
+    CHECK(std::ranges::distance(state.presentation_environments()) == 1);
     CHECK_FALSE(state.presentation_owner_is_active(named_start));
     CHECK_FALSE(state.validate_presentation_owner(*first_visit));
 
@@ -860,7 +860,7 @@ TEST_CASE("current Room presentation cleans up per visit while named Room state 
     REQUIRE(second_visit);
     CHECK(second_visit->visit != first_visit->visit);
     CHECK(state.presentation_owner_is_active(named_start));
-    REQUIRE(state.presentation_environments().size() == 1);
+    REQUIRE(std::ranges::distance(state.presentation_environments()) == 1);
     CHECK(state.presentation_environments().front().instance ==
           id<PresentationEnvironmentInstanceId>("room-loop"));
 }
@@ -1028,7 +1028,8 @@ TEST_CASE("presentation target application preserves compatible Layout Mount occ
     auto updated = state.mounted_layouts().front();
     updated.policy.local_order = 17;
     REQUIRE(state.apply_presentation_target(
-        compiled_project, PresentationTargetDraft{.layouts = {std::move(updated)}}));
+        compiled_project, PresentationTargetDraft{.nodes = state.stage_feature_state(),
+                                                  .layouts = {std::move(updated)}}));
     REQUIRE(state.mounted_layouts().size() == 1);
     REQUIRE(state.mounted_layouts().front().occurrence);
     CHECK(*state.mounted_layouts().front().occurrence == occurrence);
@@ -1160,7 +1161,7 @@ TEST_CASE("occurrence Material Parameters enforce binding authority and bounded 
                                              std::nullopt, std::string{"#ffffff"},
                                              compiled::BackgroundFit::Cover, sprite_material}}));
 
-    const MaterialOccurrence background = BackgroundMaterialOccurrence{};
+    const MaterialParameterTarget background = stage_background_material();
     CHECK_FALSE(state.upsert_material_parameter(
         compiled_project,
         DesiredMaterialParameter{owner, background, sprite_material, "u_useTexture", 0.5,
@@ -1183,7 +1184,7 @@ TEST_CASE("occurrence Material Parameters enforce binding authority and bounded 
                 true}));
     }
     const auto bound_instance = id<PostprocessEffectInstanceId>("fx-0");
-    const MaterialOccurrence postprocess = PostprocessMaterialOccurrence{bound_instance};
+    const MaterialParameterTarget postprocess = PostprocessMaterialOccurrence{bound_instance};
     CHECK_FALSE(state.upsert_material_parameter(
         compiled_project, DesiredMaterialParameter{
                               owner, postprocess, postprocess_material, "u_tint", std::nullopt,
@@ -1221,7 +1222,7 @@ TEST_CASE("runtime Material integers enforce the exact float-backed ABI boundary
     REQUIRE(state_result);
     auto state = std::move(state_result).value();
     const PresentationOwner owner{state.session_presentation_owner()};
-    const MaterialOccurrence occurrence = MaterialWideMaterialOccurrence{};
+    const MaterialParameterTarget occurrence = MaterialWideMaterialOccurrence{};
     const auto material = id<MaterialId>("int-material");
 
     REQUIRE(state.upsert_material_parameter(

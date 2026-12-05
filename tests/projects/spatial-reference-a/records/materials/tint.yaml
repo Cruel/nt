@@ -1,0 +1,10 @@
+id: tint
+label: Tint
+data:
+  displayName: Tint
+  base: {kind: preset, preset: engine-2d}
+  shader:
+    fragment: {kind: project, path: shaders/tint.fs.sc}
+  parameters: {}
+  textures: {}
+  preview: {geometry: sprite, background: checker}

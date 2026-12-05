@@ -166,25 +166,24 @@ describe('SceneEditor', () => {
     const project = loadTimelineScene();
     const native = admitNativeRendererCommandFixture(project);
     const actualPatch = window.noveltea.nativeProjectPatch;
-    vi.spyOn(window.noveltea, 'nativeProjectPatch').mockImplementationOnce(async () => ({
-      accepted: false,
-      error: 'Native rejected Scene identity',
-      snapshot: {
-        workingRevision: 0,
-        diskSourceRevision: `sha256:${'0'.repeat(64)}`,
-        source: project,
-        normalized: project,
-        dirtyPatches: [],
-        dirty: false,
-        valid: true,
-        diagnostics: [],
-        inventory: [],
-        recordSnapshots: {},
-      },
-      affectedRecords: [],
-      diagnosticsAdded: [],
-      diagnosticsRemoved: [],
-    }));
+    vi.spyOn(window.noveltea, 'nativeProjectPatch').mockImplementationOnce(
+      async (_id, revision) => ({
+        accepted: false,
+        error: 'Native rejected Scene identity',
+        baseWorkingRevision: revision,
+        workingRevision: revision,
+        affectedSnapshots: {},
+        dirtyOwnerUpdates: {},
+        projectDirty: false,
+        projectValid: true,
+        diagnosticsGeneration: 0,
+        projectDiagnostics: [],
+        graphProof: { graphGeneration: null, graphComplete: false, incompleteOwners: [] },
+        affectedRecords: [],
+        diagnosticsAdded: [],
+        diagnosticsRemoved: [],
+      }),
+    );
     render(<SceneEditor tab={tab} />);
     const id = screen.getByLabelText('Event ID');
     fireEvent.change(id, { target: { value: 'renamed' } });
@@ -269,16 +268,15 @@ describe('SceneEditor', () => {
         return {
           accepted: false,
           error: 'Scene patch rejected',
-          snapshot: {
-            workingRevision: 0,
-            diskSourceRevision: `sha256:${'0'.repeat(64)}`,
-            source: project,
-            normalized: project,
-            dirty: false,
-            valid: true,
-            diagnostics: [],
-            inventory: [],
-          },
+          baseWorkingRevision: args[1],
+          workingRevision: args[1],
+          affectedSnapshots: {},
+          dirtyOwnerUpdates: {},
+          projectDirty: false,
+          projectValid: true,
+          diagnosticsGeneration: 0,
+          projectDiagnostics: [],
+          graphProof: { graphGeneration: null, graphComplete: false, incompleteOwners: [] },
           affectedRecords: [],
           diagnosticsAdded: [],
           diagnosticsRemoved: [],

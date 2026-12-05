@@ -23,7 +23,7 @@ const nativeCreateTemplate = createAuthoringProject({
   name: 'NovelTea Native Creation Template',
 });
 const { layoutDataSchema } = await import('../src/shared/project-schema/authoring-layouts.ts');
-const { authoringCollectionMetadata } =
+const { authoringCollectionKeys, authoringCollectionMetadata } =
   await import('../src/shared/project-schema/authoring-collections.ts');
 const defaultData = Object.fromEntries(
   await Promise.all(
@@ -36,7 +36,10 @@ const defaultData = Object.fromEntries(
       ['layouts', 'authoring-layouts.ts', 'defaultLayoutData'],
       ['maps', 'authoring-maps.ts', 'defaultMapData'],
       ['materials', 'authoring-materials.ts', 'defaultMaterialData'],
+      ['motion-tracks', 'authoring-motion-tracks.ts', 'defaultMotionTrackData'],
       ['rooms', 'authoring-rooms.ts', 'defaultRoomData'],
+      ['stages', 'authoring-spatial.ts', 'defaultStageData'],
+      ['compositions', 'authoring-spatial.ts', 'defaultCompositionData'],
       ['scenes', 'authoring-scenes.ts', 'defaultSceneData'],
       ['scripts', 'authoring-script-modules.ts', 'defaultScriptModuleData'],
       ['tests', 'authoring-tests.ts', 'defaultTestData'],
@@ -66,7 +69,9 @@ const canonicalEntitySources = Object.fromEntries(
         id: 'nt-template-id',
         label: 'NovelTeaTemplateLabel',
         data: makeData(
-          family === 'archetypes' || family === 'variables' ? undefined : 'NovelTeaTemplateLabel',
+          ['archetypes', 'variables', 'stages', 'compositions'].includes(family)
+            ? undefined
+            : 'NovelTeaTemplateLabel',
         ),
       };
       if (['characters', 'rooms', 'interactables'].includes(family)) {
@@ -96,6 +101,13 @@ const canonicalEntitySources = Object.fromEntries(
       ];
     }),
 );
+// Assets use their own import/creation path. All other record collections
+// must support native structural entity operations.
+const missingEntitySources = authoringCollectionKeys.filter(
+  (family) => family !== 'assets' && !Object.hasOwn(canonicalEntitySources, family),
+);
+if (missingEntitySources.length)
+  throw new Error(`Missing native entity source templates: ${missingEntitySources.join(', ')}`);
 const { testSourceStepPayloads, testSourceExpectationPayloads, testSourceValueExpectations } =
   await import('../src/shared/project-schema/test-source-intent.ts');
 const { defaultArchetypeConfiguration } =
@@ -160,6 +172,9 @@ const files = new Map([
       ...contracts,
       sourceDefaults: {
         rooms: sparseRecordYamlSourceDefaults('rooms'),
+        stages: sparseRecordYamlSourceDefaults('stages'),
+        compositions: sparseRecordYamlSourceDefaults('compositions'),
+        'motion-tracks': sparseRecordYamlSourceDefaults('motion-tracks'),
         maps: sparseRecordYamlSourceDefaults('maps'),
         characters: sparseRecordYamlSourceDefaults('characters'),
         archetypes: sparseRecordYamlSourceDefaults('archetypes'),

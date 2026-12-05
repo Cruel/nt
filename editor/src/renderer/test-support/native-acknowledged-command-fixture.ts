@@ -1,32 +1,18 @@
 import { vi } from 'vite-plus/test';
 import type { AuthoringProject } from '../../shared/project-schema/authoring-project';
-import { authoringCollectionKeys } from '../../shared/project-schema/authoring-collections';
+import {
+  authoringCollectionKeys,
+  isAuthoringCollectionKey,
+} from '../../shared/project-schema/authoring-collections';
 import { useCommandStore } from '../commands/command-store';
 import { applyJsonPatch, type JsonPatchOperation } from '../project/json-patch';
 import { getJsonAtPointer, hasJsonAtPointer, parseJsonPointer } from '../project/json-pointer';
 import { toJsonValue, type JsonValue } from '../project/json-value';
 import { useProjectStore } from '../project/project-store';
 import { nativeLocalizationTarget } from '../commands/native-command-execution';
+import { fixturePatchAck } from './patch-ack-fixture';
 
 const defaultSession = '11111111-1111-4111-8111-111111111111';
-const recordFamilies = new Set([
-  'animations',
-  'archetypes',
-  'assets',
-  'characters',
-  'dialogues',
-  'interactables',
-  'interactions',
-  'layouts',
-  'maps',
-  'materials',
-  'rooms',
-  'scenes',
-  'scripts',
-  'tests',
-  'variables',
-  'verbs',
-]);
 
 /** Hold the first native acknowledgment at the IPC boundary while allowing
  * later requests through after it settles. Delayed-input UI tests share this
@@ -101,7 +87,7 @@ export function admitNativeRendererCommandFixture(
       const owner =
         collection === 'localization'
           ? (nativeLocalizationTarget(path)?.owner ?? 'project')
-          : collection && recordFamilies.has(collection) && segments.length > 1
+          : isAuthoringCollectionKey(collection) && segments.length > 1
             ? `${collection}/${segments[1]}`
             : collection === 'traits' || collection === 'editor'
               ? collection
@@ -151,7 +137,33 @@ export function admitNativeRendererCommandFixture(
     document = applyJsonPatch(document, patches).document;
     lastPatchedPaths = patches.map((item) => item.path);
     revision++;
-    return acknowledgments(lastPatchedPaths);
+    const result = acknowledgments(lastPatchedPaths);
+    const owners = [
+      ...new Set(
+        lastPatchedPaths.map((path) => {
+          const segments = parseJsonPointer(path);
+          const collection = segments[0];
+          return collection === 'localization'
+            ? (nativeLocalizationTarget(path)?.owner ?? 'project')
+            : isAuthoringCollectionKey(collection) && segments.length > 1
+              ? `${collection}/${segments[1]}`
+              : collection === 'traits' || collection === 'editor'
+                ? collection
+                : 'project';
+        }),
+      ),
+    ];
+    return fixturePatchAck(
+      {
+        ...result,
+        affectedRecords: owners,
+        snapshot: {
+          ...result.snapshot,
+          dirtyPatches: [],
+        },
+      },
+      expected,
+    );
   });
   const save = vi.fn(
     async (

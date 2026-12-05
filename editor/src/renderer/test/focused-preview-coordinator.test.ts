@@ -3,6 +3,7 @@ import { createAuthoringProject } from '../../shared/project-schema/authoring-pr
 import type {
   AppliedPreviewDocumentResult,
   FocusedRecordPreviewDocument,
+  StageTransformDelta,
 } from '../../shared/focused-preview-contracts';
 import type { EnginePreviewController } from '@/hooks/use-engine-preview';
 import type { PreviewHostLease } from '@/preview/preview-host-pool';
@@ -42,9 +43,9 @@ const appliedResult: AppliedPreviewDocumentResult = {
 vi.mock('@/preview/focused-preview-adapters', () => ({
   canonicalFocusedPreviewInputRevision: () => revision,
   validateFocusedPreviewInputs: (_kind: string, inputs: unknown) => inputs,
-  focusedPreviewAdapterFor: () => ({
+  focusedPreviewAdapterFor: (kind: string) => ({
     topologyDependent: false,
-    owningPath: () => '/rooms/room-a',
+    owningPath: () => (kind === 'stage-preview' ? '/stages/hall' : '/rooms/room-a'),
     build: (input: { projectInstanceId: string; projectRevision: number }) => {
       const override = adapterBuild(input);
       if (override instanceof Promise) return override;
@@ -70,11 +71,15 @@ function createLease(
   applyFocusedEditorDocument: ReturnType<typeof vi.fn>,
   initialCommittedContentKey: string | null = null,
   initialFocusedResult: AppliedPreviewDocumentResult | null = null,
+  applyStageTransformDelta = vi.fn(),
 ) {
   let applySequence = 0;
   let committedContentKey = initialCommittedContentKey;
   let committedFocusedResult = initialFocusedResult;
-  const controller = { applyFocusedEditorDocument } as unknown as EnginePreviewController;
+  const controller = {
+    applyFocusedEditorDocument,
+    applyStageTransformDelta,
+  } as unknown as EnginePreviewController;
   return {
     leaseId: 'lease-one',
     hostId: 'host-one',
@@ -88,10 +93,10 @@ function createLease(
     activeShaderVariant: () => 'glsl-330',
     committedContentKey: () => committedContentKey,
     committedFocusedResult: () => committedFocusedResult,
-    commitContent: (key: string) => {
+    commitContent: (key: string | null) => {
       committedContentKey = key;
     },
-    commitFocusedResult: (result: AppliedPreviewDocumentResult) => {
+    commitFocusedResult: (result: AppliedPreviewDocumentResult | null) => {
       committedFocusedResult = result;
     },
     nextFocusedApplySequence: () => ++applySequence,
@@ -123,6 +128,7 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
     assetId: string,
     generation = 1,
     sourceRevisions: Record<string, string> = {},
+    graphGeneration: number | null = 1,
   ) {
     const room = { kind: 'record' as const, collection: 'rooms', id: 'room-a' };
     const asset = { kind: 'record' as const, collection: 'assets', id: assetId };
@@ -130,9 +136,11 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
       projectSessionId: '11111111-1111-4111-8111-111111111111',
       generation,
       workingRevision: projectRevision,
-      complete: true,
-      incompleteOwners: [],
+      complete: graphGeneration !== null,
+      incompleteOwners: graphGeneration === null ? ['rooms/unrelated'] : [],
       sourceRevisions: { 'project.yaml': `sha256:${'a'.repeat(64)}`, ...sourceRevisions },
+      mode: 'full',
+      graphGeneration: graphGeneration ?? 1,
       textSourceRevisions: {},
       sourceOwners: Object.fromEntries(
         Object.keys(sourceRevisions).map((path) => [path, [`/assets/${path.split('/').pop()}`]]),
@@ -162,8 +170,314 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
       occurrences: [],
       diagnostics: [],
     });
-    return projectNativeGraphForRenderer(graph, 'project-one', projectRevision);
+    return projectNativeGraphForRenderer(graph, 'project-one', projectRevision, {
+      readOnlyScopedPreview: graphGeneration === null,
+    });
   }
+
+  it.each([
+    {
+      name: 'certified direct edit',
+      graphGeneration: 7,
+      paths: ['/stages/hall/data/nodes/0/transform/position/0'],
+      reject: false,
+      delta: true,
+    },
+    {
+      name: 'missing certificate',
+      graphGeneration: null,
+      paths: ['/stages/hall/data/nodes/0/transform'],
+      reject: false,
+      delta: false,
+    },
+    {
+      name: 'advanced graph',
+      graphGeneration: 8,
+      paths: ['/stages/hall/data/nodes/0/transform'],
+      reject: false,
+      delta: false,
+    },
+    {
+      name: 'structural edit',
+      graphGeneration: 7,
+      paths: ['/stages/hall/data/nodes/0'],
+      reject: false,
+      delta: false,
+    },
+    {
+      name: 'native rejection',
+      graphGeneration: 7,
+      paths: ['/stages/hall/data/nodes/0/transform'],
+      reject: true,
+      delta: true,
+    },
+    {
+      name: 'superseded acknowledgment followed by undo to retained content',
+      graphGeneration: 7,
+      paths: ['/stages/hall/data/nodes/0/transform'],
+      reject: false,
+      delta: true,
+      supersede: true,
+    },
+  ])(
+    'uses the correct preview path for $name',
+    async ({ graphGeneration, paths, reject, delta, supersede }) => {
+      const coordinator = new FocusedPreviewFreshnessCoordinator();
+      const project = createAuthoringProject();
+      project.stages.hall = {
+        id: 'hall',
+        label: 'Hall',
+        data: {
+          kind: 'stage',
+          space: 'canvas-2d',
+          nodes: [{ id: 'sprite', transform: { position: [0, 0, 0] } }],
+        },
+      };
+      const stageResult: AppliedPreviewDocumentResult = {
+        disposition: 'applied',
+        projectInstanceId: 'project-one',
+        kind: 'stage-preview',
+        recordId: 'hall',
+        revision,
+        resourceStageGeneration: 1,
+      };
+      const applyFull = vi.fn(async (document: FocusedRecordPreviewDocument) => ({
+        ...stageResult,
+        revision: document.revision,
+      }));
+      const applyDelta = vi.fn(async (update: StageTransformDelta) => {
+        if (reject) throw new Error('stale base');
+        if (supersede && update.baseRevision === revision) {
+          project.stages.hall!.data.nodes[0]!.transform = { position: [0, 0, 0] };
+          submit(3, paths, graphGeneration);
+        }
+        return { ...stageResult, revision: update.nextRevision };
+      });
+      const lease = createLease(applyFull, null, null, applyDelta);
+      adapterBuild.mockImplementationOnce(async () => ({
+        ...focusedDocument,
+        kind: 'stage-preview',
+        recordId: 'hall',
+      }));
+      adapterBuild.mockImplementationOnce(async () => ({
+        ...focusedDocument,
+        kind: 'stage-preview',
+        recordId: 'hall',
+        revision: supersede ? revision : `sha256:${'1'.repeat(64)}`,
+        projectRevision: supersede ? 3 : 2,
+      }));
+      const submit = (
+        projectRevision: number,
+        affectedPaths: string[],
+        certificate?: number | null,
+      ) =>
+        coordinator.submit({
+          project,
+          projectSessionId: '11111111-1111-4111-8111-111111111111',
+          projectInstanceId: 'project-one',
+          projectRevision,
+          affectedPaths,
+          graph: nativeRoomGraph(projectRevision, 'old', projectRevision, {}, certificate),
+          sourceAnalysis: [],
+          root: { kind: 'stage-preview', recordId: 'hall' },
+          inputs: {},
+          lease,
+          prepareOverlayRetirement: () => ({
+            ids: projectRevision === 2 ? ['drag-1'] : [],
+            acknowledge: () => undefined,
+          }),
+        });
+      submit(1, ['/'], 7);
+      await runNextFrame();
+      expect(applyFull).toHaveBeenCalledTimes(1);
+      project.stages.hall!.data.nodes[0]!.transform = { position: [15, 20, 0] };
+      submit(2, paths, graphGeneration);
+      await runNextFrame();
+      if (supersede) {
+        await vi.waitFor(() => expect(applyDelta).toHaveBeenCalledTimes(1));
+        await runNextFrame();
+      }
+      await vi.waitFor(() => {
+        expect(applyDelta).toHaveBeenCalledTimes(supersede ? 2 : delta ? 1 : 0);
+        expect(applyFull).toHaveBeenCalledTimes(delta && !reject ? 1 : 2);
+      });
+      if (delta)
+        expect(applyDelta.mock.calls[0]?.[0]).toMatchObject({
+          baseRevision: revision,
+          retiredOverlayIds: ['drag-1'],
+          transforms: [
+            {
+              nodeAddress: { compositionInstances: [], terminal: ['sprite'] },
+              transform: { position: [15, 20, 0] },
+            },
+          ],
+        });
+      coordinator.dispose();
+      adapterBuild.mockReset();
+    },
+  );
+
+  it.each(['delta', 'full'] as const)(
+    'retires only the dispatched overlay prefix when a newer revision supersedes an in-flight %s',
+    async (firstPath) => {
+      const coordinator = new FocusedPreviewFreshnessCoordinator();
+      const project = createAuthoringProject();
+      project.stages.hall = {
+        id: 'hall',
+        label: 'Hall',
+        data: {
+          kind: 'stage',
+          space: 'canvas-2d',
+          nodes: [{ id: 'sprite', transform: { position: [0, 0, 0] } }],
+        },
+      };
+      const result = {
+        disposition: 'applied' as const,
+        projectInstanceId: 'project-one',
+        kind: 'stage-preview' as const,
+        recordId: 'hall',
+        revision,
+        resourceStageGeneration: 1,
+      };
+      const onApplied = vi.fn();
+      let overlays = ['drag-1', 'drag-2'];
+      let finishFirst!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        finishFirst = resolve;
+      });
+      const nextRevision = `sha256:${'1'.repeat(64)}` as const;
+      const applyFull = vi.fn(async (document: FocusedRecordPreviewDocument) => {
+        if (document.projectRevision === 2) await gate;
+        return { ...result, revision: document.revision };
+      });
+      const applyDelta = vi.fn(async (delta: StageTransformDelta) => {
+        if (delta.baseRevision === revision) await gate;
+        // Model the native prefix check; a double-retired ID is not valid.
+        expect(delta.retiredOverlayIds).toEqual(overlays.slice(0, delta.retiredOverlayIds.length));
+        return { ...result, revision: delta.nextRevision };
+      });
+      const lease = createLease(applyFull, null, null, applyDelta);
+      adapterBuild.mockImplementation(async (input: { projectRevision: number }) => ({
+        ...focusedDocument,
+        kind: 'stage-preview',
+        recordId: 'hall',
+        projectRevision: input.projectRevision,
+        revision: input.projectRevision === 1 ? revision : nextRevision,
+      }));
+      const submit = (n: number, paths: string[]) => {
+        project.stages.hall!.data.nodes[0]!.transform = { position: [n * 10, 0, 0] };
+        coordinator.submit({
+          project,
+          projectSessionId: '11111111-1111-4111-8111-111111111111',
+          projectInstanceId: 'project-one',
+          projectRevision: n,
+          affectedPaths: paths,
+          graph: nativeRoomGraph(n, 'old', n, {}, 7),
+          sourceAnalysis: [],
+          root: { kind: 'stage-preview', recordId: 'hall' },
+          inputs: {},
+          lease,
+          onApplied,
+          prepareOverlayRetirement: (workingRevision) => {
+            const ids = overlays.filter((id) =>
+              id === 'drag-1' ? workingRevision >= 2 : workingRevision >= 3,
+            );
+            return {
+              ids,
+              acknowledge: () => {
+                overlays = overlays.filter((id) => !ids.includes(id));
+              },
+            };
+          },
+        });
+      };
+      const transformPath = '/stages/hall/data/nodes/0/transform';
+      try {
+        submit(1, ['/']);
+        await runNextFrame();
+        submit(2, [firstPath === 'delta' ? transformPath : '/stages/hall/data/nodes/0']);
+        await runNextFrame();
+        await vi.waitFor(() => {
+          expect(firstPath === 'delta' ? applyDelta : applyFull).toHaveBeenCalledTimes(
+            firstPath === 'delta' ? 1 : 2,
+          );
+        });
+        submit(3, [transformPath]);
+        finishFirst();
+        await vi.waitFor(() => expect(overlays).toEqual(['drag-2']));
+        expect(onApplied).toHaveBeenCalledTimes(1);
+        await runNextFrame();
+        await vi.waitFor(() => expect(overlays).toEqual([]));
+        expect(applyFull).toHaveBeenCalledTimes(firstPath === 'delta' ? 1 : 2);
+        expect(applyDelta.mock.calls.at(-1)?.[0].retiredOverlayIds).toEqual(['drag-2']);
+        expect(onApplied).toHaveBeenCalledTimes(2);
+      } finally {
+        coordinator.dispose();
+        adapterBuild.mockReset();
+      }
+    },
+  );
+
+  it('retires coalesced gestures even when their net transform equals the resident document', async () => {
+    const coordinator = new FocusedPreviewFreshnessCoordinator();
+    const project = createAuthoringProject();
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        nodes: [{ id: 'sprite', transform: { position: [0, 0, 0] } }],
+      },
+    };
+    const result = {
+      disposition: 'unchanged' as const,
+      projectInstanceId: 'project-one',
+      kind: 'stage-preview' as const,
+      recordId: 'hall',
+      revision,
+      resourceStageGeneration: 1,
+    };
+    const full = vi.fn(async () => result);
+    const lease = createLease(full);
+    const acknowledge = vi.fn();
+    adapterBuild.mockImplementation(async (input: { projectRevision: number }) => ({
+      ...focusedDocument,
+      kind: 'stage-preview',
+      recordId: 'hall',
+      projectRevision: input.projectRevision,
+    }));
+    const submit = (n: number) =>
+      coordinator.submit({
+        project,
+        projectSessionId: '11111111-1111-4111-8111-111111111111',
+        projectInstanceId: 'project-one',
+        projectRevision: n,
+        affectedPaths: ['/stages/hall/data/nodes/0/transform'],
+        graph: nativeRoomGraph(n, 'old', n, {}, 7),
+        sourceAnalysis: [],
+        root: { kind: 'stage-preview', recordId: 'hall' },
+        inputs: {},
+        lease,
+        prepareOverlayRetirement: () =>
+          n === 3 ? { ids: ['one', 'two'], acknowledge } : undefined,
+      });
+    try {
+      submit(1);
+      await runNextFrame();
+      submit(3);
+      await runNextFrame();
+      await vi.waitFor(() => expect(acknowledge).toHaveBeenCalledTimes(1));
+      expect(full).toHaveBeenCalledTimes(2);
+      expect(full).toHaveBeenLastCalledWith(expect.objectContaining({ revision }), 2, [
+        'one',
+        'two',
+      ]);
+    } finally {
+      coordinator.dispose();
+      adapterBuild.mockReset();
+    }
+  });
 
   it('invalidates native Room closure using both prior and new edges, but not unrelated Assets', async () => {
     const coordinator = new FocusedPreviewFreshnessCoordinator();
@@ -382,7 +696,7 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
   });
 
   it('rejects an equivalent resubmission before rebuilding focused preview content', async () => {
-    const applyFocusedEditorDocument = vi.fn().mockResolvedValue(undefined);
+    const applyFocusedEditorDocument = vi.fn().mockResolvedValue(appliedResult);
     const lease = createLease(applyFocusedEditorDocument);
     const coordinator = new FocusedPreviewFreshnessCoordinator();
     const project = createAuthoringProject();

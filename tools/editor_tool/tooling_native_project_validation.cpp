@@ -1518,8 +1518,6 @@ Json validate(std::string_view request_text)
         const auto effective = Json::parse(validated.snapshot.normalized_json, nullptr, false);
         if (!effective.is_object())
             throw std::runtime_error("Native validation returned no normalized Project.");
-        // The CLI compiler preflight needs only this Project-authoritative fact.
-        // Do not force a second complete shader/runtime preparation for it.
         result["entrypointConfigured"] =
             effective.contains("entrypoint") && !effective.at("entrypoint").is_null();
         // A certified unchanged semantic generation, or a presentation-only
@@ -1904,6 +1902,23 @@ Json validate(std::string_view request_text)
                 result["work"]["shaderOutputProofs"] = 0;
                 result["work"]["materialInterfaceValidations"] = 0;
                 result["work"]["materialInterfaceReuses"] = 0;
+            }
+        }
+        if (request.value("compactValidationResponse", false) &&
+            result["entrypointConfigured"].get<bool>()) {
+            const auto& revisions = *validated.deferred_exact_revisions;
+            const auto has_records = [&](const std::string& prefix) {
+                const auto first = revisions.lower_bound(prefix);
+                return first != revisions.end() && first->first.starts_with(prefix);
+            };
+            if (has_records("records/stages/") || has_records("records/compositions/") ||
+                has_records("records/motion-tracks/")) {
+                const auto prepared = state.session->prepare_complete_working(
+                    state.session->working_revision(), {}, true, true);
+                if (!prepared.accepted)
+                    throw std::runtime_error("Native Stage validation preparation failed: " +
+                                             prepared.error);
+                result["spatialProject"] = Json::parse(prepared.complete_project_json);
             }
         }
         // Bind a successful diagnostic graph to the exact physical generation

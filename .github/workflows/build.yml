@@ -260,12 +260,27 @@ jobs:
             -DNOVELTEA_SHADER_OUTPUT_ROOT="${{ github.workspace }}/build/generated-assets/shaders" \
             '-DNOVELTEA_SHADER_VARIANTS=glsl-330;essl-300;metal' \
             -P "${{ github.workspace }}/cmake/CompileNovelTeaShaders.cmake"
+          cmake \
+            -DNOVELTEA_ENABLE_EDITOR_VIEWPORT=ON \
+            -DNOVELTEA_SHADER_SET=editor \
+            -DNOVELTEA_SHADERC_EXECUTABLE="$SHADERC" \
+            -DNOVELTEA_SHADER_OUTPUT_ROOT="${{ github.workspace }}/build/generated-assets/editor-viewport" \
+            '-DNOVELTEA_SHADER_VARIANTS=glsl-330;essl-300;metal' \
+            -DNOVELTEA_BGFX_SHADER_INCLUDE_DIR="$BGFX_SHADER_INCLUDE" \
+            -P "${{ github.workspace }}/cmake/CompileNovelTeaShaders.cmake"
 
       - name: Upload shader assets
         uses: actions/upload-artifact@v7
         with:
           name: noveltea-shader-assets
           path: build/generated-assets/shaders
+          if-no-files-found: error
+
+      - name: Upload editor viewport shaders separately
+        uses: actions/upload-artifact@v7
+        with:
+          name: noveltea-editor-shader-assets
+          path: build/generated-assets/editor-viewport
           if-no-files-found: error
 
   linux-native-build:
@@ -1119,6 +1134,12 @@ jobs:
         with:
           name: noveltea-shader-assets
           path: build/prebuilt-shader-assets
+
+      - name: Download editor viewport shader assets
+        uses: actions/download-artifact@v7
+        with:
+          name: noveltea-editor-shader-assets
+          path: build/prebuilt-shader-assets/editor-viewport
 
       - name: Verify devtools-off transport and build editor preview
         env:

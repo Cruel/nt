@@ -48,6 +48,87 @@ mandatory leases are diagnostics and publication failures rather than synchronou
 Direct renderer font loading in the sandbox demonstration harness is a tooling-only backend exercise,
 not an `AssetManager` production path.
 
+## Spatial presentation foundation
+
+The bgfx `RenderHost` owns device initialization, reset, frame submission and shutdown,
+screenshot requests, capture targets and asynchronous readback, material resource lifetime,
+and a bounded registry of render surfaces. `Renderer` remains the stable engine-facing
+facade; the private bgfx modules own the following distinct responsibilities:
+
+- `GeometrySubmission` owns built-in geometry programs and quad submission, including
+  ordered merging, grid subdivision, Material binding through the existing binder, and
+  direct Canvas admission, immutable replay packets and reservation renewal. It receives
+  explicit views and clips rather than deciding the world composition schedule.
+- `bgfx_world_mesh` owns the indexed World vertex/index format and mesh submission;
+  it submits through the existing `RenderPassContext` and shares the transient arena.
+- `StageSurfaceExecutor` owns Stage and LayoutSurface producer transactions, queued
+  generation leases, conservative transient-capacity admission, scratch promotion and
+  retained complete samples. It delegates geometry submission without owning another pool.
+- `WorldComposition` owns ordinary World, transition and postprocess surface generations,
+  fixed view routing, raster placement, composition and postprocess clocks. It requests
+  targets and binds declared passes through `RenderHost` and delegates draw geometry.
+
+These are private implementation seams in `noveltea_engine`, not additional production
+libraries or authoring/runtime contracts. The facade retains device lifecycle coordination,
+presentation metrics, scissor state and shader inputs shared with text. No module interprets
+Room or Scene semantics or owns a second publication authority.
+`RenderSurface` is a generation-checked lease, not a bgfx texture or framebuffer index.
+Persistent targets are reused at unchanged extents; release invalidates the lease and
+destroys its backing resources. Targets use RGBA8 with clamp sampling; Canvas surfaces
+are color-only, while World3D producers can explicitly request a color/depth surface with
+a supported depth attachment owned by the same lease. Compositing preserves the existing
+premultiplied-alpha convention. `RenderHost::surface_uv` maps logical top-left UVs to
+the device's render-target origin, including cropped rectangles, without altering alpha.
+`RenderPassContext::set_camera` adapts canonical 3D clip depth to the device convention.
+
+`RenderPassContext` binds a declared surface lease to its producer's view interval, submits
+indexed static or transient geometry, and resolves named material surface samplers. The
+current fixed view schedule declares one logical producer per sampled surface each frame;
+the producer's final view must precede the sampling view. Invalid, recycled, undeclared,
+feedback, and out-of-order samples produce diagnostics. Multi-pass postprocess chains
+declare their dependency graph atomically and allocate distinct intermediate surfaces for
+each producer rather than rewriting one surface within a frame. The planner validates
+acyclic dependencies before accepting the declarations. The legacy UI adapter still receives
+the host-resolved framebuffer at its existing integration boundary.
+Canvas flatten producers submit into scratch targets and promote only after all critical draws
+succeed. A failed sampler, Material, or geometry submission rejects candidate admission; a failed
+live update retains the last complete surface sample rather than publishing partial pixels.
+Static retained world batches skip clock-only rebuilding; resource invalidation and semantic
+changes still reconcile normally. Clock-sensitive animation, media and material commands retain
+the existing realization path.
+
+The pinned pre-refactor performance workload and comparison contract are documented in
+`docs/architecture/certifications/spatial-2d-baseline.md`.
+
+### Stage realization ownership
+
+`StagePresentationBackend` is the sole candidate coordinator, admission and publication
+authority, revision owner and committed input sample selector. The private engine-layer
+`stage_realizers.hpp` seams operate on candidate-owned output or occurrence resources:
+
+- Canvas (`stage_canvas_realizer.cpp`) prepares flattened groups and camera target leases,
+  owns hierarchical painter ordering and composition, updates group clocks and builds
+  output batches from shared Sprite samples.
+- World (`stage_world_realizer.cpp`) lowers projected primitive/billboard attachments into
+  resource requests, prepares color/depth camera passes and builds indexed mesh commands.
+- Sprite (`stage_sprite_realizer.cpp`) prepares occurrence/attachment resources, dormant
+  epochs, raster/video playback, finite motion and track samples, and shared Material
+  uniform binding. Its tick-local `SpriteClockSample` deduplicates shared decoders across
+  retained revisions; output construction borrows those resources rather than owning a
+  second stream. Fixed and disposable preview sampling use the existing candidate leases.
+- LayoutSurface (`stage_layout_surface_realizer.cpp`) prepares one color producer and
+  optional panel Material producer per occurrence, and binds their leases into World mesh
+  commands using the same Sprite Material uniform binder.
+
+The existing `RealizedStageFrame` owns these resources and passes; the realizers cannot
+commit a frame or retain a revision. They receive only the data and services relevant to
+their work, never an Engine/Renderer or mutable publication context. A new World attachment
+can add its request and command realization beside World, reuse the Sprite and LayoutSurface
+seams when applicable, and contribute candidate-owned passes through the existing RenderHost
+contract. It need not alter Canvas painter ordering, revision retention or input admission.
+Backend-neutral evaluation and the Feature Contract dependency graph remain separate and
+authoritative. No new production library or render pass is implied by these seams.
+
 ## Agent Rules
 
 Keep backend-neutral text/layout/state separate from bgfx submission and platform windowing details.

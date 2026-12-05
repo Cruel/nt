@@ -1,3 +1,8 @@
+if(NOVELTEA_ENABLE_EDITOR_VIEWPORT AND
+   CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo|MinSizeRel)$")
+    message(FATAL_ERROR "Release player builds must disable NOVELTEA_ENABLE_EDITOR_VIEWPORT")
+endif()
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Android")
     add_library(noveltea-player SHARED main.cpp)
 elseif(WIN32)

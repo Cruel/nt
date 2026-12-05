@@ -1,4 +1,8 @@
 {
+  "worldViewport": {
+    "transform": "Transform",
+    "groupMoveOnly": "Multiple selection: World Move only; previous tool and orientation restore on single selection."
+  },
   "diagnostics": {
     "observedWorking": "Working state",
     "observedDisk": "Saved disk",
@@ -319,7 +323,18 @@
       "focus": "Focus"
     },
     "world": {
-      "title": "World Hotspots",
+      "title": "Stage",
+      "spatialHit": "Spatial hit",
+      "localPosition": "Local position",
+      "worldPosition": "World position",
+      "rayDistance": "Ray distance",
+      "surfaceNormal": "Surface normal",
+      "nodes": "Stage Nodes ({{count}})",
+      "attachments": "Attachments",
+      "visible": "Visible",
+      "outputs": "Camera outputs ({{count}})",
+      "surface": "Render Surface",
+      "admitsInput": "Admits input",
       "summary": "{{active}} active · {{total}} total",
       "summaryCaptured": "{{active}} active · {{total}} total · captured",
       "underPointer": "Under pointer",
@@ -1091,6 +1106,11 @@
     "title": "Command Palette"
   },
   "preview": {
+    "playhead": {
+      "live": "Live",
+      "scrub": "Scrub",
+      "time": "Preview time in milliseconds"
+    },
     "checkpointStatus": {
       "barriers": "Barriers",
       "duration": {

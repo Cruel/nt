@@ -162,6 +162,11 @@ Object.defineProperty(window, 'noveltea', {
       origin: 'http://127.0.0.1:5000',
       sessionToken: 'test-token',
     }),
+    getBuiltinPreviewSession: vi.fn().mockResolvedValue({
+      url: 'http://localhost:5000/?sessionToken=builtin-token&builtin=viewport-demo',
+      origin: 'http://localhost:5000',
+      sessionToken: 'builtin-token',
+    }),
     reloadEnginePreview: vi.fn().mockResolvedValue({
       url: 'http://127.0.0.1:5001/?sessionToken=test-token-2',
       origin: 'http://127.0.0.1:5001',

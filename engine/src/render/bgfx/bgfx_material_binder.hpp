@@ -3,6 +3,7 @@
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/render/material.hpp"
 #include "noveltea/render/quad_batch.hpp"
+#include "noveltea/render/render_surface.hpp"
 #include "noveltea/render/shader_manifest.hpp"
 #include "render/bgfx/bgfx_shader_program_cache.hpp"
 
@@ -33,6 +34,36 @@ struct ResolvedDrawTexture {
     MaterialTextureSampler sampler = MaterialTextureSampler::ClampLinear;
 };
 
+// A complete binding packet can be prepared without touching encoder state.
+// The Stage frame owns the resource leases for the recorded handles.
+struct PreparedMaterialBindings {
+    struct Uniform {
+        bgfx::UniformHandle handle;
+        std::array<float, 4> value;
+    };
+    struct Sampler {
+        std::uint8_t stage;
+        bgfx::UniformHandle handle;
+        bgfx::TextureHandle texture;
+        std::uint32_t flags;
+    };
+    std::vector<Uniform> uniforms;
+    std::vector<Sampler> samplers;
+    // Keep the exact resolved program and custom sampler resources resident
+    // even if the publication lookup scope changes before a replay.
+    std::optional<assets::AssetLease<assets::MaterialAsset>> material_lease;
+    std::optional<assets::AssetLease<assets::ShaderProgramAsset>> program_lease;
+    std::vector<assets::AssetLease<assets::TextureAsset>> texture_leases;
+
+    void bind() const
+    {
+        for (const auto& uniform : uniforms)
+            bgfx::setUniform(uniform.handle, uniform.value.data());
+        for (const auto& sampler : samplers)
+            bgfx::setTexture(sampler.stage, sampler.handle, sampler.texture, sampler.flags);
+    }
+};
+
 [[nodiscard]] ResolvedDrawTexture
 resolve_renderer_draw_texture(const QuadCommand* command, bgfx::TextureHandle neutral_texture,
                               const MaterialTextureAssignment* assignment = nullptr) noexcept;
@@ -52,7 +83,13 @@ struct BgfxMaterialBindInputs {
     MaterialTextureSampler hotspot_image_sampler = MaterialTextureSampler::ClampLinear;
     bgfx::TextureHandle hotspot_mask = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle postprocess_source = BGFX_INVALID_HANDLE;
+    struct SurfaceSampler {
+        std::string_view name;
+        bgfx::TextureHandle texture;
+    };
+    std::span<const SurfaceSampler> surface_samplers{};
     uint8_t first_texture_stage = 0;
+    PreparedMaterialBindings* prepared = nullptr;
 };
 
 struct BgfxMaterialBindResult {
@@ -105,7 +142,8 @@ private:
     [[nodiscard]] bgfx::UniformHandle sampler_handle(std::string_view name);
     [[nodiscard]] bgfx::TextureHandle
     texture_for_source(std::string_view source, MaterialTextureSampler sampler,
-                       std::vector<ShaderProgramDiagnostic>* diagnostics);
+                       std::vector<ShaderProgramDiagnostic>* diagnostics,
+                       PreparedMaterialBindings* prepared);
     [[nodiscard]] BgfxMaterialBindResult
     bind_resolved_material(const MaterialId& material_id, const MaterialDefinition& material,
                            const ShaderProgramResolution& resolution, bgfx::ProgramHandle program,

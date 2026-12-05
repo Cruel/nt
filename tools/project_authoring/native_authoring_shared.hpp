@@ -18,4 +18,5 @@ lower_shared_authoring_project(const nlohmann::json& admitted_project,
 [[nodiscard]] nlohmann::json effective_room_authoring_data(const nlohmann::json& project,
                                                            const std::string& id, bool archetype);
 [[nodiscard]] nlohmann::json lower_subject_selector(const nlohmann::json& selector);
+[[nodiscard]] nlohmann::json lower_spatial_authoring_project(const nlohmann::json& project);
 } // namespace noveltea::cli

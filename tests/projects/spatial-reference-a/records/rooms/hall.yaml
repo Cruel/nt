@@ -1,0 +1,23 @@
+id: hall
+label: Room hall
+archetype: null
+archetypeOverrides: {}
+traits: []
+localProperties: []
+data:
+  displayName: Room hall
+  presentationSpace:
+    size:
+      width: 1920
+      height: 1080
+    defaultView:
+      center:
+        x: 960
+        "y": 540
+  stages:
+    - {slotId: canvas, stage: layered}
+  exits:
+    - id: pan
+      label: Pan and zoom
+      direction: east
+      target: hall-pan

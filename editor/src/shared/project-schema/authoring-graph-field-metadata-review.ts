@@ -140,6 +140,12 @@ const REVIEWED_FIELD_EFFECT_CODES =
   'oonnsssssssssovssnoonoonnnnnnoyop';
 
 const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = Object.freeze([
+  // Spatial record identity and all descendants contribute to the immutable
+  // Stage/Composition dependency graph; changing a Room mount changes its roots.
+  [/^\/(?:stages|compositions|motion-tracks)\/\*\/id$/, SYMBOL],
+  [/^\/(?:stages|compositions|motion-tracks)\/\*\/(?:label|description)$/, NONE],
+  [/^\/(?:stages|compositions|motion-tracks)\/\*\//, OWNER],
+  [/^\/rooms\/\*\/data\/stages\//, OWNER],
   // #197 replaces detached localization catalogs with canonical Message identity, locale policy,
   // and sparse target storage. Default locale preserves its prior reviewed slot; the replacement
   // leaves all participate in localization reverse impact without shifting unrelated legacy effects.
@@ -345,6 +351,14 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
     /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:target|parameters)(?:\/|$)|^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:parameter|easing|clock|scope|order)$|^\/scenes\/\*\/data\/(?:steps|events)\/\*\/value\/(?:\*|r|g|b|a)$/,
     OWNER,
   ],
+  // #679 adds the canonical `stage-motion` Scene cue (`ambient` / `once`) at the preserved
+  // authoring schema version. Mode, persistence, playback rate, await, and track ref leaves
+  // all affect the owning Scene's compiled presentation program and dependency graph.
+  [
+    /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:mode|persistence|playbackRate|await)$|^\/scenes\/\*\/data\/(?:steps|events)\/\*\/track(?:\/|$)/,
+    OWNER,
+  ],
+  [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:set|clear|resetAll)(?:\/|$)/, OWNER],
   // #91 replaces the provisional Character pose/expression sprite pair with named Presentation
   // Profiles, ordered Layers, profile-local Poses, semantic Expression overrides, and optional
   // Appearance at the preserved authoring schema version. These fields all contribute to the
@@ -1182,6 +1196,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     assets: '9fba5e0e',
     bootstrapModule: 'd01eb484',
     characters: '1351f59a',
+    compositions: '669e334e',
     dialogues: 'd2acb251',
     entrypoint: 'a61673d4',
     export: 'b86d4c62',
@@ -1193,13 +1208,15 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     localization: '3cedd4cb',
     maps: '3c378ed1',
     materials: 'ebb95c76',
+    'motion-tracks': '9928c07d',
     prefetchHints: 'b985056c',
     project: 'da3be83d',
-    rooms: '8508e63f',
-    scenes: 'eaa68340',
+    rooms: 'b220f0ba',
+    scenes: 'e4b47ca3',
     schema: '63fb9bb9',
     scripts: 'c85b2d0d',
     settings: 'f5056147',
+    stages: '427483e1',
     tests: '2e161d16',
     traits: '371bbceb',
     undefinedInteractionProgram: 'da7c64b8',

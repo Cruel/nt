@@ -2,6 +2,7 @@
 
 #include "host/preview_host.hpp"
 #include "noveltea/preview_bridge.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -196,6 +197,7 @@ nlohmann::json encode_preview_debug_snapshot(const runtime::RuntimePublication& 
 {
     const auto& view = publication.gameplay_ui;
     const auto& presentation = publication.presentation;
+    const auto counts = core::stage_semantic_counts(presentation.stages.get());
     const auto* checkpoint = published_checkpoint(publication);
     nlohmann::json choices = nlohmann::json::array();
     nlohmann::json dialogue_stage_slots = nlohmann::json::array();
@@ -448,10 +450,10 @@ nlohmann::json encode_preview_debug_snapshot(const runtime::RuntimePublication& 
          {{"revision", publication.revision.number()},
           {"presentationRevision", presentation.revision.number()},
           {"observationCount", publication.observations.values.size()},
-          {"actorCount", presentation.actors.size()},
-          {"interactableCount", presentation.interactables.size()},
-          {"propCount", presentation.props.size()},
-          {"environmentCount", presentation.environments.size()},
+          {"actorCount", counts.characters},
+          {"interactableCount", counts.interactables},
+          {"propCount", counts.props},
+          {"environmentCount", counts.environments},
           {"layoutCount", presentation.layouts.size()},
           {"desiredAudioCount", presentation.desired_audio.size()},
           {"gameplayInstances", std::move(gameplay_instances)}}},

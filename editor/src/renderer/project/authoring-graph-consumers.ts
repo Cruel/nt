@@ -15,6 +15,7 @@ import {
   nativeGraphUsages,
 } from '../../main/services/native-semantic-graph-queries';
 import type { NativeRendererGraphSnapshot } from './native-authoring-graph-projection';
+import { serializeAuthoringDependencyNodeKey } from '../../shared/authoring-graph-queries';
 
 export interface SemanticGraphUsage {
   edgeId: string;
@@ -38,10 +39,6 @@ export type GraphCommandPreflight =
     }
   | { kind: 'blocked'; reason: string; usages: readonly SemanticGraphUsage[] };
 
-function keyEquals(left: AuthoringDependencyNodeKey, right: AuthoringDependencyNodeKey): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
-}
-
 function targetKey(target: ReferenceTarget): AuthoringDependencyNodeKey {
   return { kind: 'record', collection: target.collection, id: target.id };
 }
@@ -53,16 +50,8 @@ function roleLabel(role: AuthoringDependencyEdge['role']): string {
     .join(' ');
 }
 
-function readonlyMapValues<K, V>(map: ReadonlyMap<K, V>): V[] {
-  const values: V[] = [];
-  for (const [, value] of map) values.push(value);
-  return values;
-}
-
 function nodeLabel(snapshot: AuthoringDependencyGraphSnapshot, key: AuthoringDependencyNodeKey) {
-  const node = readonlyMapValues(snapshot.graph.nodesByKey).find((candidate) =>
-    keyEquals(candidate.key, key),
-  );
+  const node = snapshot.graph.nodesByKey.get(serializeAuthoringDependencyNodeKey(key));
   if (node) return node.label;
   if (key.kind === 'nested') return `${key.ownerId} · ${key.family} · ${key.id}`;
   if (key.kind === 'record') return `${key.collection.slice(0, -1)} · ${key.id}`;
@@ -111,8 +100,10 @@ export function semanticUsagesForTarget(
   target: ReferenceTarget | AuthoringDependencyNodeKey,
 ): readonly SemanticGraphUsage[] {
   const key = 'collection' in target ? targetKey(target) : target;
-  const usages = readonlyMapValues(snapshot.graph.edgesById)
-    .filter((edge) => keyEquals(edge.target, key))
+  const usages = (
+    snapshot.graph.incomingEdgeIdsByNodeKey.get(serializeAuthoringDependencyNodeKey(key)) ?? []
+  )
+    .map((id) => snapshot.graph.edgesById.get(id)!)
     .map((edge) => {
       const sourceLocation = occurrenceLocation(edge);
       const occurrence = occurrenceEvidence(edge);
@@ -151,7 +142,11 @@ export function semanticUsagesForTarget(
     });
   return Object.freeze(
     usages.sort(
-      (a, b) => a.sourcePath.localeCompare(b.sourcePath) || a.edgeId.localeCompare(b.edgeId),
+      (a, b) =>
+        a.sourcePath.localeCompare(b.sourcePath) ||
+        (a.sourceLocation?.line ?? 0) - (b.sourceLocation?.line ?? 0) ||
+        (a.sourceLocation?.column ?? 0) - (b.sourceLocation?.column ?? 0) ||
+        a.edgeId.localeCompare(b.edgeId),
     ),
   );
 }

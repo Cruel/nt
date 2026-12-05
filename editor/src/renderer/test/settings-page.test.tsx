@@ -156,6 +156,33 @@ describe('SettingsPage code editor theme selector', () => {
     expect(deleteButton.querySelector('svg')).toHaveClass('lucide-trash-2');
   });
 
+  it('edits 3D viewport preferences without a project and keeps diagnostics transient', async () => {
+    await renderSettingsPage();
+    selectSettingsCategory('3D Viewport');
+    const section = document.querySelector(
+      '[data-workbench-anchor="settings.viewport3d"]',
+    ) as HTMLElement;
+    const viewport = within(section);
+    expect(viewport.getByRole('slider', { name: 'Gizmo size' })).toHaveValue('80');
+    fireEvent.change(viewport.getByRole('slider', { name: 'Gizmo size' }), {
+      target: { value: '100' },
+    });
+    expect(usePreferencesStore.getState().worldViewportStyle.gizmoSize).toBe(100);
+    fireEvent.click(viewport.getByRole('radio', { name: 'Silhouette' }));
+    expect(viewport.getByRole('checkbox', { name: 'Show occluded bounds edges' })).toBeDisabled();
+    fireEvent.click(viewport.getByRole('checkbox', { name: 'Show hit regions' }));
+    expect(viewport.getByRole('checkbox', { name: 'Show hit regions' })).toBeChecked();
+    fireEvent.click(viewport.getByRole('button', { name: 'Restore defaults' }));
+    expect(usePreferencesStore.getState().worldViewportStyle).toMatchObject({
+      gizmoSize: 80,
+      selectionStyle: 'both',
+    });
+    expect(viewport.getByRole('checkbox', { name: 'Show hit regions' })).toBeChecked();
+    selectSettingsCategory('Appearance');
+    selectSettingsCategory('3D Viewport');
+    expect(screen.getByRole('checkbox', { name: 'Show hit regions' })).not.toBeChecked();
+  });
+
   it('shows template install validation diagnostics instead of silently failing', async () => {
     vi.mocked(window.noveltea.installPlayerTemplate).mockResolvedValueOnce({
       success: false,
@@ -242,6 +269,14 @@ describe('SettingsPage code editor theme selector', () => {
 
     expect(screen.getByRole('button', { name: 'ComfyUI' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('switch', { name: 'Enable ComfyUI integration' })).toBeInTheDocument();
+    act(() => {
+      invokeWorkbenchTargetHandler('tab:settings', { id: 'settings.viewport3d', requestId: 2 });
+    });
+    expect(screen.getByRole('button', { name: '3D Viewport' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(screen.getByRole('slider', { name: 'Gizmo size' })).toBeInTheDocument();
   });
 
   it('edits bounded Terminal preferences and validates typed fallback directories', async () => {

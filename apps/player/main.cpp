@@ -13,13 +13,16 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cctype>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <optional>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -39,6 +42,93 @@ extern "C" void noveltea_web_report_loading_progress(std::uint32_t operation, st
 #endif
 
 namespace {
+
+#if !defined(NDEBUG) && !defined(__EMSCRIPTEN__) && !defined(SDL_PLATFORM_ANDROID)
+struct SmokePointerEvent {
+    std::uint32_t frame;
+    std::string action;
+    int x;
+    int y;
+};
+
+struct SmokeStagePosition {
+    std::uint32_t frame;
+    std::string stage;
+    std::string node;
+    noveltea::Vec3 position;
+};
+
+std::optional<std::vector<SmokeStagePosition>> read_smoke_stage_positions(const char* path,
+                                                                          std::uint32_t limit)
+{
+    std::vector<SmokeStagePosition> events;
+    if (!path || !*path)
+        return events;
+    std::ifstream stream(path);
+    if (!stream)
+        return std::nullopt;
+    std::string line;
+    while (std::getline(stream, line)) {
+        SmokeStagePosition event{};
+        std::istringstream row(line);
+        std::string extra;
+        if (!(row >> event.frame >> event.stage >> event.node >> event.position.x >>
+              event.position.y >> event.position.z) ||
+            row >> extra || event.frame == 0 || event.frame >= limit ||
+            (!events.empty() && event.frame < events.back().frame) ||
+            !std::isfinite(event.position.x) || !std::isfinite(event.position.y) ||
+            !std::isfinite(event.position.z))
+            return std::nullopt;
+        events.push_back(std::move(event));
+    }
+    return stream.eof() ? std::optional{std::move(events)} : std::nullopt;
+}
+
+// Input witnesses traverse the normal SDL queue, host input routing and
+// runtime dispatch. They must not call the picking or layout internals.
+std::optional<std::vector<SmokePointerEvent>> read_smoke_pointer_events(const char* path,
+                                                                        std::uint32_t limit)
+{
+    std::vector<SmokePointerEvent> events;
+    if (!path || !*path)
+        return events;
+    std::ifstream stream(path);
+    if (!stream)
+        return std::nullopt;
+    std::string line;
+    while (std::getline(stream, line)) {
+        SmokePointerEvent event{};
+        std::istringstream row(line);
+        std::string extra;
+        if (!(row >> event.frame >> event.action >> event.x >> event.y) || row >> extra ||
+            event.frame == 0 || event.frame >= limit ||
+            (!events.empty() && event.frame < events.back().frame) || event.x < 0 || event.y < 0 ||
+            (event.action != "move" && event.action != "down" && event.action != "up"))
+            return std::nullopt;
+        events.push_back(std::move(event));
+    }
+    return stream.eof() ? std::optional{std::move(events)} : std::nullopt;
+}
+
+bool push_smoke_pointer_event(const SmokePointerEvent& event)
+{
+    SDL_Event input{};
+    if (event.action == "move") {
+        input.type = SDL_EVENT_MOUSE_MOTION;
+        input.motion.x = static_cast<float>(event.x);
+        input.motion.y = static_cast<float>(event.y);
+    } else {
+        input.type =
+            event.action == "down" ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        input.button.button = SDL_BUTTON_LEFT;
+        input.button.down = event.action == "down";
+        input.button.clicks = 1;
+        input.button.x = static_cast<float>(event.x);
+        input.button.y = static_cast<float>(event.y);
+    }
+    return SDL_PushEvent(&input);
+}
+#endif
 
 #if !defined(SDL_PLATFORM_ANDROID)
 // Reachability depends on platform and NDEBUG; web release builds compile none of its call sites.
@@ -360,7 +450,11 @@ int fail_startup(const noveltea::core::PlayerBootstrapResult& result)
         const auto* category = noveltea::core::player_bootstrap_error_name(diagnostic.category);
         std::fprintf(stderr, "[player:%s] %s: %s\n", category, diagnostic.path.c_str(),
                      diagnostic.message.c_str());
-        message += "[" + std::string(category) + "] " + diagnostic.message + "\n";
+        message.push_back('[');
+        message += category;
+        message += "] ";
+        message += diagnostic.message;
+        message.push_back('\n');
     }
 #if defined(__EMSCRIPTEN__)
     if (!result.diagnostics.empty()) {
@@ -388,6 +482,7 @@ int main(int argc, char** argv)
 {
     std::filesystem::path path;
     noveltea::core::PlayerBootstrapResult bootstrap;
+    const auto compiled_features = noveltea::core::player_compiled_features();
 #if defined(SDL_PLATFORM_ANDROID)
     (void)argc;
     (void)argv;
@@ -406,7 +501,7 @@ int main(int argc, char** argv)
     }
     auto materialized = noveltea::core::materialize_packaged_player(
         app_roots / "bootstrap", "noveltea/bootstrap", read_packaged_asset,
-        supported_player_capabilities());
+        supported_player_capabilities(), compiled_features);
     bootstrap = std::move(materialized.bootstrap);
     path = std::move(materialized.config_path);
 #else
@@ -432,10 +527,11 @@ int main(int argc, char** argv)
             reinterpret_cast<const std::byte*>(g_web_package_bytes->data()),
             g_web_package_bytes->size());
         bootstrap = noveltea::core::verify_player_config_and_package_view(
-            config_text, package_span, supported_player_capabilities());
+            config_text, package_span, supported_player_capabilities(), compiled_features);
     }
 #else
-    bootstrap = noveltea::core::load_and_verify_player(path, supported_player_capabilities());
+    bootstrap = noveltea::core::load_and_verify_player(path, supported_player_capabilities(),
+                                                       compiled_features);
 #endif
 #endif
     if (!bootstrap.success())
@@ -520,6 +616,37 @@ int main(int argc, char** argv)
     if (const char* frames = std::getenv("NOVELTEA_PLAYER_SMOKE_FRAMES")) {
         player_tooling.frame_limit = static_cast<std::uint32_t>(std::strtoul(frames, nullptr, 10));
     }
+#if !defined(__EMSCRIPTEN__) && !defined(SDL_PLATFORM_ANDROID)
+    const char* smoke_screenshot = std::getenv("NOVELTEA_PLAYER_SMOKE_SCREENSHOT");
+    const char* smoke_pointer_path = std::getenv("NOVELTEA_PLAYER_SMOKE_POINTERS");
+    const auto smoke_pointers =
+        read_smoke_pointer_events(smoke_pointer_path, player_tooling.frame_limit);
+    const char* smoke_stage_path = std::getenv("NOVELTEA_PLAYER_SMOKE_STAGE_POSITIONS");
+    const auto smoke_positions =
+        read_smoke_stage_positions(smoke_stage_path, player_tooling.frame_limit);
+    if (!smoke_pointers || (smoke_pointer_path && (!smoke_screenshot || !*smoke_screenshot))) {
+        std::fprintf(stderr, "[player] invalid smoke pointer schedule\n");
+        return 2;
+    }
+    if (!smoke_positions || (smoke_stage_path && (!smoke_screenshot || !*smoke_screenshot))) {
+        std::fprintf(stderr, "[player] invalid smoke Stage position schedule\n");
+        return 2;
+    }
+    if (smoke_screenshot && *smoke_screenshot && player_tooling.frame_limit == 0) {
+        std::fprintf(stderr, "[player] smoke screenshot requires a nonzero frame limit\n");
+        return 2;
+    }
+    if (smoke_screenshot && *smoke_screenshot) {
+        std::error_code screenshot_error;
+        if (std::filesystem::exists(smoke_screenshot, screenshot_error) || screenshot_error) {
+            std::fprintf(stderr, "[player] smoke screenshot requires a fresh output path\n");
+            return 2;
+        }
+        player_tooling.fixed_delta_seconds = 1.0 / 60.0;
+        player_tooling.enable_debug_ui = false;
+        player_tooling.fps_cap = 0;
+    }
+#endif
 #endif
     const bool initialized =
         noveltea::EngineTooling::initialize(*engine, platform, engine_config, player_tooling);
@@ -550,6 +677,56 @@ int main(int argc, char** argv)
     emscripten_set_main_loop_arg(web_main_loop, state, 0, true);
     return 0;
 #else
+#if !defined(NDEBUG) && !defined(SDL_PLATFORM_ANDROID)
+    if (smoke_screenshot && *smoke_screenshot) {
+        std::uint32_t frame = 0;
+        std::size_t next_pointer = 0;
+        std::size_t next_position = 0;
+        bool requested = false;
+        while (engine->is_running()) {
+            ++frame;
+            while (next_position < smoke_positions->size() &&
+                   (*smoke_positions)[next_position].frame == frame) {
+                const auto& sample = (*smoke_positions)[next_position++];
+                if (!noveltea::EngineTooling::queue_smoke_stage_position(
+                        *engine, sample.stage, sample.node, sample.position)) {
+                    std::fprintf(stderr, "[player] smoke Stage position rejected at frame %u\n",
+                                 frame);
+                    engine->shutdown();
+                    return 4;
+                }
+            }
+            while (next_pointer < smoke_pointers->size() &&
+                   (*smoke_pointers)[next_pointer].frame == frame) {
+                if (!push_smoke_pointer_event((*smoke_pointers)[next_pointer++])) {
+                    std::fprintf(stderr, "[player] smoke pointer injection failed\n");
+                    engine->shutdown();
+                    return 4;
+                }
+            }
+            if (!requested && frame >= player_tooling.frame_limit) {
+                requested = noveltea::EngineTooling::request_screenshot(*engine, smoke_screenshot);
+                if (!requested) {
+                    std::fprintf(stderr, "[player] smoke screenshot request was rejected\n");
+                    engine->shutdown();
+                    return 4;
+                }
+            }
+            engine->tick();
+            if (smoke_pointer_path && frame == player_tooling.frame_limit)
+                std::fprintf(stderr, "NOVELTEA_SMOKE_CURSOR_VISIBLE=%d\n",
+                             SDL_CursorVisible() ? 1 : 0);
+            if (smoke_stage_path && frame == player_tooling.frame_limit)
+                std::fprintf(stderr, "NOVELTEA_SMOKE_STAGE_POSITIONS_QUEUED=%zu\n", next_position);
+        }
+        engine->shutdown();
+        if (!requested || !std::filesystem::is_regular_file(smoke_screenshot, error) || error) {
+            std::fprintf(stderr, "[player] smoke screenshot was not written\n");
+            return 4;
+        }
+        return 0;
+    }
+#endif
     const int result = engine->run();
     engine->shutdown();
     return result;

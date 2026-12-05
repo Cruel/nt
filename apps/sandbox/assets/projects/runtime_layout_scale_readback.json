@@ -1,7 +1,7 @@
 {
   "schema": "noveltea.compiled.project",
   "schemaVersion": 1,
-  "saveContract": "sc1:de1e3725769ba83f2b235bd5d3cfe2e3",
+  "saveContract": "sc2:de1e3725769ba83f2b235bd5d3cfe2e3",
   "project": {
     "id": "runtime-layout-scale-readback",
     "name": "Runtime Layout Scale Readback",

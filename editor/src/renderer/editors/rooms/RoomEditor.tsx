@@ -100,6 +100,7 @@ import { RoomCollectionMaterial } from '@/editors/rooms/RoomCollectionMaterial';
 import { RoomAnchors, RoomNamedCameraViews } from '@/editors/rooms/RoomCameraCollections';
 import { toJsonValue } from '@/project/json-value';
 import { RoomCompositionPane } from '@/editors/rooms/RoomCompositionPane';
+import { RoomStageMounts } from '@/editors/rooms/RoomStageMounts';
 import type { AuthoringEditorProject } from '@/editors/interactions/InteractionProgramEditor';
 import { ProjectFieldError } from '@/commands/use-project-field';
 import {
@@ -3466,6 +3467,7 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
               <Label>Description</Label>
               <RoomDescriptionField roomId={roomId} tabId={tab.id} value={data.description} />
             </div>
+            {roomId && <RoomStageMounts key={roomId} roomId={roomId} data={data} />}
             <div data-workbench-anchor="room.background" className="space-y-3">
               <EditorSectionHeading title="Background" />
               <div className="grid items-start gap-4 @5xl:grid-cols-[minmax(0,1fr)_400px]">

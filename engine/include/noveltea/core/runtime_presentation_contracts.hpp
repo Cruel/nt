@@ -5,12 +5,15 @@
 
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <variant>
 #include <vector>
 
 namespace noveltea::core {
+
+struct StageSnapshot;
 
 enum class PresentationRuntimeMode : std::uint8_t {
     Room,
@@ -31,123 +34,10 @@ struct PresentationMaterialTextureBinding {
     bool operator==(const PresentationMaterialTextureBinding&) const = default;
 };
 
-struct PresentationBackground {
-    std::optional<PresentationOwner> material_owner;
-    std::optional<PropertyOwnerRef> material_property_owner;
-    std::optional<AssetId> asset;
-    std::optional<std::string> color;
-    compiled::BackgroundFit fit = compiled::BackgroundFit::Cover;
-    std::optional<MaterialId> material;
-    std::vector<compiled::MaterialApplicationParameterOverride> material_parameters;
-    std::vector<PresentationMaterialTextureOverride> material_texture_overrides;
-    bool operator==(const PresentationBackground&) const = default;
-};
-
 struct PresentationCamera {
     compiled::WorldPresentationSpace space;
     compiled::CameraView view;
     bool operator==(const PresentationCamera&) const = default;
-};
-
-struct PresentationActorLayer {
-    CharacterPresentationLayerId id;
-    std::optional<std::string> role;
-    std::optional<compiled::Visual> visual;
-    std::optional<MaterialId> material;
-    std::vector<compiled::MaterialApplicationParameterOverride> material_parameters;
-    std::vector<PresentationMaterialTextureOverride> material_texture_overrides;
-    compiled::Vector2 anchor;
-    compiled::Vector2 offset;
-    double scale = 1.0;
-    bool visible = true;
-    bool operator==(const PresentationActorLayer&) const = default;
-};
-
-struct PresentationActor {
-    ActorPresentationKey key;
-    std::optional<PresentationOwner> material_owner;
-    CharacterId character;
-    CharacterPresentationProfileId profile;
-    CharacterPoseId pose;
-    CharacterExpressionId expression;
-    std::optional<CharacterAppearanceId> appearance;
-    std::optional<compiled::CharacterIdle> idle;
-    std::vector<compiled::CharacterAnimationClip> animation_clips;
-    compiled::CharacterAutomaticAnimations automatic_animations;
-    std::vector<PresentationActorLayer> layers;
-    ActorLogicalPlacement placement;
-    std::optional<compiled::RoomPlacementRef> room_placement;
-    std::optional<compiled::NormalizedRect> room_bounds;
-    PresentationPlane plane = PresentationPlane::WorldContent;
-    std::int32_t order = 0;
-    bool enabled = true;
-    bool visible = false;
-    bool presentation_complete = true;
-    bool speaking = false;
-    bool operator==(const PresentationActor&) const = default;
-};
-
-struct PresentationInteractable {
-    InteractableInstanceId interactable;
-    compiled::RoomPlacementRef placement;
-    compiled::NormalizedRect bounds;
-    std::optional<compiled::Visual> visual;
-    std::optional<MaterialId> material;
-    std::optional<PresentationOwner> material_owner;
-    std::vector<PresentationMaterialTextureOverride> material_texture_overrides;
-    PresentationPlane plane = PresentationPlane::WorldContent;
-    std::int32_t order = 0;
-    bool enabled = true;
-    bool visible = true;
-    std::optional<ResolvedRoomInteractableOccurrenceId> occurrence = std::nullopt;
-    bool operator==(const PresentationInteractable&) const = default;
-};
-
-struct RoomPropPresentationKey {
-    RoomId room;
-    RoomPropId prop;
-    auto operator<=>(const RoomPropPresentationKey&) const = default;
-};
-struct ScopedPropPresentationKey {
-    PresentationPropInstanceId instance;
-    auto operator<=>(const ScopedPropPresentationKey&) const = default;
-};
-using PresentationPropKey = std::variant<RoomPropPresentationKey, ScopedPropPresentationKey>;
-
-struct PresentationProp {
-    PresentationPropKey key;
-    PresentationOwner owner;
-    std::optional<PropertyOwnerRef> material_property_owner;
-    std::optional<AssetId> asset;
-    std::optional<MaterialId> material;
-    std::vector<compiled::MaterialApplicationParameterOverride> material_parameters;
-    std::vector<PresentationMaterialTextureOverride> material_texture_overrides;
-    std::optional<compiled::RoomPlacementRef> placement;
-    compiled::NormalizedRect bounds;
-    PresentationPlane plane = PresentationPlane::WorldContent;
-    std::int32_t order = 0;
-    bool visible = true;
-    bool operator==(const PresentationProp&) const = default;
-};
-
-struct PresentationEnvironment {
-    PresentationEnvironmentInstanceId instance;
-    PresentationOwner owner;
-    std::optional<PropertyOwnerRef> material_property_owner;
-    PresentationEnvironmentStopKey stop_key;
-    std::optional<AssetId> asset;
-    std::optional<compiled::Visual> visual;
-    MaterialId material;
-    std::vector<compiled::MaterialApplicationParameterOverride> material_parameters;
-    std::vector<PresentationMaterialTextureOverride> material_texture_overrides;
-    compiled::NormalizedRect bounds{0.0, 0.0, 1.0, 1.0};
-    PresentationPlane plane = PresentationPlane::WorldContent;
-    std::int32_t order = 0;
-    LayoutClockDomain clock = LayoutClockDomain::Gameplay;
-    compiled::Vector2 scroll_per_second{0.0, 0.0};
-    double opacity = 1.0;
-    bool visible = true;
-    bool operator==(const PresentationEnvironment&) const = default;
 };
 
 struct PresentationLayoutStateValue {
@@ -251,12 +141,6 @@ struct RuntimePresentationSnapshot {
     PresentationSnapshotRevision revision = PresentationSnapshotRevision::from_number(0);
     PresentationRuntimeMode mode = PresentationRuntimeMode::Flow;
     std::optional<RoomId> current_room;
-    std::optional<PresentationBackground> background;
-    std::optional<PresentationCamera> camera;
-    std::vector<PresentationActor> actors;
-    std::vector<PresentationInteractable> interactables;
-    std::vector<PresentationProp> props;
-    std::vector<PresentationEnvironment> environments;
     std::vector<PresentationMaterialParameter> material_parameters;
     std::vector<DesiredPostprocessEffect> postprocess_effects;
     std::vector<PresentationMountedLayout> layouts;
@@ -264,6 +148,10 @@ struct RuntimePresentationSnapshot {
     std::vector<PresentationOwner> active_audio_owners;
     std::vector<PresentationDesiredAudio> desired_audio;
     std::vector<PresentationHotspot> hotspots;
+    // Candidate Stage structure travels with the same presentation revision
+    // through mandatory asset readiness, predecessor retention and host admission.
+    // RuntimeSession interns unchanged snapshots, so equality is inexpensive.
+    std::shared_ptr<const StageSnapshot> stages = nullptr;
     bool operator==(const RuntimePresentationSnapshot&) const = default;
 };
 

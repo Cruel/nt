@@ -5,8 +5,11 @@
 #include "noveltea/core/save_state_text_codec.hpp"
 #include "noveltea/script/script_runtime.hpp"
 #include "noveltea/runtime/runtime_session.hpp"
+#include "noveltea/presentation/room_stage_projection.hpp"
+#include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "fake_script_source.hpp"
 #include "runtime_test_services.hpp"
+#include "stage_lua_probe.hpp"
 
 #include <fstream>
 #include <algorithm>
@@ -627,6 +630,12 @@ template<class T> core::StrongId<T> make_id(std::string value)
 
 class FakePresentationRuntime final : public runtime::PresentationRuntimePort {
 public:
+    [[nodiscard]] bool
+    operation_publication_pending(core::PresentationOperationId) const noexcept override
+    {
+        return defer_operation_publication;
+    }
+
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconcile_snapshot(const core::RuntimePresentationSnapshot& snapshot) override
     {
@@ -755,6 +764,7 @@ public:
     bool reject_audio = false;
     bool reject_presentation = false;
     bool reject_reconcile = false;
+    bool defer_operation_publication = false;
     std::optional<std::size_t> reject_reconcile_call;
     bool install_barrier_on_audio_accept = false;
     bool install_barrier_on_presentation_accept = false;
@@ -1262,6 +1272,382 @@ TEST_CASE("locale commit uses captured Lua Message identity for translated Dialo
     REQUIRE(presentation.audio_operations.size() == 1);
     CHECK(presentation.audio_operations.back().purpose ==
           core::compiled::AudioPurpose::SoundEffect);
+}
+
+TEST_CASE("Runtime publishes and rolls back a finite World Camera pose blend", "[spatial]")
+{
+    Fixture fixture("minimal.json", {}, [](auto& project) {
+        project["resources"]["scripts"][0]["source"] = {{"kind", "inline-lua"},
+                                                        {"source", "return {}"}};
+        project["stages"] = nlohmann::json::parse(R"JSON([
+          {"id":"world","space":"world-3d","nodes":[
+            {"id":"camera","camera":{"projection":"perspective-3d","fovDeg":60,"near":1,"far":20}},
+            {"id":"box","transform":{"position":[0,0,-4]},
+             "mesh":{"primitive":"box","size":[2,2,2]}}
+          ]}
+        ])JSON");
+        project["roomStageMounts"] = nlohmann::json::parse(
+            R"({"start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]})");
+    });
+    auto started = fixture.session->dispatch(core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto stages = started.publication->stages;
+    const auto stage = std::ranges::find_if(
+        stages->stages, [](const auto& stage) { return stage.space == core::StageSpace::World3D; });
+    REQUIRE(stage != stages->stages.end());
+    const auto node = std::ranges::find_if(stage->nodes, [](const auto& node) {
+        return std::ranges::any_of(node.attachments, [](const auto& attachment) {
+            return std::holds_alternative<core::Camera>(attachment);
+        });
+    });
+    REQUIRE(node != stage->nodes.end());
+    const auto key = node->key;
+    const core::TransformOverride target{.position = Vec3{4, 0, 0},
+                                         .rotation = core::euler_yxz_degrees({0, 120, 0}),
+                                         .scale = std::nullopt,
+                                         .pivot = std::nullopt,
+                                         .billboard = std::nullopt};
+    fixture.presentation.defer_operation_publication = true;
+    const core::BlendWorldCameraInput request{key, target, std::chrono::milliseconds{100}};
+    const auto pending = fixture.session->dispatch(request);
+    REQUIRE(pending.diagnostics.empty());
+    REQUIRE(pending.publication);
+    REQUIRE(pending.presentation_predecessor);
+    REQUIRE_FALSE(fixture.presentation.presentation_operations.empty());
+    const auto* operation = std::get_if<core::WorldCameraPoseOperation>(
+        &fixture.presentation.presentation_operations.back());
+    REQUIRE(operation);
+    CHECK(operation->target.mount == key.mount);
+    CHECK(operation->target.address == key.address);
+    CHECK(operation->common.revisions.source == started.publication->presentation.revision);
+    CHECK(operation->common.revisions.target == pending.publication->presentation.revision);
+    const auto lowered = core::lower_finite_operation(*operation);
+    const auto* effect = std::get_if<core::StageNodeFiniteEffect>(&lowered.effect);
+    REQUIRE(effect);
+    CHECK(std::holds_alternative<core::WorldCameraPoseBlend>(effect->effect));
+    REQUIRE(pending.publication->stages);
+    const auto desired = pending.publication->stages->desired.find(key);
+    REQUIRE(desired != pending.publication->stages->desired.end());
+    CHECK(desired->second == target);
+    REQUIRE(fixture.session->settle_presentation_publication(operation->common.id, false));
+    CHECK_FALSE(fixture.session->presentation_state().stage_desired_state().contains(key));
+    fixture.presentation.defer_operation_publication = false;
+    const auto accepted = fixture.session->dispatch(request);
+    REQUIRE(accepted.diagnostics.empty());
+    REQUIRE(accepted.publication);
+    const auto& desired_state = fixture.session->presentation_state().stage_desired_state();
+    REQUIRE(desired_state.contains(key));
+    CHECK(desired_state.find(key)->second == target);
+}
+
+void probe_run(StageLuaProbe& probe, const char* script)
+{
+    auto* lua = probe.state();
+    const auto status = luaL_dostring(lua, script);
+    INFO((status == LUA_OK ? "" : lua_tostring(lua, -1)));
+    REQUIRE(status == LUA_OK);
+}
+
+void probe_handle(StageLuaProbe& probe, const char* name, core::StageOccurrenceId occurrence)
+{
+    lua_pushinteger(probe.state(), static_cast<lua_Integer>(occurrence.number()));
+    lua_setglobal(probe.state(), name);
+}
+
+const core::MountedStageNode& probe_node(const core::StageSnapshot& snapshot, std::string_view id)
+{
+    for (const auto& stage : snapshot.stages)
+        for (const auto& node : stage.nodes)
+            if (node.key.address.terminal.back().text() == id)
+                return node;
+    FAIL("Missing Stage Node " << id);
+    std::abort();
+}
+
+TEST_CASE("Lua Stage probe: disposable evaluation, children, hits and pause clocks",
+          "[spatial][stage-lua-probe]")
+{
+    Fixture fixture("interaction-program.json");
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto& snapshot = *started.publication->stages;
+    REQUIRE(snapshot.stages.size() == 1);
+    const auto& stage = snapshot.stages.front();
+    const auto& node = probe_node(snapshot, "background");
+    const auto initial = node.authored_transform;
+    StageLuaProbe probe;
+    probe.publish(snapshot, fixture.session->gateway());
+    probe_handle(probe, "parent", node.occurrence);
+    const auto original = fixture.session->presentation_state().stage_desired_state();
+
+    probe_run(probe, R"(
+        child = assert(probe.spawn(parent))
+        assert(probe.write(parent, 50, false))
+        assert(probe.write(child, 3, true))
+        assert(probe.read(parent).position.x == 50)
+        assert(probe.read(child).position.x == 3)
+        assert(probe.read(child).world_position.x == 53)
+        hits = 0
+        assert(probe.listen(parent, function(event)
+            assert(event.node == parent and event.region == "north-door")
+            assert(event.local_position.x ~= nil and event.world_position.x ~= nil)
+            assert(event.uv.x ~= nil and event.uv.y ~= nil)
+            assert(event.ray_distance == nil and event.surface_normal == nil)
+            hits = hits + 1
+        end))
+    )");
+    core::StageTransformSamples finite;
+    core::TransformOverride finite_sample{};
+    finite_sample.position = Vec3{20, 0, 0};
+    finite.emplace(node.occurrence, finite_sample);
+    probe.finite_samples(finite);
+    probe_run(probe, "assert(probe.read(parent).position.x == 50)");
+    CHECK(fixture.session->presentation_state().stage_desired_state() == original);
+    CHECK(node.authored_transform == initial);
+    CHECK(probe.frame(stage).nodes.size() == stage.nodes.size() + 1);
+
+    const auto region = std::ranges::find_if(node.attachments, [](const auto& attachment) {
+        const auto* input = std::get_if<core::InputRegion>(&attachment);
+        return input && input->id.text() == "north-door";
+    });
+    REQUIRE(region != node.attachments.end());
+    const auto& input = std::get<core::InputRegion>(*region);
+    const auto bounds = std::get<Rect>(input.shape);
+    const auto evaluated =
+        core::evaluate_stage(probe.frame(stage), snapshot.desired, finite, probe.samples());
+    REQUIRE(evaluated);
+    const auto evaluated_node = std::ranges::find_if(
+        evaluated.value(), [&](const auto& value) { return value.occurrence == node.occurrence; });
+    REQUIRE(evaluated_node != evaluated.value().end());
+    const auto world =
+        core::transform_point(evaluated_node->transform.world,
+                              {bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, 0});
+    const auto hit = core::pick_canvas_region(node.occurrence, input, {world.x, world.y},
+                                              evaluated_node->transform.world);
+    REQUIRE(hit);
+    REQUIRE(probe.deliver(*hit));
+    probe_run(probe, "assert(hits == 1)");
+
+    core::RuntimeClock clock;
+    const auto paused = clock.advance(0.1, true, false);
+    REQUIRE(paused);
+    probe.advance(paused.value());
+    probe_run(probe, R"(
+        assert(probe.read(parent).position.x == 50)
+        assert(math.abs(probe.read(child).position.x - 3.1) < 0.0001)
+    )");
+    const auto resumed = clock.advance(0.1, false, false);
+    REQUIRE(resumed);
+    probe.advance(resumed.value());
+    probe_run(probe, R"(
+        assert(math.abs(probe.read(parent).position.x - 50.1) < 0.0001)
+        assert(math.abs(probe.read(child).position.x - 3.2) < 0.0001)
+        assert(probe.remove(child))
+        local value, err = probe.read(child)
+        assert(value == nil and err.code == "spatial.stale_node")
+    )");
+    CHECK(probe.child_count() == 0);
+    CHECK(probe.frame(stage).nodes.size() == stage.nodes.size());
+}
+
+TEST_CASE("Lua Stage probe: owner unmount invalidates handles and callbacks",
+          "[spatial][stage-lua-probe]")
+{
+    Fixture fixture("interaction-program.json");
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto& node = probe_node(*started.publication->stages, "background");
+    StageLuaProbe probe;
+    probe.publish(*started.publication->stages, fixture.session->gateway());
+    probe_handle(probe, "old", node.occurrence);
+    probe_run(probe, R"(
+        child = assert(probe.spawn(old))
+        assert(probe.write(old, 50, false))
+        assert(probe.write(child, 2, true))
+        weak = setmetatable({}, {__mode = "v"})
+        do
+            local a = function() error("stale callback") end
+            local b = function() error("stale child callback") end
+            weak[1], weak[2] = a, b
+            assert(probe.listen(old, a))
+            assert(probe.listen(child, b))
+        end
+        collectgarbage()
+        assert(weak[1] and weak[2])
+    )");
+    const auto away = dispatch_settled(
+        *fixture.session, core::NavigateRoomInput{make_id<core::RoomExitIdTag>("north-exit")});
+    REQUIRE(away.diagnostics.empty());
+    REQUIRE(away.publication);
+    REQUIRE(away.publication->stages);
+    probe.publish(*away.publication->stages, fixture.session->gateway());
+    CHECK(probe.child_count() == 0);
+    CHECK(probe.sample_count() == 0);
+    CHECK(probe.callback_count() == 0);
+    probe_run(probe, "collectgarbage(); assert(not weak[1] and not weak[2])");
+
+    const auto back = dispatch_settled(
+        *fixture.session, core::NavigateRoomInput{make_id<core::RoomExitIdTag>("south-exit")});
+    REQUIRE(back.diagnostics.empty());
+    REQUIRE(back.publication);
+    REQUIRE(back.publication->stages);
+    const auto& remounted = probe_node(*back.publication->stages, "background");
+    CHECK(remounted.occurrence != node.occurrence);
+    probe.publish(*back.publication->stages, fixture.session->gateway());
+    probe_handle(probe, "current", remounted.occurrence);
+    probe_run(probe, R"(
+        local before = assert(probe.read(current)).position.x
+        for _, h in ipairs({old, child}) do
+            local v, err = probe.read(h)
+            assert(v == nil and err.code == "spatial.stale_node")
+            v, err = probe.write(h, 100, false)
+            assert(v == nil and err.code == "spatial.stale_node")
+            v, err = probe.permanent(h, 100)
+            assert(v == nil and err.code == "spatial.stale_node")
+        end
+        assert(probe.read(current).position.x == before)
+    )");
+    CHECK(fixture.session->pending_command_count() == 0);
+    const auto stale =
+        fixture.session->gateway().request_stage_node_transform(node.occurrence, remounted.key, {});
+    REQUIRE(stale);
+    const auto drained = fixture.session->dispatch(core::AdvanceTimeInput{});
+    REQUIRE_FALSE(drained.diagnostics.empty());
+    CHECK(drained.diagnostics.front().code == "runtime.stale_stage_node");
+    CHECK_FALSE(
+        fixture.session->presentation_state().stage_desired_state().contains(remounted.key));
+}
+
+TEST_CASE("Lua Stage probe: queued desired mutation persists but disposable state does not",
+          "[spatial][stage-lua-probe]")
+{
+    Fixture fixture("interaction-program.json");
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto& node = probe_node(*started.publication->stages, "background");
+    StageLuaProbe probe;
+    probe.publish(*started.publication->stages, fixture.session->gateway());
+    probe_handle(probe, "parent", node.occurrence);
+    probe_run(probe, R"(
+        child = assert(probe.spawn(parent))
+        assert(probe.write(parent, 50, false))
+        assert(probe.write(child, 3, true))
+        assert(probe.listen(parent, function() end))
+        assert(probe.permanent(parent, 12))
+        local v, err = probe.permanent(child, 99)
+        assert(v == nil and err.code == "spatial.stale_node")
+    )");
+    CHECK(fixture.session->pending_command_count() == 1);
+    CHECK_FALSE(fixture.session->presentation_state().stage_desired_state().contains(node.key));
+    const auto settled = fixture.session->dispatch(core::AdvanceTimeInput{});
+    REQUIRE(settled.diagnostics.empty());
+    REQUIRE(settled.publication);
+    REQUIRE(settled.publication->stages);
+    CHECK(fixture.session->pending_command_count() == 0);
+    const auto& desired = fixture.session->presentation_state().stage_desired_state();
+    REQUIRE(desired.size() == 1);
+    REQUIRE(desired.at(node.key).position);
+    CHECK(desired.at(node.key).position->x == 12);
+    probe.publish(*settled.publication->stages, fixture.session->gateway());
+    probe_run(probe, "assert(probe.read(parent).position.x == 50)");
+    const auto slot = core::TypedSaveSlotId::manual(37);
+    REQUIRE(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}).diagnostics.empty());
+    const auto encoded = fixture.saves.read_slot(slot);
+    REQUIRE(encoded);
+    const auto decoded = core::decode_save_state_text(fixture.project, encoded.value(), "probe");
+    REQUIRE(decoded);
+    REQUIRE(decoded.value().stage_desired.size() == 1);
+    REQUIRE(decoded.value().stage_desired.begin()->second.position);
+    CHECK(decoded.value().stage_desired.begin()->second.position->x == 12);
+    CHECK(encoded.value().find("probe-child-") == std::string::npos);
+
+    // Replacing the host session destroys the disposable frame before the new publication.
+    probe.discard();
+    commit_load_candidate(fixture, slot);
+    REQUIRE_FALSE(fixture.presentation.reconciled_snapshots.empty());
+    const auto restored = fixture.presentation.reconciled_snapshots.back().stages;
+    REQUIRE(restored);
+    const auto& restored_node = probe_node(*restored, "background");
+    CHECK(restored_node.occurrence != node.occurrence);
+    probe.publish(*restored, fixture.session->gateway());
+    probe_handle(probe, "restored", restored_node.occurrence);
+    probe_run(probe, R"(
+        assert(probe.read(restored).position.x == 12)
+        local v, err = probe.read(parent)
+        assert(v == nil and err.code == "spatial.stale_node")
+        v, err = probe.read(child)
+        assert(v == nil and err.code == "spatial.stale_node")
+    )");
+    CHECK(probe.child_count() == 0);
+    CHECK(probe.callback_count() == 0);
+    CHECK(probe.sample_count() == 0);
+}
+
+TEST_CASE("Lua Stage probe: rejected finite publication discards disposable frame",
+          "[spatial][stage-lua-probe]")
+{
+    Fixture fixture("minimal.json", {}, [](auto& project) {
+        project["resources"]["scripts"][0]["source"] = {{"kind", "inline-lua"},
+                                                        {"source", "return {}"}};
+        project["stages"] = nlohmann::json::parse(R"JSON([
+          {"id":"world","space":"world-3d","nodes":[
+            {"id":"camera","camera":{"projection":"perspective-3d","fovDeg":60,"near":1,"far":20}},
+            {"id":"box","transform":{"position":[0,0,-4]},
+             "mesh":{"primitive":"box","size":[2,2,2]}}
+          ]}
+        ])JSON");
+        project["roomStageMounts"] = nlohmann::json::parse(
+            R"({"start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]})");
+    });
+    const auto started = fixture.session->dispatch(core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto& source = *started.publication->stages;
+    const auto& camera = probe_node(source, "camera");
+    StageLuaProbe probe;
+    probe.publish(source, fixture.session->gateway());
+    probe_handle(probe, "camera", camera.occurrence);
+    fixture.presentation.defer_operation_publication = true;
+    core::TransformOverride target{};
+    target.position = Vec3{4, 0, 0};
+    const auto pending = fixture.session->dispatch(
+        core::BlendWorldCameraInput{camera.key, target, std::chrono::milliseconds{100}});
+    REQUIRE(pending.diagnostics.empty());
+    REQUIRE(pending.publication);
+    REQUIRE(pending.publication->stages);
+    probe.publish(*pending.publication->stages, fixture.session->gateway());
+    probe_run(probe, R"(
+        assert(probe.read(camera).position.x == 4)
+        child = assert(probe.spawn(camera))
+        assert(probe.write(camera, 50, false))
+        assert(probe.write(child, 3, true))
+        assert(probe.listen(camera, function() end))
+    )");
+    REQUIRE_FALSE(fixture.presentation.presentation_operations.empty());
+    const auto& operation = std::get<core::WorldCameraPoseOperation>(
+        fixture.presentation.presentation_operations.back());
+    REQUIRE(fixture.session->settle_presentation_publication(operation.common.id, false));
+    CHECK_FALSE(fixture.session->presentation_state().stage_desired_state().contains(camera.key));
+    // The test-only presentation owner discards its disposable candidate on rollback.
+    probe.discard();
+    probe.publish(source, fixture.session->gateway());
+    probe_run(probe, R"(
+        assert(probe.read(camera).position.x == 0)
+        local v, err = probe.read(child)
+        assert(v == nil and err.code == "spatial.stale_node")
+    )");
+    CHECK(probe.child_count() == 0);
+    CHECK(probe.callback_count() == 0);
+    CHECK(probe.sample_count() == 0);
 }
 
 TEST_CASE("Continue does not consume an active Scene choice blocker")
@@ -2608,6 +2994,107 @@ TEST_CASE("Primary Activate executes the unique primary Verb Offer")
     CHECK_FALSE(activated.publication->gameplay_ui.verb_menu_open);
 }
 
+TEST_CASE("Semantic replay of a Stage Hotspot ignores disposable visual offsets", "[spatial]")
+{
+    std::vector<core::RuntimeInputMessage> recording;
+    std::optional<core::SpatialHitResult> captured_hit;
+    std::optional<core::RoomId> destination;
+    {
+        Fixture fixture("interaction-program.json");
+        auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+        REQUIRE(started.diagnostics.empty());
+        REQUIRE(started.publication);
+        REQUIRE(started.publication->stages);
+        REQUIRE_FALSE(fixture.presentation.reconciled_snapshots.empty());
+        CHECK(fixture.presentation.reconciled_snapshots.back().stages ==
+              started.publication->stages);
+        CHECK(started.publication->presentation.stages == started.publication->stages);
+        const auto& stages = *started.publication->stages;
+        REQUIRE(stages.stages.size() == 1);
+        const auto& stage = stages.stages.front();
+        const auto node = std::ranges::find_if(stage.nodes, [](const auto& candidate) {
+            return candidate.key.address.terminal.size() == 1 &&
+                   candidate.key.address.terminal.front().text() == "background";
+        });
+        REQUIRE(node != stage.nodes.end());
+        const auto region = std::ranges::find_if(node->attachments, [](const auto& attachment) {
+            const auto* input = std::get_if<core::InputRegion>(&attachment);
+            return input && input->id.text() == "north-door";
+        });
+        REQUIRE(region != node->attachments.end());
+        const auto& input = std::get<core::InputRegion>(*region);
+        REQUIRE(input.admits_input);
+        const auto bounds = std::get<Rect>(input.shape);
+        const Vec3 local{bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, 0};
+        const core::ReactiveDriver driver{core::ReactiveProperty::Position,
+                                          {},
+                                          core::LayoutClockDomain::Gameplay,
+                                          core::PointerParallax{Vec3{10000, 0, 0}, 10000, 0}};
+        core::ReactiveFilterState filter;
+        const auto seed = core::reactive_driver_seed(node->key, 0);
+        CHECK(std::get<Vec3>(core::step_reactive_driver(driver, filter, Vec3{}, {1, 0}, 0, seed)) ==
+              Vec3{});
+        const auto driven =
+            std::get<Vec3>(core::step_reactive_driver(driver, filter, Vec3{}, {1, 0}, 0.1, seed));
+        const core::StageTransformSamples offset{{node->occurrence, {.position = driven}}};
+        auto moved = core::evaluate_stage(stage, {}, {}, offset);
+        auto neutral = core::evaluate_stage(stage, {}, {}, {});
+        REQUIRE(moved);
+        REQUIRE(neutral);
+        const auto world_for = [&](const auto& evaluated) {
+            const auto found = std::ranges::find_if(evaluated.value(), [&](const auto& item) {
+                return item.occurrence == node->occurrence;
+            });
+            REQUIRE(found != evaluated.value().end());
+            return found->transform.world;
+        };
+        const auto displaced = core::transform_point(world_for(moved), local);
+        CHECK_FALSE(core::pick_canvas_region(node->occurrence, input, {displaced.x, displaced.y},
+                                             world_for(neutral)));
+        const auto visually_displaced_hit = core::pick_canvas_region(
+            node->occurrence, input, {displaced.x, displaced.y}, world_for(moved));
+        REQUIRE(visually_displaced_hit);
+        const auto neutral_position = core::transform_point(world_for(neutral), local);
+        captured_hit = core::pick_canvas_region(
+            node->occurrence, input, {neutral_position.x, neutral_position.y}, world_for(neutral));
+        REQUIRE(captured_hit);
+        const auto target = core::RoomStageProjection::semantic_hotspot_target(
+            stages, started.publication->presentation, *captured_hit);
+        REQUIRE(target);
+        CHECK(core::RoomStageProjection::semantic_hotspot_target(
+                  stages, started.publication->presentation, *visually_displaced_hit) == target);
+        REQUIRE(std::holds_alternative<core::compiled::RoomExitRef>(*target));
+        recording.emplace_back(
+            core::NavigateRoomInput{std::get<core::compiled::RoomExitRef>(*target).exit_id});
+        auto navigated = dispatch_settled(*fixture.session, recording.front());
+        REQUIRE(navigated.diagnostics.empty());
+        REQUIRE(navigated.publication);
+        CHECK(navigated.publication->presentation.stages == navigated.publication->stages);
+        CHECK(fixture.presentation.reconciled_snapshots.back().stages ==
+              navigated.publication->stages);
+        REQUIRE(navigated.publication->gameplay_ui.room);
+        destination = navigated.publication->gameplay_ui.room->room;
+        CHECK(destination->text() == "hall");
+    }
+    {
+        Fixture fixture("interaction-program.json");
+        auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+        REQUIRE(started.diagnostics.empty());
+        REQUIRE(started.publication);
+        REQUIRE(started.publication->stages);
+        // A saved pointer or stale occurrence is not a semantic replay input.
+        CHECK_FALSE(core::RoomStageProjection::semantic_hotspot_target(
+            *started.publication->stages, started.publication->presentation, *captured_hit));
+        REQUIRE(fixture.session->dispatch(core::BeginPlaybackInput{}).diagnostics.empty());
+        auto replayed = dispatch_settled(*fixture.session, recording.front());
+        REQUIRE(replayed.diagnostics.empty());
+        REQUIRE(replayed.publication);
+        REQUIRE(replayed.publication->gameplay_ui.room);
+        CHECK(replayed.publication->gameplay_ui.room->room == destination);
+        REQUIRE(fixture.session->dispatch(core::EndPlaybackInput{}).diagnostics.empty());
+    }
+}
+
 TEST_CASE("ambiguous primary Verb Offers diagnose and open the ordinary menu")
 {
     Fixture fixture("interaction-program.json", {}, [](nlohmann::json& document) {
@@ -3140,6 +3627,8 @@ TEST_CASE("detached Scene duration work is non-awaited and advances beside foreg
 {
     Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
         configure_detached_duration_flow(document, "flow");
+        document["definitions"]["scenes"][0]["stage"] = {
+            {"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}};
     });
     const auto count = make_id<core::PropertyIdTag>("count");
 
@@ -3147,6 +3636,25 @@ TEST_CASE("detached Scene duration work is non-awaited and advances beside foreg
     REQUIRE(started.diagnostics.empty());
     REQUIRE(started.publication);
     REQUIRE(started.publication->prediction_context.detached_scenes.size() == 1);
+    REQUIRE(started.publication->stages);
+    const auto detached_stage =
+        std::ranges::find_if(started.publication->stages->stages, [](const auto& stage) {
+            const auto* owner = std::get_if<core::ScenePresentationOwner>(&stage.key.owner);
+            return owner && owner->scene.text() == "closing";
+        });
+    REQUIRE(detached_stage != started.publication->stages->stages.end());
+    REQUIRE(detached_stage->outputs.size() == 1);
+    CHECK_FALSE(std::get<core::ViewportOutput>(detached_stage->outputs.front().target).visible);
+    CHECK_FALSE(
+        std::get<core::ViewportOutput>(detached_stage->outputs.front().target).admits_input);
+    CHECK(detached_stage->stage.text() == "room-5-start");
+    const auto foreground =
+        std::ranges::find_if(started.publication->stages->stages, [](const auto& stage) {
+            const auto* owner = std::get_if<core::ScenePresentationOwner>(&stage.key.owner);
+            return owner && owner->scene.text() == "opening";
+        });
+    REQUIRE(foreground != started.publication->stages->stages.end());
+    CHECK(std::get<core::ViewportOutput>(foreground->outputs.front().target).visible);
     CHECK(started.publication->prediction_context.detached_scenes.front().scene ==
           make_id<core::SceneIdTag>("closing"));
     REQUIRE(fixture.session->gateway().global_property(count));
@@ -3191,6 +3699,11 @@ TEST_CASE("detached Scene duration work is non-awaited and advances beside foreg
     REQUIRE(advanced.diagnostics.empty());
     REQUIRE(advanced.publication);
     CHECK(advanced.publication->prediction_context.detached_scenes.empty());
+    REQUIRE(advanced.publication->stages);
+    CHECK_FALSE(std::ranges::any_of(advanced.publication->stages->stages, [](const auto& stage) {
+        const auto* owner = std::get_if<core::ScenePresentationOwner>(&stage.key.owner);
+        return owner && owner->scene.text() == "closing";
+    }));
     REQUIRE(fixture.session->gateway().global_property(count));
     CHECK(fixture.session->gateway().global_property(count).value() ==
           core::RuntimeValue{std::int64_t{9}});
@@ -3809,14 +4322,14 @@ TEST_CASE("finite target reconciliation failure restores the source before opera
         test_support::create_runtime_session(project, scripts, presentation, saves, "en");
     REQUIRE(created);
     auto session = std::move(created).value();
-    const auto source_backgrounds = session->presentation_state().background_overrides();
+    const auto source_nodes = session->presentation_state().stage_feature_state();
 
     auto started = session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
     CHECK(started.disposition == runtime::RuntimeInputDisposition::Failed);
     CHECK(diagnostics_have_code(started.diagnostics, "presentation.test_reconcile_failed"));
     CHECK_FALSE(started.publication);
     CHECK(presentation.presentation_operations.empty());
-    CHECK(session->presentation_state().background_overrides() == source_backgrounds);
+    CHECK(session->presentation_state().stage_feature_state() == source_nodes);
     REQUIRE(presentation.reconciled_snapshots.size() == 2);
     CHECK(presentation.reconciled_snapshots.front().revision.number() == 1);
     CHECK(presentation.reconciled_snapshots.back().revision.number() == 2);
@@ -3839,6 +4352,7 @@ TEST_CASE("Room navigation publishes the prepared target before transition compl
     prepare_project_scripts(scripts, project);
     FakePresentationRuntime presentation;
     presentation.install_barrier_on_presentation_accept = true;
+    presentation.defer_operation_publication = true;
     core::TypedMemorySaveSlotStore saves;
     auto created =
         test_support::create_runtime_session(project, scripts, presentation, saves, "en");
@@ -3926,23 +4440,54 @@ TEST_CASE("Room navigation publishes the prepared target before transition compl
                                  overlay->room == make_id<core::RoomIdTag>("hall");
                       }));
 
-    auto navigation_during_transition = session->dispatch(core::RuntimeInputMessage{
-        core::NavigateRoomInput{make_id<core::RoomExitIdTag>("return-exit")}});
-    CHECK(navigation_during_transition.disposition == runtime::RuntimeInputDisposition::Unhandled);
-    CHECK(navigation_during_transition.diagnostics.empty());
+    SECTION("host admission failure restores the source Room and permits another attempt")
+    {
+        const auto operation = navigation->common.id;
+        presentation.status = {core::CheckpointStatusRevision::from_number(5), {}};
+        session->settle_presentation_publication(operation, false);
+        CHECK(session->presentation_state().flow_stack().empty());
+        CHECK_FALSE(session->presentation_state().blocker());
+        CHECK(std::get<core::RoomMode>(session->presentation_state().mode()).room ==
+              make_id<core::RoomIdTag>("start"));
+        CHECK(session->gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{7}});
 
-    presentation.status = {core::CheckpointStatusRevision::from_number(5), {}};
-    auto navigation_completed =
-        session->dispatch(core::RuntimeInputMessage{core::CompletePresentationInput{
-            navigation->common.id, navigation->completion.owner, navigation->completion.blocker}});
-    REQUIRE(navigation_completed.diagnostics.empty());
-    CHECK(session->gateway().global_property(count).value() == core::RuntimeValue{std::int64_t{8}});
-    REQUIRE(navigation_completed.publication);
-    REQUIRE(navigation_completed.publication->gameplay_ui.room);
-    CHECK(navigation_completed.publication->gameplay_ui.room->room ==
-          make_id<core::RoomIdTag>("hall"));
-    CHECK(navigation_completed.publication->gameplay_ui.room->description == "Hall");
-    CHECK(navigation_completed.publication->gameplay_ui.can_continue);
+        auto retried = session->dispatch(core::RuntimeInputMessage{
+            core::NavigateRoomInput{make_id<core::RoomExitIdTag>("north-exit")}});
+        for (const auto& diagnostic : retried.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(retried.diagnostics.empty());
+        REQUIRE(retried.presentation_predecessor);
+        CHECK(*retried.presentation_predecessor == entered.publication->presentation);
+        REQUIRE(presentation.presentation_operations.size() == 2);
+        CHECK(std::get<core::RoomNavigationTransitionOperation>(
+                  presentation.presentation_operations.back())
+                  .common.id != operation);
+    }
+    SECTION("host admission keeps the destination and completion runs the after hooks")
+    {
+        session->settle_presentation_publication(navigation->common.id, true);
+
+        auto navigation_during_transition = session->dispatch(core::RuntimeInputMessage{
+            core::NavigateRoomInput{make_id<core::RoomExitIdTag>("return-exit")}});
+        CHECK(navigation_during_transition.disposition ==
+              runtime::RuntimeInputDisposition::Unhandled);
+        CHECK(navigation_during_transition.diagnostics.empty());
+
+        presentation.status = {core::CheckpointStatusRevision::from_number(5), {}};
+        auto navigation_completed = session->dispatch(core::RuntimeInputMessage{
+            core::CompletePresentationInput{navigation->common.id, navigation->completion.owner,
+                                            navigation->completion.blocker}});
+        REQUIRE(navigation_completed.diagnostics.empty());
+        CHECK(session->gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{8}});
+        REQUIRE(navigation_completed.publication);
+        REQUIRE(navigation_completed.publication->gameplay_ui.room);
+        CHECK(navigation_completed.publication->gameplay_ui.room->room ==
+              make_id<core::RoomIdTag>("hall"));
+        CHECK(navigation_completed.publication->gameplay_ui.room->description == "Hall");
+        CHECK(navigation_completed.publication->gameplay_ui.can_continue);
+    }
 }
 
 TEST_CASE("reentrant public runtime dispatch is rejected without disturbing the outer operation")
@@ -4423,16 +4968,35 @@ TEST_CASE("runtime Lua environment controls enqueue typed long-lived desired sta
         core::RuntimeInputMessage{core::AdvanceTimeInput{std::chrono::milliseconds{0}}});
     REQUIRE(flushed.diagnostics.empty());
     REQUIRE(flushed.publication);
-    const auto& environments = flushed.publication->presentation.environments;
-    REQUIRE(environments.size() == 2);
-    const auto rain = std::find_if(environments.begin(), environments.end(), [](const auto& value) {
-        return value.instance.text() == "rain";
+    const auto find_environment = [](const core::RuntimePresentationSnapshot& snapshot,
+                                     std::string_view name) -> const core::MountedStageNode* {
+        if (!snapshot.stages)
+            return nullptr;
+        for (const auto& [key, binding] : snapshot.stages->semantic_bindings) {
+            const auto* environment =
+                std::get_if<core::PresentationEnvironmentInstanceId>(&binding);
+            if (environment && environment->text() == name)
+                return core::mounted_stage_node(*snapshot.stages, key);
+        }
+        return nullptr;
+    };
+    const auto& presentation = flushed.publication->presentation;
+    REQUIRE(core::stage_semantic_counts(presentation.stages.get()).environments == 2);
+    const auto* rain = find_environment(presentation, "rain");
+    REQUIRE(rain);
+    CHECK(rain->canvas.painter_order == 10);
+    const auto sprite = std::ranges::find_if(rain->attachments, [](const auto& attachment) {
+        return std::holds_alternative<core::Visual>(attachment);
     });
-    REQUIRE(rain != environments.end());
-    CHECK(rain->stop_key.text() == "weather");
-    CHECK(rain->order == 10);
-    CHECK(rain->scroll_per_second.y == Catch::Approx(0.3));
-    CHECK(rain->opacity == Catch::Approx(0.4));
+    REQUIRE(sprite != rain->attachments.end());
+    const auto& visual = std::get<core::Visual>(*sprite);
+    CHECK(visual.scroll_per_second.y == Catch::Approx(0.3));
+    REQUIRE(visual.color);
+    CHECK(visual.color->a == Catch::Approx(0.4));
+    auto environments = fixture.session->presentation_state().presentation_environments();
+    CHECK(std::ranges::any_of(environments, [](const auto& value) {
+        return value.instance.text() == "rain" && value.stop_key.text() == "weather";
+    }));
 
     REQUIRE(execute_session_lua(
         fixture,
@@ -4453,9 +5017,9 @@ TEST_CASE("runtime Lua environment controls enqueue typed long-lived desired sta
         core::RuntimeInputMessage{core::AdvanceTimeInput{std::chrono::milliseconds{0}}});
     REQUIRE(recovered.diagnostics.empty());
     REQUIRE(recovered.publication);
-    REQUIRE(recovered.publication->presentation.environments.size() == 2);
-    CHECK(std::ranges::any_of(recovered.publication->presentation.environments,
-                              [](const auto& value) { return value.instance.text() == "mist"; }));
+    REQUIRE(core::stage_semantic_counts(recovered.publication->presentation.stages.get())
+                .environments == 2);
+    CHECK(find_environment(recovered.publication->presentation, "mist"));
 
     REQUIRE(
         execute_session_lua(fixture,
@@ -4466,7 +5030,9 @@ TEST_CASE("runtime Lua environment controls enqueue typed long-lived desired sta
         core::RuntimeInputMessage{core::AdvanceTimeInput{std::chrono::milliseconds{0}}});
     REQUIRE(cleared.diagnostics.empty());
     REQUIRE(cleared.publication);
-    CHECK(cleared.publication->presentation.environments.empty());
+    CHECK(
+        core::stage_semantic_counts(cleared.publication->presentation.stages.get()).environments ==
+        0);
 }
 
 TEST_CASE("runtime Lua Material Parameters and postprocess effects stay semantic and queryable")
@@ -4652,6 +5218,74 @@ TEST_CASE("runtime finite video motion uses prepared media endpoint instead of s
               .motion_selections()
               .front()
               .policy.loop_range->end == "end");
+}
+
+TEST_CASE("rejected host publication of an awaited Lua motion cancels the suspended script")
+{
+    const auto prepare_project = [](nlohmann::json& document) {
+        document["resources"]["assets"].push_back({{"id", "video-source"},
+                                                   {"kind", "video"},
+                                                   {"path", "assets/video/source.mp4"},
+                                                   {"aliases", nlohmann::json::array()}});
+        document["resources"]["animations"] = nlohmann::json::parse(
+            R"([{"id":"key-motion","canvas":{"width":64,"height":32},"defaultMotionId":"idle","motions":[{"id":"idle","kind":"video","video":{"kind":"asset","id":"video-source"},"markers":[{"id":"middle","timeMs":50}]}]}])");
+        auto key = std::ranges::find_if(document["definitions"]["interactables"],
+                                        [](const auto& value) { return value["id"] == "key"; });
+        REQUIRE(key != document["definitions"]["interactables"].end());
+        (*key)["presentation"]["visual"] = nlohmann::json::parse(
+            R"({"kind":"animation","animation":{"kind":"animation","id":"key-motion"},"motionId":null,"playback":null})");
+        auto& opening = document["definitions"]["scenes"][1];
+        opening["stage"] = {{"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}};
+        opening["program"]["events"] = scene_events(nlohmann::json::array(
+            {{{"id", "publish-stage"},
+              {"kind", "wait-duration"},
+              {"durationMs", 10},
+              {"skippable", true}},
+             {{"id", "motion-lua"},
+              {"kind", "run-lua"},
+              {"autosaveSafePoint", false},
+              {"mayYield", true},
+              {"source",
+               "local ok, err = noveltea.presentation.play_motion_and_wait('key', 'idle', "
+               "{['repeat']='once', rate=1, clock='gameplay'}); assert(ok, tostring(err)); "
+               "Game.set_prop('count', 99)"}},
+             set_global_property_instruction("after-motion", "count", 42)}));
+    };
+    const auto media_duration =
+        [](const core::AnimationId& animation,
+           const core::AnimationMotionId& motion) -> std::optional<std::uint64_t> {
+        if (animation.text() == "key-motion" && motion.text() == "idle")
+            return 167;
+        return std::nullopt;
+    };
+    Fixture fixture("scene-program.json", {}, prepare_project, media_duration);
+    fixture.presentation.defer_operation_publication = true;
+
+    auto started = fixture.session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
+    REQUIRE(started.diagnostics.empty());
+
+    auto triggered = fixture.session->dispatch(
+        core::RuntimeInputMessage{core::AdvanceTimeInput{std::chrono::milliseconds{10}}});
+    for (const auto& diagnostic : triggered.diagnostics)
+        UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+    REQUIRE(triggered.diagnostics.empty());
+    REQUIRE(fixture.presentation.presentation_operations.size() == 1);
+    const auto* operation = std::get_if<core::PlayMotionOperation>(
+        &fixture.presentation.presentation_operations.front());
+    REQUIRE(operation);
+    REQUIRE(fixture.session->presentation_state().blocker());
+    CHECK(std::holds_alternative<core::ScriptFlowBlocker>(
+        *fixture.session->presentation_state().blocker()));
+
+    CHECK(fixture.session->settle_presentation_publication(operation->common.id, false));
+    CHECK_FALSE(fixture.session->presentation_state().blocker());
+
+    auto resumed = fixture.session->dispatch(
+        core::RuntimeInputMessage{core::AdvanceTimeInput{std::chrono::milliseconds{0}}});
+    REQUIRE(resumed.diagnostics.empty());
+    CHECK(
+        fixture.session->gateway().global_property(make_id<core::PropertyIdTag>("count")).value() ==
+        core::RuntimeValue{std::int64_t{42}});
 }
 
 TEST_CASE("runtime Lua Material Parameters support Material Definition and Interactable scopes")

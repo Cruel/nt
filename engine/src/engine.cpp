@@ -1,4 +1,5 @@
 #include "host/engine_impl.hpp"
+#include "host/stage_draw_plan.hpp"
 
 #include "noveltea/audio/audio_backend.hpp"
 #include "noveltea/assets/asset_cache_keys.hpp"
@@ -13,6 +14,7 @@
 #include "noveltea/preview_bridge.hpp"
 #include "noveltea/boundary/running_game_loader.hpp"
 #include "noveltea/runtime/runtime_capabilities.hpp"
+#include "noveltea/presentation/room_stage_projection.hpp"
 #include "platform/sdl/sdl_platform.hpp"
 #include "ui/rmlui/runtime_ui_facade_access.hpp"
 
@@ -57,6 +59,10 @@ using presentation::RuntimeLayoutMountRequest;
 using presentation::RuntimeLayoutProjectSource;
 
 namespace {
+
+core::StageViewOverrides
+resolve_workspace_views(const RealizedStageFrame& frame,
+                        const std::map<core::StageNodeKey, core::StageViewOverride>& keyed_views);
 
 ShaderUniformValue runtime_material_value(const core::compiled::MaterialParameterValue& value)
 {
@@ -337,16 +343,34 @@ runtime_postprocess_stack(const core::CompiledProject& project,
 } // namespace
 
 Engine::Impl::Impl()
-    : m_world_presentation_resources(m_assets),
-      m_world_presentation(m_world_presentation_resources), m_world_hotspots(m_world_presentation),
-      m_world_transitions(m_world_presentation), m_audio(make_miniaudio_backend()),
+    : m_world_presentation_resources(m_assets), m_focused_stage_resources(m_assets),
+      m_stage_presentation(
+          m_world_presentation_resources,
+          [this](Rect viewport) { return m_renderer.allocate_stage_surface(viewport); },
+          [this](Rect viewport) { return m_renderer.allocate_stage_surface(viewport, true); }),
+      m_stage_hotspots(m_stage_presentation),
+      m_focused_stage(
+          m_focused_stage_resources,
+          [this](Rect viewport) { return m_renderer.allocate_stage_surface(viewport); },
+          [this](Rect viewport) { return m_renderer.allocate_stage_surface(viewport, true); }),
+      m_focused_stage_input(m_focused_stage),
+      m_stage_transitions(
+          m_stage_presentation,
+          [this](WorldTransitionVisualKind kind, const std::function<bool()>& admit) {
+              return m_renderer.reserve_world_transition_surfaces(
+                  kind == WorldTransitionVisualKind::Dissolve
+                      ? WorldTransitionSceneMode::Dual
+                      : WorldTransitionSceneMode::SourceOnly,
+                  admit);
+          }),
+      m_audio(make_miniaudio_backend()),
       m_screenshot_service(m_renderer, *m_job_execution.executor),
       m_checkpoint_thumbnail_captures(m_screenshot_service),
       m_layout_realizer(m_assets, m_runtime_ui), m_game_host(host::GameHost::Dependencies {
           .content_assets = m_assets, .script_invocations = m_scripts, .save_slots = m_typed_saves,
           .runtime_ui = m_runtime_ui, .layout_realizer = &m_layout_realizer, .audio = m_audio,
           .runtime_clock = m_runtime_clock, .host_values = m_game_host_values,
-          .system_layout_host = *this, .world_transitions = &m_world_transitions,
+          .system_layout_host = *this, .world_transitions = &m_stage_transitions,
           .script_certifier = m_scripts,
           .script_debug_sink =
 #if NOVELTEA_ENABLE_DEVTOOLS
@@ -365,7 +389,10 @@ Engine::Impl::Impl()
               {},
 #endif
           .runtime_session_replaced =
-              [this]() { m_presentation_layouts.replace_runtime_session(); },
+              [this]() {
+                  m_stage_presentation.reset_reactive();
+                  m_presentation_layouts.replace_runtime_session();
+              },
           .diagnostic_sink =
 #if NOVELTEA_ENABLE_DEVTOOLS
               [this](host::HostFrameStage stage, const core::Diagnostic& diagnostic) {
@@ -403,8 +430,13 @@ Engine::Impl::Impl()
           .screenshots = &m_screenshot_service,
           .shader_materials = m_shader_materials,
           .assets = m_assets,
-          .world_resources = &m_world_presentation_resources,
-          .world = &m_world_presentation,
+          .world_resources = &m_focused_stage_resources,
+          .stage = &m_focused_stage,
+          .admit_stage =
+              [this](StagePresentationBackend& prepared,
+                     const core::editor::FocusedEditorDocumentRequest& request) {
+                  return admit_focused_stage(*prepared.frame(), true, prepared, &request);
+              },
           .audio_backend = m_audio,
           .layout_realizer = m_layout_realizer,
           .load_game =
@@ -453,7 +485,8 @@ Engine::Impl::Impl()
               },
           .world_presentation_changed =
               [this]() {
-                  m_world_hotspots.presentation_changed();
+                  m_runtime_ui.cancel_layout_surface_pointer();
+                  m_focused_stage_input.presentation_changed();
                   sync_world_hotspot_cursor();
               },
           .preview_running = m_preview_running,
@@ -1276,34 +1309,121 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                                                std::string(game.runtime_locale()));
         m_presentation_layouts.bind_project(project);
         auto snapshot_backend = m_game_host.runtime_presentation().bind_snapshot_backend(
-            [this, &project](const core::RuntimePresentationSnapshot& snapshot) {
-                const auto previous_revision = m_presentation_layouts.current_revision();
-                auto world = m_world_presentation.reconcile(
-                    snapshot, {static_cast<float>(m_renderer.reference_width()),
-                               static_cast<float>(m_renderer.reference_height())});
-                if (!world)
-                    return core::Result<void, core::Diagnostics>::failure(std::move(world).error());
-                if (*world.value_if()) {
-                    m_world_hotspots.presentation_changed();
+            [this, &project](const core::RuntimePresentationSnapshot& snapshot,
+                             const RuntimePresentationBridge::SnapshotAdmission& admit,
+                             const core::CoordinatedOperationDelivery* operation) {
+                std::optional<std::vector<RealizedStageOutput>> admission_sample;
+                auto stage = m_stage_presentation.reconcile(
+                    snapshot,
+                    {static_cast<float>(m_renderer.reference_width()),
+                     static_cast<float>(m_renderer.reference_height())},
+                    [&](const RealizedStageFrame& candidate) {
+                        std::vector<StageSurfacePass> passes;
+                        const auto append_surfaces =
+                            [&](const RealizedStageFrame& frame,
+                                std::span<const RealizedStageOutput> outputs) {
+                                for (const auto& [_, panel] : frame.layout_surfaces)
+                                    passes.push_back(panel);
+                                for (const auto& [_, material] : frame.layout_surface_materials)
+                                    passes.push_back(material);
+                                for (const auto& output : outputs) {
+                                    if (output.world) {
+                                        passes.push_back(output.world->pass);
+                                        continue;
+                                    }
+                                    if (!output.surface && output.groups.empty())
+                                        continue;
+                                    auto composed = compose_canvas_groups(output);
+                                    for (auto& pass : composed.passes)
+                                        passes.push_back(std::move(pass));
+                                }
+                            };
+                        if (const auto* finite =
+                                operation ? std::get_if<core::FinitePresentationOperation>(
+                                                &operation->operation)
+                                          : nullptr) {
+                            if (std::holds_alternative<core::WholeStageFiniteEffect>(
+                                    finite->effect) &&
+                                finite->common.revisions.source != snapshot.revision) {
+                                if (const auto* source =
+                                        m_stage_presentation.frame(finite->common.revisions.source))
+                                    append_surfaces(*source, source->outputs);
+                            }
+                        }
+                        auto sampled =
+                            operation ? m_stage_transitions.initial_candidate_outputs(candidate,
+                                                                                      *operation)
+                                      : m_stage_transitions.sample_active_world_outputs(candidate);
+                        if (!sampled)
+                            return core::Result<void, core::Diagnostics>::failure(
+                                std::move(sampled).error());
+                        admission_sample = std::move(sampled).value();
+                        append_surfaces(candidate, *admission_sample);
+                        auto surfaces = m_renderer.validate_stage_surface_passes(passes);
+                        if (!surfaces)
+                            return surfaces;
+                        const auto admit_panel = [this](const StageSurfacePass& pass,
+                                                        const std::string& document) {
+                            return render_stage_layout_surface(pass, document, true);
+                        };
+                        const auto admit_geometry = [&]() {
+                            auto direct = m_stage_transitions.direct_canvas_demand(
+                                candidate, snapshot.revision, operation);
+                            include_stage_replay_demand(direct);
+                            auto bindings =
+                                m_stage_presentation.direct_canvas_binding_samples(direct);
+                            if (!bindings)
+                                return core::Result<void, core::Diagnostics>::failure(
+                                    std::move(bindings).error());
+                            auto canvas = m_renderer.admit_direct_canvas(
+                                direct.batches, direct.quads, &bindings.value());
+                            if (!canvas)
+                                return canvas;
+                            auto replay = capture_admitted_stage_replay(m_renderer, candidate);
+                            if (!replay)
+                                return core::Result<void, core::Diagnostics>::failure(
+                                    std::move(replay).error());
+                            // Candidate Layout documents have already submitted their raw
+                            // images. Submit the dependent Material and World passes before
+                            // the runtime commits the candidate's resources and revision.
+                            auto submitted = m_renderer.draw_stage_surface_passes(
+                                passes,
+                                [](const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t) {
+                                    return core::Result<void, core::Diagnostics>::success();
+                                },
+                                true);
+                            if (!submitted)
+                                return submitted;
+                            auto accepted =
+                                admit ? admit() : core::Result<void, core::Diagnostics>::success();
+                            if (accepted && !candidate.direct_replay)
+                                install_stage_replay(candidate, std::move(replay).value());
+                            return accepted;
+                        };
+                        if (!operation)
+                            return m_presentation_layouts.reconcile(snapshot, admit_geometry,
+                                                                    &candidate, admit_panel);
+                        return m_presentation_layouts.reconcile(
+                            snapshot,
+                            [&] {
+                                return m_stage_transitions.realize_candidate(
+                                    *operation, candidate, snapshot, admit_geometry);
+                            },
+                            &candidate, admit_panel);
+                    });
+                if (!stage)
+                    return core::Result<void, core::Diagnostics>::failure(std::move(stage).error());
+                if (*stage.value_if()) {
+                    if (admission_sample && !m_stage_presentation.frame()->direct_input_sample)
+                        m_stage_presentation.set_input_sample(std::move(*admission_sample));
+                    m_runtime_ui.cancel_layout_surface_pointer();
+                    m_stage_hotspots.presentation_changed();
                     sync_world_hotspot_cursor();
                 }
 
-                auto layouts = m_presentation_layouts.reconcile(snapshot);
-                if (layouts) {
-                    m_renderer.set_runtime_postprocess_stack(
-                        runtime_postprocess_stack(project, snapshot));
-                    return layouts;
-                }
-
-                m_world_presentation.discard_revision(snapshot.revision);
-                if (previous_revision) {
-                    (void)m_world_presentation.restore_revision(*previous_revision);
-                } else {
-                    m_world_presentation.reset();
-                }
-                m_world_hotspots.presentation_changed();
-                sync_world_hotspot_cursor();
-                return layouts;
+                m_renderer.set_runtime_postprocess_stack(
+                    runtime_postprocess_stack(project, snapshot));
+                return core::Result<void, core::Diagnostics>::success();
             });
         if (!snapshot_backend)
             return core::Result<void, core::Diagnostics>::failure(
@@ -1351,10 +1471,13 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
         m_game_host.runtime_presentation().bind_presentation_id_allocator({});
         m_game_host.runtime_presentation().bind_audio_id_allocator({});
         m_mandatory_assets.clear_package_on_owner();
-        m_world_presentation.reset();
-        m_world_hotspots.cancel();
+        m_focused_stage.reset();
+        m_focused_stage_input.cancel();
+        m_stage_presentation.reset();
+        m_stage_hotspots.cancel();
         sync_world_hotspot_cursor();
         m_world_presentation_resources.clear();
+        m_focused_stage_resources.clear();
         m_presentation_layouts.clear_session();
         m_layout_realizer.clear_session();
         m_runtime_ui.clear_project_cursors();
@@ -1696,6 +1819,8 @@ bool Engine::Impl::initialize(const PlatformConfig& config, const EngineConfig& 
                               const EngineToolingConfig& tooling_config)
 {
     SDL_Log("[engine] initializing...");
+    m_layout_realizer.set_layout_surface_slot_reservation(
+        [this](std::uint16_t slot) { return m_renderer.layout_surface_slot_queued(slot); });
     if (m_job_execution.startup_failure) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[jobs] %s: %s",
                      m_job_execution.startup_failure->code.c_str(),
@@ -2115,6 +2240,13 @@ bool Engine::Impl::tick()
                                    .runtime_input_admitted = runtime_input_admitted});
         update_presentation_audio_backends(runtime_input_admitted);
     }
+    if (auto* game = m_game_host.running_game()) {
+        const auto outcomes = game->session().take_checkpoint_save_outcomes();
+        if (std::ranges::any_of(outcomes, [](const auto& outcome) {
+                return std::holds_alternative<core::CheckpointWriteSucceeded>(outcome);
+            }))
+            m_stage_presentation.reset_reactive();
+    }
     if (measure_perf)
         perf_checkpoints[4] = SDL_GetPerformanceCounter();
     realize_layouts_and_bind_ui();
@@ -2435,7 +2567,7 @@ bool Engine::Impl::publish_pending_runtime_locale_resources(
 {
     m_assets.set_font_locale(target);
     m_world_presentation_resources.bind_package(running_game.package(), target);
-    m_world_presentation.invalidate_resources();
+    m_stage_presentation.invalidate_resources();
     auto published =
         m_game_host.runtime_presentation().commit_prepared_published_snapshot_resources();
     if (published)
@@ -2444,7 +2576,7 @@ bool Engine::Impl::publish_pending_runtime_locale_resources(
     (void)m_runtime_ui.activate_font_fallbacks(previous_fonts);
     m_assets.set_font_locale(previous_locale);
     m_world_presentation_resources.bind_package(running_game.package(), previous_locale);
-    m_world_presentation.invalidate_resources();
+    m_stage_presentation.invalidate_resources();
     (void)m_game_host.commit_runtime_locale(previous_locale);
     m_game_host.runtime_presentation().cancel_prepared_published_snapshot_resources();
     (void)m_mandatory_assets.set_active_locale_on_owner(previous_locale);
@@ -2699,15 +2831,19 @@ void Engine::Impl::resize_host(const HostSurfaceMetrics& surface)
     }
     m_presentation = std::move(*presentation.value_if());
     m_renderer.resize(m_presentation);
+    m_runtime_ui.cancel_layout_surface_pointer();
     m_runtime_ui.resize(m_presentation);
-    auto resized = m_world_presentation.resize({static_cast<float>(m_renderer.reference_width()),
-                                                static_cast<float>(m_renderer.reference_height())});
-    if (!resized) {
-        auto diagnostics = std::move(resized).error();
-        if (!diagnostics.empty())
-            m_world_transitions.fail_active(diagnostics.front());
-        append_runtime_diagnostics(std::move(diagnostics));
-    }
+    const Size viewport{static_cast<float>(m_renderer.reference_width()),
+                        static_cast<float>(m_renderer.reference_height())};
+    resize_stage_presentation();
+    auto focused_resized = m_focused_stage.resize(
+        viewport, true,
+        [this](const RealizedStageFrame& frame) {
+            return admit_focused_stage(frame, false, m_focused_stage);
+        },
+        true);
+    if (!focused_resized)
+        append_runtime_diagnostics(std::move(focused_resized).error());
     SDL_assert(m_game_host.running_game() == running_game_before_resize);
     SDL_assert(m_game_host.session_generation() == session_generation_before_resize);
     SDL_assert(m_game_host.backend_generation() == backend_generation_before_resize);
@@ -2733,6 +2869,44 @@ void Engine::Impl::handle_events()
 #endif
         const auto layout_input = m_game_host.runtime_layouts().evaluate_input_policy();
         const auto normalized = host::normalize_host_event(event, m_platform.surface());
+        if (focused_stage_edit_active()) {
+            using Kind = host::NormalizedHostEventKind;
+            switch (normalized.kind) {
+            case Kind::MouseButtonDown:
+            case Kind::MouseButtonUp:
+            case Kind::MouseMotion:
+            case Kind::MouseWheel:
+            case Kind::KeyDown:
+            case Kind::KeyUp:
+            case Kind::TextInput:
+            case Kind::TouchDown:
+            case Kind::TouchUp:
+            case Kind::TouchMotion:
+            case Kind::TouchCanceled:
+                // The application overlay owns Edit input, including SDL compatibility events.
+                continue;
+            default:
+                break;
+            }
+        }
+        switch (normalized.kind) {
+        case host::NormalizedHostEventKind::MouseMotion:
+        case host::NormalizedHostEventKind::MouseButtonDown:
+        case host::NormalizedHostEventKind::MouseButtonUp:
+            if (!normalized.touch_generated_mouse && normalized.has_host_position)
+                m_panel_host_pointer = normalized.host_position;
+            break;
+        case host::NormalizedHostEventKind::PointerLeft:
+        case host::NormalizedHostEventKind::FocusLost:
+        case host::NormalizedHostEventKind::WindowMinimized:
+        case host::NormalizedHostEventKind::EnteredBackground:
+        case host::NormalizedHostEventKind::QuitRequested:
+        case host::NormalizedHostEventKind::TouchDown:
+            m_panel_host_pointer.reset();
+            break;
+        default:
+            break;
+        }
         auto routed = m_input_router.route(
             normalized,
             {
@@ -2785,7 +2959,8 @@ void Engine::Impl::handle_events()
             mouse.button.x = -1.0f;
             mouse.button.y = -1.0f;
             (void)m_debug_ui.process_event(mouse, m_platform.surface());
-            m_world_hotspots.cancel();
+            m_focused_stage_input.cancel();
+            m_stage_hotspots.cancel();
         }
 
         for (const auto& action : routed.lifecycle_actions) {
@@ -2826,6 +3001,10 @@ void Engine::Impl::handle_events()
                     return std::holds_alternative<host::FastForwardPresentationToolingAction>(
                         action);
                 })) {
+            // Crossings already queued by a previous presentation tick must
+            // precede any remaining crossings generated by Skip.
+            if (m_game_host.runtime_presentation().composition_signal_deliveries_pending())
+                (void)m_game_host.dispatch_pending_runtime_inputs();
             auto skipped = m_game_host.runtime_presentation().fast_forward_one();
             if (!skipped.diagnostics.empty())
                 core::append_diagnostics(routed.diagnostics, std::move(skipped.diagnostics));
@@ -2835,14 +3014,12 @@ void Engine::Impl::handle_events()
             }
             if (skipped.disposition ==
                 core::PresentationFastForwardDisposition::CompletedSkippableOperation) {
-                for (auto& input : skipped.inputs) {
-                    if (!dispatch_runtime_input(std::move(input))) {
-                        routed.diagnostics.push_back(
-                            {.code = "host.input.presentation_skip_rejected",
-                             .message =
-                                 "The runtime rejected completion from a skipped presentation"});
-                    }
-                }
+                for (auto& input : skipped.inputs)
+                    m_game_host.enqueue_runtime_input(std::move(input));
+                if (!m_game_host.dispatch_pending_runtime_inputs())
+                    routed.diagnostics.push_back(
+                        {.code = "host.input.presentation_skip_rejected",
+                         .message = "The runtime rejected completion from a skipped presentation"});
             }
         }
 
@@ -2850,15 +3027,20 @@ void Engine::Impl::handle_events()
                                               ? m_preview_host.focused_content_owner().kind
                                               : host::FocusedContentKind::None;
         const bool focused_preview_active = focused_content_kind != host::FocusedContentKind::None;
-        const bool focused_room_preview = focused_content_kind == host::FocusedContentKind::Room;
+        const bool focused_stage_preview = focused_content_kind == host::FocusedContentKind::Stage;
+        const bool focused_room_preview =
+            focused_stage_preview && m_preview_host.focused_content_owner().room_adapter;
 #if NOVELTEA_ENABLE_DEVTOOLS
         std::optional<WorldPointerEventResult> world_trace_result;
+        devtools::TraceSpatialRouting spatial_trace;
 #endif
-        if ((focused_preview_active && !focused_room_preview) || presentation_pointer_consumed) {
+        if ((focused_preview_active && !focused_stage_preview) || presentation_pointer_consumed) {
             // Focused editor previews are passive even when the same preview host also has a
             // loaded play-runtime project. A presentation-skip click is also terminally consumed so
             // it cannot activate a hotspot revealed by the same skip.
-            m_world_hotspots.cancel();
+            m_focused_stage_input.cancel();
+            m_stage_hotspots.cancel();
+            m_runtime_ui.cancel_layout_surface_pointer();
             sync_world_hotspot_cursor();
         } else {
             std::optional<WorldPointerEventKind> world_kind;
@@ -2898,24 +3080,74 @@ void Engine::Impl::handle_events()
                 *world_kind != WorldPointerEventKind::Cancel)
                 world_kind.reset();
             if (world_kind) {
-                const bool touch = normalized.kind == host::NormalizedHostEventKind::TouchDown ||
-                                   normalized.kind == host::NormalizedHostEventKind::TouchUp ||
-                                   normalized.kind == host::NormalizedHostEventKind::TouchMotion;
+                const bool touch =
+                    normalized.kind == host::NormalizedHostEventKind::TouchDown ||
+                    normalized.kind == host::NormalizedHostEventKind::TouchUp ||
+                    normalized.kind == host::NormalizedHostEventKind::TouchCanceled ||
+                    normalized.kind == host::NormalizedHostEventKind::TouchMotion;
                 const Vec2 reference = routed.pointer_update
                                            ? routed.pointer_update->reference_position
                                            : m_pointer_position;
-                auto world = m_world_hotspots.handle(
-                    {.kind = *world_kind,
-                     .host_position = normalized.host_position,
-                     .reference_position = reference,
-                     .pointer_id = touch ? normalized.touch_id : 0,
-                     .primary = touch || normalized.mouse_button == SDL_BUTTON_LEFT,
-                     .admitted = focused_room_preview || routed.route_diagnostics.gameplay_admitted,
-                     .secondary = !touch && normalized.mouse_button == SDL_BUTTON_RIGHT});
+                const WorldPointerEvent pointer_event{
+                    .kind = *world_kind,
+                    .host_position = normalized.host_position,
+                    .reference_position = reference,
+                    .pointer_id = touch ? normalized.touch_id : 0,
+                    .primary = touch || normalized.mouse_button == SDL_BUTTON_LEFT,
+                    .admitted = focused_room_preview ||
+                                routed.route_diagnostics.gameplay_admitted ||
+                                (focused_stage_preview && !routed.runtime_ui_result.consumed &&
+                                 !routed.debug_result.consumed && m_pointer_valid),
+                    .secondary = !touch && normalized.mouse_button == SDL_BUTTON_RIGHT};
+                std::optional<std::string> panel_document;
+                std::optional<Vec2> panel_uv;
+                if (pointer_event.admitted && pointer_event.kind != WorldPointerEventKind::Cancel &&
+                    using_stage()) {
+                    const auto hit = active_stage().pick(reference);
+#if NOVELTEA_ENABLE_DEVTOOLS
+                    spatial_trace.evaluated = true;
+                    spatial_trace.hit = hit;
+#endif
+                    const auto revision = active_stage().revision();
+                    if (!focused_room_preview && hit && hit->uv && revision) {
+                        panel_document =
+                            focused_stage_preview
+                                ? m_layout_realizer.focused_surface_document(hit->node)
+                                : m_presentation_layouts.surface_document(*revision, hit->node);
+                        panel_uv = hit->uv;
+                    }
+                }
+#if NOVELTEA_ENABLE_DEVTOOLS
+                spatial_trace.layout_surface_candidate = panel_document;
+#endif
+                auto panel = m_runtime_ui.process_layout_surface_pointer(
+                    pointer_event, std::move(panel_document), panel_uv);
+                if (pointer_event.admitted)
+                    for (auto& input : panel.runtime_inputs)
+                        routed.runtime_inputs.push_back(std::move(input));
+                for (auto& command : panel.shell_commands)
+                    routed.tooling_actions.push_back(
+                        host::RuntimeShellCommandToolingAction{std::move(command)});
+                auto world = panel.consumed ? WorldPointerEventResult{}
+                                            : active_stage_input().handle(pointer_event);
+                if (panel.consumed) {
+                    world.consumed = true;
+                    active_stage_input().cancel();
+                }
 #if NOVELTEA_ENABLE_DEVTOOLS
                 world_trace_result = world;
+                spatial_trace.layout_surface_documents =
+                    std::move(panel.routed_layout_surface_documents);
+                spatial_trace.layout_surface_consumed = panel.consumed;
 #endif
-                if (world.target && !focused_room_preview) {
+                if (world.composition_signal && !focused_preview_active) {
+                    auto result = m_game_host.submit_runtime_input(
+                        core::CompositionSignalInput{std::move(*world.composition_signal)});
+                    if (!result.accepted())
+                        core::append_diagnostics(routed.diagnostics, std::move(result.diagnostics));
+                    m_stage_hotspots.target_completed();
+                }
+                if (world.target && !focused_stage_preview) {
                     core::Diagnostics rejection_diagnostics;
                     const auto dispatch_target =
                         [this, &rejection_diagnostics](core::RuntimeInputMessage input) {
@@ -2950,7 +3182,7 @@ void Engine::Impl::handle_events()
                                         "world hotspot",
                              .causes = std::move(rejection_diagnostics)});
                     }
-                    m_world_hotspots.target_completed();
+                    m_stage_hotspots.target_completed();
                 }
                 sync_world_hotspot_cursor();
                 if (world.consumed)
@@ -3033,7 +3265,7 @@ void Engine::Impl::handle_events()
             }
         }
 #if NOVELTEA_ENABLE_DEVTOOLS
-        append_input_trace(normalized, routed, world_trace_result);
+        append_input_trace(normalized, routed, world_trace_result, spatial_trace);
 #endif
         if (!routed.diagnostics.empty()) {
             m_game_host.report_runtime_diagnostics(host::HostFrameStage::RouteInput,
@@ -3084,7 +3316,7 @@ core::EffectiveGameplayPause Engine::Impl::current_effective_gameplay_pause() co
 void Engine::Impl::update_presentation_audio_backends(bool runtime_input_admitted)
 {
     const auto& clocks = m_game_host_values.frame_clock;
-    m_world_transitions.advance(clocks);
+    m_stage_transitions.advance(clocks);
     (void)m_game_host.flush_runtime_presentation();
     const auto seconds = [](std::chrono::microseconds duration) {
         return std::chrono::duration<double>(duration).count();
@@ -3106,10 +3338,48 @@ void Engine::Impl::update_presentation_audio_backends(bool runtime_input_admitte
 void Engine::Impl::realize_layouts_and_bind_ui()
 {
     const auto& clocks = m_game_host_values.frame_clock;
-    m_world_presentation.realize(clocks);
-    append_runtime_diagnostics(m_world_presentation.take_media_diagnostics());
-    m_world_hotspots.realization_changed();
-    m_presentation_layouts.apply_transition_state(m_world_transitions, m_world_presentation);
+    m_stage_presentation.realize(clocks);
+    append_runtime_diagnostics(m_stage_presentation.take_diagnostics());
+    m_stage_hotspots.realization_changed();
+    if (m_focused_stage.frame()) {
+        m_focused_stage.realize(clocks);
+        append_runtime_diagnostics(m_focused_stage.take_diagnostics());
+        m_focused_stage_input.realization_changed();
+    }
+    m_presentation_layouts.apply_transition_state(m_stage_transitions, m_stage_presentation);
+    sync_world_hotspot_cursor();
+}
+
+bool Engine::Impl::using_live_stage() const noexcept
+{
+    return m_stage_presentation.frame() &&
+           (!m_preview_widget ||
+            m_preview_host.focused_content_owner().kind == host::FocusedContentKind::None);
+}
+
+bool Engine::Impl::using_stage() const noexcept
+{
+    return m_focused_stage.frame() || using_live_stage();
+}
+
+StagePresentationBackend& Engine::Impl::active_stage() noexcept
+{
+    return m_focused_stage.frame() ? m_focused_stage : m_stage_presentation;
+}
+
+const StagePresentationBackend& Engine::Impl::active_stage() const noexcept
+{
+    return m_focused_stage.frame() ? m_focused_stage : m_stage_presentation;
+}
+
+StageInputController& Engine::Impl::active_stage_input() noexcept
+{
+    return m_focused_stage.frame() ? m_focused_stage_input : m_stage_hotspots;
+}
+
+const StageInputController& Engine::Impl::active_stage_input() const noexcept
+{
+    return m_focused_stage.frame() ? m_focused_stage_input : m_stage_hotspots;
 }
 
 void Engine::Impl::apply_pending_debug_ui_commands()
@@ -3203,8 +3473,8 @@ devtools::DevtoolsSnapshot Engine::Impl::devtools_snapshot() const
     input.pointer_valid = m_pointer_valid;
     auto rmlui = m_runtime_ui.devtools_context_snapshot();
 
-    const auto world_observation = m_world_hotspots.debug_observation();
-    devtools::DevtoolsWorldSnapshot world{
+    const auto world_observation = active_stage_input().debug_observation();
+    devtools::DevtoolsStageSnapshot world{
         .reference_pointer = world_observation.last_mouse_reference,
         .pointer_valid = world_observation.last_mouse_valid,
         .capture_active = world_observation.capture_active,
@@ -3221,68 +3491,116 @@ devtools::DevtoolsSnapshot Engine::Impl::devtools_snapshot() const
                 ? std::optional<std::string>{world_hotspot_identity(*world_observation.pressed)}
                 : std::nullopt,
         .hotspots = {},
+        .nodes = {},
+        .outputs = {},
+        .hit = std::nullopt,
     };
-    if (const auto* frame = m_world_presentation.frame()) {
-        if (const auto* presentation = m_world_presentation.snapshot(frame->revision)) {
-            world.hotspots.reserve(presentation->hotspots.size());
+    if (using_stage()) {
+        const auto* frame = active_stage().frame();
+        const auto* presentation = active_stage().snapshot(*active_stage().revision());
+        if (frame && frame->snapshot) {
+            for (const auto& stage : frame->snapshot->stages) {
+                for (const auto& node : stage.nodes) {
+                    std::vector<std::string> attachments;
+                    for (const auto& attachment : node.attachments) {
+                        attachments.push_back(std::visit(
+                            [](const auto& value) -> std::string {
+                                using T = std::decay_t<decltype(value)>;
+                                if constexpr (std::is_same_v<T, core::Visual>)
+                                    return "visual";
+                                else if constexpr (std::is_same_v<T, core::Mesh>)
+                                    return "mesh";
+                                else if constexpr (std::is_same_v<T, core::Camera>)
+                                    return "camera";
+                                else if constexpr (std::is_same_v<T, core::InputRegion>)
+                                    return "input-region";
+                                else
+                                    return "layout-surface";
+                            },
+                            attachment));
+                    }
+                    world.nodes.push_back({node.key, node.authored, node.occurrence, node.parent,
+                                           node.visible, std::move(attachments)});
+                }
+            }
+            for (const auto& output : active_stage().input_outputs()) {
+                if (output.world) {
+                    const auto& geometry = output.world->geometry;
+                    world.outputs.push_back(
+                        {geometry.camera, geometry.viewport, output.surface_id,
+                         std::holds_alternative<core::Perspective3D>(geometry.projection)
+                             ? "perspective"
+                             : "orthographic",
+                         geometry.admits_input, geometry.evaluated_nodes});
+                } else {
+                    const auto& geometry = output.geometry;
+                    world.outputs.push_back({geometry.camera, geometry.viewport, output.surface_id,
+                                             "canvas", geometry.admits_input,
+                                             geometry.evaluated_nodes});
+                }
+            }
+            if (m_pointer_valid)
+                world.hit = active_stage().pick(m_pointer_position);
+        }
+        if (frame && presentation) {
             for (const auto& hotspot : presentation->hotspots) {
-                const auto identity = world_hotspot_identity(hotspot.ref);
-                const auto prepared =
-                    std::ranges::find_if(frame->hotspot_hit_targets, [&](const auto& candidate) {
-                        return candidate.ref == hotspot.ref;
-                    });
-                const bool has_prepared = prepared != frame->hotspot_hit_targets.end();
-                const auto prepared_order =
-                    has_prepared ? std::optional<std::uint32_t>{static_cast<std::uint32_t>(
-                                       std::distance(frame->hotspot_hit_targets.begin(), prepared))}
-                                 : std::nullopt;
-                const auto* rect_shape =
-                    has_prepared ? std::get_if<core::compiled::NormalizedRect>(&prepared->shape)
-                                 : nullptr;
-                const auto* authored_rect_shape =
-                    std::get_if<core::compiled::RectHotspotShape>(&hotspot.shape);
-                const auto* debug_rect = rect_shape            ? rect_shape
-                                         : authored_rect_shape ? &authored_rect_shape->bounds
-                                                               : nullptr;
-                world.hotspots.push_back({
-                    .identity = identity,
-                    .label = hotspot.label,
-                    .condition_eligible = hotspot.condition_eligible,
-                    .target_available = hotspot.target_available,
-                    .target = resolved_hotspot_target_name(hotspot.target),
-                    .highlight = hotspot_highlight_name(hotspot.highlight),
-                    .cursor = hotspot.cursor
-                                  ? std::optional<std::string>{cursor_target_name(*hotspot.cursor)}
-                                  : std::nullopt,
-                    .prepared_hit_target = has_prepared,
-                    .hit_test_order = prepared_order,
-                    .input_order = has_prepared ? std::optional<std::int32_t>{prepared->input_order}
-                                                : std::nullopt,
-                    .hit_shape = has_prepared ? (std::holds_alternative<core::AlphaHotspotShape>(
-                                                     prepared->shape)
-                                                     ? "alpha"
-                                                     : "rect")
-                                              : "none",
-                    .hit_shape_x = debug_rect ? std::optional<double>{debug_rect->x} : std::nullopt,
-                    .hit_shape_y = debug_rect ? std::optional<double>{debug_rect->y} : std::nullopt,
-                    .hit_shape_width =
-                        debug_rect ? std::optional<double>{debug_rect->width} : std::nullopt,
-                    .hit_shape_height =
-                        debug_rect ? std::optional<double>{debug_rect->height} : std::nullopt,
-                    .hit_bounds_x =
-                        has_prepared ? std::optional<float>{prepared->owner_rect.x} : std::nullopt,
-                    .hit_bounds_y =
-                        has_prepared ? std::optional<float>{prepared->owner_rect.y} : std::nullopt,
-                    .hit_bounds_width = has_prepared
-                                            ? std::optional<float>{prepared->owner_rect.width}
-                                            : std::nullopt,
-                    .hit_bounds_height = has_prepared
-                                             ? std::optional<float>{prepared->owner_rect.height}
-                                             : std::nullopt,
-                    .under_pointer = world.under_pointer == identity,
-                    .hovered = world.hovered == identity,
-                    .pressed = world.pressed == identity,
-                });
+                devtools::DevtoolsWorldHotspotSnapshot observation;
+                observation.identity = world_hotspot_identity(hotspot.ref);
+                observation.label = hotspot.label;
+                observation.condition_eligible = hotspot.condition_eligible;
+                observation.target_available = hotspot.target_available;
+                observation.target = resolved_hotspot_target_name(hotspot.target);
+                observation.highlight = hotspot_highlight_name(hotspot.highlight);
+                if (hotspot.cursor)
+                    observation.cursor = cursor_target_name(*hotspot.cursor);
+                if (const auto* rect =
+                        std::get_if<core::compiled::RectHotspotShape>(&hotspot.shape)) {
+                    observation.hit_shape_x = rect->bounds.x;
+                    observation.hit_shape_y = rect->bounds.y;
+                    observation.hit_shape_width = rect->bounds.width;
+                    observation.hit_shape_height = rect->bounds.height;
+                }
+                std::uint32_t order = 0;
+                for (auto output = frame->outputs.rbegin(); output != frame->outputs.rend();
+                     ++output) {
+                    for (const auto& region : output->geometry.regions) {
+                        const core::SpatialHitResult hit{
+                            region.node,  region.region.id, {},          {},
+                            std::nullopt, std::nullopt,     std::nullopt};
+                        if (core::RoomStageProjection::semantic_hotspot(
+                                *frame->snapshot, *presentation, hit) == &hotspot) {
+                            observation.prepared_hit_target = true;
+                            observation.hit_test_order = order;
+                            observation.input_order = region.region.input_order;
+                            observation.hit_shape =
+                                region.region.sample_visual_alpha || region.region.alpha_mask
+                                    ? "alpha"
+                                    : "rect";
+                            const auto sprite = std::ranges::find_if(
+                                output->geometry.sprites, [&](const auto& draw) {
+                                    return draw.node == region.node && draw.visual.source;
+                                });
+                            if (sprite != output->geometry.sprites.end()) {
+                                const auto [left, right] =
+                                    std::ranges::minmax_element(sprite->corners, {}, &Vec2::x);
+                                const auto [top, bottom] =
+                                    std::ranges::minmax_element(sprite->corners, {}, &Vec2::y);
+                                observation.hit_bounds_x = left->x;
+                                observation.hit_bounds_y = top->y;
+                                observation.hit_bounds_width = right->x - left->x;
+                                observation.hit_bounds_height = bottom->y - top->y;
+                            }
+                            break;
+                        }
+                        ++order;
+                    }
+                    if (observation.prepared_hit_target)
+                        break;
+                }
+                observation.under_pointer = world.under_pointer == observation.identity;
+                observation.hovered = world.hovered == observation.identity;
+                observation.pressed = world.pressed == observation.identity;
+                world.hotspots.push_back(std::move(observation));
             }
         }
     }
@@ -3290,38 +3608,42 @@ devtools::DevtoolsSnapshot Engine::Impl::devtools_snapshot() const
     auto video_hardware = media::native_video_hardware_diagnostics();
     std::vector<VideoOccurrenceDiagnostics> video_occurrences;
     std::vector<const WorldVideoStream*> observed_streams;
-    const auto observe_video = [&](const WorldPresentationFrame* frame) {
+    const auto observe_stream = [&](const std::shared_ptr<SpriteVideoStream>& stream,
+                                    std::string identity) {
+        if (!stream || std::ranges::find(observed_streams, stream.get()) != observed_streams.end())
+            return;
+        observed_streams.push_back(stream.get());
+        const auto backend = std::string(stream->backend());
+        const auto mode = video_decode_mode(backend);
+        if (mode == "software" && video_hardware.status == "not-probed") {
+            video_hardware.status = "unconfirmed";
+            video_hardware.reason =
+                "Current video uses software; hardware support is not confirmed for this host "
+                "and stream.";
+        }
+        if (mode == "hardware") {
+            video_hardware.status = "confirmed";
+            video_hardware.reason =
+                "Hardware decoding realized a sample in the current world presentation.";
+        }
+        video_occurrences.push_back({.identity = std::move(identity),
+                                     .backend = backend,
+                                     .mode = mode,
+                                     .fallback_reason = stream->fallback_reason()});
+    };
+    const auto observe_stage_video = [&](const RealizedStageFrame* frame) {
         if (!frame)
             return;
-        for (const auto& draw : frame->draws) {
-            if (!draw.video_stream ||
-                std::ranges::find(observed_streams, draw.video_stream.get()) !=
-                    observed_streams.end())
-                continue;
-            observed_streams.push_back(draw.video_stream.get());
-            const auto backend = std::string(draw.video_stream->backend());
-            const auto mode = video_decode_mode(backend);
-            if (mode == "software" && video_hardware.status == "not-probed") {
-                video_hardware.status = "unconfirmed";
-                video_hardware.reason =
-                    "Current video uses software; hardware support is not confirmed for this host "
-                    "and stream.";
-            }
-            if (mode == "hardware") {
-                video_hardware.status = "confirmed";
-                video_hardware.reason =
-                    "Hardware decoding realized a sample in the current world presentation.";
-            }
-            video_occurrences.push_back({.identity = draw.stable_identity,
-                                         .backend = backend,
-                                         .mode = mode,
-                                         .fallback_reason = draw.video_stream->fallback_reason()});
-        }
+        for (const auto& [key, sprite] : frame->sprites)
+            observe_stream(sprite.resource.video_stream, "stage/" +
+                                                             std::to_string(key.node.number()) +
+                                                             "/" + std::to_string(key.attachment));
     };
-    observe_video(m_world_presentation.frame());
-    if (const auto& transition = m_world_transitions.render_state()) {
-        observe_video(m_world_presentation.frame(transition->source));
-        observe_video(m_world_presentation.frame(transition->target));
+    if (using_stage()) {
+        observe_stage_video(active_stage().frame());
+        if (using_live_stage())
+            for (const auto revision : m_stage_transitions.active_revisions())
+                observe_stage_video(m_stage_presentation.frame(revision));
     }
 
     bool native_debug_ui_available = false;
@@ -3340,7 +3662,7 @@ devtools::DevtoolsSnapshot Engine::Impl::devtools_snapshot() const
             .input = std::move(input),
             .rmlui = std::move(rmlui),
             .rmlui_debugger = m_runtime_ui.debugger_snapshot(),
-            .world = std::move(world),
+            .stage = std::move(world),
             .tooling = {.preview_running = m_preview_running,
                         .render_perf_logging = m_render_perf_logging,
                         .vsync = m_renderer.vsync_enabled(),
@@ -3411,7 +3733,8 @@ void Engine::Impl::append_candidate_script_debug_message(const script::ScriptDeb
 
 void Engine::Impl::append_input_trace(const host::NormalizedHostEvent& event,
                                       const host::HostInputRouteResult& routed,
-                                      const std::optional<WorldPointerEventResult>& world_result)
+                                      const std::optional<WorldPointerEventResult>& world_result,
+                                      const devtools::TraceSpatialRouting& spatial)
 {
     sync_devtools_generations();
     const auto& diagnostics = routed.route_diagnostics;
@@ -3465,6 +3788,7 @@ void Engine::Impl::append_input_trace(const host::NormalizedHostEvent& event,
         .world_hovered = std::nullopt,
         .world_pressed = std::nullopt,
         .world_target = std::nullopt,
+        .spatial = spatial,
     };
     if (event.has_host_position) {
         trace.host_x = event.host_position.x;
@@ -3552,10 +3876,283 @@ void Engine::Impl::append_runtime_diagnostics(core::Diagnostics diagnostics)
                                            std::move(diagnostics));
 }
 
+core::Result<void, core::Diagnostics>
+Engine::Impl::render_stage_layout_surface(const StageSurfacePass& pass, const std::string& document,
+                                          bool preflight)
+{
+    const auto slot = m_runtime_ui.layout_surface_slot(document);
+    if (!slot)
+        return core::Result<void, core::Diagnostics>::failure(
+            {{.code = "stage.layout_producer_missing",
+              .message = "LayoutSurface producer context missing: " + document}});
+    return m_renderer.render_layout_surface_transaction(
+        pass, *slot, preflight, [&](RenderSurfaceExtent extent, std::uint16_t framebuffer) {
+            return m_runtime_ui.render_layout_surface(document, extent, framebuffer, preflight);
+        });
+}
+
+core::Result<void, core::Diagnostics>
+Engine::Impl::admit_focused_stage(const RealizedStageFrame& frame, bool candidate,
+                                  StagePresentationBackend& sampling_backend,
+                                  const core::editor::FocusedEditorDocumentRequest* request)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    DirectCanvasDemand direct;
+    direct.add_frame(frame);
+    auto bindings = m_focused_stage.direct_canvas_binding_samples(direct);
+    if (!bindings)
+        return Result::failure(std::move(bindings).error());
+    auto canvas = m_renderer.admit_direct_canvas(direct.batches, direct.quads, &bindings.value());
+    if (!canvas)
+        return canvas;
+    auto replay = capture_admitted_stage_replay(m_renderer, frame);
+    if (!replay)
+        return Result::failure(std::move(replay).error());
+    // Admission submits World/offscreen producers before publication. The
+    // ordinary draw pass reuses those submissions for this GPU frame, so a
+    // workspace lens restored only in render() is already one frame too late.
+    // Keep the authoritative frame and replay untouched, and admit the
+    // disposable view of this exact candidate using its resource leases.
+    std::optional<RealizedStageFrame> workspace_frame;
+    if (const auto& sample = m_focused_stage_samples; sample && !sample->views.empty()) {
+        const auto& owner = m_preview_host.focused_content_owner();
+        const bool same_stage =
+            request ? request->kind == core::editor::FocusedEditorDocumentKind::Stage &&
+                          !request->room_adapter &&
+                          request->composition_adapter == sample->composition_adapter &&
+                          request->project_instance_id == sample->project_instance_id &&
+                          request->record_id == sample->record_id
+                    : owner.kind == host::FocusedContentKind::Stage && !owner.room_adapter &&
+                          owner.composition_adapter == sample->composition_adapter &&
+                          owner.project_instance_id == sample->project_instance_id &&
+                          owner.record_id == sample->record_id;
+        if (same_stage) {
+            auto views = resolve_workspace_views(frame, sample->views);
+            if (!views.empty()) {
+                auto sampled = sampling_backend.sample_disposable(frame, {}, views);
+                if (!sampled)
+                    return Result::failure(std::move(sampled).error());
+                workspace_frame = std::move(sampled).value();
+            }
+        }
+    }
+    const auto& presented = workspace_frame ? *workspace_frame : frame;
+    std::vector<StageSurfacePass> passes;
+    for (const auto& [node, pass] : presented.layout_surfaces) {
+        auto document = m_layout_realizer.focused_surface_document(node, candidate);
+        if (!document)
+            return Result::failure(
+                {{.code = "stage.layout_producer_missing",
+                  .message = "Focused Stage LayoutSurface has no mounted document"}});
+        auto rendered = render_stage_layout_surface(pass, *document, true);
+        if (!rendered)
+            return rendered;
+        passes.push_back(pass);
+    }
+    for (const auto& [_, pass] : presented.layout_surface_materials)
+        passes.push_back(pass);
+    for (const auto& output : presented.outputs) {
+        if (output.world)
+            passes.push_back(output.world->pass);
+        else if (output.surface || !output.groups.empty()) {
+            auto composed = compose_canvas_groups(output);
+            for (auto& pass : composed.passes)
+                passes.push_back(std::move(pass));
+        }
+    }
+    auto valid = m_renderer.validate_stage_surface_passes(passes);
+    if (!valid)
+        return valid;
+    auto submitted = m_renderer.draw_stage_surface_passes(
+        passes,
+        [](const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t) {
+            return Result::success();
+        },
+        true);
+    if (submitted)
+        install_stage_replay(frame, std::move(replay).value());
+    return submitted;
+}
+
+void Engine::Impl::resize_stage_presentation()
+{
+    const Size viewport{static_cast<float>(m_renderer.reference_width()),
+                        static_cast<float>(m_renderer.reference_height())};
+    const auto* current = m_stage_presentation.frame();
+    std::optional<std::vector<RealizedStageOutput>> admission_sample;
+    auto resized =
+        m_stage_presentation.resize(viewport, true, [&](const RealizedStageFrame& candidate) {
+            using Result = core::Result<void, core::Diagnostics>;
+            const auto direct = m_stage_transitions.direct_canvas_demand(
+                candidate, current && current->snapshot == candidate.snapshot
+                               ? m_stage_presentation.revision()
+                               : std::nullopt);
+            auto bindings = m_stage_presentation.direct_canvas_binding_samples(direct);
+            if (!bindings)
+                return Result::failure(std::move(bindings).error());
+            auto canvas =
+                m_renderer.admit_direct_canvas(direct.batches, direct.quads, &bindings.value());
+            if (!canvas)
+                return canvas;
+            auto replay = capture_admitted_stage_replay(m_renderer, candidate);
+            if (!replay)
+                return Result::failure(std::move(replay).error());
+            for (const auto& [node, pass] : candidate.layout_surfaces) {
+                const auto& panel = std::get<LayoutSurfaceBatch>(pass.content);
+                const auto document = m_presentation_layouts.surface_document(panel.revision, node);
+                if (!document)
+                    return Result::failure({{.code = "stage.layout_producer_missing",
+                                             .message = "LayoutSurface resize document missing"}});
+                auto rendered = render_stage_layout_surface(pass, *document, true);
+                if (!rendered)
+                    return rendered;
+            }
+            std::vector<StageSurfacePass> passes;
+            for (const auto& [_, pass] : candidate.layout_surfaces)
+                passes.push_back(pass);
+            for (const auto& [_, pass] : candidate.layout_surface_materials)
+                passes.push_back(pass);
+            auto sampled = m_stage_transitions.sample_active_world_outputs(candidate);
+            if (!sampled)
+                return Result::failure(std::move(sampled).error());
+            for (const auto& output : sampled.value()) {
+                if (output.world)
+                    passes.push_back(output.world->pass);
+                else if (output.surface || !output.groups.empty()) {
+                    auto composed = compose_canvas_groups(output);
+                    for (auto& pass : composed.passes)
+                        passes.push_back(std::move(pass));
+                }
+            }
+            auto valid = m_renderer.validate_stage_surface_passes(passes);
+            if (!valid)
+                return valid;
+            auto submitted = m_renderer.draw_stage_surface_passes(
+                passes,
+                [](const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t) {
+                    return Result::success();
+                },
+                true);
+            if (submitted && current && current->snapshot == candidate.snapshot)
+                admission_sample = std::move(sampled).value();
+            if (submitted)
+                install_stage_replay(candidate, std::move(replay).value());
+            return submitted;
+        });
+    m_stage_resize_pending = !resized;
+    if (!resized)
+        append_runtime_diagnostics(std::move(resized).error());
+    else if (*resized.value_if() && admission_sample &&
+             !m_stage_presentation.frame()->direct_input_sample)
+        m_stage_presentation.set_input_sample(std::move(*admission_sample));
+}
+
+void Engine::Impl::settle_layout_surface_pointer()
+{
+    if (focused_stage_edit_active()) {
+        m_runtime_ui.cancel_layout_surface_pointer();
+        return;
+    }
+    const auto* frame = using_stage() ? active_stage().frame() : nullptr;
+    if (!frame || frame->layout_surfaces.empty() || !m_preview_running) {
+        m_runtime_ui.cancel_layout_surface_pointer();
+        return;
+    }
+    if (!m_panel_host_pointer)
+        return;
+    const PresentationTransform transform(m_presentation);
+    const auto normalized =
+        transform.host_logical_to_normalized_game_viewport(*m_panel_host_pointer);
+    // Refresh the Screen UI first, using exactly the same event gateway as
+    // physical pointer input. A resize may have invalidated its old projection.
+    SDL_Event motion{};
+    motion.type = SDL_EVENT_MOUSE_MOTION;
+    motion.motion.x = m_panel_host_pointer->x;
+    motion.motion.y = m_panel_host_pointer->y;
+    const auto context = host::HostInputRoutingContext{
+        .presentation = &m_presentation,
+        .layout_admission = m_game_host.runtime_layouts().evaluate_input_policy(),
+        .effective_pause = current_effective_gameplay_pause(),
+        .escape_dismissal = std::nullopt,
+        .mode = m_preview_widget ? host::HostInputMode::Preview : host::HostInputMode::Runtime,
+        .preview_visible = m_preview_running,
+        .devtools_enabled = m_debug_ui_enabled,
+#if defined(SDL_PLATFORM_ANDROID)
+        .devtools_touch_gestures = m_debug_ui_enabled,
+#endif
+    };
+    auto routed = m_input_router.route(
+        host::normalize_host_event(motion, m_platform.surface()), context,
+        {.debug =
+             [this] {
+                 return host::DebugInputResult{.consumed = m_debug_ui.wants_pointer_input()};
+             },
+         .runtime_ui =
+             [this, &motion] {
+                 auto result = m_runtime_ui.process_event(motion);
+                 return host::RuntimeUiInputResult{
+                     .consumed = result.consumed,
+                     .wants_pointer = result.wants_pointer,
+                     .wants_keyboard = result.wants_keyboard,
+                     .runtime_inputs = std::move(result.runtime_inputs),
+                     .shell_commands = std::move(result.shell_commands)};
+             }});
+    const bool focused = m_focused_stage.frame() != nullptr;
+    const bool admitted =
+        normalized && (focused ? !routed.runtime_ui_result.consumed && !routed.debug_result.consumed
+                               : routed.route_diagnostics.gameplay_admitted &&
+                                     !m_game_host.mandatory_assets_pending());
+    if (routed.pointer_update) {
+        m_pointer_position = routed.pointer_update->reference_position;
+        m_pointer_valid = routed.pointer_update->valid;
+    }
+    const Vec2 reference =
+        normalized ? transform.normalized_game_viewport_to_reference(*normalized) : Vec2{};
+    std::optional<std::string> document;
+    std::optional<Vec2> uv;
+    if (admitted) {
+        const auto hit = active_stage().pick(reference);
+        const auto revision = active_stage().revision();
+        if (hit && hit->uv && revision) {
+            document = focused ? m_layout_realizer.focused_surface_document(hit->node)
+                               : m_presentation_layouts.surface_document(*revision, hit->node);
+            uv = hit->uv;
+        }
+    }
+    auto panel =
+        m_runtime_ui.process_layout_surface_pointer({.kind = WorldPointerEventKind::MouseMove,
+                                                     .host_position = *m_panel_host_pointer,
+                                                     .reference_position = reference,
+                                                     .admitted = admitted},
+                                                    std::move(document), uv);
+    if (panel.consumed) {
+        active_stage_input().cancel();
+        sync_world_hotspot_cursor();
+    }
+    if (admitted)
+        for (auto& input : panel.runtime_inputs)
+            routed.runtime_inputs.push_back(std::move(input));
+    for (auto& input : routed.runtime_inputs)
+        (void)dispatch_runtime_input(std::move(input));
+    for (const auto& action : routed.tooling_actions)
+        if (const auto* shell = std::get_if<host::RuntimeShellCommandToolingAction>(&action))
+            (void)m_game_host.submit_runtime_ui_shell_command(shell->command);
+    for (auto& command : panel.shell_commands)
+        (void)m_game_host.submit_runtime_ui_shell_command(command);
+    append_runtime_diagnostics(std::move(routed.diagnostics));
+}
+
 void Engine::Impl::sync_world_hotspot_cursor()
 {
-    const auto* hovered = m_world_hotspots.hovered_target();
-    if (hovered == nullptr) {
+    std::optional<core::compiled::HotspotRef> ref;
+    std::optional<core::compiled::CursorTarget> cursor;
+    if (using_stage()) {
+        if (const auto* hovered = active_stage_input().hovered_target()) {
+            ref = hovered->ref;
+            cursor = hovered->cursor;
+        }
+    }
+    if (!ref) {
         m_runtime_ui.clear_world_hotspot_cursor();
         return;
     }
@@ -3568,9 +4165,30 @@ void Engine::Impl::sync_world_hotspot_cursor()
                 return std::string("interactable-hotspot:") + ref.interactable.text() + ":" +
                        ref.hotspot_id.text();
         },
-        hovered->ref);
-    m_runtime_ui.set_world_hotspot_cursor(hovered->cursor, owner);
+        *ref);
+    m_runtime_ui.set_world_hotspot_cursor(cursor, owner);
 }
+
+namespace {
+core::StageViewOverrides
+resolve_workspace_views(const RealizedStageFrame& frame,
+                        const std::map<core::StageNodeKey, core::StageViewOverride>& keyed_views)
+{
+    core::StageViewOverrides views;
+    if (frame.snapshot)
+        for (const auto& stage : frame.snapshot->stages)
+            for (const auto& node : stage.nodes) {
+                const auto found = keyed_views.find(node.key);
+                if (found == keyed_views.end())
+                    continue;
+                for (const auto& attachment : node.attachments)
+                    if (const auto* camera = std::get_if<core::Camera>(&attachment);
+                        camera && camera->projection.index() == found->second.projection.index())
+                        views.emplace(node.occurrence, found->second);
+            }
+    return views;
+}
+} // namespace
 
 void Engine::Impl::render()
 {
@@ -3598,9 +4216,18 @@ void Engine::Impl::render()
     if (m_debug_ui_enabled) {
         m_debug_ui.begin_frame(m_presentation.host);
     }
-    const auto& clocks = m_game_host_values.frame_clock;
+    const auto* fixed_clock = m_focused_stage.fixed_clock();
+    const auto& clocks = fixed_clock ? *fixed_clock : m_game_host_values.frame_clock;
     const float unscaled_time_seconds =
         std::chrono::duration<float>(clocks.unscaled_presentation_time).count();
+    const auto* pointer_stage = using_stage() ? active_stage().frame() : nullptr;
+    m_runtime_ui.begin_frame(clocks, !pointer_stage || pointer_stage->layout_surfaces.empty() ||
+                                         !m_panel_host_pointer);
+    if (m_stage_resize_pending)
+        resize_stage_presentation();
+    // UI updates can enqueue presentation work before this frame chooses its render passes.
+    (void)m_game_host.flush_runtime_presentation();
+
     ShaderStandardInputs shader_inputs;
     shader_inputs.time_seconds = unscaled_time_seconds;
     shader_inputs.paint_dimensions = {static_cast<float>(m_renderer.reference_width()),
@@ -3618,8 +4245,40 @@ void Engine::Impl::render()
     shader_inputs.pointer_valid = m_pointer_valid;
     m_renderer.set_shader_standard_inputs(shader_inputs);
     const float gameplay_time_seconds = std::chrono::duration<float>(clocks.gameplay_time).count();
-    const double camera_zoom = m_world_presentation.frame() && m_world_presentation.frame()->camera
-                                   ? m_world_presentation.frame()->camera->view.zoom
+    const bool live_stage = using_live_stage();
+    const bool stage_visible = using_stage();
+    auto& stage_backend = active_stage();
+    auto& stage_input = active_stage_input();
+    const auto* stage_frame = stage_visible ? stage_backend.frame() : nullptr;
+    auto& tooling_stage_frame = m_focused_stage_sampled_frame;
+    tooling_stage_frame.reset();
+    if (m_focused_stage_samples) {
+        const auto& owner = m_preview_host.focused_content_owner();
+        if (!stage_frame || &stage_backend != &m_focused_stage || owner.room_adapter ||
+            owner.kind != host::FocusedContentKind::Stage ||
+            owner.composition_adapter != m_focused_stage_samples->composition_adapter ||
+            m_focused_stage_samples->project_instance_id != owner.project_instance_id ||
+            m_focused_stage_samples->record_id != owner.record_id) {
+            m_focused_stage_samples.reset();
+        } else {
+            auto& sample = *m_focused_stage_samples;
+            if (sample.generation != m_focused_stage.generation()) {
+                // Publication retires only the speculative authored transform.
+                // Rebind surviving workspace lenses before drawing the new frame.
+                sample.generation = m_focused_stage.generation();
+                sample.transforms.clear();
+                sample.bounds.clear();
+            }
+            auto views = resolve_workspace_views(*stage_frame, sample.views);
+            auto sampled = stage_backend.sample_disposable(sample.transforms, views, sample.bounds);
+            if (sampled)
+                tooling_stage_frame = std::move(sampled).value();
+            else
+                m_focused_stage_samples.reset();
+        }
+    }
+    const double camera_zoom = stage_frame && !stage_frame->outputs.empty()
+                                   ? stage_frame->outputs.back().geometry.camera_zoom
                                    : 1.0;
     m_renderer.set_runtime_material_times(gameplay_time_seconds, unscaled_time_seconds,
                                           static_cast<float>(camera_zoom));
@@ -3627,7 +4286,8 @@ void Engine::Impl::render()
     m_renderer.begin_frame();
     bool transition_surfaces_ready = false;
     std::optional<WorldTransitionScenePlan> transition_scene_plan;
-    if (const auto& pending_transition = m_world_transitions.render_state()) {
+    if (const auto pending_transition =
+            live_stage ? m_stage_transitions.render_state() : std::nullopt) {
         transition_scene_plan = make_world_transition_scene_plan(*pending_transition);
         const WorldTransitionSceneMode scene_mode =
             transition_scene_plan->render_source && transition_scene_plan->render_target
@@ -3636,7 +4296,7 @@ void Engine::Impl::render()
                                                         : WorldTransitionSceneMode::TargetOnly);
         transition_surfaces_ready = m_renderer.prepare_world_transition_surfaces(scene_mode);
         if (!transition_surfaces_ready) {
-            m_world_transitions.fail_active(
+            m_stage_transitions.fail_active(
                 {.code = "presentation.world_transition_surface_failed",
                  .message = "Failed to create world-raster and native-scene transition surfaces"});
             m_renderer.retire_world_transition_surfaces();
@@ -3644,7 +4304,7 @@ void Engine::Impl::render()
     } else {
         m_renderer.retire_world_transition_surfaces();
     }
-    const auto& transition = m_world_transitions.render_state();
+    const auto transition = live_stage ? m_stage_transitions.render_state() : std::nullopt;
     if (!transition)
         transition_scene_plan.reset();
     const bool rendering_full_world_transition = transition && transition_surfaces_ready;
@@ -3660,72 +4320,258 @@ void Engine::Impl::render()
         m_renderer.world_transition_framebuffer(WorldCompositionPass::Source),
         m_renderer.world_transition_framebuffer(WorldCompositionPass::Target),
         transition.has_value() && transition_surfaces_ready);
-    m_runtime_ui.begin_frame(clocks);
-    (void)m_game_host.flush_runtime_presentation();
 
-    const auto render_ordered_world_overlay =
-        [&](bool source, const std::vector<OrderedWorldOverlayBatch>& batches) {
-            std::vector<std::int32_t> orders;
-            orders.reserve(batches.size());
-            for (const auto& batch : batches)
-                orders.push_back(batch.order);
-            const auto draw_external = [&](std::size_t index, std::uint16_t view) {
-                if (index < batches.size())
-                    m_renderer.draw_world_overlay_2d(batches[index].batch, view);
-            };
-            const bool rendered =
-                source ? m_runtime_ui.render_world_overlay_source(orders, draw_external)
-                       : m_runtime_ui.render_world_overlay_target(orders, draw_external);
-            if (!rendered)
-                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                             "[runtime-presentation] WorldOverlay ordered pass range exhausted");
-        };
-
-    if (rendering_full_world_transition) {
-        const auto* source = m_world_presentation.frame(transition->source);
-        const auto* target = m_world_presentation.frame(transition->target);
-        if (transition_scene_plan->render_source) {
-            if (source) {
-                m_renderer.draw_world_2d(source->world_composition_batch,
-                                         WorldCompositionPass::Source);
+    const auto render_ordered_world_overlay = [&](bool source, const auto& batches) {
+        std::vector<std::int32_t> orders;
+        orders.reserve(batches.size());
+        for (const auto& batch : batches)
+            orders.push_back(batch.order);
+        const auto draw_external = [&](std::size_t index, std::uint16_t view) {
+            if (index < batches.size()) {
+                const auto& batch = batches[index];
+                if (batch.prepared)
+                    m_renderer.draw_direct_world_overlay(*batch.prepared, view);
+                else
+                    m_renderer.draw_world_overlay_2d(batch.batch, view);
             }
-            m_renderer.composite_world_surface_to_transition_scene(WorldCompositionPass::Source);
-            if (source)
-                render_ordered_world_overlay(true, source->world_overlay_batches);
+        };
+        const bool rendered = source
+                                  ? m_runtime_ui.render_world_overlay_source(orders, draw_external)
+                                  : m_runtime_ui.render_world_overlay_target(orders, draw_external);
+        if (!rendered)
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "[runtime-presentation] WorldOverlay ordered pass range exhausted");
+    };
+
+    const auto prepare_stage_outputs = [&](const std::vector<RealizedStageOutput>& outputs,
+                                           core::PresentationSnapshotRevision revision,
+                                           bool with_highlight = true) {
+        const auto selected = with_highlight && stage_backend.revision() == revision && !transition
+                                  ? stage_input.highlighted()
+                                  : std::nullopt;
+        return make_stage_draw_plan(outputs,
+                                    {static_cast<float>(m_renderer.reference_width()),
+                                     static_cast<float>(m_renderer.reference_height())},
+                                    [&](const auto& output) -> std::optional<CanvasHighlight> {
+                                        return selected ? stage_backend.highlight(
+                                                              revision, output, *selected,
+                                                              stage_input.highlight_pressed())
+                                                        : std::nullopt;
+                                    });
+    };
+    std::vector<RealizedStageOutput> input_sample;
+    const auto prepare_stage_revision = [&](core::PresentationSnapshotRevision revision,
+                                            bool sample_operations, bool allow_disposable = true) {
+        const auto* committed_frame = stage_backend.frame(revision);
+        const auto* draw_frame =
+            allow_disposable && tooling_stage_frame && stage_backend.revision() == revision
+                ? &*tooling_stage_frame
+                : committed_frame;
+        std::optional<RealizedStageFrame> reactive_frame;
+        const auto reactive = [&](const std::vector<RealizedStageOutput>& neutral)
+            -> const std::vector<RealizedStageOutput>& {
+            if (allow_disposable && draw_frame && stage_backend.revision() == revision) {
+                reactive_frame = stage_backend.sample_reactive(
+                    *draw_frame, neutral, clocks,
+                    m_pointer_valid ? std::optional{m_pointer_position} : std::nullopt);
+                if (reactive_frame)
+                    return reactive_frame->outputs;
+            }
+            return neutral;
+        };
+        const auto append_panels = [&](StageDrawPlan plan,
+                                       std::span<const RealizedStageOutput> neutral) {
+            if (const auto* frame = reactive_frame ? &*reactive_frame : draw_frame) {
+                prepend_stage_panels(
+                    plan, *frame,
+                    reactive_frame ? std::span<const RealizedStageOutput>{reactive_frame->outputs}
+                                   : neutral);
+            }
+            return plan;
+        };
+        const auto pin_sample = [&](StageDrawPlan& plan,
+                                    std::span<const RealizedStageOutput> outputs) {
+            if (!plan.has_direct || !draw_frame)
+                return;
+            plan.input_frame = snapshot_stage_draw_resources(*draw_frame, outputs);
+            if (live_stage)
+                for (const auto endpoint : m_stage_transitions.active_revisions()) {
+                    const auto* frame = stage_backend.frame(endpoint);
+                    if (frame && frame != draw_frame)
+                        plan.resource_frames.push_back(
+                            snapshot_stage_draw_resources(*frame, frame->outputs));
+                }
+        };
+        if (live_stage && sample_operations && m_stage_transitions.has_targeted_operations()) {
+            auto sampled = m_stage_transitions.compose(revision);
+            if (sampled) {
+                auto plan = prepare_stage_outputs(reactive(sampled.value()), revision);
+                pin_sample(plan, sampled.value());
+                auto complete = append_panels(std::move(plan), sampled.value());
+                if (!transition && stage_backend.revision() == revision)
+                    input_sample = std::move(sampled).value();
+                return complete;
+            }
+            const auto operations = m_stage_transitions.active_targeted_operations();
+            for (const auto& diagnostic : sampled.error())
+                for (const auto& operation : operations)
+                    m_stage_transitions.fail_operation(operation, diagnostic);
+            append_runtime_diagnostics(std::move(sampled).error());
+            if (committed_frame && committed_frame->direct_replay)
+                return committed_frame->direct_replay->plan;
+        }
+        if (committed_frame) {
+            if (!transition && stage_backend.revision() == revision &&
+                std::ranges::any_of(committed_frame->outputs,
+                                    [](const auto& output) { return output.world.has_value(); }))
+                input_sample = committed_frame->outputs;
+            auto plan =
+                prepare_stage_outputs(reactive(draw_frame->outputs), revision, allow_disposable);
+            // Tooling geometry is disposable and must not replace gameplay input.
+            pin_sample(plan, committed_frame->outputs);
+            return append_panels(std::move(plan), draw_frame->outputs);
+        }
+        return StageDrawPlan{};
+    };
+    const auto render_stage_plan = [&](const StageDrawPlan& plan, WorldCompositionPass pass) {
+        for (const auto& output : plan.outputs) {
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+            if (output.editor_world_surface)
+                m_renderer.draw_editor_world_grid(*output.editor_world_surface, output.viewport,
+                                                  pass);
+#endif
+            if (output.prepared_world)
+                m_renderer.draw_direct_canvas(*output.prepared_world, output.viewport, pass);
             else
-                m_runtime_ui.render_world_overlay_source();
+                m_renderer.draw_stage_canvas(output.world, output.viewport, pass);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+            if (output.editor_world_surface)
+                m_renderer.draw_editor_world_outline(*output.editor_world_surface, output.viewport,
+                                                     pass);
+#endif
+        }
+    };
+    StageDrawPlan current_stage_plan;
+    std::optional<StageDrawPlan> source_stage_plan;
+    bool stage_passes_ready = true;
+    const RealizedStageFrame* focused_overlay_frame = nullptr;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    EditorWorldOverlayFrame editor_overlay;
+#endif
+    if (stage_visible) {
+        if (const auto revision = stage_backend.revision()) {
+            const auto target_revision =
+                rendering_full_world_transition ? transition->target : *revision;
+            current_stage_plan = prepare_stage_revision(target_revision, true);
+            if (rendering_full_world_transition && transition_scene_plan->render_source &&
+                transition->source != target_revision)
+                source_stage_plan = prepare_stage_revision(transition->source, false);
+            const auto* target_frame = stage_backend.frame(target_revision);
+            const auto* source_frame =
+                source_stage_plan ? stage_backend.frame(transition->source) : nullptr;
+            core::Diagnostics direct_diagnostics;
+            auto direct =
+                prepare_stage_direct_or_replay(m_renderer, current_stage_plan, target_frame,
+                                               source_stage_plan ? &*source_stage_plan : nullptr,
+                                               source_frame, direct_diagnostics);
+            if (!direct_diagnostics.empty())
+                append_runtime_diagnostics(std::move(direct_diagnostics));
+            if (!direct) {
+                stage_passes_ready = false;
+                append_runtime_diagnostics(std::move(direct).error());
+            } else if (direct.value()) {
+                tooling_stage_frame.reset();
+                input_sample.clear();
+            }
+            std::vector<StageSurfacePass> passes;
+            if (source_stage_plan)
+                for (auto& pass : source_stage_plan->surfaces)
+                    passes.push_back(pass);
+            for (auto& pass : current_stage_plan.surfaces)
+                passes.push_back(pass);
+            if (stage_passes_ready && &stage_backend == &m_focused_stage &&
+                focused_stage_edit_active()) {
+                // Direct Canvas replay above has already retired an incompatible
+                // disposable sample. All overlay producers use this same frame.
+                focused_overlay_frame = tooling_stage_frame ? &*tooling_stage_frame : stage_frame;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+                if (focused_overlay_frame && m_focused_stage_overlay->world) {
+                    editor_overlay = m_focused_stage_overlay->world(*focused_overlay_frame);
+                    m_renderer.set_editor_world_overlays(std::move(editor_overlay.outputs));
+                }
+#endif
+            }
+            auto admitted =
+                stage_passes_ready
+                    ? m_renderer.draw_stage_surface_passes(
+                          passes,
+                          [&](const LayoutSurfaceBatch& panel, RenderSurfaceExtent, std::uint16_t) {
+                              const auto document =
+                                  live_stage
+                                      ? m_presentation_layouts.surface_document(panel.revision,
+                                                                                panel.node)
+                                      : m_layout_realizer.focused_surface_document(panel.node);
+                              if (!document)
+                                  return core::Result<void, core::Diagnostics>::failure(
+                                      {{.code = "stage.layout_producer_missing",
+                                        .message = "LayoutSurface document was not published"}});
+                              const auto* frame = stage_backend.frame(panel.revision);
+                              if (!frame)
+                                  return core::Result<void, core::Diagnostics>::failure(
+                                      {{.code = "stage.layout_producer_missing",
+                                        .message = "LayoutSurface pass was not published"}});
+                              const auto surface = frame->layout_surfaces.find(panel.node);
+                              if (surface == frame->layout_surfaces.end())
+                                  return core::Result<void, core::Diagnostics>::failure(
+                                      {{.code = "stage.layout_producer_missing",
+                                        .message = "LayoutSurface pass was not published"}});
+                              // Transition sources retain their last complete image, rather than
+                              // rendering the hidden predecessor document over that image.
+                              return render_stage_layout_surface(surface->second, *document,
+                                                                 stage_backend.revision() !=
+                                                                     panel.revision);
+                          })
+                    : core::Result<void, core::Diagnostics>::success();
+            // A retained World surface may contain the last admitted pixels,
+            // not the speculative camera/transform we attempted to render.
+            // Never paint prospective handles or fallback outlines over it.
+            // Committed-frame overlays remain usable on retained replay.
+            if (!admitted || (m_renderer.retained_stage_sample() && tooling_stage_frame)) {
+                focused_overlay_frame = nullptr;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+                m_renderer.set_editor_world_overlays({});
+                editor_overlay.gizmos.clear();
+#endif
+            }
+            if (!admitted) {
+                stage_passes_ready = false;
+                if (rendering_full_world_transition && !admitted.error().empty())
+                    m_stage_transitions.fail_active(admitted.error().front());
+                append_runtime_diagnostics(std::move(admitted).error());
+            } else if (stage_passes_ready && !m_renderer.retained_stage_sample()) {
+                if (target_frame && !tooling_stage_frame && !direct.value())
+                    install_stage_replay(*target_frame, retain_stage_replay(current_stage_plan));
+                if (source_frame && !direct.value())
+                    install_stage_replay(*source_frame, retain_stage_replay(*source_stage_plan));
+                if (!transition && !tooling_stage_frame && current_stage_plan.input_frame)
+                    stage_backend.set_input_sample(current_stage_plan.input_frame->outputs,
+                                                   current_stage_plan.input_frame);
+                else
+                    stage_backend.set_input_sample(std::move(input_sample));
+            }
+        }
+    }
+    if (rendering_full_world_transition && stage_passes_ready) {
+        if (transition_scene_plan->render_source) {
+            const auto& source = source_stage_plan ? *source_stage_plan : current_stage_plan;
+            render_stage_plan(source, WorldCompositionPass::Source);
+            m_renderer.composite_world_surface_to_transition_scene(WorldCompositionPass::Source);
+            render_ordered_world_overlay(true, source.overlays);
         }
         if (transition_scene_plan->render_target) {
-            const auto targeted_states = m_world_transitions.targeted_render_states();
-            auto targeted = m_world_transitions.compose_targeted_world_batch();
-            const std::vector<OrderedWorldOverlayBatch>* target_overlay_batches =
-                target ? &target->world_overlay_batches : nullptr;
-            if (!targeted_states.empty() && targeted) {
-                m_renderer.draw_world_2d(targeted.value().world_composition_batch,
-                                         WorldCompositionPass::Target);
-                target_overlay_batches = &targeted.value().world_overlay_batches;
-            } else if (!targeted_states.empty()) {
-                for (const auto& diagnostic : targeted.error()) {
-                    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[runtime-presentation] %s %s %s",
-                                 diagnostic.code.c_str(), diagnostic.source_path.c_str(),
-                                 diagnostic.message.c_str());
-                    for (const auto& state : targeted_states)
-                        m_world_transitions.fail_operation(state.operation, diagnostic);
-                }
-                append_runtime_diagnostics(std::move(targeted).error());
-                if (target) {
-                    m_renderer.draw_world_2d(target->world_composition_batch,
-                                             WorldCompositionPass::Target);
-                }
-            } else if (target) {
-                m_renderer.draw_world_2d(target->world_composition_batch,
-                                         WorldCompositionPass::Target);
-            }
+            render_stage_plan(current_stage_plan, WorldCompositionPass::Target);
             m_renderer.composite_world_surface_to_transition_scene(WorldCompositionPass::Target);
-            if (target_overlay_batches)
-                render_ordered_world_overlay(false, *target_overlay_batches);
-            else
-                m_runtime_ui.render_world_overlay_target();
+            render_ordered_world_overlay(false, current_stage_plan.overlays);
         }
 
         if (transition_scene_plan->blend_completed_scenes) {
@@ -3737,37 +4583,10 @@ void Engine::Impl::render()
         } else if (transition_scene_plan->render_target) {
             m_renderer.composite_world_transition_scene(WorldCompositionPass::Target);
         }
-    } else if (!m_world_transitions.targeted_render_states().empty()) {
-        auto targeted = m_world_transitions.compose_targeted_world_batch();
-        if (targeted) {
-            m_renderer.draw_world_2d(targeted.value().world_composition_batch,
-                                     WorldCompositionPass::Ordinary);
-            m_renderer.composite_ordinary_world_surface();
-            render_ordered_world_overlay(false, targeted.value().world_overlay_batches);
-        } else {
-            const auto states = m_world_transitions.targeted_render_states();
-            for (const auto& diagnostic : targeted.error()) {
-                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[runtime-presentation] %s %s %s",
-                             diagnostic.code.c_str(), diagnostic.source_path.c_str(),
-                             diagnostic.message.c_str());
-                for (const auto& state : states)
-                    m_world_transitions.fail_operation(state.operation, diagnostic);
-            }
-            append_runtime_diagnostics(std::move(targeted).error());
-            if (const auto* frame = m_world_presentation.frame()) {
-                m_renderer.draw_world_2d(frame->world_composition_batch,
-                                         WorldCompositionPass::Ordinary);
-                m_renderer.composite_ordinary_world_surface();
-                render_ordered_world_overlay(false, frame->world_overlay_batches);
-            } else {
-                m_renderer.composite_ordinary_world_surface();
-                m_runtime_ui.render_world_overlay_target();
-            }
-        }
-    } else if (const auto* frame = m_world_presentation.frame()) {
-        m_renderer.draw_world_2d(frame->world_composition_batch, WorldCompositionPass::Ordinary);
+    } else if (stage_visible && stage_passes_ready) {
+        render_stage_plan(current_stage_plan, WorldCompositionPass::Ordinary);
         m_renderer.composite_ordinary_world_surface();
-        render_ordered_world_overlay(false, frame->world_overlay_batches);
+        render_ordered_world_overlay(false, current_stage_plan.overlays);
     } else if (!rendering_full_world_transition) {
         m_renderer.composite_ordinary_world_surface();
         m_runtime_ui.render_world_overlay_target();
@@ -3784,9 +4603,27 @@ void Engine::Impl::render()
         m_renderer.draw_fullscreen_color(transition_color);
     }
     m_renderer.composite_postprocess_surface(PostprocessScope::World);
-    if (const auto* frame = m_world_presentation.frame()) {
-        m_renderer.draw_world_2d(frame->game_ui_underlay_batch,
-                                 WorldCompositionPass::GameUiUnderlay);
+    if (stage_visible && stage_passes_ready) {
+        for (const auto& output : current_stage_plan.outputs) {
+            if (output.prepared_underlay)
+                m_renderer.draw_direct_canvas(*output.prepared_underlay, output.viewport,
+                                              WorldCompositionPass::GameUiUnderlay);
+            else
+                m_renderer.draw_stage_canvas(output.underlay, output.viewport,
+                                             WorldCompositionPass::GameUiUnderlay);
+        }
+        if (focused_overlay_frame && focused_stage_edit_active()) {
+            const auto* frame = focused_overlay_frame;
+            if (frame) {
+                const auto batch = m_focused_stage_overlay->draw(*frame);
+                m_renderer.draw_stage_canvas(batch,
+                                             {0, 0, frame->viewport.width, frame->viewport.height},
+                                             WorldCompositionPass::GameUiUnderlay);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+                m_renderer.draw_editor_gizmos(editor_overlay.gizmos);
+#endif
+            }
+        }
     }
     const bool screenshot_capture_frame = m_renderer.screenshot_capture_frame_active();
     m_runtime_ui.end_frame(!screenshot_capture_frame);
@@ -3840,6 +4677,27 @@ void Engine::Impl::render()
         for (auto& command : output.commands)
             m_pending_debug_ui_commands.push_back(std::move(command));
     }
+    std::size_t next_canvas_budget = 0;
+    if (const auto* frame = m_stage_presentation.frame()) {
+        next_canvas_budget =
+            m_stage_transitions.direct_canvas_demand(*frame, m_stage_presentation.revision()).quads;
+        auto replay_budget = stage_direct_replay_count(frame);
+        if (const auto& whole = m_stage_transitions.render_state()) {
+            const auto* source = m_stage_presentation.frame(whole->source);
+            const auto* target = m_stage_presentation.frame(whole->target);
+            replay_budget = std::max(
+                replay_budget, stage_direct_replay_count(source) +
+                                   (source == target ? 0 : stage_direct_replay_count(target)));
+        }
+        next_canvas_budget = std::max(next_canvas_budget, replay_budget);
+    }
+    if (const auto* frame = m_focused_stage.frame()) {
+        DirectCanvasDemand focused;
+        focused.add_frame(*frame);
+        next_canvas_budget =
+            std::max({next_canvas_budget, focused.quads, stage_direct_replay_count(frame)});
+    }
+    m_renderer.set_direct_canvas_next_budget(next_canvas_budget);
     if (m_render_perf_logging) {
         const uint64_t start = SDL_GetPerformanceCounter();
         m_renderer.end_frame();
@@ -3847,6 +4705,9 @@ void Engine::Impl::render()
     } else {
         m_renderer.end_frame();
     }
+    // Synthetic hover events may publish runtime state. Settle only after every
+    // draw-plan consumer has finished and the reserved panel views are retired.
+    settle_layout_surface_pointer();
 }
 
 bool Engine::Impl::shutdown()
@@ -3880,6 +4741,7 @@ bool Engine::Impl::shutdown()
         m_input_router.reset();
         m_pointer_position = {};
         m_pointer_valid = false;
+        m_panel_host_pointer.reset();
         m_pending_debug_ui_commands.clear();
         m_preview_host.stop_all_preview_audio();
         m_runtime_ui.clear_message_localization();
@@ -3897,14 +4759,18 @@ bool Engine::Impl::shutdown()
     m_game_host.shutdown();
     m_game_host.runtime_layouts().bind_document_host(nullptr);
     m_layout_realizer.clear_session();
-    m_world_presentation.reset();
-    m_world_hotspots.cancel();
+    m_focused_stage.reset();
+    m_focused_stage_input.cancel();
+    m_stage_presentation.reset();
+    m_stage_hotspots.cancel();
     m_world_presentation_resources.clear();
+    m_focused_stage_resources.clear();
     m_runtime_ui.shutdown();
     m_runtime_clock.reset();
     m_input_router.reset();
     m_pointer_position = {};
     m_pointer_valid = false;
+    m_panel_host_pointer.reset();
     m_pending_debug_ui_commands.clear();
     m_game_host_values.frame_clock = {};
     m_preview_host.stop_all_preview_audio();
@@ -3952,9 +4818,11 @@ void Engine::Impl::set_preview_running(bool running)
     m_preview_running = running;
     if (!m_preview_running) {
         m_input_router.reset();
-        m_world_hotspots.cancel();
+        m_focused_stage_input.cancel();
+        m_stage_hotspots.cancel();
         sync_world_hotspot_cursor();
         m_pointer_valid = false;
+        m_panel_host_pointer.reset();
     }
 }
 
@@ -4033,6 +4901,38 @@ bool EngineTooling::host_quit_requested(const Engine& engine) noexcept
 {
     return engine.m_impl->m_platform.should_quit();
 }
+
+#if !defined(NDEBUG)
+bool EngineTooling::queue_smoke_stage_position(Engine& engine, std::string_view stage_id,
+                                               std::string_view root_node, Vec3 position)
+{
+    auto& impl = *engine.m_impl;
+    auto* running = impl.m_game_host.running_game();
+    const auto* frame = impl.m_stage_presentation.frame();
+    if (!running || !frame || !frame->snapshot || !std::isfinite(position.x) ||
+        !std::isfinite(position.y) || !std::isfinite(position.z))
+        return false;
+    const core::MountedStageNode* selected = nullptr;
+    for (const auto& stage : frame->snapshot->stages) {
+        if (stage.stage.text() != stage_id || !core::stage_has_visible_viewport(stage))
+            continue;
+        for (const auto& node : stage.nodes) {
+            if (node.parent || node.key.address.terminal.size() != 1 ||
+                node.key.address.terminal.front().text() != root_node)
+                continue;
+            if (selected)
+                return false;
+            selected = &node;
+        }
+    }
+    if (!selected)
+        return false;
+    core::TransformOverride transform;
+    transform.position = position;
+    return static_cast<bool>(running->session().gateway().request_stage_node_transform(
+        selected->occurrence, selected->key, transform));
+}
+#endif
 
 bool EngineTooling::request_screenshot(Engine& engine, std::string path,
                                        ToolingScreenshotOptions options)
@@ -4152,6 +5052,206 @@ const RuntimePreviewController& EngineTooling::preview(const Engine& engine) noe
 bool EngineTooling::preview_running(const Engine& engine) noexcept
 {
     return engine.m_impl->m_preview_running;
+}
+
+std::optional<FocusedStageToolingView> EngineTooling::focused_stage_view(const Engine& engine)
+{
+    const auto& impl = *engine.m_impl;
+    const auto& owner = impl.m_preview_host.focused_content_owner();
+    if (!impl.m_preview_widget || owner.kind != host::FocusedContentKind::Stage ||
+        owner.room_adapter || !impl.m_focused_stage.frame())
+        return std::nullopt;
+    std::optional<core::CompositionId> composition;
+    if (owner.composition_adapter) {
+        auto id = core::CompositionId::create(owner.record_id);
+        if (!id)
+            return std::nullopt;
+        composition = id.value();
+    }
+    return FocusedStageToolingView{impl.m_focused_stage.frame(),
+                                   impl.m_focused_stage.generation(),
+                                   owner.project_instance_id,
+                                   owner.record_id,
+                                   owner.revision,
+                                   composition};
+}
+
+bool EngineTooling::apply_stage_transform_delta(
+    Engine& engine, const core::editor::StageTransformDeltaRequest& request,
+    std::optional<core::StageTransformSamples> remaining_samples)
+{
+    const auto view = focused_stage_view(engine);
+    if (!view || (!request.delta.retired_overlay_ids.empty() && !remaining_samples))
+        return false;
+    auto& impl = *engine.m_impl;
+    auto& sample = impl.m_focused_stage_samples;
+    if (remaining_samples && (!sample || sample->generation != view->generation ||
+                              sample->project_instance_id != view->project_instance_id ||
+                              sample->record_id != view->record_id))
+        return false;
+    if (!impl.m_preview_host.apply_stage_transform_delta(request))
+        return false;
+    if (remaining_samples)
+        sample->transforms = std::move(*remaining_samples);
+    impl.m_focused_stage_sampled_frame.reset();
+    return true;
+}
+
+bool EngineTooling::set_focused_preview_sample_time(
+    Engine& engine, const core::editor::FocusedPreviewSampleTimeRequest& request)
+{
+    if (!focused_stage_view(engine))
+        return false;
+    auto& impl = *engine.m_impl;
+    if (!impl.m_preview_host.set_focused_preview_sample_time(request))
+        return false;
+    impl.m_focused_stage_sampled_frame.reset();
+    return true;
+}
+
+std::optional<Vec2> EngineTooling::focused_stage_reference_point(const Engine& engine,
+                                                                 Vec2 normalized_host,
+                                                                 bool captured)
+{
+    const auto& presentation = engine.m_impl->m_presentation;
+    const PresentationTransform transform(presentation);
+    const auto host = transform.normalized_host_surface_to_host_logical(normalized_host);
+    auto normalized_viewport = transform.host_logical_to_normalized_game_viewport(host);
+    if (!normalized_viewport && captured) {
+        const auto& viewport = presentation.viewport.host_logical_rect;
+        if (viewport.width > 0 && viewport.height > 0 && std::isfinite(host.x) &&
+            std::isfinite(host.y))
+            normalized_viewport = Vec2{(host.x - viewport.x) / viewport.width,
+                                       (host.y - viewport.y) / viewport.height};
+    }
+    if (!normalized_viewport)
+        return std::nullopt;
+    return transform.normalized_game_viewport_to_reference(*normalized_viewport);
+}
+
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+float EngineTooling::focused_stage_reference_per_logical_pixel(const Engine& engine)
+{
+    const auto& viewport = engine.m_impl->m_presentation.viewport;
+    return viewport.host_logical_rect.height > 0
+               ? static_cast<float>(viewport.reference_size.height) /
+                     viewport.host_logical_rect.height
+               : 1.f;
+}
+#endif
+
+bool EngineTooling::set_focused_stage_samples(Engine& engine, std::uint64_t generation,
+                                              core::StageTransformSamples samples,
+                                              core::StageViewOverrides views,
+                                              core::StageBoundsSamples bounds)
+{
+    const auto view = focused_stage_view(engine);
+    if (!view || view->generation != generation)
+        return false;
+    std::map<core::StageNodeKey, core::StageViewOverride> keyed_views;
+    if (view->frame->snapshot)
+        for (const auto& stage : view->frame->snapshot->stages)
+            for (const auto& node : stage.nodes)
+                if (const auto found = views.find(node.occurrence); found != views.end())
+                    keyed_views.emplace(node.key, found->second);
+    engine.m_impl->m_focused_stage_samples =
+        FocusedStageToolingSample{generation,
+                                  view->project_instance_id,
+                                  view->record_id,
+                                  std::move(samples),
+                                  std::move(keyed_views),
+                                  std::move(bounds),
+                                  view->composition_owner.has_value()};
+    engine.m_impl->m_focused_stage_sampled_frame.reset();
+    return true;
+}
+
+core::StageViewOverrides EngineTooling::focused_stage_workspace_views(const Engine& engine)
+{
+    core::StageViewOverrides views;
+    const auto view = focused_stage_view(engine);
+    const auto& sample = engine.m_impl->m_focused_stage_samples;
+    if (!view || !sample || !view->frame->snapshot ||
+        sample->project_instance_id != view->project_instance_id ||
+        sample->record_id != view->record_id ||
+        sample->composition_adapter != view->composition_owner.has_value())
+        return views;
+    return resolve_workspace_views(*view->frame, sample->views);
+}
+
+void EngineTooling::clear_focused_stage_samples(Engine& engine) noexcept
+{
+    engine.m_impl->m_focused_stage_samples.reset();
+    engine.m_impl->m_focused_stage_sampled_frame.reset();
+}
+
+bool EngineTooling::set_focused_stage_overlay(Engine& engine, std::uint64_t generation,
+                                              std::string_view lease_id,
+                                              FocusedStageOverlayDraw draw
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+                                              ,
+                                              FocusedStageWorldOverlayDraw world
+#endif
+)
+{
+    const auto view = focused_stage_view(engine);
+    if (!view || view->generation != generation || lease_id.empty() || !draw)
+        return false;
+    auto& registered = engine.m_impl->m_focused_stage_overlay;
+    if (registered && registered->project_instance_id == view->project_instance_id &&
+        registered->record_id == view->record_id && registered->lease_id == lease_id) {
+        registered->generation = generation;
+        registered->draw = std::move(draw);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+        registered->world = std::move(world);
+#endif
+        return true;
+    }
+    registered.emplace(Engine::Impl::FocusedStageOverlayRegistration{
+        generation, view->project_instance_id, view->record_id, std::string(lease_id),
+        std::move(draw)});
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    registered->world = std::move(world);
+#endif
+    engine.m_impl->m_focused_stage_input.cancel();
+    engine.m_impl->m_runtime_ui.cancel_layout_surface_pointer();
+    engine.m_impl->m_runtime_ui.cancel_mouse_input();
+    return true;
+}
+
+bool Engine::Impl::focused_stage_edit_active() const noexcept
+{
+    const auto& owner = m_preview_host.focused_content_owner();
+    return m_preview_widget && m_focused_stage_overlay &&
+           m_focused_stage_overlay->generation == m_focused_stage.generation() &&
+           m_focused_stage_overlay->project_instance_id == owner.project_instance_id &&
+           m_focused_stage_overlay->record_id == owner.record_id &&
+           owner.kind == host::FocusedContentKind::Stage && !owner.room_adapter;
+}
+
+void EngineTooling::clear_focused_stage_overlay(Engine& engine) noexcept
+{
+    engine.m_impl->m_focused_stage_overlay.reset();
+}
+
+const RealizedStageFrame* EngineTooling::focused_stage_sampled_frame(const Engine& engine)
+{
+    auto& impl = *engine.m_impl;
+    const auto view = focused_stage_view(engine);
+    if (!view || !impl.m_focused_stage_samples ||
+        impl.m_focused_stage_samples->generation != view->generation)
+        return view ? view->frame : nullptr;
+    // A new pointer-down can arrive before the next render frame, including
+    // immediately after a release or a certified authoritative delta.
+    if (!impl.m_focused_stage_sampled_frame) {
+        const auto& sample = *impl.m_focused_stage_samples;
+        auto sampled = impl.m_focused_stage.sample_disposable(
+            sample.transforms, resolve_workspace_views(*view->frame, sample.views), sample.bounds);
+        if (!sampled)
+            return nullptr;
+        impl.m_focused_stage_sampled_frame = std::move(sampled).value();
+    }
+    return &*impl.m_focused_stage_sampled_frame;
 }
 
 #if NOVELTEA_ENABLE_DEVTOOLS
@@ -4304,6 +5404,13 @@ std::optional<EngineBenchmarkFrameTiming>
 EngineTooling::engine_benchmark_frame_timing(const Engine& engine)
 {
     return engine.m_impl->m_benchmark_frame_timing;
+}
+
+std::pair<std::uint32_t, std::uint32_t>
+EngineTooling::spatial_world_rebuild_counts(const Engine& engine) noexcept
+{
+    return engine.m_impl->using_stage() ? engine.m_impl->active_stage().rebuild_counts()
+                                        : std::pair<std::uint32_t, std::uint32_t>{};
 }
 
 void EngineTooling::set_ui_benchmark_timing(Engine& engine, bool enabled)

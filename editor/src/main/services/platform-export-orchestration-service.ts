@@ -35,6 +35,7 @@ import type {
   PreparedRuntimeArtifact,
   RuntimeArtifactPathAdapter,
 } from '../../shared/runtime-artifact-preparation';
+import { compiledProjectFeatures } from './native-runtime-tool-service';
 import { exportAndroidPlatform } from './android-export-service';
 import { resolveSigningSecret, signingFailure } from './export-signing-service';
 import {
@@ -53,6 +54,7 @@ import {
 } from './template-registry-service';
 
 const defaultNativeTools = {
+  compiledProjectFeatures,
   compileShaders(
     shaderProject: unknown,
     options?: Parameters<typeof invokeNovelTeaNativeOperation>[1],
@@ -169,6 +171,7 @@ export async function exportProjectToPlatform(
   nativeTools: Readonly<{
     compileShaders: typeof defaultNativeTools.compileShaders;
     exportPackage: typeof defaultNativeTools.exportPackage;
+    compiledProjectFeatures: typeof defaultNativeTools.compiledProjectFeatures;
   }> = defaultNativeTools,
   beforePublish?: () => Promise<string | null>,
   registerRecoveryPath?: (path: string) => Promise<void>,
@@ -405,7 +408,10 @@ export async function exportProjectToPlatform(
       shaderVariants: targetRuntimeProfile.shaderVariants,
       graphicsBackends: [],
       capabilities: derivedPlatformCapabilities(profile.target),
-      requiredFeatures: [],
+      requiredFeatures:
+        artifact.compiledProject.stages?.length || artifact.compiledProject.compositions?.length
+          ? await nativeTools.compiledProjectFeatures(artifact.compiledProject)
+          : [],
       host,
     };
     let resolved: TemplateResolveResult;

@@ -30,6 +30,9 @@
 #include "ui/rmlui/runtime_ui.hpp"
 #include "noveltea/world_presentation.hpp"
 #include "noveltea/world_transition.hpp"
+#include "noveltea/stage_presentation.hpp"
+#include "noveltea/stage_transition.hpp"
+#include "noveltea/stage_input.hpp"
 #include "noveltea/platform.hpp"
 
 #include <array>
@@ -75,6 +78,17 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     update_host_clocks(double host_delta_seconds);
     void update_presentation_audio_backends(bool runtime_input_admitted);
     void realize_layouts_and_bind_ui();
+    [[nodiscard]] bool using_live_stage() const noexcept;
+    [[nodiscard]] bool using_stage() const noexcept;
+    [[nodiscard]] bool focused_stage_edit_active() const noexcept;
+    [[nodiscard]] StagePresentationBackend& active_stage() noexcept;
+    [[nodiscard]] const StagePresentationBackend& active_stage() const noexcept;
+    [[nodiscard]] StageInputController& active_stage_input() noexcept;
+    [[nodiscard]] const StageInputController& active_stage_input() const noexcept;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    admit_focused_stage(const RealizedStageFrame& frame, bool candidate,
+                        StagePresentationBackend& sampling_backend,
+                        const core::editor::FocusedEditorDocumentRequest* request = nullptr);
     void apply_pending_debug_ui_commands();
     [[nodiscard]] devtools::DevtoolsSnapshot devtools_snapshot() const;
 #if NOVELTEA_ENABLE_DEVTOOLS
@@ -83,7 +97,8 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     void append_candidate_script_debug_message(const script::ScriptDebugMessage& message);
     void append_input_trace(const host::NormalizedHostEvent& event,
                             const host::HostInputRouteResult& routed,
-                            const std::optional<WorldPointerEventResult>& world_result);
+                            const std::optional<WorldPointerEventResult>& world_result,
+                            const devtools::TraceSpatialRouting& spatial);
 #endif
     [[nodiscard]] host::CheckpointThumbnailCaptureContext
     checkpoint_thumbnail_capture_context() const;
@@ -91,6 +106,11 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     [[nodiscard]] bool dispatch_runtime_input(const core::RuntimeInputMessage& input);
     void append_runtime_diagnostics(core::Diagnostics diagnostics);
     void sync_world_hotspot_cursor();
+    void settle_layout_surface_pointer();
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    render_stage_layout_surface(const StageSurfacePass& pass, const std::string& document,
+                                bool preflight);
+    void resize_stage_presentation();
     void configure_assets(const EngineConfig& engine_config);
     bool load_project_shader_materials();
     bool load_compiled_project(const std::string& logical_path, bool load_title_screen = true,
@@ -158,11 +178,28 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     std::shared_ptr<assets::ZipAssetSource> m_runtime_package_source;
     std::string m_runtime_package_logical_path;
     AssetWorldPresentationResourceResolver m_world_presentation_resources;
-    WorldPresentationBackend m_world_presentation;
-    WorldHotspotController m_world_hotspots;
-    WorldTransitionBackend m_world_transitions;
-    AudioSystem m_audio;
+    AssetWorldPresentationResourceResolver m_focused_stage_resources;
     Platform m_platform;
+    Renderer m_renderer;
+    StagePresentationBackend m_stage_presentation;
+    StageInputController m_stage_hotspots;
+    StagePresentationBackend m_focused_stage;
+    StageInputController m_focused_stage_input;
+    std::optional<FocusedStageToolingSample> m_focused_stage_samples;
+    std::optional<RealizedStageFrame> m_focused_stage_sampled_frame;
+    struct FocusedStageOverlayRegistration {
+        std::uint64_t generation;
+        std::string project_instance_id;
+        std::string record_id;
+        std::string lease_id;
+        FocusedStageOverlayDraw draw;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+        FocusedStageWorldOverlayDraw world = {};
+#endif
+    };
+    std::optional<FocusedStageOverlayRegistration> m_focused_stage_overlay;
+    StageTransitionBackend m_stage_transitions;
+    AudioSystem m_audio;
     PresentationSettings m_presentation_settings{};
     PresentationMetrics m_presentation{};
     struct AuthoredPreviewBaseline {
@@ -172,7 +209,6 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     std::optional<AuthoredPreviewBaseline> m_authored_preview_baseline;
     std::optional<core::editor::TypedEditorAuthoredPreviewEnvironment>
         m_authored_preview_environment;
-    Renderer m_renderer;
     host::ScreenshotService m_screenshot_service;
     host::CheckpointThumbnailCaptureCoordinator m_checkpoint_thumbnail_captures;
     script::ScriptRuntime m_scripts;
@@ -220,6 +256,10 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     uint64_t m_next_frame_counter = 0;
     Vec2 m_pointer_position{};
     bool m_pointer_valid = false;
+    // Retain host-logical mouse coordinates across reference/viewport changes.
+    // Touch positions never synthesize stationary mouse hover.
+    std::optional<Vec2> m_panel_host_pointer;
+    bool m_stage_resize_pending = false;
     bool m_debug_ui_enabled = true;
     bool m_render_perf_logging = false;
     bool m_benchmark_frame_timing_enabled = false;

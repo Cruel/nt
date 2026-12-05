@@ -409,7 +409,14 @@ public:
     // Read-only, revision-pinned semantic evidence from the resident native
     // Project. This deliberately does not require unrelated records to pass
     // semantic validation; incomplete owners are explicitly reported.
-    std::string semantic_graph(std::uint64_t expected_revision);
+    std::string semantic_graph(std::uint64_t expected_revision,
+                               std::optional<std::uint64_t> known_generation = std::nullopt);
+    struct GraphProof {
+        std::optional<std::uint64_t> generation;
+        bool complete = false;
+        std::vector<std::string> incomplete_owners;
+    };
+    GraphProof semantic_graph_proof(std::uint64_t expected_revision);
     RoomSessionResult publish_material_compiler_result(std::uint64_t revision,
                                                        std::string_view material_id,
                                                        std::string_view native_tool_result_json);
@@ -443,6 +450,8 @@ public:
     // Read only named resident owners for operation-delta publication. Absence
     // is meaningful for deleted records and is not a disk lookup.
     std::optional<RoomSessionSnapshot> record_snapshot(std::string_view owner) const;
+    // A pending deletion retains its exact saved source revision until Save.
+    std::optional<std::string> deleted_record_revision(std::string_view owner) const;
     // Resolve editor logical Save units against the resident native working
     // records. Renderer tabs select units, but do not decide physical owners.
     std::map<std::string, std::vector<std::string>>
@@ -518,6 +527,17 @@ public:
     }
 
 private:
+    struct ResidentSemanticGraph;
+    std::shared_ptr<ResidentSemanticGraph> semantic_graph_;
+    void invalidate_semantic_graph();
+    void ensure_semantic_graph(std::uint64_t expected_revision);
+    void advance_semantic_graph_after_inspect(const std::string& owner);
+    void advance_semantic_graph_after_patch(const std::set<std::string>& affected);
+    bool advance_semantic_graph_records(const std::set<std::string>& affected, bool external);
+    bool advance_semantic_graph_owners(const std::set<std::string>& affected, bool external);
+    bool advance_semantic_graph_external(const std::set<std::string>& reconciled = {});
+    void advance_semantic_graph_after_text(const std::string& path);
+    std::string rebuild_semantic_graph(std::uint64_t expected_revision);
     struct CacheLease;
     void initialize_cache_lease();
     void note_disk_cache_change();
@@ -535,6 +555,7 @@ private:
     void reindex_asset_consumers(std::string_view asset_id);
     ValidationResult validate_working_localization() const;
     void append_text_source_diagnostics(RoomSessionSnapshot& state) const;
+    RoomSessionSnapshot snapshot_with_dirty_count(std::size_t* dirty_count) const;
     std::unique_ptr<RoomSession> source_;
     std::unique_ptr<SourceAuthority> source_authority_;
     // Immutable parsed source values shared by admission, observation and
@@ -621,6 +642,10 @@ private:
     std::map<std::string, std::map<std::string, std::vector<std::string>>>
         validation_reference_consumers_;
     std::set<std::string> validation_invalidated_owners_;
+    // Complete Project assembly is a separate consumer of validation. Retain
+    // invalidations until it has incorporated them, even if a graph query or
+    // another validation request consumes the current validation generation.
+    std::set<std::string> complete_project_pending_owners_;
     std::map<std::string, ValidationResult> validation_spatial_contributions_;
     std::string validation_spatial_cursor_settings_;
     std::map<std::string, std::string> shader_overlays_;
@@ -637,6 +662,13 @@ private:
     // Last indexed semantic source per owner. Reindexing an unchanged owner
     // must not revoke a validated localization generation.
     std::map<std::string, std::string> indexed_text_sources_;
+    // Exact graph inputs owned by each indexed record: physical path membership
+    // and inline text bytes. Graph publication compares only the touched owner.
+    std::map<std::string, std::map<std::string, std::string>> graph_text_owner_inputs_;
+    // Graph-specific changes survive validation consuming its own pending set.
+    std::set<std::string> graph_pending_text_paths_;
+    std::map<std::string, std::string> graph_pending_source_revisions_;
+    std::set<std::string> graph_pending_asset_owners_;
     // Referenced Asset normalization is reusable while its exact on-disk YAML
     // revision remains unchanged. A working Asset always takes precedence.
     struct IndexedAsset {
@@ -667,7 +699,8 @@ private:
     // Inspections and compiler results can change the editor view without a
     // working-revision increment and explicitly discard this shortcut.
     std::optional<RoomSessionSnapshot> patch_published_snapshot_;
-    std::map<std::string, std::string> patch_published_revisions_;
+    std::size_t patch_published_dirty_count_ = 0;
+    std::uint64_t patch_published_source_generation_ = 0;
     std::uint64_t patch_published_watch_epoch_ = 0;
     std::uint64_t working_revision_ = 0;
     // Full cross-record resolver analysis is immutable between Project edit

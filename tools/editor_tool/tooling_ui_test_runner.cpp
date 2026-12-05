@@ -902,6 +902,7 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
     if (!command_builder)
         return fail("RuntimeUI Command Builder initialization failed.",
                     diagnostics_json(command_builder.error()));
+    const auto command_builder_instance = *command_builder.value_if();
 
     auto prepare_presentation = [&](const RuntimePresentationSnapshot& snapshot) {
         return prepare_layout_font_leases(snapshot, runtime_project, frontend_assets, executor);
@@ -999,6 +1000,8 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
         std::string document_id = json_access::value_or(fields, "documentId", std::string{});
         if (document_id == "runtime_game") {
             document_id = realizer.document_id(game_hud_instance).value_or(document_id);
+        } else if (document_id == "runtime_command_builder") {
+            document_id = realizer.document_id(command_builder_instance).value_or(document_id);
         } else if (document_id.starts_with("mount:")) {
             auto instance = noveltea::core::ScopedLayoutInstanceId::create(document_id.substr(6));
             if (!instance) {
@@ -1072,6 +1075,8 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
             std::string document_id = click.document_id;
             if (document_id == "runtime_game") {
                 document_id = realizer.document_id(game_hud_instance).value_or(document_id);
+            } else if (document_id == "runtime_command_builder") {
+                document_id = realizer.document_id(command_builder_instance).value_or(document_id);
             } else if (document_id.starts_with("mount:")) {
                 auto instance =
                     noveltea::core::ScopedLayoutInstanceId::create(document_id.substr(6));

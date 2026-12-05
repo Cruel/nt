@@ -640,6 +640,51 @@ bool run_alpha_trace(Fixture& fixture, const std::filesystem::path& directory)
                    "trace color+alpha replay corresponds to requested presentation time"))
             return false;
     }
+    // A replay owns a concrete color page and its matching alpha page, not just
+    // the decoder allocation. The second page can advance once; further uploads
+    // must hold until a successful Stage sample retires the first page.
+    if (!check(sample_at(75), "retained replay page setup"))
+        return false;
+    auto replay_color = color;
+    auto replay_page =
+        replay_color->video_session->retain_replay_page_on_owner(replay_color->handle);
+    auto replay_alpha = stream->retain_alpha_sample();
+    if (!check(replay_page && replay_alpha, "retain exact video color and alpha pages") ||
+        !check(sample_at(125), "speculative video sample advances to other page"))
+        return false;
+    if (!check(color->handle != replay_color->handle &&
+                   !color->video_session->replay_upload_available_on_owner(),
+               "both video color pages are protected"))
+        return false;
+    for (unsigned tick = 0; tick < 8; ++tick) {
+        if (!check(static_cast<bool>(stream->sample(175)), "blocked replay upload holds"))
+            return false;
+        fixture.progress();
+        fixture.draw_masked(replay_color, replay_alpha->texture().handle);
+    }
+    if (!check(!stream->sample_ready(175) &&
+                   replay_alpha->alpha_at(24.0f / 32.0f, 8.0f / 16.0f).value_or(0) > 0.9f,
+               "replay alpha hit sample survives speculative decoding"))
+        return false;
+    if (!check(fixture.renderer.request_screenshot_capture({90, 64, 16}), "replay capture"))
+        return false;
+    std::optional<RendererScreenshotCapture> replay_capture;
+    for (unsigned tick = 0; tick < 32 && !replay_capture; ++tick) {
+        fixture.draw_masked(replay_color, replay_alpha->texture().handle);
+        replay_capture = fixture.renderer.take_screenshot_capture();
+    }
+    if (!check(replay_capture.has_value(), "retained video replay GPU readback"))
+        return false;
+    const auto pixel = 8u * replay_capture->pitch + 24u * 4;
+    const bool rgba = replay_capture->format == RendererScreenshotPixelFormat::Rgba8;
+    if (!check(replay_capture->pixels[pixel + (rgba ? 0 : 2)] > 225 &&
+                   replay_capture->pixels[pixel + 1] < 30,
+               "retained video color and alpha replay the previous red image"))
+        return false;
+    replay_page.reset();
+    replay_alpha.reset();
+    if (!check(sample_at(175), "video recovers after replay page retirement"))
+        return false;
     fixture.assets.clear_supplemental_leases_on_owner();
     std::fprintf(stdout, "NATIVE_VIDEO_WEBP_ALPHA_TRANSPORT_TRACE_PASSED\n");
     return true;

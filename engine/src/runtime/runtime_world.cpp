@@ -858,7 +858,7 @@ core::Result<void, core::Diagnostics> RuntimeWorld::validate_room_configuration_
                 "runtime.invalid_structural_edit",
                 "Room configuration change would invalidate a live Feature Property override"));
     }
-    for (const auto& actor : m_state.m_actors) {
+    for (const auto& actor : m_state.actors()) {
         const auto* key = std::get_if<core::RoomCastActorKey>(&actor.key);
         if (key == nullptr || key->room != id)
             continue;
@@ -869,7 +869,7 @@ core::Result<void, core::Diagnostics> RuntimeWorld::validate_room_configuration_
                 "runtime.invalid_structural_edit",
                 "Room configuration change would invalidate live cast presentation state"));
     }
-    for (const auto& prop : m_state.m_presentation_props) {
+    for (const auto& prop : m_state.presentation_props()) {
         if (!prop.placement || prop.placement->room != id)
             continue;
         if (std::none_of(
@@ -925,7 +925,7 @@ core::Result<void, core::Diagnostics> RuntimeWorld::validate_character_configura
                 "runtime.invalid_structural_edit",
                 "Character configuration change would invalidate a live Inventory membership"));
     }
-    for (const auto& actor : m_state.m_actors) {
+    for (const auto& actor : m_state.actors()) {
         if (actor.character != id)
             continue;
         const auto profile =
@@ -1104,7 +1104,7 @@ RuntimeWorld::replace_structural_configuration(const core::RoomId& id,
                 world_error("runtime.invalid_structural_edit",
                             "Room replacement would invalidate a live Feature Property override"));
     }
-    for (const auto& actor : m_state.m_actors) {
+    for (const auto& actor : m_state.actors()) {
         const auto* key = std::get_if<core::RoomCastActorKey>(&actor.key);
         if (key == nullptr || key->room != id)
             continue;
@@ -1115,7 +1115,7 @@ RuntimeWorld::replace_structural_configuration(const core::RoomId& id,
                 world_error("runtime.invalid_structural_edit",
                             "Room replacement would invalidate live cast presentation state"));
     }
-    for (const auto& prop : m_state.m_presentation_props) {
+    for (const auto& prop : m_state.presentation_props()) {
         if (!prop.placement || prop.placement->room != id)
             continue;
         if (std::none_of(
@@ -1547,25 +1547,21 @@ RuntimeWorld::destroy(const core::GameplayInstanceRef& instance)
                 };
                 if (std::any_of(m_state.m_motion_selections.begin(),
                                 m_state.m_motion_selections.end(), presentation_owner_uses_room) ||
-                    std::any_of(m_state.m_background_overrides.begin(),
-                                m_state.m_background_overrides.end(),
-                                presentation_owner_uses_room) ||
-                    std::any_of(m_state.m_actors.begin(), m_state.m_actors.end(),
-                                presentation_owner_uses_room) ||
-                    std::any_of(m_state.m_presentation_props.begin(),
-                                m_state.m_presentation_props.end(), presentation_owner_uses_room) ||
-                    std::any_of(m_state.m_presentation_environments.begin(),
-                                m_state.m_presentation_environments.end(),
-                                presentation_owner_uses_room) ||
+                    std::ranges::any_of(m_state.background_overrides(),
+                                        presentation_owner_uses_room) ||
+                    std::ranges::any_of(m_state.actors(), presentation_owner_uses_room) ||
+                    std::ranges::any_of(m_state.presentation_props(),
+                                        presentation_owner_uses_room) ||
+                    std::ranges::any_of(m_state.presentation_environments(),
+                                        presentation_owner_uses_room) ||
                     std::any_of(m_state.m_mounted_layouts.begin(), m_state.m_mounted_layouts.end(),
                                 presentation_owner_uses_room) ||
                     std::any_of(m_state.m_desired_audio.begin(), m_state.m_desired_audio.end(),
                                 presentation_owner_uses_room))
                     return true;
-                if (std::any_of(m_state.m_presentation_props.begin(),
-                                m_state.m_presentation_props.end(), [&](const auto& value) {
-                                    return value.placement && value.placement->room == id;
-                                }))
+                if (std::ranges::any_of(m_state.presentation_props(), [&](const auto& value) {
+                        return value.placement && value.placement->room == id;
+                    }))
                     return true;
                 for (const auto& character : m_state.m_character_world)
                     if (const auto* location =
@@ -1623,8 +1619,8 @@ RuntimeWorld::destroy(const core::GameplayInstanceRef& instance)
                                     room.effective_configuration().cast.end(),
                                     [&](const auto& value) { return value.character == id; }))
                         return true;
-                if (std::any_of(m_state.actors().begin(), m_state.actors().end(),
-                                [&](const auto& value) { return value.character == id; }))
+                if (std::ranges::any_of(m_state.actors(),
+                                        [&](const auto& value) { return value.character == id; }))
                     return true;
             } else {
                 // Room occurrences are presentation references to an exact Interactable identity,

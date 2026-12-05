@@ -15,6 +15,7 @@ import { parseRoomData, roomDataSchema } from '../../shared/project-schema/autho
 import { applyJsonPatch } from '../project/json-patch';
 import { decodeStructuredYaml } from '../../shared/project-workspace/structured-yaml-source';
 import { defaultLayoutData } from '../../shared/project-schema/authoring-layouts';
+import { defaultStageData } from '../../shared/project-schema/authoring-spatial';
 import type { AuthoringCollectionKey } from '../../shared/project-schema/authoring-collections';
 
 const addon = process.env.NOVELTEA_AUTHORING_NODE_ADDON;
@@ -226,6 +227,8 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
       'archetypes',
       'interactables',
       'animations',
+      'stages',
+      'compositions',
     ];
     const failures: string[] = [];
     for (const collection of families) {
@@ -288,6 +291,70 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
     expect(
       working.snapshot()?.recordSnapshots?.['rooms/new-wizard-rooms']?.normalized,
     ).toMatchObject({ id: 'new-wizard-rooms' });
+  }, 120_000);
+  it('persists and reopens a created Stage, Composition subtree and ordered Room mounts via native Save', async () => {
+    const { root, bridge, working } = await testProject();
+    cleanups.push(async () => {
+      await bridge.closeAndWait();
+      await rm(root, { recursive: true, force: true });
+    });
+    const canvas = createDefaultAuthoringRecord('stages', 'new-canvas');
+    const world = createDefaultAuthoringRecord('stages', 'new-world', {
+      data: defaultStageData('world-3d'),
+    });
+    const composition = createDefaultAuthoringRecord('compositions', 'new-composition');
+    const owners = ['stages/new-canvas', 'stages/new-world', 'compositions/new-composition'];
+    const created = await working.applyRevisionedPatches(working.snapshot()!.workingRevision, [
+      { op: 'add', path: '/stages/new-canvas', value: toJsonValue(canvas) },
+      { op: 'add', path: '/stages/new-world', value: toJsonValue(world) },
+      { op: 'add', path: '/compositions/new-composition', value: toJsonValue(composition) },
+    ]);
+    expect(created.accepted, created.error).toBe(true);
+    expect((await working.saveOwners(owners)).accepted).toBe(true);
+    const mounts = [
+      { slotId: 'world', stage: { $ref: { collection: 'stages', id: 'new-world' } } },
+      { slotId: 'foreground', stage: { $ref: { collection: 'stages', id: 'new-canvas' } } },
+    ];
+    const edited = await working.applyRevisionedPatches(working.snapshot()!.workingRevision, [
+      {
+        op: 'replace',
+        path: '/compositions/new-composition/data/nodes',
+        value: [{ id: 'group', children: [{ id: 'child' }] }],
+      },
+      {
+        op: 'replace',
+        path: '/stages/new-world/data/nodes',
+        value: toJsonValue([
+          ...defaultStageData('world-3d').nodes,
+          { id: 'mesh', mesh: { primitive: 'box', size: [1, 1, 1] } },
+        ]),
+      },
+      { op: 'add', path: `/rooms/${roomId}/data/stages`, value: toJsonValue(mounts) },
+    ]);
+    expect(edited.accepted, edited.error).toBe(true);
+    const saved = await working.saveOwners([...owners, owner]);
+    expect(saved.accepted, saved.error).toBe(true);
+    const persisted = decodeStructuredYaml(await readFile(path.join(root, roomRelative), 'utf8'));
+    expect(persisted).toMatchObject({
+      data: {
+        stages: [
+          { slotId: 'world', stage: 'new-world' },
+          { slotId: 'foreground', stage: 'new-canvas' },
+        ],
+      },
+    });
+    await working.reopenAndReplay('native-reconcile-test');
+    for (const record of [...owners, owner])
+      expect((await working.inspectRecord(record)).accepted).toBe(true);
+    expect(working.snapshot()?.recordSnapshots?.[owner]?.normalized).toMatchObject({
+      data: { stages: mounts },
+    });
+    expect(
+      working.snapshot()?.recordSnapshots?.['compositions/new-composition']?.normalized,
+    ).toMatchObject({ data: { nodes: [{ id: 'group', children: [{ id: 'child' }] }] } });
+    expect(working.snapshot()?.recordSnapshots?.['stages/new-world']?.normalized).toMatchObject({
+      data: { space: 'world-3d', nodes: [{ id: 'camera' }, { id: 'mesh' }] },
+    });
   }, 120_000);
   it('keeps newly staged and saved Layout companion text sources present in native validation', async () => {
     const { root, bridge, working } = await testProject();
@@ -391,7 +458,7 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
         },
       ]);
       expect(edited.accepted, edited.error).toBe(true);
-      const editedData = edited.snapshot.recordSnapshots?.['rooms/new-room-2']?.normalized as {
+      const editedData = edited.affectedSnapshots['rooms/new-room-2']?.normalized as {
         data: Record<string, unknown>;
       };
       expect(editedData.data).toEqual({
@@ -415,7 +482,7 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
       expect(acknowledged.accepted, acknowledged.error).toBe(true);
       expect(
         (
-          acknowledged.snapshot.recordSnapshots?.['rooms/new-room-2']?.normalized as
+          acknowledged.affectedSnapshots['rooms/new-room-2']?.normalized as
             | { data: unknown }
             | undefined
         )?.data,
@@ -1744,13 +1811,37 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
         ])
       ).accepted,
     ).toBe(true);
+    const checkpoint = working.dirtyCheckpoint();
+    const unchangedEvidence = checkpoint.ownerEvidence?.[secondary];
+    const unchangedPatch = checkpoint.batches.find((batch) => secondary in batch.diskPreconditions)
+      ?.patches[0];
+    expect(unchangedEvidence).toBeDefined();
+    expect(unchangedPatch).toBeDefined();
+    expect(
+      (
+        await working.applyRevisionedPatches(working.snapshot()!.workingRevision, [
+          { op: 'replace', path: labelPath, value: 'Mine offline revised' },
+        ])
+      ).accepted,
+    ).toBe(true);
+    const nextCheckpoint = working.dirtyCheckpoint();
+    expect(nextCheckpoint.ownerEvidence?.[secondary]).toBe(unchangedEvidence);
+    expect(
+      nextCheckpoint.batches.find((batch) => secondary in batch.diskPreconditions)?.patches[0],
+    ).toBe(unchangedPatch);
+    expect(checkpoint.ownerEvidence?.[owner]?.working).toMatchObject({ label: 'Mine offline' });
+    expect(nextCheckpoint.ownerEvidence?.[owner]?.working).toMatchObject({
+      label: 'Mine offline revised',
+    });
     await bridge.closeAndWait();
     await writeFile(
       roomPath,
       original.replace('label: Lifecycle Round Trip', 'label: Theirs offline'),
     );
     const reopened = await working.reopenAndReplay('native-reconcile-test');
-    expect(reopened.recordSnapshots?.[owner]?.source).toMatchObject({ label: 'Mine offline' });
+    expect(reopened.recordSnapshots?.[owner]?.source).toMatchObject({
+      label: 'Mine offline revised',
+    });
     expect(reopened.recordSnapshots?.[owner]?.baseline).toMatchObject({ label: 'Theirs offline' });
     expect(reopened.recordSnapshots?.[owner]?.conflictingPaths).toEqual(['/label']);
     expect(await working.saveOwners([owner])).toMatchObject({ accepted: false });

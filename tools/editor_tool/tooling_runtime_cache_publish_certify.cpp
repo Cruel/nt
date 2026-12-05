@@ -8,6 +8,7 @@
 #include "native_runtime_artifact.hpp"
 #include "native_runtime_physical.hpp"
 #include "native_runtime_media.hpp"
+#include "source_authority.hpp"
 #include <noveltea/core/compiled_project_codec.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/runtime/runtime_executor.hpp>
@@ -60,6 +61,13 @@ Json invoke(std::uint64_t (*operation)(const std::uint8_t*, std::uint64_t, std::
 int main(int argc, char** argv)
 {
     try {
+        if (argc == 3 && std::string_view(argv[1]) == "--source-revision") {
+            const auto path = std::filesystem::path(argv[2]);
+            require(std::filesystem::is_regular_file(path), "Expected a fixture source file.");
+            std::cout << Json(noveltea::authoring::exact_source_revision(read(path))).dump()
+                      << '\n';
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--assemble-admitted-stdin") {
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};
@@ -602,7 +610,7 @@ int main(int argc, char** argv)
                               {"scripts", Json::array()}}},
                             {"traits", Json::array()}};
         require(noveltea::cli::compiled_project_save_contract(empty_compiled) ==
-                    "sc1:6d78b64fe43492cdb2bbc17fe4782241",
+                    "sc2:6d78b64fe43492cdb2bbc17fe4782241",
                 "Native Save Contract must match independently computed canonical hash.");
         const auto retained =
             noveltea::cli::compiled_project_save_contract(artifact.at("compiledProject"));

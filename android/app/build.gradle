@@ -252,6 +252,7 @@ tasks.register("stageNovelTeaRuntimeAssets", Sync) {
             ? file(project.property("novelteaSystemAssetRoot"))
             : file("../../engine/assets/system")
     from(systemAssetRoot) {
+        exclude "editor-viewport/**", "shaders/**/editor_*"
         into "system"
     }
     def canonicalSystemFont = file("${systemAssetRoot}/fonts/LiberationSans.ttf")
@@ -266,6 +267,7 @@ tasks.register("stageNovelTeaRuntimeAssets", Sync) {
     if (!project.hasProperty("novelteaSystemAssetRoot")) {
         from(prebuiltRoot) {
             include "shaders/bgfx/essl-300/**"
+            exclude "shaders/bgfx/essl-300/editor_*"
             into "system"
         }
     }

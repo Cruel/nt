@@ -3,6 +3,7 @@
 
 #include <noveltea/core/compiled_project_codec.hpp>
 #include <noveltea/core/json_access.hpp>
+#include <noveltea/core/feature_contract_graph.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -92,6 +93,151 @@ TEST_CASE("compiled project shared decoder consumes every golden boundary")
     }
 }
 
+TEST_CASE("compiled spatial wire preserves mounts and derives optional features", "[spatial]")
+{
+    auto document = fixture("minimal");
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"world","space":"world-3d","nodes":[
+        {"id":"cam","camera":{"projection":"perspective-3d","fovDeg":50}},
+        {"id":"box","mesh":{"primitive":"box","size":[1,2,3]},
+         "inputRegion":{"shape":"bounds"}}
+      ]}
+    ])");
+    document["roomStageMounts"] = nlohmann::json::parse(
+        R"({"start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]})");
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    REQUIRE(project.value().spatial());
+    REQUIRE(project.value().feature_contract());
+    CHECK(project.value().feature_contract()->required_features() ==
+          std::set<std::string>{"spatial-3d"});
+    const auto& stage = project.value().spatial()->stages.begin()->second;
+    CHECK(stage.outputs.size() == 1);
+    const auto& mesh = std::get<Mesh>(stage.nodes[1].attachments.front());
+    CHECK(mesh.size == Vec3{1, 2, 3});
+    CHECK(std::holds_alternative<InputBox>(
+        std::get<InputRegion>(stage.nodes[1].attachments.back()).shape));
+    document["compositions"] = nlohmann::json::parse(R"([
+      {"id":"cycle","nodes":[{"id":"self","composition":{"kind":"composition","id":"cycle"}}]}
+    ])");
+    project = decode_compiled_project(document);
+    REQUIRE_FALSE(project);
+    CHECK(has_code(project.error(), "spatial.composition_cycle"));
+    document.erase("compositions");
+    document["roomStageMounts"]["start"].push_back(document["roomStageMounts"]["start"][0]);
+    project = decode_compiled_project(document);
+    REQUIRE_FALSE(project);
+    CHECK(has_code(project.error(), "spatial.duplicate_mount"));
+}
+
+TEST_CASE("Compiled Composition contracts decode and reject private overrides", "[spatial]")
+{
+    auto document = fixture("minimal");
+    document["compositions"] = nlohmann::json::parse(R"([
+      {"id":"component","inputs":{"offset":{"type":"vec3","default":[1,2,0]},
+         "shown":{"type":"boolean","default":true}},
+       "signals":{"selected":{"shown":{"type":"boolean"}}},
+       "nodes":[{"id":"body","bindings":{"transform.position":"offset","visible":"shown"},
+          "inputRegion":{"shape":"bounds","signal":{"name":"selected",
+             "payload":{"shown":{"input":"shown"}}}}}]}
+    ])");
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"canvas","space":"canvas-2d","nodes":[
+         {"id":"mount","composition":{"kind":"composition","id":"component"},
+          "inputs":{"shown":false}}]}
+    ])");
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    const auto& definitions = *project.value().spatial();
+    CHECK(definitions.compositions.begin()->second.contract.inputs.size() == 2);
+    CHECK(definitions.compositions.begin()->second.contract.signals.size() == 1);
+    document["stages"][0]["nodes"][0]["inputs"]["body.visible"] = false;
+    project = decode_compiled_project(document);
+    REQUIRE_FALSE(project);
+    CHECK(std::ranges::any_of(project.error(), [](const Diagnostic& d) {
+        return d.json_pointer == "/stages/0/nodes/0/inputs/body.visible";
+    }));
+    // Wire record order is not a semantic constraint. The domain sorts IDs,
+    // but errors still identify the actual offending wire array position.
+    document["stages"].push_back(
+        {{"id", "before"}, {"space", "canvas-2d"}, {"nodes", nlohmann::json::array()}});
+    project = decode_compiled_project(document);
+    REQUIRE_FALSE(project);
+    CHECK(std::ranges::any_of(project.error(), [](const Diagnostic& d) {
+        return d.json_pointer == "/stages/0/nodes/0/inputs/body.visible";
+    }));
+    document["stages"][0]["nodes"][0]["inputs"].erase("body.visible");
+    document["compositions"][0]["inputs"]["shown"]["default"] = "not a boolean";
+    document["compositions"].push_back({{"id", "before"}, {"nodes", nlohmann::json::array()}});
+    project = decode_compiled_project(document);
+    REQUIRE_FALSE(project);
+    CHECK(std::ranges::any_of(project.error(), [](const Diagnostic& d) {
+        return d.json_pointer == "/compositions/0/inputs/shown/default";
+    }));
+}
+
+TEST_CASE("Compiled Motion Tracks decode standalone and inline channels strictly", "[spatial]")
+{
+    auto document = fixture("minimal");
+    const auto track = nlohmann::json::parse(R"({
+      "id":"bob","durationMs":1000,"loop":"ping-pong","blend":"additive",
+      "markers":[{"timeMs":500,"name":"middle","payload":true},
+                 {"timeMs":501,"name":"integer","payload":9007199254740993},
+                 {"timeMs":502,"name":"negative","payload":-7},
+                 {"timeMs":503,"name":"fraction","payload":1.25}],
+      "root":{"type":"keyframes","durationMs":1000,"target":"self",
+        "property":"position","frames":[{"timeMs":0,"value":[0,0,0]},
+        {"timeMs":1000,"value":[0,4,0]}]}})");
+    document["motionTracks"] = nlohmann::json::array({track});
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"canvas","space":"canvas-2d","nodes":[{"id":"body"}]}
+    ])");
+    auto inline_track = track;
+    inline_track["root"]["target"] = nlohmann::json::array({"body"});
+    document["stages"][0]["motionTracks"] = nlohmann::json::array({inline_track});
+    document["compositions"] =
+        nlohmann::json::parse(R"([{"id":"component","nodes":[{"id":"body"}]}])");
+    document["compositions"][0]["motionTracks"] = nlohmann::json::array({inline_track});
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    REQUIRE(project.value().spatial());
+    const auto& definitions = *project.value().spatial();
+    REQUIRE(definitions.motion_tracks.size() == 1);
+    const auto& markers = definitions.motion_tracks.begin()->second.markers;
+    REQUIRE(markers.size() == 4);
+    CHECK(std::get<bool>(*markers[0].payload));
+    CHECK(std::get<std::int64_t>(*markers[1].payload) == 9007199254740993LL);
+    CHECK(std::get<std::int64_t>(*markers[2].payload) == -7);
+    CHECK(std::get<double>(*markers[3].payload) == 1.25);
+    REQUIRE(project.value().feature_contract());
+    CHECK(project.value().feature_contract()->package_inclusion().reachable.contains(
+        definitions.motion_tracks.begin()->first));
+    const auto sample = evaluate_motion_track(definitions.motion_tracks.begin()->second, 1500);
+    REQUIRE(sample);
+    CHECK(std::get<Vec3>(sample.value().channels.begin()->second.value) == Vec3{0, 2, 0});
+    REQUIRE(definitions.stages.begin()->second.motion_tracks.size() == 1);
+    REQUIRE(definitions.compositions.begin()->second.motion_tracks.size() == 1);
+
+    document["motionTracks"][0]["markers"][1]["payload"] =
+        std::numeric_limits<std::uint64_t>::max();
+    CHECK_FALSE(decode_compiled_project(document));
+    document["motionTracks"][0] = track;
+    document["motionTracks"][0]["root"]["frames"][1]["timeMs"] = 0;
+    auto invalid = decode_compiled_project(document);
+    REQUIRE_FALSE(invalid);
+    CHECK(has_code(invalid.error(), "motion.invalid_keyframes"));
+    document["motionTracks"][0] = track;
+    document["stages"][0]["motionTracks"][0]["root"]["target"] = nlohmann::json::array({"missing"});
+    invalid = decode_compiled_project(document);
+    REQUIRE_FALSE(invalid);
+    CHECK(has_code(invalid.error(), "motion.missing_target"));
+    document["stages"][0]["motionTracks"][0] = inline_track;
+    document["motionTracks"][0]["root"]["unknown"] = true;
+    invalid = decode_compiled_project(document);
+    REQUIRE_FALSE(invalid);
+    CHECK(has_code(invalid.error(), "compiled_project.unknown_field"));
+}
+
 TEST_CASE("compiled Material integers preserve the exact float-backed ABI boundary")
 {
     const auto project_with_int = [](std::int64_t value) {
@@ -144,7 +290,7 @@ TEST_CASE("compiled project shared decoder retains representative declarations a
     REQUIRE(result);
     const auto& project = result.value();
     CHECK(project.identity.name == "Golden Comprehensive");
-    CHECK(project.save_contract == "sc1:ef6ecb1dbe74341782e191cdf03103bb");
+    CHECK(project.save_contract == "sc2:ef6ecb1dbe74341782e191cdf03103bb");
     CHECK(project.properties.size() == 14);
     CHECK(project.assets.size() == 7);
     CHECK(project.layouts.size() == 2);
@@ -914,10 +1060,16 @@ TEST_CASE("compiled project shared decoder rejects strict structural failures wi
         CHECK(diagnostic->json_pointer == "/saveContract");
 
         auto malformed = fixture("minimal");
-        malformed["saveContract"] = "sc1:NOT-CANONICAL";
+        malformed["saveContract"] = "sc2:NOT-CANONICAL";
         auto malformed_result = decode_shared_project(malformed, "minimal.json");
         REQUIRE_FALSE(malformed_result);
         CHECK(has_code(malformed_result.error(), "compiled_project.invalid_save_contract"));
+
+        auto retired = fixture("minimal");
+        retired["saveContract"] = "sc1:3e2bc723ef4551d5aa259413e78cae29";
+        auto retired_result = decode_shared_project(retired, "minimal.json");
+        REQUIRE_FALSE(retired_result);
+        CHECK(has_code(retired_result.error(), "compiled_project.invalid_save_contract"));
     }
 
     SECTION("unsupported schema and version")

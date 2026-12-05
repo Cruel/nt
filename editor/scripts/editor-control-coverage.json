@@ -9,6 +9,7 @@
     "character-detail": "CharacterEditor",
     "comfyui-workflows": "ComfyUiWorkflowsEditor",
     "components": "ComponentsTabEditor",
+    "composition-detail": "CompositionEditor",
     "dialogue-detail": "DialogueEditor",
     "engine-preview": "EnginePreviewEditor",
     "engine-shader-source": "EngineShaderSourceEditor",
@@ -21,6 +22,7 @@
     "map-detail": "MapEditor",
     "material-detail": "MaterialEditor",
     "material-library": "MaterialsLibraryEditor",
+    "motion-track-detail": "MotionTrackPresetEditor",
     "placeholder-entity": "PlaceholderEntityEditor",
     "platform-export": "PlatformExportEditor",
     "project-chapters": "ChaptersEditor",
@@ -31,6 +33,7 @@
     "script-module-detail": "ScriptModuleEditor",
     "settings": "SettingsTabEditor",
     "source-file": "SourceFileEditor",
+    "stage-detail": "StageEditor",
     "test-detail": "TestsEditor",
     "test-suite": "TestSuiteEditor",
     "traits": "TraitsEditor",
@@ -103,7 +106,7 @@
       "evidence": "src/renderer/test/raw-json-editor.test.tsx"
     },
     "rooms": {
-      "disposition": "native fields and semantic room composition/placement operations",
+      "disposition": "native fields and semantic room composition/placement and Stage mount-list operations",
       "evidence": "src/renderer/test/room-editor.test.tsx"
     },
     "shared": {
@@ -121,6 +124,10 @@
     "source": {
       "disposition": "local file editor drafts; explicit source commit",
       "evidence": "src/renderer/test/engine-shader-source-editor.test.tsx"
+    },
+    "stages": {
+      "disposition": "local selection, mode, grid visibility, manipulation tool/axis/orientation, new-node drafts, Composition test inputs and preview space; resident preview-only playhead and timeline playback; speculative timeline retiming and field drafts with atomic native owner-scoped CommandBus commits; Composition Contract drafts applied in one native owner-scoped command; native record-owned node tree and mounted Composition input mutations; speculative native transform with explicit CommandBus release",
+      "evidence": "src/renderer/test/stage-editor.test.tsx, src/renderer/test/composition-editor.test.tsx, src/renderer/test/motion-track-timeline.test.tsx"
     },
     "tests": {
       "disposition": "native test fields and semantic step edits",
@@ -188,6 +195,7 @@
       "onClick": 9,
       "onClose": 1,
       "onContextMenu": 1,
+      "onDragStart": 1,
       "onKeyDown": 1,
       "onPointerDown": 1,
       "onValueChange": 1
@@ -452,6 +460,10 @@
       "onChange": 2,
       "onKeyDown": 1
     },
+    "rooms/RoomStageMounts.tsx": {
+      "onClick": 6,
+      "onValueChange": 1
+    },
     "scene-dialogue-fields.tsx": {
       "onBlur": 2,
       "onChange": 2,
@@ -481,6 +493,56 @@
     "source/SourceFileEditor.tsx": {
       "onChange": 1,
       "onClick": 9
+    },
+    "stages/CompositionContractPanel.tsx": {
+      "onChange": 14,
+      "onClick": 10,
+      "onValue": 6
+    },
+    "stages/CompositionEditor.tsx": {
+      "onClick": 1,
+      "onError": 1,
+      "onValue": 1
+    },
+    "stages/CompositionInputControl.tsx": {
+      "onBlur": 1,
+      "onChange": 3,
+      "onKeyDown": 1
+    },
+    "stages/FocusedPreviewPlayhead.tsx": {
+      "onChange": 3,
+      "onClick": 4
+    },
+    "stages/MotionTrackTimeline.tsx": {
+      "onBlur": 1,
+      "onChange": 2,
+      "onClick": 14,
+      "onError": 2,
+      "onKeyDown": 2,
+      "onLostPointerCapture": 1,
+      "onMove": 2,
+      "onPointerCancel": 1,
+      "onPointerDown": 1,
+      "onPointerMove": 1,
+      "onPointerUp": 1,
+      "onSelect": 2,
+      "onValue": 26,
+      "onViewChange": 1
+    },
+    "stages/SpatialNodeActions.tsx": {
+      "onChange": 2,
+      "onClick": 3,
+      "onValueChange": 2
+    },
+    "stages/StageEditor.tsx": {
+      "onChange": 4,
+      "onClick": 11,
+      "onError": 2,
+      "onFocusedDocumentApplied": 1,
+      "onFocusedDocumentFailure": 1,
+      "onLease": 1,
+      "onSelection": 1,
+      "onValue": 1
     },
     "tests/TestSuiteEditor.tsx": {
       "onClick": 4

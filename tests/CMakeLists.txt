@@ -138,6 +138,7 @@ endif()
 # --- Module-owned tests (always built) ---
 
 add_executable(noveltea_domain_tests
+    core/composition_contract_tests.cpp
     core/compiled_project_model_tests.cpp
     core/loading_progress_tests.cpp
     core/result_tests.cpp
@@ -226,10 +227,24 @@ add_executable(noveltea_presentation_tests
     core/presentation_checkpoint_contracts_tests.cpp
     core/presentation_coordinator_tests.cpp
     core/runtime_presentation_tests.cpp
+    core/spatial_math_tests.cpp
+    core/motion_track_tests.cpp
+    core/reactive_driver_tests.cpp
+    core/spatial_stage_tests.cpp
+    runtime/composition_runtime_tests.cpp
     core/save_state_tests.cpp
     ui/runtime_layout_manager_tests.cpp
     ui/runtime_system_layouts_tests.cpp
 )
+if(NOVELTEA_ENABLE_EDITOR_VIEWPORT)
+    target_sources(noveltea_presentation_tests PRIVATE
+        core/viewport_edit_overlay_tests.cpp
+        "${CMAKE_SOURCE_DIR}/apps/editor_preview/viewport_edit_overlay.cpp"
+        "${CMAKE_SOURCE_DIR}/apps/editor_preview/viewport_gizmo_3d.cpp"
+        "${CMAKE_SOURCE_DIR}/apps/editor_preview/viewport_gizmo_2d.cpp")
+    target_include_directories(noveltea_presentation_tests PRIVATE
+        "${CMAKE_SOURCE_DIR}/apps/editor_preview")
+endif()
 target_include_directories(noveltea_presentation_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(noveltea_presentation_tests PRIVATE
     NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
@@ -241,6 +256,7 @@ target_link_libraries(noveltea_presentation_tests PRIVATE
     noveltea_content
     noveltea_domain
     nlohmann_json::nlohmann_json
+    twink::twink
     Catch2::Catch2WithMain
 )
 catch_discover_tests(noveltea_presentation_tests)
@@ -672,6 +688,7 @@ catch_discover_tests(noveltea_tween_tests)
 # --- Render backend integration tests (bgfx is mandatory) ---
 
 add_executable(noveltea_render_backend_tests
+    render/render_surface_pool_tests.cpp
     render/material_binder_tests.cpp
     render/screenshot_capture_tests.cpp
     render/shader_variant_tests.cpp
@@ -679,6 +696,7 @@ add_executable(noveltea_render_backend_tests
     render/animated_webp_alpha_tests.cpp
     render/world_presentation_tests.cpp
     render/world_transition_tests.cpp
+    render/motion_track_realization_tests.cpp
 )
 target_include_directories(noveltea_render_backend_tests PRIVATE "${CMAKE_SOURCE_DIR}/engine/src")
 target_compile_definitions(noveltea_render_backend_tests PRIVATE
@@ -700,7 +718,33 @@ if("NOVELTEA_HAS_IMGUI" IN_LIST NOVELTEA_ENGINE_DEFINITIONS)
         NOVELTEA_TEST_RUNTIME_ASSET_ROOT="${NOVELTEA_RUNTIME_ASSET_ROOT}")
 endif()
 noveltea_attach_generated_shaders(noveltea_render_backend_tests)
+noveltea_attach_runtime_assets(noveltea_render_backend_tests)
 catch_discover_tests(noveltea_render_backend_tests)
+
+if(NOVELTEA_ENABLE_EDITOR_VIEWPORT AND NOT EMSCRIPTEN)
+    add_executable(noveltea_editor_viewport_readback_verifier
+        render/editor_viewport_readback_verifier.cpp)
+    set(_editor_test_assets "${CMAKE_CURRENT_BINARY_DIR}/editor-viewport-test-assets")
+    add_custom_target(noveltea_editor_viewport_test_assets
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory
+            "${NOVELTEA_EDITOR_SHADER_ASSET_ROOT}" "${_editor_test_assets}/editor-viewport"
+        DEPENDS noveltea-editor-shaders
+        VERBATIM)
+    add_dependencies(noveltea_editor_viewport_readback_verifier noveltea_editor_viewport_test_assets)
+    target_include_directories(noveltea_editor_viewport_readback_verifier PRIVATE
+        "${CMAKE_SOURCE_DIR}/engine/src")
+    target_compile_definitions(noveltea_editor_viewport_readback_verifier PRIVATE
+        NOVELTEA_TEST_RUNTIME_ASSET_ROOT="${NOVELTEA_RUNTIME_ASSET_ROOT}"
+        NOVELTEA_TEST_EDITOR_ASSET_ROOT="${_editor_test_assets}")
+    target_link_libraries(noveltea_editor_viewport_readback_verifier PRIVATE
+        noveltea_engine bgfx::bgfx Catch2::Catch2WithMain)
+    noveltea_attach_generated_shaders(noveltea_editor_viewport_readback_verifier)
+    noveltea_attach_runtime_assets(noveltea_editor_viewport_readback_verifier)
+    add_test(NAME noveltea_editor_viewport_readback_verifier
+        COMMAND noveltea_editor_viewport_readback_verifier)
+    set_tests_properties(noveltea_editor_viewport_readback_verifier PROPERTIES
+        LABELS "render;editor-viewport;readback")
+endif()
 
 add_test(
     NAME noveltea_shader_verify
@@ -754,6 +798,7 @@ target_include_directories(noveltea_ui_backend_tests PRIVATE
 )
 target_compile_definitions(noveltea_ui_backend_tests PRIVATE
     NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    NOVELTEA_TEST_RUNTIME_ASSET_ROOT="${NOVELTEA_RUNTIME_ASSET_ROOT}"
 )
 target_link_libraries(noveltea_ui_backend_tests PRIVATE
     noveltea_engine
@@ -766,6 +811,7 @@ if(NOVELTEA_ENABLE_DEVTOOLS)
     target_link_libraries(noveltea_ui_backend_tests PRIVATE RmlUi::Debugger)
 endif()
 catch_discover_tests(noveltea_ui_backend_tests)
+noveltea_attach_generated_shaders(noveltea_ui_backend_tests)
 
 # --- Narrow SDL platform smoke (cursor realization only; arbitration stays in RuntimeUI tests) ---
 
@@ -1114,6 +1160,7 @@ foreach(_noveltea_test_target IN ITEMS
         noveltea_asset_telemetry_tests
         noveltea_tween_tests
         noveltea_render_backend_tests
+        noveltea_editor_viewport_readback_verifier
         noveltea_ui_tests
         noveltea_ui_backend_tests
         noveltea_sdl_cursor_smoke_tests

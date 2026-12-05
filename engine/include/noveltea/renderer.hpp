@@ -3,8 +3,16 @@
 #include "noveltea/platform.hpp"
 #include "noveltea/render_diagnostics.hpp"
 #include "noveltea/render/quad_batch.hpp"
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+#include "noveltea/render/editor_gizmo.hpp"
+#endif
+#include "noveltea/render/stage_surface_pass.hpp"
 #include "noveltea/render/material.hpp"
 #include "noveltea/render/rasterization_policy.hpp"
+#include "noveltea/render/render_surface.hpp"
+#include "noveltea/render/render_host_types.hpp"
+#include "noveltea/core/result.hpp"
+#include "noveltea/core/diagnostic.hpp"
 #include "noveltea/render/shader.hpp"
 #include "noveltea/active_text_layout.hpp"
 #include "noveltea/assets/asset_manager.hpp"
@@ -17,10 +25,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <array>
+#include <bitset>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -92,59 +103,15 @@ struct RuntimePostprocessPass {
 };
 
 namespace bgfx_backend {
-class BgfxMaterialBinder;
-class BgfxShaderProgramCache;
-class BgfxTypedAssetLoader;
+class RenderHost;
+class GeometrySubmission;
+class StageSurfaceExecutor;
+class WorldComposition;
 } // namespace bgfx_backend
-
-struct RendererConfig {
-    void* native_display = nullptr;
-    void* native_window = nullptr;
-    NativeWindowHandleType native_window_type = NativeWindowHandleType::Default;
-    PresentationMetrics presentation{};
-    std::uint32_t bar_color_rgba = 0x000000ff;
-    bool vsync = true;
-    const char* title = "NovelTea";
-    const assets::AssetManager* assets = nullptr;
-};
-
-enum class RendererScreenshotPixelFormat : std::uint8_t {
-    Rgba8,
-    Bgra8,
-};
-
-inline constexpr std::uint32_t kScreenshotCaptureMaxDimension = 8192;
-inline constexpr std::uint64_t kScreenshotCaptureMaxPixels = 16u * 1024u * 1024u;
-
-[[nodiscard]] inline std::optional<std::size_t>
-screenshot_rgba8_byte_size(std::uint32_t width, std::uint32_t height) noexcept
-{
-    if (width == 0 || height == 0 || width > kScreenshotCaptureMaxDimension ||
-        height > kScreenshotCaptureMaxDimension)
-        return std::nullopt;
-    const auto pixels = static_cast<std::uint64_t>(width) * height;
-    if (pixels > kScreenshotCaptureMaxPixels ||
-        pixels > std::numeric_limits<std::size_t>::max() / 4u)
-        return std::nullopt;
-    return static_cast<std::size_t>(pixels * 4u);
-}
-
-struct RendererScreenshotRequest {
-    std::uint64_t request_id = 0;
-    std::uint32_t width = 0;
-    std::uint32_t height = 0;
-    Rect source_uv{0.0f, 0.0f, 1.0f, 1.0f};
-};
-
-struct RendererScreenshotCapture {
-    std::uint64_t request_id = 0;
-    std::uint32_t width = 0;
-    std::uint32_t height = 0;
-    std::uint32_t pitch = 0;
-    RendererScreenshotPixelFormat format = RendererScreenshotPixelFormat::Bgra8;
-    bool yflip = false;
-    std::vector<std::uint8_t> pixels;
-};
+class PreparedDirectCanvasBatch;
+using DirectCanvasBatchLease = std::shared_ptr<const PreparedDirectCanvasBatch>;
+class RetainedDirectCanvasBatch;
+using RetainedDirectCanvasBatchLease = std::shared_ptr<const RetainedDirectCanvasBatch>;
 
 class Renderer {
 public:
@@ -157,8 +124,9 @@ public:
     bool initialize(const RendererConfig& config);
     void begin_frame();
     void end_frame();
+    [[nodiscard]] SpatialRenderCounters spatial_render_counters() const noexcept;
     // bgfx submission identity for diagnostic frame attribution, not a GPU completion fence.
-    [[nodiscard]] std::uint32_t last_submitted_bgfx_frame() const noexcept { return m_bgfx_frame; }
+    [[nodiscard]] std::uint32_t last_submitted_bgfx_frame() const noexcept;
     void resize(const PresentationMetrics& presentation);
 #if defined(NOVELTEA_PLATFORM_ANDROID)
     // Rebind a newly created Android ANativeWindow without dropping game state or GPU resources.
@@ -169,15 +137,65 @@ public:
     [[nodiscard]] bool request_screenshot_capture(RendererScreenshotRequest request);
     [[nodiscard]] std::optional<RendererScreenshotCapture> take_screenshot_capture();
     [[nodiscard]] bool game_viewport_capture_pending() const noexcept;
-    [[nodiscard]] bool screenshot_capture_frame_active() const noexcept
-    {
-        return m_active_screenshot_capture.has_value();
-    }
+    [[nodiscard]] bool screenshot_capture_frame_active() const noexcept;
     [[nodiscard]] std::uint16_t screenshot_output_framebuffer() const noexcept;
     void finalize_screenshot_capture();
 
     void draw_2d(const QuadBatch& batch);
     void draw_world_2d(const QuadBatch& batch, WorldCompositionPass pass, float opacity = 1.0f);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    void draw_editor_gizmos(std::span<const EditorGizmoDraw> draws);
+#endif
+    // All commands for an ordered Stage output share the same view. Scissor
+    // is evaluated in the world raster rather than the native UI raster.
+    void draw_stage_canvas(const QuadBatch& batch, Rect logical_viewport, WorldCompositionPass pass,
+                           float opacity = 1.0f);
+    // Admission checks every binding, then reserves actual shared-arena storage.
+    // All batches of a direct render plan must be prepared together before any
+    // are submitted. The prepared packets expire at end_frame().
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    admit_direct_canvas(std::span<const QuadBatch* const> batches, std::size_t quad_budget,
+                        const QuadBatch* binding_samples = nullptr);
+    [[nodiscard]] core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>
+    prepare_direct_canvas(std::span<const QuadBatch* const> batches);
+    // CPU-only, replayable sample. Resolves bindings once and pins their assets.
+    [[nodiscard]] core::Result<std::vector<RetainedDirectCanvasBatchLease>, core::Diagnostics>
+    retain_direct_canvas(std::span<const QuadBatch* const> batches);
+    // Replays without consulting the current Material catalog. No transient
+    // storage belongs to a retained packet; it is materialized per frame.
+    [[nodiscard]] core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>
+    prepare_direct_canvas(std::span<const RetainedDirectCanvasBatchLease> batches);
+    void draw_direct_canvas(const PreparedDirectCanvasBatch& batch, Rect logical_viewport,
+                            WorldCompositionPass pass);
+    void draw_direct_world_overlay(const PreparedDirectCanvasBatch& batch, std::uint16_t view);
+    // Only committed demand is renewed immediately after bgfx::frame(), ahead
+    // of other consumers in the next frame.
+    void set_direct_canvas_next_budget(std::size_t quads) noexcept;
+    [[nodiscard]] core::Result<RenderSurfaceLease, core::Diagnostics>
+    allocate_stage_surface(Rect logical_viewport, bool with_depth = false);
+    [[nodiscard]] core::Result<void, core::Diagnostics> draw_stage_surface_passes(
+        std::span<const StageSurfacePass> passes,
+        const std::function<core::Result<void, core::Diagnostics>(
+            const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t)>& render_layout = {},
+        bool preflight = false);
+    [[nodiscard]] bool retained_stage_sample() const noexcept;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    // Frame-local editor requests. They do not participate in Stage admission.
+    void set_editor_world_overlays(std::vector<EditorWorldOverlayOutput> outputs);
+    void draw_editor_world_grid(RenderSurface output, Rect viewport, WorldCompositionPass pass);
+    void draw_editor_world_outline(RenderSurface output, Rect viewport, WorldCompositionPass pass);
+    [[nodiscard]] std::span<const RenderSurface> editor_world_outlined_outputs() const noexcept;
+#endif
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    validate_stage_surface_passes(std::span<const StageSurfacePass> passes) const;
+    // Reserve one producer slot until the actual bgfx frame is submitted.
+    // Failed scratch rendering cannot overwrite a previously admitted panel.
+    [[nodiscard]] bool layout_surface_slot_queued(std::uint16_t slot) const noexcept;
+    [[nodiscard]] core::Result<void, core::Diagnostics> render_layout_surface_transaction(
+        const StageSurfacePass& pass, std::uint16_t slot, bool preflight,
+        const std::function<core::Result<void, core::Diagnostics>(RenderSurfaceExtent,
+                                                                  std::uint16_t)>& render);
+
     void draw_world_overlay_2d(const QuadBatch& batch, std::uint16_t view, float opacity = 1.0f);
     void composite_ordinary_world_surface();
     void set_postprocess_material(std::optional<MaterialId> material,
@@ -193,20 +211,18 @@ public:
     [[nodiscard]] std::uint16_t postprocess_framebuffer() const noexcept;
     [[nodiscard]] std::uint16_t postprocess_framebuffer(PostprocessScope scope) const noexcept;
     [[nodiscard]] const PostprocessSurfaceDiagnostics&
-    postprocess_surface_diagnostics() const noexcept
-    {
-        return m_postprocess_surface_diagnostics;
-    }
+    postprocess_surface_diagnostics() const noexcept;
     [[nodiscard]] bool prepare_world_transition_surfaces(WorldTransitionSceneMode mode);
+    // Allocate and admit writable generations before a finite operation starts.
+    // No render-pass declarations or GPU submissions are made by reservation.
+    [[nodiscard]] bool reserve_world_transition_surfaces(WorldTransitionSceneMode mode,
+                                                         const std::function<bool()>& admit);
     void retire_world_transition_surfaces();
     void composite_world_surface_to_transition_scene(WorldCompositionPass pass);
     void composite_world_transition_scene(WorldCompositionPass pass, float opacity = 1.0f);
     [[nodiscard]] std::uint16_t world_transition_framebuffer(WorldCompositionPass pass) const;
     [[nodiscard]] const WorldTransitionSurfaceDiagnostics&
-    world_transition_surface_diagnostics() const noexcept
-    {
-        return m_world_transition_surface_diagnostics;
-    }
+    world_transition_surface_diagnostics() const noexcept;
     void draw_fullscreen_color(Color color);
     void set_shader_material_project(const ShaderMaterialProject* project);
     void set_asset_lease_lookup_scope(assets::AssetLeaseLookupScope scope) noexcept;
@@ -265,28 +281,9 @@ public:
     void debug_printf(uint16_t x, uint16_t y, uint8_t color, const char* fmt, ...);
 
 private:
-    void create_2d();
-    void destroy_2d();
-    [[nodiscard]] bool prepare_ordinary_world_surface();
-    void configure_ordinary_world_surface();
-    void destroy_ordinary_world_surface();
-    void destroy_postprocess_surface();
-    void destroy_world_transition_surfaces();
-    [[nodiscard]] bool
-    prepare_screenshot_capture_surfaces(const RendererScreenshotRequest& request);
-    void destroy_screenshot_capture_surfaces();
     void create_text();
     void destroy_text();
     void resize_text();
-    void submit_quad(const QuadCommand& command);
-    void submit_quad(const QuadCommand& command, std::uint16_t view, float opacity);
-    void submit_default_quad(const QuadCommand& command);
-    void submit_default_quad(const QuadCommand& command, std::uint16_t view);
-    void submit_premultiplied_quad(const QuadCommand& command, std::uint16_t view, bool blend);
-    void submit_copy_quad(const QuadCommand& command, std::uint16_t view);
-    [[nodiscard]] bool submit_material_quad(const QuadCommand& command);
-    [[nodiscard]] bool submit_material_quad(const QuadCommand& command, std::uint16_t view);
-    [[nodiscard]] bool submit_postprocess_quad(const QuadCommand& command, std::uint16_t view);
 
     struct ScissorRect {
         int16_t x = 0, y = 0;
@@ -297,15 +294,15 @@ private:
     RasterScissor current_ui_raster_scissor() const;
 
     const assets::AssetManager* m_assets = nullptr;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    std::uint16_t m_editor_gizmo_program = UINT16_MAX;
+#endif
     const ShaderMaterialProject* m_shader_materials = nullptr;
     assets::AssetLeaseLookupScope m_asset_lease_lookup_scope =
         assets::AssetLeaseLookupScope::Runtime;
     ShaderStandardInputs m_shader_standard_inputs{};
     RendererDeviceDiagnostics m_device_diagnostics;
     bool m_initialized = false;
-#if defined(NOVELTEA_PLATFORM_ANDROID)
-    void* m_android_native_window = nullptr;
-#endif
     bool m_vsync = true;
     PresentationMetrics m_presentation{};
     IntegerSize m_backbuffer_size{};
@@ -314,68 +311,14 @@ private:
     // Scissor stack (logical coords, pushed at logical coords, converted on pop).
     std::vector<ScissorRect> m_scissor_stack;
 
-    // Backend resource handles (stored as uint16_t indices; UINT16_MAX = invalid).
-    uint16_t m_quad_program = UINT16_MAX;
-    uint16_t m_video_alpha_program = UINT16_MAX;
-    uint16_t m_video_alpha_sampler = UINT16_MAX;
-    uint16_t m_premultiplied_quad_program = UINT16_MAX;
-    uint16_t m_hotspot_alpha_program = UINT16_MAX;
-    uint16_t m_hotspot_custom_program = UINT16_MAX;
-    uint16_t m_checker_texture = UINT16_MAX;
-    uint16_t m_white_texture = UINT16_MAX;
-    uint16_t m_sampler = UINT16_MAX;
-    uint16_t m_world_color_texture = UINT16_MAX;
-    uint16_t m_world_color_framebuffer = UINT16_MAX;
-    uint16_t m_world_color_width = 0;
-    uint16_t m_world_color_height = 0;
-    WorldRasterPolicy m_world_color_policy = WorldRasterPolicy::Capped;
-    struct RenderTargetHandles {
-        uint16_t texture = UINT16_MAX;
-        uint16_t framebuffer = UINT16_MAX;
-    };
-    std::array<RenderTargetHandles, 2> m_world_transition_world_targets{};
-    std::array<RenderTargetHandles, 2> m_world_transition_scene_targets{};
-    uint16_t m_world_transition_world_width = 0;
-    uint16_t m_world_transition_world_height = 0;
-    uint16_t m_world_transition_scene_width = 0;
-    uint16_t m_world_transition_scene_height = 0;
-    WorldRasterPolicy m_world_transition_world_policy = WorldRasterPolicy::Capped;
-    WorldTransitionSceneMode m_world_transition_scene_mode = WorldTransitionSceneMode::SourceOnly;
-    std::uint8_t m_world_transition_scene_count = 0;
-    WorldTransitionSurfaceDiagnostics m_world_transition_surface_diagnostics{};
-    std::array<RenderTargetHandles, 2> m_postprocess_scene_targets{};
-    std::array<RenderTargetHandles, 2> m_postprocess_pingpong_targets{};
-    uint16_t m_postprocess_scene_width = 0;
-    uint16_t m_postprocess_scene_height = 0;
-    std::optional<MaterialId> m_postprocess_material;
-    PostprocessScope m_postprocess_material_scope = PostprocessScope::World;
-    std::optional<PostprocessScope> m_active_postprocess_scope;
-    std::vector<RuntimePostprocessPass> m_runtime_postprocess_stack;
-    float m_runtime_gameplay_seconds = 0.0f;
-    float m_runtime_unscaled_seconds = 0.0f;
-    float m_runtime_camera_zoom = 1.0f;
-    std::unordered_map<std::string, float> m_postprocess_epochs;
-    PostprocessSurfaceDiagnostics m_postprocess_surface_diagnostics{};
-    RenderTargetHandles m_screenshot_scene_target{};
-    RenderTargetHandles m_screenshot_output_target{};
-    uint16_t m_screenshot_readback_texture = UINT16_MAX;
-    uint16_t m_screenshot_scene_width = 0;
-    uint16_t m_screenshot_scene_height = 0;
-    uint16_t m_screenshot_output_width = 0;
-    uint16_t m_screenshot_output_height = 0;
     uint32_t m_default_text_font = 0;
     void* m_text_renderer = nullptr;
-    std::unique_ptr<bgfx_backend::BgfxShaderProgramCache> m_shader_program_cache;
-    std::unique_ptr<bgfx_backend::BgfxTypedAssetLoader> m_typed_asset_loader;
-    std::unique_ptr<bgfx_backend::BgfxMaterialBinder> m_material_binder;
     ShaderMaterialProject m_builtin_hotspot_materials = make_builtin_hotspot_material_project();
+    std::unique_ptr<bgfx_backend::RenderHost> m_render_host;
+    std::unique_ptr<bgfx_backend::GeometrySubmission> m_geometry;
+    std::unique_ptr<bgfx_backend::StageSurfaceExecutor> m_stage_surfaces;
+    std::unique_ptr<bgfx_backend::WorldComposition> m_world_composition;
     std::string m_texture_status = "procedural checker";
-    std::optional<RendererScreenshotRequest> m_pending_screenshot_capture;
-    std::optional<RendererScreenshotRequest> m_active_screenshot_capture;
-    std::optional<std::uint64_t> m_outstanding_screenshot_capture;
-    std::vector<std::uint8_t> m_screenshot_readback_pixels;
-    std::uint32_t m_screenshot_readback_ready_frame = 0;
-    std::uint32_t m_bgfx_frame = 0;
 };
 
 } // namespace noveltea

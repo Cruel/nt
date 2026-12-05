@@ -9,6 +9,7 @@
 #include "noveltea/presentation/runtime_presentation.hpp"
 #include "noveltea/runtime_ui_contracts.hpp"
 #include "noveltea/script/script_runtime.hpp"
+#include "noveltea/stage_presentation.hpp"
 #include "noveltea/world_presentation.hpp"
 
 #include <functional>
@@ -24,7 +25,7 @@ enum class FocusedContentKind : std::uint8_t {
     None,
     Layout,
     Shader,
-    Room,
+    Stage,
 };
 
 struct FocusedContentOwnerState {
@@ -33,6 +34,8 @@ struct FocusedContentOwnerState {
     std::string record_id;
     std::string revision;
     std::uint64_t apply_sequence = 0;
+    bool room_adapter = false;
+    bool composition_adapter = false;
 };
 
 class FocusedPreviewPresenter final {
@@ -40,7 +43,10 @@ public:
     struct Dependencies {
         assets::AssetManager& assets;
         AssetWorldPresentationResourceResolver& world_resources;
-        WorldPresentationBackend& world;
+        StagePresentationBackend& stage;
+        std::function<core::Result<void, core::Diagnostics>(
+            StagePresentationBackend&, const core::editor::FocusedEditorDocumentRequest&)>
+            admit_stage;
         LayoutRealizer& layouts;
         script::ScriptRuntime& scripts;
         std::function<core::Result<std::function<void()>, core::Diagnostics>(
@@ -85,6 +91,10 @@ public:
     FocusedPreviewPresenter& operator=(const FocusedPreviewPresenter&) = delete;
 
     [[nodiscard]] bool apply(core::editor::FocusedEditorDocumentRequest request);
+    [[nodiscard]] bool
+    apply_transform_delta(const core::editor::StageTransformDeltaRequest& request);
+    [[nodiscard]] bool
+    set_sample_time(const core::editor::FocusedPreviewSampleTimeRequest& request);
     void update();
     void clear() noexcept;
     void route_captured_runtime_input(core::RuntimeInputMessage input);
@@ -102,12 +112,18 @@ public:
 private:
     struct FocusedState {
         FocusedContentOwnerState owner;
+        std::uint64_t resource_stage_generation = 0;
         std::optional<core::editor::TypedFocusedRoomPreviewEnvironment> environment;
         std::optional<ShaderMaterialProject> materials;
         WorldPresentationResourceCatalog world_catalog;
         std::optional<core::editor::TypedFocusedRoomWorldDefinition> world;
         std::optional<core::RoomPresentationResolution> room_resolution;
         std::optional<core::RuntimePresentationSnapshot> snapshot;
+        core::StageOccurrences occurrences;
+        std::optional<std::uint64_t> sample_time_ms;
+        std::uint64_t sample_generation = 0;
+        std::uint64_t sample_request_seq = 0;
+        core::editor::TypedEditorPreviewCursorSettings cursors;
         std::uint64_t world_revision = 0;
         std::vector<std::string> layout_instance_ids;
         core::TypedRuntimeUIViewState static_gameplay_values;
@@ -122,13 +138,13 @@ private:
 
     struct Candidate {
         core::editor::FocusedEditorDocumentRequest request;
-        core::editor::TypedEditorRoomPreviewDocument document;
+        std::optional<core::editor::TypedEditorRoomPreviewDocument> room_document;
         FocusedState state;
         std::vector<core::editor::TypedFocusedRoomLayoutDefinition> mounted_layouts;
         assets::AssetSourceGeneration source_generation;
         std::unique_ptr<assets::MandatoryAssetRequestGroup> asset_group;
         std::unique_ptr<AssetWorldPresentationResourceResolver> prepared_world_resources;
-        std::unique_ptr<WorldPresentationBackend> prepared_world;
+        std::unique_ptr<StagePresentationBackend> prepared_stage;
     };
 
     struct NonRoomCandidate {
@@ -175,8 +191,13 @@ private:
         const core::editor::FocusedEditorDocumentRequest& request,
         const core::editor::TypedEditorRoomPreviewDocument& document,
         std::vector<core::editor::TypedFocusedRoomLayoutDefinition>& mounted_layouts);
+    [[nodiscard]] core::Result<FocusedState, core::Diagnostics> prepare_stage_state(
+        const core::editor::FocusedEditorDocumentRequest& request,
+        const core::editor::TypedEditorStagePreviewDocument& document,
+        std::vector<core::editor::TypedFocusedRoomLayoutDefinition>& mounted_layouts);
     void release_state(FocusedState& state) noexcept;
-    void supersede_candidate();
+    void
+    supersede_candidate(std::unique_ptr<assets::MandatoryAssetRequestGroup>* handoff = nullptr);
     void fail_candidate(core::Diagnostics diagnostics);
     void commit_candidate(assets::StructuredAssetLeaseSet leases);
     void fail_non_room_candidate(core::Diagnostics diagnostics);

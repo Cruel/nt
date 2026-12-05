@@ -3,9 +3,73 @@ import {
   compiledDiagnosticSchema,
   compiledMaterialApplicationParameterOverrideSchema,
   compiledProjectWireSchema,
+  computeCompiledProjectSaveContract,
   parseCompiledProjectWire,
   serializeCompiledProjectWire,
 } from '../../shared/project-schema/compiled-project';
+
+it('hashes authored motion tracks and omits empty motion collections', () => {
+  const baseline = parseCompiledProjectWire(representativeWireFixture());
+  const hash = computeCompiledProjectSaveContract(baseline);
+  expect(computeCompiledProjectSaveContract({ ...baseline, motionTracks: [] })).toBe(hash);
+  const track = {
+    id: 'bob',
+    durationMs: 1000,
+    loop: 'ping-pong',
+    root: {
+      type: 'keyframes',
+      durationMs: 1000,
+      target: 'self',
+      property: 'position',
+      frames: [
+        { timeMs: 0, value: [0, 0, 0] },
+        { timeMs: 1000, value: [0, 4, 0] },
+      ],
+    },
+  };
+  const project = parseCompiledProjectWire({ ...baseline, motionTracks: [track] });
+  expect(computeCompiledProjectSaveContract(project)).not.toBe(hash);
+  expect(
+    compiledProjectWireSchema.safeParse({
+      ...baseline,
+      motionTracks: [{ ...track, playbackRate: 0 }],
+    }).success,
+  ).toBe(false);
+  const stage = { id: 'stage', space: 'canvas-2d' as const, nodes: [{ id: 'body' }] };
+  expect(
+    computeCompiledProjectSaveContract({ ...baseline, stages: [{ ...stage, motionTracks: [] }] }),
+  ).toBe(computeCompiledProjectSaveContract({ ...baseline, stages: [stage] }));
+});
+
+it('hashes non-empty Composition contracts and omits empty contracts', () => {
+  const baseline = parseCompiledProjectWire({
+    ...representativeWireFixture(),
+    compositions: [{ id: 'component', nodes: [{ id: 'body' }] }],
+  });
+  const hash = computeCompiledProjectSaveContract(baseline);
+  expect(
+    computeCompiledProjectSaveContract(
+      parseCompiledProjectWire({
+        ...baseline,
+        compositions: [{ ...baseline.compositions![0], inputs: {}, signals: {} }],
+      }),
+    ),
+  ).toBe(hash);
+  expect(
+    computeCompiledProjectSaveContract(
+      parseCompiledProjectWire({
+        ...baseline,
+        compositions: [
+          {
+            ...baseline.compositions![0],
+            inputs: { shown: { type: 'boolean', default: true } },
+            signals: { clicked: { shown: { type: 'boolean' } } },
+          },
+        ],
+      }),
+    ),
+  ).not.toBe(hash);
+});
 
 it('limits compiled Material integers to the exactly representable Shader range', () => {
   const parameter = (value: number) => ({
@@ -32,7 +96,7 @@ function representativeWireFixture() {
   return {
     schema: 'noveltea.compiled.project',
     schemaVersion: 1,
-    saveContract: 'sc1:0123456789abcdef0123456789abcdef',
+    saveContract: 'sc2:0123456789abcdef0123456789abcdef',
     project: {
       id: 'wire-demo',
       name: 'Wire Demo',
@@ -488,6 +552,16 @@ it('limits compiled Room presentation orders to the native signed 32-bit range',
 });
 
 describe('compiled project wire', () => {
+  it('rejects the retired Save Contract prefix', () => {
+    const fixture = representativeWireFixture();
+    expect(
+      compiledProjectWireSchema.safeParse({
+        ...fixture,
+        saveContract: 'sc1:0123456789abcdef0123456789abcdef',
+      }).success,
+    ).toBe(false);
+    expect(compiledProjectWireSchema.safeParse(fixture).success).toBe(true);
+  });
   it('round-trips a representative wire document for every runtime-content family', () => {
     const parsed = parseCompiledProjectWire(representativeWireFixture());
     const serialized = serializeCompiledProjectWire(parsed);

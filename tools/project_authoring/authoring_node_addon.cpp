@@ -5,6 +5,7 @@
 #include <jsoncons/json.hpp>
 
 #include <cstdint>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -65,6 +66,8 @@ struct Session {
     std::unique_ptr<ProjectSession> project;
     std::filesystem::path root;
     std::map<std::string, std::vector<noveltea::authoring::Diagnostic>> record_diagnostics;
+    std::optional<std::vector<noveltea::authoring::Diagnostic>> patch_diagnostics;
+    std::uint64_t patch_diagnostics_generation = 0;
 };
 
 std::string string_arg(napi_env env, napi_value value)
@@ -222,7 +225,10 @@ Json project_snapshot_json(const ProjectSession& project)
     return value;
 }
 
-Json result_json(const ProjectSession& project, const RoomSessionResult& result)
+Json result_json(ProjectSession& project, const RoomSessionResult& result,
+                 std::optional<std::uint64_t> patch_base = std::nullopt,
+                 Session* patch_session = nullptr,
+                 std::optional<std::uint64_t> known_diagnostics_generation = std::nullopt)
 {
     noveltea::authoring::count_validation_work<
         noveltea::authoring::WorkCounter::AddonResultJsonConversions>();
@@ -232,13 +238,50 @@ Json result_json(const ProjectSession& project, const RoomSessionResult& result)
     // The serialized native operation already produced its revision-consistent
     // after-state (or failure-state) snapshot. Recomputing it here repeats
     // Project-wide dependency and localization analysis on every command.
-    auto current = snapshot_json(result.snapshot);
-    current["recordSnapshots"] = Json::object();
-    for (const auto& owner : result.affected_records) {
-        if (const auto record = project.record_snapshot(owner))
-            current["recordSnapshots"][owner] = snapshot_json(*record);
+    if (patch_base) {
+        value["baseWorkingRevision"] = *patch_base;
+        value["workingRevision"] = result.snapshot.working_revision;
+        value["projectDirty"] = result.snapshot.dirty;
+        value["projectValid"] = result.snapshot.valid;
+        value["affectedSnapshots"] = Json::object();
+        value["dirtyOwnerUpdates"] = Json::object();
+        for (const auto& owner : result.affected_records) {
+            const auto record = owner == "project"
+                                    ? std::optional<RoomSessionSnapshot>(result.snapshot)
+                                    : project.record_snapshot(owner);
+            Json status = Json::object();
+            if (record) {
+                value["affectedSnapshots"][owner] = snapshot_json(*record);
+                status["dirty"] =
+                    owner == "project" ? !record->dirty_patches.empty() : record->dirty;
+                status["diskSourceRevision"] = record->disk_source_revision;
+                status["conflictingPaths"] = json_array(record->conflicting_paths);
+                status["deleted"] = false;
+            } else {
+                const auto deleted = project.deleted_record_revision(owner);
+                value["affectedSnapshots"][owner] = Json::null();
+                status["dirty"] = deleted.has_value();
+                status["diskSourceRevision"] = deleted.value_or("absent");
+                status["conflictingPaths"] = Json::array();
+                status["deleted"] = true;
+            }
+            value["dirtyOwnerUpdates"][owner] = std::move(status);
+        }
+        Json proof = Json::object();
+        const auto graph = project.semantic_graph_proof(result.snapshot.working_revision);
+        proof["graphGeneration"] = graph.generation ? Json(*graph.generation) : Json::null();
+        proof["graphComplete"] = graph.complete;
+        proof["incompleteOwners"] = json_array(graph.incomplete_owners);
+        value["graphProof"] = std::move(proof);
+    } else {
+        auto current = snapshot_json(result.snapshot);
+        current["recordSnapshots"] = Json::object();
+        for (const auto& owner : result.affected_records) {
+            if (const auto record = project.record_snapshot(owner))
+                current["recordSnapshots"][owner] = snapshot_json(*record);
+        }
+        value["snapshot"] = std::move(current);
     }
-    value["snapshot"] = std::move(current);
     value["affectedRecords"] = json_array(result.affected_records);
     auto diagnostics = [](const std::vector<noveltea::authoring::Diagnostic>& entries) {
         Json list = Json::array();
@@ -260,6 +303,20 @@ Json result_json(const ProjectSession& project, const RoomSessionResult& result)
     };
     value["diagnosticsAdded"] = diagnostics(result.diagnostics_added);
     value["diagnosticsRemoved"] = diagnostics(result.diagnostics_removed);
+    if (patch_base) {
+        // The caller may reuse only an exact, previously emitted diagnostic
+        // publication from this native handle. Never infer equality from the
+        // (order-independent) added/removed lists or the working revision.
+        auto& cached = patch_session->patch_diagnostics;
+        auto& generation = patch_session->patch_diagnostics_generation;
+        if (!cached || *cached != result.snapshot.diagnostics) {
+            cached = result.snapshot.diagnostics;
+            ++generation;
+        }
+        value["diagnosticsGeneration"] = generation;
+        value["projectDiagnostics"] =
+            known_diagnostics_generation == generation ? Json::null() : diagnostics(*cached);
+    }
     if (!result.comment_impacts.empty()) {
         value["commentImpacts"] = Json::array();
         for (const auto& impact : result.comment_impacts) {
@@ -294,7 +351,7 @@ std::string serialize_result_json(Json value)
     return output;
 }
 
-std::string result_string(const ProjectSession& project, const RoomSessionResult& result)
+std::string result_string(ProjectSession& project, const RoomSessionResult& result)
 {
     return serialize_result_json(result_json(project, result));
 }
@@ -939,13 +996,37 @@ napi_value call(napi_env env, napi_callback_info info)
             return js_string(env, sources.to_string());
         }
         if (name == "semanticGraph") {
-            if (argc != 2)
+            if (argc != 2 && argc != 3)
                 throw std::runtime_error("Native semantic graph requires a working revision.");
             std::int64_t revision = -1;
             if (napi_get_value_int64(env, argv[1], &revision) != napi_ok || revision < 0)
                 throw std::runtime_error("Invalid native semantic graph revision.");
-            return js_string(env,
-                             session.project->semantic_graph(static_cast<std::uint64_t>(revision)));
+            std::optional<std::uint64_t> known_generation;
+            if (argc == 3) {
+                std::int64_t generation = -1;
+                if (napi_get_value_int64(env, argv[2], &generation) != napi_ok || generation < 0)
+                    throw std::runtime_error("Invalid native semantic graph generation.");
+                known_generation = static_cast<std::uint64_t>(generation);
+            }
+            const auto started = std::chrono::steady_clock::now();
+            const auto graph = session.project->semantic_graph(static_cast<std::uint64_t>(revision),
+                                                               known_generation);
+            const auto query_finished = std::chrono::steady_clock::now();
+            const auto result = js_string(env, graph);
+            if (profile) {
+                const auto finished = std::chrono::steady_clock::now();
+                const auto micros = [](auto duration) {
+                    return std::chrono::duration<double, std::micro>(duration).count();
+                };
+                std::fprintf(stderr,
+                             "[native-authoring-graph-query] {\"revision\":%lld,"
+                             "\"knownGeneration\":%s,\"bytes\":%zu,"
+                             "\"nativeMicros\":%.3f,\"addonStringMicros\":%.3f}\n",
+                             static_cast<long long>(revision), known_generation ? "true" : "false",
+                             graph.size(), micros(query_finished - started),
+                             micros(finished - query_finished));
+            }
+            return result;
         }
         if (name == "prepareWorking" || name == "prepareCompleteWorking") {
             if (argc != 3 && argc != 4)
@@ -1076,7 +1157,7 @@ napi_value call(napi_env env, napi_callback_info info)
                                                 session.project->save(string_arg(env, argv[1]))));
         }
         if (name == "patch") {
-            if (argc < 3 || argc > 5)
+            if (argc < 3 || argc > 6)
                 throw std::runtime_error("patch requires working revision and operations JSON.");
             std::int64_t revision = -1;
             if (napi_get_value_int64(env, argv[1], &revision) != napi_ok || revision < 0)
@@ -1107,7 +1188,7 @@ napi_value call(napi_env env, napi_callback_info info)
                 }
             }
             std::map<std::string, std::string> layout_sources;
-            if (argc == 5) {
+            if (argc >= 5) {
                 const auto source = Json::parse(string_arg(env, argv[4]));
                 if (!source.is_object() || source.size() > 128)
                     throw std::runtime_error("Invalid Layout copy source selection.");
@@ -1117,9 +1198,19 @@ napi_value call(napi_env env, napi_callback_info info)
                     layout_sources.emplace(entry.key(), entry.value().as<std::string>());
                 }
             }
+            std::optional<std::uint64_t> known_diagnostics_generation;
+            if (argc == 6) {
+                std::int64_t known = -1;
+                if (napi_get_value_int64(env, argv[5], &known) != napi_ok || known < 0)
+                    throw std::runtime_error("Invalid known patch diagnostics generation.");
+                known_diagnostics_generation = static_cast<std::uint64_t>(known);
+            }
             const auto updated = session.project->patch(
                 static_cast<std::uint64_t>(revision), patches, disk_preconditions, layout_sources);
-            return js_string(env, result_string(*session.project, updated));
+            return js_string(
+                env, serialize_result_json(result_json(*session.project, updated,
+                                                       static_cast<std::uint64_t>(revision),
+                                                       &session, known_diagnostics_generation)));
         }
         throw std::runtime_error("Unknown native Project operation.");
     } catch (const std::exception& error) {

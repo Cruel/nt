@@ -74,7 +74,7 @@ describe('project Files navigation', () => {
 
   it('follows source and semantic tabs while respecting a manual mode change until the tab changes', async () => {
     loadProject();
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
     await waitFor(() => expect(useProjectSourceStore.getState().files).toHaveLength(1));
 
     act(() => useWorkbenchStore.getState().openTab(buildProjectSourceTab(helperSource)));
@@ -147,7 +147,7 @@ describe('project Files navigation', () => {
         projectSessionId: firstSession,
       }),
     ).toBe(true);
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
     await waitFor(() =>
       expect(window.noveltea.listProjectSourceFiles).toHaveBeenCalledWith({
         projectSessionId: firstSession,
@@ -198,7 +198,7 @@ describe('project Files navigation', () => {
     vi.mocked(window.noveltea.listProjectSourceFiles).mockImplementation(async () => ({
       files: written ? [helperSource, layoutSource] : [helperSource],
     }));
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
     await waitFor(() => expect(useProjectSourceStore.getState().files).toHaveLength(1));
 
     // A structural auto-commit has published Layout companions while the
@@ -225,7 +225,7 @@ describe('project Files navigation', () => {
     vi.mocked(window.noveltea.listProjectSourceFiles).mockImplementation(async () => ({
       files: fileExists ? [helperSource, layoutSource] : [helperSource],
     }));
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
     await waitFor(() => expect(useProjectSourceStore.getState().files).toHaveLength(1));
 
     fileExists = true;
@@ -270,7 +270,7 @@ describe('project Files navigation', () => {
   it('does not refresh source inventory for same-session Project document replacements', async () => {
     const sessionId = '11111111-1111-4111-8111-111111111111';
     const project = loadProject('project');
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
 
     await waitFor(() => expect(window.noveltea.listProjectSourceFiles).toHaveBeenCalledTimes(1));
 
@@ -375,7 +375,7 @@ describe('project Files navigation', () => {
         },
       };
     });
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
     await waitFor(() =>
       expect(window.noveltea.listProjectSourceFiles).toHaveBeenCalledWith({
         projectSessionId: sessionId,
@@ -424,7 +424,7 @@ describe('project Files navigation', () => {
       };
     });
 
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
 
     await waitFor(() =>
       expect(useProjectSourceStore.getState()).toMatchObject({
@@ -441,7 +441,7 @@ describe('project Files navigation', () => {
       useWorkbenchStore.getState().openTab(buildRoomDetailTabForRecord('utility', 'Utility')),
     );
 
-    render(<ProjectExplorer nodes={[]} />);
+    render(<ProjectExplorer />);
 
     await waitFor(() => expect(useProjectExplorerStore.getState().navigationMode).toBe('files'));
   });

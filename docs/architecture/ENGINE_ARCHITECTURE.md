@@ -158,7 +158,7 @@ The current architecture deliberately retains functional presentation code:
 | `RuntimeUI` and RmlUi document/component binding | Retained low-level backend | Consumes typed views/inputs; no gameplay authority |
 | ActiveText parsing, playback, layout, and direct bgfx text rendering | Retained low-level backend | Presentation only |
 | Audio system and typed audio-operation handling | Retained low-level backend | Executes typed output; no flow/state ownership |
-| `PresentationCoordinator` and `WorldTransitionBackend` | Retained typed finite-operation lifecycle and realization | Coordinator owns identities/barriers; backend owns transient progress/resources only |
+| `PresentationCoordinator` and `StageTransitionBackend` | Retained typed finite-operation lifecycle and realization | Coordinator owns identities/barriers; backend owns transient progress/resources only |
 | `RuntimeLayoutManager` | Retained logical mounted-Layout policy/lifetime | Owns typed mount identity and policy; no backend document or semantic animation authority |
 | `PresentationLayoutReconciler` and `LayoutRealizer` | Retained engine-private realization adapters | Reconciler owns snapshot mount/retention bookkeeping; realizer alone owns backend document reconciliation |
 | Direct bgfx/RmlUi rendering adapters | Retained low-level backend | Renderer resource/submission ownership only |

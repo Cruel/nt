@@ -11,11 +11,17 @@ namespace {
 class FakeDocumentHost final : public noveltea::presentation::RuntimeLayoutDocumentHost {
 public:
     noveltea::core::Result<void, noveltea::core::Diagnostics> reconcile_layouts(
-        const std::vector<noveltea::presentation::RuntimeMountedLayout>& ordered_state) override
+        const std::vector<noveltea::presentation::RuntimeMountedLayout>& ordered_state,
+        const noveltea::presentation::LayoutPublicationAdmission& admit) override
     {
         if (!realization_succeeds)
             return noveltea::core::Result<void, noveltea::core::Diagnostics>::failure(
                 {{.code = "layout.test_realization_failed", .message = "test realization failed"}});
+        if (admit) {
+            auto admitted = admit();
+            if (!admitted)
+                return admitted;
+        }
         last_state = ordered_state;
         return noveltea::core::Result<void, noveltea::core::Diagnostics>::success();
     }

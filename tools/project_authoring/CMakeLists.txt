@@ -332,6 +332,8 @@ if(BUILD_TESTING)
         --path-precise-room "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
     add_test(NAME native_authoring_patch_publication COMMAND noveltea-project-session-certify
         --patch-publication "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
+    add_test(NAME native_authoring_stage_viewport_edit COMMAND noveltea-project-session-certify
+        --stage-viewport-edit "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
     add_test(NAME native_authoring_structural_records COMMAND noveltea-project-session-certify
         --structural-records "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
     add_test(NAME native_authoring_source_analysis COMMAND noveltea-project-session-certify

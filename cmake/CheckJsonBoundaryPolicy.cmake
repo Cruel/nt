@@ -57,6 +57,8 @@ set(approved_source_paths
     "apps/benchmark/benchmark_report.cpp"
     "apps/benchmark/benchmark_report_tests.cpp"
     "apps/editor_preview/editor_preview_app.cpp"
+    # The viewport edit bridge exchanges JSON with the editor's JS host.
+    "apps/editor_preview/viewport_edit_bridge.cpp"
     "engine/src/assets/resource_aliases.cpp"
     "engine/src/core/compiled_package_codec.cpp"
     "engine/src/core/data_asset_codec.cpp"
@@ -68,6 +70,7 @@ set(approved_source_paths
     "engine/src/core/compiled_project_codec/project_fields.cpp"
     "engine/src/core/compiled_project_codec/scene_decoder.cpp"
     "engine/src/core/compiled_project_codec/shared_values.cpp"
+    "engine/src/core/compiled_project_codec/spatial_decoder.cpp"
     "engine/src/core/editor_asset_profiler_json.cpp"
     "engine/src/core/editor_protocol.cpp"
     "engine/src/core/editor_runtime_protocol.cpp"

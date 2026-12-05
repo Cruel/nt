@@ -451,7 +451,7 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
             const auto retained = cache->contributors.find(owner);
             if (reuse_assembly && retained != cache->contributors.end() &&
                 (cache->validation_generation == validation_generation_ ||
-                 !validation_invalidated_owners_.contains(owner))) {
+                 !complete_project_pending_owners_.contains(owner))) {
                 ++cache->reused;
                 continue;
             }
@@ -586,8 +586,10 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
             prepared.complete_project_json.size());
         cache->validation_generation = validation_generation_;
         complete_project_cache_ = std::move(cache);
+        complete_project_pending_owners_.clear();
     } catch (const std::exception& error) {
         complete_project_cache_.reset();
+        complete_project_pending_owners_.clear();
         prepared.accepted = false;
         prepared.error = error.what();
     }

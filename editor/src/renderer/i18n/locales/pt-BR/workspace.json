@@ -1,4 +1,8 @@
 {
+  "worldViewport": {
+    "transform": "Transformar",
+    "groupMoveOnly": "Seleção múltipla: apenas movimento global; a ferramenta e a orientação anteriores retornam ao selecionar um único nó."
+  },
   "diagnostics": {
     "observedWorking": "Estado de trabalho",
     "observedDisk": "Disco salvo",
@@ -322,7 +326,18 @@
       "focus": "Foco"
     },
     "world": {
-      "title": "Hotspots do mundo",
+      "title": "Palco",
+      "spatialHit": "Interseção espacial",
+      "localPosition": "Posição local",
+      "worldPosition": "Posição no mundo",
+      "rayDistance": "Distância do raio",
+      "surfaceNormal": "Normal da superfície",
+      "nodes": "Nós do palco ({{count}})",
+      "attachments": "Anexos",
+      "visible": "Visível",
+      "outputs": "Saídas de câmera ({{count}})",
+      "surface": "Superfície de renderização",
+      "admitsInput": "Aceita entrada",
       "summary": "{{active}} ativos · {{total}} no total",
       "summaryCaptured": "{{active}} ativos · {{total}} no total · capturado",
       "underPointer": "Sob o ponteiro",
@@ -1134,6 +1149,11 @@
     "title": "Paleta de comandos"
   },
   "preview": {
+    "playhead": {
+      "live": "Ao vivo",
+      "scrub": "Posição fixa",
+      "time": "Tempo da prévia em milissegundos"
+    },
     "checkpointStatus": {
       "barriers": "Barreiras",
       "duration": {

@@ -1,6 +1,9 @@
+import type { NativeDirtyOwnerPaths } from '../../shared/native-dirty-owner-paths';
+
 export interface ProjectLoadPayload {
   document: unknown;
   nativeSession?: boolean;
+  nativeDirtyOwnerPaths?: NativeDirtyOwnerPaths;
   savedDocument?: unknown;
   projectPath: string | null;
   projectFilePath: string | null;
@@ -9,6 +12,7 @@ export interface ProjectLoadPayload {
 }
 
 export interface ProjectSaveMetadata {
+  nativeDirtyOwnerPaths?: NativeDirtyOwnerPaths;
   projectPath?: string;
   projectFilePath?: string;
   document?: unknown;

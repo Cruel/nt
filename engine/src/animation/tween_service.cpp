@@ -108,7 +108,9 @@ struct TweenService::Impl {
     struct Entry {
         TweenHandle handle;
         float value = 0.0f;
+        float source = 0.0f;
         float target = 0.0f;
+        TweenEasing easing = TweenEasing::Linear;
         std::chrono::microseconds duration{0};
         std::chrono::microseconds elapsed{0};
         twink::BaseTween* tween = nullptr;
@@ -165,7 +167,9 @@ core::Result<TweenHandle, core::Diagnostic> TweenService::start_scalar(const Sca
     auto entry = std::make_unique<Impl::Entry>();
     entry->handle = m_impl->allocate_handle();
     entry->value = spec.from;
+    entry->source = spec.from;
     entry->target = spec.to;
+    entry->easing = spec.easing;
     entry->duration = spec.duration;
     const auto handle = entry->handle;
 
@@ -188,9 +192,9 @@ core::Result<TweenHandle, core::Diagnostic> TweenService::start_scalar(const Sca
             .ease(equation(spec.easing))
             .setCallback(twink::TweenCallback::Complete,
                          [entry_ptr = entry.get()](twink::BaseTween*) {
-                             entry_ptr->value = entry_ptr->target;
-                             entry_ptr->elapsed = entry_ptr->duration;
-                             entry_ptr->completed = true;
+                             // Twink's float clock is not the authoritative clock.
+                             // Its completion only retires the backend pointer.
+                             entry_ptr->tween = nullptr;
                          });
     entry->tween = &tween;
     tween.start(m_impl->manager);
@@ -216,7 +220,7 @@ void TweenService::advance(std::chrono::microseconds delta)
     for (auto& entry : m_impl->entries) {
         if (entry->completed || entry->retire)
             continue;
-        entry->elapsed = std::min(entry->elapsed + delta, entry->duration);
+        entry->elapsed += std::min(delta, entry->duration - entry->elapsed);
         if (entry->elapsed >= entry->duration) {
             entry->value = entry->target;
             entry->completed = true;
@@ -242,7 +246,14 @@ std::optional<ScalarTweenSample> TweenService::sample(TweenHandle handle) const 
             : static_cast<float>(std::clamp(static_cast<double>(entry->elapsed.count()) /
                                                 static_cast<double>(entry->duration.count()),
                                             0.0, 1.0));
-    return ScalarTweenSample{entry->value, normalized_time, entry->completed};
+    // Evaluate the same Twink easing at absolute elapsed time. Accumulating
+    // float frame deltas makes reconstructed and live samples disagree.
+    const float value = entry->completed ? entry->target
+                        : entry->elapsed.count() == 0
+                            ? entry->source
+                            : std::lerp(entry->source, entry->target,
+                                        equation(entry->easing).compute(normalized_time));
+    return ScalarTweenSample{value, normalized_time, entry->completed};
 }
 
 bool TweenService::cancel(TweenHandle handle) noexcept

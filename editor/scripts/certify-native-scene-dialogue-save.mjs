@@ -106,7 +106,7 @@ try {
     'Scene scoped Save',
     binding.saveOwners(
       handle,
-      modified.snapshot.workingRevision,
+      modified.workingRevision,
       JSON.stringify([`scenes/${sceneId}`]),
       false,
       'keep',

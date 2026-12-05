@@ -12,7 +12,7 @@
 
 namespace noveltea {
 
-class WorldTransitionBackend;
+class PresentationTransitionBackend;
 
 struct RuntimeCharacterPresentationCue {
     core::PresentationOperationRef operation;
@@ -21,9 +21,27 @@ struct RuntimeCharacterPresentationCue {
     bool operator==(const RuntimeCharacterPresentationCue&) const = default;
 };
 
+struct RuntimeStageMotionMarker {
+    core::PresentationOperationRef operation;
+    core::StageNodeKey target;
+    std::size_t authored_index = 0;
+    std::string name;
+    std::string signal;
+    std::optional<std::variant<bool, std::int64_t, double, std::string>> payload;
+    std::optional<core::MountedCompositionSignal> composition_signal = std::nullopt;
+    bool operator==(const RuntimeStageMotionMarker&) const = default;
+};
+
 struct RuntimePresentationDispatchResult {
+    struct OperationPublication {
+        core::PresentationOperationId operation;
+        bool admitted;
+        std::vector<core::RuntimeInputMessage> fallback_cancel_inputs;
+    };
+    std::optional<OperationPublication> operation_publication;
     std::vector<core::RuntimeInputMessage> inputs;
     std::vector<RuntimeCharacterPresentationCue> character_presentation_cues;
+    std::vector<RuntimeStageMotionMarker> stage_motion_markers;
     core::Diagnostics diagnostics;
 };
 
@@ -31,6 +49,7 @@ struct RuntimePresentationFastForwardResult {
     core::PresentationFastForwardDisposition disposition =
         core::PresentationFastForwardDisposition::Idle;
     std::vector<core::RuntimeInputMessage> inputs;
+    std::vector<RuntimeStageMotionMarker> stage_motion_markers;
     core::Diagnostics diagnostics;
 };
 
@@ -42,6 +61,14 @@ public:
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconcile_snapshot(const core::RuntimePresentationSnapshot& snapshot) override;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    reconcile_operation_snapshot(const core::RuntimePresentationSnapshot& snapshot,
+                                 core::PresentationOperationId operation) override;
+    [[nodiscard]] bool
+    operation_publication_pending(core::PresentationOperationId operation) const noexcept override
+    {
+        return m_pending_snapshot_operation == operation;
+    }
     [[nodiscard]] core::Result<runtime::PresentationAcceptance, core::Diagnostics>
     accept(const core::PresentationOperation& operation) override;
     [[nodiscard]] core::Result<runtime::PresentationAcceptance, core::Diagnostics>
@@ -73,10 +100,13 @@ public:
     void terminate(core::PresentationCancellationReason reason) override;
     void bind_presentation_id_allocator(std::function<core::PresentationOperationId()> allocator);
     void bind_audio_id_allocator(std::function<core::AudioOperationId()> allocator);
+    using SnapshotAdmission = std::function<core::Result<void, core::Diagnostics>()>;
+    using SnapshotBackend = std::function<core::Result<void, core::Diagnostics>(
+        const core::RuntimePresentationSnapshot&, const SnapshotAdmission&,
+        const core::CoordinatedOperationDelivery*)>;
     [[nodiscard]] core::Result<void, core::Diagnostics>
-    bind_snapshot_backend(std::function<core::Result<void, core::Diagnostics>(
-                              const core::RuntimePresentationSnapshot&)> backend);
-    void bind_world_transition_backend(WorldTransitionBackend* backend) noexcept;
+    bind_snapshot_backend(SnapshotBackend backend);
+    void bind_world_transition_backend(PresentationTransitionBackend* backend) noexcept;
     void bind_mandatory_asset_gate(assets::MandatoryAssetGate* gate) noexcept;
     [[nodiscard]] bool mandatory_assets_pending() const noexcept;
     [[nodiscard]] bool mandatory_asset_commit_held() const noexcept
@@ -94,6 +124,12 @@ public:
     }
     [[nodiscard]] bool
     presentation_operation_active(core::PresentationOperationId operation) const noexcept override;
+    [[nodiscard]] bool composition_signal_deliveries_pending() const noexcept override
+    {
+        return !m_pending_composition_markers.empty();
+    }
+    [[nodiscard]] bool
+    consume_composition_marker(const core::CompositionSignalInput& input) override;
     [[nodiscard]] bool has_active_visual_operation() const noexcept
     {
         return m_coordinator.has_active_visual_operation();
@@ -110,20 +146,26 @@ private:
     [[nodiscard]] RuntimePresentationDispatchResult drain_backend_facts();
     [[nodiscard]] std::optional<core::RuntimeInputMessage>
     terminal_input(const core::PresentationOperationLifecycle& lifecycle, bool completed) const;
+    void queue_composition_marker(const RuntimeStageMotionMarker& marker,
+                                  std::vector<core::RuntimeInputMessage>& inputs);
 
     RuntimeAudioAdapter& m_audio;
     core::PresentationCoordinator m_coordinator;
     std::vector<core::BackendOperationAcknowledgement> m_backend_facts;
+    std::vector<RuntimeStageMotionMarker> m_deferred_motion_markers;
+    std::map<std::pair<core::PresentationOperationId, std::size_t>, core::MountedCompositionSignal>
+        m_pending_composition_markers;
     std::function<core::PresentationOperationId()> m_allocate_presentation_id;
     std::function<core::AudioOperationId()> m_allocate_audio_id;
     std::optional<core::PresentationOperationId> m_active_text_operation;
     core::ActiveTextPresentationPhase m_active_text_phase =
         core::ActiveTextPresentationPhase::Stable;
-    std::function<core::Result<void, core::Diagnostics>(const core::RuntimePresentationSnapshot&)>
-        m_snapshot_backend;
+    SnapshotBackend m_snapshot_backend;
+    std::optional<core::PresentationOperationId> m_reconciling_operation;
+    std::optional<core::PresentationOperationId> m_pending_snapshot_operation;
     std::optional<core::RuntimePresentationSnapshot> m_primed_predecessor_snapshot;
     std::vector<core::PresentationDesiredAudio> m_published_desired_audio;
-    WorldTransitionBackend* m_world_transition_backend = nullptr;
+    PresentationTransitionBackend* m_world_transition_backend = nullptr;
     assets::MandatoryAssetGate* m_mandatory_asset_gate = nullptr;
     std::optional<core::RuntimePresentationSnapshot> m_pending_mandatory_snapshot;
     std::optional<core::RuntimePresentationSnapshot> m_published_snapshot;

@@ -315,14 +315,15 @@ PreviewHost::PreviewHost(Dependencies dependencies) noexcept
     : m_dependencies(std::move(dependencies)),
       m_audio_preview(m_dependencies.audio_backend, m_dependencies.assets),
       m_fallback_world_resources(m_dependencies.assets),
-      m_fallback_world(m_fallback_world_resources),
+      m_fallback_stage(m_fallback_world_resources),
       m_focused_presenter(std::make_unique<
                           FocusedPreviewPresenter>(FocusedPreviewPresenter::Dependencies{
           .assets = m_dependencies.assets,
           .world_resources = m_dependencies.world_resources != nullptr
                                  ? *m_dependencies.world_resources
                                  : m_fallback_world_resources,
-          .world = m_dependencies.world != nullptr ? *m_dependencies.world : m_fallback_world,
+          .stage = m_dependencies.stage != nullptr ? *m_dependencies.stage : m_fallback_stage,
+          .admit_stage = m_dependencies.admit_stage,
           .layouts = m_dependencies.layout_realizer,
           .scripts = m_dependencies.scripts,
           .prepare_environment = m_dependencies.prepare_focused_environment,
@@ -1028,7 +1029,9 @@ void PreviewHost::complete_focused_request(
     const auto kind =
         request.kind == core::editor::FocusedEditorDocumentKind::Layout   ? "layout-preview"
         : request.kind == core::editor::FocusedEditorDocumentKind::Shader ? "shader-preview"
-                                                                          : "room-preview";
+        : request.room_adapter                                            ? "room-preview"
+        : request.composition_adapter                                     ? "composition-preview"
+                                                                          : "stage-preview";
     const auto encoded_text = encoded.dump();
     nlohmann::json room_resolution_summary;
     if (room_resolution != nullptr) {
@@ -1073,6 +1076,18 @@ void PreviewHost::complete_focused_request(
 bool PreviewHost::apply_focused_editor_document(core::editor::FocusedEditorDocumentRequest request)
 {
     return m_focused_presenter->apply(std::move(request));
+}
+
+bool PreviewHost::apply_stage_transform_delta(
+    const core::editor::StageTransformDeltaRequest& request)
+{
+    return m_focused_presenter->apply_transform_delta(request);
+}
+
+bool PreviewHost::set_focused_preview_sample_time(
+    const core::editor::FocusedPreviewSampleTimeRequest& request)
+{
+    return m_focused_presenter->set_sample_time(request);
 }
 
 void PreviewHost::update_focused_preview() { m_focused_presenter->update(); }

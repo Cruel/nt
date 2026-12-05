@@ -1,0 +1,588 @@
+import { useState } from 'react';
+import { useEditorDraftDirty } from '@/workbench/draft-dirty-store';
+import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
+import type {
+  CompositionData,
+  StageNodeData,
+} from '../../../shared/project-schema/authoring-spatial';
+import { CompositionInputControl, type CompositionInput } from './CompositionInputControl';
+import {
+  assetKinds,
+  bindingTargets,
+  commitCompositionData,
+  defaultType,
+  editContractNode,
+  handleEligible,
+  initialValue,
+  inputKinds,
+  typeAssignable,
+  validName,
+  valueMatches,
+  type InputType,
+} from './composition-contract-editing';
+import { spatialChildren } from './spatial-record-editing';
+
+const fieldClass = 'w-full rounded border bg-background px-1 py-1 text-xs';
+const buttonClass = 'rounded border px-2 py-1 text-xs disabled:opacity-50';
+function TypeFields({
+  value,
+  onValue,
+  label,
+}: {
+  value: InputType;
+  onValue: (value: InputType) => void;
+  label: string;
+}) {
+  return (
+    <div className="space-y-1">
+      <select
+        aria-label={label}
+        className={fieldClass}
+        value={value.type}
+        onChange={(event) => onValue(defaultType(event.currentTarget.value as InputType['type']))}
+      >
+        {inputKinds.map((kind) => (
+          <option key={kind}>{kind}</option>
+        ))}
+      </select>
+      {value.type === 'enum' && (
+        <input
+          aria-label={label + ' enum values'}
+          className={fieldClass}
+          value={(value.values ?? []).join(',')}
+          placeholder="Comma-separated values"
+          onChange={(event) =>
+            onValue({
+              type: 'enum',
+              values: event.currentTarget.value.split(',').map((item) => item.trim()),
+            })
+          }
+        />
+      )}
+      {value.type === 'asset' && (
+        <fieldset className="grid grid-cols-2 gap-1">
+          <legend className="text-xs">Allowed Asset kinds</legend>
+          {assetKinds.map((kind) => (
+            <label key={kind} className="text-xs">
+              <input
+                type="checkbox"
+                checked={value.allowedKinds?.includes(kind) ?? false}
+                onChange={(event) =>
+                  onValue({
+                    type: 'asset',
+                    allowedKinds: event.currentTarget.checked
+                      ? [...(value.allowedKinds ?? []), kind]
+                      : (value.allowedKinds ?? []).filter((item) => item !== kind),
+                  })
+                }
+              />{' '}
+              {kind}
+            </label>
+          ))}
+        </fieldset>
+      )}
+    </div>
+  );
+}
+
+function InputDeclarationFields({
+  name,
+  input,
+  data,
+  project,
+  onValue,
+}: {
+  name: string;
+  input: CompositionInput;
+  data: CompositionData;
+  project: AuthoringProject;
+  onValue: (value: CompositionInput) => void;
+}) {
+  const numeric = ['integer', 'number', 'vec2', 'vec3'].includes(input.type);
+  const eligible = handleEligible(data, name, input);
+  const updateType = (type: InputType) => {
+    if (type.type === input.type) {
+      const { values: _values, allowedKinds: _kinds, ...rest } = input;
+      onValue({
+        ...rest,
+        ...type,
+        default: valueMatches(type, input.default, project)
+          ? input.default
+          : (initialValue(type, project) ?? ''),
+      });
+    } else {
+      onValue({
+        ...type,
+        default: initialValue(type, project) ?? '',
+        label: input.label,
+        group: input.group,
+      });
+    }
+  };
+  return (
+    <div className="space-y-2">
+      <TypeFields label={name + ' type'} value={input} onValue={updateType} />
+      <CompositionInputControl
+        key={input.type}
+        name={name + ' default'}
+        declaration={{ ...input, label: name + ' default' }}
+        value={input.default}
+        project={project}
+        onValue={(value) => onValue({ ...input, default: value })}
+      />
+      {!valueMatches(input, input.default, project) && (
+        <p className="text-xs text-destructive">A valid typed default is required.</p>
+      )}
+      {(['label', 'group'] as const).map((field) => (
+        <label key={field} className="block text-xs">
+          {field}
+          <input
+            aria-label={name + ' ' + field}
+            className={fieldClass}
+            value={input[field] ?? ''}
+            onChange={(event) =>
+              onValue({ ...input, [field]: event.currentTarget.value || undefined })
+            }
+          />
+        </label>
+      ))}
+      {numeric && (
+        <div className="grid grid-cols-3 gap-1">
+          {(['min', 'max', 'step'] as const).map((field) => (
+            <label key={field} className="text-xs">
+              {field}
+              <input
+                aria-label={name + ' ' + field}
+                className={fieldClass}
+                type="number"
+                step="any"
+                value={input[field] ?? ''}
+                onChange={(event) =>
+                  onValue({
+                    ...input,
+                    [field]:
+                      event.currentTarget.value === ''
+                        ? undefined
+                        : event.currentTarget.valueAsNumber,
+                  })
+                }
+              />
+            </label>
+          ))}
+        </div>
+      )}
+      <label
+        className="block text-xs"
+        title="Requires exactly one direct position, scale or pivot binding."
+      >
+        <input
+          type="checkbox"
+          aria-label={name + ' viewport handle'}
+          checked={input.viewportHandle ?? false}
+          disabled={!eligible && !input.viewportHandle}
+          onChange={(event) => onValue({ ...input, viewportHandle: event.currentTarget.checked })}
+        />{' '}
+        Viewport handle
+      </label>
+    </div>
+  );
+}
+
+type Emission = NonNullable<NonNullable<StageNodeData['inputRegion']>['signal']>;
+function SignalEmissionFields({
+  data,
+  node,
+  project,
+  onValue,
+}: {
+  data: CompositionData;
+  node: StageNodeData;
+  project: AuthoringProject;
+  onValue: (value: Emission | undefined) => void;
+}) {
+  const emission = node.inputRegion?.signal;
+  const fields = data.signals?.[emission?.name ?? ''] ?? {};
+  return (
+    <div className="space-y-2">
+      <h4 className="text-xs font-medium">Input Region signal</h4>
+      <select
+        aria-label="Emitted signal"
+        className={fieldClass}
+        value={emission?.name ?? ''}
+        onChange={(event) => {
+          const name = event.currentTarget.value;
+          if (!name) {
+            onValue(undefined);
+            return;
+          }
+          onValue({
+            name,
+            payload: Object.fromEntries(
+              Object.entries(data.signals?.[name] ?? {}).map(([key, type]) => [
+                key,
+                { literal: initialValue(type, project) ?? '' },
+              ]),
+            ),
+          });
+        }}
+      >
+        <option value="">None</option>
+        {Object.keys(data.signals ?? {}).map((name) => (
+          <option key={name}>{name}</option>
+        ))}
+      </select>
+      {emission &&
+        Object.entries(fields).map(([name, type]) => {
+          const source = emission.payload[name];
+          const inputName = source && 'input' in source ? source.input : '';
+          const literal =
+            source && 'literal' in source ? source.literal : (initialValue(type, project) ?? '');
+          const setSource = (source: Emission['payload'][string]) =>
+            onValue({
+              ...emission,
+              payload: { ...emission.payload, [name]: source },
+            });
+          return (
+            <div key={name} className="space-y-1">
+              <label className="text-xs">
+                {name}
+                <select
+                  aria-label={name + ' signal source'}
+                  className={fieldClass}
+                  value={inputName}
+                  onChange={(event) =>
+                    setSource(
+                      event.currentTarget.value
+                        ? { input: event.currentTarget.value }
+                        : { literal },
+                    )
+                  }
+                >
+                  <option value="">Literal</option>
+                  {Object.entries(data.inputs ?? {})
+                    .filter(([, input]) => typeAssignable(input, type))
+                    .map(([key]) => (
+                      <option key={key}>{key}</option>
+                    ))}
+                </select>
+              </label>
+              {!inputName && (
+                <CompositionInputControl
+                  name={name + ' signal literal'}
+                  declaration={{ ...type, default: literal }}
+                  value={literal}
+                  project={project}
+                  onValue={(value) => setSource({ literal: value })}
+                />
+              )}
+            </div>
+          );
+        })}
+    </div>
+  );
+}
+
+export function CompositionContractPanel({
+  tabId,
+  id,
+  data,
+  project,
+  selection,
+  onError,
+}: {
+  tabId: string;
+  id: string;
+  data: CompositionData;
+  project: AuthoringProject;
+  selection: string[] | null;
+  onError: (message: string | null) => void;
+}) {
+  const [draft, setDraft] = useState<{ base: CompositionData; next: CompositionData } | null>(null);
+  const [inputName, setInputName] = useState('');
+  const [signalName, setSignalName] = useState('');
+  const [fieldName, setFieldName] = useState('');
+  const [activeSignal, setActiveSignal] = useState('');
+  const [bindingInput, setBindingInput] = useState('');
+  const [bindingTarget, setBindingTarget] = useState('');
+  const [busy, setBusy] = useState(false);
+  const next = draft?.next ?? data;
+  const update = (value: CompositionData) =>
+    setDraft((previous) => ({ base: previous?.base ?? data, next: value }));
+  const selected =
+    selection &&
+    spatialChildren(next.nodes, selection.slice(0, -1))?.find(
+      (node) => node.id === selection.at(-1),
+    );
+  const selectedInput = next.inputs?.[bindingInput];
+  const targets = selected && selectedInput ? bindingTargets(selected, selectedInput, project) : [];
+  const updateNode = (edit: (node: StageNodeData) => StageNodeData) => {
+    if (selection && selected) update(editContractNode(next, selection, edit));
+  };
+  async function apply() {
+    if (!draft) return true;
+    if (busy) return false;
+    setBusy(true);
+    try {
+      await commitCompositionData(id, draft.base, draft.next, 'Edit Composition contract');
+      setDraft(null);
+      onError(null);
+      return true;
+    } catch (error) {
+      onError(error instanceof Error ? error.message : String(error));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+  useEditorDraftDirty(tabId, !!draft, {
+    key: tabId + ':composition-contract',
+    label: 'Composition Contract',
+    apply,
+    discard: () => setDraft(null),
+  });
+  return (
+    <details className="space-y-2 border-b pb-3">
+      <summary className="cursor-pointer text-xs font-medium">
+        Composition Contract{draft ? ' · draft' : ''}
+      </summary>
+      <fieldset disabled={busy} className="space-y-3">
+        <h3 className="text-xs font-semibold">Input declarations</h3>
+        <div className="flex gap-1">
+          <input
+            aria-label="New input name"
+            className={fieldClass}
+            value={inputName}
+            onChange={(event) => setInputName(event.currentTarget.value)}
+          />
+          <button
+            type="button"
+            className={buttonClass}
+            disabled={!validName(inputName) || Object.hasOwn(next.inputs ?? {}, inputName)}
+            onClick={() => {
+              update({
+                ...next,
+                inputs: { ...next.inputs, [inputName]: { type: 'boolean', default: false } },
+              });
+              setInputName('');
+            }}
+          >
+            Add input
+          </button>
+        </div>
+        {Object.entries(next.inputs ?? {}).map(([name, input]) => (
+          <details key={name} className="space-y-2 rounded border p-2">
+            <summary className="cursor-pointer text-xs">
+              {name} · {input.type}
+            </summary>
+            <InputDeclarationFields
+              name={name}
+              input={input}
+              data={next}
+              project={project}
+              onValue={(value) => update({ ...next, inputs: { ...next.inputs, [name]: value } })}
+            />
+            <button
+              type="button"
+              className={buttonClass}
+              onClick={() => {
+                const inputs = { ...next.inputs };
+                delete inputs[name];
+                update({ ...next, inputs });
+              }}
+            >
+              Remove {name}
+            </button>
+          </details>
+        ))}
+        <h3 className="text-xs font-semibold">Signals</h3>
+        <div className="flex gap-1">
+          <input
+            aria-label="New signal name"
+            className={fieldClass}
+            value={signalName}
+            onChange={(event) => setSignalName(event.currentTarget.value)}
+          />
+          <button
+            type="button"
+            className={buttonClass}
+            disabled={!validName(signalName) || Object.hasOwn(next.signals ?? {}, signalName)}
+            onClick={() => {
+              update({ ...next, signals: { ...next.signals, [signalName]: {} } });
+              setActiveSignal(signalName);
+              setSignalName('');
+            }}
+          >
+            Add signal
+          </button>
+        </div>
+        <select
+          aria-label="Signal declaration"
+          className={fieldClass}
+          value={activeSignal}
+          onChange={(event) => setActiveSignal(event.currentTarget.value)}
+        >
+          <option value="">Select signal</option>
+          {Object.keys(next.signals ?? {}).map((name) => (
+            <option key={name}>{name}</option>
+          ))}
+        </select>
+        {activeSignal && next.signals?.[activeSignal] && (
+          <>
+            <div className="flex gap-1">
+              <input
+                aria-label="New signal field name"
+                className={fieldClass}
+                value={fieldName}
+                onChange={(event) => setFieldName(event.currentTarget.value)}
+              />
+              <button
+                type="button"
+                className={buttonClass}
+                disabled={
+                  !validName(fieldName) || Object.hasOwn(next.signals[activeSignal]!, fieldName)
+                }
+                onClick={() => {
+                  update({
+                    ...next,
+                    signals: {
+                      ...next.signals,
+                      [activeSignal]: {
+                        ...next.signals?.[activeSignal],
+                        [fieldName]: { type: 'boolean' },
+                      },
+                    },
+                  });
+                  setFieldName('');
+                }}
+              >
+                Add field
+              </button>
+            </div>
+            {Object.entries(next.signals[activeSignal]!).map(([name, type]) => (
+              <div key={name} className="space-y-1">
+                <span className="text-xs">{name}</span>
+                <TypeFields
+                  label={name + ' signal type'}
+                  value={type}
+                  onValue={(value) =>
+                    update({
+                      ...next,
+                      signals: {
+                        ...next.signals,
+                        [activeSignal]: { ...next.signals?.[activeSignal], [name]: value },
+                      },
+                    })
+                  }
+                />
+                <button
+                  type="button"
+                  className={buttonClass}
+                  onClick={() => {
+                    const fields = { ...next.signals?.[activeSignal] };
+                    delete fields[name];
+                    update({ ...next, signals: { ...next.signals, [activeSignal]: fields } });
+                  }}
+                >
+                  Remove field {name}
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              className={buttonClass}
+              onClick={() => {
+                const signals = { ...next.signals };
+                delete signals[activeSignal];
+                update({ ...next, signals });
+                setActiveSignal('');
+              }}
+            >
+              Remove signal {activeSignal}
+            </button>
+          </>
+        )}
+        {selected && (
+          <div className="space-y-2">
+            <h3 className="text-xs font-semibold">Bindings · {selected.id}</h3>
+            {Object.entries(selected.bindings ?? {}).map(([target, input]) => (
+              <div key={target} className="text-xs">
+                {target} ← {input}{' '}
+                <button
+                  type="button"
+                  className={buttonClass}
+                  onClick={() =>
+                    updateNode((node) => {
+                      const bindings = { ...node.bindings };
+                      delete bindings[target];
+                      return { ...node, bindings };
+                    })
+                  }
+                >
+                  Remove binding {target}
+                </button>
+              </div>
+            ))}
+            <select
+              aria-label="Binding input"
+              className={fieldClass}
+              value={bindingInput}
+              onChange={(event) => {
+                setBindingInput(event.currentTarget.value);
+                setBindingTarget('');
+              }}
+            >
+              <option value="">Select input</option>
+              {Object.keys(next.inputs ?? {}).map((name) => (
+                <option key={name}>{name}</option>
+              ))}
+            </select>
+            <select
+              aria-label="Binding target"
+              className={fieldClass}
+              value={bindingTarget}
+              onChange={(event) => setBindingTarget(event.currentTarget.value)}
+            >
+              <option value="">Select target</option>
+              {targets.map((target) => (
+                <option key={target}>{target}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className={buttonClass}
+              disabled={!targets.includes(bindingTarget)}
+              onClick={() =>
+                updateNode((node) => ({
+                  ...node,
+                  bindings: { ...node.bindings, [bindingTarget]: bindingInput },
+                }))
+              }
+            >
+              Bind input
+            </button>
+            {selected.inputRegion && (
+              <SignalEmissionFields
+                data={next}
+                node={selected}
+                project={project}
+                onValue={(signal) =>
+                  updateNode((node) => ({ ...node, inputRegion: { ...node.inputRegion!, signal } }))
+                }
+              />
+            )}
+          </div>
+        )}
+        {draft && (
+          <div className="flex gap-2">
+            <button type="button" className={buttonClass} onClick={() => void apply()}>
+              Apply contract
+            </button>
+            <button type="button" className={buttonClass} onClick={() => setDraft(null)}>
+              Discard draft
+            </button>
+          </div>
+        )}
+      </fieldset>
+    </details>
+  );
+}

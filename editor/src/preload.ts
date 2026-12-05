@@ -84,6 +84,8 @@ const api: NovelTeaElectronApi = {
     ipcRenderer.invoke(IPC_CHANNELS.GET_ENGINE_PREVIEW_SESSION, projectSessionId),
   reloadEnginePreview: (projectSessionId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.RELOAD_ENGINE_PREVIEW, projectSessionId),
+  getBuiltinPreviewSession: (scene) =>
+    invokeGuarded(IPC_CHANNELS.GET_BUILTIN_PREVIEW_SESSION, scene),
   createProject: (request) => invokeGuarded(IPC_CHANNELS.CREATE_PROJECT, request),
   takePendingProjectImport: () => invokeGuarded(IPC_CHANNELS.TAKE_PENDING_PROJECT_IMPORT),
   completeProjectImport: (request) => invokeGuarded(IPC_CHANNELS.COMPLETE_PROJECT_IMPORT, request),
@@ -149,8 +151,13 @@ const api: NovelTeaElectronApi = {
       expectedRevision,
       fullStages ?? false,
     ),
-  nativeProjectSemanticGraph: (projectSessionId, expectedRevision) =>
-    invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_SEMANTIC_GRAPH, projectSessionId, expectedRevision),
+  nativeProjectSemanticGraph: (projectSessionId, expectedRevision, knownGraphGeneration) =>
+    invokeGuarded(
+      IPC_CHANNELS.NATIVE_PROJECT_SEMANTIC_GRAPH,
+      projectSessionId,
+      expectedRevision,
+      ...(knownGraphGeneration === undefined ? [] : [knownGraphGeneration]),
+    ),
   nativeProjectReconcile: (projectSessionId, expectedRevision, owner) =>
     invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_RECONCILE, projectSessionId, expectedRevision, owner),
   nativeProjectImportWorkingSources: (projectSessionId, expectedRevision) =>

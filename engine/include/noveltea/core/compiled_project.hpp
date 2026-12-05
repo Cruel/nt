@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/core/motion_policy.hpp"
+#include "noveltea/core/composition_value.hpp"
 
 #include "noveltea/core/execution_primitives.hpp"
 #include "noveltea/core/gameplay_references.hpp"
@@ -14,13 +15,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <array>
+#include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <variant>
 #include <vector>
 
 namespace noveltea::core {
+struct SpatialDefinitions;
+class FeatureContractGraph;
 enum class PresentationPlane : std::uint8_t;
 enum class LayoutClockDomain : std::uint8_t;
 } // namespace noveltea::core
@@ -969,6 +974,9 @@ struct RectHotspotShape {
 
 [[nodiscard]] std::vector<NormalizedRect>
 hotspot_motion_coverage_regions(const RectHotspotShape& shape);
+[[nodiscard]] std::optional<NormalizedRect>
+sample_hotspot_shape(const RectHotspotShape& shape, const std::optional<AnimationMotionId>& motion,
+                     long double time_ms);
 struct RoomHotspot {
     HotspotId id;
     std::string label;
@@ -1604,6 +1612,20 @@ struct WaitLayoutSignalInstruction {
     LayoutSignalId signal;
     bool skippable;
 };
+struct CompositionSignalInstanceTarget {
+    StageMountSlotId slot;
+    StageNodeAddress address;
+    bool operator==(const CompositionSignalInstanceTarget&) const = default;
+};
+using CompositionSignalSelector = std::variant<CompositionSignalInstanceTarget, CompositionId>;
+struct WaitCompositionSignalInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner = ScenePresentationOwner::Invocation;
+    CompositionSignalSelector target;
+    std::string signal;
+    bool skippable;
+};
 struct SceneBranch {
     SceneBranchId id;
     Condition condition;
@@ -1722,6 +1744,48 @@ struct PostprocessEffectInstruction {
     std::vector<MaterialApplicationParameterOverride> material_parameters;
     std::vector<MaterialApplicationTextureOverride> material_textures;
 };
+enum class StageMotionMode : std::uint8_t {
+    Ambient,
+    Once,
+};
+enum class StageMotionAmbientAction : std::uint8_t {
+    Set,
+    Disable,
+    Clear,
+};
+enum class StageMotionPersistence : std::uint8_t {
+    Commit,
+    Transient,
+};
+struct StageMotionInstructionTarget {
+    StageMountSlotId slot;
+    StageNodeAddress address;
+    bool operator==(const StageMotionInstructionTarget&) const = default;
+};
+struct StageMotionInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner = ScenePresentationOwner::Invocation;
+    StageMotionInstructionTarget target;
+    StageMotionMode mode = StageMotionMode::Ambient;
+    StageMotionAmbientAction action = StageMotionAmbientAction::Clear;
+    std::optional<MotionTrackRef> track = std::nullopt;
+    bool enabled = true;
+    double playback_rate = 1.0;
+    StageMotionPersistence persistence = StageMotionPersistence::Transient;
+    PresentationInstructionWait wait;
+    bool skippable = true;
+    LayoutClockDomain clock;
+};
+struct SetCompositionInputsInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner = ScenePresentationOwner::Invocation;
+    StageMotionInstructionTarget target;
+    CompositionInputs set;
+    std::vector<std::string> clear;
+    bool reset_all = false;
+};
 struct TransitionGroupSetBackgroundMutation {
     TransitionGroupChildId id;
     BackgroundPresentation background;
@@ -1773,7 +1837,8 @@ using SceneInstruction =
                  WaitInputInstruction, WaitConditionInstruction, WaitOperationInstruction,
                  WaitAudioInstruction, WaitLayoutSignalInstruction, ConditionalBranchInstruction,
                  ChoiceSceneInstruction, SetLayoutInstruction, MaterialParameterInstruction,
-                 PostprocessEffectInstruction, TransitionGroupInstruction>;
+                 PostprocessEffectInstruction, StageMotionInstruction, TransitionGroupInstruction,
+                 SetCompositionInputsInstruction, WaitCompositionSignalInstruction>;
 struct SceneEventTimeline {
     std::string track_id;
     std::uint64_t start_ms = 0;
@@ -2401,6 +2466,7 @@ struct CompiledProjectInput {
     std::vector<SceneDefinition> scenes;
     std::vector<DialogueDefinition> dialogues;
     std::vector<MapDefinition> maps;
+    std::shared_ptr<const SpatialDefinitions> spatial = {};
 };
 
 } // namespace noveltea::core::compiled
@@ -2514,6 +2580,12 @@ public:
     {
         return m_maps;
     }
+    [[nodiscard]] const std::set<std::string>& required_features() const noexcept;
+    [[nodiscard]] const SpatialDefinitions* spatial() const noexcept { return m_spatial.get(); }
+    [[nodiscard]] const FeatureContractGraph* feature_contract() const noexcept
+    {
+        return m_feature_contract.get();
+    }
 
     [[nodiscard]] const PropertyDefinition* find_property(const PropertyId& id) const noexcept;
     [[nodiscard]] const PropertyDefinition* find_property(const PropertyOwnerRef& owner,
@@ -2554,7 +2626,8 @@ public:
     [[nodiscard]] const compiled::MapDefinition* find_map(const MapId& id) const noexcept;
 
 private:
-    explicit CompiledProject(compiled::CompiledProjectInput input);
+    explicit CompiledProject(compiled::CompiledProjectInput input,
+                             std::shared_ptr<const FeatureContractGraph> features);
 
     compiled::ProjectIdentity m_identity;
     compiled::RuntimeSettings m_settings;
@@ -2582,6 +2655,8 @@ private:
     std::vector<compiled::SceneDefinition> m_scenes;
     std::vector<compiled::DialogueDefinition> m_dialogues;
     std::vector<compiled::MapDefinition> m_maps;
+    std::shared_ptr<const SpatialDefinitions> m_spatial;
+    std::shared_ptr<const FeatureContractGraph> m_feature_contract;
 
 #define NOVELTEA_COMPILED_INDEX(type, name) std::unordered_map<type, std::size_t> m_##name##_index
     NOVELTEA_COMPILED_INDEX(PropertyId, property);

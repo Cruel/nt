@@ -6,6 +6,7 @@
 #include "localization_semantics.hpp"
 
 #include <noveltea/core/compiled_project_codec.hpp>
+#include <noveltea/core/feature_contract_graph.hpp>
 #include <noveltea/core/message_realization.hpp>
 
 #include <algorithm>
@@ -148,7 +149,7 @@ std::string fingerprint(const Json& project, const Json& profile, const Json& re
     for (const auto* collection :
          {"assets", "animations", "variables", "materials", "layouts", "archetypes", "characters",
           "rooms", "interactables", "verbs", "interactions", "dialogues", "scenes", "maps",
-          "scripts", "tests"})
+          "scripts", "tests", "stages", "compositions", "motion-tracks"})
         if (!content.contains(collection))
             content[collection] = Json::object();
     return js_fingerprint(
@@ -246,8 +247,9 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                            "reference closure are required."));
             return blocked();
         }
-        if (!noveltea::core::decode_compiled_project(compiled_project,
-                                                     "native-runtime-preparation")) {
+        auto decoded =
+            noveltea::core::decode_compiled_project(compiled_project, "native-runtime-preparation");
+        if (!decoded) {
             diagnostics.push_back(diagnostic("runtime-artifact.compiled.invalid", "error",
                                              "/compiledProject",
                                              "The compiled gameplay wire is invalid."));
@@ -432,6 +434,12 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
         for (const auto& asset : referenced_asset_ids)
             if (asset.is_string())
                 referenced.insert(asset.get<std::string>());
+        if (const auto* graph = decoded.value_if()->feature_contract()) {
+            for (const auto& resource : graph->package_inclusion().resources) {
+                if (const auto* asset = std::get_if<noveltea::core::AssetId>(&resource))
+                    referenced.insert(asset->text());
+            }
+        }
         std::set<std::string> selected_variants;
         std::set<std::string> fallback_assets;
         std::set<std::string> payload_assets;

@@ -63,7 +63,7 @@ import {
   nativeProjectStageTextArgumentsSchema,
   nativeProjectSaveUnitArgumentsSchema,
   nativeProjectUseDiskUnitArgumentsSchema,
-  nativeProjectValidateArgumentsSchema,
+  nativeProjectSemanticGraphArgumentsSchema,
   nativeProjectFullValidateArgumentsSchema,
   noArgumentsSchema,
   openExternalArgumentsSchema,
@@ -78,6 +78,7 @@ import {
   prepareOpaqueVideoArgumentsSchema,
   previewExportedPackageArgumentsSchema,
   previewSessionArgumentsSchema,
+  builtinPreviewSessionArgumentsSchema,
   probeVideoTimelineArgumentsSchema,
   projectAssetIdentityArgumentsSchema,
   projectAssetPathsArgumentsSchema,
@@ -407,6 +408,8 @@ const nativeEditorObservers = new WeakMap<
 // Synthetic latency is confined to an explicitly opted-in packaged benchmark.
 let fieldBenchmarkAcknowledgmentDelayMs = 0;
 let fieldBenchmarkNativePatchCalls = 0;
+let fieldBenchmarkGraphCalls = 0;
+let fieldBenchmarkRejectNextPatch = false;
 function createNativeEditorController(): NativeEditorSessionController {
   const addonPath =
     process.env.NOVELTEA_AUTHORING_NODE_ADDON?.trim() ||
@@ -455,7 +458,9 @@ const nativeTestCatalogArgumentsSchema = {
 async function closeNativeEditorHandoff(): Promise<void> {
   const controller = nativeEditorHandoff?.current();
   if (controller) nativeEditorObservers.get(controller)?.close();
-  await nativeEditorHandoff?.close();
+  const closing = nativeEditorHandoff?.close();
+  enginePreviewServer.setProjectFilePath(null);
+  await closing;
 }
 const workingSourceExit = createNativeWorkingSourceExitGuard(
   async () => {
@@ -639,7 +644,11 @@ function rememberPreviewProjectRoot<
   Result extends { projectFilePath?: string; success?: boolean; ok?: boolean } | null | undefined,
 >(result: Result): Result {
   if (result && result.success !== false && result.ok !== false && result.projectFilePath) {
-    enginePreviewServer.setProjectFilePath(result.projectFilePath);
+    const root = activeProjectSessions.currentProjectRoot();
+    enginePreviewServer.setProjectFilePath(
+      root ? path.join(root, 'project.yaml') : null,
+      activeProjectSessions.currentSessionId(),
+    );
   }
   return result;
 }
@@ -806,6 +815,12 @@ function setWindowZoom(window: BrowserWindow, zoomFactor: number) {
 function installWindowShortcuts(window: BrowserWindow) {
   window.webContents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown' || input.alt) return;
+    const focusedFrame = window.webContents.focusedFrame;
+    const childFrame = focusedFrame && focusedFrame !== window.webContents.mainFrame;
+    const mode = childFrame ? enginePreviewServer.shortcutFrameMode(focusedFrame.url) : 'unrelated';
+    // Play and interactive Preview own their keyboard, including keys that
+    // would otherwise be interpreted as app zoom or editor commands.
+    if (mode === 'interactive') return;
 
     const key = input.key.toLowerCase();
     const code = input.code;
@@ -821,7 +836,11 @@ function installWindowShortcuts(window: BrowserWindow) {
       return;
     }
 
-    if (!(input.control || input.meta)) return;
+    if (!(input.control || input.meta)) {
+      // The Edit input owner must see unmodified keys before choosing between
+      // camera Fly and tool shortcuts. The child widget routes those itself.
+      return;
+    }
     const zoomFactor = window.webContents.getZoomFactor();
 
     if (key === '+' || key === '=' || code === 'NumpadAdd') {
@@ -845,9 +864,8 @@ function installWindowShortcuts(window: BrowserWindow) {
     // The renderer document cannot observe key events after focus enters a
     // preview iframe. Intercept only child-frame shortcuts here so normal
     // renderer focus keeps its DOM-aware handling (notably text editing).
-    const focusedFrame = window.webContents.focusedFrame;
-    if (!focusedFrame || focusedFrame === window.webContents.mainFrame) return;
-    const editorCommand = resolveEditorShortcutCommand(input);
+    if (!childFrame) return;
+    const editorCommand = resolveEditorShortcutCommand(input, mode === 'stage-edit');
     if (editorCommand) {
       event.preventDefault();
       if (!input.isAutoRepeat) {
@@ -971,6 +989,44 @@ function createWindow(): BrowserWindow {
     }
   });
   installWindowShortcuts(mainWindow);
+  if (!app.isPackaged && process.env.NOVELTEA_STAGE_DRAG_TRACE === '1') {
+    // Compare physical input before page dispatch with the widget trace. Keep
+    // only counts for a held mouse sequence; do not log general mouse motion.
+    let mouseSequence: { button: string; startedAt: number; moves: number } | null = null;
+    mainWindow.webContents.on('before-mouse-event', (_event, mouse) => {
+      if (mouse.type === 'mouseDown' && mouse.button) {
+        mouseSequence = { button: mouse.button, startedAt: Date.now(), moves: 0 };
+      } else if (mouseSequence && mouse.type === 'mouseMove') {
+        mouseSequence.moves++;
+      } else if (
+        mouseSequence &&
+        mouse.type === 'mouseUp' &&
+        mouse.button === mouseSequence.button
+      ) {
+        console.info(
+          '[electron-mouse-trace] ' +
+            JSON.stringify({
+              button: mouseSequence.button,
+              elapsedMs: Date.now() - mouseSequence.startedAt,
+              moves: mouseSequence.moves,
+            }),
+        );
+        mouseSequence = null;
+      }
+    });
+    mainWindow.on('blur', () => {
+      mouseSequence = null;
+    });
+    mainWindow.webContents.on('console-message', (details) => {
+      if (
+        details.message.startsWith('[stage-drag-trace] ') &&
+        details.frame &&
+        enginePreviewServer.shortcutFrameMode(details.frame.url) !== 'unrelated'
+      ) {
+        console.info(details.message);
+      }
+    });
+  }
 
   if (isDev) {
     void mainWindow.loadURL(DEV_SERVER_URL!);
@@ -1370,7 +1426,10 @@ void app.whenReady().then(async () => {
     (arguments_) => previewSessionArgumentsSchema.parse(arguments_),
     (projectSessionId) => {
       const projectRoot = activeProjectSessions.requireActiveProjectRoot(projectSessionId);
-      enginePreviewServer.setProjectFilePath(path.join(projectRoot, 'project.yaml'));
+      enginePreviewServer.setProjectFilePath(
+        path.join(projectRoot, 'project.yaml'),
+        projectSessionId,
+      );
       return enginePreviewServer.getSession();
     },
   );
@@ -1380,9 +1439,18 @@ void app.whenReady().then(async () => {
     (arguments_) => previewSessionArgumentsSchema.parse(arguments_),
     (projectSessionId) => {
       const projectRoot = activeProjectSessions.requireActiveProjectRoot(projectSessionId);
-      enginePreviewServer.setProjectFilePath(path.join(projectRoot, 'project.yaml'));
+      enginePreviewServer.setProjectFilePath(
+        path.join(projectRoot, 'project.yaml'),
+        projectSessionId,
+      );
       return enginePreviewServer.reload();
     },
+  );
+
+  guardedIpc.handle(
+    IPC_CHANNELS.GET_BUILTIN_PREVIEW_SESSION,
+    (arguments_) => builtinPreviewSessionArgumentsSchema.parse(arguments_),
+    (scene) => enginePreviewServer.getBuiltinSession(scene),
   );
 
   guardedIpc.handle(
@@ -1507,13 +1575,20 @@ void app.whenReady().then(async () => {
       // never expose a path to a parallel Project writer.
       if (!nativeEditorAdmission)
         throw new Error('Native Project mutation is not enabled for this editor.');
+      const benchmarking = process.argv.includes(FIELD_BENCHMARK_FLAG);
+      const reject = benchmarking && fieldBenchmarkRejectNextPatch;
+      fieldBenchmarkRejectNextPatch = false;
       const patch = nativeEditorAdmission.applyRevisionedPatches(
         projectSessionId,
         expectedRevision,
-        patches,
+        // Exercise a real atomic native rejection at the current revision.
+        // Never inject a rejection after an accepted mutation.
+        reject
+          ? [{ op: 'replace', path: '/stages/benchmark-missing-owner/label', value: 'Rejected' }]
+          : patches,
         layoutCopySources,
       );
-      if (!process.argv.includes(FIELD_BENCHMARK_FLAG)) return patch;
+      if (!benchmarking) return patch;
       fieldBenchmarkNativePatchCalls++;
       const delayMs = fieldBenchmarkAcknowledgmentDelayMs;
       return (async () => {
@@ -1631,11 +1706,16 @@ void app.whenReady().then(async () => {
 
   guardedIpc.handle(
     IPC_CHANNELS.NATIVE_PROJECT_SEMANTIC_GRAPH,
-    (arguments_) => nativeProjectValidateArgumentsSchema.parse(arguments_),
-    (projectSessionId, expectedRevision) => {
+    (arguments_) => nativeProjectSemanticGraphArgumentsSchema.parse(arguments_),
+    (projectSessionId, expectedRevision, knownGraphGeneration) => {
       if (!nativeEditorAdmission)
         throw new Error('Native Project graph queries are not enabled for this editor.');
-      return nativeEditorAdmission.semanticGraph(projectSessionId, expectedRevision);
+      if (process.argv.includes(FIELD_BENCHMARK_FLAG)) fieldBenchmarkGraphCalls++;
+      return nativeEditorAdmission.semanticGraph(
+        projectSessionId,
+        expectedRevision,
+        knownGraphGeneration,
+      );
     },
   );
 
@@ -1653,7 +1733,10 @@ void app.whenReady().then(async () => {
       );
       if (result.status !== 'prepared') return result;
       const projectRoot = activeProjectSessions.requireActiveProjectRoot(projectSessionId);
-      enginePreviewServer.setProjectFilePath(path.join(projectRoot, 'project.yaml'));
+      enginePreviewServer.setProjectFilePath(
+        path.join(projectRoot, 'project.yaml'),
+        projectSessionId,
+      );
       return {
         ...result,
         previewAssets: await enginePreviewServer.registerRuntimeAssets({
@@ -2528,8 +2611,15 @@ void app.whenReady().then(async () => {
         fieldBenchmarkAcknowledgmentDelayMs = milliseconds;
       },
       patchCalls: () => fieldBenchmarkNativePatchCalls,
+      graphCalls: () => fieldBenchmarkGraphCalls,
+      rejectNextPatch: () => {
+        fieldBenchmarkRejectNextPatch = true;
+      },
     }).then((result) => {
       process.stdout.write(`${FIELD_BENCHMARK_PREFIX}${JSON.stringify(result)}\n`);
+      // The parent deliberately kills the isolated process after this durable
+      // acknowledgment witness; no graceful close or Save may intervene.
+      if (result.success && process.env.NOVELTEA_FIELD_BENCHMARK_CRASH_PHASE === 'prepare') return;
       app.exit(result.success ? 0 : 1);
     });
   } else if (process.argv.includes(PACKAGE_SMOKE_FLAG)) {

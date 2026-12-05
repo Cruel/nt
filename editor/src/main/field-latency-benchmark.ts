@@ -1,7 +1,9 @@
 import { clipboard, type BrowserWindow } from 'electron';
-import { readFile } from 'node:fs/promises';
+import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 
 /** Only entered with the explicit packaged benchmark flag and an isolated fixture. */
 export const FIELD_BENCHMARK_FLAG = '--noveltea-field-benchmark';
@@ -10,6 +12,8 @@ export const FIELD_BENCHMARK_PREFIX = 'NOVELTEA_FIELD_BENCHMARK_RESULT=';
 interface BenchmarkControls {
   setAcknowledgmentDelay: (milliseconds: number) => void;
   patchCalls: () => number;
+  graphCalls: () => number;
+  rejectNextPatch: () => void;
 }
 
 interface SampleSummary {
@@ -47,6 +51,30 @@ export interface FieldBenchmarkResult {
   measurement: 'next-frame-after-React-commit-proxy';
   cases: RunResult[];
   savedReadback: boolean;
+  stage?: {
+    phases: Record<string, SampleSummary>;
+    patchCalls: number;
+    graphCalls: number;
+    pixelChange: boolean;
+    slowQueueReadoutChanged: boolean;
+    cancellationPreserved: boolean;
+    undoRedoPreserved: boolean;
+    certification?: {
+      differentNodeQueue: boolean;
+      rejectionRestored: boolean;
+      externalEditCanceled: boolean;
+      cameraPixelsPreserved: boolean;
+      cameraPixelEvidence: {
+        pixels: number;
+        changed: number;
+        whitePixels: number;
+        whiteMaskChanged: number;
+      };
+      closeReopenPreserved: boolean;
+      crashRecoveryPrepared: boolean;
+    };
+  };
+  recoveredAfterCrash?: boolean;
   error?: string;
 }
 
@@ -68,6 +96,35 @@ async function waitUntil(
     await sleep(200);
   }
   throw new Error(`Timed out waiting for ${description}`);
+}
+
+// The Explorer mounts only its viewport range. Navigate the real scroll
+// surface, rather than assuming that every expanded record has a DOM node.
+async function revealExplorerRow(window: BrowserWindow, selector: string): Promise<boolean> {
+  return evaluate<boolean>(
+    window,
+    `(async () => {
+      const viewport = document.querySelector('[data-explorer-scroll-viewport]');
+      if (!viewport) return false;
+      const find = () => document.querySelector(${JSON.stringify(selector)});
+      const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      if (!find()) {
+        viewport.scrollTop = 0;
+        await frame();
+        while (!find() && viewport.scrollTop < viewport.scrollHeight - viewport.clientHeight) {
+          const previous = viewport.scrollTop;
+          viewport.scrollTop += Math.max(28, viewport.clientHeight - 28);
+          await frame();
+          if (viewport.scrollTop === previous) break;
+        }
+      }
+      const row = find();
+      if (!row) return false;
+      row.scrollIntoView({block:'nearest'});
+      await frame();
+      return Boolean(find());
+    })()`,
+  );
 }
 
 function summarize(milliseconds: number[]): SampleSummary {
@@ -132,6 +189,403 @@ export async function runPackagedFieldBenchmark(
       "document.body.textContent?.includes('Project loaded') === true",
       'Project admission',
     );
+    if (process.env.NOVELTEA_FIELD_BENCHMARK_STAGE === '1') {
+      const selector = 'button[data-explorer-node-id^="record:stages:patch-benchmark"]';
+      const stageFile = path.join(fixture, 'records/stages/patch-benchmark.yaml');
+      const readStage = async () =>
+        parseYaml(await readFile(stageFile, 'utf8')) as {
+          data: { nodes: { id: string; transform?: { position?: number[] } }[] };
+        };
+      const savedPosition = async (id: string) =>
+        (await readStage()).data.nodes
+          .find((node) => node.id === id)
+          ?.transform?.position?.map((value) => Number(value.toFixed(3)))
+          .join(', ');
+      const openStage = async () => {
+        if (!(await revealExplorerRow(window, 'button[data-explorer-node-id="collection:stages"]')))
+          throw new Error('Missing Stages collection');
+        await evaluate(
+          window,
+          `document.querySelector('button[data-explorer-node-id="collection:stages"][aria-expanded="false"]')?.click(); true`,
+        );
+        if (!(await revealExplorerRow(window, selector)))
+          throw new Error('Missing benchmark Stage');
+        await evaluate(window, `document.querySelector(${JSON.stringify(selector)}).click(); true`);
+        await waitUntil(
+          window,
+          "Array.from(document.querySelectorAll('header button[aria-pressed]')).some(b=>b.textContent.trim()==='Edit')",
+          'Stage Edit button',
+        );
+        await evaluate(
+          window,
+          "Array.from(document.querySelectorAll('header button[aria-pressed]')).find(b=>b.textContent.trim()==='Edit' && b.getAttribute('aria-pressed')!=='true')?.click(); true",
+        );
+        await waitUntil(
+          window,
+          "Boolean(document.querySelector('[data-stage-viewport-input]'))",
+          'Stage input surface',
+        );
+        await evaluate(
+          window,
+          "Array.from(document.querySelectorAll('aside button')).find(b=>b.textContent.trim()==='box').click(); true",
+        );
+        await waitUntil(
+          window,
+          "performance.getEntriesByName('noveltea.project-edit.stage-edit-configure').length > 0",
+          'native Edit configuration',
+        );
+        await sleep(500);
+      };
+      await openStage();
+      const position = () =>
+        evaluate<string>(
+          window,
+          "document.querySelector('aside dl dd')?.textContent?.trim() ?? ''",
+        );
+      const bounds = await evaluate<{ x: number; y: number; width: number; height: number }>(
+        window,
+        `(() => { const r=document.querySelector('[data-stage-viewport-input]').getBoundingClientRect(); return {x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)}; })()`,
+      );
+      const x = Math.floor(bounds.x + bounds.width / 2);
+      const y = Math.floor(bounds.y + bounds.height / 2);
+      const waitFast = async (predicate: () => Promise<boolean>, label: string) => {
+        const deadline = Date.now() + 10000;
+        while (Date.now() < deadline) {
+          if (await predicate()) return;
+          await sleep(10);
+        }
+        throw new Error('Timed out: ' + label);
+      };
+      const ackCount = () =>
+        evaluate<number>(
+          window,
+          "performance.getEntriesByName('noveltea.project-edit.stage-release-to-ack').length",
+        );
+      const selected = () =>
+        evaluate<string>(
+          window,
+          "document.querySelector('aside button[aria-pressed=true]')?.textContent?.trim() ?? ''",
+        );
+      const command = async (detail: string | { command: string; projectPath?: string }) => {
+        await evaluate(
+          window,
+          `window.dispatchEvent(new CustomEvent('noveltea-workspace-toolbar-command', {detail:${JSON.stringify(detail)}})); true`,
+        );
+      };
+      const reopen = async () => {
+        await command('close-project');
+        await waitUntil(
+          window,
+          "document.body.textContent?.includes('No project loaded') === true",
+          'Project close',
+        );
+        await command({ command: 'open-project', projectPath: fixture });
+        await waitUntil(
+          window,
+          "document.body.textContent?.includes('Project loaded') === true",
+          'Project reopen',
+        );
+        await openStage();
+      };
+      const move = async (fromX: number, toX: number) => {
+        const prior = await position();
+        window.webContents.sendInputEvent({
+          type: 'mouseDown',
+          x: fromX,
+          y,
+          button: 'left',
+          clickCount: 1,
+        });
+        window.webContents.sendInputEvent({
+          type: 'mouseMove',
+          x: toX,
+          y,
+          modifiers: ['leftbuttondown'],
+        });
+        await waitFast(
+          async () => (await position()) !== prior,
+          `live Stage Inspector transform (pointer ${fromX} → ${toX}, prior ${prior})`,
+        );
+        return position();
+      };
+      const release = (toX: number) => {
+        window.webContents.sendInputEvent({
+          type: 'mouseUp',
+          x: toX,
+          y,
+          button: 'left',
+          clickCount: 1,
+        });
+      };
+      const drag = async (fromX: number, toX: number, cancel = false) => {
+        const active = await move(fromX, toX);
+        if (cancel) {
+          window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+          window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+        }
+        release(toX);
+        return active;
+      };
+      if (process.env.NOVELTEA_FIELD_BENCHMARK_CRASH_PHASE === 'recover') {
+        const expected = (
+          await readFile(path.join(fixture, '..', 'expected-recovery.txt'), 'utf8')
+        ).trim();
+        await waitFast(async () => (await position()) === expected, 'Recovered Stage transform');
+        assert.notEqual(await savedPosition('box'), expected, 'Recovery must not already be saved');
+        await command('save');
+        await waitFast(
+          async () => (await savedPosition('box')) === expected,
+          'Recovered Save readback',
+        );
+        result.savedReadback = true;
+        result.recoveredAfterCrash = true;
+        result.success = true;
+        return result;
+      }
+      const original = await position();
+      const beforePixels = (await window.webContents.capturePage(bounds)).toPNG();
+      await evaluate(window, 'performance.clearMeasures(); true');
+      const patchesBefore = controls.patchCalls();
+      const graphsBefore = controls.graphCalls();
+      for (let i = 0; i < 55; i++) {
+        const count = await ackCount();
+        await drag(i % 2 ? x + 12 : x, i % 2 ? x : x + 12);
+        await waitFast(async () => (await ackCount()) === count + 1, 'durable Stage ack');
+        await sleep(20);
+      }
+      // Capture production renderer measures, excluding five warmup gestures.
+      const phases = await evaluate<Record<string, number[]>>(
+        window,
+        `(() => {
+        const result={};
+        for (const entry of performance.getEntriesByType('measure')) {
+          if (!entry.name.startsWith('noveltea.project-edit.')) continue;
+          (result[entry.name] ??= []).push(entry.duration);
+        }
+        return result;
+      })()`,
+      );
+      const warmPatches = controls.patchCalls() - patchesBefore;
+      const warmGraphs = controls.graphCalls() - graphsBefore;
+      const afterWarm = await position();
+      controls.setAcknowledgmentDelay(500);
+      const slowStart = await ackCount();
+      const first = await drag(x + 12, x + 24);
+      const second = await drag(x + 24, x + 36);
+      const unacknowledged = (await ackCount()) === slowStart;
+      const afterPixels = (await window.webContents.capturePage(bounds)).toPNG();
+      await waitFast(async () => (await ackCount()) === slowStart + 2, 'FIFO slow acknowledgments');
+      controls.setAcknowledgmentDelay(0);
+      const settled = await position();
+      const callsBeforeCancel = controls.patchCalls();
+      await drag(x + 36, x + 24, true);
+      await waitFast(async () => (await position()) === settled, 'Escape cancellation');
+      const cancellationPreserved = controls.patchCalls() === callsBeforeCancel;
+      await command('undo');
+      await waitFast(async () => (await position()) !== settled, 'Undo');
+      await command('redo');
+      await waitFast(async () => (await position()) === settled, 'Redo');
+      await command('save');
+      await waitFast(async () => (await savedPosition('box')) === settled, 'Stage Save readback');
+      const pixelChange = !beforePixels.equals(afterPixels);
+      result.stage = {
+        phases: Object.fromEntries(
+          Object.entries(phases).map(([name, values]) => [name, summarize(values.slice(5))]),
+        ),
+        patchCalls: warmPatches,
+        graphCalls: warmGraphs,
+        pixelChange,
+        slowQueueReadoutChanged:
+          unacknowledged && first !== second && second !== afterWarm && settled === second,
+        cancellationPreserved,
+        undoRedoPreserved: true,
+      };
+      result.savedReadback = true;
+      result.success =
+        original !== settled &&
+        warmPatches === 55 &&
+        warmGraphs === 0 &&
+        pixelChange &&
+        result.stage.slowQueueReadoutChanged &&
+        cancellationPreserved;
+      if (process.env.NOVELTEA_FIELD_BENCHMARK_CRASH_PHASE === 'prepare') {
+        assert.ok(result.success, 'Warm benchmark failed before certification');
+        // Save may refresh focused leases. Exercise the next sequence from
+        // the actual reopened, saved Project and its initialized viewport.
+        await reopen();
+        assert.equal(await position(), settled);
+        const fittedHeight = Math.min(bounds.height, (bounds.width * 9) / 16);
+        const otherX = Math.round(x - (fittedHeight * Math.sqrt(3)) / 4);
+        const select = async (id: string) => {
+          await evaluate(
+            window,
+            `Array.from(document.querySelectorAll('aside button')).find(b=>b.textContent.trim()===${JSON.stringify(id)}).click(); true`,
+          );
+          await waitFast(async () => (await selected()) === id, 'Select ' + id);
+          await sleep(150);
+        };
+        // The camera is still the authored perspective camera. Begin the next
+        // drag on the other plane while the previous release is unacknowledged.
+        controls.setAcknowledgmentDelay(1000);
+        const crossStart = await ackCount();
+        const boxNext = await drag(x + 36, x + 48);
+        const otherNext = await drag(otherX, otherX + 10);
+        assert.equal(await selected(), 'other');
+        assert.equal(await ackCount(), crossStart, 'Cross-node gesture waited on prior ack');
+        await waitFast(
+          async () => (await ackCount()) === crossStart + 2,
+          'Cross-node acknowledgments',
+        );
+        controls.setAcknowledgmentDelay(0);
+        assert.equal(await position(), otherNext);
+        await select('box');
+        assert.equal(await position(), boxNext);
+
+        // Real native rejection: no new history entry and authoritative pose
+        // restored after the speculative release.
+        const rejectedStart = await ackCount();
+        controls.rejectNextPatch();
+        await drag(x + 48, x + 60);
+        await waitFast(
+          async () => (await ackCount()) === rejectedStart + 1,
+          'Native rejection acknowledgment',
+        );
+        await waitFast(async () => (await position()) === boxNext, 'Rejected pose restoration');
+        await command('undo');
+        await select('other');
+        await waitFast(
+          async () => (await position()) === '-2, 0, -4',
+          'Rejected transform added no history',
+        );
+        await command('redo');
+        await waitFast(async () => (await position()) === otherNext, 'Cross-node redo');
+        await select('box');
+        await command('save');
+        await waitFast(
+          async () =>
+            (await savedPosition('box')) === boxNext &&
+            (await savedPosition('other')) === otherNext,
+          'Save both node poses',
+        );
+        await reopen();
+        assert.equal(await position(), boxNext);
+        await select('other');
+        assert.equal(await position(), otherNext);
+        await select('box');
+
+        // External authored YAML changes invalidate an active speculative
+        // gesture. Move the other plane on disk while a box drag is held.
+        const externalStart = controls.patchCalls();
+        await move(x + 48, x + 60);
+        const external = await readStage();
+        const other = external.data.nodes.find((node) => node.id === 'other')!;
+        other.transform!.position = [-1.8, 0, -4];
+        await writeFile(stageFile, stringifyYaml(external));
+        await waitFast(
+          async () => (await position()) === boxNext,
+          'External edit cancels active gesture',
+        );
+        release(x + 60);
+        assert.equal(controls.patchCalls(), externalStart);
+        await select('other');
+        await waitFast(async () => (await position()) === '-1.8, 0, -4', 'External edit admitted');
+        await select('box');
+
+        // Pan workspace camera a few pixels, then compare settled pixels
+        // before and after durable acknowledgement of a further drag.
+        const beforePan = (await window.webContents.capturePage(bounds)).toBitmap();
+        window.webContents.sendInputEvent({
+          type: 'mouseDown',
+          x,
+          y,
+          button: 'middle',
+          clickCount: 1,
+        });
+        window.webContents.sendInputEvent({
+          type: 'mouseMove',
+          x: x + 6,
+          y,
+          modifiers: ['middlebuttondown'],
+        });
+        window.webContents.sendInputEvent({
+          type: 'mouseUp',
+          x: x + 6,
+          y,
+          button: 'middle',
+          clickCount: 1,
+        });
+        await sleep(250);
+        const afterPan = (await window.webContents.capturePage(bounds)).toBitmap();
+        const white = (p: Buffer, i: number) => p[i]! > 220 && p[i + 1]! > 220 && p[i + 2]! > 220;
+        assert.equal(beforePan.length, afterPan.length);
+        assert.ok(
+          afterPan.some((_, i) => i % 4 === 0 && white(beforePan, i) !== white(afterPan, i)),
+          'Camera pan did not move visible white plane pixels',
+        );
+        controls.setAcknowledgmentDelay(1500);
+        const cameraStart = await ackCount();
+        const recoveryPose = await drag(x + 48, x + 60);
+        await sleep(150);
+        const speculative = await window.webContents.capturePage(bounds);
+        assert.equal(await ackCount(), cameraStart);
+        await waitFast(
+          async () => (await ackCount()) === cameraStart + 1,
+          'Camera continuity acknowledgment',
+        );
+        controls.setAcknowledgmentDelay(0);
+        await sleep(250);
+        const durable = await window.webContents.capturePage(bounds);
+        const a = speculative.toBitmap();
+        const b = durable.toBitmap();
+        assert.equal(a.length, b.length, 'Viewport dimensions changed during acknowledgment');
+        const size = durable.getSize();
+        let changed = 0;
+        let maxChannelDelta = 0;
+        let whiteA = 0;
+        let whiteB = 0;
+        let whiteMaskChanged = 0;
+        for (let i = 0; i < a.length; i += 4) {
+          const delta = Math.max(
+            Math.abs(a[i]! - b[i]!),
+            Math.abs(a[i + 1]! - b[i + 1]!),
+            Math.abs(a[i + 2]! - b[i + 2]!),
+          );
+          if (delta) changed++;
+          maxChannelDelta = Math.max(maxChannelDelta, delta);
+          const wa = white(a, i),
+            wb = white(b, i);
+          whiteA += Number(wa);
+          whiteB += Number(wb);
+          whiteMaskChanged += Number(wa !== wb);
+        }
+        // The fixture's two opaque white planes provide a strict pixel mask
+        // for the rendered world pose. Permit a small difference in colored
+        // edit-only overlay pixels (gizmo rendering is tracked separately).
+        assert.ok(
+          whiteA > 0 && whiteMaskChanged === 0 && changed <= (a.length / 4) * 0.005,
+          'Viewport changed between released and durable poses: ' +
+            JSON.stringify({ size, changed, maxChannelDelta, whiteA, whiteB, whiteMaskChanged }),
+        );
+        assert.equal(await position(), recoveryPose);
+        assert.notEqual(await savedPosition('box'), recoveryPose);
+        await writeFile(path.join(fixture, '..', 'expected-recovery.txt'), recoveryPose);
+        result.stage.certification = {
+          differentNodeQueue: true,
+          rejectionRestored: true,
+          externalEditCanceled: true,
+          cameraPixelsPreserved: true,
+          cameraPixelEvidence: {
+            pixels: a.length / 4,
+            changed,
+            whitePixels: whiteB,
+            whiteMaskChanged,
+          },
+          closeReopenPreserved: true,
+          crashRecoveryPrepared: true,
+        };
+      }
+      return result;
+    }
     // Opt into an isolated, ordinary React controlled input in the same
     // packaged renderer. It intentionally has no Project/native work.
     await evaluate(
@@ -366,6 +820,8 @@ export async function runPackagedFieldBenchmark(
       if (collection === 'tests') {
         // Tests are a collective Explorer node, not individually expandable
         // record nodes. Enter the normal suite and open the selected test.
+        if (!(await revealExplorerRow(window, 'button[data-explorer-node-id="collection:tests"]')))
+          throw new Error('Missing Tests collection');
         await evaluate(
           window,
           `document.querySelector('button[data-explorer-node-id="collection:tests"]').click(); true`,
@@ -383,34 +839,31 @@ export async function runPackagedFieldBenchmark(
         return;
       }
       const selector = `button[data-explorer-node-id^="record:${collection}:${entityId}"]`;
+      const categorySelector = `button[data-explorer-node-id="collection:${collection}"]`;
+      if (!(await revealExplorerRow(window, categorySelector)))
+        throw new Error(`Missing Explorer collection ${collection}`);
       if (
-        !(await evaluate<boolean>(
+        await evaluate<boolean>(
           window,
-          `Boolean(document.querySelector(${JSON.stringify(selector)}))`,
-        ))
+          `document.querySelector(${JSON.stringify(categorySelector)})?.getAttribute('aria-expanded') === 'false'`,
+        )
       ) {
         await evaluate(
           window,
-          `(() => {
-            const category = document.querySelector('button[data-explorer-node-id="collection:${collection}"]');
-            if (!document.querySelector('button[data-explorer-node-id^="chapter:${collection}:"]')) category?.click();
-          })(); true`,
+          `document.querySelector(${JSON.stringify(categorySelector)})?.click(); true`,
         );
         await sleep(350);
       }
-      if (
-        !(await evaluate<boolean>(
-          window,
-          `Boolean(document.querySelector(${JSON.stringify(selector)}))`,
-        ))
-      ) {
+      if (!(await revealExplorerRow(window, selector))) {
+        await revealExplorerRow(window, categorySelector);
         await evaluate(
           window,
           `(() => {
-            for (const chapter of document.querySelectorAll('button[data-explorer-node-id^="chapter:${collection}:"]')) chapter.click();
+            for (const chapter of document.querySelectorAll('button[data-explorer-node-id^="chapter:${collection}:"][aria-expanded="false"]')) chapter.click();
           })(); true`,
         );
         await sleep(350);
+        await revealExplorerRow(window, selector);
       }
       const available = await evaluate<{ found: boolean; nodes: string[] }>(
         window,
@@ -640,13 +1093,23 @@ export async function runPackagedFieldBenchmark(
     result.savedReadback = true;
     result.success = result.cases.every((entry) => entry.exactPresentation);
   } catch (error) {
+    result.success = false;
     result.error = error instanceof Error ? error.message : String(error);
+    if (process.env.NOVELTEA_FIELD_BENCHMARK_STAGE === '1') {
+      const diagnostics = await evaluate<string>(
+        window,
+        'document.body.innerText.slice(-4000)',
+      ).catch(() => '');
+      result.error += ' | Stage UI: ' + diagnostics;
+    }
   } finally {
     controls.setAcknowledgmentDelay(0);
-    try {
-      await evaluate(window, 'window.noveltea.closeActiveProject()');
-    } catch {
-      // A failed renderer is already reported above.
+    if (!(result.success && process.env.NOVELTEA_FIELD_BENCHMARK_CRASH_PHASE === 'prepare')) {
+      try {
+        await evaluate(window, 'window.noveltea.closeActiveProject()');
+      } catch {
+        // A failed renderer is already reported above.
+      }
     }
   }
   return result;

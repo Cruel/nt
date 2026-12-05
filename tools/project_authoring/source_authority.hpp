@@ -90,7 +90,9 @@ public:
     // Publication fence for one already observed resident generation. Drains
     // native events without capturing source bytes or walking the inventory.
     // A relevant event or uncertainty revokes the pinned generation.
-    bool fence();
+    // Optional derived consumers can reject pending attributable changes
+    // without revoking the shared observer's ability to reconcile them.
+    bool fence(bool revoke_on_pending = true);
     // True only while the host's synchronous filesystem monitor has proven
     // coverage. An unsupported/lost monitor still permits authoritative
     // source observations, but publication must use a fresh exact scan.
@@ -111,11 +113,16 @@ public:
     // Synchronous callers may inspect the immutable observed map without
     // copying it. Never retain this pointer across observe()/writes.
     const std::map<std::string, std::string>* verified_revisions_view() const noexcept;
+    const std::map<std::string, std::string>* scoped_revisions_view() const noexcept;
     // Counts physical observation captures, including warm and retry captures.
     std::uint64_t source_capture_count() const noexcept { return source_capture_count_; }
     // Changes on any loss/recovery of watcher coverage, even when an offline
     // byte mutation restores identical size and mtime metadata.
     std::uint64_t watch_epoch() const noexcept { return watch_epoch_; }
+    // Exact observed revision-map identity. Changes whenever the resident
+    // map changes, independently of watcher coverage. Consumers must also
+    // prove coverage (fence) and compare watch_epoch before using this token.
+    std::uint64_t revision_generation() const noexcept { return revision_generation_; }
     // Physical Asset media changes do not change the Asset's YAML revision.
     // Return the owning YAML records whose local membership checks must be
     // repeated after a proven physical observation.
@@ -166,6 +173,7 @@ private:
     bool uncertain_ = true;
     mutable std::uint64_t source_capture_count_ = 0;
     std::uint64_t watch_epoch_ = 0;
+    std::uint64_t revision_generation_ = 0;
 };
 
 // Temporarily makes the current verified generation available to native

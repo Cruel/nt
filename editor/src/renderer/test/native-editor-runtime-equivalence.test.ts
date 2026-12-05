@@ -140,7 +140,7 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
           { op: 'replace', path: '/project/name', value: 'Unsaved Native Preview' },
         ]);
         expect(dirty.accepted, dirty.error).toBe(true);
-        const dirtyRevision = dirty.snapshot.workingRevision;
+        const dirtyRevision = dirty.workingRevision;
         const dirtyPreview = await native.prepareRuntime(id, dirtyRevision, 'glsl-330');
         expect(dirtyPreview.status).toBe('prepared');
         if (dirtyPreview.status === 'prepared')

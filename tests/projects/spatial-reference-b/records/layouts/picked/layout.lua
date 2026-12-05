@@ -1,0 +1,1 @@
+-- Visual marker mounted by the authored billboard interaction rule.

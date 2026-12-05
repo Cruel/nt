@@ -1,0 +1,137 @@
+#pragma once
+
+#include "noveltea/renderer.hpp"
+#include <bgfx/bgfx.h>
+
+namespace noveltea::bgfx_backend {
+
+class RenderHost;
+struct PreparedMaterialBindings;
+
+// Transient geometry for a promotion; allocated before any public target is written.
+struct PreparedQuadGeometry {
+    bgfx::TransientVertexBuffer vertices;
+    bgfx::TransientIndexBuffer indices;
+};
+
+// One explicit view per game layer; ordering and routing policy belong to composition.
+struct QuadLayerViews {
+    bgfx::ViewId background;
+    bgfx::ViewId main;
+    bgfx::ViewId foreground;
+    bgfx::ViewId ui_overlay;
+    [[nodiscard]] bgfx::ViewId for_layer(GameLayer layer) const noexcept;
+};
+
+// Owns built-in geometry resources, ordered submission and retained direct Canvas packets.
+// Pass sequencing and surface generations belong to the caller and RenderHost.
+class GeometrySubmission {
+public:
+    GeometrySubmission(RenderHost& host, const bool& initialized,
+                       const ShaderMaterialProject* const& materials,
+                       const ShaderStandardInputs& inputs, const ShaderMaterialProject& hotspots)
+        : m_render_host(&host), m_initialized(initialized), m_shader_materials(materials),
+          m_shader_standard_inputs(inputs), m_builtin_hotspot_materials(hotspots)
+    {
+    }
+
+    void initialize(const assets::AssetManager* assets, assets::AssetLeaseLookupScope scope);
+    void shutdown(const assets::AssetManager* assets);
+    bool ready() const noexcept;
+    bool world_mesh_ready() const noexcept;
+    void submit_layers(const QuadBatch&, QuadLayerViews, float opacity,
+                       std::optional<RasterScissor>);
+    void submit_ui_batch(const QuadBatch&, std::uint16_t view, float opacity,
+                         std::optional<RasterScissor> clip);
+    bool submit_batch(const QuadBatch&, std::uint16_t view, float opacity,
+                      std::optional<RasterScissor> clip, bool require_complete = false);
+    bool submit_material_quad(const QuadCommand&, std::uint16_t view,
+                              std::optional<RasterScissor> clip);
+    bool submit_premultiplied_quad(const QuadCommand&, std::uint16_t view, bool blend,
+                                   std::optional<RasterScissor> clip = std::nullopt);
+    void submit_copy_quad(const QuadCommand&, std::uint16_t view);
+    bool submit_postprocess_quad(const QuadCommand&, std::uint16_t view, RenderSurface input,
+                                 std::optional<RenderSurface> output);
+    void submit_fullscreen_color(const QuadCommand&, std::uint16_t view);
+    bool submit_world_mesh(std::uint16_t view, const WorldMeshCommand&);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    [[nodiscard]] bool editor_outline_ready() const noexcept;
+    bool submit_editor_outline_depth(std::uint16_t view, const WorldMeshCommand&);
+    bool submit_editor_outline_mask(std::uint16_t view, const WorldMeshCommand&,
+                                    const EditorWorldOutlineTarget&, bool occluded);
+    bool submit_editor_bounds(std::uint16_t view, std::span<const EditorWorldBoundsEdge> edges,
+                              bool occluded);
+    void submit_editor_outline_composite(std::uint16_t view, std::uint16_t texture,
+                                         std::uint16_t bounds, Vec2 texel_step, Vec2 border_step,
+                                         const WorldSelectionStyle& style,
+                                         const PreparedQuadGeometry&, RasterScissor clip);
+    void submit_editor_grid(std::uint16_t view, Rect viewport, RasterScissor clip,
+                            const core::CameraMatrices& camera);
+#endif
+    bool prepare_promotion(const QuadCommand&, PreparedQuadGeometry&);
+    bool bind_resident_promotion(const QuadCommand&) const;
+    void submit_promotion(std::uint16_t view, std::uint16_t texture,
+                          const PreparedQuadGeometry* geometry = nullptr);
+
+    core::Result<void, core::Diagnostics> admit_direct_canvas(std::span<const QuadBatch* const>,
+                                                              std::size_t quad_budget,
+                                                              const QuadBatch* binding_samples);
+    core::Result<std::vector<RetainedDirectCanvasBatchLease>, core::Diagnostics>
+        retain_direct_canvas(std::span<const QuadBatch* const>);
+    core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>
+        prepare_direct_canvas(std::span<const QuadBatch* const>);
+    core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>
+        prepare_direct_canvas(std::span<const RetainedDirectCanvasBatchLease>);
+    void submit_direct_canvas(const PreparedDirectCanvasBatch&, std::uint16_t view,
+                              std::optional<RasterScissor> clip);
+    void set_direct_canvas_next_budget(std::size_t quads) noexcept
+    {
+        m_direct_canvas_next_budget = quads;
+    }
+    void renew_direct_canvas_reservation();
+    void reset_direct_canvas();
+
+private:
+    template<class GetView>
+    bool submit_ordered(const QuadBatch&, float opacity, GetView, std::optional<RasterScissor>,
+                        bool require_complete, bool explicit_clip);
+    bool submit_quad(const QuadCommand&, std::uint16_t view, float opacity,
+                     std::optional<RasterScissor> clip, bool require_complete, bool explicit_clip);
+    bool submit_default_quad(const QuadCommand&, std::uint16_t view,
+                             std::optional<RasterScissor> clip);
+    bool bind_material_quad(const QuadCommand&, std::optional<std::uint16_t> view,
+                            std::uint16_t& program, PreparedMaterialBindings* prepared);
+
+    RenderHost* m_render_host;
+    const bool& m_initialized;
+    const ShaderMaterialProject* const& m_shader_materials;
+    const ShaderStandardInputs& m_shader_standard_inputs;
+    const ShaderMaterialProject& m_builtin_hotspot_materials;
+    std::size_t m_direct_canvas_next_budget = 0;
+    uint16_t m_quad_program = UINT16_MAX;
+    uint16_t m_world_mesh_program = UINT16_MAX;
+    uint16_t m_world_surface_program = UINT16_MAX;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    uint16_t m_editor_mask_program = UINT16_MAX;
+    uint16_t m_editor_outline_program = UINT16_MAX;
+    uint16_t m_editor_mask_uniform = UINT16_MAX;
+    uint16_t m_editor_outline_uniform = UINT16_MAX;
+    uint16_t m_editor_bounds_program = UINT16_MAX;
+    uint16_t m_editor_bounds_sampler = UINT16_MAX;
+    uint16_t m_editor_outline_colors = UINT16_MAX;
+    uint16_t m_editor_grid_program = UINT16_MAX;
+    uint16_t m_editor_grid_rotation = UINT16_MAX;
+    uint16_t m_editor_grid_camera = UINT16_MAX;
+    uint16_t m_editor_grid_lens = UINT16_MAX;
+#endif
+    uint16_t m_video_alpha_program = UINT16_MAX;
+    uint16_t m_video_alpha_sampler = UINT16_MAX;
+    uint16_t m_premultiplied_quad_program = UINT16_MAX;
+    uint16_t m_hotspot_alpha_program = UINT16_MAX;
+    uint16_t m_hotspot_custom_program = UINT16_MAX;
+    uint16_t m_checker_texture = UINT16_MAX;
+    uint16_t m_white_texture = UINT16_MAX;
+    uint16_t m_sampler = UINT16_MAX;
+};
+
+} // namespace noveltea::bgfx_backend

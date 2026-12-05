@@ -16,12 +16,14 @@
 
 #include <nlohmann/json.hpp>
 
+#include <bit>
 #include <fstream>
 #include <limits>
 #include <memory>
 #include <string>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 using namespace noveltea;
@@ -1358,4 +1360,130 @@ TEST_CASE("checkpoint load reset stops audio without fabricating completion")
     CHECK(backend_ptr->active_voice_count() == 0);
     CHECK(adapter.take_completions().empty());
     CHECK(adapter.take_terminations().empty());
+}
+
+TEST_CASE("rejected deferred operation publication also fails companion accepted audio operations")
+{
+    const std::string minimal_path = std::string(NOVELTEA_SOURCE_DIR) +
+                                     "/editor/src/renderer/test/fixtures/compiled-project-golden/"
+                                     "minimal.json";
+    std::ifstream minimal_input(minimal_path);
+    REQUIRE(minimal_input.good());
+    const std::string minimal_source((std::istreambuf_iterator<char>(minimal_input)),
+                                     std::istreambuf_iterator<char>());
+    auto minimal_doc = nlohmann::json::parse(minimal_source, nullptr, false);
+    REQUIRE_FALSE(minimal_doc.is_discarded());
+    minimal_doc["resources"]["assets"].push_back({{"id", "audio-voice"},
+                                                  {"kind", "audio"},
+                                                  {"path", "assets/audio/voice.ogg"},
+                                                  {"aliases", nlohmann::json::array()}});
+    auto decoded_minimal = core::decode_compiled_project(minimal_doc, minimal_path);
+    REQUIRE(decoded_minimal);
+    const auto project = std::move(decoded_minimal).value();
+    std::vector<core::RuntimePackageFile> files{{"game", 0, std::nullopt}};
+    std::unordered_set<std::string> seen{"game"};
+    core::RuntimePackageManifest manifest{
+        .kind = core::RuntimePackageKind::Runtime,
+        .created_by = "test",
+        .project = {.name = project.identity().name, .version = project.identity().version},
+        .display =
+            core::RuntimePackageDisplay{
+                .reference_resolution = project.settings().display.reference_resolution,
+                .world_raster_policy = project.settings().display.world_raster_policy,
+                .bar_color = project.settings().display.bar_color},
+        .accessibility =
+            core::RuntimePackageAccessibility{.ui_scale = project.settings().accessibility.ui_scale,
+                                              .text_scale =
+                                                  project.settings().accessibility.text_scale},
+        .platform = std::nullopt,
+        .shader_variants = {},
+        .shader_materials = std::nullopt,
+        .entries = {{"game", 0, std::nullopt}},
+    };
+    const auto add_file = [&](std::string path) {
+        constexpr std::string_view prefix = "project:/";
+        if (path.starts_with(prefix))
+            path.erase(0, prefix.size());
+        if (!seen.insert(path).second)
+            return;
+        manifest.entries.push_back({path, 0, std::nullopt});
+        files.push_back({std::move(path), 0, std::nullopt});
+    };
+    for (const auto& asset : project.assets())
+        add_file(asset.path);
+    for (const auto& locale : project.localization().locales) {
+        if (locale.catalog_path)
+            add_file(*locale.catalog_path);
+    }
+    auto loaded = core::assemble_compiled_package(project, std::move(manifest), std::nullopt,
+                                                  std::move(files));
+    if (!loaded) {
+        for (const auto& d : loaded.error())
+            UNSCOPED_INFO(d.code + ": " + d.message);
+    }
+    REQUIRE(loaded);
+
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    assets::AssetManager assets;
+    assets.mount("project", source);
+    auto backend = std::make_unique<FakeAudioBackend>();
+    auto* backend_ptr = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
+    assets.bind_audio_loader(&audio);
+    PublishedAudioAssets published_audio(assets);
+    ProjectAudioAssetResolver resolver;
+    resolver.install(project);
+    RuntimeAudioAdapter adapter(audio, resolver, assets);
+    RuntimePresentationBridge bridge(adapter);
+
+    assets::MandatoryAssetGate gate(assets);
+    REQUIRE(gate.bind_package_on_owner(loaded.value(), "glsl-330",
+                                       assets.source_generation_on_owner(), "en"));
+    bridge.bind_mandatory_asset_gate(&gate);
+    REQUIRE(bridge.bind_snapshot_backend([](const core::RuntimePresentationSnapshot&,
+                                            const RuntimePresentationBridge::SnapshotAdmission&,
+                                            const core::CoordinatedOperationDelivery*) {
+        return core::Result<void, core::Diagnostics>::failure(
+            {{.code = "test.snapshot_rejected", .message = "Candidate rejected"}});
+    }));
+
+    auto state = core::SessionState::create(project);
+    REQUIRE(state);
+    const auto owner = core::flow_frame_id(state.value().flow_stack().back());
+    const auto blocker = std::bit_cast<core::PresentationFlowBlockerHandle>(std::uint64_t{1});
+    const auto op_id = core::PresentationOperationId::from_number(11);
+    const auto rev_source = core::PresentationSnapshotRevision::from_number(1);
+    const auto rev_target = core::PresentationSnapshotRevision::from_number(2);
+
+    core::RuntimePresentationSnapshot target_snapshot;
+    target_snapshot.revision = rev_target;
+    REQUIRE(bridge.reconcile_operation_snapshot(target_snapshot, op_id));
+    REQUIRE(bridge.accept(core::PresentationOperation{core::SceneTransitionGroupOperation{
+        .common = {.id = op_id,
+                   .duration = std::chrono::milliseconds{100},
+                   .skippable = true,
+                   .revisions = {rev_source, rev_target}},
+        .kind = core::compiled::TransitionKind::Fade,
+        .color = "#000000",
+        .completion = core::PresentationFlowCompletion{owner, blocker}}}));
+    REQUIRE(
+        bridge.accept(core::AudioOperation{.id = core::AudioOperationId::from_number(12),
+                                           .action = core::compiled::AudioAction::Play,
+                                           .purpose = core::compiled::AudioPurpose::SoundEffect,
+                                           .audio_owner = session_audio_owner(),
+                                           .asset = core::AssetId::create("audio-voice").value(),
+                                           .gain = 1.0}));
+
+    auto rejected = bridge.flush();
+    REQUIRE(rejected.operation_publication);
+    CHECK(rejected.operation_publication->operation == op_id);
+    CHECK_FALSE(rejected.operation_publication->admitted);
+    CHECK(rejected.inputs.empty());
+    CHECK_FALSE(rejected.operation_publication->fallback_cancel_inputs.empty());
+    CHECK(backend_ptr->active_voice_count() == 0);
+
+    auto subsequent = bridge.flush();
+    CHECK(subsequent.diagnostics.empty());
+    CHECK(backend_ptr->active_voice_count() == 0);
 }

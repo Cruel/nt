@@ -7,7 +7,10 @@
 #include "noveltea/presentation/room_presentation.hpp"
 #include "noveltea/presentation/runtime_presentation.hpp"
 #include "noveltea/runtime/runtime_world.hpp"
-#include "noveltea/world_presentation.hpp"
+#include "noveltea/stage_input.hpp"
+#include "noveltea/stage_presentation.hpp"
+#include "noveltea/presentation/room_stage_projection.hpp"
+#include "noveltea/stage_transition.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -85,10 +88,12 @@ public:
     {
         return presented ? std::optional<Texture>{{91}} : std::nullopt;
     }
-    bool alpha_hit(float u, float v) const noexcept override
+    std::optional<float> alpha_at(float u, float v) const noexcept override
     {
-        return presented && u >= 0.0f && u <= 1.0f && v >= 0.0f && v <= 1.0f &&
-               (page == 0 ? (u >= 0.25f && u < 0.5f) : (u >= 0.5f && u < 0.75f));
+        if (!presented || !(u >= 0.0f && u <= 1.0f && v >= 0.0f && v <= 1.0f))
+            return std::nullopt;
+        const bool opaque = page == 0 ? (u >= 0.25f && u < 0.5f) : (u >= 0.5f && u < 0.75f);
+        return opaque ? 1.0f : 0.0f;
     }
     bool sample_ready(std::uint64_t ms) const noexcept override
     {
@@ -103,13 +108,16 @@ class FakeWorldResources final : public WorldPresentationResourceResolver {
 public:
     void add_texture(const char* asset, std::uint16_t handle, std::uint16_t width,
                      std::uint16_t height,
-                     MaterialTextureSampler sampler = MaterialTextureSampler::ClampLinear)
+                     MaterialTextureSampler sampler = MaterialTextureSampler::ClampLinear,
+                     std::string path = {})
     {
-        m_textures.emplace(asset, assets::TextureAsset{.handle = handle,
-                                                       .path = "project:/" + std::string(asset),
-                                                       .width = width,
-                                                       .height = height,
-                                                       .sampler = sampler});
+        m_textures.emplace(
+            asset, assets::TextureAsset{.handle = handle,
+                                        .path = path.empty() ? "project:/" + std::string(asset)
+                                                             : std::move(path),
+                                        .width = width,
+                                        .height = height,
+                                        .sampler = sampler});
     }
 
     void set_alpha_coverage(const char* asset, assets::TextureAlphaCoverage coverage)
@@ -118,6 +126,10 @@ public:
     }
 
     void fail_asset(const char* asset) { m_failed_asset = asset; }
+    void replace_texture_handle(const char* asset, std::uint16_t handle)
+    {
+        m_textures.at(asset).handle = handle;
+    }
 
     Result<WorldPreparedVisual, Diagnostics> resolve(std::optional<AssetId> asset,
                                                      std::optional<core::MaterialId> material,
@@ -249,6 +261,21 @@ public:
         return Result<WorldPreparedHotspotResources, Diagnostics>::success(std::move(result));
     }
 
+    std::optional<Size> visual_size(const compiled::Visual& visual) const
+    {
+        if (const auto* image = std::get_if<compiled::ImageVisual>(&visual)) {
+            const auto found = m_textures.find(image->image.text());
+            if (found != m_textures.end())
+                return Size{static_cast<float>(found->second.width),
+                            static_cast<float>(found->second.height)};
+        } else {
+            return std::get<compiled::AnimationVisual>(visual).animation.text() == "alpha-video"
+                       ? Size{4, 1}
+                       : Size{64, 32};
+        }
+        return std::nullopt;
+    }
+
     std::shared_ptr<ScriptedAlphaVideoStream> alpha_video =
         std::make_shared<ScriptedAlphaVideoStream>();
     std::size_t resolve_calls = 0;
@@ -311,13 +338,129 @@ RuntimePresentationSnapshot base_snapshot(std::uint64_t revision = 1)
     return snapshot;
 }
 
-const WorldPresentationDraw* find_draw(const WorldPresentationFrame& frame,
-                                       std::string_view identity, std::uint8_t sublayer = 0)
+PresentationLoweringDraft room_draft(std::uint64_t revision = 1)
 {
-    const auto found = std::find_if(frame.draws.begin(), frame.draws.end(), [&](const auto& draw) {
-        return draw.stable_identity == identity && draw.sublayer == sublayer;
-    });
-    return found == frame.draws.end() ? nullptr : &*found;
+    PresentationLoweringDraft draft;
+    draft.publication = base_snapshot(revision);
+    draft.publication.current_room = id<RoomId>("room");
+    return draft;
+}
+
+// Build a real Room Stage from synthetic resolved authoring inputs. The test
+// catalog contains only resource dimensions and definitions, never draw state.
+std::pair<RuntimePresentationSnapshot, StageOccurrences>
+prepare_room_test(FakeWorldResources& resources, const StageOccurrences& occurrences,
+                  const PresentationLoweringDraft& draft, Size viewport)
+{
+    std::vector<compiled::RoomHotspot> room_hotspots;
+    std::map<InteractableInstanceId, compiled::InteractablePresentation> definitions;
+    for (const auto& hotspot : draft.publication.hotspots) {
+        if (const auto* room = std::get_if<compiled::RoomHotspotRef>(&hotspot.ref)) {
+            const auto* shape = std::get_if<compiled::RectHotspotShape>(&hotspot.shape);
+            REQUIRE(shape);
+            room_hotspots.push_back({room->hotspot_id,
+                                     hotspot.label,
+                                     {},
+                                     hotspot.input_order,
+                                     hotspot.highlight,
+                                     *shape,
+                                     compiled::NoHotspotTarget{},
+                                     hotspot.cursor});
+        } else {
+            const auto& ref = std::get<compiled::InteractableHotspotRef>(hotspot.ref);
+            auto& definition = definitions[ref.interactable];
+            compiled::InteractableHotspotBehavior behavior{
+                ref.hotspot_id,      hotspot.label,     {},
+                hotspot.input_order, hotspot.highlight, compiled::HotspotOwnerTarget{},
+                hotspot.cursor};
+            if (const auto* shape = std::get_if<compiled::RectHotspotShape>(&hotspot.shape)) {
+                if (!std::holds_alternative<compiled::CustomInteractableHotspots>(
+                        definition.hotspots))
+                    definition.hotspots = compiled::CustomInteractableHotspots{};
+                auto& custom = std::get<compiled::CustomInteractableHotspots>(definition.hotspots);
+                if (std::ranges::none_of(custom.hotspots, [&](const auto& item) {
+                        return item.id == ref.hotspot_id;
+                    }))
+                    custom.hotspots.push_back({behavior, *shape});
+            } else {
+                definition.hotspots = compiled::VisualAlphaHotspots{behavior};
+            }
+        }
+    }
+    RoomStageCatalog catalog{
+        viewport, [&](const compiled::Visual& visual) { return resources.visual_size(visual); },
+        [](std::string_view path) -> std::optional<AssetId> {
+            const auto name = path.substr(path.find_last_of('/') + 1);
+            return AssetId::create(std::string(name.substr(0, name.find_last_of('.')))).value();
+        },
+        [&](const InteractableInstanceId& key) -> const compiled::InteractablePresentation* {
+            const auto found = definitions.find(key);
+            return found == definitions.end() ? nullptr : &found->second;
+        }};
+    const RoomStageGeometry geometry{.hotspots = room_hotspots};
+    auto lowered = RoomStageProjection::prepare(
+        occurrences, catalog,
+        {{CurrentRoomPresentationOwner{RoomVisitInstanceId::from_number(1),
+                                       *draft.publication.current_room},
+          draft.publication.current_room,
+          nullptr,
+          draft,
+          {},
+          {},
+          true,
+          nullptr,
+          &geometry}});
+    REQUIRE(lowered);
+    auto publication = draft.publication;
+    publication.stages = std::make_shared<const StageSnapshot>(lowered.value().snapshot());
+    return {std::move(publication), std::move(lowered).value()};
+}
+
+RuntimePresentationSnapshot lower_room_test(FakeWorldResources& resources,
+                                            StageOccurrences& occurrences,
+                                            const PresentationLoweringDraft& draft, Size viewport)
+{
+    auto [publication, candidate] = prepare_room_test(resources, occurrences, draft, viewport);
+    occurrences = std::move(candidate);
+    return publication;
+}
+
+Result<bool, Diagnostics> publish_room(StagePresentationBackend& backend,
+                                       FakeWorldResources& resources, StageOccurrences& occurrences,
+                                       const PresentationLoweringDraft& draft, Size viewport,
+                                       const StagePresentationBackend::Admission& admit = {})
+{
+    auto [publication, candidate] = prepare_room_test(resources, occurrences, draft, viewport);
+    auto result = backend.reconcile(publication, viewport, admit);
+    if (result)
+        occurrences = std::move(candidate);
+    return result;
+}
+
+const QuadCommand* find_command(const RealizedStageFrame& frame, const StageNodeAddress& address)
+{
+    for (const auto& stage : frame.snapshot->stages) {
+        const auto node = std::ranges::find_if(
+            stage.nodes, [&](const auto& candidate) { return candidate.key.address == address; });
+        if (node == stage.nodes.end())
+            continue;
+        for (const auto& output : frame.outputs) {
+            for (std::size_t index = 0; index < output.geometry.sprites.size(); ++index)
+                if (output.geometry.sprites[index].node == node->occurrence)
+                    return &output.batch.commands()[index];
+        }
+    }
+    return nullptr;
+}
+
+std::optional<CanvasHighlight> current_highlight(const StagePresentationBackend& backend,
+                                                 const StageInputController& controller)
+{
+    const auto selected = controller.highlighted();
+    if (!selected)
+        return std::nullopt;
+    return backend.highlight(*backend.revision(), backend.frame()->outputs.front(), *selected,
+                             controller.highlight_pressed());
 }
 
 CompiledProject placement_independent_order_project(bool move_lower_occurrence)
@@ -375,66 +518,1096 @@ void finish_initial_room_transition(FlowExecutor& executor)
 
 } // namespace
 
+TEST_CASE("Stage Canvas publication retains pixels, input and leases on late output failure",
+          "[spatial][stage-backend]")
+{
+    FakeWorldResources resources;
+    resources.add_texture("lower", 7, 100, 100);
+    resources.add_texture("upper", 8, 100, 100);
+    StagePresentationBackend backend(resources);
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    const auto make_stage = [&](const char* name, const char* asset, Rect viewport) {
+        StageNode camera{.id = id<StageNodeId>("camera")};
+        camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+        StageNode sprite{.id = id<StageNodeId>("sprite")};
+        sprite.canvas_bounds = Rect{0, 0, 40, 40};
+        sprite.attachments.emplace_back(
+            core::Visual{.source = compiled::ImageVisual{id<AssetId>(asset)},
+                         .material = std::nullopt,
+                         .color = std::nullopt,
+                         .bounds = {0, 0, 40, 40}});
+        sprite.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("hit"),
+                                                    .shape = Rect{0, 0, 40, 40},
+                                                    .alpha_mask = std::nullopt,
+                                                    .canvas_bounds_linked = true});
+        return Stage{id<StageId>(name),
+                     StageSpace::Canvas2D,
+                     {camera, sprite},
+                     {{{{}, {camera.id}}, ViewportOutput{.bounds = viewport}}}};
+    };
+    SpatialDefinitions definitions;
+    const auto lower = make_stage("lower-stage", "lower", {0, 0, 1, 1});
+    const auto upper = make_stage("upper-stage", "upper", {0, 0, 0.5f, 0.5f});
+    definitions.stages.emplace(lower.id, lower);
+    definitions.stages.emplace(upper.id, upper);
+    const StageMount lower_mount{{owner, id<StageMountSlotId>("lower")}, lower.id};
+    const StageMount upper_mount{{owner, id<StageMountSlotId>("upper")}, upper.id};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {lower_mount}));
+    const auto source = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(backend.reconcile(source, first, {100, 100}));
+    const auto generation = backend.generation();
+    REQUIRE(backend.frame()->outputs.size() == 1);
+    REQUIRE(backend.frame()->outputs[0].batch.commands().size() == 1);
+    CHECK(backend.frame()->outputs[0].batch.commands()[0].texture.handle == 7);
+    const auto hit = backend.pick({30, 30});
+    REQUIRE(hit);
+    const auto old_lease = backend.frame()->sprites.begin()->second.displayed_lease;
+    REQUIRE(old_lease);
+    CHECK_FALSE(backend.reconcile(source, first, {100, 100}).value());
+    CHECK(resources.resolve_calls == 1);
+    // A viewport gesture produces a drawable frame from the existing leases,
+    // without replacing gameplay picking, publication, or history.
+    core::TransformOverride transient_move;
+    transient_move.position = Vec3{25, 15, 0};
+    auto sampled = backend.sample_disposable({{hit->node, transient_move}});
+    REQUIRE(sampled);
+    REQUIRE(sampled.value().outputs[0].batch.commands()[0].affine_corners);
+    REQUIRE(backend.frame()->outputs[0].batch.commands()[0].affine_corners);
+    const auto moved_corner =
+        sampled.value().outputs[0].batch.commands()[0].affine_corners->front();
+    const auto committed_corner =
+        backend.frame()->outputs[0].batch.commands()[0].affine_corners->front();
+    CHECK(moved_corner.x - committed_corner.x == Catch::Approx(25));
+    CHECK(moved_corner.y - committed_corner.y == Catch::Approx(15));
+    CHECK(sampled.value().outputs[0].batch.commands()[0].texture.handle == 7);
+    const Rect resized_bounds{0, 0, 80, 60};
+    auto resized = backend.sample_disposable({}, {}, {{hit->node, resized_bounds}});
+    REQUIRE(resized);
+    const auto& resized_draw = resized.value().outputs[0].geometry.sprites.front();
+    CHECK(resized_draw.visual.bounds == resized_bounds);
+    CHECK(resized_draw.corners[2] == Vec2{80, 60});
+    CHECK(std::get<Rect>(resized.value().outputs[0].geometry.regions.front().region.shape) ==
+          resized_bounds);
+    CHECK(resized.value().outputs[0].batch.commands()[0].texture.handle == 7);
+    CHECK(backend.frame()->outputs[0].geometry.sprites.front().visual.bounds == Rect{0, 0, 40, 40});
+    CHECK(std::get<Rect>(backend.frame()->outputs[0].geometry.regions.front().region.shape) ==
+          Rect{0, 0, 40, 40});
+    CHECK(resources.resolve_calls == 1);
+    CHECK(backend.generation() == generation);
+    CHECK(backend.revision() == first);
+    REQUIRE(backend.pick({30, 30}));
+    CHECK(backend.pick({30, 30})->node == hit->node);
+    backend.realize(RuntimeClockUpdate{.gameplay_time = std::chrono::milliseconds{50}});
+    CHECK(backend.rebuild_counts() == std::pair<std::uint32_t, std::uint32_t>{0, 0});
+
+    REQUIRE(occurrences.recompose(definitions, {lower_mount, upper_mount}));
+    const auto target = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    resources.replace_texture_handle("lower", 17);
+    resources.fail_asset("upper");
+    backend.invalidate_resources();
+    const auto failed = backend.reconcile(target, second, {100, 100});
+    REQUIRE_FALSE(failed);
+    CHECK(resources.resolve_calls == 3); // first output prepared before second failed
+    CHECK(backend.revision() == first);
+    CHECK(backend.generation() == generation);
+    CHECK(backend.frame()->outputs[0].batch.commands()[0].texture.handle == 7);
+    CHECK((*old_lease)->handle == 7);
+    REQUIRE(backend.pick({30, 30}));
+    CHECK(backend.pick({30, 30})->node == hit->node);
+    CHECK_FALSE(backend.frame(second));
+
+    resources.fail_asset("");
+    const auto rejected =
+        backend.reconcile(target, second, {100, 100}, [&](const RealizedStageFrame&) {
+            CHECK(backend.frame()->outputs.size() == 1);
+            CHECK(backend.generation() == generation);
+            return Result<void, Diagnostics>::failure(
+                {{.code = "test.stage_admission_failed", .message = "Late admission failure"}});
+        });
+    REQUIRE_FALSE(rejected);
+    CHECK(backend.revision() == first);
+    REQUIRE(backend.reconcile(target, second, {100, 100}));
+    REQUIRE(backend.frame()->outputs.size() == 2);
+    CHECK(backend.frame()->outputs[0].batch.commands()[0].texture.handle == 17);
+    CHECK(backend.frame(first)->outputs[0].batch.commands()[0].texture.handle == 7);
+    REQUIRE(backend.pick({10, 10}));
+    CHECK(backend.pick({10, 10})->node != hit->node);
+    // A topmost viewport miss must not fall through to the previous output.
+    CHECK_FALSE(backend.pick({30, 30}));
+    CHECK_FALSE(backend.pick({10, 10}, LayoutInputMode::Normal, true));
+    CHECK_FALSE(backend.pick({10, 10}, LayoutInputMode::Modal));
+
+    REQUIRE(backend.resize({200, 100}));
+    CHECK(backend.frame()->outputs[1].geometry.viewport == Rect{0, 0, 100, 50});
+    CHECK(backend.frame(first)->outputs[0].geometry.viewport == Rect{0, 0, 200, 100});
+    CHECK((*old_lease)->handle == 7);
+    REQUIRE(backend.restore_revision(first));
+    REQUIRE(backend.pick({60, 30}));
+    CHECK(backend.pick({60, 30})->node == hit->node);
+    REQUIRE(backend.restore_revision(second));
+    backend.retain_only({});
+    CHECK_FALSE(backend.frame(first));
+    CHECK((*old_lease)->handle == 7);
+}
+
+TEST_CASE("Focused Stage transform delta retains leases and occurrence identity",
+          "[spatial][stage-backend][stage-transform-delta]")
+{
+    FakeWorldResources resources;
+    resources.add_texture("sprite", 7, 100, 100);
+    StagePresentationBackend backend(resources);
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    StageNode sprite{.id = id<StageNodeId>("sprite")};
+    sprite.attachments.emplace_back(
+        core::Visual{.source = compiled::ImageVisual{id<AssetId>("sprite")},
+                     .material = std::nullopt,
+                     .color = std::nullopt,
+                     .bounds = {0, 0, 40, 40}});
+    const auto stage_id = id<StageId>("hall");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {camera, sprite},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(
+        occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("hall")}, stage_id}}));
+    RuntimePresentationSnapshot snapshot;
+    snapshot.revision = PresentationSnapshotRevision::from_number(1);
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    auto prepared = backend.prepare_replacement(resources, snapshot, {100, 100});
+    REQUIRE(prepared);
+    backend.adopt_replacement(*prepared.value());
+    const auto generation = backend.generation();
+    const auto resolves = resources.resolve_calls;
+    REQUIRE(backend.frame()->sprites.size() == 1);
+    const auto occurrence = backend.frame()->sprites.begin()->first;
+    const auto lease = backend.frame()->sprites.begin()->second.displayed_lease;
+    REQUIRE(lease);
+    REQUIRE(backend.frame()->outputs.front().batch.commands().front().affine_corners);
+    const auto initial = *backend.frame()->outputs.front().batch.commands().front().affine_corners;
+    Transform moved;
+    moved.position = {15, 20, 0};
+    const StageNodeAddress address{{}, {sprite.id}};
+    CHECK_FALSE(occurrences.prepare_direct_transforms(
+        stage_id, {{address, moved}, {{{}, {id<StageNodeId>("missing")}}, moved}}));
+    auto candidate = occurrences.prepare_direct_transforms(stage_id, {{address, moved}});
+    REQUIRE(candidate);
+    REQUIRE(backend.apply_focused_transform_snapshot(
+        std::make_shared<const StageSnapshot>(candidate.value().snapshot())));
+    CHECK(backend.generation() == generation);
+    CHECK(resources.resolve_calls == resolves);
+    CHECK(backend.frame()->sprites.begin()->first == occurrence);
+    REQUIRE(backend.frame()->sprites.begin()->second.displayed_lease);
+    CHECK(&**backend.frame()->sprites.begin()->second.displayed_lease == &**lease);
+    REQUIRE(backend.frame()->outputs.front().batch.commands().front().affine_corners);
+    const auto actual = *backend.frame()->outputs.front().batch.commands().front().affine_corners;
+    CHECK(actual.front().x - initial.front().x == Catch::Approx(15));
+    CHECK(actual.front().y - initial.front().y == Catch::Approx(20));
+    definitions.stages.at(stage_id).nodes[1].transform = moved;
+    StageOccurrences rebuilt;
+    REQUIRE(rebuilt.recompose(definitions, {{{owner, id<StageMountSlotId>("hall")}, stage_id}}));
+    snapshot.revision = PresentationSnapshotRevision::from_number(2);
+    snapshot.stages = std::make_shared<const StageSnapshot>(rebuilt.snapshot());
+    auto replacement = backend.prepare_replacement(resources, snapshot, {100, 100});
+    REQUIRE(replacement);
+    REQUIRE(replacement.value()->frame()->outputs.front().batch.commands().front().affine_corners);
+    CHECK(*replacement.value()->frame()->outputs.front().batch.commands().front().affine_corners ==
+          actual);
+}
+
+TEST_CASE("World Stage admission retains the projected output, picking and texture leases",
+          "[spatial][stage-backend]")
+{
+    FakeWorldResources resources;
+    resources.add_texture("plane", 7, 16, 16);
+    std::uint64_t generation = 0;
+    bool fail_allocation = false;
+    StagePresentationBackend backend(resources, {}, [&](Rect viewport) {
+        using Allocation = Result<RenderSurfaceLease, Diagnostics>;
+        if (fail_allocation)
+            return Allocation::failure({{.code = "test.surface_exhausted",
+                                         .message = "Injected World target allocation failure"}});
+        ++generation;
+        return Allocation::success(std::make_shared<RetainedRenderSurface>(
+            RetainedRenderSurface{{static_cast<std::uint16_t>(generation), generation},
+                                  {static_cast<std::uint16_t>(viewport.width),
+                                   static_cast<std::uint16_t>(viewport.height)}}));
+    });
+    StageInputController input(backend);
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode plane{.id = id<StageNodeId>("plane")};
+    plane.transform.position = {0, 0, -4};
+    plane.attachments.emplace_back(Mesh{
+        .primitive = MeshPrimitive::Plane, .texture = id<AssetId>("plane"), .size = {2, 2, 1}});
+    plane.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("hit"),
+                                               .shape = Rect{-1, -1, 2, 2},
+                                               .alpha_mask = std::nullopt,
+                                               .target = semantic_target("plane")});
+    const auto stage_id = id<StageId>("world");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::World3D,
+                                               {camera, plane},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(
+        occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("world")}, stage_id}}));
+    const auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(backend.reconcile(snapshot, first, {100, 100}));
+    const auto& output = backend.frame()->outputs.front();
+    REQUIRE(output.world);
+    const auto& meshes = std::get<WorldMeshBatch>(output.world->pass.content).commands;
+    REQUIRE(meshes.size() == 1);
+    CHECK(meshes.front().texture.handle == 7);
+    REQUIRE(output.batch.commands().size() == 1);
+    CHECK(output.batch.commands().front().surface_source == output.world->pass.target->surface);
+    const auto hit = backend.pick({50, 50});
+    REQUIRE(hit);
+    CHECK(hit->world_position.z == Catch::Approx(-4));
+    CHECK_FALSE(backend.pick({50, 50}, LayoutInputMode::Normal, true));
+    CHECK_FALSE(backend.pick({50, 50}, LayoutInputMode::BlockGameplay));
+    WorldPointerEvent pointer{.kind = WorldPointerEventKind::MouseDown,
+                              .host_position = {50, 50},
+                              .reference_position = {50, 50},
+                              .pointer_id = 0,
+                              .primary = true,
+                              .admitted = true};
+    CHECK(input.handle(pointer).consumed);
+    pointer.kind = WorldPointerEventKind::MouseUp;
+    CHECK(input.handle(pointer).target == semantic_target("plane"));
+
+    resources.replace_texture_handle("plane", 17);
+    backend.invalidate_resources();
+    fail_allocation = true;
+    CHECK_FALSE(backend.reconcile(snapshot, second, {100, 100}));
+    CHECK(backend.revision() == first);
+    CHECK(meshes.front().texture.handle == 7);
+    REQUIRE(backend.pick({50, 50}));
+    CHECK(backend.pick({50, 50})->node == hit->node);
+    CHECK_FALSE(backend.resize({200, 100}));
+    CHECK(output.world->pass.target->extent.width == 100);
+
+    fail_allocation = false;
+    REQUIRE(backend.reconcile(snapshot, second, {100, 100}));
+    REQUIRE(backend.resize({200, 100}));
+    const auto& resized = *backend.frame()->outputs.front().world;
+    CHECK(resized.pass.target->extent.width == 200);
+    CHECK(std::get<WorldMeshBatch>(resized.pass.content).commands.front().texture.handle == 17);
+    const auto& predecessor = *backend.frame(first)->outputs.front().world;
+    CHECK(std::get<WorldMeshBatch>(predecessor.pass.content).commands.front().texture.handle == 7);
+}
+
+TEST_CASE("LayoutSurface leases are shared by cameras and admitted atomically",
+          "[spatial][stage-backend]")
+{
+    FakeWorldResources resources;
+    std::uint64_t generation = 0;
+    auto allocate = [&](Rect viewport) {
+        using Allocation = Result<RenderSurfaceLease, Diagnostics>;
+        ++generation;
+        return Allocation::success(std::make_shared<RetainedRenderSurface>(
+            RetainedRenderSurface{{static_cast<std::uint16_t>(generation), generation},
+                                  {static_cast<std::uint16_t>(viewport.width),
+                                   static_cast<std::uint16_t>(viewport.height)}}));
+    };
+    StagePresentationBackend backend(resources, allocate, allocate);
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Orthographic3D{4, 1, 20}});
+    StageNode second_camera = camera;
+    second_camera.id = id<StageNodeId>("second-camera");
+    StageNode panel{.id = id<StageNodeId>("panel")};
+    panel.transform.position = {0, 0, -4};
+    panel.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Plane, .size = {2, 2, 1}});
+    panel.attachments.emplace_back(
+        LayoutSurface{id<LayoutId>("monitor"), id<RenderSurfaceId>("screen"), std::nullopt});
+    bool authored_material = false;
+    SECTION("built-in panel binding") {}
+    SECTION("authored panel Material is evaluated before projection")
+    {
+        authored_material = true;
+        std::get<LayoutSurface>(panel.attachments.back()).material =
+            compiled::MaterialApplication{id<core::MaterialId>("rain"), {}, {}};
+    }
+    panel.attachments.emplace_back(
+        InputRegion{.id = id<InputRegionId>("hit"), .shape = Rect{-1, -1, 2, 2}});
+    const auto stage_id = id<StageId>("world");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::World3D,
+                                               {camera, second_camera, panel},
+                                               {{{{}, {camera.id}}, ViewportOutput{}},
+                                                {{{}, {second_camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(
+        occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("world")}, stage_id}}));
+    const auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(backend.reconcile(snapshot, first, {100, 100}));
+    REQUIRE(backend.frame()->layout_surfaces.size() == 1);
+    const auto& pass = backend.frame()->layout_surfaces.begin()->second;
+    const auto surface = pass.target->surface;
+    CHECK(std::get<LayoutSurfaceBatch>(pass.content).revision == first);
+    auto projected = surface;
+    if (authored_material) {
+        REQUIRE(backend.frame()->layout_surface_materials.size() == 1);
+        const auto& material = backend.frame()->layout_surface_materials.begin()->second;
+        const auto& batch = std::get<LayoutSurfaceMaterialBatch>(material.content).batch;
+        REQUIRE(batch.commands().size() == 1);
+        CHECK(batch.commands().front().surface_source == surface);
+        CHECK(batch.commands().front().material == noveltea::MaterialId("rain"));
+        projected = material.target->surface;
+        CHECK(projected != surface);
+    } else {
+        CHECK(backend.frame()->layout_surface_materials.empty());
+    }
+    REQUIRE(backend.frame()->outputs.size() == 2);
+    for (const auto& output : backend.frame()->outputs) {
+        REQUIRE(output.world);
+        const auto& commands = std::get<WorldMeshBatch>(output.world->pass.content).commands;
+        REQUIRE(commands.size() == 1);
+        CHECK(commands.front().surface_source == projected);
+    }
+    const auto hit = backend.pick({50, 50});
+    REQUIRE(hit);
+    REQUIRE(hit->uv);
+    CHECK(hit->uv->x == Catch::Approx(0.5f));
+    CHECK(hit->uv->y == Catch::Approx(0.5f));
+    CHECK_FALSE(backend.reconcile(snapshot, second, {100, 100}, [](const auto&) {
+        return Result<void, Diagnostics>::failure(
+            {{.code = "test.panel_admission", .message = "Rejected document"}});
+    }));
+    CHECK(backend.revision() == first);
+    CHECK(backend.frame()->layout_surfaces.begin()->second.target->surface == surface);
+    const auto before_resize = backend.generation();
+    REQUIRE_FALSE(backend.resize({200, 100}, true, [&](const auto& candidate) {
+        CHECK(candidate.layout_surfaces.begin()->second.target->extent.width == 200);
+        CHECK(candidate.layout_surfaces.begin()->second.target->surface != surface);
+        return Result<void, Diagnostics>::failure(
+            {{.code = "test.panel_admission", .message = "Rejected resized panel"}});
+    }));
+    CHECK(backend.generation() == before_resize);
+    CHECK(backend.frame()->layout_surfaces.begin()->second.target->surface == surface);
+    REQUIRE(backend.resize({200, 100}));
+    CHECK(backend.frame()->layout_surfaces.begin()->second.target->extent.width == 200);
+    CHECK(backend.frame()->layout_surfaces.begin()->second.target->surface != surface);
+}
+
+TEST_CASE("Flatten surface generations commit together and retire after rollback and resize",
+          "[spatial][stage-backend]")
+{
+    FakeWorldResources resources;
+    std::set<std::uint64_t> resident;
+    std::uint64_t generation = 0;
+    unsigned allocations = 0;
+    std::optional<unsigned> fail_at;
+    StagePresentationBackend backend(resources, [&](Rect viewport) {
+        using Allocation = Result<RenderSurfaceLease, Diagnostics>;
+        ++allocations;
+        if (fail_at == allocations)
+            return Allocation::failure({{.code = "test.surface_exhausted",
+                                         .message = "Injected late surface preparation failure"}});
+        const auto id = ++generation;
+        resident.insert(id);
+        return Allocation::success(RenderSurfaceLease(
+            new RetainedRenderSurface{{static_cast<std::uint16_t>(id), id},
+                                      {static_cast<std::uint16_t>(viewport.width),
+                                       static_cast<std::uint16_t>(viewport.height)}},
+            [&](const RetainedRenderSurface* surface) {
+                resident.erase(surface->surface.generation);
+                delete surface;
+            }));
+    });
+    const auto make = [&](const char* name, bool nested) {
+        StageNode camera{.id = id<StageNodeId>("camera")};
+        camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+        StageNode sprite{.id = id<StageNodeId>("sprite")};
+        sprite.attachments.emplace_back(core::Visual{.source = std::nullopt,
+                                                     .material = std::nullopt,
+                                                     .color = Color{1, 0, 0, 0.5f},
+                                                     .bounds = {0, 0, 100, 100}});
+        sprite.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("hit"),
+                                                    .shape = Rect{0, 0, 100, 100},
+                                                    .alpha_mask = std::nullopt});
+        StageNode group{.id = id<StageNodeId>("group")};
+        group.flatten = true;
+        group.grid_mesh = CanvasGridMesh{2, 2};
+        if (nested) {
+            StageNode inner{.id = id<StageNodeId>("inner")};
+            inner.flatten = true;
+            inner.children.push_back(std::move(sprite));
+            group.children.push_back(std::move(inner));
+        } else {
+            group.children.push_back(std::move(sprite));
+        }
+        return Stage{id<StageId>(name),
+                     StageSpace::Canvas2D,
+                     {camera, group},
+                     {{{{}, {camera.id}}, ViewportOutput{}}}};
+    };
+    SpatialDefinitions definitions;
+    const auto lower = make("lower", false);
+    const auto upper = make("upper", true);
+    definitions.stages.emplace(lower.id, lower);
+    definitions.stages.emplace(upper.id, upper);
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    const StageMount a{{owner, id<StageMountSlotId>("lower")}, lower.id};
+    const StageMount b{{owner, id<StageMountSlotId>("upper")}, upper.id};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {a}));
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    auto source = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(backend.reconcile(source, first, {100, 100}));
+    const auto initial = backend.frame()->outputs.front().groups.front().surface->surface;
+    const auto initial_generation = backend.generation();
+    const auto hit = backend.pick({50, 50});
+    REQUIRE(hit);
+    CHECK(resident == std::set{initial.generation});
+    REQUIRE(occurrences.recompose(definitions, {a, b}));
+    auto target = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    fail_at = allocations + 2;
+    REQUIRE_FALSE(backend.reconcile(target, second, {100, 100}));
+    CHECK(backend.revision() == first);
+    CHECK(backend.generation() == initial_generation);
+    CHECK(resident == std::set{initial.generation});
+    REQUIRE(backend.pick({50, 50}));
+    CHECK(backend.pick({50, 50})->node == hit->node);
+
+    fail_at.reset();
+    REQUIRE(backend.reconcile(target, second, {100, 100}));
+    CHECK(resident.size() == 4);
+    {
+        const auto composition = compose_canvas_groups(backend.frame()->outputs.back());
+        REQUIRE(composition.passes.size() == 2);
+        const auto& batch = std::get<QuadBatch>(composition.passes[1].content);
+        REQUIRE(batch.commands().size() == 1);
+        CHECK(batch.commands().front().surface_source == composition.passes[0].target->surface);
+        REQUIRE(composition.batch.commands().size() == 1);
+        CHECK(composition.batch.commands().front().surface_source ==
+              composition.passes[1].target->surface);
+        CHECK(composition.batch.commands().front().grid == std::array<std::uint16_t, 2>{2, 2});
+    }
+    REQUIRE(backend.restore_revision(first));
+    CHECK(backend.frame()->outputs.front().groups.front().surface->surface == initial);
+    REQUIRE(backend.restore_revision(second));
+    fail_at = allocations + 2;
+    const auto old_resident = resident;
+    REQUIRE_FALSE(backend.resize({200, 100}));
+    CHECK(resident == old_resident);
+    CHECK(backend.frame()->viewport == Size{100, 100});
+    fail_at.reset();
+    REQUIRE(backend.resize({200, 100}));
+    CHECK(resident.size() == 4);
+    CHECK_FALSE(resident.contains(initial.generation));
+    backend.retain_only({});
+    CHECK(resident.size() == 3);
+    backend.reset();
+    CHECK(resident.empty());
+}
+
+TEST_CASE("Stage Sprite Animation shares a clock and alpha sample across Camera outputs",
+          "[spatial][stage-backend]")
+{
+    FakeWorldResources resources;
+    resources.add_texture("rain-a", 1, 2, 1);
+    resources.add_texture("rain-b", 2, 2, 1);
+    resources.set_alpha_coverage("rain-a", {2, 1, 1, {1}});
+    resources.set_alpha_coverage("rain-b", {2, 1, 1, {2}});
+    StagePresentationBackend backend(resources);
+    SpatialDefinitions definitions;
+    const auto stage_id = id<StageId>("animated");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    StageNode sprite{.id = id<StageNodeId>("sprite")};
+    sprite.attachments.emplace_back(core::Visual{
+        .source =
+            compiled::AnimationVisual{
+                .animation = id<AnimationId>("rain-animation"),
+                .motion = std::nullopt,
+                .playback = MotionPlaybackPolicy{.repeat = MotionRepeat::Loop,
+                                                 .clock = LayoutClockDomain::Gameplay}},
+        .material = std::nullopt,
+        .color = std::nullopt,
+        .bounds = {0, 0, 100, 100}});
+    sprite.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("hit"),
+                                                .shape = Rect{0, 0, 100, 100},
+                                                .alpha_mask = std::nullopt,
+                                                .alpha_threshold = 1.0f / 255.0f,
+                                                .sample_visual_alpha = true});
+    definitions.stages.emplace(
+        stage_id, Stage{stage_id,
+                        StageSpace::Canvas2D,
+                        {camera, sprite},
+                        {{{{}, {camera.id}}, ViewportOutput{.bounds = {0, 0, 0.5f, 1}}},
+                         {{{}, {camera.id}}, ViewportOutput{.bounds = {0.5f, 0, 0.5f, 1}}}}});
+    StageOccurrences occurrences;
+    const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("stage")},
+                           stage_id};
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(backend.reconcile(snapshot, PresentationSnapshotRevision::from_number(1), {100, 100}));
+    REQUIRE(backend.frame()->sprites.size() == 1);
+    CHECK(resources.resolve_calls == 3);
+    RuntimeClockUpdate clock;
+    backend.realize(clock);
+    CHECK(backend.frame()->outputs[0].batch.commands()[0].texture.handle == 1);
+    CHECK(backend.frame()->outputs[1].batch.commands()[0].texture.handle == 1);
+    REQUIRE(backend.pick({10, 50}));
+    REQUIRE(backend.pick({60, 50}));
+    CHECK(backend.pick({10, 50})->node == backend.pick({60, 50})->node);
+    CHECK_FALSE(backend.pick({40, 50}));
+    clock.unscaled_presentation_time = std::chrono::milliseconds(100);
+    clock.gameplay_paused = true;
+    backend.realize(clock);
+    CHECK(backend.frame()->outputs[0].batch.commands()[0].texture.handle == 1);
+    clock.gameplay_time = std::chrono::milliseconds(60);
+    clock.gameplay_paused = false;
+    backend.realize(clock);
+    CHECK(backend.frame()->outputs[0].batch.commands()[0].texture.handle == 2);
+    CHECK(backend.frame()->outputs[1].batch.commands()[0].texture.handle == 2);
+    CHECK_FALSE(backend.pick({10, 50}));
+    REQUIRE(backend.pick({40, 50}));
+    REQUIRE(backend.pick({90, 50}));
+    REQUIRE(backend.reconcile(snapshot, PresentationSnapshotRevision::from_number(2), {100, 100}));
+    CHECK(resources.resolve_calls == 3);
+    CHECK(backend.frame()->outputs[0].batch.commands()[0].texture.handle == 2);
+}
+
+TEST_CASE("Authored Canvas regions dispatch direct Features and nested Composition exits",
+          "[spatial][stage-backend]")
+{
+    FakeWorldResources resources;
+    StagePresentationBackend backend(resources);
+    StageInputController input(backend);
+    auto snapshot = base_snapshot();
+    snapshot.current_room = id<RoomId>("room");
+    const compiled::ResolvedHotspotTarget feature =
+        compiled::InteractionSubject{compiled::FeatureInteractionSubject{
+            RoomFeatureRef{*snapshot.current_room, id<FeatureId>("desk")}}};
+    const compiled::ResolvedHotspotTarget exit =
+        compiled::RoomExitRef{*snapshot.current_room, id<RoomExitId>("north")};
+    StageNode camera{.id = id<StageNodeId>("camera"),
+                     .attachments = {Camera{Canvas2D{{100, 100}, 1, 100}}}};
+    StageNode direct{.id = id<StageNodeId>("direct"),
+                     .attachments = {InputRegion{.id = id<InputRegionId>("desk"),
+                                                 .shape = Rect{0, 0, 50, 100},
+                                                 .target = feature}}};
+    StageNode nested{.id = id<StageNodeId>("nested"),
+                     .attachments = {InputRegion{.id = id<InputRegionId>("north"),
+                                                 .shape = Rect{50, 0, 50, 100},
+                                                 .target = exit}}};
+    const auto composition = id<CompositionId>("doors");
+    const auto stage = id<StageId>("canvas");
+    SpatialDefinitions definitions;
+    definitions.compositions.emplace(
+        composition,
+        Composition{composition, {{.id = id<StageNodeId>("root"), .children = {nested}}}});
+    definitions.stages.emplace(
+        stage,
+        Stage{stage,
+              StageSpace::Canvas2D,
+              {camera, direct, {.id = id<StageNodeId>("instance"), .composition = composition}},
+              {{{{}, {camera.id}}, ViewportOutput{}}}});
+
+    StageOccurrences occurrences;
+    const auto slot = id<StageMountSlotId>("stage");
+    const auto room_owner =
+        CurrentRoomPresentationOwner{RoomVisitInstanceId::from_number(1), *snapshot.current_room};
+    REQUIRE(occurrences.recompose(definitions, {{{room_owner, slot}, stage}}));
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    const auto activate = [&](Vec2 point, bool admitted = true) {
+        WorldPointerEvent pointer{.kind = WorldPointerEventKind::MouseDown,
+                                  .host_position = point,
+                                  .reference_position = point,
+                                  .primary = true,
+                                  .admitted = admitted};
+        if (!input.handle(pointer).consumed)
+            return std::optional<compiled::ResolvedHotspotTarget>{};
+        pointer.kind = WorldPointerEventKind::MouseUp;
+        return input.handle(pointer).target;
+    };
+    CHECK(activate({25, 50}) == feature);
+    CHECK(activate({75, 50}) == exit);
+    CHECK_FALSE(activate({25, 50}, false));
+
+    REQUIRE(occurrences.recompose(
+        definitions,
+        {{{ScenePresentationOwner{flow_frame_id(1), id<SceneId>("staged")}, slot}, stage}}));
+    snapshot.revision = PresentationSnapshotRevision::from_number(2);
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    CHECK_FALSE(activate({25, 50}));
+    CHECK_FALSE(activate({75, 50}));
+}
+
+TEST_CASE("Reactive drivers move Canvas parent, child and camera draws without moving live input",
+          "[spatial][stage-backend][reactive-driver]")
+{
+    using namespace std::chrono_literals;
+    FakeWorldResources resources;
+    resources.add_texture("sprite", 7, 20, 20);
+    StagePresentationBackend backend(resources);
+    StageInputController input(backend);
+    auto snapshot = base_snapshot();
+    snapshot.current_room = id<RoomId>("room");
+    const compiled::ResolvedHotspotTarget exit =
+        compiled::RoomExitRef{*snapshot.current_room, id<RoomExitId>("north")};
+    const auto driver = [](float amplitude, LayoutClockDomain clock) {
+        return ReactiveDriver{
+            ReactiveProperty::Position, {}, clock, PointerParallax{Vec3{amplitude, 0, 0}, 100, 0}};
+    };
+    StageNode camera{.id = id<StageNodeId>("camera"),
+                     .attachments = {Camera{Canvas2D{{100, 100}, 1, 100}}}};
+    camera.reactive_drivers.push_back(driver(10, LayoutClockDomain::Gameplay));
+    StageNode child{
+        .id = id<StageNodeId>("child"),
+        .attachments = {Visual{.source = compiled::ImageVisual{id<AssetId>("sprite")},
+                               .material =
+                                   compiled::MaterialApplication{
+                                       id<core::MaterialId>("material"),
+                                       {{"u_amount", compiled::MaterialParameterType::Float,
+                                         compiled::MaterialApplicationLiteralSource{0.25}}},
+                                       {}},
+                               .bounds = Rect{10, 10, 20, 20}},
+                        InputRegion{.id = id<InputRegionId>("north"),
+                                    .shape = Rect{10, 10, 20, 20},
+                                    .target = exit}}};
+    child.reactive_drivers.push_back(driver(20, LayoutClockDomain::UnscaledPresentation));
+    child.reactive_drivers.push_back({ReactiveProperty::MaterialParameter, "u_amount",
+                                      LayoutClockDomain::Gameplay, PointerParallax{0.25, 1, 0}});
+    StageNode parent{.id = id<StageNodeId>("parent"), .children = {child}};
+    parent.reactive_drivers.push_back(driver(30, LayoutClockDomain::Gameplay));
+    const auto stage_id = id<StageId>("canvas");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {camera, parent},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const auto owner =
+        CurrentRoomPresentationOwner{RoomVisitInstanceId::from_number(1), *snapshot.current_room};
+    const std::vector<StageMount> mounts{{{owner, id<StageMountSlotId>("stage")}, stage_id}};
+    REQUIRE(occurrences.recompose(definitions, mounts));
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    const auto base_hit = backend.pick({20, 20});
+    REQUIRE(base_hit);
+    const auto base_corners = backend.frame()->outputs.front().geometry.sprites.front().corners;
+    const auto sample = [&](std::chrono::microseconds gameplay, std::chrono::microseconds unscaled,
+                            Vec2 pointer = {90, 50}) {
+        core::RuntimeClockUpdate clock;
+        clock.gameplay_time = gameplay;
+        clock.unscaled_presentation_time = unscaled;
+        return backend.sample_reactive(*backend.frame(), backend.frame()->outputs, clock, pointer);
+    };
+    const auto initial = sample(0us, 0us);
+    REQUIRE(initial);
+    CHECK(initial->outputs.front().geometry.sprites.front().corners == base_corners);
+    const auto visual = sample(100ms, 100ms);
+    REQUIRE(visual);
+    CHECK(visual->outputs.front().geometry.sprites.front().corners[0].x ==
+          Catch::Approx(base_corners[0].x + 32));
+    const auto uniform = [](const RealizedStageFrame& frame) {
+        return std::get<float>(frame.outputs.front()
+                                   .batch.commands()
+                                   .front()
+                                   .material_uniform_overrides.front()
+                                   .value);
+    };
+    CHECK(uniform(*visual) == Catch::Approx(0.45));
+    CHECK(uniform(*backend.frame()) == Catch::Approx(0.25));
+    const auto paused = sample(100ms, 200ms, {50, 50});
+    REQUIRE(paused);
+    CHECK(paused->outputs.front().geometry.sprites.front().corners[0].x ==
+          Catch::Approx(base_corners[0].x + 16));
+    CHECK(uniform(*paused) == Catch::Approx(0.45));
+    CHECK(backend.pick({20, 20}) == base_hit);
+    CHECK_FALSE(backend.pick({52, 20}));
+    backend.set_input_sample(visual->outputs);
+    CHECK(backend.pick({20, 20}) == base_hit);
+    CHECK_FALSE(backend.pick({52, 20}));
+    const auto click = [&]() {
+        WorldPointerEvent event{.kind = WorldPointerEventKind::MouseDown,
+                                .host_position = {20, 20},
+                                .reference_position = {20, 20},
+                                .primary = true,
+                                .admitted = true};
+        REQUIRE(input.handle(event).consumed);
+        event.kind = WorldPointerEventKind::MouseUp;
+        return input.handle(event).target;
+    };
+    CHECK(click() == exit);
+    // Reset/restore and remount never retain a previous visual displacement.
+    backend.reset_reactive();
+    REQUIRE(sample(200ms, 200ms)->outputs.front().geometry.sprites.front().corners == base_corners);
+    REQUIRE(sample(300ms, 300ms)->outputs.front().geometry.sprites.front().corners != base_corners);
+    REQUIRE(backend.restore_revision(snapshot.revision));
+    REQUIRE(sample(400ms, 400ms)->outputs.front().geometry.sprites.front().corners == base_corners);
+    REQUIRE(sample(500ms, 500ms)->outputs.front().geometry.sprites.front().corners != base_corners);
+    // Repeated static scrubs at the same timestamp return exactly the neutral
+    // geometry and parameter values, without carrying the live filter epoch.
+    for (std::uint64_t revision : {2, 3}) {
+        snapshot.revision = PresentationSnapshotRevision::from_number(revision);
+        auto fixed = backend.prepare_replacement(resources, snapshot, {100, 100}, {}, 125);
+        REQUIRE(fixed);
+        backend.adopt_replacement(*fixed.value());
+        CHECK_FALSE(sample(600ms, 600ms));
+        CHECK(backend.frame()->outputs.front().geometry.sprites.front().corners == base_corners);
+        CHECK(uniform(*backend.frame()) == Catch::Approx(0.25));
+    }
+    snapshot.revision = PresentationSnapshotRevision::from_number(4);
+    auto live = backend.prepare_replacement(resources, snapshot, {100, 100});
+    REQUIRE(live);
+    backend.adopt_replacement(*live.value());
+    REQUIRE(sample(700ms, 700ms)->outputs.front().geometry.sprites.front().corners == base_corners);
+    REQUIRE(sample(800ms, 800ms)->outputs.front().geometry.sprites.front().corners != base_corners);
+    const auto* resident = backend.frame();
+    const auto generation = backend.generation();
+    const auto rebuilds = backend.rebuild_counts().first;
+    REQUIRE(backend.set_focused_preview_sample_time(125));
+    CHECK_FALSE(sample(850ms, 850ms));
+    CHECK(backend.frame()->outputs.front().geometry.sprites.front().corners == base_corners);
+    CHECK(uniform(*backend.frame()) == Catch::Approx(0.25));
+    REQUIRE(backend.set_focused_preview_sample_time(0));
+    REQUIRE(backend.set_focused_preview_sample_time(125));
+    CHECK(backend.frame()->outputs.front().geometry.sprites.front().corners == base_corners);
+    REQUIRE(backend.set_focused_preview_sample_time(std::nullopt));
+    core::RuntimeClockUpdate resumed;
+    resumed.gameplay_time = resumed.unscaled_presentation_time = 850ms;
+    backend.realize(resumed);
+    REQUIRE(sample(850ms, 850ms)->outputs.front().geometry.sprites.front().corners == base_corners);
+    CHECK(backend.frame() == resident);
+    CHECK(backend.generation() == generation);
+    CHECK(backend.rebuild_counts().first == rebuilds);
+    const auto original_occurrence = snapshot.stages->stages.front().nodes.front().occurrence;
+    REQUIRE(occurrences.recompose(definitions, {}));
+    snapshot.revision = PresentationSnapshotRevision::from_number(5);
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    CHECK_FALSE(sample(900ms, 900ms));
+    REQUIRE(occurrences.recompose(definitions, mounts));
+    snapshot.revision = PresentationSnapshotRevision::from_number(6);
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(snapshot.stages->stages.front().nodes.front().occurrence != original_occurrence);
+    REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    REQUIRE(sample(1000ms, 1000ms)->outputs.front().geometry.sprites.front().corners ==
+            base_corners);
+    CHECK(uniform(*backend.frame()) == Catch::Approx(0.25));
+    auto& authored = definitions.stages.at(stage_id).nodes;
+    authored[0].reactive_drivers.clear();
+    authored[1].reactive_drivers.clear();
+    authored[1].children[0].reactive_drivers.clear();
+    REQUIRE(occurrences.recompose(definitions, mounts));
+    snapshot.revision = PresentationSnapshotRevision::from_number(7);
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    CHECK_FALSE(sample(1100ms, 1100ms));
+    CHECK(click() == exit);
+}
+
+TEST_CASE("World Reactive Drivers preserve neutral ray cameras and occluders",
+          "[spatial][stage-backend][reactive-driver]")
+{
+    using namespace std::chrono_literals;
+    FakeWorldResources resources;
+    resources.add_texture("plane", 7, 16, 16);
+    StagePresentationBackend backend(resources, {}, [](Rect viewport) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(
+                RetainedRenderSurface{{1, 1},
+                                      {static_cast<std::uint16_t>(viewport.width),
+                                       static_cast<std::uint16_t>(viewport.height)}}));
+    });
+    StageNode camera{.id = id<StageNodeId>("camera"),
+                     .attachments = {Camera{Perspective3D{60, 1, 20}}}};
+    const auto driver = [](float x) {
+        return ReactiveDriver{ReactiveProperty::Position,
+                              {},
+                              LayoutClockDomain::Gameplay,
+                              PointerParallax{Vec3{x, 0, 0}, 10, 0}};
+    };
+    camera.reactive_drivers.push_back(driver(1));
+    StageNode plane{.id = id<StageNodeId>("plane"),
+                    .attachments = {Mesh{.primitive = MeshPrimitive::Plane,
+                                         .texture = id<AssetId>("plane"),
+                                         .size = {2, 2, 1}},
+                                    InputRegion{.id = id<InputRegionId>("hit"),
+                                                .shape = Rect{-1, -1, 2, 2},
+                                                .target = semantic_target("plane")}}};
+    plane.transform.position = {0, 0, -4};
+    plane.reactive_drivers.push_back(driver(3));
+    StageNode parent{.id = id<StageNodeId>("parent"), .children = {plane}};
+    parent.reactive_drivers.push_back(driver(2));
+    const auto stage = id<StageId>("world");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage, Stage{stage,
+                                            StageSpace::World3D,
+                                            {camera, parent},
+                                            {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const auto owner = ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    REQUIRE(occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("world")}, stage}}));
+    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                              PresentationSnapshotRevision::from_number(1), {100, 100}));
+    const auto hit = backend.pick({50, 50});
+    REQUIRE(hit);
+    RuntimeClockUpdate clock;
+    REQUIRE(
+        backend.sample_reactive(*backend.frame(), backend.frame()->outputs, clock, Vec2{90, 50}));
+    clock.gameplay_time = 100ms;
+    const auto visual =
+        backend.sample_reactive(*backend.frame(), backend.frame()->outputs, clock, Vec2{90, 50});
+    REQUIRE(visual);
+    const auto& world = *visual->outputs.front().world;
+    CHECK(world.geometry.camera_world[12] == Catch::Approx(0.8));
+    CHECK(world.geometry.draws.front().world[12] == Catch::Approx(4));
+    CHECK(std::get<WorldMeshBatch>(world.pass.content).commands.front().world[12] ==
+          Catch::Approx(4));
+    CHECK(backend.pick({50, 50}) == hit);
+    backend.set_input_sample(visual->outputs);
+    CHECK(backend.pick({50, 50}) == hit);
+    CHECK(backend.input_outputs().front().world->geometry.camera_world[12] == 0);
+}
+
+TEST_CASE("Stage Room hotspot follows the Sprite motion and retains capture on rejection",
+          "[spatial][stage-backend]")
+{
+    FakeWorldResources resources;
+    resources.add_texture("rain-a", 7, 100, 100);
+    resources.add_texture("rain-b", 8, 100, 100);
+    StagePresentationBackend backend(resources);
+    StageInputController input(backend);
+    auto snapshot = base_snapshot();
+    snapshot.current_room = id<RoomId>("room");
+    const auto motion = id<AnimationMotionId>("fall");
+    const compiled::NormalizedRect initial{0.1, 0.1, 0.2, 0.2};
+    const compiled::NormalizedRect moved{0.6, 0.1, 0.2, 0.2};
+    const auto hotspot_id = id<HotspotId>("desk");
+    const compiled::HotspotRef ref = compiled::RoomHotspotRef{*snapshot.current_room, hotspot_id};
+    snapshot.hotspots.push_back(
+        {ref, "Desk", true, true, semantic_target("desk"),
+         compiled::RectHotspotShape{initial, {{motion, {{60, {}, true, moved}}}}}, 0,
+         compiled::DefaultHotspotHighlight{}, std::nullopt, 100, 100});
+
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    StageNode background{.id = id<StageNodeId>("background")};
+    background.attachments.emplace_back(
+        core::Visual{.source = compiled::AnimationVisual{id<AnimationId>("rain-animation"), motion},
+                     .material = std::nullopt,
+                     .color = std::nullopt,
+                     .bounds = {0, 0, 100, 100}});
+    background.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("desk"),
+                                                    .shape = Rect{10, 10, 20, 20},
+                                                    .alpha_mask = std::nullopt,
+                                                    .source_uv = {0.1f, 0.1f, 0.2f, 0.2f}});
+    const auto stage_id = id<StageId>("room-stage");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {camera, background},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const StageMount mount{
+        {CurrentRoomPresentationOwner{RoomVisitInstanceId::from_number(1), *snapshot.current_room},
+         id<StageMountSlotId>("room")},
+        stage_id};
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    CHECK(backend.pick({15, 15}));
+    CHECK_FALSE(backend.pick({65, 15}));
+    RuntimeClockUpdate clock;
+    backend.realize(clock);
+    clock.gameplay_time = std::chrono::milliseconds{60};
+    backend.realize(clock);
+    CHECK_FALSE(backend.pick({15, 15}));
+
+    const Vec2 point{65, 15};
+    REQUIRE(
+        input.handle({WorldPointerEventKind::MouseMove, point, point, 0, false, true}).hovered ==
+        ref);
+    REQUIRE(input.highlighted());
+    auto highlight = backend.highlight(snapshot.revision, backend.frame()->outputs.front(),
+                                       *input.highlighted(), input.highlight_pressed());
+    REQUIRE(highlight);
+    CHECK(highlight->command.hotspot_hovered);
+    CHECK(highlight->command.hotspot_bounds.x == Catch::Approx(0.6f));
+    CHECK(highlight->command.texture.handle == 8);
+    REQUIRE(input.handle({WorldPointerEventKind::MouseDown, point, point, 0, true, true}).consumed);
+    CHECK(input.highlight_pressed());
+
+    auto candidate = snapshot;
+    candidate.revision = PresentationSnapshotRevision::from_number(2);
+    resources.fail_hotspot_resources = true;
+    backend.invalidate_resources();
+    REQUIRE_FALSE(backend.reconcile(candidate, {100, 100}));
+    input.presentation_changed();
+    CHECK(backend.revision() == snapshot.revision);
+    REQUIRE(input.highlight_pressed());
+    CHECK(input.handle({WorldPointerEventKind::MouseUp, point, point, 0, true, true}).target ==
+          semantic_target("desk"));
+}
+
 TEST_CASE("world background fit policy implements cover contain stretch and center")
 {
     const Size viewport{1600.0f, 900.0f};
     const Size square{1000.0f, 1000.0f};
 
-    const auto cover = WorldPresentationLayoutPolicy::fit_background(
-        viewport, square, compiled::BackgroundFit::Cover);
-    CHECK(cover.rect.x == 0.0f);
-    CHECK(cover.rect.width == 1600.0f);
-    CHECK(cover.uv.y == Catch::Approx(0.21875f));
-    CHECK(cover.uv.height == Catch::Approx(0.5625f));
+    const auto cover = fit_canvas_raster(viewport, square, compiled::BackgroundFit::Cover);
+    CHECK(cover.bounds.x == 0.0f);
+    CHECK(cover.bounds.width == 1600.0f);
+    CHECK(cover.source_uv.y == Catch::Approx(0.21875f));
+    CHECK(cover.source_uv.height == Catch::Approx(0.5625f));
 
-    const auto contain = WorldPresentationLayoutPolicy::fit_background(
-        viewport, square, compiled::BackgroundFit::Contain);
-    CHECK(contain.rect.x == Catch::Approx(350.0f));
-    CHECK(contain.rect.y == 0.0f);
-    CHECK(contain.rect.width == Catch::Approx(900.0f));
-    CHECK(contain.rect.height == Catch::Approx(900.0f));
+    const auto contain = fit_canvas_raster(viewport, square, compiled::BackgroundFit::Contain);
+    CHECK(contain.bounds.x == Catch::Approx(350.0f));
+    CHECK(contain.bounds.y == 0.0f);
+    CHECK(contain.bounds.width == Catch::Approx(900.0f));
+    CHECK(contain.bounds.height == Catch::Approx(900.0f));
 
-    const auto stretch = WorldPresentationLayoutPolicy::fit_background(
-        viewport, square, compiled::BackgroundFit::Stretch);
-    CHECK(stretch.rect.width == 1600.0f);
-    CHECK(stretch.rect.height == 900.0f);
-    CHECK(stretch.uv.width == 1.0f);
+    const auto stretch = fit_canvas_raster(viewport, square, compiled::BackgroundFit::Stretch);
+    CHECK(stretch.bounds.width == 1600.0f);
+    CHECK(stretch.bounds.height == 900.0f);
+    CHECK(stretch.source_uv.width == 1.0f);
 
-    const auto center = WorldPresentationLayoutPolicy::fit_background(
-        viewport, square, compiled::BackgroundFit::Center);
-    CHECK(center.rect.x == Catch::Approx(300.0f));
-    CHECK(center.rect.y == Catch::Approx(-50.0f));
-    CHECK(center.rect.width == 1000.0f);
-    CHECK(center.rect.height == 1000.0f);
+    const auto center = fit_canvas_raster(viewport, square, compiled::BackgroundFit::Center);
+    CHECK(center.bounds.x == Catch::Approx(300.0f));
+    CHECK(center.bounds.y == Catch::Approx(-50.0f));
+    CHECK(center.bounds.width == 1000.0f);
+    CHECK(center.bounds.height == 1000.0f);
 }
 
 TEST_CASE("world resource invalidation re-resolves an unchanged semantic snapshot")
 {
     FakeWorldResources resources;
     resources.add_texture("background", 7, 640, 360);
-    WorldPresentationBackend backend(resources);
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
 
-    auto snapshot = base_snapshot();
+    auto snapshot = room_draft();
     snapshot.background = PresentationBackground{.asset = id<AssetId>("background"),
                                                  .color = std::nullopt,
                                                  .fit = compiled::BackgroundFit::Cover,
                                                  .material = std::nullopt};
 
-    auto initial = backend.reconcile(snapshot, {1280.0f, 720.0f});
+    auto initial = publish_room(backend, resources, occurrences, snapshot, {1280.0f, 720.0f});
     REQUIRE(initial);
     CHECK(initial.value());
     CHECK(resources.resolve_calls == 1);
 
-    auto unchanged = backend.reconcile(snapshot, {1280.0f, 720.0f});
+    auto unchanged = publish_room(backend, resources, occurrences, snapshot, {1280.0f, 720.0f});
     REQUIRE(unchanged);
     CHECK_FALSE(unchanged.value());
     CHECK(resources.resolve_calls == 1);
 
+    const auto rebuilds = backend.rebuild_counts().second;
+    backend.realize(RuntimeClockUpdate{});
+    backend.realize(RuntimeClockUpdate{});
+    CHECK(backend.rebuild_counts().second == rebuilds);
+    REQUIRE(backend.frame());
+    CHECK(backend.revision().value() == snapshot.publication.revision);
+
     backend.invalidate_resources();
-    auto refreshed = backend.reconcile(snapshot, {1280.0f, 720.0f});
+    resources.replace_texture_handle("background", 8);
+    auto refreshed = publish_room(backend, resources, occurrences, snapshot, {1280.0f, 720.0f});
     REQUIRE(refreshed);
     CHECK(refreshed.value());
     CHECK(resources.resolve_calls == 2);
+    REQUIRE(backend.frame());
+    CHECK(backend.revision().value() == snapshot.publication.revision);
+    REQUIRE(backend.frame()->outputs.front().batch.commands().size() == 1);
+    CHECK(backend.frame()->outputs.front().batch.commands().front().texture.handle == 8);
+
+    // A locale-dependent replacement can fail without replacing the published
+    // lease set or the semantic snapshot revision.
+    resources.fail_asset("background");
+    backend.invalidate_resources();
+    const auto failed = publish_room(backend, resources, occurrences, snapshot, {1280.0f, 720.0f});
+    REQUIRE_FALSE(failed);
+    REQUIRE(backend.frame());
+    CHECK(backend.revision().value() == snapshot.publication.revision);
+    CHECK(backend.frame()->outputs.front().batch.commands().front().texture.handle == 8);
+    resources.fail_asset("");
+    resources.replace_texture_handle("background", 7);
+    backend.invalidate_resources();
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1280.0f, 720.0f}));
+    CHECK(backend.revision().value() == snapshot.publication.revision);
+    CHECK(backend.frame()->outputs.front().batch.commands().front().texture.handle == 7);
+    const auto restored_rebuilds = backend.rebuild_counts().second;
+    backend.realize(RuntimeClockUpdate{});
+    CHECK(backend.rebuild_counts().second == restored_rebuilds);
+}
+
+TEST_CASE("world publication preserves the committed frame on late same-revision rejection")
+{
+    FakeWorldResources resources;
+    resources.add_texture("background", 7, 640, 360);
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    auto snapshot = room_draft();
+    snapshot.background = PresentationBackground{.asset = id<AssetId>("background"),
+                                                 .color = std::nullopt,
+                                                 .fit = compiled::BackgroundFit::Cover,
+                                                 .material = std::nullopt};
+    const Size viewport{1280, 720};
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, viewport));
+    const auto generation = backend.generation();
+    const auto rebuilds = backend.rebuild_counts().first;
+    const auto old_lease = backend.frame()->sprites.begin()->second.displayed_lease;
+    REQUIRE(old_lease);
+
+    resources.replace_texture_handle("background", 8);
+    backend.invalidate_resources();
+    bool admitted = false;
+    auto rejected = publish_room(
+        backend, resources, occurrences, snapshot, viewport, [&](const RealizedStageFrame&) {
+            admitted = true;
+            // The world resource has prepared, but no new frame is observable yet.
+            CHECK(resources.resolve_calls == 2);
+            CHECK(backend.generation() == generation);
+            REQUIRE(backend.frame());
+            CHECK(backend.frame()->outputs.front().batch.commands().front().texture.handle == 7);
+            return Result<void, Diagnostics>::failure(
+                {{.code = "test.late_failure", .message = "Layout preparation failed"}});
+        });
+    REQUIRE_FALSE(rejected);
+    CHECK(admitted);
+    CHECK(backend.generation() == generation);
+    CHECK(backend.rebuild_counts().first == rebuilds);
+    REQUIRE(backend.frame(snapshot.publication.revision));
+    CHECK(backend.frame(snapshot.publication.revision)
+              ->outputs.front()
+              .batch.commands()
+              .front()
+              .texture.handle == 7);
+    CHECK((*old_lease)->handle == 7);
+    CHECK(backend.frame()->viewport == viewport);
+
+    // The failed attempt must not consume the resource invalidation or the old revision.
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, viewport));
+    CHECK(backend.frame()->outputs.front().batch.commands().front().texture.handle == 8);
+    CHECK(backend.generation() == generation + 1);
+    CHECK((*old_lease)->handle == 7);
 }
 
 TEST_CASE("world actor layout centralizes logical slots room anchors and pose layering")
@@ -442,9 +1615,10 @@ TEST_CASE("world actor layout centralizes logical slots room anchors and pose la
     FakeWorldResources resources;
     resources.add_texture("pose", 1, 100, 200);
     resources.add_texture("expression", 2, 100, 200);
-    WorldPresentationBackend backend(resources);
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
 
-    auto snapshot = base_snapshot();
+    auto snapshot = room_draft();
     auto left = actor(CharacterActorKey{id<CharacterId>("hero")});
     left.placement.position = compiled::ActorPosition::Left;
     snapshot.actors.push_back(left);
@@ -453,27 +1627,30 @@ TEST_CASE("world actor layout centralizes logical slots room anchors and pose la
     room.room_bounds = compiled::NormalizedRect{0.1, 0.2, 0.2, 0.4};
     snapshot.actors.push_back(room);
 
-    auto reconciled = backend.reconcile(snapshot, {1000.0f, 500.0f});
+    auto reconciled = publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f});
     REQUIRE(reconciled);
     REQUIRE(reconciled.value());
     REQUIRE(backend.frame());
 
-    const auto* left_pose = find_draw(*backend.frame(), "character/hero", 0);
-    const auto* left_expression = find_draw(*backend.frame(), "character/hero", 1);
+    const auto* left_pose =
+        find_command(*backend.frame(), stage_actor_layer_address(left.key, left.layers[0].id));
+    const auto* left_expression =
+        find_command(*backend.frame(), stage_actor_layer_address(left.key, left.layers[1].id));
     REQUIRE(left_pose);
     REQUIRE(left_expression);
-    CHECK(left_pose->command.rect.x == Catch::Approx(200.0f));
-    CHECK(left_pose->command.rect.y == Catch::Approx(300.0f));
-    CHECK(left_pose->command.rect.width == Catch::Approx(100.0f));
-    CHECK(left_pose->command.material.value() == "pose-material");
-    CHECK(left_expression->command.rect.x == left_pose->command.rect.x);
-    CHECK(left_expression->command.rect.y == left_pose->command.rect.y);
-    CHECK(left_expression->command.material.value() == "expression-material");
+    CHECK(left_pose->rect.x == Catch::Approx(200.0f));
+    CHECK(left_pose->rect.y == Catch::Approx(300.0f));
+    CHECK(left_pose->rect.width == Catch::Approx(100.0f));
+    CHECK(left_pose->material.value() == "pose-material");
+    CHECK(left_expression->rect.x == left_pose->rect.x);
+    CHECK(left_expression->rect.y == left_pose->rect.y);
+    CHECK(left_expression->material.value() == "expression-material");
 
-    const auto* room_pose = find_draw(*backend.frame(), "room-cast/atrium/guard", 0);
+    const auto* room_pose =
+        find_command(*backend.frame(), stage_actor_layer_address(room.key, room.layers[0].id));
     REQUIRE(room_pose);
-    CHECK(room_pose->command.rect.x == Catch::Approx(150.0f));
-    CHECK(room_pose->command.rect.y == Catch::Approx(100.0f));
+    CHECK(room_pose->rect.x == Catch::Approx(150.0f));
+    CHECK(room_pose->rect.y == Catch::Approx(100.0f));
 }
 
 TEST_CASE("world backend interleaves WorldContent families by authored order")
@@ -483,9 +1660,10 @@ TEST_CASE("world backend interleaves WorldContent families by authored order")
     resources.add_texture("expression", 2, 100, 200);
     resources.add_texture("prop", 3, 40, 40);
     resources.add_texture("item", 4, 32, 32);
-    WorldPresentationBackend backend(resources);
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
 
-    auto snapshot = base_snapshot();
+    auto snapshot = room_draft();
     snapshot.environments.push_back(
         {id<PresentationEnvironmentInstanceId>("weather"),
          SessionPresentationOwner{PresentationSessionId::from_number(1)},
@@ -535,31 +1713,27 @@ TEST_CASE("world backend interleaves WorldContent families by authored order")
         actor(RoomCastActorKey{id<RoomId>("atrium"), id<RoomCastEntryId>("guard")}, 40));
     snapshot.actors.push_back(actor(CharacterActorKey{id<CharacterId>("hero")}, 20));
 
-    REQUIRE(backend.reconcile(snapshot, {1000.0f, 500.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
     REQUIRE(backend.frame());
-    const auto& draws = backend.frame()->draws;
-    REQUIRE(draws.size() == 11);
-    CHECK(draws[0].family == WorldDrawFamily::Environment);
-    CHECK(draws[1].family == WorldDrawFamily::Actor);
-    CHECK(draws[1].stable_identity == "character/hero");
-    CHECK(draws[2].family == WorldDrawFamily::Actor);
-    CHECK(draws[2].stable_identity == "character/hero");
-    CHECK(draws[3].family == WorldDrawFamily::Interactable);
-    CHECK(draws[3].command.rect.x == Catch::Approx(400.0f));
-    CHECK(draws[3].command.rect.y == Catch::Approx(250.0f));
-    CHECK(draws[3].command.rect.width == Catch::Approx(100.0f));
-    CHECK(draws[3].command.material.value() == "item-material");
-    CHECK(draws[4].family == WorldDrawFamily::Actor);
-    CHECK(draws[4].stable_identity == "room-cast/atrium/guard");
-    CHECK(draws[6].family == WorldDrawFamily::Prop);
-
-    std::vector<std::string> actor_identities;
-    for (const auto& draw : draws) {
-        if (draw.family == WorldDrawFamily::Actor && draw.sublayer == 0)
-            actor_identities.push_back(draw.stable_identity);
-    }
-    CHECK(actor_identities == std::vector<std::string>{"character/hero", "room-cast/atrium/guard",
-                                                       "scene/7/opening/lead", "scoped/temporary"});
+    const auto& output = backend.frame()->outputs.front();
+    const auto& commands = output.batch.commands();
+    REQUIRE(commands.size() == 11);
+    const auto check = [&](std::size_t index, const StageNodeAddress& address) {
+        REQUIRE(find_command(*backend.frame(), address));
+        CHECK(&commands[index] == find_command(*backend.frame(), address));
+    };
+    check(0, stage_environment_material(snapshot.environments.front().instance).address);
+    check(1, stage_actor_layer_address(snapshot.actors[3].key, snapshot.actors[3].layers[0].id));
+    check(2, stage_actor_layer_address(snapshot.actors[3].key, snapshot.actors[3].layers[1].id));
+    check(3, stage_interactable_material(snapshot.interactables.front()).address);
+    CHECK(commands[3].rect.x == Catch::Approx(400));
+    CHECK(commands[3].rect.y == Catch::Approx(250));
+    CHECK(commands[3].rect.width == Catch::Approx(100));
+    CHECK(commands[3].material.value() == "item-material");
+    check(4, stage_actor_layer_address(snapshot.actors[2].key, snapshot.actors[2].layers[0].id));
+    check(6, stage_prop_material(snapshot.props.front().key).address);
+    check(7, stage_actor_layer_address(snapshot.actors[1].key, snapshot.actors[1].layers[0].id));
+    check(9, stage_actor_layer_address(snapshot.actors[0].key, snapshot.actors[0].layers[0].id));
 }
 
 TEST_CASE("world rendering keeps Interactable stacking occurrence-owned across placements")
@@ -583,9 +1757,14 @@ TEST_CASE("world rendering keeps Interactable stacking occurrence-owned across p
             });
         REQUIRE(resolution);
 
-        auto snapshot =
-            PresentationProjector::project(project, world, state, &resolution.value().presentation);
+        StageOccurrences occurrences;
+        StageProjectionTransaction transaction{occurrences};
+        auto snapshot = PresentationProjector::prepare(
+            project, world, state, &resolution.value().presentation, nullptr, &transaction);
         REQUIRE(snapshot);
+        REQUIRE(transaction.candidate);
+        snapshot.value().publication.stages =
+            std::make_shared<const StageSnapshot>(transaction.candidate->snapshot());
 
         FakeWorldResources resources;
         resources.add_texture("image-main", 1, 64, 64);
@@ -594,28 +1773,40 @@ TEST_CASE("world rendering keeps Interactable stacking occurrence-owned across p
                                       .height = 64,
                                       .row_stride_bytes = 8,
                                       .occupancy_bits = std::vector<std::uint8_t>(512, 255)});
-        WorldPresentationBackend backend(resources);
-        REQUIRE(backend.reconcile(snapshot.value(), {1000.0f, 500.0f}));
+        StagePresentationBackend backend(resources);
+        REQUIRE(backend.reconcile(snapshot.value().publication, {1000.0f, 500.0f}));
         REQUIRE(backend.frame());
 
         std::vector<std::pair<std::string, float>> result;
-        for (const auto& draw : backend.frame()->draws) {
-            if (draw.family == WorldDrawFamily::Interactable && draw.sublayer == 0)
-                result.emplace_back(draw.stable_identity, draw.command.rect.x);
+        const auto& frame = *backend.frame();
+        for (const auto& output : frame.outputs) {
+            for (std::size_t i = 0; i < output.geometry.sprites.size(); ++i) {
+                const auto& draw = output.geometry.sprites[i];
+                const auto& stage = frame.snapshot->stages.front();
+                const auto node =
+                    std::ranges::find(stage.nodes, draw.node, &MountedStageNode::occurrence);
+                REQUIRE(node != stage.nodes.end());
+                const auto binding = frame.snapshot->semantic_bindings.find(node->key);
+                if (binding == frame.snapshot->semantic_bindings.end())
+                    continue;
+                if (const auto* entry = std::get_if<StageInteractableBinding>(&binding->second))
+                    result.emplace_back(entry->interactable.text(),
+                                        output.batch.commands()[i].rect.x);
+            }
         }
         return result;
     };
 
     const auto shared_placement = render_interactables(placement_independent_order_project(false));
     REQUIRE(shared_placement.size() == 2);
-    CHECK(shared_placement[0].first == "start/key-2/authored/key-2");
-    CHECK(shared_placement[1].first == "start/key/authored/key");
+    CHECK(shared_placement[0].first == "key-2");
+    CHECK(shared_placement[1].first == "key");
     CHECK(shared_placement[0].second == Catch::Approx(shared_placement[1].second));
 
     const auto moved_placement = render_interactables(placement_independent_order_project(true));
     REQUIRE(moved_placement.size() == 2);
-    CHECK(moved_placement[0].first == "start/key-2/authored/key-2");
-    CHECK(moved_placement[1].first == "start/key/authored/key");
+    CHECK(moved_placement[0].first == "key-2");
+    CHECK(moved_placement[1].first == "key");
     CHECK(moved_placement[0].second != Catch::Approx(moved_placement[1].second));
 }
 
@@ -623,9 +1814,12 @@ TEST_CASE("Interactable Material Application overrides reach the draw command")
 {
     FakeWorldResources resources;
     resources.add_texture("item", 4, 32, 32);
-    WorldPresentationBackend backend(resources);
+    resources.add_texture("noise", 30, 16, 16, MaterialTextureSampler::ClampLinear,
+                          "project:/assets/noise.png");
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
 
-    auto snapshot = base_snapshot();
+    auto snapshot = room_draft();
     const auto interactable = id<InteractableInstanceId>("key");
     const auto material = id<core::MaterialId>("item-material");
     const PresentationOwner owner = RoomPresentationOwner{id<RoomId>("atrium")};
@@ -640,22 +1834,23 @@ TEST_CASE("Interactable Material Application overrides reach the draw command")
                                       30,
                                       true,
                                       true});
-    snapshot.material_parameters.push_back(
-        {owner, InteractableMaterialOccurrence{interactable}, material, "u_amount",
+    snapshot.publication.material_parameters.push_back(
+        {owner, stage_interactable_material(snapshot.interactables.back()), material, "u_amount",
          compiled::MaterialParameterValue{0.5}, std::nullopt, MaterialClockPolicy::Gameplay});
 
-    REQUIRE(backend.reconcile(snapshot, {1000.0f, 500.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
     REQUIRE(backend.frame());
-    const auto* draw = find_draw(*backend.frame(), "key", 0);
+    const auto* draw = find_command(
+        *backend.frame(), stage_interactable_material(snapshot.interactables.back()).address);
     REQUIRE(draw);
-    REQUIRE(draw->command.material_texture_overrides.size() == 1);
-    CHECK(draw->command.material_texture_overrides.front().name == "s_noise");
-    CHECK(draw->command.material_texture_overrides.front().source == "project:/assets/noise.png");
+    REQUIRE(draw->material_texture_overrides.size() == 1);
+    CHECK(draw->material_texture_overrides.front().name == "s_noise");
+    CHECK(draw->material_texture_overrides.front().source == "project:/assets/noise.png");
 
     const auto rendered = std::ranges::find_if(
-        backend.frame()->base_batch.commands(),
+        backend.frame()->outputs.front().batch.commands(),
         [&](const QuadCommand& command) { return command.material.string() == material.text(); });
-    REQUIRE(rendered != backend.frame()->base_batch.commands().end());
+    REQUIRE(rendered != backend.frame()->outputs.front().batch.commands().end());
     REQUIRE(rendered->material_uniform_overrides.size() == 1);
     CHECK(rendered->material_uniform_overrides.front().name == "u_amount");
     CHECK(std::get<float>(rendered->material_uniform_overrides.front().value) ==
@@ -672,9 +1867,13 @@ TEST_CASE("Engine2D Material Applications reach background prop environment and 
     resources.add_texture("environment", 12, 64, 64);
     resources.add_texture("pose", 13, 80, 160);
     resources.add_texture("expression", 14, 80, 160);
-    WorldPresentationBackend backend(resources);
+    for (const auto* name : {"background-noise", "prop-noise", "environment-noise", "actor-noise"})
+        resources.add_texture(name, 30, 16, 16, MaterialTextureSampler::ClampLinear,
+                              "project:/assets/" + std::string(name) + ".png");
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
 
-    auto snapshot = base_snapshot();
+    auto snapshot = room_draft();
     const auto room = id<RoomId>("atrium");
     const PresentationOwner owner = RoomPresentationOwner{room};
     const auto background_material = id<core::MaterialId>("background-material");
@@ -693,7 +1892,6 @@ TEST_CASE("Engine2D Material Applications reach background prop environment and 
         .material_texture_overrides = {{"s_noise", "project:/assets/background-noise.png"}},
     };
 
-    const auto prop_instance = id<PresentationPropInstanceId>("room-6-atrium-prop-banner");
     snapshot.props.push_back(PresentationProp{
         .key = RoomPropPresentationKey{room, id<RoomPropId>("banner")},
         .owner = owner,
@@ -734,43 +1932,43 @@ TEST_CASE("Engine2D Material Applications reach background prop environment and 
         {"s_noise", "project:/assets/actor-noise.png"}};
     snapshot.actors.push_back(hero);
 
-    snapshot.material_parameters.push_back(
-        {owner, BackgroundMaterialOccurrence{}, background_material, "u_amount",
+    snapshot.publication.material_parameters.push_back(
+        {owner, stage_background_material(), background_material, "u_amount",
          compiled::MaterialParameterValue{0.1}, std::nullopt, MaterialClockPolicy::Gameplay});
-    snapshot.material_parameters.push_back(
-        {owner, PropMaterialOccurrence{prop_instance}, prop_material, "u_amount",
+    snapshot.publication.material_parameters.push_back(
+        {owner, stage_room_prop_material(room, id<RoomPropId>("banner")), prop_material, "u_amount",
          compiled::MaterialParameterValue{0.2}, std::nullopt, MaterialClockPolicy::Gameplay});
-    snapshot.material_parameters.push_back(
-        {owner, EnvironmentMaterialOccurrence{environment_instance}, environment_material,
-         "u_amount", compiled::MaterialParameterValue{0.3}, std::nullopt,
-         MaterialClockPolicy::Gameplay});
-    snapshot.material_parameters.push_back(
-        {owner, ActorMaterialOccurrence{hero.key, hero.layers.front().id}, actor_material,
-         "u_amount", compiled::MaterialParameterValue{0.4}, std::nullopt,
-         MaterialClockPolicy::Gameplay});
+    snapshot.publication.material_parameters.push_back(
+        {owner, stage_environment_material(environment_instance), environment_material, "u_amount",
+         compiled::MaterialParameterValue{0.3}, std::nullopt, MaterialClockPolicy::Gameplay});
+    snapshot.publication.material_parameters.push_back(
+        {owner, stage_actor_material(hero.key, hero.layers.front().id), actor_material, "u_amount",
+         compiled::MaterialParameterValue{0.4}, std::nullopt, MaterialClockPolicy::Gameplay});
 
-    REQUIRE(backend.reconcile(snapshot, {1000.0f, 500.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
     REQUIRE(backend.frame());
     const auto& frame = *backend.frame();
 
-    const auto check_draw = [&](std::string_view identity, std::uint8_t sublayer,
-                                std::string_view texture_source) {
-        const auto* draw = find_draw(frame, identity, sublayer);
+    const auto check_draw = [&](const StageNodeAddress& address, std::string_view texture_source) {
+        const auto* draw = find_command(frame, address);
         REQUIRE(draw != nullptr);
-        REQUIRE(draw->command.material_texture_overrides.size() == 1);
-        CHECK(draw->command.material_texture_overrides.front().source == texture_source);
+        REQUIRE(draw->material_texture_overrides.size() == 1);
+        CHECK(draw->material_texture_overrides.front().source == texture_source);
     };
-    check_draw("background", 1, "project:/assets/background-noise.png");
-    check_draw("room/atrium/banner", 0, "project:/assets/prop-noise.png");
-    check_draw("room/atrium/environment/fog", 0, "project:/assets/environment-noise.png");
-    check_draw("character/hero", 0, "project:/assets/actor-noise.png");
+    check_draw(stage_background_material().address, "project:/assets/background-noise.png");
+    check_draw(stage_prop_material(snapshot.props.front().key).address,
+               "project:/assets/prop-noise.png");
+    check_draw(stage_environment_material(environment_instance).address,
+               "project:/assets/environment-noise.png");
+    check_draw(stage_actor_layer_address(hero.key, hero.layers.front().id),
+               "project:/assets/actor-noise.png");
 
     const auto check_uniform = [&](const core::MaterialId& material, float expected) {
-        const auto rendered =
-            std::ranges::find_if(frame.base_batch.commands(), [&](const QuadCommand& command) {
+        const auto rendered = std::ranges::find_if(
+            frame.outputs.front().batch.commands(), [&](const QuadCommand& command) {
                 return command.material.string() == material.text();
             });
-        REQUIRE(rendered != frame.base_batch.commands().end());
+        REQUIRE(rendered != frame.outputs.front().batch.commands().end());
         REQUIRE(rendered->material_uniform_overrides.size() == 1);
         CHECK(rendered->material_uniform_overrides.front().name == "u_amount");
         CHECK(std::get<float>(rendered->material_uniform_overrides.front().value) ==
@@ -787,8 +1985,9 @@ TEST_CASE("desired playback policy selects rate and clock and reconstructs witho
     FakeWorldResources resources;
     resources.add_texture("rain-a", 21, 24, 32);
     resources.add_texture("rain-b", 22, 48, 32);
-    WorldPresentationBackend backend(resources);
-    auto snapshot = base_snapshot(1);
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    auto snapshot = room_draft(1);
     snapshot.environments.push_back(PresentationEnvironment{
         .instance = id<PresentationEnvironmentInstanceId>("rain"),
         .owner = RoomPresentationOwner{id<RoomId>("atrium")},
@@ -803,11 +2002,11 @@ TEST_CASE("desired playback policy selects rate and clock and reconstructs witho
         .material = id<core::MaterialId>("environment-material"),
         .clock = LayoutClockDomain::Gameplay,
     });
-    REQUIRE(backend.reconcile(snapshot, {640.0f, 360.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {640.0f, 360.0f}));
     RuntimeClockUpdate clock;
     backend.realize(clock);
     const auto texture = [&] {
-        return backend.frame()->base_world_composition_batch.commands().front().texture.handle;
+        return backend.frame()->outputs.front().batch.commands().front().texture.handle;
     };
     CHECK(texture() == 21);
     clock.gameplay_time += std::chrono::milliseconds{300};
@@ -820,25 +2019,25 @@ TEST_CASE("desired playback policy selects rate and clock and reconstructs witho
     backend.realize(clock);
     CHECK(texture() == 22);
     snapshot.environments.front().clock = LayoutClockDomain::UnscaledPresentation;
-    snapshot.revision = PresentationSnapshotRevision::from_number(2);
-    WorldPresentationBackend prepared(resources);
-    REQUIRE(prepared.reconcile(snapshot, {640.0f, 360.0f}));
-    prepared.preserve_animation_epochs_from(backend);
-    backend.swap_prepared(prepared);
+    snapshot.publication.revision = PresentationSnapshotRevision::from_number(2);
+    auto prepared = backend.prepare_replacement(
+        resources, lower_room_test(resources, occurrences, snapshot, {640, 360}), {640, 360});
+    REQUIRE(prepared);
+    backend.adopt_replacement(*prepared.value());
     backend.realize(clock);
     CHECK(texture() == 22);
-    snapshot.revision = PresentationSnapshotRevision::from_number(3);
-    REQUIRE(backend.reconcile(snapshot, {640.0f, 360.0f}));
+    snapshot.publication.revision = PresentationSnapshotRevision::from_number(3);
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {640.0f, 360.0f}));
     backend.realize(clock);
     CHECK(texture() == 22);
     backend.reset();
-    REQUIRE(backend.reconcile(snapshot, {640.0f, 360.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {640.0f, 360.0f}));
     backend.realize(clock);
     CHECK(texture() == 21);
     auto& selected = std::get<compiled::AnimationVisual>(*snapshot.environments.front().visual);
     selected.playback->repeat = MotionRepeat::Loop;
-    snapshot.revision = PresentationSnapshotRevision::from_number(4);
-    REQUIRE(backend.reconcile(snapshot, {640.0f, 360.0f}));
+    snapshot.publication.revision = PresentationSnapshotRevision::from_number(4);
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {640.0f, 360.0f}));
     backend.realize(clock);
     clock.unscaled_presentation_time += std::chrono::milliseconds{75};
     backend.realize(clock);
@@ -850,9 +2049,10 @@ TEST_CASE("raster Animation playback is occurrence-local and survives unrelated 
     FakeWorldResources resources;
     resources.add_texture("rain-a", 21, 24, 32);
     resources.add_texture("rain-b", 22, 48, 32);
-    WorldPresentationBackend backend(resources);
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
 
-    auto snapshot = base_snapshot(1);
+    auto snapshot = room_draft(1);
     const auto room = id<RoomId>("atrium");
     snapshot.environments.push_back(PresentationEnvironment{
         .instance = id<PresentationEnvironmentInstanceId>("rain"),
@@ -871,89 +2071,84 @@ TEST_CASE("raster Animation playback is occurrence-local and survives unrelated 
         .visible = true,
     });
 
-    REQUIRE(backend.reconcile(snapshot, {640.0f, 360.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {640.0f, 360.0f}));
     RuntimeClockUpdate clock;
     clock.gameplay_time = std::chrono::milliseconds{1000};
     clock.unscaled_presentation_time = std::chrono::milliseconds{2000};
     backend.realize(clock);
     REQUIRE(backend.frame());
-    REQUIRE(backend.frame()->base_world_composition_batch.commands().size() == 1);
-    CHECK(backend.frame()->base_world_composition_batch.commands().front().texture.handle == 21);
+    REQUIRE(backend.frame()->outputs.front().batch.commands().size() == 1);
+    CHECK(backend.frame()->outputs.front().batch.commands().front().texture.handle == 21);
 
     // Only the selected unscaled presentation clock advances this occurrence.
     clock.gameplay_time += std::chrono::milliseconds{500};
     backend.realize(clock);
-    CHECK(backend.frame()->base_world_composition_batch.commands().front().texture.handle == 21);
+    CHECK(backend.frame()->outputs.front().batch.commands().front().texture.handle == 21);
     clock.unscaled_presentation_time += std::chrono::milliseconds{75};
     backend.realize(clock);
-    CHECK(backend.frame()->base_world_composition_batch.commands().front().texture.handle == 22);
+    CHECK(backend.frame()->outputs.front().batch.commands().front().texture.handle == 22);
 
     SECTION("retained revisions with different motions advance independently")
     {
         std::get<compiled::AnimationVisual>(*snapshot.environments.front().visual).motion =
             id<AnimationMotionId>("splash");
-        snapshot.revision = PresentationSnapshotRevision::from_number(2);
-        REQUIRE(backend.reconcile(snapshot, {640.0f, 360.0f}));
+        snapshot.publication.revision = PresentationSnapshotRevision::from_number(2);
+        REQUIRE(publish_room(backend, resources, occurrences, snapshot, {640.0f, 360.0f}));
         backend.realize(clock);
-        CHECK(backend.frame()->base_world_composition_batch.commands().front().texture.handle ==
-              21);
+        CHECK(backend.frame()->outputs.front().batch.commands().front().texture.handle == 21);
         clock.unscaled_presentation_time += std::chrono::milliseconds{75};
         backend.realize(clock);
         REQUIRE(backend.frame(PresentationSnapshotRevision::from_number(1)));
         CHECK(backend.frame(PresentationSnapshotRevision::from_number(1))
-                  ->base_world_composition_batch.commands()
+                  ->outputs.front()
+                  .batch.commands()
                   .front()
                   .texture.handle == 21);
-        CHECK(backend.frame()->base_world_composition_batch.commands().front().texture.handle ==
-              22);
+        CHECK(backend.frame()->outputs.front().batch.commands().front().texture.handle == 22);
         clock.unscaled_presentation_time += std::chrono::milliseconds{25};
         backend.realize(clock);
-        CHECK(backend.frame()->base_world_composition_batch.commands().front().texture.handle ==
-              22);
+        CHECK(backend.frame()->outputs.front().batch.commands().front().texture.handle == 22);
         std::get<compiled::AnimationVisual>(*snapshot.environments.front().visual).motion.reset();
-        snapshot.revision = PresentationSnapshotRevision::from_number(3);
-        REQUIRE(backend.reconcile(snapshot, {640.0f, 360.0f}));
+        snapshot.publication.revision = PresentationSnapshotRevision::from_number(3);
+        REQUIRE(publish_room(backend, resources, occurrences, snapshot, {640.0f, 360.0f}));
         backend.realize(clock);
-        CHECK(backend.frame()->base_world_composition_batch.commands().front().texture.handle ==
-              21);
+        CHECK(backend.frame()->outputs.front().batch.commands().front().texture.handle == 21);
         clock.unscaled_presentation_time += std::chrono::milliseconds{75};
         backend.realize(clock);
-        CHECK(backend.frame()->base_world_composition_batch.commands().front().texture.handle ==
-              22);
+        CHECK(backend.frame()->outputs.front().batch.commands().front().texture.handle == 22);
     }
     SECTION("prepared publication preserves compatible Animation epochs")
     {
-        WorldPresentationBackend prepared(resources);
-        snapshot.revision = PresentationSnapshotRevision::from_number(2);
-        REQUIRE(prepared.reconcile(snapshot, {640.0f, 360.0f}));
-        const auto& draw = backend.frame()->draws.front();
-        const WorldVisualOccurrence occurrence{draw.family, draw.stable_identity, draw.sublayer};
-        REQUIRE(backend.control_motion(occurrence, PauseMotion{}, clock));
-        prepared.preserve_animation_epochs_from(backend);
-        backend.swap_prepared(prepared);
+        snapshot.publication.revision = PresentationSnapshotRevision::from_number(2);
+        const auto occurrence = backend.frame()->sprites.begin()->first;
+        StageTransitionBackend transitions(backend);
+        REQUIRE(transitions.control_motion(occurrence, StageMotionPause{}, clock));
+        auto prepared = backend.prepare_replacement(
+            resources, lower_room_test(resources, occurrences, snapshot, {640, 360}), {640, 360});
+        REQUIRE(prepared);
+        backend.adopt_replacement(*prepared.value());
         CHECK(backend.motion_position(occurrence, clock).value().paused);
         clock.unscaled_presentation_time += std::chrono::milliseconds{25};
         backend.realize(clock);
-        CHECK(backend.frame()->base_world_composition_batch.commands().front().texture.handle ==
-              22);
+        CHECK(backend.frame()->outputs.front().batch.commands().front().texture.handle == 22);
     }
     SECTION("resize preserves paused playback and independent retained revisions")
     {
-        const auto draw = backend.frame()->draws.front();
-        const WorldVisualOccurrence occurrence{draw.family, draw.stable_identity, draw.sublayer};
-        REQUIRE(backend.control_motion(occurrence, PauseMotion{}, clock));
-        REQUIRE(backend.control_motion(occurrence, SeekMotionTime{90}, clock));
+        const auto occurrence = backend.frame()->sprites.begin()->first;
+        StageTransitionBackend transitions(backend);
+        REQUIRE(transitions.control_motion(occurrence, StageMotionPause{}, clock));
+        REQUIRE(transitions.control_motion(occurrence, StageMotionSeekTime{90}, clock));
         std::get<compiled::AnimationVisual>(*snapshot.environments.front().visual).motion =
             id<AnimationMotionId>("splash");
-        snapshot.revision = PresentationSnapshotRevision::from_number(2);
-        REQUIRE(backend.reconcile(snapshot, {640.0f, 360.0f}));
+        snapshot.publication.revision = PresentationSnapshotRevision::from_number(2);
+        REQUIRE(publish_room(backend, resources, occurrences, snapshot, {640.0f, 360.0f}));
         backend.realize(clock);
-        REQUIRE(backend.control_motion(occurrence, PauseMotion{}, clock));
-        REQUIRE(backend.control_motion(occurrence, SeekMotionTime{20}, clock));
+        REQUIRE(transitions.control_motion(occurrence, StageMotionPause{}, clock));
+        REQUIRE(transitions.control_motion(occurrence, StageMotionSeekTime{20}, clock));
         SECTION("successful rebuild")
         {
             REQUIRE(backend.resize({320.0f, 180.0f}));
-            CHECK(backend.viewport().width == Catch::Approx(320));
+            CHECK(backend.frame()->viewport.width == Catch::Approx(320));
         }
         SECTION("failure after rebuilding a predecessor leaves all revisions intact")
         {
@@ -961,14 +2156,19 @@ TEST_CASE("raster Animation playback is occurrence-local and survives unrelated 
             failing.instance = id<PresentationEnvironmentInstanceId>("failing");
             failing.visual = compiled::ImageVisual{id<AssetId>("rain-a")};
             snapshot.environments.push_back(std::move(failing));
-            snapshot.revision = PresentationSnapshotRevision::from_number(3);
-            REQUIRE(backend.reconcile(snapshot, {640.0f, 360.0f}));
+            snapshot.publication.revision = PresentationSnapshotRevision::from_number(3);
+            REQUIRE(publish_room(backend, resources, occurrences, snapshot, {640.0f, 360.0f}));
             const auto generation = backend.generation();
-            resources.fail_asset("rain-a");
-            REQUIRE_FALSE(backend.resize({320.0f, 180.0f}));
+            REQUIRE_FALSE(
+                backend.resize({320.0f, 180.0f}, false, [](const RealizedStageFrame& frame) {
+                    if (frame.sprites.size() > 1)
+                        return Result<void, Diagnostics>::failure(
+                            {{.code = "test.resize_rejected", .message = "late resize rejection"}});
+                    return Result<void, Diagnostics>::success();
+                }));
             CHECK(backend.generation() == generation);
-            CHECK(backend.viewport().width == Catch::Approx(640));
-            CHECK(backend.frame()->revision == snapshot.revision);
+            CHECK(backend.frame()->viewport.width == Catch::Approx(640));
+            CHECK(backend.revision().value() == snapshot.publication.revision);
             REQUIRE(backend.frame(PresentationSnapshotRevision::from_number(2)));
         }
         clock.unscaled_presentation_time += std::chrono::milliseconds{300};
@@ -981,70 +2181,69 @@ TEST_CASE("raster Animation playback is occurrence-local and survives unrelated 
     }
     SECTION("transient controls survive compatible publications but not reconstruction")
     {
-        const auto& draw = backend.frame()->draws.front();
-        const WorldVisualOccurrence occurrence{draw.family, draw.stable_identity, draw.sublayer};
+        const auto occurrence = backend.frame()->sprites.begin()->first;
+        StageTransitionBackend transitions(backend);
         const auto semantic_visual =
-            backend.snapshot(snapshot.revision)->environments.front().visual;
-        REQUIRE(backend.control_motion(occurrence, PauseMotion{}, clock));
+            backend.frame()->sprites.find(occurrence)->second.visual.source;
+        REQUIRE(transitions.control_motion(occurrence, StageMotionPause{}, clock));
         clock.unscaled_presentation_time += std::chrono::milliseconds{300};
         backend.realize(clock);
         CHECK(backend.motion_position(occurrence, clock).value().frame_index == 1);
-        snapshot.revision = PresentationSnapshotRevision::from_number(2);
-        REQUIRE(backend.reconcile(snapshot, {640.0f, 360.0f}));
+        snapshot.publication.revision = PresentationSnapshotRevision::from_number(2);
+        REQUIRE(publish_room(backend, resources, occurrences, snapshot, {640.0f, 360.0f}));
         CHECK(backend.motion_position(occurrence, clock).value().paused);
-        REQUIRE(backend.control_motion(occurrence, SeekMotionTime{20}, clock));
+        REQUIRE(transitions.control_motion(occurrence, StageMotionSeekTime{20}, clock));
         CHECK(backend.motion_position(occurrence, clock).value().time_ms == Catch::Approx(20));
-        CHECK(backend.snapshot(snapshot.revision)->environments.front().visual == semantic_visual);
-        REQUIRE(backend.control_motion(occurrence, SeekMotionFrame{0}, clock));
+        CHECK(backend.frame()->sprites.find(occurrence)->second.visual.source == semantic_visual);
+        REQUIRE(transitions.control_motion(occurrence, StageMotionSeekFrame{0}, clock));
         backend.realize(clock);
-        CHECK(backend.frame()->base_world_composition_batch.commands().front().texture.handle ==
-              21);
-        REQUIRE_FALSE(backend.control_motion(occurrence, SeekMotionFrame{2}, clock));
+        CHECK(backend.frame()->outputs.front().batch.commands().front().texture.handle == 21);
+        REQUIRE_FALSE(transitions.control_motion(occurrence, StageMotionSeekFrame{2}, clock));
         CHECK(backend.motion_position(occurrence, clock).value().frame_index == 0);
-        REQUIRE_FALSE(backend.control_motion(occurrence, SeekMotionTime{-1}, clock));
-        REQUIRE(backend.control_motion(occurrence, ResumeMotion{}, clock));
+        REQUIRE_FALSE(transitions.control_motion(occurrence, StageMotionSeekTime{-1}, clock));
+        REQUIRE(transitions.control_motion(occurrence, StageMotionResume{}, clock));
         clock.unscaled_presentation_time += std::chrono::milliseconds{75};
         backend.realize(clock);
         CHECK(backend.motion_position(occurrence, clock).value().frame_index == 1);
-        REQUIRE(backend.control_motion(occurrence, RestartMotion{}, clock));
+        REQUIRE(transitions.control_motion(occurrence, StageMotionRestart{}, clock));
         CHECK(backend.motion_position(occurrence, clock).value().frame_index == 0);
-        REQUIRE(backend.control_motion(occurrence, PauseMotion{}, clock));
+        REQUIRE(transitions.control_motion(occurrence, StageMotionPause{}, clock));
         backend.reset();
-        snapshot.revision = PresentationSnapshotRevision::from_number(3);
-        REQUIRE(backend.reconcile(snapshot, {640.0f, 360.0f}));
+        snapshot.publication.revision = PresentationSnapshotRevision::from_number(3);
+        REQUIRE(publish_room(backend, resources, occurrences, snapshot, {640.0f, 360.0f}));
         backend.realize(clock);
         CHECK_FALSE(backend.motion_position(occurrence, clock).value().paused);
         CHECK(backend.motion_position(occurrence, clock).value().frame_index == 0);
-        REQUIRE_FALSE(
-            backend.control_motion({occurrence.family, "missing", 0}, PauseMotion{}, clock));
+        REQUIRE_FALSE(transitions.control_motion({StageOccurrenceId::from_number(99999), 0},
+                                                 StageMotionPause{}, clock));
     }
     SECTION("visibility does not dispose playback or paused seek anchors")
     {
-        const auto draw = backend.frame()->draws.front();
-        const WorldVisualOccurrence occurrence{draw.family, draw.stable_identity, draw.sublayer};
+        const auto occurrence = backend.frame()->sprites.begin()->first;
+        StageTransitionBackend transitions(backend);
         bool paused = false;
         SECTION("playing") {}
         SECTION("paused and sought")
         {
             paused = true;
-            REQUIRE(backend.control_motion(occurrence, PauseMotion{}, clock));
-            REQUIRE(backend.control_motion(occurrence, SeekMotionTime{90}, clock));
+            REQUIRE(transitions.control_motion(occurrence, StageMotionPause{}, clock));
+            REQUIRE(transitions.control_motion(occurrence, StageMotionSeekTime{90}, clock));
         }
         snapshot.environments.front().visible = false;
-        snapshot.revision = PresentationSnapshotRevision::from_number(2);
-        REQUIRE(backend.reconcile(snapshot, {640.0f, 360.0f}));
+        snapshot.publication.revision = PresentationSnapshotRevision::from_number(2);
+        REQUIRE(publish_room(backend, resources, occurrences, snapshot, {640.0f, 360.0f}));
         backend.retain_only({});
         clock.unscaled_presentation_time += std::chrono::milliseconds{25};
         backend.realize(clock);
-        CHECK(backend.frame()->base_batch.commands().empty());
-        snapshot.revision = PresentationSnapshotRevision::from_number(3);
-        WorldPresentationBackend prepared(resources);
-        REQUIRE(prepared.reconcile(snapshot, {640.0f, 360.0f}));
-        prepared.preserve_animation_epochs_from(backend);
-        backend.swap_prepared(prepared);
+        CHECK(backend.frame()->outputs.front().batch.commands().empty());
+        snapshot.publication.revision = PresentationSnapshotRevision::from_number(3);
+        auto prepared = backend.prepare_replacement(
+            resources, lower_room_test(resources, occurrences, snapshot, {640, 360}), {640, 360});
+        REQUIRE(prepared);
+        backend.adopt_replacement(*prepared.value());
         snapshot.environments.front().visible = true;
-        snapshot.revision = PresentationSnapshotRevision::from_number(4);
-        REQUIRE(backend.reconcile(snapshot, {640.0f, 360.0f}));
+        snapshot.publication.revision = PresentationSnapshotRevision::from_number(4);
+        REQUIRE(publish_room(backend, resources, occurrences, snapshot, {640.0f, 360.0f}));
         backend.realize(clock);
         const auto position = backend.motion_position(occurrence, clock);
         REQUIRE(position);
@@ -1053,25 +2252,24 @@ TEST_CASE("raster Animation playback is occurrence-local and survives unrelated 
     }
     SECTION("static Visual controls fail explicitly")
     {
-        const auto& draw = backend.frame()->draws.front();
-        const WorldVisualOccurrence occurrence{draw.family, draw.stable_identity, draw.sublayer};
+        const auto occurrence = backend.frame()->sprites.begin()->first;
+        StageTransitionBackend transitions(backend);
         snapshot.environments.front().visual = compiled::ImageVisual{id<AssetId>("rain-a")};
-        snapshot.revision = PresentationSnapshotRevision::from_number(2);
-        REQUIRE(backend.reconcile(snapshot, {640.0f, 360.0f}));
-        const auto result = backend.control_motion(occurrence, SeekMotionFrame{0}, clock);
+        snapshot.publication.revision = PresentationSnapshotRevision::from_number(2);
+        REQUIRE(publish_room(backend, resources, occurrences, snapshot, {640.0f, 360.0f}));
+        const auto result = transitions.control_motion(occurrence, StageMotionSeekFrame{0}, clock);
         REQUIRE_FALSE(result);
-        CHECK(result.error() == MotionControlError::Unsupported);
+        CHECK(result.error() == StageMotionControlError::Unsupported);
     }
     SECTION("ordinary republication and reconstruction")
     {
         // An unrelated snapshot publication keeps the stable occurrence epoch and therefore its
         // phase.
-        snapshot.revision = PresentationSnapshotRevision::from_number(2);
-        REQUIRE(backend.reconcile(snapshot, {640.0f, 360.0f}));
+        snapshot.publication.revision = PresentationSnapshotRevision::from_number(2);
+        REQUIRE(publish_room(backend, resources, occurrences, snapshot, {640.0f, 360.0f}));
         clock.unscaled_presentation_time += std::chrono::milliseconds{25};
         backend.realize(clock);
-        CHECK(backend.frame()->base_world_composition_batch.commands().front().texture.handle ==
-              22);
+        CHECK(backend.frame()->outputs.front().batch.commands().front().texture.handle == 22);
 
         // A second occurrence sharing the same Animation starts from its own local epoch.
         auto second = snapshot.environments.front();
@@ -1079,22 +2277,22 @@ TEST_CASE("raster Animation playback is occurrence-local and survives unrelated 
         second.stop_key = id<PresentationEnvironmentStopKey>("rain-second-stop");
         second.order = 1;
         snapshot.environments.push_back(std::move(second));
-        snapshot.revision = PresentationSnapshotRevision::from_number(3);
-        REQUIRE(backend.reconcile(snapshot, {640.0f, 360.0f}));
+        snapshot.publication.revision = PresentationSnapshotRevision::from_number(3);
+        REQUIRE(publish_room(backend, resources, occurrences, snapshot, {640.0f, 360.0f}));
         clock.unscaled_presentation_time += std::chrono::milliseconds{25};
         backend.realize(clock);
-        REQUIRE(backend.frame()->base_world_composition_batch.commands().size() == 2);
-        CHECK(backend.frame()->base_world_composition_batch.commands()[0].texture.handle == 22);
-        CHECK(backend.frame()->base_world_composition_batch.commands()[1].texture.handle == 21);
+        REQUIRE(backend.frame()->outputs.front().batch.commands().size() == 2);
+        CHECK(backend.frame()->outputs.front().batch.commands()[0].texture.handle == 22);
+        CHECK(backend.frame()->outputs.front().batch.commands()[1].texture.handle == 21);
 
         // Reconstruction is intentionally a fresh playback realization.
         backend.reset();
-        snapshot.revision = PresentationSnapshotRevision::from_number(4);
-        REQUIRE(backend.reconcile(snapshot, {640.0f, 360.0f}));
+        snapshot.publication.revision = PresentationSnapshotRevision::from_number(4);
+        REQUIRE(publish_room(backend, resources, occurrences, snapshot, {640.0f, 360.0f}));
         backend.realize(clock);
-        REQUIRE(backend.frame()->base_world_composition_batch.commands().size() == 2);
-        CHECK(backend.frame()->base_world_composition_batch.commands()[0].texture.handle == 21);
-        CHECK(backend.frame()->base_world_composition_batch.commands()[1].texture.handle == 21);
+        REQUIRE(backend.frame()->outputs.front().batch.commands().size() == 2);
+        CHECK(backend.frame()->outputs.front().batch.commands()[0].texture.handle == 21);
+        CHECK(backend.frame()->outputs.front().batch.commands()[1].texture.handle == 21);
     }
 }
 
@@ -1103,9 +2301,10 @@ TEST_CASE("world reconciliation is failure atomic and identical snapshots do no 
     FakeWorldResources resources;
     resources.add_texture("prop", 3, 40, 40);
     resources.add_texture("missing", 4, 40, 40);
-    WorldPresentationBackend backend(resources);
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
 
-    auto snapshot = base_snapshot(1);
+    auto snapshot = room_draft(1);
     snapshot.props.push_back({ScopedPropPresentationKey{id<PresentationPropInstanceId>("prop")},
                               SessionPresentationOwner{PresentationSessionId::from_number(1)},
                               std::nullopt,
@@ -1118,72 +2317,74 @@ TEST_CASE("world reconciliation is failure atomic and identical snapshots do no 
                               PresentationPlane::WorldContent,
                               0,
                               true});
-    auto first = backend.reconcile(snapshot, {1000.0f, 500.0f});
+    auto first = publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f});
     REQUIRE(first);
     REQUIRE(first.value());
     REQUIRE(backend.frame());
     const auto first_generation = backend.generation();
     const auto first_calls = resources.resolve_calls;
-    const auto first_identity = backend.frame()->draws.front().stable_identity;
+    const auto first_identity = backend.frame()->sprites.begin()->first;
 
-    auto identical = backend.reconcile(snapshot, {1000.0f, 500.0f});
+    auto identical = publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f});
     REQUIRE(identical);
     CHECK_FALSE(identical.value());
     CHECK(backend.generation() == first_generation);
     CHECK(resources.resolve_calls == first_calls);
 
     auto failed = snapshot;
-    failed.revision = PresentationSnapshotRevision::from_number(2);
+    failed.publication.revision = PresentationSnapshotRevision::from_number(2);
     failed.props.front().asset = id<AssetId>("missing");
     resources.fail_asset("missing");
-    auto result = backend.reconcile(failed, {1000.0f, 500.0f});
+    auto result = publish_room(backend, resources, occurrences, failed, {1000.0f, 500.0f});
     REQUIRE_FALSE(result);
     CHECK(backend.generation() == first_generation);
     REQUIRE(backend.frame());
-    CHECK(backend.frame()->revision.number() == 1);
-    CHECK(backend.frame()->draws.front().stable_identity == first_identity);
+    CHECK(backend.revision().value().number() == 1);
+    CHECK(backend.frame()->sprites.begin()->first == first_identity);
 
     auto resized = backend.resize({500.0f, 250.0f});
     REQUIRE(resized);
     REQUIRE(resized.value());
     CHECK(backend.generation() == first_generation + 1);
-    CHECK(backend.frame()->draws.front().command.rect.width == Catch::Approx(100.0f));
+    CHECK(backend.frame()->outputs.front().batch.commands().front().rect.width ==
+          Catch::Approx(100.0f));
 }
 
 TEST_CASE("world backend can roll back a rejected target revision")
 {
     FakeWorldResources resources;
-    WorldPresentationBackend backend(resources);
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
 
-    auto source = base_snapshot(1);
+    auto source = room_draft(1);
     source.background = PresentationBackground{.asset = std::nullopt,
                                                .color = std::string{"#102030"},
                                                .fit = compiled::BackgroundFit::Cover,
                                                .material = std::nullopt};
-    auto target = base_snapshot(2);
+    auto target = room_draft(2);
     target.background = PresentationBackground{.asset = std::nullopt,
                                                .color = std::string{"#405060"},
                                                .fit = compiled::BackgroundFit::Cover,
                                                .material = std::nullopt};
 
-    REQUIRE(backend.reconcile(source, {1000.0f, 500.0f}));
-    REQUIRE(backend.reconcile(target, {1000.0f, 500.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, source, {1000.0f, 500.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, target, {1000.0f, 500.0f}));
     REQUIRE(backend.frame());
-    CHECK(backend.frame()->revision.number() == 2);
+    CHECK(backend.revision().value().number() == 2);
 
-    backend.discard_revision(PresentationSnapshotRevision::from_number(2));
-    CHECK_FALSE(backend.frame());
     REQUIRE(backend.restore_revision(PresentationSnapshotRevision::from_number(1)));
+    backend.retain_only({});
     REQUIRE(backend.frame());
-    CHECK(backend.frame()->revision.number() == 1);
+    CHECK(backend.revision().value().number() == 1);
     CHECK(backend.frame(PresentationSnapshotRevision::from_number(2)) == nullptr);
 }
 
 TEST_CASE("reconstructible environment loops restart from phase zero after backend reset")
 {
     FakeWorldResources resources;
-    WorldPresentationBackend backend(resources);
-    auto snapshot = base_snapshot(1);
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    auto snapshot = room_draft(1);
     snapshot.environments.push_back(
         {id<PresentationEnvironmentInstanceId>("rain-loop"),
          SessionPresentationOwner{PresentationSessionId::from_number(1)},
@@ -1202,36 +2403,39 @@ TEST_CASE("reconstructible environment loops restart from phase zero after backe
          1.0,
          true});
 
-    REQUIRE(backend.reconcile(snapshot, {1000.0f, 500.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
     RuntimeClockUpdate clock;
     clock.gameplay_time = std::chrono::seconds{5};
     clock.unscaled_presentation_time = std::chrono::seconds{5};
     backend.realize(clock);
     REQUIRE(backend.frame());
-    REQUIRE(backend.frame()->batch.commands().size() == 1);
-    CHECK(backend.frame()->world_composition_batch.commands().empty());
-    REQUIRE(backend.frame()->world_overlay_batches.size() == 1);
-    CHECK(backend.frame()->world_overlay_batches.front().order == 0);
-    REQUIRE(backend.frame()->world_overlay_batches.front().batch.commands().size() == 1);
-    CHECK(backend.frame()->batch.commands().front().uv.x == Catch::Approx(0.0f));
-    REQUIRE(backend.frame()->batch.commands().front().time_seconds);
-    CHECK(*backend.frame()->batch.commands().front().time_seconds == Catch::Approx(0.0f));
+    REQUIRE(backend.frame()->outputs.front().batch.commands().size() == 1);
+    REQUIRE(backend.frame()->outputs.front().geometry.sprites.size() == 1);
+    CHECK(backend.frame()->outputs.front().geometry.sprites.front().canvas.plane ==
+          PresentationPlane::WorldOverlay);
+    CHECK(backend.frame()->outputs.front().geometry.sprites.front().canvas.painter_order == 0);
+    CHECK(backend.frame()->outputs.front().batch.commands().front().uv.x == Catch::Approx(0.0f));
+    REQUIRE(backend.frame()->outputs.front().batch.commands().front().time_seconds);
+    CHECK(*backend.frame()->outputs.front().batch.commands().front().time_seconds ==
+          Catch::Approx(0.0f));
 
     clock.gameplay_time = std::chrono::seconds{6};
     clock.unscaled_presentation_time = std::chrono::seconds{6};
     backend.realize(clock);
     REQUIRE(backend.frame());
-    CHECK(backend.frame()->batch.commands().front().uv.x == Catch::Approx(0.25f));
-    CHECK(*backend.frame()->batch.commands().front().time_seconds == Catch::Approx(1.0f));
+    CHECK(backend.frame()->outputs.front().batch.commands().front().uv.x == Catch::Approx(0.25f));
+    CHECK(*backend.frame()->outputs.front().batch.commands().front().time_seconds ==
+          Catch::Approx(1.0f));
 
     backend.reset();
-    REQUIRE(backend.reconcile(snapshot, {1000.0f, 500.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
     clock.gameplay_time = std::chrono::seconds{11};
     clock.unscaled_presentation_time = std::chrono::seconds{11};
     backend.realize(clock);
     REQUIRE(backend.frame());
-    CHECK(backend.frame()->batch.commands().front().uv.x == Catch::Approx(0.0f));
-    CHECK(*backend.frame()->batch.commands().front().time_seconds == Catch::Approx(0.0f));
+    CHECK(backend.frame()->outputs.front().batch.commands().front().uv.x == Catch::Approx(0.0f));
+    CHECK(*backend.frame()->outputs.front().batch.commands().front().time_seconds ==
+          Catch::Approx(0.0f));
 }
 
 TEST_CASE("Character Visual layers retain independent phase while choreography overrides content")
@@ -1241,30 +2445,32 @@ TEST_CASE("Character Visual layers retain independent phase while choreography o
     resources.add_texture("expression", 2, 640, 960);
     resources.add_texture("rain-a", 21, 16, 16);
     resources.add_texture("rain-b", 22, 32, 32);
-    WorldPresentationBackend backend(resources);
-    auto snapshot = base_snapshot(1);
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    auto snapshot = room_draft(1);
     auto value = actor(ActorPresentationKey{CharacterActorKey{id<CharacterId>("hero")}});
     const compiled::Visual animated =
         compiled::AnimationVisual{id<AnimationId>("rain-animation"), std::nullopt};
     value.layers[0].visual = animated;
     snapshot.actors.push_back(value);
-    REQUIRE(backend.reconcile(snapshot, {1000.0f, 500.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
     RuntimeClockUpdate clock;
     backend.realize(clock);
-    CHECK(backend.frame()->batch.commands()[0].texture.handle == 21);
-    const auto original_bounds = backend.frame()->batch.commands()[0].rect;
+    CHECK(backend.frame()->outputs.front().batch.commands()[0].texture.handle == 21);
+    const auto original_bounds = backend.frame()->outputs.front().batch.commands()[0].rect;
     clock.gameplay_time = std::chrono::milliseconds{60};
     backend.realize(clock);
-    CHECK(backend.frame()->batch.commands()[0].texture.handle == 22);
-    CHECK(backend.frame()->batch.commands()[1].texture.handle == 2);
-    snapshot.revision = PresentationSnapshotRevision::from_number(2);
+    CHECK(backend.frame()->outputs.front().batch.commands()[0].texture.handle == 22);
+    CHECK(backend.frame()->outputs.front().batch.commands()[1].texture.handle == 2);
+    snapshot.publication.revision = PresentationSnapshotRevision::from_number(2);
     snapshot.actors[0].layers[1].visual = animated;
-    REQUIRE(backend.reconcile(snapshot, {1000.0f, 500.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
     backend.realize(clock);
-    CHECK(backend.frame()->batch.commands()[0].texture.handle == 22);
-    CHECK(backend.frame()->batch.commands()[1].texture.handle == 21);
-    CHECK(backend.frame()->batch.commands()[0].rect.width == original_bounds.width);
-    CHECK(backend.frame()->batch.commands()[0].rect.height == original_bounds.height);
+    CHECK(backend.frame()->outputs.front().batch.commands()[0].texture.handle == 22);
+    CHECK(backend.frame()->outputs.front().batch.commands()[1].texture.handle == 21);
+    CHECK(backend.frame()->outputs.front().batch.commands()[0].rect.width == original_bounds.width);
+    CHECK(backend.frame()->outputs.front().batch.commands()[0].rect.height ==
+          original_bounds.height);
 
     compiled::CharacterAnimationLayerFrame patch{
         .layer_id = id<CharacterPresentationLayerId>("body"), .visual = {true, animated}};
@@ -1273,19 +2479,19 @@ TEST_CASE("Character Visual layers retain independent phase while choreography o
     snapshot.actors[0].automatic_animations.speaking =
         compiled::CharacterAutomaticSpeaking{id<CharacterAnimationClipId>("speaking"), "body"};
     snapshot.actors[0].speaking = true;
-    snapshot.revision = PresentationSnapshotRevision::from_number(3);
-    REQUIRE(backend.reconcile(snapshot, {1000.0f, 500.0f}));
+    snapshot.publication.revision = PresentationSnapshotRevision::from_number(3);
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
     backend.realize(clock);
-    CHECK(backend.frame()->batch.commands()[0].texture.handle == 21);
+    CHECK(backend.frame()->outputs.front().batch.commands()[0].texture.handle == 21);
     clock.gameplay_time += std::chrono::milliseconds{60};
     backend.realize(clock);
-    CHECK(backend.frame()->batch.commands()[0].texture.handle == 22);
-    CHECK(backend.frame()->batch.commands()[1].texture.handle == 22);
+    CHECK(backend.frame()->outputs.front().batch.commands()[0].texture.handle == 22);
+    CHECK(backend.frame()->outputs.front().batch.commands()[1].texture.handle == 22);
     backend.reset();
-    REQUIRE(backend.reconcile(snapshot, {1000.0f, 500.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
     backend.realize(clock);
-    CHECK(backend.frame()->batch.commands()[0].texture.handle == 21);
-    CHECK(backend.frame()->batch.commands()[1].texture.handle == 21);
+    CHECK(backend.frame()->outputs.front().batch.commands()[0].texture.handle == 21);
+    CHECK(backend.frame()->outputs.front().batch.commands()[1].texture.handle == 21);
 }
 
 TEST_CASE("automatic speaking and blink animation phase is disposable and reconstructible")
@@ -1293,8 +2499,9 @@ TEST_CASE("automatic speaking and blink animation phase is disposable and recons
     FakeWorldResources resources;
     resources.add_texture("pose", 1, 640, 960);
     resources.add_texture("expression", 2, 640, 960);
-    WorldPresentationBackend backend(resources);
-    auto snapshot = base_snapshot(1);
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    auto snapshot = room_draft(1);
     auto value = actor(ActorPresentationKey{CharacterActorKey{id<CharacterId>("hero")}});
     value.animation_clips = {
         {id<CharacterAnimationClipId>("speaking"),
@@ -1339,110 +2546,101 @@ TEST_CASE("automatic speaking and blink animation phase is disposable and recons
     value.speaking = true;
     snapshot.actors.push_back(value);
 
-    REQUIRE(backend.reconcile(snapshot, {1000.0f, 500.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
     RuntimeClockUpdate clock;
     clock.gameplay_time = std::chrono::milliseconds{1000};
     backend.realize(clock);
     REQUIRE(backend.frame());
-    REQUIRE(backend.frame()->batch.commands().size() == 2);
-    CHECK(backend.frame()->batch.commands()[1].material.value() == "mouth-open");
+    REQUIRE(backend.frame()->outputs.front().batch.commands().size() == 2);
+    CHECK(backend.frame()->outputs.front().batch.commands()[1].material.value() == "mouth-open");
 
     clock.gameplay_time += std::chrono::milliseconds{60};
     backend.realize(clock);
-    CHECK(backend.frame()->batch.commands()[1].material.value() == "mouth-closed");
+    CHECK(backend.frame()->outputs.front().batch.commands()[1].material.value() == "mouth-closed");
 
     backend.reset();
-    REQUIRE(backend.reconcile(snapshot, {1000.0f, 500.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
     clock.gameplay_time += std::chrono::seconds{10};
     backend.realize(clock);
-    CHECK(backend.frame()->batch.commands()[1].material.value() == "mouth-open");
+    CHECK(backend.frame()->outputs.front().batch.commands()[1].material.value() == "mouth-open");
 
     snapshot.actors.front().speaking = false;
     backend.reset();
-    REQUIRE(backend.reconcile(snapshot, {1000.0f, 500.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
     clock.gameplay_time += std::chrono::seconds{10};
     backend.realize(clock);
-    CHECK(backend.frame()->batch.commands()[1].material.value() == "expression-material");
+    CHECK(backend.frame()->outputs.front().batch.commands()[1].material.value() ==
+          "expression-material");
     clock.gameplay_time += std::chrono::milliseconds{100};
     backend.realize(clock);
-    CHECK(backend.frame()->batch.commands()[1].material.value() == "eyes-closed");
+    CHECK(backend.frame()->outputs.front().batch.commands()[1].material.value() == "eyes-closed");
 }
 
 TEST_CASE("world transition composition contains only world presentation draws")
 {
     FakeWorldResources resources;
-    WorldPresentationBackend backend(resources);
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
 
-    auto snapshot = base_snapshot();
+    auto snapshot = room_draft();
     snapshot.background = PresentationBackground{.asset = std::nullopt,
                                                  .color = std::string{"#204060"},
                                                  .fit = compiled::BackgroundFit::Cover,
                                                  .material = std::nullopt};
-    REQUIRE(backend.reconcile(snapshot, {1000.0f, 500.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
     REQUIRE(backend.frame());
-    REQUIRE(backend.frame()->batch.commands().size() == 1);
-    REQUIRE(backend.frame()->world_composition_batch.commands().size() == 1);
-    CHECK(backend.frame()->game_ui_underlay_batch.commands().empty());
-    CHECK(backend.frame()->world_composition_batch.commands().front().layer ==
-          GameLayer::Background);
+    REQUIRE(backend.frame()->outputs.front().batch.commands().size() == 1);
+    REQUIRE(backend.frame()->outputs.front().geometry.sprites.size() == 1);
+    CHECK(backend.frame()->outputs.front().geometry.sprites.front().canvas.plane ==
+          PresentationPlane::WorldBackground);
 }
 
 TEST_CASE("hotspot overlays reuse the prepared owner geometry and update transiently")
 {
     FakeWorldResources resources;
     resources.add_texture("room-image", 17, 1600, 900);
-    WorldPresentationBackend backend(resources);
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
 
-    auto snapshot = base_snapshot();
+    auto snapshot = room_draft();
     snapshot.background = PresentationBackground{.asset = id<AssetId>("room-image"),
                                                  .color = std::nullopt,
                                                  .fit = compiled::BackgroundFit::Cover,
                                                  .material = std::nullopt};
     const compiled::HotspotRef hotspot_ref =
         compiled::RoomHotspotRef{id<RoomId>("room"), id<HotspotId>("desk")};
-    snapshot.hotspots.push_back({hotspot_ref, "Desk", true, true, semantic_target("desk"),
-                                 compiled::NormalizedRect{0.2, 0.3, 0.4, 0.2}, 5,
-                                 compiled::DefaultHotspotHighlight{}, id<AssetId>("room-image"),
-                                 1600, 900, std::nullopt, std::nullopt,
-                                 PresentationPlane::WorldBackground, 0});
+    snapshot.publication.hotspots.push_back(
+        {hotspot_ref, "Desk", true, true, semantic_target("desk"),
+         compiled::NormalizedRect{0.2, 0.3, 0.4, 0.2}, 5, compiled::DefaultHotspotHighlight{},
+         id<AssetId>("room-image"), 1600, 900, std::nullopt, std::nullopt,
+         PresentationPlane::WorldBackground, 0});
 
-    REQUIRE(backend.reconcile(snapshot, {1000.0f, 500.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
     REQUIRE(backend.frame());
-    REQUIRE(backend.frame()->hotspot_surfaces.size() == 1);
-    const auto& owner = backend.frame()->draws.back().command;
-    const auto& overlay = backend.frame()->hotspot_surfaces.front().overlay.command;
-    CHECK(overlay.rect.x == Catch::Approx(owner.rect.x));
-    CHECK(overlay.rect.y == Catch::Approx(owner.rect.y));
-    CHECK(overlay.rect.width == Catch::Approx(owner.rect.width));
-    CHECK(overlay.rect.height == Catch::Approx(owner.rect.height));
-    CHECK(overlay.uv.x == Catch::Approx(owner.uv.x));
-    CHECK(overlay.uv.y == Catch::Approx(owner.uv.y));
-    CHECK(overlay.uv.width == Catch::Approx(owner.uv.width));
-    CHECK(overlay.uv.height == Catch::Approx(owner.uv.height));
-    CHECK(overlay.hotspot_bounds.x == Catch::Approx(0.2f));
-    CHECK(overlay.hotspot_bounds.y == Catch::Approx(0.3f));
-    CHECK(overlay.hotspot_bounds.width == Catch::Approx(0.4f));
-    CHECK(overlay.hotspot_bounds.height == Catch::Approx(0.2f));
+    REQUIRE(backend.frame()->highlights.size() == 1);
+    StageInputController controller(backend);
+    REQUIRE(controller
+                .handle({WorldPointerEventKind::MouseMove, {400, 200}, {400, 200}, 0, false, true})
+                .hovered == hotspot_ref);
+    auto highlighted = current_highlight(backend, controller);
+    REQUIRE(highlighted);
+    const auto& output = backend.frame()->outputs.front();
+    const auto& owner = output.batch.commands()[highlighted->sprite];
+    const auto& overlay = highlighted->command;
+    CHECK(overlay.rect == owner.rect);
+    CHECK(overlay.uv == owner.uv);
+    CHECK(overlay.hotspot_bounds == Rect{0.2f, 0.3f, 0.4f, 0.2f});
     CHECK(resources.hotspot_resolve_calls == 1);
-    const auto base_command_count = backend.frame()->base_world_composition_batch.commands().size();
-    const auto base_texture =
-        backend.frame()->base_world_composition_batch.commands().front().texture.handle;
-
-    REQUIRE(backend.update_hotspot_visual_state({hotspot_ref, std::nullopt}));
-    REQUIRE(backend.frame());
-    REQUIRE(backend.frame()->world_composition_batch.commands().size() == base_command_count + 1);
-    const auto& hovered = backend.frame()->world_composition_batch.commands().back();
-    CHECK(hovered.hotspot_hovered);
-    CHECK_FALSE(hovered.hotspot_pressed);
-    CHECK(resources.hotspot_resolve_calls == 1);
-    CHECK(backend.frame()->base_world_composition_batch.commands().size() == base_command_count);
-    CHECK(backend.frame()->base_world_composition_batch.commands().front().texture.handle ==
-          base_texture);
-
-    REQUIRE(backend.update_hotspot_visual_state({hotspot_ref, hotspot_ref}));
-    const auto& pressed = backend.frame()->world_composition_batch.commands().back();
-    CHECK(pressed.hotspot_hovered);
-    CHECK(pressed.hotspot_pressed);
+    CHECK(overlay.hotspot_hovered);
+    CHECK_FALSE(overlay.hotspot_pressed);
+    const auto composed = compose_canvas_groups(output, &*highlighted);
+    CHECK(composed.batch.commands().size() == output.batch.commands().size() + 1);
+    REQUIRE(
+        controller.handle({WorldPointerEventKind::MouseDown, {400, 200}, {400, 200}, 0, true, true})
+            .consumed);
+    highlighted = current_highlight(backend, controller);
+    REQUIRE(highlighted);
+    CHECK(highlighted->command.hotspot_pressed);
     CHECK(resources.hotspot_resolve_calls == 1);
 }
 
@@ -1451,23 +2649,24 @@ TEST_CASE(
 {
     FakeWorldResources resources;
     resources.add_texture("room-image", 17, 100, 100);
-    WorldPresentationBackend backend(resources);
-    WorldHotspotController controller(backend);
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    StageInputController controller(backend);
 
-    auto snapshot = base_snapshot();
+    auto snapshot = room_draft();
     snapshot.background = PresentationBackground{.asset = id<AssetId>("room-image"),
                                                  .fit = compiled::BackgroundFit::Stretch};
     const compiled::HotspotRef hotspot_ref =
         compiled::RoomHotspotRef{id<RoomId>("room"), id<HotspotId>("desk")};
-    snapshot.hotspots.push_back({hotspot_ref, "Desk", true, true, semantic_target("desk"),
-                                 compiled::NormalizedRect{0.0, 0.0, 1.0, 1.0}, 0,
-                                 compiled::DefaultHotspotHighlight{}, id<AssetId>("room-image"),
-                                 100, 100});
+    snapshot.publication.hotspots.push_back(
+        {hotspot_ref, "Desk", true, true, semantic_target("desk"),
+         compiled::NormalizedRect{0.0, 0.0, 1.0, 1.0}, 0, compiled::DefaultHotspotHighlight{},
+         id<AssetId>("room-image"), 100, 100});
 
-    REQUIRE(backend.reconcile(snapshot, {100.0f, 100.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {100.0f, 100.0f}));
     backend.retain_only({});
-    REQUIRE(backend.snapshot(snapshot.revision));
-    REQUIRE(backend.frame(snapshot.revision));
+    REQUIRE(backend.snapshot(snapshot.publication.revision));
+    REQUIRE(backend.frame(snapshot.publication.revision));
 
     controller.presentation_changed();
     const auto hovered = controller.handle(
@@ -1476,9 +2675,9 @@ TEST_CASE(
     CHECK(*hovered.hovered == hotspot_ref);
 
     REQUIRE(backend.frame());
-    REQUIRE(backend.frame()->world_composition_batch.commands().size() ==
-            backend.frame()->base_world_composition_batch.commands().size() + 1);
-    const auto& overlay = backend.frame()->world_composition_batch.commands().back();
+    const auto highlighted = current_highlight(backend, controller);
+    REQUIRE(highlighted);
+    const auto& overlay = highlighted->command;
     CHECK(overlay.hotspot_hovered);
     CHECK_FALSE(overlay.hotspot_pressed);
 }
@@ -1487,21 +2686,22 @@ TEST_CASE("no-highlight hotspots stay semantic and allocate no overlay resources
 {
     FakeWorldResources resources;
     resources.add_texture("room-image", 17, 1600, 900);
-    WorldPresentationBackend backend(resources);
-    auto snapshot = base_snapshot();
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    auto snapshot = room_draft();
     snapshot.background = PresentationBackground{.asset = id<AssetId>("room-image"),
                                                  .color = std::nullopt,
                                                  .fit = compiled::BackgroundFit::Stretch,
                                                  .material = std::nullopt};
-    snapshot.hotspots.push_back(
+    snapshot.publication.hotspots.push_back(
         {compiled::RoomHotspotRef{id<RoomId>("room"), id<HotspotId>("hidden")}, "Hidden", true,
          true, semantic_target("hidden"), compiled::NormalizedRect{0, 0, 1, 1}, 0,
          compiled::NoHotspotHighlight{}, id<AssetId>("room-image"), 1600, 900, std::nullopt,
          std::nullopt, PresentationPlane::WorldBackground, 0});
 
-    REQUIRE(backend.reconcile(snapshot, {1000.0f, 500.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
     REQUIRE(backend.frame());
-    CHECK(backend.frame()->hotspot_surfaces.empty());
+    CHECK(backend.frame()->highlights.empty());
     CHECK(resources.hotspot_resolve_calls == 0);
 }
 
@@ -1513,8 +2713,9 @@ TEST_CASE("Interactable hotspot overlays inherit placement geometry and authored
                                           .height = 200,
                                           .row_stride_bytes = 50,
                                           .occupancy_bits = std::vector<std::uint8_t>(10000, 255)});
-    WorldPresentationBackend backend(resources);
-    auto snapshot = base_snapshot();
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    auto snapshot = room_draft();
     snapshot.interactables.push_back({id<InteractableInstanceId>("key"),
                                       {id<RoomId>("room"), id<RoomPlacementId>("table")},
                                       {0.25, 0.4, 0.3, 0.2},
@@ -1528,63 +2729,68 @@ TEST_CASE("Interactable hotspot overlays inherit placement geometry and authored
                                       true});
     const compiled::HotspotRef hotspot_ref = compiled::InteractableHotspotRef{
         id<InteractableInstanceId>("key"), id<HotspotId>("inspect")};
-    snapshot.hotspots.push_back(
+    snapshot.publication.hotspots.push_back(
         {hotspot_ref, "Inspect", true, true, semantic_target("inspect"), AlphaHotspotShape{}, 0,
          compiled::MaterialHotspotHighlight{id<core::MaterialId>("custom-highlight")},
          id<AssetId>("item"), 400, 200,
          compiled::RoomPlacementRef{id<RoomId>("room"), id<RoomPlacementId>("table")},
          compiled::NormalizedRect{0.25, 0.4, 0.3, 0.2}, PresentationPlane::WorldContent, 12});
-    snapshot.hotspots.back().material_parameters.push_back(
+    snapshot.publication.hotspots.back().material_parameters.push_back(
         {"u_glow", compiled::MaterialParameterValue{0.75}, std::nullopt,
          MaterialClockPolicy::Gameplay});
-    snapshot.hotspots.back().material_texture_overrides.push_back(
+    snapshot.publication.hotspots.back().material_texture_overrides.push_back(
         {"s_noise", "project:/assets/noise.png"});
 
-    REQUIRE(backend.reconcile(snapshot, {1000.0f, 500.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
     REQUIRE(backend.frame());
-    REQUIRE(backend.frame()->hotspot_surfaces.size() == 1);
-    const auto* owner = find_draw(*backend.frame(), "key");
-    REQUIRE(owner);
-    const auto& overlay = backend.frame()->hotspot_surfaces.front().overlay;
-    CHECK(overlay.command.rect.x == Catch::Approx(owner->command.rect.x));
-    CHECK(overlay.command.rect.y == Catch::Approx(owner->command.rect.y));
-    CHECK(overlay.command.rect.width == Catch::Approx(owner->command.rect.width));
-    CHECK(overlay.command.rect.height == Catch::Approx(owner->command.rect.height));
-    CHECK(overlay.command.material.value() == "custom-highlight");
-    REQUIRE(overlay.command.material_texture_overrides.size() == 1);
-    CHECK(overlay.command.material_texture_overrides.front().name == "s_noise");
-    CHECK(overlay.command.material_texture_overrides.front().source == "project:/assets/noise.png");
-    REQUIRE(overlay.command.material_uniform_overrides.size() == 1);
-    CHECK(overlay.command.material_uniform_overrides.front().name == "u_glow");
-    CHECK(std::get<float>(overlay.command.material_uniform_overrides.front().value) ==
+    REQUIRE(backend.frame()->highlights.size() == 1);
+    StageInputController controller(backend);
+    REQUIRE(controller
+                .handle({WorldPointerEventKind::MouseMove, {400, 250}, {400, 250}, 0, false, true})
+                .hovered == hotspot_ref);
+    const auto highlight = current_highlight(backend, controller);
+    REQUIRE(highlight);
+    const auto& output = backend.frame()->outputs.front();
+    const auto& owner = output.batch.commands()[highlight->sprite];
+    const auto& overlay = highlight->command;
+    CHECK(overlay.rect == owner.rect);
+    CHECK(overlay.material.value() == "custom-highlight");
+    REQUIRE(overlay.material_texture_overrides.size() == 1);
+    CHECK(overlay.material_texture_overrides.front().name == "s_noise");
+    CHECK(overlay.material_texture_overrides.front().source == "project:/assets/noise.png");
+    REQUIRE(overlay.material_uniform_overrides.size() == 1);
+    CHECK(overlay.material_uniform_overrides.front().name == "u_glow");
+    CHECK(std::get<float>(overlay.material_uniform_overrides.front().value) ==
           Catch::Approx(0.75f));
-    CHECK(overlay.order == owner->order);
-    CHECK(overlay.sublayer == owner->sublayer + 1);
+    const auto composed = compose_canvas_groups(output, &*highlight);
+    REQUIRE(composed.batch.commands().size() == 2);
+    CHECK(composed.batch.commands().back().material.value() == "custom-highlight");
 }
 
 TEST_CASE("failed hotspot preparation preserves the prior world candidate")
 {
     FakeWorldResources resources;
     resources.add_texture("room-image", 17, 1600, 900);
-    WorldPresentationBackend backend(resources);
-    auto prior = base_snapshot(1);
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    auto prior = room_draft(1);
     prior.background = PresentationBackground{.asset = id<AssetId>("room-image"),
                                               .color = std::nullopt,
                                               .fit = compiled::BackgroundFit::Stretch,
                                               .material = std::nullopt};
-    REQUIRE(backend.reconcile(prior, {1000.0f, 500.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, prior, {1000.0f, 500.0f}));
 
     auto candidate = prior;
-    candidate.revision = PresentationSnapshotRevision::from_number(2);
-    candidate.hotspots.push_back(
+    candidate.publication.revision = PresentationSnapshotRevision::from_number(2);
+    candidate.publication.hotspots.push_back(
         {compiled::RoomHotspotRef{id<RoomId>("room"), id<HotspotId>("desk")}, "Desk", true, true,
          semantic_target("desk"), compiled::NormalizedRect{0, 0, 1, 1}, 0,
          compiled::DefaultHotspotHighlight{}, id<AssetId>("room-image"), 1600, 900, std::nullopt,
          std::nullopt, PresentationPlane::WorldBackground, 0});
     resources.fail_hotspot_resources = true;
-    CHECK_FALSE(backend.reconcile(candidate, {1000.0f, 500.0f}));
+    CHECK_FALSE(publish_room(backend, resources, occurrences, candidate, {1000.0f, 500.0f}));
     REQUIRE(backend.frame());
-    CHECK(backend.frame()->revision.number() == 1);
+    CHECK(backend.revision().value().number() == 1);
     CHECK(backend.frame(PresentationSnapshotRevision::from_number(2)) == nullptr);
 }
 
@@ -1593,9 +2799,10 @@ TEST_CASE("world hotspot controller honors draw order input order and background
     FakeWorldResources resources;
     resources.add_texture("room-image", 17, 1000, 1000);
     resources.add_texture("item", 23, 100, 100);
-    WorldPresentationBackend backend(resources);
-    WorldHotspotController controller(backend);
-    auto snapshot = base_snapshot();
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    StageInputController controller(backend);
+    auto snapshot = room_draft();
     snapshot.background = PresentationBackground{.asset = id<AssetId>("room-image"),
                                                  .fit = compiled::BackgroundFit::Cover};
     snapshot.interactables.push_back({id<InteractableInstanceId>("item"),
@@ -1615,7 +2822,7 @@ TEST_CASE("world hotspot controller honors draw order input order and background
         compiled::RoomHotspotRef{id<RoomId>("room"), id<HotspotId>("high")};
     const compiled::HotspotRef item = compiled::InteractableHotspotRef{
         id<InteractableInstanceId>("item"), id<HotspotId>("item-hotspot")};
-    snapshot.hotspots = {
+    snapshot.publication.hotspots = {
         {room_low, "Low", true, true, semantic_target("low"),
          compiled::NormalizedRect{0.0, 0.0, 1.0, 1.0}, 1, compiled::NoHotspotHighlight{},
          id<AssetId>("room-image"), 1000, 1000},
@@ -1629,7 +2836,7 @@ TEST_CASE("world hotspot controller honors draw order input order and background
          compiled::NormalizedRect{0.4, 0.4, 0.2, 0.2}, PresentationPlane::WorldContent, 0},
     };
 
-    REQUIRE(backend.reconcile(snapshot, {1000.0f, 500.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
     controller.presentation_changed();
     auto item_down = controller.handle(
         {WorldPointerEventKind::MouseDown, {500.0f, 250.0f}, {500.0f, 250.0f}, 0, true, true});
@@ -1656,14 +2863,15 @@ TEST_CASE("world hotspot hover carries cursor intent and recomputes it for a sta
 {
     FakeWorldResources resources;
     resources.add_texture("room-image", 17, 100, 100);
-    WorldPresentationBackend backend(resources);
-    WorldHotspotController controller(backend);
-    auto snapshot = base_snapshot();
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    StageInputController controller(backend);
+    auto snapshot = room_draft();
     snapshot.background = PresentationBackground{.asset = id<AssetId>("room-image"),
                                                  .fit = compiled::BackgroundFit::Stretch};
     const compiled::HotspotRef hotspot =
         compiled::RoomHotspotRef{id<RoomId>("room"), id<HotspotId>("desk")};
-    snapshot.hotspots.push_back(
+    snapshot.publication.hotspots.push_back(
         {.ref = hotspot,
          .label = "Desk",
          .condition_eligible = true,
@@ -1678,7 +2886,7 @@ TEST_CASE("world hotspot hover carries cursor intent and recomputes it for a sta
          .cursor = compiled::CursorTarget{compiled::CursorTargetKind::Named,
                                           compiled::CursorSystemName::Default, "inspect"}});
 
-    REQUIRE(backend.reconcile(snapshot, {100.0f, 100.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {100.0f, 100.0f}));
     controller.presentation_changed();
     (void)controller.handle(
         {WorldPointerEventKind::MouseMove, {50.0f, 50.0f}, {50.0f, 50.0f}, 0, false, true});
@@ -1697,19 +2905,19 @@ TEST_CASE("world hotspot hover carries cursor intent and recomputes it for a sta
     CHECK_FALSE(hovered_observation.capture_active);
 
     auto replacement = snapshot;
-    replacement.revision = PresentationSnapshotRevision::from_number(2);
-    replacement.hotspots.front().cursor = compiled::CursorTarget{
+    replacement.publication.revision = PresentationSnapshotRevision::from_number(2);
+    replacement.publication.hotspots.front().cursor = compiled::CursorTarget{
         compiled::CursorTargetKind::System, compiled::CursorSystemName::Text, {}};
-    REQUIRE(backend.reconcile(replacement, {100.0f, 100.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, replacement, {100.0f, 100.0f}));
     controller.presentation_changed();
     REQUIRE(controller.hovered_target());
     REQUIRE(controller.hovered_target()->cursor);
     CHECK(controller.hovered_target()->cursor->kind == compiled::CursorTargetKind::System);
     CHECK(controller.hovered_target()->cursor->system == compiled::CursorSystemName::Text);
 
-    replacement.revision = PresentationSnapshotRevision::from_number(3);
-    replacement.hotspots.clear();
-    REQUIRE(backend.reconcile(replacement, {100.0f, 100.0f}));
+    replacement.publication.revision = PresentationSnapshotRevision::from_number(3);
+    replacement.publication.hotspots.clear();
+    REQUIRE(publish_room(backend, resources, occurrences, replacement, {100.0f, 100.0f}));
     controller.presentation_changed();
     CHECK(controller.hovered_target() == nullptr);
     CHECK_FALSE(controller.debug_observation().under_pointer);
@@ -1723,14 +2931,15 @@ TEST_CASE("multiple hotspot geometries publish the same owner-qualified Feature 
 {
     FakeWorldResources resources;
     resources.add_texture("room-image", 17, 100, 100);
-    WorldPresentationBackend backend(resources);
-    WorldHotspotController controller(backend);
-    auto snapshot = base_snapshot();
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    StageInputController controller(backend);
+    auto snapshot = room_draft();
     snapshot.background = PresentationBackground{.asset = id<AssetId>("room-image"),
                                                  .fit = compiled::BackgroundFit::Stretch};
     const compiled::ResolvedHotspotTarget shared = compiled::FeatureInteractionSubject{
         RoomFeatureRef{id<RoomId>("room"), id<FeatureId>("desk")}};
-    snapshot.hotspots = {
+    snapshot.publication.hotspots = {
         {compiled::RoomHotspotRef{id<RoomId>("room"), id<HotspotId>("desk-left")}, "Desk left",
          true, true, shared, compiled::NormalizedRect{0.0, 0.0, 0.5, 1.0}, 0,
          compiled::NoHotspotHighlight{}, id<AssetId>("room-image"), 100, 100},
@@ -1738,7 +2947,7 @@ TEST_CASE("multiple hotspot geometries publish the same owner-qualified Feature 
          true, true, shared, compiled::NormalizedRect{0.5, 0.0, 0.5, 1.0}, 0,
          compiled::NoHotspotHighlight{}, id<AssetId>("room-image"), 100, 100},
     };
-    REQUIRE(backend.reconcile(snapshot, {100.0f, 100.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {100.0f, 100.0f}));
     controller.presentation_changed();
 
     REQUIRE(
@@ -1771,9 +2980,10 @@ TEST_CASE("animated visual-alpha follows the realized frame without a new snapsh
         "rain-a", {.width = 2, .height = 1, .row_stride_bytes = 1, .occupancy_bits = {0b01}});
     resources.set_alpha_coverage(
         "rain-b", {.width = 2, .height = 1, .row_stride_bytes = 1, .occupancy_bits = {0b10}});
-    WorldPresentationBackend backend(resources);
-    WorldHotspotController controller(backend);
-    auto snapshot = base_snapshot();
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    StageInputController controller(backend);
+    auto snapshot = room_draft();
     snapshot.interactables.push_back(
         {id<InteractableInstanceId>("rain"),
          {id<RoomId>("room"), id<RoomPlacementId>("place")},
@@ -1781,13 +2991,15 @@ TEST_CASE("animated visual-alpha follows the realized frame without a new snapsh
          compiled::AnimationVisual{id<AnimationId>("rain-animation"), std::nullopt}});
     const compiled::HotspotRef alpha = compiled::InteractableHotspotRef{
         id<InteractableInstanceId>("rain"), id<HotspotId>("alpha")};
-    snapshot.hotspots.push_back({alpha, "Rain", true, true, semantic_target("rain"),
-                                 AlphaHotspotShape{}, 0, compiled::DefaultHotspotHighlight{},
-                                 std::nullopt, 64, 32});
+    snapshot.publication.hotspots.push_back(
+        {alpha, "Rain", true, true, semantic_target("rain"), AlphaHotspotShape{}, 0,
+         compiled::DefaultHotspotHighlight{}, std::nullopt, 64, 32});
     snapshot.interactables.front().occurrence = id<RoomInteractableEntryId>("first");
-    snapshot.hotspots.front().interactable_occurrence = snapshot.interactables.front().occurrence;
-    snapshot.hotspots.front().interactable_placement = snapshot.interactables.front().placement;
-    REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    snapshot.publication.hotspots.front().interactable_occurrence =
+        snapshot.interactables.front().occurrence;
+    snapshot.publication.hotspots.front().interactable_placement =
+        snapshot.interactables.front().placement;
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {100, 100}));
     const auto hit = [&](float x) {
         return controller
             .handle({WorldPointerEventKind::MouseMove, {x, 50}, {x, 50}, 0, false, true})
@@ -1805,11 +3017,12 @@ TEST_CASE("animated visual-alpha follows the realized frame without a new snapsh
     CHECK(controller.hovered_target() == nullptr);
     CHECK_FALSE(hit(25));
     CHECK(hit(75));
-    CHECK(backend.frame()->revision == snapshot.revision);
-    CHECK(backend.frame()->base_batch.commands().front().texture.handle == 22);
-    CHECK(backend.frame()->hotspot_surfaces.front().overlay.command.texture.handle == 22);
-    snapshot.revision = PresentationSnapshotRevision::from_number(2);
-    REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    CHECK(backend.revision().value() == snapshot.publication.revision);
+    CHECK(backend.frame()->outputs.front().batch.commands().front().texture.handle == 22);
+    REQUIRE(current_highlight(backend, controller));
+    CHECK(current_highlight(backend, controller)->command.texture.handle == 22);
+    snapshot.publication.revision = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {100, 100}));
     backend.realize(clock);
     CHECK(hit(75));
     CHECK_FALSE(hit(25));
@@ -1818,18 +3031,19 @@ TEST_CASE("animated visual-alpha follows the realized frame without a new snapsh
     second.occurrence = id<RoomInteractableEntryId>("second");
     second.bounds = {0, 0, 0.2, 1};
     snapshot.interactables.push_back(second);
-    auto second_hotspot = snapshot.hotspots.front();
+    auto second_hotspot = snapshot.publication.hotspots.front();
     second_hotspot.interactable_occurrence = second.occurrence;
-    snapshot.hotspots.push_back(second_hotspot);
-    snapshot.revision = PresentationSnapshotRevision::from_number(3);
-    REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    snapshot.publication.hotspots.push_back(second_hotspot);
+    snapshot.publication.revision = PresentationSnapshotRevision::from_number(3);
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {100, 100}));
     backend.realize(clock);
-    REQUIRE(backend.frame()->draws.size() == 2);
-    CHECK(backend.frame()->draws[0].stable_identity != backend.frame()->draws[1].stable_identity);
-    CHECK(backend.frame()->base_batch.commands()[0].texture.handle == 22);
-    CHECK(backend.frame()->base_batch.commands()[1].texture.handle == 21);
+    REQUIRE(backend.frame()->sprites.size() == 2);
+    CHECK(backend.frame()->sprites.begin()->first != backend.frame()->sprites.rbegin()->first);
+    CHECK(backend.frame()->outputs.front().batch.commands()[0].texture.handle == 22);
+    CHECK(backend.frame()->outputs.front().batch.commands()[1].texture.handle == 21);
     CHECK(hit(5));
-    CHECK(backend.frame()->batch.commands().back().rect.width == Catch::Approx(20));
+    REQUIRE(current_highlight(backend, controller));
+    CHECK(current_highlight(backend, controller)->command.rect.width == Catch::Approx(20));
     CHECK_FALSE(hit(15));
     CHECK(hit(75));
     REQUIRE(controller.handle({WorldPointerEventKind::MouseDown, {75, 50}, {75, 50}, 0, true, true})
@@ -1852,9 +3066,10 @@ TEST_CASE("video visual-alpha hits use displayed WebP page and ignore decoder de
 {
     FakeWorldResources resources;
     resources.add_texture("rain-a", 21, 4, 1);
-    WorldPresentationBackend backend(resources);
-    WorldHotspotController controller(backend);
-    auto snapshot = base_snapshot();
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    StageInputController controller(backend);
+    auto snapshot = room_draft();
     snapshot.interactables.push_back(
         {id<InteractableInstanceId>("video"),
          {id<RoomId>("room"), id<RoomPlacementId>("place")},
@@ -1863,12 +3078,14 @@ TEST_CASE("video visual-alpha hits use displayed WebP page and ignore decoder de
     snapshot.interactables.front().occurrence = id<RoomInteractableEntryId>("first");
     const compiled::HotspotRef hotspot = compiled::InteractableHotspotRef{
         id<InteractableInstanceId>("video"), id<HotspotId>("mask")};
-    snapshot.hotspots.push_back({hotspot, "Video", true, true, semantic_target("video"),
-                                 AlphaHotspotShape{}, 0, compiled::NoHotspotHighlight{},
-                                 std::nullopt, 4, 1});
-    snapshot.hotspots.front().interactable_occurrence = snapshot.interactables.front().occurrence;
-    snapshot.hotspots.front().interactable_placement = snapshot.interactables.front().placement;
-    REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    snapshot.publication.hotspots.push_back({hotspot, "Video", true, true, semantic_target("video"),
+                                             AlphaHotspotShape{}, 0, compiled::NoHotspotHighlight{},
+                                             std::nullopt, 4, 1});
+    snapshot.publication.hotspots.front().interactable_occurrence =
+        snapshot.interactables.front().occurrence;
+    snapshot.publication.hotspots.front().interactable_placement =
+        snapshot.interactables.front().placement;
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {100, 100}));
     auto hit = [&](float x) {
         return controller
             .handle({WorldPointerEventKind::MouseMove, {x, 50}, {x, 50}, 0, false, true})
@@ -1877,7 +3094,7 @@ TEST_CASE("video visual-alpha hits use displayed WebP page and ignore decoder de
     RuntimeClockUpdate clock;
     backend.realize(clock);
     REQUIRE(resources.alpha_video->presented);
-    REQUIRE(backend.frame()->base_batch.commands().front().video_alpha_mask.has_value());
+    REQUIRE(backend.frame()->outputs.front().batch.commands().front().video_alpha_mask.has_value());
     CHECK_FALSE(hit(10)); // transparent left-side padding
     CHECK(hit(37));       // opaque alpha texel on the displayed page
     CHECK_FALSE(hit(62));
@@ -1899,7 +3116,7 @@ TEST_CASE("video visual-alpha hits use displayed WebP page and ignore decoder de
     CHECK_FALSE(hit(37));
     CHECK(hit(62));
     CHECK(resources.alpha_video->page == 1u);
-    CHECK(backend.frame()->revision == snapshot.revision);
+    CHECK(backend.revision().value() == snapshot.publication.revision);
 }
 
 TEST_CASE("motion-keyed custom hotspot geometry follows animation time and inactive intervals")
@@ -1907,9 +3124,10 @@ TEST_CASE("motion-keyed custom hotspot geometry follows animation time and inact
     FakeWorldResources resources;
     resources.add_texture("rain-a", 31, 64, 32);
     resources.add_texture("rain-b", 32, 32, 64);
-    WorldPresentationBackend backend(resources);
-    WorldHotspotController controller(backend);
-    auto snapshot = base_snapshot();
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    StageInputController controller(backend);
+    auto snapshot = room_draft();
     snapshot.interactables.push_back({id<InteractableInstanceId>("rain"),
                                       {id<RoomId>("room"), id<RoomPlacementId>("place")},
                                       {0, 0, 1, 1},
@@ -1922,13 +3140,16 @@ TEST_CASE("motion-keyed custom hotspot geometry follows animation time and inact
           {{0, compiled::RectHotspotShape::Interpolation::Linear, true, {0.0, 0.0, 0.2, 1.0}},
            {50, compiled::RectHotspotShape::Interpolation::Hold, true, {0.8, 0.0, 0.2, 1.0}},
            {100, compiled::RectHotspotShape::Interpolation::Hold, false, {0.8, 0.0, 0.2, 1.0}}}}}};
-    snapshot.hotspots.push_back({compiled::InteractableHotspotRef{
-                                     id<InteractableInstanceId>("rain"), id<HotspotId>("tracked")},
-                                 "Tracked", true, true, semantic_target("rain"), shape, 0,
-                                 compiled::NoHotspotHighlight{}, std::nullopt, 64, 32});
-    snapshot.hotspots.front().interactable_occurrence = snapshot.interactables.front().occurrence;
-    snapshot.hotspots.front().interactable_placement = snapshot.interactables.front().placement;
-    REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    snapshot.publication.hotspots.push_back(
+        {compiled::InteractableHotspotRef{id<InteractableInstanceId>("rain"),
+                                          id<HotspotId>("tracked")},
+         "Tracked", true, true, semantic_target("rain"), shape, 0, compiled::NoHotspotHighlight{},
+         std::nullopt, 64, 32});
+    snapshot.publication.hotspots.front().interactable_occurrence =
+        snapshot.interactables.front().occurrence;
+    snapshot.publication.hotspots.front().interactable_placement =
+        snapshot.interactables.front().placement;
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {100, 100}));
 
     const auto hit = [&](float x) {
         return controller
@@ -1957,10 +3178,10 @@ TEST_CASE("motion-keyed custom hotspot geometry follows animation time and inact
     controller.realization_changed();
     CHECK_FALSE(hit(90));
 
-    snapshot.revision = PresentationSnapshotRevision::from_number(2);
+    snapshot.publication.revision = PresentationSnapshotRevision::from_number(2);
     snapshot.interactables.front().visual =
         compiled::AnimationVisual{id<AnimationId>("rain-animation"), id<AnimationMotionId>("rest")};
-    REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {100, 100}));
     backend.realize(clock);
     controller.realization_changed();
     CHECK(hit(15));
@@ -1972,35 +3193,39 @@ TEST_CASE(
 {
     FakeWorldResources resources;
     resources.add_texture("item", 23, 2, 1);
-    WorldPresentationBackend backend(resources);
-    auto snapshot = base_snapshot();
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    auto snapshot = room_draft();
     snapshot.interactables.push_back({id<InteractableInstanceId>("item"),
                                       {id<RoomId>("room"), id<RoomPlacementId>("place")},
                                       {0, 0, 1, 1},
                                       compiled::ImageVisual{id<AssetId>("item")}});
-    snapshot.hotspots.push_back({compiled::InteractableHotspotRef{
-                                     id<InteractableInstanceId>("item"), id<HotspotId>("alpha")},
-                                 "Item", true, true, semantic_target("item"), AlphaHotspotShape{},
-                                 0, compiled::NoHotspotHighlight{}, id<AssetId>("item"), 2, 1});
+    snapshot.publication.hotspots.push_back(
+        {compiled::InteractableHotspotRef{id<InteractableInstanceId>("item"),
+                                          id<HotspotId>("alpha")},
+         "Item", true, true, semantic_target("item"), AlphaHotspotShape{}, 0,
+         compiled::NoHotspotHighlight{}, id<AssetId>("item"), 2, 1});
+    snapshot.publication.hotspots.front().interactable_placement =
+        snapshot.interactables.front().placement;
     SECTION("a Visual with no realized raster sample fails rather than becoming a rectangle")
     {
         snapshot.interactables.front().visual.reset();
     }
     SECTION("an Image without CPU coverage fails") {}
-    auto failed = backend.reconcile(snapshot, {100, 100});
+    auto failed = publish_room(backend, resources, occurrences, snapshot, {100, 100});
     REQUIRE_FALSE(failed);
     CHECK(failed.error().front().code == "presentation.visual_alpha_coverage_unavailable");
     snapshot.interactables.front().visual = compiled::ImageVisual{id<AssetId>("item")};
-    snapshot.hotspots.front().shape = compiled::NormalizedRect{0, 0, 1, 1};
+    snapshot.publication.hotspots.front().shape = compiled::NormalizedRect{0, 0, 1, 1};
     SECTION("custom rectangles do not require alpha coverage") {}
     SECTION("highlight source capability does not gate custom hit geometry")
     {
         snapshot.interactables.front().visual.reset();
         snapshot.interactables.front().material = id<core::MaterialId>("panel");
-        snapshot.hotspots.front().highlight = compiled::DefaultHotspotHighlight{};
+        snapshot.publication.hotspots.front().highlight = compiled::DefaultHotspotHighlight{};
     }
-    REQUIRE(backend.reconcile(snapshot, {100, 100}));
-    WorldHotspotController controller(backend);
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {100, 100}));
+    StageInputController controller(backend);
     CHECK(controller.handle({WorldPointerEventKind::MouseMove, {25, 50}, {25, 50}, 0, false, true})
               .hit);
 }
@@ -2011,9 +3236,10 @@ TEST_CASE("world hotspot alpha coverage passes transparent pixels through")
     resources.add_texture("item", 23, 2, 1);
     resources.set_alpha_coverage(
         "item", {.width = 2, .height = 1, .row_stride_bytes = 1, .occupancy_bits = {0b00000010}});
-    WorldPresentationBackend backend(resources);
-    WorldHotspotController controller(backend);
-    auto snapshot = base_snapshot();
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    StageInputController controller(backend);
+    auto snapshot = room_draft();
     snapshot.interactables.push_back({id<InteractableInstanceId>("item"),
                                       {id<RoomId>("room"), id<RoomPlacementId>("item-place")},
                                       {0.0, 0.0, 1.0, 1.0},
@@ -2027,12 +3253,12 @@ TEST_CASE("world hotspot alpha coverage passes transparent pixels through")
                                       true});
     const compiled::HotspotRef alpha = compiled::InteractableHotspotRef{
         id<InteractableInstanceId>("item"), id<HotspotId>("alpha")};
-    snapshot.hotspots.push_back(
+    snapshot.publication.hotspots.push_back(
         {alpha, "Alpha", true, true, semantic_target("alpha"), AlphaHotspotShape{}, 0,
          compiled::NoHotspotHighlight{}, id<AssetId>("item"), 2, 1,
          compiled::RoomPlacementRef{id<RoomId>("room"), id<RoomPlacementId>("item-place")},
          compiled::NormalizedRect{0.0, 0.0, 1.0, 1.0}, PresentationPlane::WorldContent, 0});
-    REQUIRE(backend.reconcile(snapshot, {100.0f, 100.0f}));
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {100.0f, 100.0f}));
     controller.presentation_changed();
 
     const auto transparent = controller.handle(
@@ -2052,18 +3278,19 @@ TEST_CASE("world hotspot capture uses host-pixel slop and cancels on UI admissio
 {
     FakeWorldResources resources;
     resources.add_texture("room-image", 17, 100, 100);
-    WorldPresentationBackend backend(resources);
-    WorldHotspotController controller(backend);
-    auto snapshot = base_snapshot();
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    StageInputController controller(backend);
+    auto snapshot = room_draft();
     snapshot.background = PresentationBackground{.asset = id<AssetId>("room-image"),
                                                  .fit = compiled::BackgroundFit::Stretch};
     const compiled::HotspotRef hotspot =
         compiled::RoomHotspotRef{id<RoomId>("room"), id<HotspotId>("room")};
-    snapshot.hotspots.push_back({hotspot, "Room", true, true, semantic_target("room-target"),
-                                 compiled::NormalizedRect{0.0, 0.0, 1.0, 1.0}, 0,
-                                 compiled::DefaultHotspotHighlight{}, id<AssetId>("room-image"),
-                                 100, 100});
-    REQUIRE(backend.reconcile(snapshot, {100.0f, 100.0f}));
+    snapshot.publication.hotspots.push_back(
+        {hotspot, "Room", true, true, semantic_target("room-target"),
+         compiled::NormalizedRect{0.0, 0.0, 1.0, 1.0}, 0, compiled::DefaultHotspotHighlight{},
+         id<AssetId>("room-image"), 100, 100});
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {100.0f, 100.0f}));
     controller.presentation_changed();
 
     REQUIRE(
@@ -2080,7 +3307,7 @@ TEST_CASE("world hotspot capture uses host-pixel slop and cancels on UI admissio
             .consumed);
     controller.realization_changed();
     CHECK_FALSE(controller.hovered_target());
-    CHECK(backend.frame()->batch.commands().size() == 1);
+    CHECK(backend.frame()->outputs.front().batch.commands().size() == 1);
     auto canceled = controller.handle(
         {WorldPointerEventKind::MouseUp, {19.0f, 10.0f}, {19.0f, 10.0f}, 0, true, true});
     CHECK(canceled.consumed);
@@ -2197,18 +3424,19 @@ TEST_CASE("world hotspot capture revalidates release containment and presentatio
 {
     FakeWorldResources resources;
     resources.add_texture("room-image", 17, 100, 100);
-    WorldPresentationBackend backend(resources);
-    WorldHotspotController controller(backend);
-    auto snapshot = base_snapshot(1);
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    StageInputController controller(backend);
+    auto snapshot = room_draft(1);
     snapshot.background = PresentationBackground{.asset = id<AssetId>("room-image"),
                                                  .fit = compiled::BackgroundFit::Stretch};
     const compiled::HotspotRef hotspot =
         compiled::RoomHotspotRef{id<RoomId>("room"), id<HotspotId>("small")};
-    snapshot.hotspots.push_back({hotspot, "Small", true, true, semantic_target("small-target"),
-                                 compiled::NormalizedRect{0.0, 0.0, 0.1, 0.1}, 0,
-                                 compiled::NoHotspotHighlight{}, id<AssetId>("room-image"), 100,
-                                 100});
-    REQUIRE(backend.reconcile(snapshot, {100.0f, 100.0f}));
+    snapshot.publication.hotspots.push_back(
+        {hotspot, "Small", true, true, semantic_target("small-target"),
+         compiled::NormalizedRect{0.0, 0.0, 0.1, 0.1}, 0, compiled::NoHotspotHighlight{},
+         id<AssetId>("room-image"), 100, 100});
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {100.0f, 100.0f}));
     controller.presentation_changed();
 
     REQUIRE(
@@ -2225,8 +3453,8 @@ TEST_CASE("world hotspot capture revalidates release containment and presentatio
             .handle({WorldPointerEventKind::MouseDown, {5.0f, 5.0f}, {5.0f, 5.0f}, 0, true, true})
             .consumed);
     auto replacement = snapshot;
-    replacement.revision = PresentationSnapshotRevision::from_number(2);
-    REQUIRE(backend.reconcile(replacement, {100.0f, 100.0f}));
+    replacement.publication.revision = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(publish_room(backend, resources, occurrences, replacement, {100.0f, 100.0f}));
     controller.presentation_changed();
     auto surviving_release = controller.handle(
         {WorldPointerEventKind::MouseUp, {5.0f, 5.0f}, {5.0f, 5.0f}, 0, true, true});
@@ -2237,9 +3465,9 @@ TEST_CASE("world hotspot capture revalidates release containment and presentatio
         controller
             .handle({WorldPointerEventKind::MouseDown, {5.0f, 5.0f}, {5.0f, 5.0f}, 0, true, true})
             .consumed);
-    replacement.revision = PresentationSnapshotRevision::from_number(3);
-    replacement.hotspots.clear();
-    REQUIRE(backend.reconcile(replacement, {100.0f, 100.0f}));
+    replacement.publication.revision = PresentationSnapshotRevision::from_number(3);
+    replacement.publication.hotspots.clear();
+    REQUIRE(publish_room(backend, resources, occurrences, replacement, {100.0f, 100.0f}));
     controller.presentation_changed();
     auto removed_release = controller.handle(
         {WorldPointerEventKind::MouseUp, {5.0f, 5.0f}, {5.0f, 5.0f}, 0, true, true});

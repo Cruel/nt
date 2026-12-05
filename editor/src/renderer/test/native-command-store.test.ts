@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
-import { useProjectStore } from '../project/project-store';
+import { selectProjectDirty, useProjectStore } from '../project/project-store';
+import { nativePathIsDirty } from '../project/native-dirty-index';
 import { useProjectSourceStore } from '../project/project-source-store';
 import { usePendingInputStore } from '../workbench/pending-input-store';
 import { toJsonValue, type JsonValue } from '../project/json-value';
 import { applyJsonPatch } from '../project/json-patch';
 import { getJsonAtPointer, hasJsonAtPointer } from '../project/json-pointer';
 import { nativeLocalizationFragmentPatches, useCommandStore } from '../commands/command-store';
+import { beginStageViewportDrag } from '../preview/stage-viewport-transaction';
 import {
   confirmNativeCommand,
   nativeLocalizationTarget,
@@ -15,6 +17,8 @@ import { createInitialCommandBusState, executeCommand } from '../commands/comman
 import { resolveProjectComments } from '../project/project-comment-confirmation';
 import { startAuthoringDependencyGraphService } from '../project/authoring-dependency-graph-runtime';
 import { nativeRendererGraphService } from '../project/native-authoring-graph-runtime';
+import { fixturePatchAck } from '../test-support/patch-ack-fixture';
+import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
 
 const sessionId = '5b33af83-d804-444c-b0dc-e8f10e4d03a0';
 const newSessionId = 'ed60bb33-e19e-4569-bf3c-08ab72bef3c4';
@@ -68,7 +72,127 @@ function nativeAck(name: string, revision: number, accepted = true) {
   };
 }
 
+function patchAck(name: string, revision: number, accepted = true) {
+  return fixturePatchAck(nativeAck(name, revision, accepted));
+}
+
 describe('native-backed renderer commands', () => {
+  it('publishes a matching native graph proof with the acknowledged command without graph IPC', async () => {
+    setProject();
+    useCommandStore.getState().enableNativeCommandMode(0);
+    const graph = vi.fn(async (_session: string, workingRevision: number) => ({
+      mode: 'full' as const,
+      projectSessionId: sessionId,
+      generation: 1,
+      graphGeneration: 8,
+      workingRevision,
+      complete: true,
+      incompleteOwners: [],
+      sourceRevisions: { 'project.yaml': 'sha256:' + '0'.repeat(64) },
+      textSourceRevisions: {},
+      sourceOwners: {},
+      nodes: [],
+      edges: [],
+      occurrences: [],
+      diagnostics: [],
+    }));
+    window.noveltea.nativeProjectSemanticGraph = graph;
+    const stop = startAuthoringDependencyGraphService();
+    try {
+      await nativeRendererGraphService.refresh();
+      const previous = nativeRendererGraphService.currentSnapshot()!;
+      graph.mockClear();
+      const ack = patchAck('Edited', 1);
+      ack.graphProof = { graphGeneration: 8, graphComplete: true, incompleteOwners: [] };
+      window.noveltea.nativeProjectPatch = vi.fn().mockResolvedValue(ack);
+      expect((await useCommandStore.getState().executeCommandAsync(request('Edited'))).ok).toBe(
+        true,
+      );
+      const current = nativeRendererGraphService.currentSnapshot()!;
+      expect(current.projectRevision).toBe(useProjectStore.getState().projectRevision);
+      expect(current.nativeGraph.workingRevision).toBe(1);
+      expect(current.graph).toBe(previous.graph);
+      expect(nativeRendererGraphService.previewSnapshot()).toBe(current);
+      expect(nativeRendererGraphService.deletionSnapshot('rooms', 'foyer')).toBe(current);
+      expect(graph).not.toHaveBeenCalled();
+      let completeProbe!: (value: unknown) => void;
+      window.noveltea.nativeProjectImportWorkingSources = vi.fn().mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            completeProbe = resolve;
+          }),
+      );
+      const probe = useCommandStore.getState().importNativeWorkingSourcesAsync(vi.fn());
+      await vi.waitFor(() => expect(completeProbe).toBeTypeOf('function'));
+      expect(nativeRendererGraphService.currentSnapshot()).toBeNull();
+      expect(nativeRendererGraphService.previewSnapshot()).toBe(current);
+      expect(nativeRendererGraphService.deletionSnapshot('rooms', 'foyer')).toBeNull();
+      completeProbe({
+        result: { ...nativeAck('Edited', 1), affectedRecords: [] },
+        warnings: [],
+        textSources: {},
+        pendingFields: {},
+      });
+      expect(await probe).toMatchObject({ ok: true, projectChanged: false });
+      expect(nativeRendererGraphService.currentSnapshot()).toBe(current);
+      expect(graph).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+  });
+
+  it.each(['stages', 'compositions'] as const)(
+    'routes structural %s create and redo to the canonical native owner',
+    async (collection) => {
+      const fixture = admitNativeRendererCommandFixture(createAuthoringProject());
+      const id = 'spatial-test';
+      const created = await useCommandStore.getState().executeCommandAsync({
+        type: 'entity.createRecord',
+        payload: { collection, entityId: id, label: 'Spatial test' },
+        originSaveUnitId: 'workflow:new-entity',
+        persistencePolicy: 'auto-commit',
+      });
+      expect(created.ok, JSON.stringify(created.diagnostics)).toBe(true);
+      expect(fixture.save.mock.calls[0]?.[3]?.structuralPathsByOwner).toHaveProperty(
+        [`${collection}/${id}`],
+        ['/'],
+      );
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+      expect(fixture.save.mock.calls[2]?.[3]?.structuralPathsByOwner).toHaveProperty(
+        [`${collection}/${id}`],
+        ['/'],
+      );
+    },
+  );
+  it('publishes native dirty-owner deltas only after acknowledgment and clears a reverted field', async () => {
+    setProject();
+    useProjectStore.getState().syncNativeDirtyOwners({ editor: ['/editor/tags'] });
+    useCommandStore.getState().enableNativeCommandMode(0);
+    const dirtyAck = nativeAck('Edited', 1);
+    const first = fixturePatchAck(dirtyAck);
+    first.affectedSnapshots.project!.dirtyPatches = [
+      { operation: 'replace', path: '/project/name', value: 'Edited' },
+    ];
+    first.dirtyOwnerUpdates.project!.dirty = true;
+    window.noveltea.nativeProjectPatch = vi
+      .fn()
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(patchAck('Saved Project', 2));
+    expect((await useCommandStore.getState().executeCommandAsync(request('Edited'))).ok).toBe(true);
+    let state = useProjectStore.getState();
+    expect(state.nativeDirtyIndex?.owners).toEqual(new Set(['editor', 'project']));
+    expect(nativePathIsDirty(state.nativeDirtyIndex!, '/project')).toBe(true);
+    expect(nativePathIsDirty(state.nativeDirtyIndex!, '/editor/chapters')).toBe(false);
+    expect(
+      (await useCommandStore.getState().executeCommandAsync(request('Saved Project'))).ok,
+    ).toBe(true);
+    state = useProjectStore.getState();
+    expect(state.nativeDirtyIndex?.owners).toEqual(new Set(['editor']));
+    expect(selectProjectDirty(state)).toBe(true);
+    state.markSaved({ nativeDirtyOwnerPaths: {} });
+    expect(selectProjectDirty(useProjectStore.getState())).toBe(false);
+  });
   it('adopts a native-acknowledged live Lua working-source repair into the visible source buffer', async () => {
     setProject();
     useCommandStore.getState().enableNativeCommandMode(0);
@@ -272,7 +396,7 @@ describe('native-backed renderer commands', () => {
         nativeDocument = applyJsonPatch(nativeDocument, patches).document;
         revision++;
         affected = 'assets/logo';
-        return ack();
+        return fixturePatchAck(ack(), expected);
       },
     );
     const save = vi.fn(
@@ -394,7 +518,7 @@ describe('native-backed renderer commands', () => {
             }),
           ),
         ].sort();
-        return ack();
+        return fixturePatchAck(ack(), expected);
       },
     );
     const save = vi.fn(
@@ -448,6 +572,8 @@ describe('native-backed renderer commands', () => {
         generation: 1,
         workingRevision: nativeRevision,
         sourceRevisions: { 'project.yaml': 'sha256:' + '0'.repeat(64) },
+        mode: 'full',
+        graphGeneration: 1,
         textSourceRevisions: {},
         complete: true,
         incompleteOwners: [],
@@ -563,17 +689,20 @@ describe('native-backed renderer commands', () => {
         working = applyJsonPatch(working, patches).document;
         revision++;
         const recordOwner = `rooms/${id}`;
-        return {
-          ...nativeAck('Saved Project', revision),
-          affectedRecords: [recordOwner],
-          snapshot: {
-            ...nativeAck('Saved Project', revision).snapshot,
-            source: working,
-            recordSnapshots: hasJsonAtPointer(working, `/${recordOwner}`)
-              ? { [recordOwner]: { source: getJsonAtPointer(working, `/${recordOwner}`) } }
-              : {},
+        return fixturePatchAck(
+          {
+            ...nativeAck('Saved Project', revision),
+            affectedRecords: [recordOwner],
+            snapshot: {
+              ...nativeAck('Saved Project', revision).snapshot,
+              source: working,
+              recordSnapshots: hasJsonAtPointer(working, `/${recordOwner}`)
+                ? { [recordOwner]: { source: getJsonAtPointer(working, `/${recordOwner}`) } }
+                : {},
+            },
           },
-        };
+          expected,
+        );
       },
     );
     const save = vi.fn(async () => ({
@@ -606,7 +735,7 @@ describe('native-backed renderer commands', () => {
     expect(useCommandStore.getState().nativeWorkingRevision).toBe(2);
   });
   it('does not attempt a structural Save after the native patch itself is rejected', async () => {
-    const patch = vi.fn(async () => nativeAck('Saved Project', 0, false));
+    const patch = vi.fn(async () => patchAck('Saved Project', 0, false));
     const save = vi.fn();
     Object.defineProperty(window.noveltea, 'nativeProjectPatch', {
       configurable: true,
@@ -663,7 +792,7 @@ describe('native-backed renderer commands', () => {
   });
 
   it('queues text Save behind native editing and advances revision only on worker acknowledgment', async () => {
-    let release!: (value: ReturnType<typeof nativeAck>) => void;
+    let release!: (value: ReturnType<typeof patchAck>) => void;
     vi.spyOn(window.noveltea, 'nativeProjectPatch').mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -692,7 +821,7 @@ describe('native-backed renderer commands', () => {
         expectedProjectRevision,
       );
     expect(nativeSaveText).not.toHaveBeenCalled();
-    release(nativeAck('Edited', 1));
+    release(patchAck('Edited', 1));
     expect((await command).ok).toBe(true);
     expect(await saving).toEqual({ ok: true, contentHash: sourceRevision });
     expect(nativeSaveText).toHaveBeenCalledWith(
@@ -730,7 +859,7 @@ describe('native-backed renderer commands', () => {
     expect(useCommandStore.getState().executeCommand(request('Legacy')).ok).toBe(false);
   });
   it('serializes scoped native Save after acknowledged edits without changing editor history', async () => {
-    let release!: (value: ReturnType<typeof nativeAck>) => void;
+    let release!: (value: ReturnType<typeof patchAck>) => void;
     const patch = vi.spyOn(window.noveltea, 'nativeProjectPatch').mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -750,7 +879,7 @@ describe('native-backed renderer commands', () => {
       .getState()
       .saveNativeUnitAsync('project:settings', atRevision + 1, { comments: 'keep' });
     expect(save).not.toHaveBeenCalled();
-    release(nativeAck('Edited', 1));
+    release(patchAck('Edited', 1));
     expect((await command).ok).toBe(true);
     expect((await saved).ok).toBe(true);
     expect(save).toHaveBeenCalledWith(sessionId, 1, 'project:settings', { comments: 'keep' });
@@ -768,7 +897,7 @@ describe('native-backed renderer commands', () => {
     });
     vi.spyOn(window.noveltea, 'nativeProjectPatch').mockImplementationOnce(async () => {
       order.push('next-command');
-      return nativeAck('Next change', 1);
+      return patchAck('Next change', 1);
     });
     const originalRevision = useProjectStore.getState().projectRevision;
     const saving = useCommandStore
@@ -810,7 +939,7 @@ describe('native-backed renderer commands', () => {
 
   it('submits grouped editor commands as one native mutation and one undo entry', async () => {
     const patch = vi.spyOn(window.noveltea, 'nativeProjectPatch');
-    patch.mockResolvedValueOnce(nativeAck('Second name', 1));
+    patch.mockResolvedValueOnce(patchAck('Second name', 1));
     const result = await useCommandStore.getState().executeCommandBatchAsync(
       {
         label: 'Edit project name twice',
@@ -824,7 +953,7 @@ describe('native-backed renderer commands', () => {
     expect(patch.mock.calls[0]?.[2]).toHaveLength(2);
     expect(projectName()).toBe('Second name');
     expect(useCommandStore.getState().history.entries).toHaveLength(1);
-    patch.mockResolvedValueOnce(nativeAck('Saved Project', 2));
+    patch.mockResolvedValueOnce(patchAck('Saved Project', 2));
     expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
     expect(projectName()).toBe('Saved Project');
   });
@@ -838,13 +967,15 @@ describe('native-backed renderer commands', () => {
       persistencePolicy: 'manual-save',
     });
     expect(proposal.ok, JSON.stringify(proposal.diagnostics)).toBe(true);
-    const submitted = vi.fn(async () => ({
-      ...nativeAck('irrelevant', 1),
-      snapshot: {
-        ...nativeAck('irrelevant', 1).snapshot,
-        source: { project: { tags: ['a', 'b'] } },
-      },
-    }));
+    const submitted = vi.fn(async () =>
+      fixturePatchAck({
+        ...nativeAck('irrelevant', 1),
+        snapshot: {
+          ...nativeAck('irrelevant', 1).snapshot,
+          source: { project: { tags: ['a', 'b'] } },
+        },
+      }),
+    );
     const confirmed = await confirmNativeCommand(
       original,
       proposal,
@@ -866,11 +997,11 @@ describe('native-backed renderer commands', () => {
       persistencePolicy: 'manual-save',
     });
     expect(proposal.ok).toBe(true);
-    const acknowledged = {
+    const acknowledged = fixturePatchAck({
       ...nativeAck('irrelevant', 1),
       affectedRecords: ['rooms/newroom'],
       snapshot: { ...nativeAck('irrelevant', 1).snapshot, recordSnapshots: {} },
-    };
+    });
     const accepted = await confirmNativeCommand(
       original,
       proposal,
@@ -889,7 +1020,7 @@ describe('native-backed renderer commands', () => {
         0,
         async () => ({ ...acknowledged, affectedRecords: [] }),
       ),
-    ).rejects.toThrow('did not acknowledge');
+    ).rejects.toThrow('did not advance');
   });
 
   beforeEach(() => {
@@ -917,7 +1048,7 @@ describe('native-backed renderer commands', () => {
   });
 
   it('waits for native acknowledgment before publishing document and history; supports undo/redo', async () => {
-    let release!: (value: ReturnType<typeof nativeAck>) => void;
+    let release!: (value: ReturnType<typeof patchAck>) => void;
     const patch = vi.spyOn(window.noveltea, 'nativeProjectPatch').mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -934,8 +1065,8 @@ describe('native-backed renderer commands', () => {
     const queued = state.executeCommandAsync(request('Concurrent'));
     expect(patch).toHaveBeenCalledTimes(1);
     expect(patch.mock.calls[0]?.slice(0, 2)).toEqual([sessionId, 0]);
-    patch.mockResolvedValueOnce(nativeAck('Concurrent', 2));
-    release(nativeAck('Native Edition', 1));
+    patch.mockResolvedValueOnce(patchAck('Concurrent', 2));
+    release(patchAck('Native Edition', 1));
     expect((await pending).ok).toBe(true);
     expect(projectName()).toBe('Native Edition');
     expect(useCommandStore.getState().nativeWorkingRevision).toBe(1);
@@ -947,20 +1078,135 @@ describe('native-backed renderer commands', () => {
     expect(useCommandStore.getState().nativeWorkingRevision).toBe(2);
     expect(useCommandStore.getState().history.cursor).toBe(1);
 
-    patch.mockResolvedValueOnce(nativeAck('Native Edition', 3));
+    patch.mockResolvedValueOnce(patchAck('Native Edition', 3));
     expect((await state.undoAsync()).ok).toBe(true);
     expect(projectName()).toBe('Native Edition');
     expect(useCommandStore.getState().history.cursor).toBe(0);
 
-    patch.mockResolvedValueOnce(nativeAck('Concurrent', 4));
+    patch.mockResolvedValueOnce(patchAck('Concurrent', 4));
     expect((await state.redoAsync()).ok).toBe(true);
     expect(projectName()).toBe('Concurrent');
     expect(useCommandStore.getState().history.cursor).toBe(1);
     expect(useCommandStore.getState().nativeWorkingRevision).toBe(4);
   });
 
+  it('commits a direct Stage node move once, with native history and revision-checked Undo/Redo', async () => {
+    const project = createAuthoringProject({ id: 'native-command', name: 'Stage fixture' });
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: { kind: 'stage', space: 'canvas-2d', nodes: [{ id: 'sprite' }] },
+    };
+    let nativeDocument = toJsonValue(project);
+    expect(
+      useProjectStore.getState().loadProjectDocument({
+        document: nativeDocument,
+        savedDocument: nativeDocument,
+        projectPath: '/fixture/native-command',
+        projectFilePath: '/fixture/native-command/project.yaml',
+        projectSessionId: sessionId,
+        scriptSourcePaths: {},
+      }),
+    ).toBe(true);
+    useCommandStore.getState().resetCommandHistory();
+    useCommandStore.getState().enableNativeCommandMode(0);
+    const graphRead = vi.fn(async (_session: string, workingRevision: number) => ({
+      mode: 'full' as const,
+      projectSessionId: sessionId,
+      generation: 1,
+      graphGeneration: 8,
+      workingRevision,
+      complete: true,
+      incompleteOwners: [],
+      sourceRevisions: { 'project.yaml': 'sha256:' + '0'.repeat(64) },
+      textSourceRevisions: {},
+      sourceOwners: {},
+      nodes: [],
+      edges: [],
+      occurrences: [],
+      diagnostics: [],
+    }));
+    window.noveltea.nativeProjectSemanticGraph = graphRead;
+    const patch = vi
+      .spyOn(window.noveltea, 'nativeProjectPatch')
+      .mockImplementation(async (_session, revision, patches) => {
+        nativeDocument = applyJsonPatch(nativeDocument, patches).document;
+        const record = getJsonAtPointer(nativeDocument, '/stages/hall');
+        const ack = nativeAck('Stage fixture', revision + 1);
+        const result = fixturePatchAck(
+          {
+            ...ack,
+            affectedRecords: ['stages/hall'],
+            snapshot: {
+              ...ack.snapshot,
+              recordSnapshots: {
+                'stages/hall': { ...ack.snapshot, source: record, normalized: record },
+              },
+            },
+          },
+          revision,
+        );
+        result.graphProof = { graphGeneration: 8, graphComplete: true, incompleteOwners: [] };
+        return result;
+      });
+    const stopGraph = startAuthoringDependencyGraphService();
+    try {
+      await nativeRendererGraphService.refresh();
+      const graphBefore = nativeRendererGraphService.currentSnapshot()!.graph;
+      graphRead.mockClear();
+      const drag = beginStageViewportDrag('hall', ['sprite']);
+      expect(drag).not.toBeNull();
+      expect(useCommandStore.getState().history.entries).toHaveLength(0);
+      const moved = await drag!.commit({ position: [30, 40, 0] });
+      expect(moved.ok, JSON.stringify(moved.diagnostics)).toBe(true);
+      expect(patch).toHaveBeenCalledTimes(1);
+      expect(useCommandStore.getState().history.entries).toHaveLength(1);
+      expect(useCommandStore.getState().history.entries[0]?.originSaveUnitId).toBe(
+        'record:stages:hall',
+      );
+      expect(
+        getJsonAtPointer(
+          useProjectStore.getState().document,
+          '/stages/hall/data/nodes/0/transform',
+        ),
+      ).toEqual({ position: [30, 40, 0] });
+      const onCancel = vi.fn();
+      const stale = beginStageViewportDrag('hall', ['sprite'], onCancel)!;
+      expect(beginStageViewportDrag('hall', ['sprite'])).toBeNull();
+      const undo = useCommandStore.getState().undoAsync();
+      expect(onCancel).toHaveBeenCalledTimes(1);
+      expect((await stale.commit({ position: [90, 90, 0] })).ok).toBe(false);
+      expect((await undo).ok).toBe(true);
+      expect(
+        hasJsonAtPointer(
+          useProjectStore.getState().document,
+          '/stages/hall/data/nodes/0/transform',
+        ),
+      ).toBe(false);
+      expect((await stale.commit({ position: [90, 90, 0] })).ok).toBe(false);
+      expect(patch).toHaveBeenCalledTimes(2);
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+      expect(
+        getJsonAtPointer(
+          useProjectStore.getState().document,
+          '/stages/hall/data/nodes/0/transform',
+        ),
+      ).toEqual({ position: [30, 40, 0] });
+      const canceled = beginStageViewportDrag('hall', ['sprite'])!;
+      canceled.cancel();
+      expect((await canceled.commit({ position: [99, 99, 0] })).ok).toBe(false);
+      expect(patch).toHaveBeenCalledTimes(3);
+      expect(useCommandStore.getState().history.entries).toHaveLength(1);
+      expect(graphRead).not.toHaveBeenCalled();
+      expect(nativeRendererGraphService.previewSnapshot()?.graph).toBe(graphBefore);
+      expect(nativeRendererGraphService.currentSnapshot()?.nativeGraph.workingRevision).toBe(3);
+    } finally {
+      stopGraph();
+    }
+  });
+
   it('queues live working-file import behind editor typing and uses its acknowledged revision', async () => {
-    let release!: (value: ReturnType<typeof nativeAck>) => void;
+    let release!: (value: ReturnType<typeof patchAck>) => void;
     vi.spyOn(window.noveltea, 'nativeProjectPatch').mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -977,7 +1223,7 @@ describe('native-backed renderer commands', () => {
     await vi.waitFor(() => expect(release).toBeTypeOf('function'));
     const importQueued = useCommandStore.getState().importNativeWorkingSourcesAsync(vi.fn());
     expect(nativeImport).not.toHaveBeenCalled();
-    release(nativeAck('Typed', 1));
+    release(patchAck('Typed', 1));
     expect((await typing).ok).toBe(true);
     expect((await importQueued).ok).toBe(true);
     expect(nativeImport).toHaveBeenCalledWith(sessionId, 1);
@@ -986,9 +1232,9 @@ describe('native-backed renderer commands', () => {
 
   it('publishes native Project Settings commands and Undo/Redo with legacy admission poisoned', async () => {
     vi.spyOn(window.noveltea, 'nativeProjectPatch')
-      .mockResolvedValueOnce(nativeAck('Native Settings', 1))
-      .mockResolvedValueOnce(nativeAck('Saved Project', 2))
-      .mockResolvedValueOnce(nativeAck('Native Settings', 3));
+      .mockResolvedValueOnce(patchAck('Native Settings', 1))
+      .mockResolvedValueOnce(patchAck('Saved Project', 2))
+      .mockResolvedValueOnce(patchAck('Native Settings', 3));
     const result = await useCommandStore.getState().executeCommandAsync({
       type: 'project.updateMetadata',
       payload: { name: 'Native Settings' },
@@ -1005,8 +1251,8 @@ describe('native-backed renderer commands', () => {
 
   it('Use Disk prunes acknowledged native history without blocking the next edit', async () => {
     vi.spyOn(window.noveltea, 'nativeProjectPatch')
-      .mockResolvedValueOnce(nativeAck('Dirty Project', 1))
-      .mockResolvedValueOnce(nativeAck('After Use Disk', 3));
+      .mockResolvedValueOnce(patchAck('Dirty Project', 1))
+      .mockResolvedValueOnce(patchAck('After Use Disk', 3));
     expect(
       (await useCommandStore.getState().executeCommandAsync(request('Dirty Project'))).ok,
     ).toBe(true);
@@ -1038,14 +1284,14 @@ describe('native-backed renderer commands', () => {
   it('rejects denied native patches without changing the document or history', async () => {
     const patch = vi
       .spyOn(window.noveltea, 'nativeProjectPatch')
-      .mockResolvedValueOnce(nativeAck('Refused', 0, false));
+      .mockResolvedValueOnce(patchAck('Refused', 0, false));
     expect((await useCommandStore.getState().executeCommandAsync(request('Refused'))).ok).toBe(
       false,
     );
     expect(projectName()).toBe('Saved Project');
     expect(useCommandStore.getState().history.cursor).toBe(-1);
     expect(useCommandStore.getState().nativeWorkingRevision).toBe(0);
-    patch.mockResolvedValueOnce(nativeAck('Accepted', 1));
+    patch.mockResolvedValueOnce(patchAck('Accepted', 1));
     expect((await useCommandStore.getState().executeCommandAsync(request('Accepted'))).ok).toBe(
       true,
     );
@@ -1055,8 +1301,10 @@ describe('native-backed renderer commands', () => {
   it('does not freeze native commands when a patch has no effective change', async () => {
     const patch = vi
       .spyOn(window.noveltea, 'nativeProjectPatch')
-      .mockResolvedValueOnce({ ...nativeAck('Saved Project', 0), affectedRecords: [] })
-      .mockResolvedValueOnce(nativeAck('Next Update', 1));
+      .mockResolvedValueOnce(
+        fixturePatchAck({ ...nativeAck('Saved Project', 0), affectedRecords: [] }),
+      )
+      .mockResolvedValueOnce(patchAck('Next Update', 1));
     const redundant = await useCommandStore.getState().executeCommandAsync(request('Redundant'));
     expect(redundant.ok).toBe(true);
     expect(redundant.projectChanged).toBe(false);
@@ -1072,7 +1320,7 @@ describe('native-backed renderer commands', () => {
   it('freezes native editing after an inconsistent accepted acknowledgment', async () => {
     const patch = vi
       .spyOn(window.noveltea, 'nativeProjectPatch')
-      .mockResolvedValue(nativeAck('Unexpected Native Value', 1));
+      .mockResolvedValue(patchAck('Unexpected Native Value', 1));
     const first = await useCommandStore.getState().executeCommandAsync(request('Proposed'));
     expect(first.ok).toBe(false);
     expect(first.diagnostics[0]?.message).toContain('disagreed');
@@ -1118,7 +1366,7 @@ describe('native-backed renderer commands', () => {
       ).ok,
     ).toBe(false);
     expect(patch).not.toHaveBeenCalled();
-    let release!: (value: ReturnType<typeof nativeAck>) => void;
+    let release!: (value: ReturnType<typeof patchAck>) => void;
     patch.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -1129,7 +1377,7 @@ describe('native-backed renderer commands', () => {
     await vi.waitFor(() => expect(release).toBeTypeOf('function'));
     setProject('New Project', newSessionId);
     expect(useCommandStore.getState().nativeWorkingRevision).toBeNull();
-    release(nativeAck('Old Project', 1));
+    release(patchAck('Old Project', 1));
     expect((await pending).ok).toBe(false);
     expect(projectName()).toBe('New Project');
     expect(useCommandStore.getState().nativeMutationFailure).toBeNull();
@@ -1142,7 +1390,7 @@ describe('native-backed renderer commands', () => {
   });
 
   it('does not block commands in a new Project while an old native worker reply is pending', async () => {
-    let release!: (value: ReturnType<typeof nativeAck>) => void;
+    let release!: (value: ReturnType<typeof patchAck>) => void;
     const patch = vi.spyOn(window.noveltea, 'nativeProjectPatch').mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -1154,7 +1402,7 @@ describe('native-backed renderer commands', () => {
     const staleQueued = useCommandStore.getState().executeCommandAsync(request('Never Apply'));
     setProject('New Project', newSessionId);
     useCommandStore.getState().enableNativeCommandMode(0);
-    patch.mockResolvedValueOnce(nativeAck('New Project Edit', 1));
+    patch.mockResolvedValueOnce(patchAck('New Project Edit', 1));
 
     const current = useCommandStore.getState().executeCommandAsync(request('New Project Edit'));
     expect(
@@ -1165,7 +1413,7 @@ describe('native-backed renderer commands', () => {
     ).toBe(true);
     expect(projectName()).toBe('New Project Edit');
     expect(patch).toHaveBeenCalledTimes(2);
-    release(nativeAck('Old Project Edit', 1));
+    release(patchAck('Old Project Edit', 1));
     expect((await previous).ok).toBe(false);
     expect((await staleQueued).ok).toBe(false);
     expect(projectName()).toBe('New Project Edit');

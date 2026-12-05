@@ -1,4 +1,6 @@
 #include "noveltea/presentation/presentation_operation_requests.hpp"
+#include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/stage_motion.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -17,198 +19,175 @@ bool gameplay_owner(const PresentationOwner& owner) noexcept
     return presentation_authority(owner) == PresentationAuthority::Gameplay;
 }
 
-template<class Value, class Key, class KeyOf>
-void upsert(std::vector<Value>& values, Value value, const Key& key, KeyOf key_of)
-{
-    const auto found = std::find_if(values.begin(), values.end(),
-                                    [&](const Value& current) { return key_of(current) == key; });
-    if (found == values.end())
-        values.push_back(std::move(value));
-    else
-        *found = std::move(value);
-}
 } // namespace
+
+FinitePresentationOperation lower_finite_operation(const AuthoredPresentationOperation& request)
+{
+    return std::visit(
+        [](const auto& value) -> FinitePresentationOperation {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, SceneTransitionGroupOperation> ||
+                          std::is_same_v<T, RoomNavigationTransitionOperation>)
+                return {value.common, WholeStageFiniteEffect{value.kind, value.color}};
+            else if constexpr (std::is_same_v<T, BackgroundPresentationOperation>)
+                return {value.common,
+                        StageNodeFiniteEffect{
+                            StageNodeOperationTarget{stage_background_material().address},
+                            StageNodeBlendKind::CrossFade}};
+            else if constexpr (std::is_same_v<T, ActorPresentationOperation>)
+                return {value.common,
+                        StageNodeFiniteEffect{
+                            StageNodeOperationTarget{stage_actor_address(value.target.actor)},
+                            value.kind == ActorOperationKind::Slide
+                                ? StageNodeBlendKind::Slide
+                                : StageNodeBlendKind::CrossFade}};
+            else if constexpr (std::is_same_v<T, CharacterGestureOperation>)
+                return {value.common,
+                        StageNodeFiniteEffect{
+                            StageNodeOperationTarget{stage_actor_address(value.target.actor)},
+                            SpriteTrackPlayback{value.clip, value.cues}}};
+            else if constexpr (std::is_same_v<T, PlayMotionOperation>)
+                return {value.common,
+                        StageNodeFiniteEffect{
+                            StageNodeOperationTarget{stage_motion_address(value.target)},
+                            RasterMotionPlayback{value.motion, value.playback}}};
+            else if constexpr (std::is_same_v<T, TransitionMotionOperation>)
+                return {
+                    value.common,
+                    StageNodeFiniteEffect{
+                        StageNodeOperationTarget{stage_motion_address(value.target)},
+                        RasterMotionPlayback{value.motion, value.playback, value.target_motion}}};
+            else if constexpr (std::is_same_v<T, WorldCameraPoseOperation>)
+                return {value.common, StageNodeFiniteEffect{value.target, WorldCameraPoseBlend{}}};
+            else if constexpr (std::is_same_v<T, StageMotionOperation>)
+                return {value.common,
+                        StageNodeFiniteEffect{
+                            value.target, StageMotionTrackPlayback{value.track, value.track_kind,
+                                                                   value.persistence}}};
+            else if constexpr (std::is_same_v<T, CameraPanOperation> ||
+                               std::is_same_v<T, CameraZoomOperation> ||
+                               std::is_same_v<T, CameraRotationOperation>)
+                return {value.common,
+                        CameraFiniteEffect{CameraViewBlend{value.source_view, value.target_view}}};
+            else if constexpr (std::is_same_v<T, CameraFocusOperation>)
+                return {value.common, CameraFiniteEffect{CameraFocusEffect{value.capture.bounds}}};
+            else if constexpr (std::is_same_v<T, CameraShakeOperation>)
+                return {value.common,
+                        CameraFiniteEffect{CameraShakeEffect{value.amplitude, value.frequency_hz}}};
+            else if constexpr (std::is_same_v<T, CameraPunchOperation>)
+                return {value.common,
+                        CameraFiniteEffect{CameraPunchEffect{value.translation, value.zoom_delta,
+                                                             value.rotation_degrees}}};
+            else if constexpr (std::is_same_v<T, CameraFlashOperation>)
+                return {value.common,
+                        CameraFiniteEffect{CameraFlashEffect{value.color, value.opacity}}};
+            else if constexpr (std::is_same_v<T, LayoutFinitePresentationOperation>)
+                return {value.common, LayoutFiniteEffect{value.target}};
+            else
+                return {value.common, MaterialParameterFiniteEffect{
+                                          value.target, value.source_value, value.target_value}};
+        },
+        request);
+}
 
 FinitePresentationOperationTarget operation_target(const FinitePresentationOperation& operation)
 {
     return std::visit(
         [](const auto& value) -> FinitePresentationOperationTarget {
             using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, SceneTransitionGroupOperation>)
-                return WorldCompositionOperationTarget{};
-            else if constexpr (std::is_same_v<T, RoomNavigationTransitionOperation>)
-                return value.target;
-            else if constexpr (std::is_same_v<T, BackgroundPresentationOperation>)
-                return BackgroundOperationTarget{};
-            else if constexpr (std::is_same_v<T, PlayMotionOperation> ||
-                               std::is_same_v<T, TransitionMotionOperation>)
-                return value.target;
+            if constexpr (std::is_same_v<T, WholeStageFiniteEffect>)
+                return WholeStageOperationTarget{};
+            else if constexpr (std::is_same_v<T, CameraFiniteEffect>)
+                return CameraOperationTarget{};
             else
                 return value.target;
         },
-        operation);
+        operation.effect);
+}
+
+bool operation_staged_motion(const FinitePresentationOperation& operation) noexcept
+{
+    const auto* node = std::get_if<StageNodeFiniteEffect>(&operation.effect);
+    return node && std::holds_alternative<RasterMotionPlayback>(node->effect);
 }
 
 bool operation_skippable(const FinitePresentationOperation& operation) noexcept
 {
-    return std::visit([](const auto& value) { return value.common.skippable; }, operation);
-}
-
-bool motion_target_occurrence_matches(
-    const std::optional<ResolvedRoomInteractableOccurrenceId>& occurrence,
-    const std::optional<InteractableMotionOperationOccurrence>& target) noexcept
-{
-    if (!occurrence || !target)
-        return occurrence.has_value() == target.has_value();
-    return std::visit(
-        [](const auto& resolved, const auto& requested) {
-            using Resolved = std::decay_t<decltype(resolved)>;
-            using Requested = std::decay_t<decltype(requested)>;
-            if constexpr (std::is_same_v<Resolved, RoomInteractableEntryId> &&
-                          std::is_same_v<Requested, RoomInteractableEntryId>)
-                return resolved == requested;
-            else if constexpr (std::is_same_v<Resolved, DynamicRoomInteractableOccurrenceId> &&
-                               std::is_same_v<Requested, DynamicInteractableMotionOccurrence>)
-                return resolved.interactable == requested.interactable;
-            else if constexpr (std::is_same_v<Resolved, FallbackRoomInteractableOccurrenceId> &&
-                               std::is_same_v<Requested, FallbackInteractableMotionOccurrence>)
-                return resolved.interactable == requested.interactable;
-            else
-                return false;
-        },
-        *occurrence, *target);
-}
-
-namespace {
-template<class Snapshot>
-auto motion_target_visual_impl(Snapshot& snapshot, const MotionOperationTarget& target) noexcept
-    -> std::conditional_t<std::is_const_v<Snapshot>, const compiled::Visual*, compiled::Visual*>
-{
-    return std::visit(
-        [&](const auto& value) -> std::conditional_t<std::is_const_v<Snapshot>,
-                                                     const compiled::Visual*, compiled::Visual*> {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, EnvironmentMotionOperationTarget>) {
-                const auto found =
-                    std::ranges::find_if(snapshot.environments, [&](const auto& candidate) {
-                        return candidate.instance == value.environment &&
-                               candidate.owner == value.owner;
-                    });
-                return found == snapshot.environments.end() || !found->visual ? nullptr
-                                                                              : &*found->visual;
-            } else if constexpr (std::is_same_v<T, InteractableMotionOperationTarget>) {
-                const auto found =
-                    std::ranges::find_if(snapshot.interactables, [&](const auto& candidate) {
-                        return candidate.interactable == value.interactable &&
-                               candidate.placement == value.placement &&
-                               motion_target_occurrence_matches(candidate.occurrence,
-                                                                value.occurrence);
-                    });
-                return found == snapshot.interactables.end() || !found->visual ? nullptr
-                                                                               : &*found->visual;
-            } else {
-                const auto actor =
-                    std::ranges::find_if(snapshot.actors, [&](const auto& candidate) {
-                        return candidate.key == value.actor;
-                    });
-                if (actor == snapshot.actors.end())
-                    return nullptr;
-                const auto layer = std::ranges::find_if(actor->layers, [&](const auto& candidate) {
-                    return candidate.id == value.layer;
-                });
-                return layer == actor->layers.end() || !layer->visual ? nullptr : &*layer->visual;
-            }
-        },
-        target);
-}
-} // namespace
-
-const compiled::Visual* motion_target_visual(const RuntimePresentationSnapshot& snapshot,
-                                             const MotionOperationTarget& target) noexcept
-{
-    return motion_target_visual_impl(snapshot, target);
-}
-
-compiled::Visual* motion_target_visual(RuntimePresentationSnapshot& snapshot,
-                                       const MotionOperationTarget& target) noexcept
-{
-    return motion_target_visual_impl(snapshot, target);
+    return operation.common.skippable;
 }
 
 Result<CameraFocusCapture, Diagnostics>
-capture_camera_focus(const CompiledProject& project, const RuntimePresentationSnapshot& snapshot,
-                     const CameraFocusSource& source)
+capture_camera_focus(const RuntimePresentationSnapshot& snapshot, const CameraFocusSource& source)
 {
-    if (!snapshot.camera)
-        return Result<CameraFocusCapture, Diagnostics>::failure(
-            {diagnostic("presentation.camera_focus_unavailable",
-                        "Focus capture requires an effective Camera View")});
-
-    const auto world_bounds = [&](const compiled::NormalizedRect& bounds) {
-        return compiled::WorldPresentationRect{bounds.x * snapshot.camera->space.size.x,
-                                               bounds.y * snapshot.camera->space.size.y,
-                                               bounds.width * snapshot.camera->space.size.x,
-                                               bounds.height * snapshot.camera->space.size.y};
-    };
-    std::optional<compiled::NormalizedRect> captured;
-    auto resolved = std::visit(
-        [&](const auto& value) -> bool {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, ActorPresentationKey>) {
-                const auto actor = std::find_if(
-                    snapshot.actors.begin(), snapshot.actors.end(),
-                    [&](const PresentationActor& candidate) { return candidate.key == value; });
-                if (actor != snapshot.actors.end() && actor->room_bounds)
-                    captured = *actor->room_bounds;
-                return captured.has_value();
-            } else if constexpr (std::is_same_v<T, compiled::RoomPlacementRef>) {
-                const auto actor = std::find_if(snapshot.actors.begin(), snapshot.actors.end(),
-                                                [&](const PresentationActor& candidate) {
-                                                    return candidate.room_placement == value &&
-                                                           candidate.room_bounds.has_value();
-                                                });
-                if (actor != snapshot.actors.end())
-                    captured = *actor->room_bounds;
-                if (!captured) {
-                    const auto interactable =
-                        std::find_if(snapshot.interactables.begin(), snapshot.interactables.end(),
-                                     [&](const PresentationInteractable& candidate) {
-                                         return candidate.placement == value;
-                                     });
-                    if (interactable != snapshot.interactables.end())
-                        captured = interactable->bounds;
+    using Result = noveltea::core::Result<CameraFocusCapture, Diagnostics>;
+    if (!snapshot.stages)
+        return Result::failure({diagnostic("presentation.camera_focus_unavailable",
+                                           "Focus capture requires a mounted Canvas Camera")});
+    const auto& graph = *snapshot.stages;
+    std::optional<compiled::WorldPresentationRect> captured;
+    for (const auto& stage : graph.stages) {
+        if (stage.space != StageSpace::Canvas2D || !stage_has_visible_viewport(stage))
+            continue;
+        const auto address = std::visit(
+            [&](const auto& value) -> std::optional<StageNodeAddress> {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, ActorPresentationKey>) {
+                    for (const auto& node : stage.nodes) {
+                        const auto found = graph.semantic_bindings.find(node.key);
+                        if (found == graph.semantic_bindings.end())
+                            continue;
+                        const auto* actor = std::get_if<StageCharacterBinding>(&found->second);
+                        if (actor && actor->actor == value && actor->placement &&
+                            stage_node_visible(stage, node))
+                            return StageNodeAddress{
+                                {},
+                                {stage_semantic_node("placement", actor->placement->placement_id)}};
+                    }
+                    return std::nullopt;
+                } else {
+                    const auto* owner = std::get_if<CurrentRoomPresentationOwner>(&stage.key.owner);
+                    if (!owner || owner->room != value.room || snapshot.current_room != value.room)
+                        return std::nullopt;
+                    if constexpr (std::is_same_v<T, compiled::RoomPlacementRef>)
+                        return StageNodeAddress{
+                            {}, {stage_semantic_node("placement", value.placement_id)}};
+                    else
+                        return StageNodeAddress{{}, {stage_semantic_node("anchor", value.anchor)}};
                 }
-                if (!captured) {
-                    const auto prop = std::find_if(snapshot.props.begin(), snapshot.props.end(),
-                                                   [&](const PresentationProp& candidate) {
-                                                       return candidate.placement == value;
-                                                   });
-                    if (prop != snapshot.props.end())
-                        captured = prop->bounds;
-                }
-                return captured.has_value();
-            } else {
-                if (snapshot.current_room != value.room)
-                    return false;
-                const auto* room = project.find_room(value.room);
-                if (!room)
-                    return false;
-                const auto anchor = std::find_if(
-                    room->anchors.begin(), room->anchors.end(),
-                    [&](const auto& candidate) { return candidate.id == value.anchor; });
-                if (anchor != room->anchors.end())
-                    captured = anchor->bounds;
-                return captured.has_value();
-            }
-        },
-        source);
-    if (!resolved)
-        return Result<CameraFocusCapture, Diagnostics>::failure({diagnostic(
-            "presentation.camera_focus_source_unavailable",
-            "Focus source is not a capturable occurrence or Anchor in the exact snapshot")});
-
-    return Result<CameraFocusCapture, Diagnostics>::success(
-        CameraFocusCapture{source, world_bounds(*captured)});
+            },
+            source);
+        if (!address)
+            continue;
+        const auto* node = mounted_stage_node(graph, {stage.key, *address});
+        if (!node || !node->canvas_bounds || !stage_node_visible(stage, *node))
+            continue;
+        auto evaluated = evaluate_stage(stage, graph.desired, {}, {});
+        if (!evaluated)
+            return Result::failure(std::move(evaluated).error());
+        const auto pose =
+            std::ranges::find(evaluated.value(), node->occurrence, &EvaluatedStageNode::occurrence);
+        if (pose == evaluated.value().end())
+            continue;
+        const auto& bounds = *node->canvas_bounds;
+        const auto point = [&](float x, float y) {
+            return transform_point(pose->transform.world, {x, y, 0});
+        };
+        const std::array corners{point(bounds.x, bounds.y),
+                                 point(bounds.x + bounds.width, bounds.y),
+                                 point(bounds.x, bounds.y + bounds.height),
+                                 point(bounds.x + bounds.width, bounds.y + bounds.height)};
+        const auto [left, right] = std::ranges::minmax_element(corners, {}, &Vec3::x);
+        const auto [top, bottom] = std::ranges::minmax_element(corners, {}, &Vec3::y);
+        if (captured)
+            return Result::failure({diagnostic("presentation.camera_focus_source_unavailable",
+                                               "Focus source is ambiguous across visible Stages")});
+        captured = compiled::WorldPresentationRect{left->x, top->y, right->x - left->x,
+                                                   bottom->y - top->y};
+    }
+    if (!captured)
+        return Result::failure({diagnostic("presentation.camera_focus_source_unavailable",
+                                           "Focus source has no mounted Canvas bounds")});
+    return Result::success(CameraFocusCapture{source, *captured});
 }
 
 Result<PresentationTargetDraft, Diagnostics>
@@ -225,80 +204,66 @@ build_transition_group_target(const PresentationTargetDraft& source,
         auto applied = std::visit(
             [&](const auto& value) -> Result<void, Diagnostics> {
                 using T = std::decay_t<decltype(value)>;
-                if constexpr (std::is_same_v<T, TransitionGroupUpsertBackgroundTarget>) {
-                    if (!gameplay_owner(value.value.owner))
+                if constexpr (std::is_same_v<T, TransitionGroupStageNodeMutation>) {
+                    if (!gameplay_owner(value.target.mount.owner) ||
+                        !valid_stage_node_address(value.target.address))
                         return Result<void, Diagnostics>::failure({diagnostic(
                             "presentation.invalid_transition_group_owner",
-                            "TransitionGroup background mutations require gameplay authority")});
-                    upsert(target.background_overrides, value.value, value.value.owner,
-                           [](const DesiredBackgroundOverride& current) { return current.owner; });
-                } else if constexpr (std::is_same_v<T, TransitionGroupClearBackgroundTarget>) {
-                    if (!gameplay_owner(value.owner))
+                            "TransitionGroup requires a gameplay-owned Stage Node address")});
+                    if (!value.replacement) {
+                        target.nodes.erase(value.target);
+                        return Result<void, Diagnostics>::success();
+                    }
+                    if (stage_feature_key(*value.replacement) != value.target)
                         return Result<void, Diagnostics>::failure({diagnostic(
-                            "presentation.invalid_transition_group_owner",
-                            "TransitionGroup background mutations require gameplay authority")});
-                    std::erase_if(target.background_overrides,
-                                  [&](const DesiredBackgroundOverride& current) {
-                                      return current.owner == value.owner;
-                                  });
-                } else if constexpr (std::is_same_v<T, TransitionGroupUpsertCameraTarget>) {
-                    if (!gameplay_owner(value.value.owner) ||
-                        !std::isfinite(value.value.view.center.x) ||
-                        !std::isfinite(value.value.view.center.y) ||
-                        !std::isfinite(value.value.view.zoom) || value.value.view.zoom <= 0.0 ||
-                        !std::isfinite(value.value.view.rotation_degrees))
-                        return Result<void, Diagnostics>::failure(
-                            {diagnostic("presentation.invalid_transition_group_camera",
-                                        "TransitionGroup Camera View targets require gameplay "
-                                        "authority and finite logical framing")});
-                    upsert(target.camera_views, value.value, value.value.owner,
-                           [](const DesiredCameraView& current) { return current.owner; });
-                } else if constexpr (std::is_same_v<T, TransitionGroupClearCameraTarget>) {
-                    if (!gameplay_owner(value.owner))
-                        return Result<void, Diagnostics>::failure({diagnostic(
-                            "presentation.invalid_transition_group_owner",
-                            "TransitionGroup Camera View mutations require gameplay authority")});
-                    std::erase_if(target.camera_views, [&](const DesiredCameraView& current) {
-                        return current.owner == value.owner;
-                    });
-                } else if constexpr (std::is_same_v<T, TransitionGroupUpsertActorTarget>) {
-                    if (!gameplay_owner(value.value.owner) ||
-                        !std::isfinite(value.value.placement.offset.x) ||
-                        !std::isfinite(value.value.placement.offset.y) ||
-                        !std::isfinite(value.value.placement.scale) ||
-                        value.value.placement.scale <= 0.0 || !value.value.presentation_complete)
-                        return Result<void, Diagnostics>::failure({diagnostic(
-                            "presentation.invalid_transition_group_actor",
-                            "TransitionGroup actor targets require gameplay authority, finite "
-                            "placement, and a durable completed target")});
-                    upsert(target.actors, value.value, value.value.key,
-                           [](const DesiredActorPresentation& current) { return current.key; });
-                } else if constexpr (std::is_same_v<T, TransitionGroupRemoveActorTarget>) {
-                    if (!gameplay_owner(value.owner))
-                        return Result<void, Diagnostics>::failure({diagnostic(
-                            "presentation.invalid_transition_group_owner",
-                            "TransitionGroup actor mutations require gameplay authority")});
-                    std::erase_if(target.actors, [&](const DesiredActorPresentation& current) {
-                        return current.key == value.key && current.owner == value.owner;
-                    });
-                } else if constexpr (std::is_same_v<T, TransitionGroupUpsertLayoutTarget>) {
-                    if (!gameplay_owner(value.value.owner) ||
-                        value.value.policy.plane != PresentationPlane::WorldOverlay ||
-                        value.value.composition_group != PresentationCompositionGroup::World)
-                        return Result<void, Diagnostics>::failure({diagnostic(
-                            "presentation.excluded_transition_group_plane",
-                            "TransitionGroup Layout targets require gameplay-owned WorldOverlay "
-                            "participation")});
-                    upsert(target.layouts, value.value, value.value.key,
-                           [](const DesiredMountedLayout& current) { return current.key; });
+                            "presentation.invalid_transition_group_node",
+                            "TransitionGroup replacement must match its Stage Node address")});
+                    if (const auto* camera = std::get_if<DesiredCameraView>(&*value.replacement)) {
+                        if (!std::isfinite(camera->view.center.x) ||
+                            !std::isfinite(camera->view.center.y) ||
+                            !std::isfinite(camera->view.zoom) || camera->view.zoom <= 0.0 ||
+                            !std::isfinite(camera->view.rotation_degrees))
+                            return Result<void, Diagnostics>::failure({diagnostic(
+                                "presentation.invalid_transition_group_camera",
+                                "TransitionGroup Camera View requires finite logical framing")});
+                    }
+                    if (const auto* actor =
+                            std::get_if<DesiredActorPresentation>(&*value.replacement)) {
+                        if (!std::isfinite(actor->placement.offset.x) ||
+                            !std::isfinite(actor->placement.offset.y) ||
+                            !std::isfinite(actor->placement.scale) ||
+                            actor->placement.scale <= 0.0 || !actor->presentation_complete)
+                            return Result<void, Diagnostics>::failure(
+                                {diagnostic("presentation.invalid_transition_group_actor",
+                                            "TransitionGroup Sprite track requires finite "
+                                            "placement and a durable completed target")});
+                    }
+                    target.nodes.insert_or_assign(value.target, *value.replacement);
                 } else {
-                    if (!gameplay_owner(value.owner))
+                    if (!gameplay_owner(value.target.owner))
                         return Result<void, Diagnostics>::failure({diagnostic(
                             "presentation.invalid_transition_group_owner",
                             "TransitionGroup Layout mutations require gameplay authority")});
-                    std::erase_if(target.layouts, [&](const DesiredMountedLayout& current) {
-                        return current.key == value.key && current.owner == value.owner;
-                    });
+                    const auto matches = [&](const DesiredMountedLayout& current) {
+                        return current.owner == value.target.owner &&
+                               current.key == value.target.layout;
+                    };
+                    if (!value.replacement) {
+                        std::erase_if(target.layouts, matches);
+                        return Result<void, Diagnostics>::success();
+                    }
+                    if (!matches(*value.replacement) ||
+                        value.replacement->policy.plane != PresentationPlane::WorldOverlay ||
+                        value.replacement->composition_group != PresentationCompositionGroup::World)
+                        return Result<void, Diagnostics>::failure(
+                            {diagnostic("presentation.excluded_transition_group_plane",
+                                        "TransitionGroup Layout requires gameplay-owned "
+                                        "WorldOverlay participation")});
+                    const auto found = std::ranges::find_if(target.layouts, matches);
+                    if (found == target.layouts.end())
+                        target.layouts.push_back(*value.replacement);
+                    else
+                        *found = *value.replacement;
                 }
                 return Result<void, Diagnostics>::success();
             },

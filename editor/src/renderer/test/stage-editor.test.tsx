@@ -1,0 +1,1343 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { useEffect } from 'react';
+import { StageEditor } from '@/editors/stages/StageEditor';
+import { useProjectStore } from '@/project/project-store';
+import { useCommandStore } from '@/commands/command-store';
+import { flushSpeculativeGestures } from '@/commands/speculative-gesture';
+import { dispatchStageViewportEvent } from '@/preview/stage-viewport-events';
+import { applyJsonPatch } from '@/project/json-patch';
+import { getJsonAtPointer } from '@/project/json-pointer';
+import { toJsonValue } from '@/project/json-value';
+import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
+import type {
+  StageViewportEditConfig,
+  ViewportTransform,
+  ViewportGestureIntent,
+} from '../../shared/preview-protocol';
+import type { AppliedPreviewDocumentResult } from '../../shared/focused-preview-contracts';
+import type { PreviewHostLease } from '@/preview/preview-host-pool';
+import type { StageOverlayRetirement } from '@/preview/focused-preview-coordinator';
+
+const host = vi.hoisted(() => ({
+  configure: vi
+    .fn<(config: StageViewportEditConfig | null, resumePendingInput?: boolean) => Promise<void>>()
+    .mockResolvedValue(undefined),
+  finish: vi.fn().mockResolvedValue(undefined),
+  clear: vi.fn().mockResolvedValue(undefined),
+  sample: vi.fn().mockResolvedValue(undefined),
+  deferApply: false,
+  publish: null as (() => void) | null,
+  fail: null as ((message: string) => void) | null,
+  prepareRetirement: null as ((revision: number) => StageOverlayRetirement | undefined) | null,
+}));
+
+vi.mock('@/preview/DerivedPreviewPane', () => {
+  let committed: AppliedPreviewDocumentResult | null = null;
+  const lease = {
+    leaseId: 'stage-lease',
+    committedFocusedResult: () => committed,
+    send: (command: (controller: unknown) => Promise<unknown>) =>
+      command({
+        setStageViewportEdit: host.configure,
+        finishStageViewportDrag: host.finish,
+        clearStageViewportOverlays: host.clear,
+        setFocusedPreviewSampleTime: host.sample,
+      }),
+  } as unknown as PreviewHostLease;
+  return {
+    DerivedPreviewPane: ({
+      onLease,
+      onFocusedDocumentApplied,
+      onFocusedDocumentFailure,
+      prepareOverlayRetirement,
+    }: {
+      onLease: (lease: PreviewHostLease) => void;
+      onFocusedDocumentApplied: (result: AppliedPreviewDocumentResult) => void;
+      onFocusedDocumentFailure: (message: string) => void;
+      prepareOverlayRetirement: (revision: number) => StageOverlayRetirement | undefined;
+    }) => {
+      const project = useProjectStore((state) => state.projectInstanceId);
+      const revision = useProjectStore((state) => state.projectRevision);
+      useEffect(() => {
+        onLease(lease);
+      }, [onLease]);
+      useEffect(() => {
+        const nativeRevision = useCommandStore.getState().nativeWorkingRevision;
+        const retirement =
+          nativeRevision === null ? undefined : prepareOverlayRetirement(nativeRevision);
+        const publish = () => {
+          retirement?.acknowledge();
+          committed = {
+            disposition: 'applied',
+            kind: 'stage-preview',
+            recordId: 'hall',
+            projectInstanceId: project!,
+            revision: `sha256:${revision.toString(16).padStart(64, '0')}`,
+            resourceStageGeneration: revision,
+            sampleGeneration: revision + 1,
+          };
+          onFocusedDocumentApplied(committed);
+        };
+        host.publish = publish;
+        host.fail = onFocusedDocumentFailure;
+        host.prepareRetirement = prepareOverlayRetirement;
+        if (!host.deferApply) publish();
+      }, [
+        onFocusedDocumentApplied,
+        onFocusedDocumentFailure,
+        prepareOverlayRetirement,
+        project,
+        revision,
+      ]);
+      return <div>Native preview</div>;
+    },
+  };
+});
+
+const session = '5b33af83-d804-444c-b0dc-e8f10e4d03a0';
+const pointer = '/stages/hall/data/nodes/0/transform/position';
+const tab = {
+  id: 'tab:stage-detail:stages:hall',
+  title: 'Hall',
+  editorType: 'stage-detail',
+  resource: {
+    kind: 'record' as const,
+    stableId: 'record:stages:hall',
+    collection: 'stages',
+    entityId: 'hall',
+  },
+};
+
+describe('Stage editor viewport command boundary', () => {
+  beforeEach(() => {
+    host.configure.mockClear();
+    host.finish.mockClear();
+    host.clear.mockClear();
+    host.sample.mockClear();
+    host.deferApply = false;
+    host.publish = null;
+    host.fail = null;
+    host.prepareRetirement = null;
+    const project = createAuthoringProject({ id: 'native-command', name: 'Stage fixture' });
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [{ id: 'leaf' }],
+        inputs: { offset: { type: 'vec2', default: [1, 2] } },
+      },
+    };
+    project.assets.logo = {
+      id: 'logo',
+      label: 'Logo',
+      data: {
+        kind: 'image',
+        source: { type: 'project-file', path: 'assets/images/logo.png' },
+        aliases: [],
+        extension: '.png',
+        contentHash: 'sha256:' + 'b'.repeat(64),
+        imageMetadata: { width: 400, height: 200, hasAlpha: true, orientation: 1 },
+      },
+    };
+    project.animations.pulse = {
+      id: 'pulse',
+      label: 'Pulse',
+      data: {
+        kind: 'animation',
+        canvas: { width: 16, height: 32 },
+        defaultMotionId: 'idle',
+        motions: [
+          {
+            id: 'idle',
+            kind: 'sprite-sequence',
+            markers: [],
+            frames: [{ image: { $ref: { collection: 'assets', id: 'logo' } }, durationMs: 100 }],
+          },
+        ],
+      },
+    };
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        nodes: [
+          {
+            id: 'sprite',
+            transform: { position: [0, 0, 0] },
+            bounds: { x: 0, y: 0, width: 10, height: 10 },
+          },
+          { id: 'other', transform: { position: [1, 2, 0] } },
+        ],
+      },
+    };
+    let nativeDocument = toJsonValue(project);
+    useProjectStore.getState().clearProject();
+    expect(
+      useProjectStore.getState().loadProjectDocument({
+        document: nativeDocument,
+        savedDocument: nativeDocument,
+        projectPath: '/fixture/native-command',
+        projectFilePath: '/fixture/native-command/project.yaml',
+        projectSessionId: session,
+        scriptSourcePaths: {},
+      }),
+    ).toBe(true);
+    useCommandStore.getState().resetCommandHistory();
+    useCommandStore.getState().enableNativeCommandMode(0);
+    Object.defineProperty(window.noveltea, 'nativeProjectPatch', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(async (_session, revision, patches) => {
+        nativeDocument = applyJsonPatch(nativeDocument, patches).document;
+        const record = getJsonAtPointer(nativeDocument, '/stages/hall');
+        const snapshot = {
+          workingRevision: revision + 1,
+          diskSourceRevision: 'sha256:' + '0'.repeat(64),
+          source: record,
+          normalized: record,
+          dirtyPatches: [],
+          dirty: true,
+          valid: true,
+          diagnostics: [],
+        };
+        return {
+          accepted: true,
+          error: '',
+          baseWorkingRevision: revision,
+          workingRevision: revision + 1,
+          affectedRecords: ['stages/hall'],
+          affectedSnapshots: { 'stages/hall': snapshot },
+          dirtyOwnerUpdates: {
+            'stages/hall': {
+              dirty: true,
+              deleted: false,
+              diskSourceRevision: snapshot.diskSourceRevision,
+              conflictingPaths: [],
+            },
+          },
+          projectDirty: true,
+          projectValid: true,
+          diagnosticsGeneration: 0,
+          projectDiagnostics: [],
+          graphProof: { graphGeneration: null, graphComplete: false, incompleteOwners: [] },
+          diagnosticsAdded: [],
+          diagnosticsRemoved: [],
+        };
+      }),
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    Reflect.deleteProperty(window.noveltea, 'nativeProjectPatch');
+    useProjectStore.getState().clearProject();
+    useCommandStore.getState().resetCommandHistory();
+  });
+
+  async function editConfiguration() {
+    await waitFor(() =>
+      expect(host.configure.mock.calls.at(-1)?.[0]?.nodePath).toEqual(['sprite']),
+    );
+    return host.configure.mock.calls.at(-1)![0]!;
+  }
+
+  function emit(
+    config: StageViewportEditConfig,
+    dragId: string,
+    event:
+      | { phase: 'begin'; nodePath?: string[] }
+      | { phase: 'begin'; nodePaths: string[][]; intentKind: 'group' }
+      | { phase: 'begin'; nodePath: string[]; intentKind: 'bounds' }
+      | { phase: 'cancel' }
+      | { phase: 'update' | 'release'; position: [number, number, number] }
+      | { phase: 'update' | 'release'; transform: ViewportTransform }
+      | { phase: 'update' | 'release'; intent: ViewportGestureIntent },
+  ) {
+    dispatchStageViewportEvent(config.routeId, {
+      version: 1,
+      type: 'stage-viewport-drag',
+      configurationId: config.configurationId,
+      routeId: config.routeId,
+      dragId,
+      ...event,
+    });
+  }
+
+  it('samples the resident preview without authoring changes or a history entry', async () => {
+    render(<StageEditor tab={tab} />);
+    await waitFor(() => expect(host.sample).toHaveBeenCalled());
+    const before = useProjectStore.getState().admittedProject;
+    const historyBefore = useCommandStore.getState().nativeWorkingRevision;
+    const entriesBefore = useCommandStore.getState().history.entries.length;
+    const generation = host.sample.mock.calls.at(-1)![0];
+    const firstSeq = host.sample.mock.calls.at(-1)![1];
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '250' } });
+    await waitFor(() =>
+      expect(host.sample.mock.calls.at(-1)).toEqual([generation, expect.any(Number), 250]),
+    );
+    expect(host.sample.mock.calls.at(-1)![1]).toBeGreaterThan(firstSeq);
+    fireEvent.click(screen.getByRole('button', { name: 'Live' }));
+    await waitFor(() =>
+      expect(host.sample.mock.calls.at(-1)).toEqual([generation, expect.any(Number), null]),
+    );
+    expect(useProjectStore.getState().admittedProject).toBe(before);
+    expect(useCommandStore.getState().nativeWorkingRevision).toBe(historyBefore);
+    expect(useCommandStore.getState().history.entries).toHaveLength(entriesBefore);
+  });
+
+  it('authors timeline keyframes as single Stage-owned commands and undoes them', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add track' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Add keyframe' })).not.toBeDisabled(),
+    );
+    const tracks = () => useProjectStore.getState().admittedProject?.stages.hall?.data.motionTracks;
+    expect(tracks()).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Add keyframe' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Keyframe 1 ms' })).toBeInTheDocument(),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Add keyframe' })).not.toBeDisabled(),
+    );
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+    expect(
+      useCommandStore
+        .getState()
+        .history.entries.every((entry) => entry.originSaveUnitId === 'record:stages:hall'),
+    ).toBe(true);
+    const time = screen.getByLabelText('Keyframe time (ms)');
+    fireEvent.change(time, { target: { value: '0' } });
+    fireEvent.blur(time);
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(tracks()?.[0]?.root).toMatchObject({ frames: [{ timeMs: 0 }] });
+  });
+
+  it('commits a pointer retime once, cancels Escape and superseded drafts, and supports redo', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add track' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Add keyframe' })).not.toBeDisabled(),
+    );
+    const frames = () =>
+      useProjectStore.getState().admittedProject?.stages.hall?.data.motionTracks?.[0]?.root;
+    const dot = screen.getByRole('button', { name: 'Keyframe 0 ms' });
+    vi.spyOn(dot.parentElement!, 'getBoundingClientRect').mockReturnValue({
+      width: 1000,
+    } as DOMRect);
+    fireEvent.pointerDown(dot, { button: 0, clientX: 0, pointerId: 1 });
+    fireEvent.pointerMove(dot, { clientX: 200, pointerId: 1 });
+    expect(frames()).toMatchObject({ frames: [{ timeMs: 0 }] });
+    fireEvent.keyDown(dot, { key: 'Escape' });
+    fireEvent.pointerUp(dot, { button: 0, clientX: 200, pointerId: 1 });
+    expect(useCommandStore.getState().history.entries).toHaveLength(1);
+    fireEvent.pointerDown(dot, { button: 0, clientX: 0, pointerId: 1 });
+    fireEvent.pointerMove(dot, { clientX: 250, pointerId: 1 });
+    fireEvent.pointerUp(dot, { button: 0, clientX: 250, pointerId: 1 });
+    fireEvent.click(dot, { detail: 1 });
+    await waitFor(() => expect(frames()).toMatchObject({ frames: [{ timeMs: 250 }] }));
+    expect(screen.getByLabelText('Keyframe time (ms)')).toHaveValue(250);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Add keyframe' })).not.toBeDisabled(),
+    );
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+    const moved = screen.getByRole('button', { name: 'Keyframe 250 ms' });
+    fireEvent.pointerDown(moved, { button: 0, clientX: 250, pointerId: 1 });
+    fireEvent.pointerMove(moved, { clientX: 400, pointerId: 1 });
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    fireEvent.pointerUp(moved, { button: 0, clientX: 400, pointerId: 1 });
+    expect(frames()).toMatchObject({ frames: [{ timeMs: 0 }] });
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(frames()).toMatchObject({ frames: [{ timeMs: 250 }] });
+    const superseded = screen.getByRole('button', { name: 'Keyframe 250 ms' });
+    fireEvent.pointerDown(superseded, { button: 0, clientX: 250, pointerId: 1 });
+    fireEvent.pointerMove(superseded, { clientX: 700, pointerId: 1 });
+    const entries = useCommandStore.getState().history.entries.length;
+    // As in the viewport #669 reconciliation witness, advance the native
+    // working revision before the stale pointer release is delivered.
+    act(() =>
+      useCommandStore.setState({
+        nativeWorkingRevision: useCommandStore.getState().nativeWorkingRevision! + 1,
+      }),
+    );
+    fireEvent.pointerUp(superseded, { button: 0, clientX: 700, pointerId: 1 });
+    expect(frames()).toMatchObject({ frames: [{ timeMs: 250 }] });
+    expect(useCommandStore.getState().history.entries).toHaveLength(entries);
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    expect(screen.getByRole('button', { name: 'Add keyframe' })).toBeDisabled();
+  });
+
+  it('shows stagger occurrences and analytic segments on the shared time axis', async () => {
+    render(<StageEditor tab={tab} />);
+    const enabled = async () =>
+      waitFor(() => expect(screen.getByLabelText('Segment')).not.toBeDisabled());
+    const setField = (label: string, value: string) => {
+      const field = screen.getByLabelText(label);
+      fireEvent.change(field, { target: { value } });
+      fireEvent.blur(field);
+    };
+    fireEvent.click(screen.getByRole('button', { name: 'Add track' }));
+    await enabled();
+    fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'stagger' } });
+    await waitFor(() => expect(screen.getByLabelText('Ordered targets (JSON)')).not.toBeDisabled());
+    setField('Ordered targets (JSON)', '[ ["sprite"], ["other"] ]');
+    await waitFor(() => expect(screen.getByTitle('other · position')).toBeInTheDocument());
+    expect(screen.getByTitle('100–1100 ms')).toHaveStyle({ left: '9.090909090909092%' });
+    expect(screen.getByTitle('100 ms · shared stagger template')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Keyframe 0 ms' })).toHaveLength(1);
+    const segments = screen.getAllByLabelText('Segment');
+    fireEvent.change(segments[1]!, { target: { value: 'oscillate' } });
+    await waitFor(() =>
+      expect(screen.getByTitle('other · vertical oscillation')).toBeInTheDocument(),
+    );
+    expect(screen.getByTitle('sprite · vertical oscillation')).toBeInTheDocument();
+    expect(
+      useProjectStore.getState().admittedProject?.stages.hall?.data.motionTracks?.[0]?.root,
+    ).toMatchObject({
+      type: 'stagger',
+      targets: [['sprite'], ['other']],
+      children: [{ type: 'oscillate' }],
+    });
+    expect(screen.queryByTitle('100 ms · shared stagger template')).not.toBeInTheDocument();
+  });
+
+  it('writes exposed vector viewport handles to one Stage mount, not private nodes or siblings', async () => {
+    const project = createAuthoringProject();
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        inputs: {
+          offset: { type: 'vec2', default: [1, 2], viewportHandle: true },
+          size: { type: 'vec3', default: [1, 1, 1], viewportHandle: true },
+          origin: { type: 'vec2', default: [0, 0], viewportHandle: true },
+          privateOffset: { type: 'vec2', default: [0, 0] },
+        },
+        nodes: [
+          {
+            id: 'handle',
+            bindings: {
+              'transform.position': 'offset',
+              'transform.scale': 'size',
+              'transform.pivot': 'origin',
+            },
+          },
+          { id: 'private', bindings: { 'transform.position': 'privateOffset' } },
+        ],
+      },
+    };
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        nodes: [
+          { id: 'first', composition: { $ref: { collection: 'compositions', id: 'panel' } } },
+          {
+            id: 'second',
+            composition: { $ref: { collection: 'compositions', id: 'panel' } },
+            inputs: { offset: [9, 10] },
+          },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = () => host.configure.mock.calls.at(-1)![0]!;
+    const path = ['first', 'composition:', 'handle'];
+    const mount = () => useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!;
+    const choose = async (name: string, tool: string) => {
+      fireEvent.click(screen.getByRole('button', { name: 'first' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Edit ' + name + ' in viewport' }));
+      await waitFor(() => expect(config()).toMatchObject({ nodePath: path, tool }));
+    };
+    await choose('offset', 'move');
+    act(() => emit(config(), 'position', { phase: 'begin', nodePath: path }));
+    act(() => emit(config(), 'position', { phase: 'update', position: [40, 50, 0] }));
+    expect(mount().inputs).toBeUndefined();
+    await act(async () => emit(config(), 'position', { phase: 'release', position: [40, 50, 0] }));
+    await waitFor(() => expect(mount().inputs).toEqual({ offset: [40, 50] }));
+    await choose('size', 'scale');
+    act(() => emit(config(), 'size', { phase: 'begin', nodePath: path }));
+    await act(async () =>
+      emit(config(), 'size', { phase: 'release', transform: { scale: [2, 3, 1] } }),
+    );
+    await waitFor(() => expect(mount().inputs).toEqual({ offset: [40, 50], size: [2, 3, 1] }));
+    await choose('origin', 'pivot');
+    act(() => emit(config(), 'pivot', { phase: 'begin', nodePath: path }));
+    await act(async () =>
+      emit(config(), 'pivot', { phase: 'release', transform: { pivot: [7, 8, 0] } }),
+    );
+    await waitFor(() =>
+      expect(mount().inputs).toEqual({ offset: [40, 50], size: [2, 3, 1], origin: [7, 8] }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'move' }));
+    await waitFor(() => expect(config().tool).toBe('move'));
+    act(() => {
+      emit(config(), 'private', { phase: 'begin', nodePath: ['first', 'composition:', 'private'] });
+      emit(config(), 'private', { phase: 'release', position: [99, 99, 0] });
+    });
+    expect(useCommandStore.getState().history.entries).toHaveLength(3);
+    expect(useProjectStore.getState().admittedProject?.compositions.panel).toEqual(
+      project.compositions.panel,
+    );
+    expect(useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[1]).toEqual(
+      project.stages.hall.data.nodes[1],
+    );
+    expect(
+      useCommandStore
+        .getState()
+        .history.entries.every((entry) => entry.originSaveUnitId === 'record:stages:hall'),
+    ).toBe(true);
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(mount().inputs).toEqual({ offset: [40, 50], size: [2, 3, 1] });
+    await choose('offset', 'move');
+    act(() => {
+      emit(config(), 'stale', { phase: 'begin', nodePath: path });
+      useCommandStore.setState({
+        nativeWorkingRevision: useCommandStore.getState().nativeWorkingRevision! + 1,
+      });
+      emit(config(), 'stale', { phase: 'release', position: [99, 99, 0] });
+    });
+    expect(mount().inputs?.offset).toEqual([40, 50]);
+  });
+
+  it('commits a native projected Composition drop in one undoable Stage command', async () => {
+    render(<StageEditor tab={tab} />);
+    expect(screen.getByRole('button', { name: 'Edit' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    const config = await editConfiguration();
+    const event = {
+      version: 1 as const,
+      type: 'stage-viewport-drop' as const,
+      configurationId: config.configurationId,
+      routeId: config.routeId,
+      revision: config.revision,
+      point: [123.5, -42] as [number, number],
+      record: {
+        collection: 'compositions' as const,
+        id: 'panel',
+        projectInstanceId: config.projectInstanceId,
+      },
+    };
+    act(() => {
+      dispatchStageViewportEvent(config.routeId, {
+        ...event,
+        revision: 'sha256:' + 'f'.repeat(64),
+      });
+    });
+    expect(window.noveltea.nativeProjectPatch).not.toHaveBeenCalled();
+    await act(async () => {
+      dispatchStageViewportEvent(config.routeId, event);
+    });
+    await waitFor(() =>
+      expect(
+        getJsonAtPointer(useProjectStore.getState().document, '/stages/hall/data/nodes/2'),
+      ).toEqual({
+        id: 'panel',
+        transform: { position: [123.5, -42, 0] },
+        composition: { $ref: { collection: 'compositions', id: 'panel' } },
+      }),
+    );
+    expect(useCommandStore.getState().history.entries).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'leaf (read-only)' }));
+    await waitFor(() =>
+      expect(host.configure.mock.lastCall?.[0]).toMatchObject({
+        selectionPath: ['panel', 'composition:', 'leaf'],
+        nodePath: [],
+      }),
+    );
+    const readonly = host.configure.mock.lastCall![0]!;
+    act(() =>
+      emit(readonly, 'readonly', { phase: 'begin', nodePath: ['panel', 'composition:', 'leaf'] }),
+    );
+    expect(host.finish).toHaveBeenCalledWith(readonly.configurationId, 'readonly');
+    expect(useCommandStore.getState().history.entries).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    await waitFor(() => expect(host.configure.mock.lastCall?.[0]).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await waitFor(() =>
+      expect(host.configure.mock.lastCall?.[0]).toMatchObject({
+        selectionPath: ['panel', 'composition:', 'leaf'],
+        nodePath: [],
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: /^panel$/ }));
+    const offset = screen.getByRole('textbox', { name: 'offset' });
+    expect(offset).toHaveValue('1, 2');
+    fireEvent.change(offset, { target: { value: '5, 6' } });
+    fireEvent.blur(offset);
+    await waitFor(() =>
+      expect(
+        getJsonAtPointer(
+          useProjectStore.getState().document,
+          '/stages/hall/data/nodes/2/inputs/offset',
+        ),
+      ).toEqual([5, 6]),
+    );
+    expect(
+      useProjectStore.getState().admittedProject?.compositions.panel?.data.inputs?.offset.default,
+    ).toEqual([1, 2]);
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset offset' }));
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2]?.inputs,
+      ).toBeUndefined(),
+    );
+    expect(useCommandStore.getState().history.entries).toHaveLength(3);
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(useProjectStore.getState().admittedProject?.stages.hall?.data.nodes).toHaveLength(2);
+  });
+
+  it.each([
+    {
+      collection: 'assets' as const,
+      id: 'logo',
+      bounds: { x: -128, y: -64, width: 256, height: 128 },
+      visual: { kind: 'image', image: { $ref: { collection: 'assets', id: 'logo' } } },
+    },
+    {
+      collection: 'animations' as const,
+      id: 'pulse',
+      bounds: { x: -64, y: -128, width: 128, height: 256 },
+      visual: {
+        kind: 'animation',
+        animation: { $ref: { collection: 'animations', id: 'pulse' } },
+        motionId: null,
+        playback: null,
+      },
+    },
+  ])('places a $collection record centered at its native projected point', async (entry) => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    await act(async () => {
+      dispatchStageViewportEvent(config.routeId, {
+        version: 1,
+        type: 'stage-viewport-drop',
+        configurationId: config.configurationId,
+        routeId: config.routeId,
+        revision: config.revision,
+        point: [123.5, -42],
+        record: {
+          collection: entry.collection,
+          id: entry.id,
+          projectInstanceId: config.projectInstanceId,
+        },
+      });
+    });
+    await waitFor(() =>
+      expect(
+        getJsonAtPointer(useProjectStore.getState().document, '/stages/hall/data/nodes/2'),
+      ).toEqual({
+        id: entry.id,
+        transform: { position: [123.5, -42, 0] },
+        bounds: entry.bounds,
+        visual: entry.visual,
+      }),
+    );
+    expect(useCommandStore.getState().history.entries).toHaveLength(1);
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(useProjectStore.getState().admittedProject?.stages.hall?.data.nodes).toHaveLength(2);
+  });
+
+  it('commits a marquee group and a consecutive bounds resize as separate atomic history entries', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    host.deferApply = true;
+    const patch = vi.mocked(window.noveltea.nativeProjectPatch);
+    const original = patch.getMockImplementation()!;
+    let acknowledge!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      acknowledge = resolve;
+    });
+    patch.mockImplementationOnce(async (...args) => {
+      await gate;
+      return original(...args);
+    });
+    act(() => {
+      dispatchStageViewportEvent(config.routeId, {
+        version: 1,
+        type: 'stage-viewport-selection',
+        routeId: config.routeId,
+        configurationId: config.configurationId,
+        selectionPath: ['other'],
+        selectionPaths: [['sprite'], ['other']],
+      });
+    });
+    expect(screen.getByRole('button', { name: 'sprite' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+    expect(screen.getByRole('button', { name: 'other' }).getAttribute('aria-pressed')).toBe('true');
+    const group: ViewportGestureIntent = {
+      kind: 'group',
+      transforms: [
+        { nodePath: ['sprite'], transform: { position: [10, 0, 0] } },
+        { nodePath: ['other'], transform: { position: [11, 2, 0] } },
+      ],
+    };
+    const bounds = { x: 0, y: 0, width: 30, height: 20 };
+    act(() => {
+      emit(config, 'group', {
+        phase: 'begin',
+        intentKind: 'group',
+        nodePaths: [['sprite'], ['other']],
+      });
+      emit(config, 'group', { phase: 'release', intent: group });
+    });
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    act(() => {
+      emit(config, 'resize', { phase: 'begin', intentKind: 'bounds', nodePath: ['sprite'] });
+      emit(config, 'resize', { phase: 'update', intent: { kind: 'bounds', bounds } });
+    });
+    expect(screen.getByText('0, 0, 30, 20')).toBeTruthy();
+    expect(patch).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      emit(config, 'resize', { phase: 'release', intent: { kind: 'bounds', bounds } });
+      acknowledge();
+      await flushSpeculativeGestures();
+    });
+    expect(patch.mock.calls.map((call) => call[1])).toEqual([0, 1]);
+    expect(patch.mock.calls[0]?.[2]).toHaveLength(2);
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+    expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([10, 0, 0]);
+    expect(
+      getJsonAtPointer(
+        useProjectStore.getState().document,
+        '/stages/hall/data/nodes/1/transform/position',
+      ),
+    ).toEqual([11, 2, 0]);
+    expect(
+      getJsonAtPointer(useProjectStore.getState().document, '/stages/hall/data/nodes/0/bounds'),
+    ).toEqual(bounds);
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([0, 0, 0]);
+    expect(
+      getJsonAtPointer(
+        useProjectStore.getState().document,
+        '/stages/hall/data/nodes/1/transform/position',
+      ),
+    ).toEqual([1, 2, 0]);
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(
+      getJsonAtPointer(useProjectStore.getState().document, '/stages/hall/data/nodes/0/bounds'),
+    ).toEqual(bounds);
+  });
+
+  it('rejects a group with a missing member without a partial native patch', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    await act(async () => {
+      emit(config, 'group', {
+        phase: 'begin',
+        intentKind: 'group',
+        nodePaths: [['sprite'], ['other']],
+      });
+      emit(config, 'group', {
+        phase: 'release',
+        intent: {
+          kind: 'group',
+          transforms: [{ nodePath: ['sprite'], transform: { position: [10, 0, 0] } }],
+        },
+      });
+      await flushSpeculativeGestures();
+    });
+    expect(window.noveltea.nativeProjectPatch).not.toHaveBeenCalled();
+    expect(useCommandStore.getState().history.entries).toHaveLength(0);
+  });
+
+  it('cancels speculative bounds on Escape/focus cancellation and remount without history', async () => {
+    const view = render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    const bounds = { x: -4, y: -2, width: 44, height: 22 };
+    const original = { x: 0, y: 0, width: 10, height: 10 };
+    const begin = (id: string) => {
+      emit(config, id, { phase: 'begin', intentKind: 'bounds', nodePath: ['sprite'] });
+      emit(config, id, { phase: 'update', intent: { kind: 'bounds', bounds } });
+    };
+    act(() => begin('cancelled'));
+    expect(screen.getByText('-4, -2, 44, 22')).toBeTruthy();
+    act(() => {
+      emit(config, 'cancelled', { phase: 'cancel' });
+      emit(config, 'cancelled', { phase: 'release', intent: { kind: 'bounds', bounds } });
+    });
+    expect(screen.queryByText('-4, -2, 44, 22')).toBeNull();
+    expect(screen.getByText('0, 0, 10, 10')).toBeTruthy();
+    act(() => begin('remount'));
+    expect(screen.getByText('-4, -2, 44, 22')).toBeTruthy();
+    view.unmount();
+    act(() => emit(config, 'remount', { phase: 'release', intent: { kind: 'bounds', bounds } }));
+    await flushSpeculativeGestures();
+    expect(window.noveltea.nativeProjectPatch).not.toHaveBeenCalled();
+    expect(useCommandStore.getState().history.entries).toHaveLength(0);
+    expect(
+      getJsonAtPointer(useProjectStore.getState().document, '/stages/hall/data/nodes/0/bounds'),
+    ).toEqual(original);
+  });
+
+  it('streams Inspector readouts, commits release once and cancels before history Undo', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    act(() => {
+      emit(config, 'one', { phase: 'begin' });
+      emit(config, 'one', { phase: 'update', position: [30, 40, 0] });
+    });
+    expect(screen.getByText('30, 40, 0')).toBeTruthy();
+    expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([0, 0, 0]);
+    expect(window.noveltea.nativeProjectPatch).not.toHaveBeenCalled();
+    await act(async () => emit(config, 'one', { phase: 'release', position: [30, 40, 0] }));
+    await waitFor(() =>
+      expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([30, 40, 0]),
+    );
+    expect(useCommandStore.getState().history.entries).toHaveLength(1);
+    const current = await editConfiguration();
+    expect(current.configurationId).toBe(config.configurationId);
+    act(() => emit(current, 'two', { phase: 'begin' }));
+    act(() => emit(current, 'two', { phase: 'update', position: [99, 99, 0] }));
+    await act(async () => {
+      const undo = useCommandStore.getState().undoAsync();
+      emit(current, 'two', { phase: 'release', position: [99, 99, 0] });
+      expect((await undo).ok).toBe(true);
+    });
+    expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([0, 0, 0]);
+    expect(window.noveltea.nativeProjectPatch).toHaveBeenCalledTimes(2);
+    expect(useCommandStore.getState().history.entries).toHaveLength(1);
+  });
+
+  it('selects and transforms a previously unselected node in one native gesture', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await waitFor(() => expect(host.configure.mock.calls.at(-1)?.[0]?.nodePath).toEqual([]));
+    const config = host.configure.mock.calls.at(-1)![0]!;
+    host.configure.mockClear();
+    act(() => emit(config, 'picked', { phase: 'begin', nodePath: ['sprite'] }));
+    expect(screen.getByRole('button', { name: 'sprite' })).toHaveAttribute('aria-pressed', 'true');
+    act(() => emit(config, 'picked', { phase: 'update', position: [20, 30, 0] }));
+    expect(screen.getByText('20, 30, 0')).toBeTruthy();
+    expect(host.configure).not.toHaveBeenCalled();
+    expect(window.noveltea.nativeProjectPatch).not.toHaveBeenCalled();
+    await act(async () => emit(config, 'picked', { phase: 'release', position: [20, 30, 0] }));
+    expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([20, 30, 0]);
+    expect(window.noveltea.nativeProjectPatch).toHaveBeenCalledTimes(1);
+    expect(useCommandStore.getState().history.entries).toHaveLength(1);
+    expect(host.configure).not.toHaveBeenCalled();
+  });
+
+  it('rejects a release when the native working revision changes during the gesture', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    act(() => emit(config, 'stale', { phase: 'begin' }));
+    // Simulate native reconciliation advancing its working revision before
+    // the old gesture's pointer release reaches the renderer.
+    act(() => {
+      useCommandStore.setState({ nativeWorkingRevision: 1 });
+      emit(config, 'stale', { phase: 'release', position: [99, 99, 0] });
+    });
+    expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([0, 0, 0]);
+    expect(window.noveltea.nativeProjectPatch).not.toHaveBeenCalled();
+    expect(useCommandStore.getState().history.entries).toHaveLength(0);
+  });
+
+  it('keeps an active gesture through a revision-preserving working-source probe', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    act(() => {
+      emit(config, 'probe', { phase: 'begin' });
+      useCommandStore.setState({
+        nativeMutationPending: true,
+        nativeWorkingSourceProbePending: true,
+      });
+      emit(config, 'probe', { phase: 'update', position: [12, 0, 0] });
+    });
+    expect(screen.getByText('12, 0, 0')).toBeTruthy();
+    await act(async () => {
+      useCommandStore.setState({
+        nativeMutationPending: false,
+        nativeWorkingSourceProbePending: false,
+      });
+      emit(config, 'probe', { phase: 'release', position: [12, 0, 0] });
+      await flushSpeculativeGestures();
+    });
+    expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([12, 0, 0]);
+    expect(window.noveltea.nativeProjectPatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('samples consecutive releases before native acknowledgment and drains FIFO before Undo', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    host.deferApply = true;
+    const patch = vi.mocked(window.noveltea.nativeProjectPatch);
+    const original = patch.getMockImplementation()!;
+    let acknowledge!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      acknowledge = resolve;
+    });
+    patch.mockImplementationOnce(async (...args) => {
+      await gate;
+      return original(...args);
+    });
+    act(() => {
+      emit(config, 'one', { phase: 'begin' });
+      emit(config, 'one', { phase: 'release', position: [10, 0, 0] });
+    });
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    act(() => {
+      emit(config, 'two', { phase: 'begin' });
+      emit(config, 'two', { phase: 'release', position: [20, 0, 0] });
+      emit(config, 'three', { phase: 'begin' });
+      emit(config, 'three', { phase: 'update', position: [30, 0, 0] });
+    });
+    expect(screen.getByText('30, 0, 0')).toBeTruthy();
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([0, 0, 0]);
+    await act(async () => {
+      const undo = useCommandStore.getState().undoAsync();
+      emit(config, 'three', { phase: 'release', position: [30, 0, 0] });
+      acknowledge();
+      expect((await undo).ok).toBe(true);
+    });
+    expect(patch.mock.calls.map((call) => call[1])).toEqual([0, 1, 2]);
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+    expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([10, 0, 0]);
+  });
+
+  it('commits a visual-preserving pivot pair atomically across queued releases and history', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pivot Edit' }));
+    await waitFor(() => expect(host.configure.mock.calls.at(-1)?.[0]?.pivotEdit).toBe(true));
+    const config = await editConfiguration();
+    host.deferApply = true;
+    const patch = vi.mocked(window.noveltea.nativeProjectPatch);
+    const original = patch.getMockImplementation()!;
+    let acknowledge!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      acknowledge = resolve;
+    });
+    patch.mockImplementationOnce(async (...args) => {
+      await gate;
+      return original(...args);
+    });
+    const transform = '/stages/hall/data/nodes/0/transform';
+    const first: ViewportTransform = { position: [10, 20, 0], pivot: [10, 20, 0] };
+    const second: ViewportTransform = { position: [15, 25, 0], pivot: [15, 25, 0] };
+    act(() => {
+      emit(config, 'first', { phase: 'begin' });
+      emit(config, 'first', { phase: 'update', transform: first });
+    });
+    expect(patch).not.toHaveBeenCalled();
+    expect(useCommandStore.getState().history.entries).toHaveLength(0);
+    await act(async () => emit(config, 'first', { phase: 'release', transform: first }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    act(() => {
+      emit(config, 'second', { phase: 'begin' });
+      emit(config, 'second', { phase: 'release', transform: second });
+      emit(config, 'cancelled', { phase: 'begin' });
+      emit(config, 'cancelled', {
+        phase: 'update',
+        transform: { position: [99, 99, 0], pivot: [99, 99, 0] },
+      });
+      emit(config, 'cancelled', { phase: 'cancel' });
+    });
+    expect(patch).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      acknowledge();
+      await flushSpeculativeGestures();
+    });
+    await waitFor(() =>
+      expect(getJsonAtPointer(useProjectStore.getState().document, transform)).toEqual(second),
+    );
+    expect(patch.mock.calls.map((call) => call[1])).toEqual([0, 1]);
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(getJsonAtPointer(useProjectStore.getState().document, transform)).toEqual(first);
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(getJsonAtPointer(useProjectStore.getState().document, transform)).toEqual({
+      position: [0, 0, 0],
+    });
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(getJsonAtPointer(useProjectStore.getState().document, transform)).toEqual(first);
+  });
+
+  it('flushes released gestures for the Stage owner, without committing an active drag', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    host.deferApply = true;
+    const patch = vi.mocked(window.noveltea.nativeProjectPatch);
+    const original = patch.getMockImplementation()!;
+    let acknowledge!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      acknowledge = resolve;
+    });
+    patch.mockImplementationOnce(async (...args) => {
+      await gate;
+      return original(...args);
+    });
+    act(() => {
+      emit(config, 'one', { phase: 'begin' });
+      emit(config, 'one', { phase: 'release', position: [10, 0, 0] });
+      emit(config, 'two', { phase: 'begin' });
+      emit(config, 'two', { phase: 'release', position: [20, 0, 0] });
+      emit(config, 'three', { phase: 'begin' });
+      emit(config, 'three', { phase: 'update', position: [30, 0, 0] });
+    });
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      let flushed = false;
+      const barrier = flushSpeculativeGestures(new Set(['record:stages:hall'])).then(() => {
+        flushed = true;
+      });
+      expect(host.finish).toHaveBeenCalledWith(config.configurationId, 'three');
+      await Promise.resolve();
+      expect(flushed).toBe(false);
+      acknowledge();
+      await barrier;
+      expect(flushed).toBe(true);
+    });
+    expect(patch.mock.calls.map((call) => call[1])).toEqual([0, 1]);
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+    expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([20, 0, 0]);
+  });
+
+  it('retires the earlier applied overlay without retiring a newer acknowledged gesture', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    host.deferApply = true;
+    await act(async () => {
+      emit(config, 'one', { phase: 'begin' });
+      emit(config, 'one', { phase: 'release', position: [10, 0, 0] });
+      await flushSpeculativeGestures();
+    });
+    const earlier = host.prepareRetirement?.(1);
+    expect(earlier?.ids).toEqual(['one']);
+    await act(async () => {
+      emit(config, 'two', { phase: 'begin' });
+      emit(config, 'two', { phase: 'release', position: [20, 0, 0] });
+      await flushSpeculativeGestures();
+    });
+    expect(host.prepareRetirement?.(2)?.ids).toEqual(['one', 'two']);
+    act(() => earlier?.acknowledge());
+    expect(host.prepareRetirement?.(2)?.ids).toEqual(['two']);
+    expect(screen.getByText('20, 0, 0')).toBeTruthy();
+    act(() => earlier?.acknowledge());
+    expect(host.prepareRetirement?.(2)?.ids).toEqual(['two']);
+    act(() => host.prepareRetirement?.(2)?.acknowledge());
+    expect(host.prepareRetirement?.(2)?.ids).toEqual([]);
+    expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([20, 0, 0]);
+  });
+
+  it('drops dependent releases and cancels active input when the first command fails', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    host.deferApply = true;
+    const patch = vi.mocked(window.noveltea.nativeProjectPatch);
+    let reject!: (error: Error) => void;
+    patch.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, rejectPromise) => {
+          reject = rejectPromise;
+        }),
+    );
+    act(() => {
+      emit(config, 'one', { phase: 'begin' });
+      emit(config, 'one', { phase: 'release', position: [10, 0, 0] });
+    });
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    act(() => {
+      emit(config, 'two', { phase: 'begin' });
+      emit(config, 'two', { phase: 'release', position: [20, 0, 0] });
+      emit(config, 'three', { phase: 'begin' });
+      emit(config, 'three', { phase: 'update', position: [30, 0, 0] });
+    });
+    await act(async () => reject(new Error('Native patch failed')));
+    await waitFor(() => expect(host.clear).toHaveBeenCalledWith(config.configurationId));
+    expect(host.finish).toHaveBeenCalledWith(config.configurationId, 'three');
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(useCommandStore.getState().history.entries).toHaveLength(0);
+    expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([0, 0, 0]);
+    expect(screen.getByRole('alert')).toBeTruthy();
+  });
+
+  it('retains the admitted configuration and queue when a same-owner replacement is rejected', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    const config = await editConfiguration();
+    // Wait for the acknowledged configuration, not merely the dispatched call.
+    await act(async () => undefined);
+    host.deferApply = true;
+    act(() => emit(config, 'first', { phase: 'begin' }));
+    await act(async () => emit(config, 'first', { phase: 'release', position: [10, 20, 0] }));
+    await waitFor(() =>
+      expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([10, 20, 0]),
+    );
+    host.configure.mockRejectedValueOnce(new Error('Rejected replacement'));
+    // Make the current authored revision available for configuration.
+    act(() => host.publish?.());
+    fireEvent.click(screen.getByRole('button', { name: 'rotate' }));
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent('Rejected replacement'),
+    );
+    expect(host.clear).not.toHaveBeenCalled();
+    // Native can still emit a gesture using the previous admitted registration.
+    act(() => emit(config, 'second', { phase: 'begin', nodePath: ['sprite'] }));
+    await act(async () => emit(config, 'second', { phase: 'release', position: [30, 40, 0] }));
+    await waitFor(() =>
+      expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([30, 40, 0]),
+    );
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+  });
+
+  it('keeps the gesture and final sample through delayed focused publication', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    host.configure.mockClear();
+    host.finish.mockClear();
+    act(() => emit(config, 'delayed', { phase: 'begin' }));
+    for (const x of [10, 20, 30]) {
+      act(() => emit(config, 'delayed', { phase: 'update', position: [x, 40, 0] }));
+      expect(screen.getByText(`${x}, 40, 0`)).toBeTruthy();
+      expect(window.noveltea.nativeProjectPatch).not.toHaveBeenCalled();
+      expect(host.configure).not.toHaveBeenCalled();
+      expect(host.finish).not.toHaveBeenCalled();
+    }
+    host.deferApply = true;
+    await act(async () => emit(config, 'delayed', { phase: 'release', position: [30, 40, 0] }));
+    await waitFor(() =>
+      expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([30, 40, 0]),
+    );
+    expect(window.noveltea.nativeProjectPatch).toHaveBeenCalledTimes(1);
+    expect(useCommandStore.getState().history.entries).toHaveLength(1);
+    expect(host.finish).not.toHaveBeenCalled();
+    expect(host.configure).not.toHaveBeenCalled();
+    act(() => host.publish?.());
+    expect(host.finish).not.toHaveBeenCalled();
+    expect(host.configure).not.toHaveBeenCalled();
+    expect(host.configure).not.toHaveBeenCalledWith(null);
+  });
+
+  it('retires a released sample when replacement fails and restores editability', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    host.deferApply = true;
+    act(() => emit(config, 'failed', { phase: 'begin' }));
+    await act(async () => emit(config, 'failed', { phase: 'release', position: [30, 40, 0] }));
+    expect(host.finish).not.toHaveBeenCalled();
+    act(() => host.fail?.('Preview build failed'));
+    expect(host.clear).toHaveBeenCalledWith(config.configurationId);
+    expect(screen.getByRole('alert')).toHaveTextContent('Preview build failed');
+    act(() => host.publish?.());
+    expect((await editConfiguration()).configurationId).toBe(config.configurationId);
+  });
+
+  it('creates root and child nodes, removes only the authored subtree, and undoes removal', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const nodes = () =>
+      getJsonAtPointer(useProjectStore.getState().document, '/stages/hall/data/nodes');
+    fireEvent.click(screen.getByRole('button', { name: 'Add root' }));
+    await waitFor(() =>
+      expect(nodes()).toMatchObject([{ id: 'sprite' }, { id: 'other' }, { id: 'group' }]),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'group' })).toHaveAttribute('aria-pressed', 'true'),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add child' }));
+    await waitFor(() =>
+      expect(nodes()).toMatchObject([
+        { id: 'sprite' },
+        { id: 'other' },
+        { id: 'group', children: [{ id: 'group' }] },
+      ]),
+    );
+    fireEvent.click(screen.getAllByRole('button', { name: 'group' })[0]!);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove node' }));
+    await waitFor(() => expect(nodes()).toMatchObject([{ id: 'sprite' }, { id: 'other' }]));
+    await act(async () => {
+      await useCommandStore.getState().undoAsync();
+    });
+    expect(nodes()).toMatchObject([
+      { id: 'sprite' },
+      { id: 'other' },
+      { id: 'group', children: [{ id: 'group' }] },
+    ]);
+  });
+
+  it('forces group Move without forgetting the previous tool and keeps snap controls local', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await editConfiguration();
+    fireEvent.click(screen.getByRole('button', { name: 'rotate' }));
+    await waitFor(() => expect(host.configure.mock.calls.at(-1)?.[0]?.tool).toBe('rotate'));
+    fireEvent.click(screen.getByRole('button', { name: 'other' }), { shiftKey: true });
+    expect(screen.getByRole('button', { name: 'move' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'rotate' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'scale' })).toBeDisabled();
+    expect(screen.getByLabelText('Manipulation orientation')).toBeDisabled();
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('noveltea:stage-tool', { detail: { tabId: tab.id, tool: 'scale' } }),
+      );
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'other' }));
+    expect(screen.getByRole('button', { name: 'rotate' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Snap' }));
+    await waitFor(() =>
+      expect(host.configure.mock.calls.at(-1)?.[0]?.snap).toEqual({
+        enabled: true,
+        moveStep: 8,
+        rotateStepDeg: 15,
+        scaleStep: 0.1,
+      }),
+    );
+    fireEvent.change(screen.getByLabelText('Move snap step'), { target: { value: '16' } });
+    await waitFor(() => expect(host.configure.mock.calls.at(-1)?.[0]?.snap?.moveStep).toBe(16));
+    fireEvent.change(screen.getByLabelText('Move snap step'), { target: { value: '-1' } });
+    expect(host.configure.mock.calls.at(-1)?.[0]?.snap?.moveStep).toBe(16);
+    expect(useCommandStore.getState().history.entries).toHaveLength(0);
+  });
+
+  it.each(['canvas-2d', 'world-3d'] as const)(
+    'restores Rotate, Scale and Pivot after a multi-selection in %s',
+    async (space) => {
+      const project = createAuthoringProject();
+      project.stages.hall = {
+        id: 'hall',
+        label: 'Hall',
+        data: {
+          kind: 'stage',
+          space,
+          nodes: [{ id: 'sprite' }, { id: 'other' }],
+        },
+      };
+      admitNativeRendererCommandFixture(project);
+      render(<StageEditor tab={tab} />);
+      fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      await editConfiguration();
+      for (const tool of ['rotate', 'scale', space === 'canvas-2d' ? 'Pivot Edit' : 'pivot']) {
+        fireEvent.click(screen.getByRole('button', { name: tool }));
+        expect(screen.getByRole('button', { name: tool }).getAttribute('aria-pressed')).toBe(
+          'true',
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'other' }), { shiftKey: true });
+        expect(screen.getByRole('button', { name: 'move' }).getAttribute('aria-pressed')).toBe(
+          'true',
+        );
+        expect(screen.getByRole('button', { name: tool })).toBeDisabled();
+        fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+        expect(screen.getByRole('button', { name: tool }).getAttribute('aria-pressed')).toBe(
+          'true',
+        );
+      }
+      expect(useCommandStore.getState().history.entries).toHaveLength(0);
+    },
+  );
+
+  it('commits rotation and scale as independent undoable local transform changes', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'rotate' }));
+    await waitFor(() => expect(host.configure.mock.calls.at(-1)?.[0]?.tool).toBe('rotate'));
+    const rotation = await editConfiguration();
+    act(() => emit(rotation, 'rotate', { phase: 'begin' }));
+    await act(async () =>
+      emit(rotation, 'rotate', { phase: 'release', transform: { rotationDeg: [0, 0, 45] } }),
+    );
+    const transform = '/stages/hall/data/nodes/0/transform';
+    await waitFor(() =>
+      expect(getJsonAtPointer(useProjectStore.getState().document, transform)).toEqual({
+        position: [0, 0, 0],
+        rotationDeg: [0, 0, 45],
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'scale' }));
+    await waitFor(() => expect(host.configure.mock.calls.at(-1)?.[0]?.tool).toBe('scale'));
+    const scale = await editConfiguration();
+    act(() => emit(scale, 'scale', { phase: 'begin' }));
+    await act(async () =>
+      emit(scale, 'scale', { phase: 'release', transform: { scale: [2, 3, 1] } }),
+    );
+    await waitFor(() =>
+      expect(getJsonAtPointer(useProjectStore.getState().document, transform)).toEqual({
+        position: [0, 0, 0],
+        rotationDeg: [0, 0, 45],
+        scale: [2, 3, 1],
+      }),
+    );
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(getJsonAtPointer(useProjectStore.getState().document, transform)).toEqual({
+      position: [0, 0, 0],
+      rotationDeg: [0, 0, 45],
+    });
+  });
+});

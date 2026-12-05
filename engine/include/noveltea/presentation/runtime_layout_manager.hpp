@@ -6,6 +6,7 @@
 #include "noveltea/core/runtime_presentation_contracts.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <string>
@@ -90,11 +91,14 @@ struct RuntimeSystemLayoutDocumentBinding {
     std::string document_id;
 };
 
+using LayoutPublicationAdmission = std::function<core::Result<void, core::Diagnostics>()>;
+
 class RuntimeLayoutDocumentHost {
 public:
     virtual ~RuntimeLayoutDocumentHost() = default;
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
-    reconcile_layouts(const std::vector<RuntimeMountedLayout>& desired) = 0;
+    reconcile_layouts(const std::vector<RuntimeMountedLayout>& desired,
+                      const LayoutPublicationAdmission& admit = {}) = 0;
 };
 
 struct RuntimeLayoutMountRequest {
@@ -157,6 +161,34 @@ public:
 
     using MountResult = core::Result<core::MountedLayoutInstanceId, core::Diagnostics>;
     using UpdateResult = core::Result<void, core::Diagnostics>;
+
+    // A publication edits one detached candidate; the document host sees the
+    // complete set only once, after every mount and policy has been validated.
+    class PublicationDraft {
+    public:
+        [[nodiscard]] MountResult mount(RuntimeLayoutMountRequest request);
+        [[nodiscard]] UpdateResult update(core::MountedLayoutInstanceId id,
+                                          RuntimeLayoutMountRequest request);
+        [[nodiscard]] bool replace_policy(core::MountedLayoutInstanceId id,
+                                          core::MountedLayoutPolicy policy);
+
+    private:
+        friend class RuntimeLayoutManager;
+        explicit PublicationDraft(const RuntimeLayoutManager& manager)
+            : m_candidate(manager.m_mounted_layouts),
+              m_next_instance_id(manager.m_next_instance_id),
+              m_maximum_instance_id(manager.m_maximum_instance_id)
+        {
+        }
+        std::vector<RuntimeMountedLayout> m_candidate;
+        std::uint64_t m_next_instance_id;
+        std::uint64_t m_maximum_instance_id;
+        bool m_changed = false;
+    };
+    [[nodiscard]] UpdateResult
+    publish(const std::function<UpdateResult(PublicationDraft&)>& prepare,
+            const LayoutPublicationAdmission& admit = {});
+
     [[nodiscard]] MountResult mount(RuntimeLayoutMountRequest request);
     [[nodiscard]] UpdateResult update(core::MountedLayoutInstanceId instance_id,
                                       RuntimeLayoutMountRequest request);
@@ -186,7 +218,8 @@ public:
 
 private:
     [[nodiscard]] core::Result<void, core::Diagnostics>
-    reconcile_candidate(std::vector<RuntimeMountedLayout>& candidate);
+    reconcile_candidate(std::vector<RuntimeMountedLayout>& candidate,
+                        const LayoutPublicationAdmission& admit);
 
     RuntimeLayoutDocumentHost* m_host = nullptr;
     std::uint64_t m_next_instance_id = 1;

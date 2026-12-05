@@ -45,11 +45,70 @@ session handle plus `snapshot`, `inspect`, `observe`, `hint`, `coverageLost`,
 Native handles never cross worker IPC and
 all calls are serialized by the worker event loop.
 
-For native mutation results, the addon serializes the operation-produced
-Project snapshot and only the record snapshots named by `affectedRecords`.
-Deleted/nonresident owners remain absent; the main working Project merges this
-delta and removes explicitly affected missing owners. The explicit `snapshot`
-operation still publishes every inspected record. A scoped Save has a distinct
+Native Project patches stage owner-local copy-on-write overlays over the
+resident record and pending-deletion maps. The manifest is cloned only for
+manifest edits; an inspected record is cloned only when its owner is touched.
+Layout copy provenance can read an untouched owner without cloning it.
+The batch compares the staged owners with their original working values and
+publishes the overlay only after every operation and applicable physical
+source check succeeds. Failure discards the overlay, leaving the resident
+owners and their revisions unchanged.
+
+The cached patch diagnostic baseline is pinned by working revision, native
+source revision-map generation, and the watcher coverage epoch. Exact map
+identity changes when physical admission or own-write acknowledgment changes
+the map; a quiet
+observation does not change it. Ordinary patch admission no longer copies or
+compares the entire physical revision map. The native watcher still fences
+every reuse, and a lost watcher or changed physical source fails closed.
+
+For already-admitted owners, consecutive valid edits changing only the
+normalized numeric position/rotation/scale vectors of direct Stage nodes or
+top-level Room/Map label and description strings can reuse the complete lazy
+editor diagnostic baseline. Native owner validation still
+runs, and the proof compares the normalized values rather than trusting patch
+paths; all other fields (including pivot and billboard), membership, conflict
+paths and saved revisions must match. The Project dirty-owner count is updated
+from the touched owners, including Undo back to a clean state. Invalid,
+structural, dependency-changing, or externally invalidated edits use the full
+diagnostic assembly. This is not a substitute for complete working validation,
+nor does it certify a semantic-graph generation.
+
+Ordinary native Patch results use the revision-bound `PatchAck` contract. The
+addon serializes only the owner snapshots named by `affectedRecords`, including
+the manifest only when `project` is affected. Explicit null owner snapshots and
+dirty-owner updates carry removal, disk revision and conflict evidence, including
+for previously unopened records. The acknowledgment includes diagnostic deltas
+and a handle-scoped aggregate diagnostic generation, comment impacts and asset
+moves. The first PatchAck (or a caller without the current generation) carries
+the exact ordered aggregate diagnostics. A matching known generation permits
+a null diagnostic payload, preserving the main process's resident array without
+serializing, parsing or transferring unchanged findings. Native equality covers
+severity, source provenance, locations, order and multiplicity; diagnostic deltas
+use exact multiset differences. A new worker handle resets the caller's cache.
+This proof describes the patch snapshot, not the independent complete Project
+validation result. Native ProjectSession certifies the graph proof
+against its resident semantic evidence and source authority; if authority is
+revoked, the proof has a null generation and is incomplete. The worker
+strictly validates the native DTO; main verifies the envelope and owner/revision
+invariants without repeating the deep parse. Main merges only affected owners,
+and a no-op preserves the working revision. Lifecycle results, including Save and
+reconciliation, retain the operation-produced Project snapshot and affected-record
+snapshots. The explicit `snapshot` operation still publishes every inspected record.
+
+The renderer's admitted Project is an immutable view of the acknowledged working
+document, sharing its content subtrees. Ordinary patches copy and freeze only
+the changed ancestor spine and incoming values, retain untouched record identity,
+and compare content at the canonical affected paths. The renderer's dirty-owner
+index consumes native PatchAck owner deltas and full native dirty-path evidence
+from Open, Save, Use Disk, and external reconciliation. Save-unit indicators use
+indexed logical paths within physical owners, so scoped changes in shared
+`project.yaml` or `editor.yaml` do not dirty unrelated tabs. Recovery attribution
+continues to identify dynamically owned Interactable Instances; the index is a
+presentation projection, never Save or validation authority. Non-native test
+fixtures without native evidence retain their baseline comparison.
+
+A scoped Save has a distinct
 persisted-source generation even when it follows the same logical edit; do not
 deduplicate its before/after snapshots by working revision alone. Neither an
 addon result nor a retained presentation snapshot establishes disk authority.
@@ -64,7 +123,50 @@ to stderr. The benchmark copies Feature Lab to a disposable root, performs
 real Room-name, structured Room-description and Project-title patch/Save
 cycles, verifies on-disk results and stale-CAS rejection, and reports 19 warm
 iterations per operation. Profiling is disabled by default; counters measure
-work and are never trusted for source revision or cache validity.
+work and are never trusted for source revision or cache validity. The benchmark
+also compares PatchAck bytes against the former response shape for the same state.
+
+To exercise diagnostic generation reuse independently of unrelated record count,
+run `node editor/scripts/benchmark-native-patch-diagnostics.mjs
+build/native-authoring-host/noveltea-authoring-node.node 0,500,5000`.
+The disposable fixture adds unresolved RML stylesheet warnings and compares
+known-generation replies with forced full replies, including a provenance-only
+change that moves warning source lines. Results are recorded in the
+[#676 / #669 certification report](SPATIAL_EDIT_PERFORMANCE_676.md).
+
+For native Stage mutation scale measurements, run on an idle host:
+
+```sh
+NOVELTEA_AUTHORING_PROFILE=1 node editor/scripts/benchmark-native-stage-patches.mjs \
+  build/native-authoring-host/noveltea-authoring-node.node feature-lab,500,5000 12
+NOVELTEA_AUTHORING_PROFILE=1 node editor/scripts/benchmark-native-stage-patches.mjs \
+  build/native-authoring-host/noveltea-authoring-node.node feature-lab,500,5000 12 room-label
+```
+
+The script creates disposable augmented Feature Lab copies with its original
+record count plus one Stage, 500 and 5,000 physical record YAML files, admits
+the benchmark Stage (or Room) plus up to 12 unrelated Stage owners,
+measures 50 warm patches after five warm-up operations, and verifies the final
+acknowledgment against a complete snapshot and the Undo-to-clean result.
+It also verifies each PatchAck's native graph generation against the known-generation
+query (unchanged for Stage transforms, delta for Room labels), and separately
+reports the graph-query p95. It reports addon hash, timings, serialized bytes and
+process CPU/RSS evidence. Ten fresh-session trials measure cold open, first
+graph query and first patch separately; they do not flush OS page caches.
+The opt-in graph-query trace separates native query time from N-API string
+conversion, including explicit cached full replies.
+With `NOVELTEA_AUTHORING_PROFILE=1`, the native counters demonstrate one
+touched-owner clone and no Project snapshot assemblies or unrelated editor
+record contribution checks per eligible warm patch. Full durable editor
+latency and real viewport acceptance use the [#676 certification report](SPATIAL_EDIT_PERFORMANCE_676.md).
+
+An ignored working-source filesystem event is a hint, not an external edit.
+The exact import probe remains serialized with native commands. It withholds
+mutation-ready graph authority, but preserves the already admitted preview
+and speculative gesture intent while the same session and revisions remain
+current. An actual imported change, conflict warning, or failed probe
+invalidates those intents. A verified no-op restores the same authority
+without a graph request or losing the queued gesture.
 
 ## Revision-pinned semantic graph query (#536)
 

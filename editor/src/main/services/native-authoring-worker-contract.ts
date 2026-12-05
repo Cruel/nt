@@ -98,7 +98,123 @@ export const nativeAuthoringResultSchema = z
       .optional(),
   })
   .strict();
-export type NativeAuthoringPatchResult = z.infer<typeof nativeAuthoringResultSchema>;
+export type NativeAuthoringPatchResult = z.infer<typeof nativeAuthoringResultSchema> & {
+  /** Added by the main-owned editor session after lifecycle operations, not
+   * part of the internal native worker result schema. */
+  dirtyOwnerPaths?: import('../../shared/native-dirty-owner-paths').NativeDirtyOwnerPaths;
+};
+
+const patchOwnerStatusSchema = z
+  .object({
+    dirty: z.boolean(),
+    diskSourceRevision: z.string(),
+    conflictingPaths: z.array(z.string()),
+    deleted: z.boolean(),
+  })
+  .strict();
+
+const patchAckFields = {
+  accepted: z.boolean(),
+  error: z.string(),
+  baseWorkingRevision: z.number().int().nonnegative(),
+  workingRevision: z.number().int().nonnegative(),
+  affectedRecords: z.array(z.string()),
+  dirtyOwnerUpdates: z.record(z.string(), patchOwnerStatusSchema),
+  projectDirty: z.boolean(),
+  projectValid: z.boolean(),
+  diagnosticsGeneration: z.number().int().nonnegative(),
+  // Null is an exact proof against the caller's known diagnostics generation.
+  projectDiagnostics: z.array(nativeAuthoringDiagnosticSchema).nullable(),
+  diagnosticsAdded: z.array(nativeAuthoringDiagnosticSchema),
+  diagnosticsRemoved: z.array(nativeAuthoringDiagnosticSchema),
+  commentImpacts: nativeAuthoringResultSchema.shape.commentImpacts,
+  assetTrashMoves: nativeAuthoringResultSchema.shape.assetTrashMoves,
+  graphProof: z
+    .object({
+      graphGeneration: z.number().int().nonnegative().nullable(),
+      graphComplete: z.boolean(),
+      incompleteOwners: z.array(z.string()),
+    })
+    .strict(),
+};
+
+export const nativePatchAckSchema = z
+  .object({
+    ...patchAckFields,
+    affectedSnapshots: z.record(z.string(), nativeAuthoringRecordSnapshotSchema.nullable()),
+  })
+  .strict();
+export type PatchAck = z.infer<typeof nativePatchAckSchema>;
+
+// Worker already validated the same-build native DTO. At the main boundary
+// verify the envelope, owner membership and revision continuity without
+// re-parsing every affected owner's document and diagnostic lists.
+const nativePatchAckEnvelopeSchema = z
+  .object({
+    ...patchAckFields,
+    projectDiagnostics: z.custom<PatchAck['projectDiagnostics']>(
+      (value) => value === null || Array.isArray(value),
+    ),
+    diagnosticsAdded: z.custom<PatchAck['diagnosticsAdded']>(Array.isArray),
+    diagnosticsRemoved: z.custom<PatchAck['diagnosticsRemoved']>(Array.isArray),
+    affectedSnapshots: z.record(
+      z.string(),
+      z.custom<PatchAck['affectedSnapshots'][string]>(
+        (value) => value === null || (typeof value === 'object' && !Array.isArray(value)),
+      ),
+    ),
+  })
+  .strict();
+
+export function assertPatchAck(
+  ack: PatchAck,
+  expectedRevision: number,
+  knownDiagnosticsGeneration?: number,
+): void {
+  if (ack.projectDiagnostics === null && ack.diagnosticsGeneration !== knownDiagnosticsGeneration)
+    throw new Error('Native PatchAck claimed unchanged diagnostics without matching evidence.');
+  const owners = new Set(ack.affectedRecords);
+  if (
+    ack.baseWorkingRevision !== expectedRevision ||
+    owners.size !== ack.affectedRecords.length ||
+    Object.keys(ack.affectedSnapshots).length !== owners.size ||
+    Object.keys(ack.dirtyOwnerUpdates).length !== owners.size ||
+    (ack.accepted
+      ? ack.workingRevision !== expectedRevision + (owners.size ? 1 : 0)
+      : owners.size !== 0)
+  )
+    throw new Error('Invalid native PatchAck revision or owner coverage.');
+  for (const owner of owners) {
+    if (
+      !Object.hasOwn(ack.affectedSnapshots, owner) ||
+      !Object.hasOwn(ack.dirtyOwnerUpdates, owner)
+    )
+      throw new Error('Native PatchAck omitted affected owner evidence.');
+    const snapshot = ack.affectedSnapshots[owner];
+    const status = ack.dirtyOwnerUpdates[owner]!;
+    if (
+      status.deleted !== (snapshot === null) ||
+      (owner === 'project' && snapshot === null) ||
+      (snapshot !== null &&
+        (!snapshot ||
+          snapshot.diskSourceRevision !== status.diskSourceRevision ||
+          !Number.isSafeInteger(snapshot.workingRevision) ||
+          snapshot.workingRevision < 0 ||
+          (owner === 'project' && snapshot.workingRevision !== ack.workingRevision) ||
+          !Array.isArray(snapshot.dirtyPatches) ||
+          status.dirty !==
+            (owner === 'project' ? snapshot.dirtyPatches.length > 0 : snapshot.dirty) ||
+          !Object.hasOwn(snapshot, 'source') ||
+          !Object.hasOwn(snapshot, 'normalized') ||
+          JSON.stringify(snapshot.conflictingPaths ?? []) !==
+            JSON.stringify(status.conflictingPaths))) ||
+      (status.deleted && status.dirty !== (status.diskSourceRevision !== 'absent'))
+    )
+      throw new Error('Invalid native PatchAck owner evidence.');
+  }
+  if (ack.graphProof.graphComplete && ack.graphProof.graphGeneration === null)
+    throw new Error('Native PatchAck claimed graph completeness without a generation.');
+}
 
 export const nativeAuthoringPreparationSchema = z
   .object({
@@ -231,6 +347,8 @@ const nativeGraphNodeKeySchema = z.discriminatedUnion('kind', [
 // Incomplete evidence can be displayed, but may not admit destructive actions.
 export const nativeSemanticGraphSchema = z
   .object({
+    mode: z.literal('full'),
+    graphGeneration: z.number().int().positive(),
     projectSessionId: z.string().min(1),
     generation: z.number().int().positive(),
     workingRevision: z.number().int().nonnegative(),
@@ -308,6 +426,55 @@ export const nativeSemanticGraphSchema = z
   .strict();
 export type NativeSemanticGraph = z.infer<typeof nativeSemanticGraphSchema>;
 
+const graphReplyIdentity = {
+  projectSessionId: nativeSemanticGraphSchema.shape.projectSessionId,
+  generation: nativeSemanticGraphSchema.shape.generation,
+  workingRevision: nativeSemanticGraphSchema.shape.workingRevision,
+  graphGeneration: nativeSemanticGraphSchema.shape.graphGeneration,
+};
+const graphArrayDelta = <T extends z.ZodType>(array: z.ZodArray<T>) =>
+  z.object({ removed: array, added: array }).strict();
+const graphMapDelta = <T extends z.ZodType>(values: T) =>
+  z.object({ removed: z.array(z.string()), upserted: values }).strict();
+export const nativeSemanticGraphReplySchema = z.discriminatedUnion('mode', [
+  nativeSemanticGraphSchema,
+  z.object({ ...graphReplyIdentity, mode: z.literal('unchanged') }).strict(),
+  z
+    .object({
+      ...graphReplyIdentity,
+      mode: z.literal('delta'),
+      baseGraphGeneration: graphReplyIdentity.graphGeneration,
+      complete: nativeSemanticGraphSchema.shape.complete,
+      incompleteOwners: nativeSemanticGraphSchema.shape.incompleteOwners,
+      nodes: graphArrayDelta(nativeSemanticGraphSchema.shape.nodes),
+      edges: graphArrayDelta(nativeSemanticGraphSchema.shape.edges),
+      occurrences: graphArrayDelta(nativeSemanticGraphSchema.shape.occurrences),
+      diagnostics: graphArrayDelta(nativeSemanticGraphSchema.shape.diagnostics),
+      sourceRevisions: graphMapDelta(nativeSemanticGraphSchema.shape.sourceRevisions),
+      textSourceRevisions: graphMapDelta(nativeSemanticGraphSchema.shape.textSourceRevisions),
+      sourceOwners: graphMapDelta(z.record(z.string(), z.array(z.string().startsWith('/')))),
+    })
+    .strict(),
+]);
+export type NativeSemanticGraphReply = z.infer<typeof nativeSemanticGraphReplySchema>;
+export type NativeSemanticGraphDelta = Extract<NativeSemanticGraphReply, { mode: 'delta' }>;
+
+export function assertNativeSemanticGraphReply(
+  reply: NativeSemanticGraphReply,
+  expectedRevision: number,
+  knownGraphGeneration?: number,
+) {
+  if (reply.workingRevision !== expectedRevision)
+    throw new Error('Native semantic graph revision mismatch.');
+  if (
+    (reply.mode === 'unchanged' && reply.graphGeneration !== knownGraphGeneration) ||
+    (reply.mode === 'delta' &&
+      (reply.baseGraphGeneration !== knownGraphGeneration ||
+        reply.graphGeneration !== reply.baseGraphGeneration + 1))
+  )
+    throw new Error('Native semantic graph generation mismatch.');
+}
+
 const base = { sessionId: z.string(), generation: z.number().int().positive() };
 export const nativeAuthoringEventSchema = z.discriminatedUnion('type', [
   z
@@ -334,12 +501,13 @@ export const nativeAuthoringEventSchema = z.discriminatedUnion('type', [
       type: z.literal('response'),
       requestId: z.number().int().positive(),
       result: z.union([
+        nativePatchAckEnvelopeSchema,
         nativeAuthoringResultSchema,
         nativeAuthoringObservationSchema,
         nativeAuthoringPreparationSchema,
         nativeAuthoringCleanValidationSchema,
         nativeAuthoringWorkingValidationSchema,
-        nativeSemanticGraphSchema,
+        nativeSemanticGraphReplySchema,
         nativeSaveUnitPathsSchema,
         z.null(),
       ]),
@@ -382,6 +550,7 @@ export const nativeAuthoringCommandSchema = z.discriminatedUnion('operation', [
       requestId: z.number().int().positive(),
       operation: z.literal('semanticGraph'),
       expectedRevision: z.number().int().nonnegative(),
+      knownGraphGeneration: z.number().int().nonnegative().optional(),
     })
     .strict(),
   z
@@ -590,6 +759,7 @@ export const nativeAuthoringCommandSchema = z.discriminatedUnion('operation', [
         .max(2100),
       diskPreconditions: z.record(z.string(), z.string()).optional(),
       layoutCopySources: z.record(z.string(), z.string()).optional(),
+      knownDiagnosticsGeneration: z.number().int().nonnegative().optional(),
     })
     .strict(),
   z

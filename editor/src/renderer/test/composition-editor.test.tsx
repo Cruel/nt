@@ -1,0 +1,586 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+import { CompositionEditor } from '@/editors/stages/CompositionEditor';
+import { MotionTrackPresetEditor } from '@/editors/stages/MotionTrackTimeline';
+import { useWorkbenchStore } from '@/workbench/workbench-store';
+import { useProjectStore } from '@/project/project-store';
+import { useCommandStore } from '@/commands/command-store';
+import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
+import { resolveSaveUnitForTab } from '@/project/save-unit-registry';
+import { useDraftDirtyStore } from '@/workbench/draft-dirty-store';
+import { useEffect } from 'react';
+import type { PreviewHostLease } from '@/preview/preview-host-pool';
+import type { AppliedPreviewDocumentResult } from '../../shared/focused-preview-contracts';
+import type { StageViewportEditConfig } from '../../shared/preview-protocol';
+import type { StageOverlayRetirement } from '@/preview/focused-preview-coordinator';
+import { dispatchStageViewportEvent } from '@/preview/stage-viewport-events';
+import { StageViewportTransactionQueue } from '@/preview/stage-viewport-transaction';
+import {
+  commitCompositionData,
+  handleEligible,
+  initialValue,
+  inputKinds,
+  defaultType,
+  valueMatches,
+} from '@/editors/stages/composition-contract-editing';
+
+const preview = vi.hoisted(() => ({
+  inputs: null as unknown,
+  configure: vi
+    .fn<(config: StageViewportEditConfig | null) => Promise<void>>()
+    .mockResolvedValue(undefined),
+  clear: vi.fn().mockResolvedValue(undefined),
+  finish: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@/preview/DerivedPreviewPane', () => {
+  let committed: AppliedPreviewDocumentResult | null = null;
+  const lease = {
+    leaseId: 'composition-lease',
+    committedFocusedResult: () => committed,
+    send: (action: (controller: unknown) => Promise<unknown>) =>
+      action({
+        setStageViewportEdit: preview.configure,
+        clearStageViewportOverlays: preview.clear,
+        finishStageViewportDrag: preview.finish,
+        setFocusedPreviewSampleTime: vi.fn().mockResolvedValue(undefined),
+      }),
+  } as unknown as PreviewHostLease;
+  return {
+    DerivedPreviewPane: ({
+      inputs,
+      onLease,
+      onFocusedDocumentApplied,
+      prepareOverlayRetirement,
+    }: {
+      inputs: unknown;
+      onLease: (lease: PreviewHostLease) => void;
+      onFocusedDocumentApplied: (result: AppliedPreviewDocumentResult) => void;
+      prepareOverlayRetirement: (revision: number) => StageOverlayRetirement | undefined;
+    }) => {
+      preview.inputs = inputs;
+      const instance = useProjectStore((state) => state.projectInstanceId);
+      const revision = useProjectStore((state) => state.projectRevision);
+      useEffect(() => {
+        onLease(lease);
+      }, [onLease]);
+      useEffect(() => {
+        const working = useCommandStore.getState().nativeWorkingRevision;
+        if (working !== null) prepareOverlayRetirement(working)?.acknowledge();
+        committed = {
+          disposition: 'applied',
+          projectInstanceId: instance!,
+          kind: 'composition-preview',
+          recordId: 'panel',
+          revision: `sha256:${revision.toString(16).padStart(64, '0')}`,
+          resourceStageGeneration: revision,
+          sampleGeneration: revision + 1,
+        };
+        onFocusedDocumentApplied(committed);
+      }, [instance, revision, inputs, onFocusedDocumentApplied, prepareOverlayRetirement]);
+      return <div>Native composition preview</div>;
+    },
+  };
+});
+
+const tab = {
+  id: 'tab:composition-detail:compositions:panel',
+  title: 'Panel',
+  editorType: 'composition-detail',
+  resource: {
+    kind: 'record' as const,
+    stableId: 'record:compositions:panel',
+    collection: 'compositions',
+    entityId: 'panel',
+  },
+};
+
+describe('basic Composition editor', () => {
+  afterEach(() => {
+    useWorkbenchStore.getState().resetWorkbench();
+    useProjectStore.getState().clearProject();
+    useCommandStore.getState().resetCommandHistory();
+    useDraftDirtyStore.getState().resetDraftDirty();
+    preview.configure.mockClear();
+  });
+
+  it('rejects a compensated pivot gesture when either authored field is input-bound', async () => {
+    const project = createAuthoringProject();
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        inputs: {
+          offset: { type: 'vec2', default: [0, 0] },
+          origin: { type: 'vec2', default: [0, 0] },
+        },
+        nodes: [
+          { id: 'position-bound', bindings: { 'transform.position': 'offset' } },
+          { id: 'pivot-bound', bindings: { 'transform.pivot': 'origin' } },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    const queue = new StageViewportTransactionQueue('panel', undefined, undefined, 'compositions');
+    try {
+      for (const id of ['position-bound', 'pivot-bound']) {
+        const drag = queue.begin([id], id);
+        expect(drag).not.toBeNull();
+        expect(await drag!.commit({ position: [5, 6, 0], pivot: [5, 6, 0] })).toMatchObject({
+          ok: false,
+        });
+      }
+      expect(useCommandStore.getState().history.entries).toHaveLength(0);
+      expect(useProjectStore.getState().admittedProject?.compositions.panel).toEqual(
+        project.compositions.panel,
+      );
+    } finally {
+      queue.dispose();
+    }
+  });
+
+  it('authors inline motion in the Composition and inspects a referenced preset without changing it', async () => {
+    const project = createAuthoringProject();
+    project['motion-tracks'].bob = {
+      id: 'bob',
+      label: 'Bob',
+      data: {
+        kind: 'motion-track',
+        durationMs: 1000,
+        root: {
+          type: 'keyframes',
+          durationMs: 1000,
+          target: 'self',
+          property: 'position',
+          frames: [{ timeMs: 0, value: [0, 0, 0] }],
+        },
+      },
+    };
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [
+          { id: 'first', motion: { track: { $ref: { collection: 'motion-tracks', id: 'bob' } } } },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    const view = render(<CompositionEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Bob · read-only' }));
+    expect(screen.getByRole('button', { name: 'Add keyframe' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Open preset' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open preset' }));
+    const presetTab =
+      useWorkbenchStore.getState().tabsById['tab:motion-track-detail:motion-tracks:bob']!;
+    expect(presetTab.editorType).toBe('motion-track-detail');
+    fireEvent.click(screen.getByRole('button', { name: 'Add track' }));
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.compositions.panel?.data.motionTracks,
+      ).toHaveLength(1),
+    );
+    expect(useProjectStore.getState().admittedProject?.['motion-tracks'].bob).toEqual(
+      project['motion-tracks'].bob,
+    );
+    expect(useCommandStore.getState().history.entries.at(-1)?.originSaveUnitId).toBe(
+      'record:compositions:panel',
+    );
+    const compositionBefore = useProjectStore.getState().admittedProject?.compositions.panel;
+    view.unmount();
+    render(<MotionTrackPresetEditor tab={presetTab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add keyframe' }));
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.['motion-tracks'].bob?.data.root,
+      ).toMatchObject({ frames: [{ timeMs: 0 }, { timeMs: 1 }] }),
+    );
+    expect(useCommandStore.getState().history.entries.at(-1)?.originSaveUnitId).toBe(
+      'record:motion-tracks:bob',
+    );
+    expect(useProjectStore.getState().admittedProject?.compositions.panel).toEqual(
+      compositionBefore,
+    );
+  });
+
+  it('commits standalone viewport moves, rotation, scale, groups and bounds to the Composition save unit only', async () => {
+    const project = createAuthoringProject();
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [
+          { id: 'first', bounds: { x: 0, y: 0, width: 10, height: 10 } },
+          { id: 'second' },
+          { id: 'nested', composition: { $ref: { collection: 'compositions', id: 'child' } } },
+        ],
+      },
+    };
+    project.compositions.child = {
+      id: 'child',
+      label: 'Child',
+      data: {
+        kind: 'composition',
+        nodes: [{ id: 'private' }],
+      },
+    };
+    project.stages.panel = {
+      id: 'panel',
+      label: 'Same ID Stage',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        nodes: [{ id: 'first' }],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<CompositionEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'first' }));
+    await waitFor(() =>
+      expect(preview.configure.mock.calls.at(-1)?.[0]).toMatchObject({
+        ownerKind: 'composition-preview',
+        recordId: 'panel',
+        nodePath: ['first'],
+      }),
+    );
+    const config = () => preview.configure.mock.calls.at(-1)![0]!;
+    const emit = (
+      dragId: string,
+      event:
+        | Omit<
+            Extract<
+              import('../../shared/preview-protocol').StageViewportDragEvent,
+              { phase: 'begin' }
+            >,
+            'version' | 'type' | 'routeId' | 'configurationId' | 'dragId'
+          >
+        | Record<string, unknown>,
+    ) =>
+      dispatchStageViewportEvent(config().routeId, {
+        version: 1,
+        type: 'stage-viewport-drag',
+        routeId: config().routeId,
+        configurationId: config().configurationId,
+        dragId,
+        ...event,
+      } as import('../../shared/preview-protocol').StageViewportDragEvent);
+    const nodes = () => useProjectStore.getState().admittedProject!.compositions.panel!.data.nodes;
+    async function gesture(
+      id: string,
+      begin: Record<string, unknown>,
+      release: Record<string, unknown>,
+    ) {
+      await act(() => emit(id, { phase: 'begin', ...begin }));
+      await act(async () => emit(id, { phase: 'release', ...release }));
+    }
+    await gesture('move', { nodePath: ['first'] }, { position: [12, 34, 0] });
+    await waitFor(() => expect(nodes()[0]?.transform?.position).toEqual([12, 34, 0]));
+    fireEvent.click(screen.getByRole('button', { name: 'rotate' }));
+    await waitFor(() => expect(config().tool).toBe('rotate'));
+    await gesture('rotate', { nodePath: ['first'] }, { transform: { rotationDeg: [0, 0, 45] } });
+    await waitFor(() => expect(nodes()[0]?.transform?.rotationDeg).toEqual([0, 0, 45]));
+    fireEvent.click(screen.getByRole('button', { name: 'scale' }));
+    await waitFor(() => expect(config().tool).toBe('scale'));
+    await gesture('scale', { nodePath: ['first'] }, { transform: { scale: [2, 2, 1] } });
+    await waitFor(() => expect(nodes()[0]?.transform?.scale).toEqual([2, 2, 1]));
+    expect(screen.queryByRole('button', { name: /^pivot$/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Pivot Edit' }));
+    await waitFor(() => expect(config().pivotEdit).toBe(true));
+    await gesture(
+      'pivot',
+      { nodePath: ['first'] },
+      { transform: { position: [16, 38, 0], pivot: [2, 2, 0] } },
+    );
+    await waitFor(() =>
+      expect(nodes()[0]?.transform).toMatchObject({ position: [16, 38, 0], pivot: [2, 2, 0] }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'move' }));
+    await gesture(
+      'group',
+      { nodePaths: [['first'], ['second']], intentKind: 'group' },
+      {
+        intent: {
+          kind: 'group',
+          transforms: [
+            { nodePath: ['first'], transform: { position: [20, 30, 0] } },
+            { nodePath: ['second'], transform: { position: [8, 9, 0] } },
+          ],
+        },
+      },
+    );
+    await waitFor(() => expect(nodes()[1]?.transform?.position).toEqual([8, 9, 0]));
+    await gesture(
+      'bounds',
+      { nodePath: ['first'], intentKind: 'bounds' },
+      {
+        intent: { kind: 'bounds', bounds: { x: 0, y: 0, width: 20, height: 30 } },
+      },
+    );
+    await waitFor(() => expect(nodes()[0]?.bounds?.width).toBe(20));
+    await gesture(
+      'private',
+      { nodePath: ['nested', 'composition:', 'private'] },
+      { position: [99, 99, 0] },
+    );
+    expect(useProjectStore.getState().admittedProject?.compositions.child).toEqual(
+      project.compositions.child,
+    );
+    expect(useProjectStore.getState().admittedProject?.stages.panel).toEqual(project.stages.panel);
+    expect(useCommandStore.getState().history.entries).toHaveLength(6);
+    expect(
+      useCommandStore
+        .getState()
+        .history.entries.every((entry) => entry.originSaveUnitId === 'record:compositions:panel'),
+    ).toBe(true);
+    act(() => {
+      emit('stale', { phase: 'begin', nodePath: ['first'] });
+      useCommandStore.setState({
+        nativeWorkingRevision: useCommandStore.getState().nativeWorkingRevision! + 1,
+      });
+      emit('stale', { phase: 'release', position: [99, 99, 0] });
+    });
+    expect(nodes()[0]?.transform?.position).toEqual([20, 30, 0]);
+    expect(useCommandStore.getState().history.entries).toHaveLength(6);
+  });
+
+  it('authors a typed input, direct handle, signal and payload in one Composition-owned transaction', async () => {
+    const project = createAuthoringProject();
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [
+          {
+            id: 'root',
+            bounds: { x: 0, y: 0, width: 10, height: 10 },
+            inputRegion: { shape: 'bounds' },
+          },
+        ],
+      },
+    };
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        nodes: [
+          {
+            id: 'mount',
+            composition: {
+              $ref: { collection: 'compositions', id: 'panel' },
+            },
+          },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<CompositionEditor tab={tab} />);
+    fireEvent.click(screen.getByText('Composition Contract'));
+    fireEvent.click(screen.getByRole('button', { name: 'root' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'New input name' }), {
+      target: { value: 'offset' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add input' }));
+    fireEvent.click(screen.getByText('offset · boolean'));
+    const kind = screen.getByRole('combobox', { name: 'offset type' });
+    expect(Array.from((kind as HTMLSelectElement).options, (option) => option.value)).toEqual([
+      ...inputKinds,
+    ]);
+    fireEvent.change(kind, { target: { value: 'vec2' } });
+    const handle = screen.getByRole('checkbox', { name: 'offset viewport handle' });
+    expect(handle).toBeDisabled();
+    const value = screen.getByRole('textbox', { name: 'offset default' });
+    fireEvent.change(value, { target: { value: '4, 8' } });
+    fireEvent.blur(value);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Binding input' }), {
+      target: { value: 'offset' },
+    });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Binding target' }), {
+      target: { value: 'transform.position' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Bind input' }));
+    expect(handle).toBeEnabled();
+    fireEvent.click(handle);
+    fireEvent.change(screen.getByRole('textbox', { name: 'New signal name' }), {
+      target: { value: 'clicked' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add signal' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'New signal field name' }), {
+      target: { value: 'point' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add field' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'point signal type' }), {
+      target: { value: 'vec2' },
+    });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Emitted signal' }), {
+      target: { value: 'clicked' },
+    });
+    fireEvent.change(screen.getByRole('combobox', { name: 'point signal source' }), {
+      target: { value: 'offset' },
+    });
+    expect(useCommandStore.getState().history.entries).toHaveLength(0);
+    expect(
+      useDraftDirtyStore.getState().entriesByKey[tab.id + ':composition-contract']?.dirty,
+    ).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Apply contract' }));
+    await waitFor(() => expect(useCommandStore.getState().history.entries).toHaveLength(1));
+    const admitted = useProjectStore.getState().admittedProject!;
+    expect(admitted.compositions.panel?.data).toMatchObject({
+      inputs: { offset: { type: 'vec2', default: [4, 8], viewportHandle: true } },
+      signals: { clicked: { point: { type: 'vec2' } } },
+      nodes: [
+        {
+          id: 'root',
+          bindings: { 'transform.position': 'offset' },
+          inputRegion: { signal: { name: 'clicked', payload: { point: { input: 'offset' } } } },
+        },
+      ],
+    });
+    expect(admitted.stages.hall).toEqual(project.stages.hall);
+    expect(useCommandStore.getState().history.entries[0]?.originSaveUnitId).toBe(
+      'record:compositions:panel',
+    );
+    await waitFor(() =>
+      expect(
+        useDraftDirtyStore.getState().entriesByKey[tab.id + ':composition-contract'],
+      ).toBeUndefined(),
+    );
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(useProjectStore.getState().admittedProject?.compositions.panel?.data).toEqual(
+      project.compositions.panel.data,
+    );
+  });
+
+  it('rejects non-invertible handles and stale contract drafts without overwriting a concurrent edit', async () => {
+    const project = createAuthoringProject();
+    const base = { kind: 'composition' as const, nodes: [{ id: 'root' }] };
+    project.compositions.panel = { id: 'panel', label: 'Panel', data: base };
+    admitNativeRendererCommandFixture(project);
+    const invalid = {
+      ...base,
+      inputs: {
+        offset: {
+          type: 'vec2' as const,
+          default: [0, 0] as [number, number],
+          viewportHandle: true,
+        },
+      },
+    };
+    expect(handleEligible(invalid, 'offset', invalid.inputs.offset)).toBe(false);
+    await expect(commitCompositionData('panel', base, invalid, 'Invalid handle')).rejects.toThrow(
+      'Viewport handle',
+    );
+    expect(useCommandStore.getState().history.entries).toHaveLength(0);
+    const first = { ...base, inputs: { enabled: { type: 'boolean' as const, default: true } } };
+    await commitCompositionData('panel', base, first, 'External edit');
+    await expect(
+      commitCompositionData('panel', base, { ...base, signals: { clicked: {} } }, 'Stale draft'),
+    ).rejects.toThrow('changed');
+    expect(useProjectStore.getState().admittedProject?.compositions.panel?.data).toEqual(first);
+    expect(useCommandStore.getState().history.entries).toHaveLength(1);
+  });
+
+  it('provides defaults for all scalar and vector kinds and requires actual resource records', () => {
+    const project = createAuthoringProject();
+    for (const kind of inputKinds) {
+      const type = defaultType(kind);
+      const value = initialValue(type, project);
+      expect(valueMatches(type, value, project)).toBe(
+        !['asset', 'animation', 'material', 'motion-track'].includes(kind),
+      );
+    }
+  });
+
+  it('changes preview space and typed test inputs without editing authoring state', async () => {
+    const project = createAuthoringProject();
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [],
+        inputs: {
+          offset: { type: 'vec2', default: [1, 2] },
+          enabled: { type: 'boolean', default: true },
+          count: { type: 'integer', default: 3 },
+        },
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<CompositionEditor tab={tab} />);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Preview space' }), {
+      target: { value: 'world-3d' },
+    });
+    const offset = screen.getByRole('textbox', { name: 'offset' });
+    fireEvent.change(offset, { target: { value: '12, 34' } });
+    fireEvent.blur(offset);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'enabled' }));
+    const count = screen.getByRole('spinbutton', { name: 'count' });
+    fireEvent.change(count, { target: { value: '4.5' } });
+    fireEvent.blur(count);
+    expect(count).toHaveAttribute('aria-invalid', 'true');
+    await waitFor(() =>
+      expect(preview.inputs).toMatchObject({
+        space: 'world-3d',
+        testInputs: { offset: [12, 34], enabled: false },
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Reset offset' }));
+    expect(preview.inputs).toMatchObject({ testInputs: { enabled: false } });
+    expect(preview.inputs).not.toHaveProperty('testInputs.offset');
+    expect(useProjectStore.getState().admittedProject?.compositions.panel).toEqual(
+      project.compositions.panel,
+    );
+    expect(useProjectStore.getState().admittedProject?.stages).toEqual({});
+    expect(useCommandStore.getState().history.entries).toHaveLength(0);
+  });
+
+  it('creates authored nodes in its own save unit without editing a mounted Stage', async () => {
+    const project = createAuthoringProject();
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: { kind: 'composition', nodes: [] },
+    };
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        nodes: [
+          { id: 'mounted', composition: { $ref: { collection: 'compositions', id: 'panel' } } },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<CompositionEditor tab={tab} />);
+    fireEvent.change(screen.getByRole('textbox', { name: 'New node ID' }), {
+      target: { value: 'root' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add root' }));
+    const nodes = () => useProjectStore.getState().admittedProject?.compositions.panel?.data.nodes;
+    await waitFor(() => expect(nodes()).toEqual([{ id: 'root' }]));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'root' })).toHaveAttribute('aria-pressed', 'true'),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add child' }));
+    await waitFor(() => expect(nodes()).toEqual([{ id: 'root', children: [{ id: 'group' }] }]));
+    expect(useProjectStore.getState().admittedProject?.stages.hall).toEqual(project.stages.hall);
+    expect(resolveSaveUnitForTab(tab, useProjectStore.getState().document)).toMatchObject({
+      status: 'savable',
+      descriptor: { id: 'record:compositions:panel' },
+    });
+    await act(async () => {
+      await useCommandStore.getState().undoAsync();
+    });
+    expect(nodes()).toEqual([{ id: 'root' }]);
+  });
+});

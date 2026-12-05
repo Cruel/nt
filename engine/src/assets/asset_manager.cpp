@@ -1733,6 +1733,16 @@ AssetManager::prefetch_audio(const AudioAssetRequest& request,
         kAudioDispatch, [&] { return m_audio_loader->create_audio_preparation_task(request); });
 }
 
+bool AssetManager::covers_runtime_publication_lease_on_owner(const AssetCacheKey& key,
+                                                             bool retain_predecessor) const noexcept
+{
+    if (!m_leases)
+        return false;
+    const auto& slot = m_leases->slot(AssetLeaseLookupScope::Runtime);
+    return (slot.candidate && slot.candidate->contains(key)) ||
+           (retain_predecessor && slot.published && slot.published->contains(key));
+}
+
 void AssetManager::stage_candidate_leases_on_owner(AssetLeaseLookupScope scope,
                                                    StructuredAssetLeaseSet leases) noexcept
 {
@@ -1749,7 +1759,7 @@ void AssetManager::commit_candidate_leases_on_owner(AssetLeaseLookupScope scope,
     auto& slot = m_leases->slot(scope);
     if (!slot.candidate)
         return;
-    if (scope == AssetLeaseLookupScope::Runtime && retain_predecessor)
+    if (retain_predecessor)
         slot.previous_published = std::move(slot.published);
     else
         slot.previous_published.reset();

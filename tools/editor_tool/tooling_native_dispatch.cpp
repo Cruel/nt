@@ -78,6 +78,8 @@ NativeOperation operation_for(std::string_view operation)
         return &noveltea_tooling_run_test_suite_json;
     if (operation == "run-ui-test")
         return &noveltea_tooling_run_ui_test_json;
+    if (operation == "compiled-project-features")
+        return &noveltea_tooling_compiled_project_features_json;
     if (operation == "export-package")
         return &noveltea_tooling_export_package_json;
     if (operation == "font-coverage")

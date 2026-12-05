@@ -4,6 +4,7 @@
 #include "noveltea/core/asset_telemetry.hpp"
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/result.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/devtools_debug_report.hpp"
 #include "noveltea/devtools_snapshot.hpp"
 #include "noveltea/devtools_console.hpp"
@@ -11,6 +12,11 @@
 #include "noveltea/engine.hpp"
 #include "noveltea/ui_render_configuration.hpp"
 #include "noveltea/render/material.hpp"
+#include "noveltea/render/quad_batch.hpp"
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+#include "noveltea/render/stage_surface_pass.hpp"
+#include "noveltea/render/editor_gizmo.hpp"
+#endif
 
 #include <cstdint>
 #include <span>
@@ -20,8 +26,46 @@
 
 namespace noveltea {
 
+namespace core::editor {
+struct StageTransformDeltaRequest;
+struct FocusedPreviewSampleTimeRequest;
+} // namespace core::editor
+
 class RuntimePreviewController;
 class Renderer;
+struct RealizedStageFrame;
+
+// Borrowed owner-thread view. The frame must not be retained across ticks or
+// focused document replacement.
+struct FocusedStageToolingView {
+    const RealizedStageFrame* frame;
+    std::uint64_t generation;
+    std::string project_instance_id;
+    std::string record_id;
+    std::string revision;
+    // Only the standalone Composition presenter may grant this edit scope.
+    std::optional<core::CompositionId> composition_owner;
+};
+
+struct FocusedStageToolingSample {
+    std::uint64_t generation;
+    std::string project_instance_id;
+    std::string record_id;
+    core::StageTransformSamples transforms;
+    // Workspace lenses follow authored addresses, not generation-local occurrences.
+    std::map<core::StageNodeKey, core::StageViewOverride> views;
+    core::StageBoundsSamples bounds;
+    bool composition_adapter = false;
+};
+using FocusedStageOverlayDraw = std::function<QuadBatch(const RealizedStageFrame&)>;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+struct EditorWorldOverlayFrame {
+    std::vector<EditorWorldOverlayOutput> outputs;
+    std::vector<EditorGizmoDraw> gizmos;
+};
+using FocusedStageWorldOverlayDraw =
+    std::function<EditorWorldOverlayFrame(const RealizedStageFrame&)>;
+#endif
 
 enum class RmlUiRasterSnapMode : std::uint8_t {
     None,
@@ -95,9 +139,50 @@ public:
     [[nodiscard]] static RuntimePreviewController& preview(Engine& engine) noexcept;
     [[nodiscard]] static const RuntimePreviewController& preview(const Engine& engine) noexcept;
     [[nodiscard]] static bool preview_running(const Engine& engine) noexcept;
+    [[nodiscard]] static std::optional<FocusedStageToolingView>
+    focused_stage_view(const Engine& engine);
+    // The viewport bridge validates overlay IDs and supplies the remaining
+    // disposable transform layer when retiring a released gesture.
+    [[nodiscard]] static bool apply_stage_transform_delta(
+        Engine& engine, const core::editor::StageTransformDeltaRequest& request,
+        std::optional<core::StageTransformSamples> remaining_samples = std::nullopt);
+    [[nodiscard]] static bool
+    set_focused_preview_sample_time(Engine& engine,
+                                    const core::editor::FocusedPreviewSampleTimeRequest& request);
+    [[nodiscard]] static std::optional<Vec2> focused_stage_reference_point(const Engine& engine,
+                                                                           Vec2 normalized_host,
+                                                                           bool captured = false);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    [[nodiscard]] static float focused_stage_reference_per_logical_pixel(const Engine& engine);
+#endif
+    [[nodiscard]] static bool set_focused_stage_samples(Engine& engine, std::uint64_t generation,
+                                                        core::StageTransformSamples samples,
+                                                        core::StageViewOverrides views = {},
+                                                        core::StageBoundsSamples bounds = {});
+    [[nodiscard]] static core::StageViewOverrides
+    focused_stage_workspace_views(const Engine& engine);
+    [[nodiscard]] static bool set_focused_stage_overlay(Engine& engine, std::uint64_t generation,
+                                                        std::string_view lease_id,
+                                                        FocusedStageOverlayDraw draw
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+                                                        ,
+                                                        FocusedStageWorldOverlayDraw world = {}
+#endif
+    );
+    static void clear_focused_stage_overlay(Engine& engine) noexcept;
+    [[nodiscard]] static const RealizedStageFrame*
+    focused_stage_sampled_frame(const Engine& engine);
+    static void clear_focused_stage_samples(Engine& engine) noexcept;
     // True only when the host explicitly requested quit (Escape/close), not
     // for arbitrary Engine tick or renderer failures. Read-only lifecycle probe.
     [[nodiscard]] static bool host_quit_requested(const Engine& engine) noexcept;
+#if !defined(NDEBUG)
+    // Debug player certification only: queue a desired transform through the
+    // same generation-qualified RuntimeCommandGateway as internal host probes.
+    // No mutation of realized frames, renderer state, or public Lua API.
+    [[nodiscard]] static bool queue_smoke_stage_position(Engine& engine, std::string_view stage,
+                                                         std::string_view root_node, Vec3 position);
+#endif
 #if NOVELTEA_ENABLE_DEVTOOLS
     [[nodiscard]] static std::span<const std::string_view> devtools_capabilities() noexcept;
     [[nodiscard]] static core::Result<devtools::DevtoolsSnapshot, core::Diagnostic>
@@ -129,6 +214,8 @@ public:
     static void set_engine_benchmark_timing(Engine& engine, bool enabled);
     [[nodiscard]] static std::optional<EngineBenchmarkFrameTiming>
     engine_benchmark_frame_timing(const Engine& engine);
+    [[nodiscard]] static std::pair<std::uint32_t, std::uint32_t>
+    spatial_world_rebuild_counts(const Engine& engine) noexcept;
     [[nodiscard]] static std::optional<std::pair<double, double>>
     ui_benchmark_frame_timing(const Engine& engine);
     [[nodiscard]] static bool load_ui_fixture_context(Engine& engine, std::string id,

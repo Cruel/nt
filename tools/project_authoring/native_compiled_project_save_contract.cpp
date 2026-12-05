@@ -114,12 +114,27 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
                     {"properties", compiled_project.at("properties")},
                     {"resources", resource_contract(compiled_project)},
                     {"traits", compiled_project.at("traits")}};
+    for (const auto* field : {"stages", "compositions", "roomStageMounts"})
+        if (compiled_project.contains(field))
+            projection[field] = compiled_project.at(field);
+    if (compiled_project.contains("motionTracks") && !compiled_project.at("motionTracks").empty())
+        projection["motionTracks"] = compiled_project.at("motionTracks");
+    for (const auto* field : {"stages", "compositions"})
+        if (projection.contains(field))
+            for (auto& record : projection[field]) {
+                if (record.contains("motionTracks") && record.at("motionTracks").empty())
+                    record.erase("motionTracks");
+                if (std::string_view(field) == "compositions")
+                    for (const auto* key : {"inputs", "signals"})
+                        if (record.contains(key) && record.at(key).empty())
+                            record.erase(key);
+            }
     const auto serialized =
         canonical(std::move(projection)).dump(-1, ' ', false, Json::error_handler_t::strict);
     std::array<std::uint32_t, 4> hash{2166136261u, 2246822507u, 3266489909u, 668265263u};
     fold_utf16(serialized, hash);
     std::ostringstream output;
-    output << "sc1:" << std::hex << std::setfill('0');
+    output << "sc2:" << std::hex << std::setfill('0');
     for (const auto value : hash)
         output << std::setw(8) << value;
     return output.str();

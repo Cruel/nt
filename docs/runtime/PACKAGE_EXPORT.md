@@ -3,12 +3,20 @@
 Hotspot package ownership and runtime-derived mask behavior are specified in
 `docs/architecture/HOTSPOT_AUTHORING_INTERACTION_AND_RUNTIME.md`.
 
+A Runtime Package that uses an optional compiled feature lists it in
+`manifest.json` under `required_features`. The compiler derives `spatial-3d`
+from Stage and Composition definitions, including nested members. Packages with
+no optional requirements omit the field. Player bootstrap checks the build's
+feature support, and the runtime compares the manifest with the gameplay
+definition before admitting a package. Platform export uses the template's
+`compiledFeatures`; these requirements are separate from OS capabilities.
+
 ## Final Package Contract
 
 Runtime exports are ZIP-based `.ntpkg` files with safe relative paths. The authoritative documents
 are separate:
 
-- `gameplay.json`: canonical `noveltea.compiled.project` format version 1.
+- `game`: canonical `noveltea.compiled.project` format version 1.
 - `manifest.json`: Runtime Package Format V1 with package identity, canonical reference
   resolution, world raster policy, accessibility policies, platform launch data, inventory, sizes, and
   optional checksums.

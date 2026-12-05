@@ -24,6 +24,7 @@ import {
   isSafeProjectAssetPath,
   isSafeProjectAttachmentPath,
 } from '../shared/project-schema/authoring-assets';
+import { authoringCollectionKeys } from '../shared/project-schema/authoring-collections';
 import {
   editorPendingRawInputSchema,
   editorProjectStateSchema,
@@ -810,6 +811,17 @@ export const nativeProjectValidateArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   z.number().int().nonnegative(),
 ]);
+export const nativeProjectSemanticGraphArgumentsSchema = z
+  .tuple([
+    projectSessionIdSchema,
+    z.number().int().nonnegative(),
+    z.number().int().nonnegative().optional(),
+  ])
+  .transform(([session, revision, known]): [string, number, number | undefined] => [
+    session,
+    revision,
+    known,
+  ]);
 export const nativeProjectFullValidateArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   z.number().int().nonnegative(),
@@ -837,7 +849,7 @@ export const nativeProjectReconcileArgumentsSchema = z.tuple([
       .string()
       .max(128)
       .regex(
-        /^(?:animations|archetypes|assets|characters|dialogues|interactables|interactions|layouts|maps|materials|rooms|scenes|scripts|tests|variables|verbs|i18n)\/[a-z][a-z0-9-]*$/u,
+        new RegExp(`^(?:${[...authoringCollectionKeys, 'i18n'].join('|')})/[a-z][a-z0-9-]*$`, 'u'),
       ),
   ]),
 ]);
@@ -1064,6 +1076,7 @@ export const runUiPlaybackSpecArgumentsSchema = z.tuple([
   shaderMaterialProjectWireSchema.nullable(),
 ]);
 export const previewSessionArgumentsSchema = z.tuple([projectSessionIdSchema]);
+export const builtinPreviewSessionArgumentsSchema = z.tuple([z.literal('viewport-demo')]);
 export const previewExportedPackageArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   z.string().min(1).max(MAX_PROJECT_PATH_LENGTH),
