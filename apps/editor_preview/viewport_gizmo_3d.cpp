@@ -266,15 +266,27 @@ void ring(EditorGizmoMesh& mesh, Vec3 pivot, Vec3 normal, Vec3 view, float radiu
     }
     constexpr int segments = 48, sides = 8;
     const float start = full ? 0 : -pi / 2, sweep = full ? 2 * pi : pi;
-    const auto point = [&](int i, int j) {
-        const float a = start + sweep * i / segments, b = 2 * pi * j / sides;
+    const auto base = static_cast<std::uint16_t>(mesh.vertices.size());
+    const int rows = full ? segments : segments + 1;
+    for (int i = 0; i < rows; ++i) {
+        const float a = start + sweep * i / segments;
         const auto radial = add(scaled(u, std::cos(a)), scaled(v, std::sin(a)));
-        return add(pivot, add(scaled(radial, radius + thickness * std::cos(b)),
-                              scaled(normal, thickness * std::sin(b))));
+        for (int j = 0; j < sides; ++j) {
+            const float b = 2 * pi * j / sides;
+            const auto tube_normal = add(scaled(radial, std::cos(b)), scaled(normal, std::sin(b)));
+            mesh.vertices.push_back(
+                {add(pivot, add(scaled(radial, radius), scaled(tube_normal, thickness))),
+                 tube_normal, color});
+        }
+    }
+    const auto index = [&](int i, int j) {
+        return static_cast<std::uint16_t>(base + (i % rows) * sides + j % sides);
     };
     for (int i = 0; i < segments; ++i)
         for (int j = 0; j < sides; ++j)
-            face(mesh, point(i, j), point(i + 1, j), point(i + 1, j + 1), point(i, j + 1), color);
+            for (const auto k : {index(i, j), index(i + 1, j), index(i + 1, j + 1), index(i, j),
+                                 index(i + 1, j + 1), index(i, j + 1)})
+                mesh.indices.push_back(k);
     if (capsules) {
         const auto center = [&](int i) {
             const float a = start + sweep * i / segments;

@@ -86,6 +86,12 @@ void Renderer::draw_editor_gizmos(std::span<const EditorGizmoDraw> draws)
                 1 - 2 * (draw.viewport.y + draw.viewport.height * .5f) / reference_height();
             const auto model =
                 core::multiply(placement, core::multiply(draw.camera.projection, draw.camera.view));
+            struct MeshBuffers {
+                bgfx::TransientVertexBuffer vertices;
+                bgfx::TransientIndexBuffer indices;
+            };
+            std::vector<MeshBuffers> buffers;
+            bool translucent = false;
             for (const auto& mesh : draw.meshes) {
                 if (mesh.foremost != foremost || mesh.vertices.empty() || mesh.indices.empty())
                     continue;
@@ -103,6 +109,17 @@ void Renderer::draw_editor_gizmos(std::span<const EditorGizmoDraw> draws)
                 }
                 std::memcpy(indices.data, mesh.indices.data(),
                             mesh.indices.size() * sizeof(std::uint16_t));
+                buffers.push_back({vertices, indices});
+                translucent =
+                    translucent || std::ranges::any_of(mesh.vertices, [](const auto& vertex) {
+                        return vertex.color.a < 1.f;
+                    });
+            }
+            // Resolve the nearest gizmo surface before blending. Otherwise a
+            // rear triangle drawn before a front triangle contributes alpha
+            // twice, exposing the tessellation at reduced opacity. Reuse the
+            // same buffers and view; no additional render target is needed.
+            const auto submit = [&](const MeshBuffers& mesh, std::uint64_t state) {
                 for (const auto& clip : draw.clips) {
                     const auto l =
                         std::clamp(static_cast<int>(std::ceil(clip.x * sx)), left, right);
@@ -119,13 +136,23 @@ void Renderer::draw_editor_gizmos(std::span<const EditorGizmoDraw> draws)
                                      static_cast<std::uint16_t>(t + (capture ? 0 : fitted.y)),
                                      static_cast<std::uint16_t>(r - l),
                                      static_cast<std::uint16_t>(b - t));
-                    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z |
-                                   BGFX_STATE_DEPTH_TEST_LEQUAL |
-                                   BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_SRC_ALPHA,
-                                                         BGFX_STATE_BLEND_INV_SRC_ALPHA));
+                    bgfx::setState(state);
                     m_render_host->record_view(view);
-                    m_render_host->pass(view).submit_transient(program, vertices, indices);
+                    m_render_host->pass(view).submit_transient(program, mesh.vertices,
+                                                               mesh.indices);
                 }
+            };
+            if (translucent) {
+                for (const auto& mesh : buffers)
+                    submit(mesh, BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL);
+            }
+            for (const auto& mesh : buffers) {
+                submit(mesh, BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
+                                 (translucent ? BGFX_STATE_DEPTH_TEST_EQUAL
+                                              : BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL) |
+                                 BGFX_STATE_BLEND_FUNC_SEPARATE(
+                                     BGFX_STATE_BLEND_SRC_ALPHA, BGFX_STATE_BLEND_INV_SRC_ALPHA,
+                                     BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
             }
         }
     }

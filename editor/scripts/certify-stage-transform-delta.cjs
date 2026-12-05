@@ -471,6 +471,73 @@ async function main() {
       return { ...image.getSize(), bytes: image.toBitmap() };
     };
     const settle = () => new Promise((resolve) => setTimeout(resolve, 350));
+    const verifyRingOpacity = async (background) => {
+      await settle();
+      const opaqueRing = await capture();
+      await style({ selectionStyle: 'silhouette', gizmoOpacity: 0.25 });
+      await settle();
+      const translucentRing = await capture();
+      // The outer ring lies entirely inside the white plane. Its nearest
+      // surface should blend exactly once, regardless of tessellation order.
+      const samples = [];
+      let ringSamples = 0,
+        incorrectBlend = 0;
+      const dpr = opaqueRing.width / 960;
+      for (let y = 0; y < opaqueRing.height; y++) {
+        for (let x = 0; x < opaqueRing.width; x++) {
+          const radius = Math.hypot(x / dpr - 480, y / dpr - 270);
+          if (radius < 89 || radius > 95) continue;
+          const i = (y * opaqueRing.width + x) * 4;
+          if (Math.abs(opaqueRing.bytes[i] - background.bytes[i]) < 40) continue;
+          ringSamples++;
+          const expected = background.bytes[i] + 0.25 * (opaqueRing.bytes[i] - background.bytes[i]);
+          if (Math.abs(translucentRing.bytes[i] - expected) > 5) {
+            incorrectBlend++;
+            if (samples.length < 12)
+              samples.push([
+                x,
+                y,
+                background.bytes[i],
+                opaqueRing.bytes[i],
+                translucentRing.bytes[i],
+                expected,
+              ]);
+          }
+        }
+      }
+      console.log(JSON.stringify({ phase: 'ring-opacity', ringSamples, incorrectBlend, samples }));
+      assert.ok(
+        ringSamples > 100 && incorrectBlend / ringSamples < 0.03,
+        'translucent ring must blend only its visible surface',
+      );
+      await style({ selectionStyle: 'silhouette' });
+    };
+    if (process.argv.includes('--gizmo-opacity-only')) {
+      const ortho = makeDocument('world-3d');
+      ortho.data.stages[0].nodes[0].camera = {
+        projection: 'orthographic-3d',
+        verticalSize: 4,
+        near: 1,
+        far: 20,
+      };
+      ortho.revision = sha(JSON.stringify(ortho.data));
+      const ack = await send({ type: 'apply-focused-editor-document', document: ortho });
+      await settle();
+      const base = await capture();
+      await style({ selectionStyle: 'silhouette' });
+      await send({
+        type: 'set-stage-viewport-edit',
+        configuration: {
+          ...config,
+          configurationId: 'opacity-only',
+          revision: ack.revision,
+          tool: 'select',
+        },
+      });
+      await verifyRingOpacity(base);
+      win.destroy();
+      return;
+    }
     await settle();
     const baseline = await capture();
     const region = (image, x0, x1, base = baseline, y0 = 0.35, y1 = 0.65) => {
@@ -1112,6 +1179,7 @@ async function main() {
     await style({ selectionStyle: 'silhouette' });
     const rollConfig = { ...orthoConfig, configurationId: 'transform-roll', tool: 'select' };
     await send({ type: 'set-stage-viewport-edit', configuration: rollConfig });
+    await verifyRingOpacity(orthoBase);
     const startRoll = [0.5, 0.5 - 92 / 540];
     assert.equal((await hoverAt(rollConfig, startRoll, 9)).cursor, 'grab');
     const rollInput = async (kind, point, buttons) =>
