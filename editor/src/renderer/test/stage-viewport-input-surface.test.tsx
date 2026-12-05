@@ -85,6 +85,25 @@ describe('top-level Stage viewport input capture', () => {
     expect(send).toHaveBeenLastCalledWith(
       expect.objectContaining({ kind: 'up', point: [0.65, 0.7], pointerId: 9 }),
     );
+    // Chromium emits pointermove/mousedown rather than a second pointerdown
+    // when the right button is pressed while the left is held.
+    pointer('pointerdown', 300, 300, 0, 1);
+    pointer('pointermove', 320, 300, 2, 3);
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'cancel' }));
+    const afterCancel = send.mock.calls.length;
+    fireEvent.mouseDown(document.body, { button: 2, buttons: 3 });
+    fireEvent.mouseUp(document.body, { button: 0, buttons: 2 });
+    fireEvent.mouseUp(document.body, { button: 2, buttons: 0 });
+    expect(send).toHaveBeenCalledTimes(afterCancel);
+
+    // Mouse-only chord when the backend omits PointerEvents.
+    pointer('pointerdown', 300, 300, 0, 1);
+    fireEvent.mouseDown(document.body, { button: 2, buttons: 3 });
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'cancel' }));
+    const afterFallbackCancel = send.mock.calls.length;
+    fireEvent.mouseUp(document.body, { button: 2, buttons: 1 });
+    fireEvent.mouseUp(document.body, { button: 0, buttons: 0 });
+    expect(send).toHaveBeenCalledTimes(afterFallbackCancel);
     pointer('pointerdown', 300, 300, 2, 2, true);
     pointer('pointermove', 320, 300, -1, 2, true);
     fireEvent.keyDown(element, { key: 'w' });
@@ -106,6 +125,6 @@ describe('top-level Stage viewport input capture', () => {
     });
     expect(capture).not.toHaveBeenCalled();
     expect(screen.queryByLabelText('Stage viewport controls')).toBeNull();
-    expect(activate).toHaveBeenCalledTimes(2);
+    expect(activate).toHaveBeenCalledTimes(4);
   });
 });

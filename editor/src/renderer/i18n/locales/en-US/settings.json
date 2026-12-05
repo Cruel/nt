@@ -237,8 +237,8 @@
     "desktopNotificationsDescription": "Allow terminal attention events to use native notifications when supported."
   },
   "viewport": {
-    "title": "3D Viewport",
-    "description": "Customize gizmos, selection outlines and picking in all 3D editing viewports.",
+    "title": "Viewport",
+    "description": "Customize gizmos, selection outlines and picking in Canvas2D and World3D editing viewports.",
     "gizmoSize": "Gizmo size",
     "gizmoThickness": "Gizmo thickness",
     "gizmoOpacity": "Gizmo opacity",
@@ -266,8 +266,13 @@
       "world": "World",
       "local": "Local",
       "perspective": "Perspective",
-      "orthographic": "Orthographic"
-    }
+      "orthographic": "Orthographic",
+      "pivot": "Pivot"
+    },
+    "previewSpace": "Preview space",
+    "canvas2d": "Canvas2D",
+    "world3d": "World3D",
+    "canvasHint": "Drag handles to edit, pan or zoom using the same viewport controls as a Stage."
   },
   "preview": {
     "description": "Runtime preview diagnostics and overlays",

@@ -1181,17 +1181,21 @@ thead, tbody, tfoot {
             keysOnly(data, ['schema', 'environment', 'stages', 'mounts', 'compositions', 'animations', 'layouts', 'shaderMaterials', 'motionTracks', 'sampleTimeMs']) &&
             data.schema === 'noveltea.stage-preview' && Array.isArray(data.stages) && data.stages.length === 1 &&
             keysOnly(stage, ['id', 'space', 'outputs', 'nodes']) &&
-            stage.id === builtinStageId && stage.space === 'world-3d' &&
+            stage.id === builtinStageId && ['world-3d', 'canvas-2d'].includes(stage.space) &&
             Array.isArray(stage.nodes) && stage.nodes.every(node =>
-              keysOnly(node, ['id', 'transform', 'camera', 'mesh', 'motion', 'composition']) &&
+              keysOnly(node, stage.space === 'canvas-2d'
+                ? ['id', 'transform', 'camera', 'bounds']
+                : ['id', 'transform', 'camera', 'mesh', 'motion', 'composition']) &&
               (!node.mesh || localMesh(node.mesh)) &&
               (!node.composition || (keysOnly(node.composition, ['kind', 'id']) &&
                 node.composition.kind === 'composition' && node.composition.id === localCompositionId))) &&
             data.mounts?.length === 1 && data.mounts[0] === builtinStageId &&
-            Array.isArray(data.compositions) && data.compositions.length === 1 &&
-            keysOnly(localComposition, ['id', 'nodes']) && localComposition.id === localCompositionId &&
-            Array.isArray(localComposition.nodes) && localComposition.nodes.length === 1 &&
-            localComposition.nodes.every(node => keysOnly(node, ['id', 'mesh']) && localMesh(node.mesh)) &&
+            (stage.space === 'canvas-2d'
+              ? empty(data.compositions) && empty(data.motionTracks)
+              : Array.isArray(data.compositions) && data.compositions.length === 1 &&
+                keysOnly(localComposition, ['id', 'nodes']) && localComposition.id === localCompositionId &&
+                Array.isArray(localComposition.nodes) && localComposition.nodes.length === 1 &&
+                localComposition.nodes.every(node => keysOnly(node, ['id', 'mesh']) && localMesh(node.mesh))) &&
             empty(data.animations) && empty(data.layouts) &&
             keysOnly(data.shaderMaterials, ['schema', 'shaders', 'materials']) &&
             Object.keys(data.shaderMaterials.shaders ?? {}).length === 0 &&
@@ -1201,7 +1205,7 @@ thead, tbody, tfoot {
           return ownsStage(message.delta);
         case 'set-stage-viewport-edit':
           return message.configuration === null || (ownsStage(message.configuration) &&
-            message.configuration.space === 'world-3d' &&
+            ['world-3d', 'canvas-2d'].includes(message.configuration.space) &&
             (message.configuration.ownerKind === undefined || message.configuration.ownerKind === 'stage-preview'));
         case 'set-preview-mode':
           return message.mode === 'stage';

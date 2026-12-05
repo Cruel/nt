@@ -1,5 +1,6 @@
 #pragma once
 
+#include "noveltea/animation/tween_service.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/render/editor_gizmo.hpp"
 
@@ -100,10 +101,29 @@ struct GizmoHandle {
     std::size_t first_pick_index = 0;
     float pick_padding = 0;
 };
+// Transient per-output visibility. Only threshold crossings retarget a tween;
+// the camera angle never becomes the resting alpha.
+class GizmoVisibility {
+public:
+    void advance(std::chrono::microseconds elapsed);
+    [[nodiscard]] float opacity(EditTool tool, EditAxis axis, bool visible);
+
+private:
+    struct Channel {
+        bool initialized = false;
+        bool target = false;
+        float value = 0;
+        animation::TweenHandle tween{};
+    };
+    animation::TweenService tweens;
+    std::array<Channel, 5 * 8> channels{};
+};
+
 [[nodiscard]] std::vector<GizmoHandle>
 world_gizmo(const core::WorldStageOutputFrame& output, Vec3 pivot, const core::Mat4& parent,
             const core::Transform& local, EditOperation operation,
-            const WorldGizmoStyle& style = {}, float reference_per_logical = 1.f);
+            const WorldGizmoStyle& style = {}, float reference_per_logical = 1.f,
+            GizmoVisibility* visibility = nullptr);
 [[nodiscard]] std::optional<EditOperation>
 pick_world_gizmo(std::span<const GizmoHandle> handles, const core::WorldStageOutputFrame& output,
                  Vec2 pointer);

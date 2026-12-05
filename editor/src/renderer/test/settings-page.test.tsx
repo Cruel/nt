@@ -158,7 +158,7 @@ describe('SettingsPage code editor theme selector', () => {
 
   it('edits 3D viewport preferences without a project and keeps diagnostics transient', async () => {
     await renderSettingsPage();
-    selectSettingsCategory('3D Viewport');
+    selectSettingsCategory('Viewport');
     const section = document.querySelector(
       '[data-workbench-anchor="settings.viewport3d"]',
     ) as HTMLElement;
@@ -179,7 +179,7 @@ describe('SettingsPage code editor theme selector', () => {
     });
     expect(viewport.getByRole('checkbox', { name: 'Show hit regions' })).toBeChecked();
     selectSettingsCategory('Appearance');
-    selectSettingsCategory('3D Viewport');
+    selectSettingsCategory('Viewport');
     expect(screen.getByRole('checkbox', { name: 'Show hit regions' })).not.toBeChecked();
   });
 
@@ -272,7 +272,7 @@ describe('SettingsPage code editor theme selector', () => {
     act(() => {
       invokeWorkbenchTargetHandler('tab:settings', { id: 'settings.viewport3d', requestId: 2 });
     });
-    expect(screen.getByRole('button', { name: '3D Viewport' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Viewport' })).toHaveAttribute(
       'aria-current',
       'page',
     );

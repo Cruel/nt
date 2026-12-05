@@ -218,7 +218,7 @@ try {
     if (
       !(await evaluate(`!!document.querySelector('[data-workbench-anchor="settings.viewport3d"]')`))
     )
-      await buttonText('3D Viewport');
+      await buttonText('Viewport');
     await wait(
       `!!document.querySelector('[data-builtin-viewport-ready="true"]')`,
       'actual Settings native demo',

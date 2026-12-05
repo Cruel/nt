@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <set>
 #include <emscripten/emscripten.h>
 #include <nlohmann/json.hpp>
@@ -53,6 +54,12 @@ struct GizmoHover {
     EditOperation operation;
 };
 std::optional<GizmoHover> gizmo_hover;
+struct OutputGizmoVisibility {
+    GizmoVisibility state;
+    std::chrono::steady_clock::time_point last_sample = std::chrono::steady_clock::now();
+};
+std::map<std::pair<core::StageMountKey, core::StageOccurrenceId>, OutputGizmoVisibility>
+    gizmo_visibility;
 WorldViewportStyle world_style;
 std::optional<WorldViewportStyle> pending_world_style;
 bool show_hit_regions = false;
@@ -266,6 +273,8 @@ void select_addresses(std::vector<core::StageNodeAddress> addresses)
     hovered_node.reset();
     gizmo_hover.reset();
     hover_point.reset();
+    if (selected_addresses != addresses)
+        gizmo_visibility.clear();
     selected_addresses = std::move(addresses);
     selected_address =
         selected_addresses.empty() ? std::nullopt : std::optional{selected_addresses.back()};
@@ -360,6 +369,37 @@ std::optional<Vec2> node_handle(const core::MountedStage& stage, const RealizedS
     return Vec2{p.x, p.y};
 }
 
+// Canvas handles retain their established default proportions. The shared
+// 80px World radius maps to the existing 42px Canvas axis/ring radius.
+float canvas_size(float logical, float reference_per_logical)
+{
+    return logical * (current_world_style().gizmo.radius / 80.f) * reference_per_logical;
+}
+
+float canvas_thickness(float logical, float reference_per_logical)
+{
+    return canvas_size(logical, reference_per_logical) *
+           (current_world_style().gizmo.thickness / 1.5f);
+}
+
+float canvas_pick_radius(float default_radius, float reference_per_logical)
+{
+    const auto& style = current_world_style().gizmo;
+    const auto nominal = canvas_thickness(default_radius - 4.2f, reference_per_logical);
+    const auto extra =
+        style.pick_tolerance == 0
+            ? 0.f
+            : std::max(3.f * reference_per_logical,
+                       canvas_size(42.f, reference_per_logical) * style.pick_tolerance);
+    return nominal + extra;
+}
+
+Color canvas_gizmo_color(Color color)
+{
+    color.a *= current_world_style().gizmo.opacity;
+    return color;
+}
+
 struct AxisHandle {
     EditAxis axis;
     Vec2 tip;
@@ -419,8 +459,10 @@ std::vector<AxisHandle> axis_handles(const RealizedStageOutput& output,
             dy /= magnitude;
         }
         const float radius =
-            output.world ? 42
-                         : 42 * EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
+            output.world
+                ? 42
+                : canvas_size(42,
+                              EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine));
         handles.push_back({axis, {center.x + dx * radius, center.y + dy * radius}, colors[i]});
     }
     return handles;
@@ -431,9 +473,10 @@ std::optional<EditAxis> hit_axis(const RealizedStageOutput& output,
                                  EditOperation operation)
 {
     std::optional<EditAxis> result;
-    float nearest = output.world
-                        ? 14
-                        : 10 * EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
+    float nearest =
+        output.world ? 14
+                     : canvas_pick_radius(
+                           10, EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine));
     for (const auto& handle : axis_handles(output, node, center, operation)) {
         const auto distance = std::hypot(handle.tip.x - pointer.x, handle.tip.y - pointer.y);
         if (distance < nearest) {
@@ -491,16 +534,21 @@ std::vector<GizmoHandle> selected_world_gizmo(const core::MountedStage& stage,
     const auto& style = current_world_style().gizmo;
     const auto reference_per_logical =
         EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
+    auto& visibility = gizmo_visibility[{stage.key, output.geometry.camera}];
+    const auto now = std::chrono::steady_clock::now();
+    visibility.state.advance(
+        std::chrono::duration_cast<std::chrono::microseconds>(now - visibility.last_sample));
+    visibility.last_sample = now;
     if (selected_addresses.size() > 1) {
         operation.tool = EditTool::Move;
         operation.orientation = EditOrientation::World;
         return world_gizmo(geometry, centroid, core::identity_matrix, {}, operation, style,
-                           reference_per_logical);
+                           reference_per_logical, &visibility.state);
     }
     if (operation.tool == EditTool::Pivot)
         operation.orientation = EditOrientation::Local;
-    auto handles =
-        world_gizmo(geometry, centroid, parent, local, operation, style, reference_per_logical);
+    auto handles = world_gizmo(geometry, centroid, parent, local, operation, style,
+                               reference_per_logical, &visibility.state);
     std::erase_if(handles, [&](const auto& h) {
         return !overlay.can_transform(stage, *single_node, h.operation, &samples);
     });
@@ -717,6 +765,12 @@ std::vector<EditorWorldOverlayOutput> world_overlay(const RealizedStageFrame& fr
 std::vector<EditorGizmoDraw> gizmo_overlay(const RealizedStageFrame& frame)
 {
     std::vector<EditorGizmoDraw> draws;
+    std::erase_if(gizmo_visibility, [&](const auto& entry) {
+        return !frame.snapshot || std::ranges::none_of(frame.outputs, [&](const auto& output) {
+            return !output.surface && output.world && output.geometry.stage == entry.first.first &&
+                   output.geometry.camera == entry.first.second;
+        });
+    });
     if (!frame.snapshot)
         return draws;
     for (std::size_t i = 0; i < frame.outputs.size(); ++i) {
@@ -808,7 +862,8 @@ std::vector<AxisHandle> group_axis_handles(const RealizedStageOutput& output, Ve
     if (!view)
         return {};
     std::vector<AxisHandle> handles;
-    const float radius = 42 * EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
+    const float radius =
+        canvas_size(42, EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine));
     for (const auto axis : {EditAxis::X, EditAxis::Y}) {
         const auto direction =
             core::transform_vector(*view, axis == EditAxis::X ? Vec3{1, 0, 0} : Vec3{0, 1, 0});
@@ -826,12 +881,42 @@ std::vector<AxisHandle> group_axis_handles(const RealizedStageOutput& output, Ve
 void handle_square(QuadBatch& batch, Vec2 point, float size, Color color, Rect viewport)
 {
     if (viewport.contains(point))
-        batch.draw_colored_quad({point.x - size / 2, point.y - size / 2, size, size}, color);
+        batch.draw_colored_quad({point.x - size / 2, point.y - size / 2, size, size},
+                                canvas_gizmo_color(color));
 }
 
 Color hovered_color(Color color, Vec2 point, float radius)
 {
     return hover_point && near_point(*hover_point, point, radius) ? Color{1, 1, 1, 1} : color;
+}
+
+// Draw the same circular/annular regions admitted by the Canvas picker.
+// Clip scanline spans so the diagnostic never escapes its output.
+void canvas_hit_region(QuadBatch& batch, Vec2 center, float outer, float inner, float ui,
+                       float opacity, Rect viewport)
+{
+    if (opacity <= 0 || ui <= 0 || outer <= 0)
+        return;
+    const Color ink{.2f, 1, .35f, .2f * opacity};
+    const auto span = [&](float left, float right, float top, float height) {
+        left = std::max(left, viewport.x);
+        right = std::min(right, viewport.x + viewport.width);
+        if (right > left && height > 0)
+            batch.draw_colored_quad({left, top, right - left, height}, ink);
+    };
+    const auto bottom = std::min(center.y + outer, viewport.y + viewport.height);
+    for (float top = std::max(center.y - outer, viewport.y); top < bottom; top += ui) {
+        const float height = std::min(ui, bottom - top);
+        const float dy = top + height * .5f - center.y;
+        const float x = std::sqrt(std::max(0.f, outer * outer - dy * dy));
+        if (std::abs(dy) < inner) {
+            const float hole = std::sqrt(inner * inner - dy * dy);
+            span(center.x - x, center.x - hole, top, height);
+            span(center.x + hole, center.x + x, top, height);
+        } else {
+            span(center.x - x, center.x + x, top, height);
+        }
+    }
 }
 
 QuadBatch selection_overlay(const RealizedStageFrame& frame)
@@ -849,7 +934,8 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
         const auto ui = output.world
                             ? 1.f
                             : EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
-        if (const float opacity = hit_region_opacity(); output.world && opacity > 0) {
+        const float diagnostic = hit_region_opacity();
+        if (output.world && diagnostic > 0) {
             const auto handles = selected_world_gizmo(*stage, output, frame.ambient_samples.eval);
             std::vector<Rect> clips{output.geometry.viewport};
             for (const auto* later = &output + 1;
@@ -859,7 +945,7 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
             for (const auto& handle : handles) {
                 Color color =
                     handle.enabled ? Color{.2f, 1, .35f, .25f} : Color{.7f, .7f, .7f, .15f};
-                color.a *= opacity;
+                color.a *= diagnostic;
                 const auto reference_per_logical =
                     EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
                 for (const auto span :
@@ -902,9 +988,10 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                           : writable || (!output.world && transformable)
                               ? Color{.25f, .8f, 1, is_selected ? 1.f : .45f}
                               : Color{1, .72f, .2f, is_selected ? 1.f : .45f};
-            if (output.world) {
+            if (output.world || is_selected || is_hovered) {
                 const auto& style = current_world_style().selection;
-                color = writable ? style.editable : style.read_only;
+                color =
+                    writable || (!output.world && transformable) ? style.editable : style.read_only;
                 color.a = is_selected ? 1.f : .45f;
             }
             if (!output.world && entry.canvas_bounds) {
@@ -916,7 +1003,8 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                 if (const auto outline = project_canvas_bounds(output.geometry, entry, bounds)) {
                     for (std::size_t i = 0; i < outline->size(); ++i)
                         line(batch, (*outline)[i], (*outline)[(i + 1) % outline->size()], color,
-                             viewport, ui);
+                             viewport,
+                             is_selected ? current_world_style().selection.outline_width * ui : ui);
                     if (entry.authoring_layout_placeholder) {
                         // Crossed purple frame: a Layout placement is an
                         // authoring marker, not another rendered sprite.
@@ -928,14 +1016,25 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                         (selected_operation.tool == EditTool::Move ||
                          selected_operation.tool == EditTool::Select) &&
                         !pivot_edit && canvas_resize_basis(output.geometry, entry)) {
-                        for (const auto& handle : canvas_resize_handles(*outline))
-                            handle_square(batch, handle.point, 7 * ui,
-                                          hovered_color(color, handle.point, 8 * ui), viewport);
+                        for (const auto& handle : canvas_resize_handles(*outline)) {
+                            canvas_hit_region(batch, handle.point, canvas_pick_radius(8, ui), 0, ui,
+                                              diagnostic, viewport);
+                            handle_square(
+                                batch, handle.point, canvas_thickness(7, ui),
+                                hovered_color(color, handle.point, canvas_pick_radius(8, ui)),
+                                viewport);
+                        }
                         if (overlay.can_transform(*stage, *node, {EditTool::Rotate, EditAxis::Z},
                                                   &frame.ambient_samples.eval))
-                            for (const auto point : canvas_rotation_handles(*outline, 18 * ui))
-                                if (hover_point && near_point(*hover_point, point, 8 * ui))
-                                    handle_square(batch, point, 5 * ui, {1, 1, 1, 1}, viewport);
+                            for (const auto point :
+                                 canvas_rotation_handles(*outline, canvas_size(18, ui))) {
+                                canvas_hit_region(batch, point, canvas_pick_radius(8, ui), 0, ui,
+                                                  diagnostic, viewport);
+                                if (hover_point &&
+                                    near_point(*hover_point, point, canvas_pick_radius(8, ui)))
+                                    handle_square(batch, point, canvas_thickness(5, ui),
+                                                  {1, 1, 1, 1}, viewport);
+                            }
                     }
                 }
             }
@@ -950,7 +1049,8 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                     if (draw.node != node->occurrence)
                         continue;
                     for (int i = 0; i < 4; ++i)
-                        line(batch, draw.corners[i], draw.corners[(i + 1) % 4], color, viewport);
+                        line(batch, draw.corners[i], draw.corners[(i + 1) % 4], color, viewport,
+                             current_world_style().selection.outline_width * ui);
                 }
             if (!is_selected)
                 continue;
@@ -960,20 +1060,30 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                     continue;
                 const Color pivot_color =
                     !output.world && !pivot_edit ? Color{color.r, color.g, color.b, .55f} : color;
-                line(batch, {center->x - 12 * ui, center->y}, {center->x + 12 * ui, center->y},
-                     pivot_color, viewport, output.world ? 1.5f : ui);
-                line(batch, {center->x, center->y - 12 * ui}, {center->x, center->y + 12 * ui},
-                     pivot_color, viewport, output.world ? 1.5f : ui);
+                const auto pivot_extent = output.world ? 12 * ui : canvas_size(12, ui);
+                const auto pivot_ink = output.world ? pivot_color : canvas_gizmo_color(pivot_color);
+                line(batch, {center->x - pivot_extent, center->y},
+                     {center->x + pivot_extent, center->y}, pivot_ink, viewport,
+                     output.world ? 1.5f : canvas_thickness(1, ui));
+                line(batch, {center->x, center->y - pivot_extent},
+                     {center->x, center->y + pivot_extent}, pivot_ink, viewport,
+                     output.world ? 1.5f : canvas_thickness(1, ui));
                 if (!output.world && selected_addresses.size() == 1) {
                     if (pivot_edit) {
-                        if (transformable)
-                            handle_square(batch, *center, 7 * ui,
-                                          hovered_color(color, *center, 12 * ui), viewport);
+                        if (transformable) {
+                            canvas_hit_region(batch, *center, canvas_pick_radius(12, ui), 0, ui,
+                                              diagnostic, viewport);
+                            handle_square(batch, *center, canvas_thickness(7, ui),
+                                          hovered_color(color, *center, canvas_pick_radius(12, ui)),
+                                          viewport);
+                        }
                         continue;
                     }
                     if (!transformable)
                         continue;
-                    handle_square(batch, *center, output.world ? 8 : 5 * ui, pivot_color, viewport);
+                    canvas_hit_region(batch, *center, canvas_pick_radius(12, ui), 0, ui, diagnostic,
+                                      viewport);
+                    handle_square(batch, *center, canvas_thickness(5, ui), pivot_color, viewport);
                     for (const auto& handle :
                          axis_handles(output, *node, *center, selected_operation)) {
                         if (!overlay.can_transform(*stage, *node,
@@ -985,36 +1095,48 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                             continue;
                         if (selected_operation.tool == EditTool::Rotate) {
                             // Rotation ring in screen space, with the axis-specific grab handle.
+                            const auto radius = canvas_size(42, ui);
+                            const auto padding = canvas_pick_radius(8, ui);
+                            canvas_hit_region(batch, *center, radius + padding,
+                                              std::max(0.f, radius - padding), ui, diagnostic,
+                                              viewport);
                             for (int i = 0; i < 24; ++i) {
                                 const auto a = i * 6.2831853f / 24, b = (i + 1) * 6.2831853f / 24;
                                 const Color ring{handle.color.r, handle.color.g, handle.color.b,
                                                  .45f};
                                 line(batch,
-                                     {center->x + 42 * ui * std::cos(a),
-                                      center->y + 42 * ui * std::sin(a)},
-                                     {center->x + 42 * ui * std::cos(b),
-                                      center->y + 42 * ui * std::sin(b)},
-                                     ring, viewport, output.world ? 1.5f : ui);
+                                     {center->x + canvas_size(42, ui) * std::cos(a),
+                                      center->y + canvas_size(42, ui) * std::sin(a)},
+                                     {center->x + canvas_size(42, ui) * std::cos(b),
+                                      center->y + canvas_size(42, ui) * std::sin(b)},
+                                     canvas_gizmo_color(ring), viewport, canvas_thickness(1, ui));
                             }
                         } else
-                            line(batch, *center, handle.tip, handle.color, viewport,
-                                 output.world ? 1.5f : ui);
-                        handle_square(batch, handle.tip, output.world ? 10 : 9 * ui,
-                                      output.world
-                                          ? handle.color
-                                          : hovered_color(handle.color, handle.tip, 10 * ui),
-                                      viewport);
+                            line(batch, *center, handle.tip, canvas_gizmo_color(handle.color),
+                                 viewport, canvas_thickness(1, ui));
+                        canvas_hit_region(batch, handle.tip, canvas_pick_radius(10, ui), 0, ui,
+                                          diagnostic, viewport);
+                        handle_square(
+                            batch, handle.tip, canvas_thickness(9, ui),
+                            hovered_color(handle.color, handle.tip, canvas_pick_radius(10, ui)),
+                            viewport);
                     }
                 }
             }
         }
         if (const auto center = group_center(*stage, output); center) {
-            const Color group_color{.25f, .8f, 1, 1};
-            handle_square(batch, *center, 9 * ui, group_color, output.geometry.viewport);
+            const Color group_color = current_world_style().selection.editable;
+            canvas_hit_region(batch, *center, canvas_pick_radius(12, ui), 0, ui, diagnostic,
+                              output.geometry.viewport);
+            handle_square(batch, *center, canvas_thickness(9, ui), group_color,
+                          output.geometry.viewport);
             for (const auto& handle : group_axis_handles(output, *center)) {
-                line(batch, *center, handle.tip, handle.color, output.geometry.viewport, ui);
-                handle_square(batch, handle.tip, 9 * ui,
-                              hovered_color(handle.color, handle.tip, 10 * ui),
+                canvas_hit_region(batch, handle.tip, canvas_pick_radius(10, ui), 0, ui, diagnostic,
+                                  output.geometry.viewport);
+                line(batch, *center, handle.tip, canvas_gizmo_color(handle.color),
+                     output.geometry.viewport, canvas_thickness(1, ui));
+                handle_square(batch, handle.tip, canvas_thickness(9, ui),
+                              hovered_color(handle.color, handle.tip, canvas_pick_radius(10, ui)),
                               output.geometry.viewport);
             }
         }
@@ -1026,16 +1148,16 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                 })) {
                 const float start =
                     std::atan2(arc->start.y - arc->center.y, arc->start.x - arc->center.x);
-                const float sweep = std::clamp(arc->radians, -6.2831853f, 6.2831853f);
-                const auto radius = 42 * ui;
+                const float sweep = std::fmod(arc->radians, 2 * std::numbers::pi_v<float>);
+                const auto radius = canvas_size(42, ui);
                 const auto point = [&](float a) {
                     return Vec2{arc->center.x + radius * std::cos(a),
                                 arc->center.y + radius * std::sin(a)};
                 };
-                const Color color{1, .8f, .25f, 1};
+                const Color color = canvas_gizmo_color({1, .8f, .25f, 1});
                 for (int i = 0; i < 48; ++i)
                     line(batch, point(start + sweep * i / 48), point(start + sweep * (i + 1) / 48),
-                         color, output.geometry.viewport, 1.5f * ui);
+                         color, output.geometry.viewport, canvas_thickness(1.5f, ui));
                 line(batch, arc->center, point(start), color, output.geometry.viewport, ui);
                 line(batch, arc->center, point(start + sweep), color, output.geometry.viewport, ui);
             }
@@ -1268,6 +1390,10 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
     cancel();
     (void)overlay.set_snap_config(snap);
     hover_point.reset();
+    if (!same_owner || configured_generation != view->generation || pivot_edit != (pivot != 0) ||
+        selected_operation.tool != operation->tool || selected_operation.axis != operation->axis ||
+        selected_operation.orientation != operation->orientation)
+        gizmo_visibility.clear();
     pivot_edit = pivot != 0;
     selected_operation = *operation;
     composition_owner = view->composition_owner;
@@ -1362,9 +1488,9 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
         }
         if (const auto center = group_center(*stage, *output);
             center &&
-            (near_point(*center, *point, 12 * ui) ||
+            (near_point(*center, *point, canvas_pick_radius(12, ui)) ||
              std::ranges::any_of(group_axis_handles(*output, *center), [&](const auto& handle) {
-                 return near_point(handle.tip, *point, 10 * ui);
+                 return near_point(handle.tip, *point, canvas_pick_radius(10, ui));
              })))
             return "move";
         if (const auto* node = selected_node(*stage);
@@ -1378,7 +1504,7 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
                 if (center &&
                     overlay.can_transform(*stage, *node, compensated_pivot_operation(),
                                           &frame->ambient_samples.eval) &&
-                    near_point(*center, *point, 12 * ui))
+                    near_point(*center, *point, canvas_pick_radius(12, ui)))
                     return "crosshair";
                 return "default";
             }
@@ -1389,11 +1515,13 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
                 const auto bounds = overlay.displayed_bounds(node->occurrence, view->generation)
                                         .value_or(*node->canvas_bounds);
                 if (const auto outline = project_canvas_bounds(output->geometry, *node, bounds)) {
-                    if (const auto hit = hit_canvas_resize(*outline, *point, 8 * ui))
+                    if (const auto hit =
+                            hit_canvas_resize(*outline, *point, canvas_pick_radius(8, ui)))
                         return hit->cursor;
                     if (overlay.can_transform(*stage, *node, {EditTool::Rotate, EditAxis::Z},
                                               &frame->ambient_samples.eval) &&
-                        hit_canvas_rotation(*outline, *point, 8 * ui, 18 * ui))
+                        hit_canvas_rotation(*outline, *point, canvas_pick_radius(8, ui),
+                                            canvas_size(18, ui)))
                         return "grab";
                 }
             }
@@ -1401,13 +1529,14 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
                 overlay.can_transform(*stage, *node, selected_operation,
                                       &frame->ambient_samples.eval) &&
                 selected_operation.tool == EditTool::Rotate &&
-                std::abs(std::hypot(center->x - point->x, center->y - point->y) - 42 * ui) < 8 * ui)
+                std::abs(std::hypot(center->x - point->x, center->y - point->y) -
+                         canvas_size(42, ui)) < canvas_pick_radius(8, ui))
                 return "grab";
             if (center &&
                 overlay.can_transform(*stage, *node, selected_operation,
                                       &frame->ambient_samples.eval) &&
                 (hit_axis(*output, *node, *center, *point, selected_operation) ||
-                 near_point(*center, *point, output->world ? 16 : 12 * ui)))
+                 near_point(*center, *point, output->world ? 16 : canvas_pick_radius(12, ui))))
                 return (selected_operation.tool == EditTool::Move ||
                         selected_operation.tool == EditTool::Select)
                            ? "move"
@@ -1690,7 +1819,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
             handle &&
             overlay.can_transform(*stage, *node, compensated_pivot_operation(),
                                   &frame->ambient_samples.eval) &&
-            near_point(*handle, *point, 12 * ui)) {
+            near_point(*handle, *point, canvas_pick_radius(12, ui))) {
             if (!overlay.begin_canvas_move(*stage, output->geometry, node->occurrence, *point,
                                            view->generation, compensated_pivot_operation()))
                 return 0;
@@ -1704,7 +1833,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
             const auto bounds = overlay.displayed_bounds(node->occurrence, view->generation)
                                     .value_or(*node->canvas_bounds);
             if (const auto outline = project_canvas_bounds(output->geometry, *node, bounds)) {
-                if (const auto hit = hit_canvas_resize(*outline, *point, 8 * ui);
+                if (const auto hit = hit_canvas_resize(*outline, *point, canvas_pick_radius(8, ui));
                     hit && overlay.begin_canvas_resize(*stage, output->geometry, node->occurrence,
                                                        *point, hit->corner, view->generation)) {
                     preserve_workspace_views(*frame);
@@ -1714,16 +1843,17 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
                 exterior_rotate =
                     overlay.can_transform(*stage, *node, {EditTool::Rotate, EditAxis::Z},
                                           &frame->ambient_samples.eval) &&
-                    hit_canvas_rotation(*outline, *point, 8 * ui, 18 * ui);
+                    hit_canvas_rotation(*outline, *point, canvas_pick_radius(8, ui),
+                                        canvas_size(18, ui));
                 if (exterior_rotate)
                     operation = {EditTool::Rotate, EditAxis::Z};
             }
         }
         if (!output->world && effective_pivot_edit())
             return 0;
-        const bool ring_hit =
-            !output->world && handle && operation.tool == EditTool::Rotate &&
-            std::abs(std::hypot(handle->x - point->x, handle->y - point->y) - 42 * ui) < 8 * ui;
+        const bool ring_hit = !output->world && handle && operation.tool == EditTool::Rotate &&
+                              std::abs(std::hypot(handle->x - point->x, handle->y - point->y) -
+                                       canvas_size(42, ui)) < canvas_pick_radius(8, ui);
         const auto axis_hit =
             handle ? hit_axis(*output, *node, *handle, *point, operation) : std::nullopt;
         if (axis_hit && overlay.can_transform(*stage, *node, {operation.tool, *axis_hit},
@@ -1740,7 +1870,8 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
                                {0, 0, frame->viewport.width, frame->viewport.height}, *point);
         const bool handle_hit =
             world_hit || exterior_rotate || ring_hit || axis_hit ||
-            (handle && near_point(*handle, *point, output->world ? 16 : 12 * ui));
+            (handle &&
+             near_point(*handle, *point, output->world ? 16 : canvas_pick_radius(12, ui)));
         if ((handles_only || output->world) && !handle_hit && (handles_only || !hit_node))
             return 0;
         if (!handle_hit && !hit_node)
@@ -1813,9 +1944,9 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin_group(float x, float y, co
         auto axis = operation->axis;
         bool handle_hit = false;
         if (center) {
-            handle_hit = near_point(*center, *point, 12 * ui);
+            handle_hit = near_point(*center, *point, canvas_pick_radius(12, ui));
             for (const auto& handle : group_axis_handles(*output, *center)) {
-                if (near_point(handle.tip, *point, 10 * ui)) {
+                if (near_point(handle.tip, *point, canvas_pick_radius(10, ui))) {
                     axis = handle.axis;
                     handle_hit = true;
                     break;

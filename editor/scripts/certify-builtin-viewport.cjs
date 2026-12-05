@@ -479,6 +479,47 @@ async function run() {
     assert.equal(await evaluate('builtinWitness.storesUnchanged()'), true);
     assert.equal(await evaluate('window.projectReady'), true);
     const remountReadyMs = Date.now() - remountStart;
+    const worldRevision = await revision();
+    const canvasReady = '[data-viewport-space="canvas-2d"] [data-builtin-viewport-ready="true"]';
+    await evaluate(
+      'Array.from(document.querySelectorAll("button")).find(b => b.textContent === "Both").click()',
+    );
+    await wait(
+      `!!document.querySelector(${JSON.stringify(canvasReady)})`,
+      'concurrent Canvas2D demo admission',
+    );
+    assert.equal(await revision(), worldRevision, 'World preview remains admitted');
+    assert.equal(
+      await evaluate('document.querySelectorAll("[data-builtin-viewport] iframe").length'),
+      2,
+    );
+    const dualMetrics = metrics();
+    const canvasRevision = await evaluate(
+      `document.querySelector(${JSON.stringify(canvasReady)}).dataset.builtinViewportRevision`,
+    );
+    await evaluate(`document.querySelector('input[aria-label="Gizmo size"]').focus()`);
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'End' });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'End' });
+    await wait(
+      `builtinWitness.outgoing.filter(m=>m.type==="set-stage-viewport-style"&&m.style.gizmoSize===120&&builtinWitness.incoming.some(r=>r.requestId===m.requestId&&r.ok===true)).length>=2`,
+      'dual native style acknowledgments',
+    );
+    assert.equal(await revision(), worldRevision);
+    assert.equal(
+      await evaluate(
+        `document.querySelector(${JSON.stringify(canvasReady)}).dataset.builtinViewportRevision`,
+      ),
+      canvasRevision,
+    );
+    assert.equal(await evaluate('builtinWitness.storesUnchanged()'), true);
+    await evaluate(
+      'Array.from(document.querySelectorAll("button")).find(b => b.textContent === "World3D").click()',
+    );
+    await wait(
+      'document.querySelectorAll("[data-builtin-viewport] iframe").length === 1',
+      'Canvas demo disposed',
+    );
+    assert.equal(await revision(), worldRevision);
     console.log(
       JSON.stringify({
         firstReadyMs,
@@ -495,7 +536,9 @@ async function run() {
         toleranceChangedPixels,
         admittedMetrics,
         concurrentMetrics,
+        dualMetrics,
         disposedMetrics,
+        dualNativePreviews: true,
         retainedRevision: true,
         concurrentProjectHost: true,
         projectRevocation: true,

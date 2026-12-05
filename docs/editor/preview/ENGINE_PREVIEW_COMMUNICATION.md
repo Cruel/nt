@@ -643,7 +643,7 @@ policy applies when visible. No idle-render optimization is introduced.
 
 The closed `builtin:viewport-demo` source uses the same engine distribution
 and HTTP listener as Project previews but a distinct origin and capability.
-The built-in document is a typed, resource-free World3D Stage with local
+The built-in document is a typed, resource-free World3D or Canvas2D Stage with local
 `builtin:viewport-demo:<uuid>` identity. The wire field
 `projectInstanceId` identifies the focused document only; it does not grant
 Project session authority. Native picking, gizmos, camera controls, hover,
@@ -657,13 +657,20 @@ involved. The demo includes an independently selectable read-only nested
 Composition, dark mesh, editable box and occluder. Projection changes also
 reset the temporary scene; Reset scene restores perspective, Transform,
 World orientation, initial selection and camera without resetting preferences.
-The built-in widget ingress admits the local `readonly-box` Composition
+The Canvas2D fixture uses only local rectangular bounds and a Canvas camera.
+Bounds releases publish a new local focused document with the retired overlay ID;
+transforms use the same delta path as World3D. The Settings space selector
+can show either native host or both together; each host owns an independent
+local identity, transport, camera, revisions and context. Both is opt-in to
+avoid unnecessary WASM/GPU allocation. Hiding the category suspends retained
+hosts; unmounting a host disposes its context. The built-in widget ingress
+admits resource-free Canvas2D bounds and the local `readonly-box` Composition
 with primitive-only geometry and the validated viewport style command;
 it still rejects Project-backed resources, arbitrary Composition references
 and runtime commands. The ingress regression uses the actual demo document
 producer to catch drift between the fixture and its allowlist.
 
-Editor Settings → 3D Viewport owns the demo and the application-wide
+Editor Settings → Viewport owns the demos and the application-wide
 `worldViewportStyle` preference. The existing user-config service normalizes
 and saves it in `config.json`; style-only writes coalesce over 150 ms, while
 native delivery coalesces at animation-frame boundaries. Both the demo and
@@ -823,6 +830,21 @@ triangle is hit, the picker ranks eligible projected handle edges by screen
 distance, depth and stable priority, using the same effective radius and
 padding for hover and admission. A capsule chain handles grazing rotation
 rings. Foremost center handles take precedence within direct hits.
+Grazing-axis/plane visibility has binary angular targets (axes use
+`1 - abs(dot(axis, view)) > .02`, planes use `abs(dot(normal, view)) > .20`).
+The additional half of an axis rotation ring targets full visibility when
+`abs(dot(axis, view)) > .995`; the front half remains visible. A preview-local
+Twink-backed scalar tween retargets from its sampled value only on threshold
+crossings, using 120 ms SineInOut transitions. Settled visible arrows and
+rings have their configured opacity, not an angle-dependent partial opacity.
+Unsafe fading-out handles are immediately ineligible for picking; appearing
+handles admit only once sufficiently visible. The transition does not change
+the mathematical gesture basis or the user opacity preference. Rotation
+sweeps wrap per complete signed revolution, while accumulated rotation and
+numeric readout remain unwrapped. RMB during a left-button gesture cancels
+through the existing Escape path; the remaining button chord is swallowed
+until release, preventing an accidental commit or Fly start. Idle RMB Fly
+is unchanged.
 The selected hierarchy's centroid is the group Move anchor; Rotate and
 Scale handles are not emitted for multiple selected nodes. The disposable
 gesture retains the camera and admitted authored TRS frame, not a copy of
@@ -831,13 +853,20 @@ samples remain in that frame until release or cancellation. Authored local
 TRS layers reconstruct the parent hierarchy before camera-facing billboard
 transforms, including when an ancestor is billboarded.
 
-`set-stage-viewport-style` independently updates editor-only World3D appearance:
+`set-stage-viewport-style` independently updates editor-only viewport appearance:
 logical gizmo radius (36–120), thickness multiplier (0.75–2.5), opacity
 (0.25–1), additional hit tolerance (0–0.25 of effective radius, minimum
 three logical pixels when nonzero), selection mode (silhouette, bounds, both),
 logical outline width (1–4), editable/read-only RGB hex colors and occluded
 bounds visibility. The initial style uses 80, 1.5, 1, 0.1, both, 2,
-`#ff9d32`, `#b38aff`, and visible occluded bounds. The transient
+`#ff9d32`, `#b38aff`, and visible occluded bounds. Canvas2D uses the same style value: its default 42-logical-pixel axis/ring
+radius is scaled by the shared nominal radius relative to 80, and handle
+sizes, stroke thickness and hit padding use the same derived metrics for
+drawing, hover and admission. Selection colors/width apply to Canvas bounds
+and sprite edges, while depth-aware silhouette/bounds mode and occluded
+bounds controls remain World3D-specific. Size changes do not resize authored
+bounds. Canvas hit diagnostics show the native circular and annular admission
+regions. The transient
 `showHitRegions` flag belongs to the preview, not the authored document.
 Style updates do not reconfigure the edit lease; active gestures defer style
 replacement until completion. The selection mask replays depth once and

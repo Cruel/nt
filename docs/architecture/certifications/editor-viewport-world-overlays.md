@@ -284,7 +284,7 @@ headless pass does not satisfy this checklist.
 | Rapid consecutive Q/W/E/R drags, T Local/World, Ctrl snap inversion, Shift precision; live readout, one Ctrl+Z per gesture and Esc cancellation without history. | Pending | Pending |
 | RMB Fly: WASD/QE and Shift boost; release/blur stops movement; F frames box with comfortable inset. | Pending | Pending |
 | Canvas2D: corner Shift, Alt and combined resize, mid-edge resize, exterior rotation, V pivot remains visually anchored and Ctrl+Z undoes the pair atomically. | Pending | Pending |
-| With no Project, open Settings → 3D Viewport: orbit/fly the demo; exercise Transform, Move, Rotate, Scale and Local/World; verify stable axes and full view-roll ring across camera angles. | Pending | Pending |
+| With no Project, open Settings → Viewport: orbit/fly the demo; exercise Transform, Move, Rotate, Scale and Local/World; verify stable axes and full view-roll ring across camera angles. | Pending | Pending |
 | Change size, thickness, opacity and pick tolerance; use Show hit regions to verify actual arrowhead body, planes, cubes, rings and free center (not guide shafts). Try zero and maximum tolerance, near-arrowhead and near-ring hits, shaft-only misses, hover/gesture agreement and a drag after an orbit. | Pending | Pending |
 | Select bright/dark editable meshes and nested read-only mesh; inspect silhouette, bounds, Both, both colors, outline width, visible and occluded edges, aggregate parent bounds and flat planes; resize the Settings pane and verify usable preview. | Pending | Pending |
 | Multi-select remains centroid World Move with clear restriction; prior tool restores on single selection; verify near-grazing handle disable, Local fallback and unchanged scene picking. | Pending | Pending |
@@ -556,3 +556,18 @@ checklist remains pending for the repository maintainer on native Linux and
 WSLg; the earlier display feedback predates the final #696–#698 ergonomics.
 Headless Xvfb and software WebGL2 results are not physical display acceptance.
 Do not close #695/#688 or unblock #684 until both sign-offs are recorded.
+
+
+### Follow-up physical-display refinements (pending renewed sign-off)
+
+The maintainer requested shared Canvas2D gizmo preferences, a second native
+Settings example, repeated rotation sweep visualization, binary angular
+visibility targets with temporal Twink fades, and RMB gesture cancellation.
+Check the Canvas2D, World3D and Both Settings modes; both examples should
+use the same preferences without changing authored project data. Exercise
+complete positive and negative revolutions (the sweep starts a fresh turn
+without losing accumulated rotation), orbit across the arrow/plane and ring
+thresholds (no persistent partial opacity), and cancel an active left-button
+transform/resize/pivot/marquee via RMB in both button-release orders.
+Idle RMB Fly must remain available. The previous #695 certification applies
+to its recorded revision, not automatically to these new production changes.

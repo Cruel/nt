@@ -26,10 +26,10 @@ function ack(
   };
 }
 
-function harness() {
+function harness(space: 'canvas-2d' | 'world-3d' = 'world-3d') {
   const transport = {
     applyFocusedEditorDocument: vi.fn(
-      async (doc: FocusedRecordPreviewDocument, _sequence: number) =>
+      async (doc: FocusedRecordPreviewDocument, _sequence: number, _retired?: string[]) =>
         ack(doc.projectInstanceId, doc.revision),
     ),
     applyStageTransformDelta: vi.fn(async (delta: StageTransformDelta, _sequence: number) =>
@@ -44,7 +44,7 @@ function harness() {
     ),
     setPreviewActivity: vi.fn(async (_active: boolean, _visible?: boolean) => {}),
   };
-  const scene = new BuiltinViewportScene(transport, vi.fn());
+  const scene = new BuiltinViewportScene(transport, vi.fn(), space);
   const config = () => transport.setStageViewportEdit.mock.calls.at(-1)![0]!;
   const event = (id: string) => ({
     version: 1 as const,
@@ -203,4 +203,48 @@ describe('built-in viewport local destination', () => {
     expect(h.transport.applyFocusedEditorDocument).toHaveBeenCalledTimes(2);
     h.scene.dispose();
   });
+});
+
+it('admits a Canvas2D demonstration and retires local bounds gestures through a focused document', async () => {
+  const h = harness('canvas-2d');
+  await h.scene.reset();
+  expect(h.scene.snapshot().ready).toBe(true);
+  expect(h.config().space).toBe('canvas-2d');
+  expect(h.transport.applyFocusedEditorDocument.mock.calls[0]![0].data).toMatchObject({
+    stages: [{ space: 'canvas-2d' }],
+    compositions: [],
+    motionTracks: [],
+  });
+  const bounds = { x: -360, y: -240, width: 800, height: 480 };
+  const common = {
+    version: 1 as const,
+    type: 'stage-viewport-drag' as const,
+    configurationId: h.config().configurationId,
+    routeId: h.scene.routeId,
+    dragId: 'resize',
+  };
+  expect(
+    h.scene.handle({ ...common, phase: 'begin', intentKind: 'bounds', nodePath: ['box'] }),
+  ).toBe(true);
+  expect(
+    h.scene.handle({
+      ...common,
+      phase: 'release',
+      intent: { kind: 'bounds', bounds },
+    }),
+  ).toBe(true);
+  await vi.waitFor(() => expect(h.transport.applyFocusedEditorDocument).toHaveBeenCalledTimes(2));
+  const [document, , retired] = h.transport.applyFocusedEditorDocument.mock.calls[1]!;
+  expect(retired).toEqual(['resize']);
+  expect(document.data).toMatchObject({
+    stages: [
+      {
+        nodes: expect.arrayContaining([
+          { id: 'box', transform: { position: [960, 540, 0] }, bounds },
+        ]),
+      },
+    ],
+  });
+  await vi.waitFor(() => expect(h.scene.snapshot().revision).toBe(document.revision));
+  h.scene.dispose();
 });

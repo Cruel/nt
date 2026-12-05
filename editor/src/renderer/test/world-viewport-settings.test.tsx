@@ -7,12 +7,15 @@ vi.mock('@/preview/BuiltinViewportPreview', () => ({
   BuiltinViewportPreview: ({
     showHitRegions,
     fadeHitRegions,
+    space,
   }: {
     showHitRegions: boolean;
     fadeHitRegions: boolean;
+    space: string;
   }) => (
     <div
       data-testid="preview"
+      data-space={space}
       data-hit-regions={String(showHitRegions)}
       data-fade-hit-regions={String(fadeHitRegions)}
     />
@@ -90,4 +93,18 @@ it('keeps tolerance visible through a stationary pointer hold and starts the fad
   expect(preview).toHaveAttribute('data-fade-hit-regions', 'true');
   unmount();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it('offers independent Canvas2D and World3D examples with a simultaneous mode', () => {
+  render(<WorldViewportSettings />);
+  expect(screen.getByTestId('preview')).toHaveAttribute('data-space', 'world-3d');
+  fireEvent.click(screen.getByRole('button', { name: 'Canvas2D' }));
+  expect(screen.getByTestId('preview')).toHaveAttribute('data-space', 'canvas-2d');
+  fireEvent.click(screen.getByRole('button', { name: 'Both' }));
+  expect(
+    screen.getAllByTestId('preview').map((element) => element.getAttribute('data-space')),
+  ).toEqual(['world-3d', 'canvas-2d']);
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Show hit regions' }));
+  for (const preview of screen.getAllByTestId('preview'))
+    expect(preview).toHaveAttribute('data-hit-regions', 'true');
 });

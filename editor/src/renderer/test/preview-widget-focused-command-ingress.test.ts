@@ -61,86 +61,114 @@ queuedCommands = () => [...commandQueue];`,
 }
 
 describe('preview widget focused command ingress', () => {
-  it('admits the actual Settings scene and style through the built-in command boundary', async () => {
-    const harness = createFocusedCommandHarness(true);
-    const scene = new BuiltinViewportScene(
-      {
-        applyFocusedEditorDocument: async (document) => {
-          const message = {
-            type: 'apply-focused-editor-document',
-            requestId: 'demo',
-            version: 1,
-            document,
-          };
-          harness.enqueueCommand(message);
-          if (!harness.queuedCommands().includes(message))
-            throw new Error('Command is not available in the built-in viewport.');
-          return {
-            disposition: 'applied',
-            kind: 'stage-preview',
-            recordId: document.recordId,
-            projectInstanceId: document.projectInstanceId,
-            revision: document.revision,
-            resourceStageGeneration: 1,
-          };
+  it.each(['world-3d', 'canvas-2d'] as const)(
+    'admits the actual %s Settings scene and style through the built-in command boundary',
+    async (space) => {
+      const harness = createFocusedCommandHarness(true);
+      const scene = new BuiltinViewportScene(
+        {
+          applyFocusedEditorDocument: async (document) => {
+            const message = {
+              type: 'apply-focused-editor-document',
+              requestId: 'demo',
+              version: 1,
+              document,
+            };
+            harness.enqueueCommand(message);
+            if (!harness.queuedCommands().includes(message))
+              throw new Error('Command is not available in the built-in viewport.');
+            return {
+              disposition: 'applied',
+              kind: 'stage-preview',
+              recordId: document.recordId,
+              projectInstanceId: document.projectInstanceId,
+              revision: document.revision,
+              resourceStageGeneration: 1,
+            };
+          },
+          applyStageTransformDelta: vi.fn(),
+          setStageViewportEdit: vi.fn().mockResolvedValue(undefined),
+          clearStageViewportOverlays: vi.fn().mockResolvedValue(undefined),
+          finishStageViewportDrag: vi.fn().mockResolvedValue(undefined),
+          resetStageWorkspaceCamera: vi.fn().mockResolvedValue(undefined),
+          setPreviewMode: vi.fn().mockResolvedValue(undefined),
+          setPreviewActivity: vi.fn().mockResolvedValue(undefined),
         },
-        applyStageTransformDelta: vi.fn(),
-        setStageViewportEdit: vi.fn().mockResolvedValue(undefined),
-        clearStageViewportOverlays: vi.fn().mockResolvedValue(undefined),
-        finishStageViewportDrag: vi.fn().mockResolvedValue(undefined),
-        resetStageWorkspaceCamera: vi.fn().mockResolvedValue(undefined),
-        setPreviewMode: vi.fn().mockResolvedValue(undefined),
-        setPreviewActivity: vi.fn().mockResolvedValue(undefined),
-      },
-      vi.fn(),
-    );
-    await scene.reset();
-    expect(scene.snapshot()).toMatchObject({ ready: true, error: null });
-    const document = harness.queuedCommands()[0]!.document as FocusedRecordPreviewDocument;
-    harness.enqueueCommand({
-      type: 'set-stage-viewport-style',
-      requestId: 'style',
-      version: 1,
-      style: defaultWorldViewportStyle(),
-      showHitRegions: true,
-    });
-    expect(harness.queuedCommands().map((message) => message.requestId)).toEqual(['demo', 'style']);
-
-    // Local nested geometry is not permission to admit project-backed content.
-    type DemoData = {
-      compositions: {
-        nodes: { mesh: { texture?: unknown }; composition?: unknown }[];
-        inputs?: unknown;
-      }[];
-      stages: { nodes: { composition: { id: string } }[] }[];
-    };
-    const mutations: ((data: DemoData) => void)[] = [
-      (data) => {
-        data.compositions[0].nodes[0].mesh.texture = { kind: 'asset', id: 'private' };
-      },
-      (data) => {
-        data.compositions[0].nodes[0].composition = { kind: 'composition', id: 'readonly-box' };
-      },
-      (data) => {
-        data.compositions[0].inputs = {};
-      },
-      (data) => {
-        data.stages[0].nodes[2].composition.id = 'other';
-      },
-    ];
-    for (const mutate of mutations) {
-      const invalid = structuredClone(document);
-      mutate(invalid.data as unknown as DemoData);
+        vi.fn(),
+        space,
+      );
+      await scene.reset();
+      expect(scene.snapshot()).toMatchObject({ ready: true, error: null });
+      const document = harness.queuedCommands()[0]!.document as FocusedRecordPreviewDocument;
       harness.enqueueCommand({
-        type: 'apply-focused-editor-document',
-        requestId: 'rejected',
+        type: 'set-stage-viewport-style',
+        requestId: 'style',
         version: 1,
-        document: invalid,
+        style: defaultWorldViewportStyle(),
+        showHitRegions: true,
       });
-    }
-    expect(harness.queuedCommands().map((message) => message.requestId)).toEqual(['demo', 'style']);
-    scene.dispose();
-  });
+      expect(harness.queuedCommands().map((message) => message.requestId)).toEqual([
+        'demo',
+        'style',
+      ]);
+
+      // Local nested geometry is not permission to admit project-backed content.
+      type DemoData = {
+        compositions: {
+          nodes: { mesh: { texture?: unknown }; composition?: unknown }[];
+          inputs?: unknown;
+        }[];
+        stages: { nodes: { composition: { id: string } }[] }[];
+      };
+      if (space === 'canvas-2d') {
+        const invalid = structuredClone(document);
+        (
+          invalid.data as unknown as { stages: { nodes: { sprite?: unknown }[] }[] }
+        ).stages[0].nodes[1].sprite = { asset: 'private' };
+        harness.enqueueCommand({
+          type: 'apply-focused-editor-document',
+          requestId: 'rejected',
+          version: 1,
+          document: invalid,
+        });
+        expect(harness.queuedCommands().map((message) => message.requestId)).toEqual([
+          'demo',
+          'style',
+        ]);
+        scene.dispose();
+        return;
+      }
+      const mutations: ((data: DemoData) => void)[] = [
+        (data) => {
+          data.compositions[0].nodes[0].mesh.texture = { kind: 'asset', id: 'private' };
+        },
+        (data) => {
+          data.compositions[0].nodes[0].composition = { kind: 'composition', id: 'readonly-box' };
+        },
+        (data) => {
+          data.compositions[0].inputs = {};
+        },
+        (data) => {
+          data.stages[0].nodes[2].composition.id = 'other';
+        },
+      ];
+      for (const mutate of mutations) {
+        const invalid = structuredClone(document);
+        mutate(invalid.data as unknown as DemoData);
+        harness.enqueueCommand({
+          type: 'apply-focused-editor-document',
+          requestId: 'rejected',
+          version: 1,
+          document: invalid,
+        });
+      }
+      expect(harness.queuedCommands().map((message) => message.requestId)).toEqual([
+        'demo',
+        'style',
+      ]);
+      scene.dispose();
+    },
+  );
   it('rejects Project, runtime and arbitrary asset commands on a built-in port', () => {
     const harness = createFocusedCommandHarness(true);
     for (const message of [

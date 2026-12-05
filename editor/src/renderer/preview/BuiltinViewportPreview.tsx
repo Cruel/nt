@@ -8,26 +8,31 @@ import type { PreviewToEditorMessage } from '../../shared/preview-protocol';
 import {
   BuiltinViewportScene,
   type BuiltinViewportState,
+  type BuiltinViewportSpace,
   type BuiltinViewportTool,
 } from './builtin-viewport-scene';
 import { StageViewportInputSurface } from './StageViewportInputSurface';
 import { dispatchStageViewportEvent } from './stage-viewport-events';
 
-const tools: BuiltinViewportTool[] = ['select', 'move', 'rotate', 'scale'];
+const worldTools: BuiltinViewportTool[] = ['select', 'move', 'rotate', 'scale'];
+const canvasTools: BuiltinViewportTool[] = [...worldTools, 'pivot'];
 const noop = () => {};
 
 /** Mount only while the owning category is open. Visibility suspends the
  * retained host; unmounting releases the iframe and its native context. */
 export function BuiltinViewportPreview({
+  space = 'world-3d',
   visible = true,
   showHitRegions = false,
   fadeHitRegions = false,
 }: {
+  space?: BuiltinViewportSpace;
   visible?: boolean;
   showHitRegions?: boolean;
   fadeHitRegions?: boolean;
 }) {
   const { t } = useTranslation('settings');
+  const tools = space === 'canvas-2d' ? canvasTools : worldTools;
   const sceneRef = useRef<BuiltinViewportScene | null>(null);
   const [state, setState] = useState<BuiltinViewportState | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -85,7 +90,7 @@ export function BuiltinViewportPreview({
   useEffect(() => {
     if (!readyGeneration) return;
     setError(null);
-    const scene = new BuiltinViewportScene(controller, setState);
+    const scene = new BuiltinViewportScene(controller, setState, space);
     sceneRef.current = scene;
     setState(scene.snapshot());
     void scene.setVisible(activeRef.current);
@@ -94,7 +99,7 @@ export function BuiltinViewportPreview({
       scene.dispose();
       if (sceneRef.current === scene) sceneRef.current = null;
     };
-  }, [controller, readyGeneration]);
+  }, [controller, readyGeneration, space]);
   useEffect(() => {
     void sceneRef.current?.setVisible(active);
   }, [active]);
@@ -115,7 +120,7 @@ export function BuiltinViewportPreview({
   };
   const failure = error ?? state?.error;
   return (
-    <div data-builtin-viewport className="flex min-h-0 flex-col gap-1">
+    <div data-builtin-viewport data-viewport-space={space} className="flex min-h-0 flex-col gap-1">
       <div className="flex flex-wrap gap-1 text-xs">
         {tools.map((tool) => (
           <button
@@ -137,22 +142,24 @@ export function BuiltinViewportPreview({
         >
           {t(`viewport.tools.${state?.orientation ?? 'world'}`)}
         </button>
-        <button
-          type="button"
-          disabled={!state?.ready}
-          onClick={() =>
-            void sceneRef.current?.reset(
-              state?.projection === 'perspective-3d' ? 'orthographic-3d' : 'perspective-3d',
-            )
-          }
-          className="rounded px-2 py-1"
-        >
-          {t(
-            state?.projection === 'orthographic-3d'
-              ? 'viewport.tools.orthographic'
-              : 'viewport.tools.perspective',
-          )}
-        </button>
+        {space === 'world-3d' && (
+          <button
+            type="button"
+            disabled={!state?.ready}
+            onClick={() =>
+              void sceneRef.current?.reset(
+                state?.projection === 'perspective-3d' ? 'orthographic-3d' : 'perspective-3d',
+              )
+            }
+            className="rounded px-2 py-1"
+          >
+            {t(
+              state?.projection === 'orthographic-3d'
+                ? 'viewport.tools.orthographic'
+                : 'viewport.tools.perspective',
+            )}
+          </button>
+        )}
         <button
           type="button"
           disabled={!sceneRef.current}

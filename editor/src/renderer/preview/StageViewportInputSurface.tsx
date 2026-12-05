@@ -65,6 +65,9 @@ export function StageViewportInputSurface({
     const owner = element.ownerDocument;
     let pointer: { id: number; button: number } | null = null;
     let spaceDown = false;
+    // A second mouse button is a chord, not a new pointer in Chromium.
+    // Swallow the remainder of the canceled chord until all buttons release.
+    let canceledChord = false;
     const flySteps: Record<string, [number, number, number]> = {
       w: [0, 0, -1],
       a: [-1, 0, 0],
@@ -199,7 +202,24 @@ export function StageViewportInputSurface({
       spaceDown = false;
       send({ kind: 'cancel' });
     };
+    const cancelRightChord = (event: MouseEvent) => {
+      if (pointer?.button !== 0 || !(event.button === 2 || event.buttons & 2)) return false;
+      canceledChord = true;
+      cancel();
+      stop(event);
+      return true;
+    };
+    const swallowChord = (event: MouseEvent) => {
+      if (!canceledChord) return false;
+      if (event.buttons === 0) canceledChord = false;
+      stop(event);
+      return true;
+    };
+    const mouseDown = (event: MouseEvent) => {
+      if (!swallowChord(event)) cancelRightChord(event);
+    };
     const down = (event: PointerEvent) => {
+      if (swallowChord(event) || cancelRightChord(event)) return;
       if (!event.isPrimary || pointer || ![0, 1, 2].includes(event.button)) return;
       resetHover();
       // Match the workbench PointerSensor: do not suppress pointer-down or
@@ -212,6 +232,7 @@ export function StageViewportInputSurface({
       mouse('down', event);
     };
     const move = (event: PointerEvent) => {
+      if (swallowChord(event) || cancelRightChord(event)) return;
       if (pointer?.id !== event.pointerId) return;
       const mask = pointer.button === 0 ? 1 : pointer.button === 1 ? 4 : 2;
       if (!(event.buttons & mask)) {
@@ -222,6 +243,7 @@ export function StageViewportInputSurface({
       mouse('move', event);
     };
     const up = (event: PointerEvent) => {
+      if (swallowChord(event)) return;
       if (pointer?.id !== event.pointerId || pointer.button !== event.button) return;
       stop(event);
       pointer = null;
@@ -234,6 +256,7 @@ export function StageViewportInputSurface({
     // Mouse compatibility events can still be delivered when a backend
     // drops PointerEvents. Normalize them with the original pointer identity.
     const mouseFallback = (event: MouseEvent, kind: 'move' | 'up') => {
+      if (swallowChord(event) || (kind === 'move' && cancelRightChord(event))) return;
       if (!pointer) return;
       if (kind === 'up' && pointer.button !== event.button) return;
       const mask = pointer.button === 0 ? 1 : pointer.button === 1 ? 4 : 2;
@@ -372,6 +395,7 @@ export function StageViewportInputSurface({
     owner.addEventListener('pointermove', move, { passive: false });
     owner.addEventListener('pointerup', up);
     owner.addEventListener('pointercancel', canceled);
+    owner.addEventListener('mousedown', mouseDown);
     owner.addEventListener('mousemove', mouseMove, { passive: false });
     owner.addEventListener('mouseup', mouseUp);
     owner.addEventListener('dragstart', suppressNativeDrag);
@@ -394,6 +418,7 @@ export function StageViewportInputSurface({
       owner.removeEventListener('pointermove', move);
       owner.removeEventListener('pointerup', up);
       owner.removeEventListener('pointercancel', canceled);
+      owner.removeEventListener('mousedown', mouseDown);
       owner.removeEventListener('mousemove', mouseMove);
       owner.removeEventListener('mouseup', mouseUp);
       owner.removeEventListener('dragstart', suppressNativeDrag);

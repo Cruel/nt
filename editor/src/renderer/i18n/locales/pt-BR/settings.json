@@ -237,8 +237,8 @@
     "desktopNotificationsDescription": "Permitir que eventos de atenção do terminal usem notificações nativas quando houver suporte."
   },
   "viewport": {
-    "title": "Viewport 3D",
-    "description": "Personalize gizmos, contornos de seleção e interação em todas as viewports de edição 3D.",
+    "title": "Viewport",
+    "description": "Personalize gizmos, contornos de seleção e interação nas viewports de edição Canvas2D e World3D.",
     "gizmoSize": "Tamanho do gizmo",
     "gizmoThickness": "Espessura do gizmo",
     "gizmoOpacity": "Opacidade do gizmo",
@@ -266,8 +266,13 @@
       "world": "Mundo",
       "local": "Local",
       "perspective": "Perspectiva",
-      "orthographic": "Ortográfica"
-    }
+      "orthographic": "Ortográfica",
+      "pivot": "Pivô"
+    },
+    "previewSpace": "Espaço da prévia",
+    "canvas2d": "Canvas2D",
+    "world3d": "World3D",
+    "canvasHint": "Arraste as alças para editar, desloque ou amplie usando os controles de viewport do palco."
   },
   "preview": {
     "description": "Diagnósticos e sobreposições da pré-visualização de runtime",

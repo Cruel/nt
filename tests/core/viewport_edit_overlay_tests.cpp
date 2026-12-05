@@ -1342,6 +1342,33 @@ TEST_CASE("World selection bounds aggregate visible descendants in root coordina
     CHECK(world_selection_bounds(stage, frame, selection).empty());
 }
 
+TEST_CASE("Gizmo visibility settles at binary targets and retargets without jumps",
+          "[viewport-edit]")
+{
+    using namespace noveltea::editor_preview;
+    using namespace std::chrono_literals;
+    GizmoVisibility visibility;
+    CHECK(visibility.opacity(EditTool::Move, EditAxis::X, true) == 1);
+    CHECK(visibility.opacity(EditTool::Rotate, EditAxis::Y, false) == 0);
+    CHECK(visibility.opacity(EditTool::Move, EditAxis::X, false) == 1);
+    CHECK(visibility.opacity(EditTool::Rotate, EditAxis::Y, true) == 0);
+    visibility.advance(60ms);
+    const float halfway = visibility.opacity(EditTool::Move, EditAxis::X, false);
+    CHECK(halfway == Approx(.5f));
+    CHECK(visibility.opacity(EditTool::Rotate, EditAxis::Y, true) == Approx(.5f));
+    // Repeated sampling of the same target must not restart the tween.
+    visibility.advance(60ms);
+    CHECK(visibility.opacity(EditTool::Move, EditAxis::X, false) == 0);
+    CHECK(visibility.opacity(EditTool::Rotate, EditAxis::Y, true) == 1);
+    CHECK(visibility.opacity(EditTool::Move, EditAxis::X, true) == 0);
+    visibility.advance(30ms);
+    const auto appearing = visibility.opacity(EditTool::Move, EditAxis::X, true);
+    REQUIRE(appearing > 0);
+    CHECK(visibility.opacity(EditTool::Move, EditAxis::X, false) == appearing);
+    visibility.advance(120ms);
+    CHECK(visibility.opacity(EditTool::Move, EditAxis::X, false) == 0);
+}
+
 TEST_CASE("World gizmo geometry and picking share camera depth and screen size", "[viewport-edit]")
 {
     using namespace noveltea::editor_preview;
@@ -1408,6 +1435,18 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
     REQUIRE(matrices);
     frame.matrices = *matrices;
     check_size();
+    // A new revolution starts a fresh visual sweep in either direction.
+    for (const float angle : {90.f, -90.f}) {
+        const auto first = world_rotation_sweep(frame, {}, {0, 0, 1}, {1, 0, 0}, angle, false);
+        const auto next = world_rotation_sweep(frame, {}, {0, 0, 1}, {1, 0, 0},
+                                               angle > 0 ? angle + 360 : angle - 360, false);
+        REQUIRE(!first.vertices.empty());
+        REQUIRE(first.vertices.size() == next.vertices.size());
+        for (std::size_t i = 0; i < first.vertices.size(); ++i)
+            CHECK(first.vertices[i].position == next.vertices[i].position);
+    }
+    CHECK(world_rotation_sweep(frame, {}, {0, 0, 1}, {1, 0, 0}, 360, false).indices.empty());
+    CHECK(world_rotation_sweep(frame, {}, {0, 0, 1}, {1, 0, 0}, -720, false).indices.empty());
     const auto select = world_gizmo(frame, {}, identity_matrix, {}, {EditTool::Select});
     CHECK(handle_at(select, EditTool::Move, EditAxis::X) != select.end());
     CHECK(handle_at(select, EditTool::Rotate, EditAxis::X) != select.end());

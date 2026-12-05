@@ -251,6 +251,9 @@ if(NOVELTEA_ENABLE_EDITOR_VIEWPORT)
         "${CMAKE_SOURCE_DIR}/apps/editor_preview/viewport_gizmo_2d.cpp")
     target_include_directories(noveltea_presentation_tests PRIVATE
         "${CMAKE_SOURCE_DIR}/apps/editor_preview")
+    # The editor-only visibility controller uses the engine's Twink-backed
+    # scalar tween service, not a separate interpolation implementation.
+    target_link_libraries(noveltea_presentation_tests PRIVATE noveltea_engine)
 endif()
 target_include_directories(noveltea_presentation_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(noveltea_presentation_tests PRIVATE
