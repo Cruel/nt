@@ -21,9 +21,11 @@ const noop = () => {};
 export function BuiltinViewportPreview({
   visible = true,
   showHitRegions = false,
+  fadeHitRegions = false,
 }: {
   visible?: boolean;
   showHitRegions?: boolean;
+  fadeHitRegions?: boolean;
 }) {
   const { t } = useTranslation('settings');
   const sceneRef = useRef<BuiltinViewportScene | null>(null);
@@ -65,7 +67,7 @@ export function BuiltinViewportPreview({
     () => (readyGeneration && state?.ready ? controller.setStageViewportStyle : null),
     [controller, readyGeneration, state?.ready],
   );
-  useWorldViewportStyle(sendStyle, showHitRegions, setError, readyGeneration);
+  useWorldViewportStyle(sendStyle, showHitRegions, setError, readyGeneration, fadeHitRegions);
   useEffect(() => {
     let disposed = false;
     void loadSession().catch((e) => {

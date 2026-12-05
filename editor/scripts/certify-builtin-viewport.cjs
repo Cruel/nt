@@ -126,6 +126,10 @@ async function run() {
       '!!document.querySelector(\'[data-builtin-viewport-ready="true"]\')',
       'built-in native document admission',
     );
+    assert.equal(
+      await evaluate('new URL(document.querySelector("iframe").src).searchParams.get("builtin")'),
+      'viewport-demo',
+    );
     const firstReadyMs = Date.now() - start;
     const admittedMetrics = metrics();
     const revision = () =>
@@ -161,6 +165,8 @@ async function run() {
     const styleMessages =
       'builtinWitness.outgoing.filter(m => m.type === "set-stage-viewport-style")';
     await wait(styleMessages + '.length > 0', 'initial native style');
+    const styleAcknowledged = `builtinWitness.incoming.some(m => m.type === "command-result" && m.requestId === ${styleMessages}.at(-1)?.requestId && m.ok === true)`;
+    await wait(styleAcknowledged, 'initial style admitted by the built-in widget');
     const beforeStyle = await pixels();
     const documentCount = await evaluate(
       'builtinWitness.outgoing.filter(m => m.type === "apply-focused-editor-document").length',
@@ -172,6 +178,7 @@ async function run() {
       styleMessages + '.at(-1)?.style.gizmoSize === 120',
       'slider publishes live native size',
     );
+    await wait(styleAcknowledged, 'native size acknowledged');
     const sizedPixels = await pixels();
     const styleChangedPixels = changedPixels(beforeStyle, sizedPixels);
     assert.ok(styleChangedPixels > 100, 'size preference changes real native pixels');
@@ -180,6 +187,7 @@ async function run() {
       `Array.from(document.querySelectorAll('label')).find(l => l.textContent.trim() === 'Show hit regions').querySelector('input').click()`,
     );
     await wait(styleMessages + '.at(-1)?.showHitRegions === true', 'native hit region diagnostic');
+    await wait(styleAcknowledged, 'native diagnostic acknowledged');
     const diagnosticChangedPixels = changedPixels(await pixels(), sizedPixels);
     assert.ok(diagnosticChangedPixels > 100);
     await evaluate(
@@ -195,6 +203,94 @@ async function run() {
         '.at(-1)?.showHitRegions',
       'restore viewport defaults',
     );
+    await wait(styleAcknowledged, 'restored style acknowledged');
+    const beforeTolerance = await pixels();
+    await evaluate('document.querySelector(\'input[aria-label="Handle pick tolerance"]\').focus()');
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'End' });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'End' });
+    await wait(
+      styleMessages +
+        '.at(-1)?.style.pickTolerance === .25 && ' +
+        styleMessages +
+        '.at(-1)?.showHitRegions',
+      'tolerance adjustment reveals native diagnostic',
+    );
+    await wait(styleAcknowledged, 'temporary tolerance diagnostic acknowledged');
+    const toleranceChangedPixels = changedPixels(await pixels(), beforeTolerance);
+    assert.ok(toleranceChangedPixels > 100, 'temporary tolerance diagnostic changes native pixels');
+    await wait(
+      styleMessages +
+        '.at(-1)?.style.pickTolerance === .25 && !' +
+        styleMessages +
+        '.at(-1)?.showHitRegions && ' +
+        styleMessages +
+        '.at(-1)?.fadeHitRegions === true',
+      'tolerance diagnostic begins native fade',
+    );
+    await wait(styleAcknowledged, 'tolerance fade acknowledged');
+    const fadingPixels = changedPixels(await pixels(), beforeTolerance);
+    assert.ok(
+      fadingPixels > 100 && fadingPixels < toleranceChangedPixels,
+      'diagnostic must be partially visible during fade',
+    );
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.ok(
+      changedPixels(await pixels(), beforeTolerance) < 100,
+      'diagnostic disappears without changing visible gizmo',
+    );
+    // Exercise Chromium's actual range control, not synthetic change events.
+    // A stationary hold must survive both the hold delay and fade duration.
+    const toleranceBounds = await evaluate(`(() => {
+      const r = document.querySelector('input[aria-label="Handle pick tolerance"]').getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, h: r.height };
+    })()`);
+    const sliderPoint = (fraction) => ({
+      x: Math.round(toleranceBounds.x + fraction * toleranceBounds.w),
+      y: Math.round(toleranceBounds.y + toleranceBounds.h / 2),
+    });
+    win.webContents.sendInputEvent({
+      type: 'mouseDown',
+      button: 'left',
+      clickCount: 1,
+      ...sliderPoint(0.3),
+    });
+    await wait(
+      styleMessages +
+        '.at(-1)?.showHitRegions && ' +
+        styleMessages +
+        '.at(-1)?.style.pickTolerance < .25',
+      'pointer press reveals tolerance',
+    );
+    win.webContents.sendInputEvent({
+      type: 'mouseMove',
+      ...sliderPoint(0.7),
+      modifiers: ['leftButtonDown'],
+    });
+    await wait(
+      styleMessages + '.at(-1)?.style.pickTolerance > .12',
+      'native range drag changes tolerance',
+    );
+    await wait(styleAcknowledged, 'drag style acknowledged');
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    assert.equal(
+      await evaluate(styleMessages + '.at(-1)?.showHitRegions'),
+      true,
+      'stationary pointer hold keeps diagnostic visible',
+    );
+    win.webContents.sendInputEvent({
+      type: 'mouseUp',
+      button: 'left',
+      clickCount: 1,
+      ...sliderPoint(0.7),
+    });
+    await wait(styleMessages + '.at(-1)?.fadeHitRegions === true', 'release starts tolerance fade');
+    await wait(styleAcknowledged, 'release fade acknowledged');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await evaluate(
+      `Array.from(document.querySelectorAll('button')).find(b => b.textContent === 'Restore defaults').click()`,
+    );
+    await wait(styleMessages + '.at(-1)?.style.pickTolerance === .1', 'restore default tolerance');
+    await wait(styleAcknowledged, 'default tolerance acknowledged');
     assert.equal(await revision(), firstRevision);
     assert.equal(
       await evaluate(
@@ -396,6 +492,7 @@ async function run() {
         speculativeChangedPixels,
         styleChangedPixels,
         diagnosticChangedPixels,
+        toleranceChangedPixels,
         admittedMetrics,
         concurrentMetrics,
         disposedMetrics,

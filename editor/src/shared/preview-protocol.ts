@@ -1375,6 +1375,7 @@ export type EditorToPreviewMessage =
       requestId: string;
       style: WorldViewportStyle;
       showHitRegions: boolean;
+      fadeHitRegions?: boolean;
     }
   | {
       version: 1;
@@ -3027,7 +3028,12 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
     case 'set-stage-viewport-edit':
       return value.configuration === null || isStageViewportEditConfig(value.configuration);
     case 'set-stage-viewport-style':
-      return isWorldViewportStyle(value.style) && typeof value.showHitRegions === 'boolean';
+      return (
+        isWorldViewportStyle(value.style) &&
+        typeof value.showHitRegions === 'boolean' &&
+        (value.fadeHitRegions === undefined || typeof value.fadeHitRegions === 'boolean') &&
+        !(value.showHitRegions && value.fadeHitRegions)
+      );
     case 'finish-stage-viewport-drag':
       return typeof value.configurationId === 'string' && typeof value.dragId === 'string';
     case 'clear-stage-viewport-overlays':

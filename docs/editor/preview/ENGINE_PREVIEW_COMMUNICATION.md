@@ -657,6 +657,11 @@ involved. The demo includes an independently selectable read-only nested
 Composition, dark mesh, editable box and occluder. Projection changes also
 reset the temporary scene; Reset scene restores perspective, Transform,
 World orientation, initial selection and camera without resetting preferences.
+The built-in widget ingress admits the local `readonly-box` Composition
+with primitive-only geometry and the validated viewport style command;
+it still rejects Project-backed resources, arbitrary Composition references
+and runtime commands. The ingress regression uses the actual demo document
+producer to catch drift between the fixture and its allowlist.
 
 Editor Settings → 3D Viewport owns the demo and the application-wide
 `worldViewportStyle` preference. The existing user-config service normalizes
@@ -669,6 +674,19 @@ gesture. Hit-region visibility is local to the Settings component and never
 sent as true to a project host or serialized. The tolerance label reports
 nominal logical-pixel padding; the native effective radius can be reduced in
 constrained outputs and is not currently exposed as renderer telemetry.
+Pressing the tolerance slider temporarily enables the same native hit-region
+diagnostic throughout the pointer gesture, including stationary holds. After
+release (or the last non-pointer value change), it holds for 2 seconds, then
+fades out over 500 ms,
+independently of the checkbox. The native overlay owns the fade clock and
+uses the Twink-backed `animation::TweenService` (SineInOut easing), not a
+gameplay or scene animation clock. No per-frame messages or additional pick
+geometry are computed by the editor. A new adjustment cancels the fade immediately.
+Translucent native gizmos resolve the nearest surface in a depth-only pass
+before blending color with separate source-over alpha factors. Rotation
+rings share indexed vertices and smooth normals. This avoids rear-face
+alpha accumulation and visible segment seams without an extra render
+target or a separate picking representation.
 Room adoption belongs to #684, not the legacy Room adapter.
 
 `editor/scripts/certify-builtin-viewport.cjs` runs the real Electron native

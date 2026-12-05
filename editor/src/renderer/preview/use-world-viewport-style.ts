@@ -4,10 +4,17 @@ import type { WorldViewportStyle } from '../../shared/preview-protocol';
 
 /** Style is sent independently of configuration and document publication. */
 export function useWorldViewportStyle(
-  send: ((style: WorldViewportStyle, showHitRegions: boolean) => Promise<unknown>) | null,
+  send:
+    | ((
+        style: WorldViewportStyle,
+        showHitRegions: boolean,
+        fadeHitRegions?: boolean,
+      ) => Promise<unknown>)
+    | null,
   showHitRegions = false,
   onError?: (message: string) => void,
   generation?: string | null,
+  fadeHitRegions = false,
 ) {
   useEffect(() => {
     if (!send) return;
@@ -17,12 +24,14 @@ export function useWorldViewportStyle(
     const publish = () => {
       frame = undefined;
       const current = ++sequence;
-      void send(usePreferencesStore.getState().worldViewportStyle, showHitRegions).catch(
-        (error) => {
-          if (!disposed && current === sequence)
-            onError?.(error instanceof Error ? error.message : String(error));
-        },
-      );
+      void send(
+        usePreferencesStore.getState().worldViewportStyle,
+        showHitRegions,
+        fadeHitRegions,
+      ).catch((error) => {
+        if (!disposed && current === sequence)
+          onError?.(error instanceof Error ? error.message : String(error));
+      });
     };
     const unsubscribe = usePreferencesStore.subscribe((state, previous) => {
       if (state.worldViewportStyle === previous.worldViewportStyle) return;
@@ -35,5 +44,5 @@ export function useWorldViewportStyle(
       unsubscribe();
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [send, showHitRegions, onError, generation]);
+  }, [send, showHitRegions, onError, generation, fadeHitRegions]);
 }

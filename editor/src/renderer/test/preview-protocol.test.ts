@@ -41,6 +41,11 @@ describe('preview protocol validation', () => {
       expect(isEditorToPreviewMessage({ ...message, style: { ...style, ...invalid } })).toBe(false);
     }
     expect(isEditorToPreviewMessage({ ...message, showHitRegions: 'true' })).toBe(false);
+    expect(isEditorToPreviewMessage({ ...message, fadeHitRegions: true })).toBe(true);
+    expect(isEditorToPreviewMessage({ ...message, fadeHitRegions: 1 })).toBe(false);
+    expect(
+      isEditorToPreviewMessage({ ...message, showHitRegions: true, fadeHitRegions: true }),
+    ).toBe(false);
   });
   it('validates bounded hover samples and scoped closed-enum cursor replies', () => {
     const sample = {

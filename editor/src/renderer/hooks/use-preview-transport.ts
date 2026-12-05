@@ -597,8 +597,17 @@ export function usePreviewTransport({
         }
       },
       resetStageWorkspaceCamera: () => send({ type: 'reset-stage-workspace-camera' }),
-      setStageViewportStyle: (style: WorldViewportStyle, showHitRegions = false) =>
-        send({ type: 'set-stage-viewport-style', style, showHitRegions }),
+      setStageViewportStyle: (
+        style: WorldViewportStyle,
+        showHitRegions = false,
+        fadeHitRegions = false,
+      ) =>
+        send({
+          type: 'set-stage-viewport-style',
+          style,
+          showHitRegions,
+          ...(fadeHitRegions ? { fadeHitRegions } : {}),
+        }),
       finishStageViewportDrag: (configurationId: string, dragId: string) =>
         send({ type: 'finish-stage-viewport-drag', configurationId, dragId }),
       clearStageViewportOverlays: (configurationId: string) =>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { ColorField } from '@/components/ui/color-field';
@@ -20,6 +20,45 @@ export function WorldViewportSettings({ visible = true }: { visible?: boolean })
   const setStyle = usePreferencesStore((s) => s.setWorldViewportStyle);
   const reset = usePreferencesStore((s) => s.resetWorldViewportStyle);
   const [showHitRegions, setShowHitRegions] = useState(false);
+  const [previewTolerance, setPreviewTolerance] = useState<'hidden' | 'shown' | 'fading'>('hidden');
+  const toleranceTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const tolerancePointer = useRef<number | null>(null);
+  const scheduleToleranceFade = useCallback(() => {
+    clearTimeout(toleranceTimeout.current);
+    if (tolerancePointer.current === null)
+      toleranceTimeout.current = setTimeout(() => setPreviewTolerance('fading'), 2000);
+  }, []);
+  const finishToleranceGesture = useCallback(
+    (event?: PointerEvent) => {
+      if (
+        tolerancePointer.current === null ||
+        (event && event.pointerId !== tolerancePointer.current)
+      )
+        return;
+      tolerancePointer.current = null;
+      scheduleToleranceFade();
+    },
+    [scheduleToleranceFade],
+  );
+  useEffect(() => {
+    const blur = () => finishToleranceGesture();
+    window.addEventListener('pointerup', finishToleranceGesture, true);
+    window.addEventListener('pointercancel', finishToleranceGesture, true);
+    window.addEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('pointerup', finishToleranceGesture, true);
+      window.removeEventListener('pointercancel', finishToleranceGesture, true);
+      window.removeEventListener('blur', blur);
+      clearTimeout(toleranceTimeout.current);
+    };
+  }, [finishToleranceGesture]);
+  const changeNumericStyle = (key: NumericStyle, value: number) => {
+    if (key === 'pickTolerance' && value !== style.pickTolerance) {
+      setPreviewTolerance('shown');
+      scheduleToleranceFade();
+    }
+    setStyle({ [key]: value });
+  };
   const format = (value: number) =>
     formatNumber(value, i18n.language, { maximumFractionDigits: 2 });
   const padding =
@@ -44,7 +83,24 @@ export function WorldViewportSettings({ visible = true }: { visible?: boolean })
           max={max * multiplier}
           step={step * multiplier}
           value={style[key] * multiplier}
-          onChange={(event) => setStyle({ [key]: Number(event.target.value) / multiplier })}
+          onPointerDown={
+            key === 'pickTolerance'
+              ? (event) => {
+                  if (event.button !== 0 || tolerancePointer.current !== null) return;
+                  tolerancePointer.current = event.pointerId;
+                  clearTimeout(toleranceTimeout.current);
+                  setPreviewTolerance('shown');
+                  // Keep release/cancellation observable even outside the slider.
+                  event.currentTarget.setPointerCapture?.(event.pointerId);
+                }
+              : undefined
+          }
+          onLostPointerCapture={
+            key === 'pickTolerance'
+              ? (event) => finishToleranceGesture(event.nativeEvent)
+              : undefined
+          }
+          onChange={(event) => changeNumericStyle(key, Number(event.target.value) / multiplier)}
           className="w-full accent-primary"
         />
       </label>
@@ -63,14 +119,18 @@ export function WorldViewportSettings({ visible = true }: { visible?: boolean })
         <div className="grid min-w-0 gap-2 @min-[780px]:sticky @min-[780px]:top-0">
           <BuiltinViewportPreview
             visible={visible && (location?.isVisible ?? true)}
-            showHitRegions={showHitRegions}
+            showHitRegions={showHitRegions || previewTolerance === 'shown'}
+            fadeHitRegions={!showHitRegions && previewTolerance === 'fading'}
           />
           <p className="text-xs text-muted-foreground">{t('viewport.cameraHint')}</p>
           <label className="flex items-center gap-2 text-xs">
             <input
               type="checkbox"
               checked={showHitRegions}
-              onChange={(event) => setShowHitRegions(event.target.checked)}
+              onChange={(event) => {
+                setShowHitRegions(event.target.checked);
+                if (previewTolerance === 'fading') setPreviewTolerance('hidden');
+              }}
             />
             {t('viewport.showHitRegions')}
           </label>

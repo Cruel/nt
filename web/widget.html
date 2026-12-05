@@ -1173,6 +1173,9 @@ thead, tbody, tfoot {
           const empty = value => Array.isArray(value) && value.length === 0;
           const keysOnly = (value, keys) => value && typeof value === 'object' &&
             Object.keys(value).every(key => keys.includes(key));
+          const localCompositionId = 'readonly-box';
+          const localMesh = mesh => keysOnly(mesh, ['primitive', 'size', 'transparent']);
+          const localComposition = data?.compositions?.[0];
           return ownsStage(message.document) && message.document.kind === 'stage-preview' &&
             empty(message.document.resources) &&
             keysOnly(data, ['schema', 'environment', 'stages', 'mounts', 'compositions', 'animations', 'layouts', 'shaderMaterials', 'motionTracks', 'sampleTimeMs']) &&
@@ -1180,10 +1183,16 @@ thead, tbody, tfoot {
             keysOnly(stage, ['id', 'space', 'outputs', 'nodes']) &&
             stage.id === builtinStageId && stage.space === 'world-3d' &&
             Array.isArray(stage.nodes) && stage.nodes.every(node =>
-              keysOnly(node, ['id', 'transform', 'camera', 'mesh', 'motion']) &&
-              (!node.mesh || keysOnly(node.mesh, ['primitive', 'size', 'transparent']))) &&
+              keysOnly(node, ['id', 'transform', 'camera', 'mesh', 'motion', 'composition']) &&
+              (!node.mesh || localMesh(node.mesh)) &&
+              (!node.composition || (keysOnly(node.composition, ['kind', 'id']) &&
+                node.composition.kind === 'composition' && node.composition.id === localCompositionId))) &&
             data.mounts?.length === 1 && data.mounts[0] === builtinStageId &&
-            empty(data.compositions) && empty(data.animations) && empty(data.layouts) &&
+            Array.isArray(data.compositions) && data.compositions.length === 1 &&
+            keysOnly(localComposition, ['id', 'nodes']) && localComposition.id === localCompositionId &&
+            Array.isArray(localComposition.nodes) && localComposition.nodes.length === 1 &&
+            localComposition.nodes.every(node => keysOnly(node, ['id', 'mesh']) && localMesh(node.mesh)) &&
+            empty(data.animations) && empty(data.layouts) &&
             keysOnly(data.shaderMaterials, ['schema', 'shaders', 'materials']) &&
             Object.keys(data.shaderMaterials.shaders ?? {}).length === 0 &&
             Object.keys(data.shaderMaterials.materials ?? {}).length === 0;
@@ -1197,6 +1206,7 @@ thead, tbody, tfoot {
         case 'set-preview-mode':
           return message.mode === 'stage';
         case 'reset-stage-workspace-camera':
+        case 'set-stage-viewport-style':
         case 'finish-stage-viewport-drag':
         case 'clear-stage-viewport-overlays':
         case 'request-preview-state':
@@ -2391,10 +2401,12 @@ thead, tbody, tfoot {
               !within('outlineWidth',1,4) ||
               !['silhouette','bounds','both'].includes(style.selectionStyle) ||
               !color('editableColor') || !color('readOnlyColor') ||
-              typeof style.occludedBounds!=='boolean' || typeof message.showHitRegions!=='boolean')
+              typeof style.occludedBounds!=='boolean' || typeof message.showHitRegions!=='boolean' ||
+              (message.fadeHitRegions!==undefined && typeof message.fadeHitRegions!=='boolean') ||
+              (message.fadeHitRegions && (message.showHitRegions || !builtinViewportDemo)))
             throw new Error('Invalid World3D viewport style.');
           completeNativeCommand(message, 'noveltea_viewport_edit_style', 'number', ['string','number'],
-            [JSON.stringify(style),Number(message.showHitRegions)], 'World3D viewport style rejected.');
+            [JSON.stringify(style),message.fadeHitRegions ? 2 : Number(message.showHitRegions)], 'World3D viewport style rejected.');
         } else if (message.type === 'reset-stage-workspace-camera') {
           const ok=navigateStageCamera('reset',stageLastPointer);
           send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok });

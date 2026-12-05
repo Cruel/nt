@@ -1,11 +1,13 @@
 #include "viewport_edit_overlay.hpp"
 
+#include "noveltea/animation/tween_service.hpp"
 #include "noveltea/core/json_access.hpp"
 #include "noveltea/core/editor_runtime_protocol.hpp"
 #include "noveltea/engine_tooling.hpp"
 #include "noveltea/stage_presentation.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <set>
@@ -54,6 +56,57 @@ std::optional<GizmoHover> gizmo_hover;
 WorldViewportStyle world_style;
 std::optional<WorldViewportStyle> pending_world_style;
 bool show_hit_regions = false;
+struct HitRegionFade {
+    animation::TweenService tweens;
+    animation::TweenHandle handle;
+    std::chrono::steady_clock::time_point last_sample;
+};
+std::optional<HitRegionFade> hit_region_fade;
+
+void set_hit_region_visibility(int mode)
+{
+    if (mode == 2) {
+        // Only a transition from visible starts a fade. Unrelated style
+        // updates must not restart an already fading or hidden diagnostic.
+        if (show_hit_regions) {
+            auto& fade = hit_region_fade.emplace();
+            const auto started =
+                fade.tweens.start_scalar({.from = 1.f,
+                                          .to = 0.f,
+                                          .duration = std::chrono::milliseconds{500},
+                                          .easing = animation::TweenEasing::SineInOut});
+            if (started) {
+                fade.handle = started.value();
+                fade.last_sample = std::chrono::steady_clock::now();
+            } else {
+                hit_region_fade.reset();
+            }
+        }
+        show_hit_regions = false;
+    } else {
+        show_hit_regions = mode == 1;
+        hit_region_fade.reset();
+    }
+}
+
+float hit_region_opacity()
+{
+    if (show_hit_regions)
+        return 1.f;
+    if (!hit_region_fade)
+        return 0.f;
+    auto& fade = *hit_region_fade;
+    const auto now = std::chrono::steady_clock::now();
+    fade.tweens.advance(
+        std::chrono::duration_cast<std::chrono::microseconds>(now - fade.last_sample));
+    fade.last_sample = now;
+    const auto sample = fade.tweens.sample(fade.handle);
+    if (!sample || sample->completed) {
+        hit_region_fade.reset();
+        return 0.f;
+    }
+    return sample->value;
+}
 
 const WorldViewportStyle& current_world_style()
 {
@@ -796,7 +849,7 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
         const auto ui = output.world
                             ? 1.f
                             : EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
-        if (output.world && show_hit_regions) {
+        if (const float opacity = hit_region_opacity(); output.world && opacity > 0) {
             const auto handles = selected_world_gizmo(*stage, output, frame.ambient_samples.eval);
             std::vector<Rect> clips{output.geometry.viewport};
             for (const auto* later = &output + 1;
@@ -804,8 +857,9 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                 if (!later->surface && later->world)
                     clips = subtract_gizmo_viewport(clips, later->geometry.viewport);
             for (const auto& handle : handles) {
-                const Color color =
+                Color color =
                     handle.enabled ? Color{.2f, 1, .35f, .25f} : Color{.7f, .7f, .7f, .15f};
+                color.a *= opacity;
                 const auto reference_per_logical =
                     EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
                 for (const auto span :
@@ -1126,13 +1180,13 @@ extern "C" {
 
 EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_style(const char* style_json, int show_regions)
 {
-    if (!g_engine || (show_regions != 0 && show_regions != 1))
+    if (!g_engine || show_regions < 0 || show_regions > 2)
         return 0;
     auto style = parse_world_style(style_json);
     if (!style)
         return 0;
     pending_world_style = *style;
-    show_hit_regions = show_regions != 0;
+    set_hit_region_visibility(show_regions);
     (void)current_world_style();
     return 1;
 }
@@ -1153,7 +1207,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
         overlay.set_composition_owner(std::nullopt);
         hovered_node.reset();
         show_grid = true;
-        show_hit_regions = false;
+        set_hit_region_visibility(0);
         overlay.clear();
         marquee.reset();
         active_group = false;
@@ -1203,7 +1257,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
                             composition_owner == view->composition_owner;
     if (!same_owner) {
         overlay.clear();
-        show_hit_regions = false;
+        set_hit_region_visibility(0);
         workspace_views.clear();
         EngineTooling::clear_focused_stage_samples(*g_engine);
     } else if (configured_generation != view->generation) {
