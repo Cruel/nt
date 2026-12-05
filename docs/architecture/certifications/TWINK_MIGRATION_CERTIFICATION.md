@@ -333,19 +333,145 @@ preserve extreme-range numerics and recertify before a new immutable pin.
 No downstream solver fork or unchecked precision shortcut was introduced.
 Raw data: `reactive-breakdown.csv`, `reactive-profile.txt`, `reactive.perf`.
 
+## v0.2.1 adoption and downstream recertification
+
+Upstream [Twink #16](https://github.com/Cruel/twink/issues/16) closed after
+[v0.2.1](https://github.com/Cruel/twink/releases/tag/v0.2.1) was released at
+`ede964ff3c47127c8c92ea1c131c4e4f43e1561e`. The remote tag and exact
+[certification run 47510466513](https://github.com/Cruel/twink/actions/runs/47510466513)
+agree; all 13 jobs passed (strict GCC/Clang/MSVC/Emscripten, both native
+sanitizer jobs and three performance comparisons). The pin adoption is
+`2f4e517af`; the license provenance corrections are `a53b264ad` and `4bdb41d3f`. Earlier
+results above remain historical v0.2.0 evidence, not silently relabeled.
+No NovelTea solver implementation or authored format changed in this update.
+
+The release uses the original wide equations and a guarded projection trial
+with an exact stored-rounding certificate. Fallback preserves the original
+extreme-range and cancellation behavior; equal-precision platforms retain
+the reference FMA. See upstream `docs/reactive-performance.md` for its
+independent parity and performance evidence. Library-only speedups do not
+replace downstream measurement.
+
+### Same-host three-way reactive comparison
+
+Run `python3 scripts/benchmark-twink-migration.py --reactive-only --include-v020`.
+The historical adapter is archived at its original revision; both v0.2.0
+and v0.2.1 use the same current NovelTea adapter. Three alternating trials
+on the same Ryzen 7 5700G with GCC 12.2 `-O2 -DNDEBUG -std=c++20` and
+exceptions/RTTI disabled, with no concurrent build during these measurements:
+
+| Workload, µs per 64-driver frame | Legacy | v0.2.0 | v0.2.1 | v0.2.1 vs legacy |
+| --- | ---: | ---: | ---: | ---: |
+| Mixed | 4.634 | 84.535 | 59.201 | 12.8x |
+| Spring only | 5.898 | 99.256 | 92.600 | 15.7x |
+| First-order damping only | 3.339 | 70.092 | 25.530 | 7.6x |
+
+Every workload's checksum matches across all three builds and all measured
+loops allocate zero C++ heap blocks. v0.2.1 reduces mixed latency by 30%,
+damping by 63.6%, but spring latency by only 6.7%. The mixed frame costs
+0.0592 ms total, +0.0546 ms vs legacy; spring-only costs 0.0926 ms total,
++0.0867 ms vs legacy. This is a meaningful improvement but not restoration
+of legacy latency. `reactive-v021-isolated.csv` contains the raw repetitions.
+The initial `reactive-v021.csv` run overlapped a dependency build and is
+not used as timing qualification.
+
+The updated profile (`reactive-v021-profile.txt`, 661 cycle samples) still
+shows software wide FMA/floating-point environment work, dominated by the
+spring position projection fallback, and both projection certificate
+functions themselves (7.88% and 7.61% self). This is not evidence that
+downstream solver object construction is the main remaining cost. A
+maintainer must explicitly accept the remaining absolute/relative tradeoff
+or require further upstream optimization; #16 is complete but the residual
+downstream performance gate is not automatically waived.
+
+### Native and Web reruns
+
+The Linux Debug build reconfigured and built all six suites, the player,
+all three Twink components and the C++ dependency/source policy, module
+boundary checker/self-tests, public header probes, inventory and formatting.
+All 651 cases / 45,948 assertions passed, 10,240 reactive samples allocated
+zero C++ heap blocks, and the hidden actual-package pose test passed 193
+assertions. The focused sanitizer command above was repeated using an
+archive of the exact v0.2.1 source (`twink-v021-source`, 44 cases / 13,862
+assertions with ASan, UBSan and leak detection). No renderer-wide sanitizer
+coverage is claimed.
+
+`pnpm -C editor run noveltea:build` rebuilt the Linux release CLI; relocation,
+FFmpeg and project initialization smoke passed. The 27 public JSON command
+contracts and human help passed. The physical editor/native authoring
+round-trip plus four timeline/preview unit files passed 44 tests against
+the rebuilt CLI (the authoring-only addon is unchanged). The new `b-motion`
+export from this CLI is byte-identical to the prior fixture
+(SHA256 `0471ab24dfd56472c81dfc85888e71e05f0629612bd24669f84d312ddc05fb9e`),
+and native player endpoint pixels, archive readback and 193 pose assertions
+passed again. Both real Web configurations (optimized editor preview and
+Debug player) rebuilt at the exact new pin, including all three Twink
+targets and dependency policy. The optimized preview passed the seven
+reverse/repeated sample pixel checks per owner and 64 additional scrubs
+per owner. The Debug browser package startup passed. These are not a
+release Web template build or a historical whole-path performance comparison.
+
+The independent production Runtime Package certificate also passed: default
+and developer-overrides cold/daemon packages have matching bytes, manifest,
+checksums, diagnostics and gameplay, and pinned daemon source drift was
+rejected without overwriting incumbent bytes. All 65 build-workflow tests
+passed. See `v021-cli-package-contract.log` and `v021-build-workflow-tests.log`.
+
+The native dependency cache intentionally fingerprints the root CMakeLists;
+the new pin invalidated unrelated bgfx/RmlUi/LIEF compiled package identities.
+The first configure was stopped to isolate timing; the subsequent configure
+completed all packages and rebuilt the native targets. A warm configure
+then reused the new cache identities in 5.9 seconds with no Twink rebuild;
+the dependency checker passed again. No cache-key override or stale object
+shortcut was used. Linux Debug, Linux authoring release, Web Debug and
+optimized Web preview compile databases each contain eleven Twink commands
+with C++20, no exceptions and no RTTI.
+
+### Packaging provenance correction
+
+The real Web metadata generator initially rejected bgfx's unchanged version
+because its `FetchContent_Declare` now names a `noveltea_cached_source`
+output variable rather than a literal upstream URL. The fix resolves the
+wrapper's declared origin and checksum, requires the same declaration's
+hash, accepts the canonical configured source-archive cache path only for
+that wrapper, and still attests the actual archive and extracted notice
+bytes. Direct and cached resolution produce identical notice indexes;
+corrupt archive bytes and inconsistent wrapper/FetchContent hashes fail.
+The actual Web Debug source inventory
+also passed; the SBOM and notice index name the exact v0.2.1 SHA and the
+MIT notice has SHA256 `bd3faec73b582b1a99c3e4eaa37cb2f590a9a78e6e05b47ddb4751256a0bf2eb`,
+matching upstream `HEAD:LICENSE`. This proves license metadata against the
+real fetched sources; it is not a release template archive certification.
+
+The Linux Release player and all three Twink components rebuilt, and the
+dependency checker passed (194 first-party, 375 dependency, 240 fetched
+RmlUi compile commands). The first release template attempt exposed a
+regression in the stricter version check: nv-codec-headers uses a commit
+archive with an explicit `# Pinned ...` release annotation. The correction
+preserves that convention while retaining exact archive URL, checksum and
+notice verification. All 15 license-generator tests then passed, including
+the annotated-commit archive positive and negative controls. The actual
+`cmake -DNOVELTEA_TEMPLATE_PRESET=linux-release
+-DNOVELTEA_TEMPLATE_PLATFORM=linux -DNOVELTEA_TEMPLATE_ARCH=x64
+-DNOVELTEA_RELEASE_TAG=local-issue704-v021 -P
+cmake/PackageNovelTeaPlayerTemplate.cmake` rerun produced the release
+template and separate symbol archive. `verifyEngineNoticeIndex` reconciled
+the staged SBOM, notice index, inventory and notice bytes; Twink identifies
+the exact v0.2.1 SHA. The production CLI installed the actual release archive
+in an isolated template registry with `verified: true` and local-untrusted
+trust (no published attestation claimed). Raw logs: `v021-linux-release-build.log`,
+`v021-linux-release-package.log` (initial failure),
+`v021-linux-release-package-recheck.log`, `v021-linux-template-install.log`,
+and `v021-license-final-tests.log`. This is local Linux release packaging,
+not a glibc 2.28 deployment/CI certification.
+
 ## Remaining combined gates
 
-The combined native and Web editor/Debug player evidence is substantially
-expanded, but the original release CLI/package and sanitizer witnesses above
-predate the portability-only correction; the native suites and Web builds
-now cover that production correction. The release template/cache/license
-outputs and applicable Windows and Android package gates remain outstanding.
+Keep #704 open. The remaining Web release template gate, Windows
+and Android package gates, and historical representative whole-path frame/
+scrub comparison remain distinct from the expanded native/Debug Web evidence.
 Android SDK/NDK and Windows cross compiler were not located on dev-lawdeep;
-no platform waiver has been granted. Representative historical whole-path
-frame/scrub comparison remains outstanding; current whole-path timing and
-historical isolated animation measurements are distinct. The measured reactive
-regression is not accepted and the certified dependency must not move until
-Twink #16 is addressed and recertified, or the maintainer explicitly accepts
-the tradeoff. #703 remains open for its owning-slice disposition. Keep #704
-open; neither an unaccepted regression nor required unavailable evidence is a
-pass.
+no platform waiver has been granted. The v0.2.1 reactive regression remains
+unaccepted despite its reduced absolute cost; require maintainer disposition.
+#703 remains open for its owning-slice disposition. Do not close on the
+strength of upstream certification alone.
