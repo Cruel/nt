@@ -30,8 +30,8 @@ foundation (ADR `0003`):
    - `noveltea_domain` remains backend-neutral. The dependency-free `twink::math` and
      `twink::evaluation` components of Twink v0.2.0 are approved as private implementation
      dependencies for pure math, typed immutable animation definitions, and pure traversal. The
-     current legacy pin remains engine-private until the certified dependency cutover (#701);
-     #702 and #703 migrate the domain solvers and evaluator respectively. No full
+     certified dependency cutover (#701) pins v0.2.0; #702 privately links `twink::math`
+     for the domain reactive solvers, and #703 migrates the Motion Track evaluator. No full
      `twink::twink`, Player, Manager, Binding, callback or playback-header dependency is admitted
      to the domain. Public domain interfaces and authored/persisted records remain NovelTea-owned.
      `TweenService` continues backing finite operations under `PresentationCoordinator` authority.

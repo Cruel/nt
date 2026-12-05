@@ -53,8 +53,8 @@ are independent definitions; active-binding arbitration belongs to realization. 
 leaf; child-group stagger offsets children in authored order. Internal visibility steps are
 left-continuous; the terminal sample is exact. Numeric easing preserves the pinned Twink
 equations, including corrected quintic-out, quintic-in-out and circular-in curves; authored
-keyframe endpoints are sampled exactly. The legacy pin is used only by engine finite operations;
-the easing reference samples are frozen independently of the implementation. ADR 0005 and
+keyframe endpoints are sampled exactly. The easing reference samples are frozen independently
+of the implementation. ADR 0005 and
 [the module boundary policy](MODULE_BOUNDARY_POLICY.md) approve only private pure Twink math and
 evaluation in the domain for the subsequent migration. See
 [migration parity contracts](certifications/TWINK_MIGRATION_BASELINE.md) for canonical time,
@@ -424,9 +424,31 @@ use the uniform's units. Pointer parallax maps viewport X/Y to local X/Y (Z is z
 or horizontal X to a scalar. A magnitude clamp bounds parallax and spring displacement.
 
 The backend evaluates filters against the pre-disposable sample; their visual offsets
-compose in authored order. Gameplay and unscaled clock deltas are clamped to 100 ms.
+compose in authored order. Nonfinite and negative gameplay/unscaled deltas are treated as
+zero; positive finite deltas are clamped to 100 ms before conversion to checked Twink
+nanoseconds (toward zero, less than one nanosecond lost per solver step). A sub-nanosecond
+step does not advance a solver, including immediate parallax. Even the largest finite
+delta is representable after clamping; a conversion failure clears the filter to neutral.
+
+The domain privately uses `twink::math` for the three reactive solvers. Pointer parallax
+clamps its desired offset before first-order `DampedValue` smoothing; authored zero smoothing
+is immediate for a positive canonical delta. `smooth-damp` also uses `DampedValue` with a time
+constant in seconds, not a half-life or velocity-aware `SmoothDamp`. It limits the proposed
+movement radially to max speed times canonical delta before publishing the corrected state.
+Both following filters solve relative to the current pre-driver target, then restore the
+absolute filter value for the next sample. `spring` uses Twink's analytical `Spring` with
+unit mass, authored stiffness and damping ratio, restoring the previous velocity; the legacy
+critical approximation for ratios within 1e-6 of unity is retained. Radial displacement
+clamping clears velocity, and no solver has a settling tolerance. The legacy neutral
+spring fallback when damping ratio times natural frequency overflows is retained.
+An underflowed millisecond-to-second time constant is treated as immediate, still subject
+to the radial movement limit. Failed validated solver steps reset to exact neutral.
+No heap storage, solver object or Twink type is retained in the public filter state.
+
 The seed for value noise is a stable hash of the durable Stage Node key and the authored
-driver index, not a transient occurrence ID. Filter state is owned by the live renderer,
+driver index, not a transient occurrence ID. Its hash, lattice, amplitude and original
+clamped double-second phase are unchanged; it does not use the shared solver clock.
+Filter state is owned by the live renderer,
 retired on unmount, and discarded on runtime-session replacement or a fixed-preview
 replacement. Fixed timeline samples bypass driver evaluation entirely.
 

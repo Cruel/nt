@@ -150,6 +150,13 @@ target_link_libraries(noveltea_domain_tests PRIVATE
 )
 catch_discover_tests(noveltea_domain_tests)
 
+# Isolate allocator interposition from Catch2 and the rest of the test process.
+add_executable(noveltea_reactive_driver_allocation_tests core/reactive_driver_allocation_tests.cpp)
+target_link_libraries(noveltea_reactive_driver_allocation_tests PRIVATE noveltea_domain)
+add_test(NAME noveltea_reactive_driver_allocations
+    COMMAND noveltea_reactive_driver_allocation_tests)
+set_tests_properties(noveltea_reactive_driver_allocations PROPERTIES LABELS "reactive-driver")
+
 find_program(NOVELTEA_NODE_EXECUTABLE node)
 if(NOVELTEA_NODE_EXECUTABLE)
     add_test(
@@ -1146,6 +1153,7 @@ endif()
 # provide.
 foreach(_noveltea_test_target IN ITEMS
         noveltea_domain_tests
+        noveltea_reactive_driver_allocation_tests
         noveltea_content_tests
         noveltea_runtime_tests
         noveltea_presentation_tests

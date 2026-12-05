@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <twink/math/reactive.hpp>
 
 namespace noveltea::core {
 namespace {
@@ -54,38 +55,55 @@ double noise(std::uint64_t seed, double phase)
                      fraction * fraction * (3 - 2 * fraction));
 }
 
-void spring_step(double& displacement, double& velocity, double stiffness, double damping,
-                 double dt)
+bool damp_towards(Components& value, const Components& target, double time_ms, twink::Time delta,
+                  std::optional<double> max_speed = {})
 {
-    const auto omega = std::sqrt(stiffness);
-    const auto a = damping * omega;
-    if (!std::isfinite(a)) {
-        displacement = velocity = 0;
-        return;
+    if (delta == twink::Time::zero())
+        return true;
+    const auto seconds = time_ms / 1000;
+    // Zero parallax smoothing (or an underflowed time constant) is immediate,
+    // but still subject to any application displacement budget.
+    auto solver =
+        twink::DampedValue<Components>::from_time_constant(value, seconds == 0 ? 1.0 : seconds);
+    if (!solver || !(seconds == 0 ? solver.value().replace_value(target)
+                                  : solver.value().update(target, delta)))
+        return false;
+    if (max_speed) {
+        Components movement{};
+        for (std::size_t i = 0; i < movement.size(); ++i)
+            movement[i] = solver.value().value()[i] - value[i];
+        const auto before = movement;
+        clamp_magnitude(movement, *max_speed * delta.to_seconds());
+        if (movement != before) {
+            for (std::size_t i = 0; i < movement.size(); ++i)
+                movement[i] += value[i];
+            if (!solver.value().replace_value(movement))
+                return false;
+        }
     }
-    const auto x = displacement;
-    const auto v = velocity;
-    if (std::abs(damping - 1) < 1e-6) {
-        const auto decay = std::exp(-omega * dt);
-        const auto b = v + omega * x;
-        displacement = (x + b * dt) * decay;
-        velocity = (v - omega * b * dt) * decay;
-    } else if (damping < 1) {
-        const auto frequency = omega * std::sqrt(1 - damping * damping);
-        const auto c = std::cos(frequency * dt);
-        const auto s = std::sin(frequency * dt) / frequency;
-        const auto decay = std::exp(-a * dt);
-        displacement = decay * (x * c + (v + a * x) * s);
-        velocity = decay * (v * c - (a * v + stiffness * x) * s);
-    } else {
-        const auto b = omega * std::sqrt(damping - 1) * std::sqrt(damping + 1);
-        const auto slow = -stiffness / (a + b);
-        const auto fast = -(a + b);
-        const auto c = (v - fast * x) / (slow - fast);
-        const auto d = x - c;
-        displacement = c * std::exp(slow * dt) + d * std::exp(fast * dt);
-        velocity = c * slow * std::exp(slow * dt) + d * fast * std::exp(fast * dt);
+    value = solver.value().value();
+    return true;
+}
+
+bool spring_towards_neutral(Components& offset, Components& velocity, const ReactiveSpring& filter,
+                            twink::Time delta)
+{
+    if (delta == twink::Time::zero())
+        return true;
+    // Match the legacy near-critical band rather than changing authored spring response.
+    const auto ratio = std::abs(filter.damping_ratio - 1) < 1e-6 ? 1.0 : filter.damping_ratio;
+    // Preserve the old neutral fallback for an unrepresentable decay coefficient.
+    if (!std::isfinite(filter.damping_ratio * std::sqrt(filter.stiffness))) {
+        offset = velocity = {};
+        return true;
     }
+    auto solver = twink::Spring<Components>::from_stiffness(offset, filter.stiffness, ratio);
+    if (!solver || !solver.value().replace_state({offset, velocity}) ||
+        !solver.value().update({}, delta))
+        return false;
+    offset = solver.value().value();
+    velocity = solver.value().velocity();
+    return true;
 }
 } // namespace
 
@@ -183,6 +201,11 @@ ReactiveValue step_reactive_driver(const ReactiveDriver& driver, ReactiveFilterS
         return neutral;
     }
     dt = std::isfinite(dt) ? std::clamp(dt, 0.0, 0.1) : 0;
+    const auto delta = twink::Time::from_seconds(dt);
+    if (!delta) {
+        state = {};
+        return neutral;
+    }
     Components offset{};
     if (parallax) {
         const auto normalized = [](float v) {
@@ -191,14 +214,13 @@ ReactiveValue step_reactive_driver(const ReactiveDriver& driver, ReactiveFilterS
         const auto axes = components(parallax->axis_scale);
         Components desired{axes[0] * normalized(pointer.x), axes[1] * normalized(pointer.y), 0};
         clamp_magnitude(desired, parallax->max_offset);
-        const auto alpha = dt == 0 ? 0
-                           : parallax->smooth_time_ms == 0
-                               ? 1
-                               : -std::expm1(-dt / (parallax->smooth_time_ms / 1000));
-        for (std::size_t i = 0; i < 3; ++i)
-            state.value[i] = std::lerp(state.value[i], desired[i], alpha);
+        if (!damp_towards(state.value, desired, parallax->smooth_time_ms, delta.value())) {
+            state = {};
+            return neutral;
+        }
         offset = state.value;
     } else if (const auto* drift = std::get_if<NoiseDrift>(&driver.filter)) {
+        // Noise keeps the original double-second phase, independent of solver time.
         if (dt > 0) {
             state.elapsed += dt;
             const auto amplitude = components(drift->amplitude);
@@ -213,23 +235,19 @@ ReactiveValue step_reactive_driver(const ReactiveDriver& driver, ReactiveFilterS
         for (std::size_t i = 0; i < 3; ++i)
             offset[i] = state.value[i] - base[i];
         if (const auto* spring = std::get_if<ReactiveSpring>(&driver.filter)) {
-            if (dt > 0)
-                for (std::size_t i = 0; i < 3; ++i)
-                    spring_step(offset[i], state.velocity[i], spring->stiffness,
-                                spring->damping_ratio, dt);
+            if (!spring_towards_neutral(offset, state.velocity, *spring, delta.value())) {
+                state = {};
+                return neutral;
+            }
             const auto before = offset;
             clamp_magnitude(offset, spring->max_displacement);
             if (offset != before)
                 state.velocity = {};
         } else if (const auto* damp = std::get_if<ReactiveSmoothDamp>(&driver.filter)) {
-            Components movement{};
-            const auto alpha = dt == 0 ? 0 : -std::expm1(-dt / (damp->smooth_time_ms / 1000));
-            for (std::size_t i = 0; i < 3; ++i)
-                movement[i] = -offset[i] * alpha;
-            if (damp->max_speed)
-                clamp_magnitude(movement, *damp->max_speed * dt);
-            for (std::size_t i = 0; i < 3; ++i)
-                offset[i] += movement[i];
+            if (!damp_towards(offset, {}, damp->smooth_time_ms, delta.value(), damp->max_speed)) {
+                state = {};
+                return neutral;
+            }
         }
         for (std::size_t i = 0; i < 3; ++i)
             state.value[i] = base[i] + offset[i];

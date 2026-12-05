@@ -27,7 +27,7 @@ They are written to `build/<preset>/reports/module-dependency-inventory.txt`.
 
 | Target | Public NovelTea edges | Private compile/link ownership | Public contract |
 | --- | --- | --- | --- |
-| `noveltea_domain` | none | no third-party runtime dependency yet; private `twink::math` and `twink::evaluation` approved for the subsequent pure Motion Track migration | Immutable model, strong IDs, state/value contracts, Flow and presentation contracts |
+| `noveltea_domain` | none | private `twink::math` for Reactive Driver solvers; `twink::evaluation` approved for the subsequent pure Motion Track migration | Immutable model, strong IDs, state/value contracts, Flow and presentation contracts |
 | `noveltea_content` | `noveltea_domain` | nlohmann-json and miniz headers | Package/model/bootstrap/shader contracts; named JSON codec/adapter headers remain explicit boundary APIs |
 | `noveltea_runtime` | `noveltea_domain`, `noveltea_content` | none | Running-game/session execution, commands, ports, checkpoint and save-slot services |
 | `noveltea_presentation` | `noveltea_domain`, `noveltea_runtime` | none | Presentation projection, coordinator operations, mounted-Layout policy and system-layout services |
@@ -46,6 +46,7 @@ presentation -> runtime -> content -> domain
 script_lua   -> runtime ------------> domain
 engine       -> presentation, runtime, content, domain
 engine       -private-> script_lua and concrete backends
+domain       -private-> twink::math
 ```
 
 `runtime` depends on `content` only for approved typed save/package boundary services. Presentation

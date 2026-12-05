@@ -80,7 +80,9 @@ compiler policy. Local Twink development can use CMake's standard
 The engine links only `twink::evaluation` and its transitive `twink::math`; it does not link the
 Player/Manager component. There are no borrowed backend pointers, completion callbacks, or
 deferred retirement steps. The presentation coordinator remains the sole semantic operation
-authority; domain Motion Track and Reactive Driver evaluation are unchanged by this cutover.
+authority. Domain Reactive Drivers privately use only `twink::math` for their Disposable
+solvers; see [Reactive Drivers](../architecture/SPATIAL_STAGE_CONTRACTS.md#reactive-drivers)
+for their clock, constraint and state contract. Motion Track evaluation is unchanged here.
 
 ## Current use
 

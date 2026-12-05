@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <limits>
+#include <tuple>
 
 using namespace noveltea;
 using namespace noveltea::core;
@@ -153,6 +154,109 @@ TEST_CASE("Reactive springs retain analytical responses and vector displacement 
     CHECK(offset.x == Approx(-.8829106588114616).margin(1e-6));
     CHECK(offset.y == Approx(-1.1772142117486155).margin(1e-6));
     CHECK(offset.z == 0);
+}
+
+TEST_CASE("Reactive spring moving targets retain velocity across irregular steps",
+          "[reactive-driver]")
+{
+    // Captured from the pre-cutover solver, including the legacy near-critical band.
+    const std::array<std::pair<double, double>, 6> steps{{
+        {2, .03125},
+        {5, .0625},
+        {-1, .015625},
+        {3, .125},
+        {3, 0},
+        {1, .03125},
+    }};
+    const std::array<std::pair<double, std::array<double, 6>>, 4> references{{
+        {.5,
+         {-1.912469188156633, -3.919536769043078, 2.395578406756262, -.157753880639994,
+          -.157753880639994, 2.043886510656263}},
+        {.9999999,
+         {-1.920491025984935, -4.126871267402674, 2.084774376478507, -1.039836929802357,
+          -1.039836929802357, 1.083078524761916}},
+        {1.0000001,
+         {-1.920491025984935, -4.126871267402674, 2.084774376478507, -1.039836929802357,
+          -1.039836929802357, 1.083078524761916}},
+        {2,
+         {-1.933432263943385, -4.382548171479145, 1.726264950540981, -1.787854622873668,
+          -1.787854622873668, .288231320586019}},
+    }};
+    for (const auto& [ratio, expected] : references) {
+        CAPTURE(ratio);
+        ReactiveFilterState state;
+        const auto driver = scalar_driver(ReactiveSpring{100, ratio, 100});
+        CHECK(sample(driver, state, 0, 0) == 0);
+        for (std::size_t i = 0; i < steps.size(); ++i) {
+            CAPTURE(i);
+            CHECK(sample(driver, state, steps[i].first, steps[i].second) ==
+                  Approx(expected[i]).margin(1e-7));
+        }
+        CHECK(sample(driver, state, 9, .1, true) == 0);
+        CHECK(sample(driver, state, 9, .1) == 0);
+        CHECK(sample(driver, state, 11, .03125) == Approx(expected[0]).margin(1e-7));
+    }
+}
+
+TEST_CASE("Reactive first-order damping retains three-axis moving-target speed budget",
+          "[reactive-driver]")
+{
+    const ReactiveDriver driver{
+        ReactiveProperty::Position, {}, LayoutClockDomain::Gameplay, ReactiveSmoothDamp{50, 2}};
+    ReactiveFilterState state;
+    const auto step = [&](Vec3 target, double dt, bool scrub = false) {
+        return std::get<Vec3>(step_reactive_driver(driver, state, target, {}, dt, 17, scrub));
+    };
+    CHECK(step({}, 0) == Vec3{});
+    // Frozen legacy offsets; all three axes share one radial displacement budget.
+    const std::array<std::tuple<Vec3, double, Vec3>, 5> samples{{
+        {{3, 4, 12}, .03125, {-2.98557692f, -3.98076923f, -11.94230769f}},
+        {{6, -3, 9}, .0625, {-5.91863143f, 2.98546228f, -8.84229274f}},
+        {{-1, 2, 4}, .015625, {1.07381056f, -2.00045752f, -3.81543782f}},
+        {{2, 3, -1}, .125, {-1.82365470f, -2.84073744f, 1.12150568f}},
+        {{1, 4, 1}, 0, {-.82365470f, -3.84073744f, -.87849432f}},
+    }};
+    for (const auto& [target, dt, expected] : samples) {
+        const auto actual = step(target, dt);
+        CHECK(actual.x == Approx(expected.x).margin(1e-6));
+        CHECK(actual.y == Approx(expected.y).margin(1e-6));
+        CHECK(actual.z == Approx(expected.z).margin(1e-6));
+    }
+    CHECK(step({3, 4, 5}, .1, true) == Vec3{});
+    CHECK(step({3, 4, 5}, .1) == Vec3{});
+}
+
+TEST_CASE("Reactive solver time conversion clamps before checked nanosecond quantization",
+          "[reactive-driver]")
+{
+    ReactiveFilterState state;
+    const auto immediate = scalar_driver(PointerParallax{3., 2, 0});
+    CHECK(sample(immediate, state, 0, 0) == 0);
+    CHECK(sample(immediate, state, 0, .5e-9) == 0);
+    CHECK(sample(immediate, state, 0, std::numeric_limits<double>::quiet_NaN()) == 0);
+    CHECK(sample(immediate, state, 0, 1.5e-9) == 2);
+
+    state = {};
+    const auto damp = scalar_driver(ReactiveSmoothDamp{.000001, {}});
+    CHECK(sample(damp, state, 0, 0) == 0);
+    CHECK(sample(damp, state, 1, 1.5e-9) == Approx(-.3678794411714423).margin(1e-9));
+
+    state = {};
+    const auto spring = scalar_driver(ReactiveSpring{100, .5, 10});
+    CHECK(sample(spring, state, 0, 0) == 0);
+    CHECK(sample(spring, state, 1, std::numeric_limits<double>::max()) ==
+          Approx(-.6597001533917017).margin(1e-7));
+
+    // Nonfinite targets still clear state, and the next valid sample initializes neutrally.
+    CHECK(sample(spring, state, std::numeric_limits<double>::infinity(), .1) == 0);
+    CHECK(sample(spring, state, 4, .1) == 0);
+
+    state = {};
+    const auto extreme = scalar_driver(
+        ReactiveSpring{std::numeric_limits<double>::max(), std::numeric_limits<double>::max(), 10});
+    CHECK(sample(extreme, state, 0, 0) == 0);
+    CHECK(sample(extreme, state, 1, .1) == 0);
+    CHECK(sample(extreme, state, 2, .1) == 0);
 }
 
 TEST_CASE("Reactive drift is deterministic and bounded with an occurrence-independent seed",

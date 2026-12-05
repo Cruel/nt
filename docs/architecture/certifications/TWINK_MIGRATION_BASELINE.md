@@ -196,3 +196,35 @@ under Xvfb against the freshly built preview, including the hit-region feedback 
 its hold/release behavior. It reused the unchanged #700 editor source and installed Node
 dependencies, not a previously built WASM preview.
 Android configuration/compilation is unverified: this host has no located Android SDK/NDK.
+
+### #702 Reactive Driver cutover evidence
+
+The domain privately links only `twink::math`. The adapter retains the existing
+first-order time constant, radial constraints, target-relative state, near-critical
+spring band, overflow fallback and noise phase. No serialized or public interface
+changes are required. Shared solver arithmetic is compared with the legacy solver
+within numerical tolerances rather than bitwise (including rounding at canonical
+nanosecond conversion); noise retains the existing double-second phase exactly.
+No implicit settling tolerance is enabled. See the Reactive Driver section of
+`SPATIAL_STAGE_CONTRACTS.md` for the conversion and reset policy.
+
+The focused Linux parity executable passed 10 cases / 347 assertions, including
+the #700 witnesses, captured irregular moving-target spring samples, three-component
+radially limited damping and canonical-time boundary cases. The new canonical-time
+case failed on the legacy implementation as expected. A domain-only standalone
+allocation witness passed 10,240 samples with zero C++ heap allocations. The
+changed solver was compiled with C++20, no exceptions/RTTI and the runtime policy
+header, and also compiled with the existing Emscripten preview flags.
+
+Relinking the five affected Linux suites with the new solver and certified math
+archive passed all suites under Xvfb (including presentation: 213 cases / 26,809
+assertions; domain: 29 / 313; host: 167 / 3,312; tween: 11 / 9,554; render backend:
+all cases). This exercises the existing realization, picking, scrub and reset
+witnesses with the migrated implementation, but is not a fresh whole-application
+build. The fresh Linux configuration, module boundary and compiler dependency
+checks also passed. Fresh suite rebuild was interrupted by formatting checks;
+after formatting was corrected, CMake regeneration rejected a changed shared
+vcpkg fingerprint and required a fresh build directory. Full fresh-suite rebuild,
+cross-platform build and combined migration certification remain outstanding.
+The combined certification is tracked in #704. Feature Lab records are unchanged because this
+is an internal behavior-preserving solver migration.
