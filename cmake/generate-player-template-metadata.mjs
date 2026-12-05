@@ -146,8 +146,14 @@ function verifyFetchedVersion(name, pinned) {
   if (!declarations.some((entry) => {
     const archive = archiveDeclaration(entry, name);
     const tag = /\bGIT_TAG\s+"?([^\s"\)]+)/i.exec(entry)?.[1];
+    // Some releases (notably nv-codec-headers) are fetched by immutable
+    // commit archive rather than mutable tag URL. Their explicit pinned
+    // version annotation identifies the release; archive identity is still
+    // independently verified against the exact declared URL and hash.
+    const pinnedComment = /^\s*# Pinned [^\r\n]+/m.exec(entry)?.[0];
     return (archive && versionPattern.test(archive.url)) ||
-      (tag && versionPattern.test(expandPin(tag, name)));
+      (tag && versionPattern.test(expandPin(tag, name))) ||
+      (pinnedComment && versionPattern.test(pinnedComment));
   }))
     throw new Error(`Stale license version pin for '${name}': ${pinned} differs from CMake's resolved source declaration.`);
 }

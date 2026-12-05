@@ -559,6 +559,27 @@ process.exit(result.status ?? 1);
     expect(generate(fixture.root).result.stderr).toContain('Cached source declaration disagrees');
   });
 
+  it('retains explicit version annotations for immutable commit archive URLs', () => {
+    const fixture = webFixture();
+    const version = rules.fetched['bgfx.cmake']!.version!;
+    const prefix = path.join(
+      fixture.build,
+      '_deps/bgfx.cmake-subbuild/bgfx.cmake-populate-prefix/src',
+    );
+    const name = `bgfx.cmake-${version}.tar.gz`;
+    const commitArchive = `${'a'.repeat(40)}.tar.gz`;
+    const declaration = path.join(fixture.root, 'repository/cmake/bgfx.cmake.cmake');
+    const metadata = path.join(prefix, 'bgfx.cmake-populate-stamp/bgfx.cmake-populate-urlinfo.txt');
+    const recipe = readFileSync(declaration, 'utf8').replaceAll(name, commitArchive);
+    writeFileSync(metadata, readFileSync(metadata, 'utf8').replaceAll(name, commitArchive));
+    write(prefix, commitArchive, readFileSync(path.join(prefix, name)));
+    writeFileSync(declaration, recipe);
+    expect(generate(fixture.root).result.stderr).toContain('Stale license version pin');
+    writeFileSync(declaration, recipe.replace('  URL ', `  # Pinned bgfx ${version}\n  URL `));
+    const result = generate(fixture.root).result;
+    expect(result.status, result.stderr).toBe(0);
+  });
+
   it('rejects a Git source moved away from its pin or carrying modified notice bytes', () => {
     const fixture = webFixture();
     const source = path.join(fixture.build, '_deps/sol2-src');
