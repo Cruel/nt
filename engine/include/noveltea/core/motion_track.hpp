@@ -7,7 +7,9 @@
 #include "noveltea/core/spatial_math.hpp"
 
 #include <map>
+#include <memory>
 #include <set>
+#include <span>
 
 namespace noveltea::core {
 
@@ -172,6 +174,41 @@ struct MotionTrackSample {
     std::map<MotionChannel, MotionChannelSample> channels;
     bool operator==(const MotionTrackSample&) const = default;
 };
+struct MotionTrackContribution {
+    const MotionChannel* channel;
+    MotionChannelSample sample;
+};
+struct MotionTrackSampleView {
+    MotionBlend blend;
+    std::span<const MotionTrackContribution> channels;
+};
+
+// Copies share an immutable definition, but own independent lazy evaluation storage.
+// A view remains valid until the next sample, assignment, move or destruction of its evaluator.
+class PreparedMotionTrack {
+public:
+    PreparedMotionTrack();
+    ~PreparedMotionTrack();
+    PreparedMotionTrack(const PreparedMotionTrack&);
+    PreparedMotionTrack& operator=(const PreparedMotionTrack&);
+    PreparedMotionTrack(PreparedMotionTrack&&) noexcept;
+    PreparedMotionTrack& operator=(PreparedMotionTrack&&) noexcept;
+
+    [[nodiscard]] explicit operator bool() const noexcept;
+    [[nodiscard]] Result<MotionTrackSampleView, Diagnostics> sample_at(double time_ms) const;
+    [[nodiscard]] Result<std::vector<MotionMarkerCrossing>, Diagnostics>
+    marker_crossings(std::int64_t previous_ms, std::int64_t current_ms, bool include_start) const;
+
+private:
+    struct Definition;
+    struct Scratch;
+    std::shared_ptr<const Definition> m_definition;
+    mutable std::unique_ptr<Scratch> m_scratch;
+    friend Result<PreparedMotionTrack, Diagnostics> prepare_motion_track(const MotionTrack&);
+};
+
+[[nodiscard]] Result<PreparedMotionTrack, Diagnostics>
+prepare_motion_track(const MotionTrack& track);
 
 [[nodiscard]] Result<void, Diagnostics> validate_motion_track(const MotionTrack& track);
 [[nodiscard]] Result<std::set<MotionChannel>, Diagnostics>

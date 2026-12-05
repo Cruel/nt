@@ -61,6 +61,47 @@ complexity, conflicting writers, invalid local node paths, and degenerate transf
 samples. Additive opacity is an offset clamped after addition to the preceding layer;
 numeric material channels add componentwise. Pivot and visibility are replace-only.
 
+### Prepared evaluation (#703)
+
+NovelTea validates and expands the authored hierarchy once into immutable Twink
+evaluation definitions. Twink supplies double-precision easing, typed keyframe
+and analytic sine evaluation, channel scheduling and holds, playback mapping,
+and ordered marker crossings. NovelTea retains channel identity and target
+resolution, authored complexity and overlap diagnostics, quaternion SLERP and
+additive transform composition, color/opacity clamping, visibility's interior
+left-continuity, viewport-relative units, and gameplay signal routing.
+
+The domain's prepared evaluator is copyable: copies share definitions, not
+scratch buffers or clocks. The first sample reserves reusable channel output
+storage and a Twink evaluation buffer. Subsequent successful seeks (including
+reverse seeks and changes in channel presence) reuse that storage. The borrowed
+sample view is only valid until the next evaluation or evaluator replacement.
+The owning one-shot domain API remains available for infrequent callers.
+
+Ambient realization retains compatible definitions and occurrence-local epochs
+across snapshot updates; equal resolved authored tracks in a snapshot share
+definitions. Changed bindings or edited tracks are prepared anew. Finite operations
+prepare at admission and retain the definition through completion or cancellation.
+Resident editor timeline seeks use the same prepared pose path. No Twink playback
+object or prepared representation is serialized.
+
+Authored milliseconds convert to checked nanoseconds, retaining fractional
+milliseconds to nanosecond precision with truncation toward zero. The authored
+double playback rate is applied once before pure playback mapping, preserving
+rates below Twink's fixed-point transport resolution. Very large loop coordinates
+are reduced by the authored period before conversion; an overflowing scaled
+coordinate fails with `motion.invalid_time` rather than producing a NaN phase.
+
+The initial Linux Debug microbenchmark (GCC 12, no RTTI/exceptions, same host)
+sampled a 326 ms sequence of two 64-target stagger segments, each using three
+position keys, at 5,000 deterministic out-of-order fractional timestamps
+(`(i * 97 % 327) + .125`). The #701 owning evaluator averaged 1,878.922 µs
+per sample and made 1,263,318 ordinary `operator new` allocations; the warmed
+prepared evaluator averaged 93.925 µs and made zero such allocations. Both
+produced the same contribution-count checksum (289,159). This is an isolated
+domain measurement, not an end-to-end render or editor latency benchmark;
+initial definition/buffer preparation is excluded from the prepared timing.
+
 ## Live realization, Scene cues, and persistence (#679)
 
 - **Ambient looping realization:** `StagePresentationBackend` evaluates authored and

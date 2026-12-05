@@ -177,7 +177,7 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
                     std::chrono::duration<double, std::milli>(elapsed_since(now, motion.started_at))
                         .count();
         }
-        auto evaluated = core::evaluate_motion_track_at(motion.track, elapsed_ms);
+        auto evaluated = motion.prepared.sample_at(elapsed_ms);
         if (!evaluated)
             return Result::failure(std::move(evaluated).error());
         // Ambient tracks are visual-only and never dispatch gameplay marker signals.
@@ -349,10 +349,11 @@ std::optional<core::StageOccurrenceId> resolve_motion_target_occurrence(
 void accumulate_motion_track_sample(const core::MountedStage& stage,
                                     core::StageOccurrenceId binding_node,
                                     core::MotionTrackRefKind track_kind,
-                                    const core::MotionTrackSample& sample, bool as_finite,
+                                    const core::MotionTrackSampleView& sample, bool as_finite,
                                     StageMotionNodeSamples& out)
 {
-    for (const auto& [channel, ch_sample] : sample.channels) {
+    for (const auto& [channel_ptr, ch_sample] : sample.channels) {
+        const auto& channel = *channel_ptr;
         const auto resolved =
             resolve_motion_target_occurrence(stage, binding_node, track_kind, channel.target);
         if (!resolved)
@@ -473,6 +474,9 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
     candidate->viewport = viewport;
     const Rect full_viewport{0, 0, viewport.width, viewport.height};
 
+    // Multiple occurrences of the same resolved authored definition share compiled
+    // data, with separate evaluator storage and clocks.
+    std::multimap<core::MotionTrackId, const RealizedStageFrame::AmbientMotion*> prepared_tracks;
     for (const auto& stage : candidate->snapshot->stages) {
         for (const auto& node : stage.nodes) {
             auto resolved = resolve_node_ambient_motion(*candidate->snapshot, stage, node);
@@ -482,14 +486,33 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 continue;
             auto& [track, kind] = *resolved.value();
             RealizedStageFrame::AmbientMotion entry{stage.key, node.occurrence, std::move(track),
-                                                    kind, std::nullopt};
+                                                    kind,      std::nullopt,    {}};
             if (previous) {
                 if (const auto prev = previous->ambient_motions.find(node.occurrence);
                     prev != previous->ambient_motions.end() && prev->second.track == entry.track &&
-                    prev->second.track_kind == entry.track_kind)
+                    prev->second.track_kind == entry.track_kind) {
                     entry.started_at = prev->second.started_at;
+                    entry.prepared = prev->second.prepared;
+                }
             }
-            candidate->ambient_motions.emplace(node.occurrence, std::move(entry));
+            if (!entry.prepared) {
+                const auto [begin, end] = prepared_tracks.equal_range(entry.track.id);
+                for (auto it = begin; it != end; ++it) {
+                    if (it->second->track == entry.track) {
+                        entry.prepared = it->second->prepared;
+                        break;
+                    }
+                }
+            }
+            if (!entry.prepared) {
+                auto prepared = core::prepare_motion_track(entry.track);
+                if (!prepared)
+                    return Result::failure(std::move(prepared).error());
+                entry.prepared = std::move(prepared).value();
+            }
+            const auto [inserted, _] =
+                candidate->ambient_motions.emplace(node.occurrence, std::move(entry));
+            prepared_tracks.emplace(inserted->second.track.id, &inserted->second);
         }
     }
     if (!candidate->ambient_motions.empty()) {

@@ -122,6 +122,7 @@ private:
         bool started_emitted = false;
         std::set<std::size_t> emitted_markers = {};
         std::map<std::size_t, core::MountedCompositionSignal> composition_signals = {};
+        core::PreparedMotionTrack prepared;
     };
     using Effect =
         std::variant<WholeStage, NodeBlend, CameraBlend, WorldCameraBlend, CameraFocus, CameraShake,
@@ -148,7 +149,10 @@ private:
         const core::CoordinatedOperationDelivery& delivery, const RealizedStageFrame* target,
         const core::RuntimePresentationSnapshot* snapshot, const PublicationAdmission& admit);
     void emit_cues(Active& active, std::uint64_t elapsed_ms);
-    void emit_motion_markers(Active& active, std::int64_t current_ms, bool include_start);
+    void publish_motion_markers(Active& active, std::int64_t current_ms,
+                                std::span<const core::MotionMarkerCrossing> crossings);
+    [[nodiscard]] std::optional<core::Diagnostic>
+    emit_motion_markers(Active& active, std::int64_t current_ms, bool include_start);
 
     StagePresentationBackend& m_stages;
     WholeStageAdmission m_admit_whole_stage;

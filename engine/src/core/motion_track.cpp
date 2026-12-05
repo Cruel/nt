@@ -1,150 +1,96 @@
 #include "noveltea/core/motion_track.hpp"
 
+#include <twink/evaluation.hpp>
+#include <twink/math.hpp>
+
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
-#include <numbers>
 #include <set>
 
 namespace noveltea::core {
 namespace {
 
-constexpr double pi = std::numbers::pi;
-
-float bounce_out(float t)
+twink::Easing to_twink_easing(const MotionEasing& easing)
 {
-    if (t < 1.f / 2.75f)
-        return 7.5625f * t * t;
-    if (t < 2.f / 2.75f) {
-        t -= 1.5f / 2.75f;
-        return 7.5625f * t * t + .75f;
+    if (const auto* preset = std::get_if<MotionEasingPreset>(&easing)) {
+        using M = MotionEasingPreset;
+        using T = twink::EasingPreset;
+        switch (*preset) {
+        case M::Linear:
+            return T::Linear;
+        case M::QuadraticIn:
+            return T::QuadIn;
+        case M::QuadraticOut:
+            return T::QuadOut;
+        case M::QuadraticInOut:
+            return T::QuadInOut;
+        case M::CubicIn:
+            return T::CubicIn;
+        case M::CubicOut:
+            return T::CubicOut;
+        case M::CubicInOut:
+            return T::CubicInOut;
+        case M::QuarticIn:
+            return T::QuartIn;
+        case M::QuarticOut:
+            return T::QuartOut;
+        case M::QuarticInOut:
+            return T::QuartInOut;
+        case M::QuinticIn:
+            return T::QuintIn;
+        case M::QuinticOut:
+            return T::QuintOut;
+        case M::QuinticInOut:
+            return T::QuintInOut;
+        case M::SineIn:
+            return T::SineIn;
+        case M::SineOut:
+            return T::SineOut;
+        case M::SineInOut:
+            return T::SineInOut;
+        case M::ExponentialIn:
+            return T::ExpoIn;
+        case M::ExponentialOut:
+            return T::ExpoOut;
+        case M::ExponentialInOut:
+            return T::ExpoInOut;
+        case M::CircularIn:
+            return T::CircIn;
+        case M::CircularOut:
+            return T::CircOut;
+        case M::CircularInOut:
+            return T::CircInOut;
+        case M::BackIn:
+            return T::BackIn;
+        case M::BackOut:
+            return T::BackOut;
+        case M::BackInOut:
+            return T::BackInOut;
+        case M::BounceIn:
+            return T::BounceIn;
+        case M::BounceOut:
+            return T::BounceOut;
+        case M::BounceInOut:
+            return T::BounceInOut;
+        case M::ElasticIn:
+            return T::ElasticIn;
+        case M::ElasticOut:
+            return T::ElasticOut;
+        case M::ElasticInOut:
+            return T::ElasticInOut;
+        }
     }
-    if (t < 2.5f / 2.75f) {
-        t -= 2.25f / 2.75f;
-        return 7.5625f * t * t + .9375f;
-    }
-    t -= 2.625f / 2.75f;
-    return 7.5625f * t * t + .984375f;
+    const auto& b = std::get<MotionBezier>(easing);
+    return twink::CubicBezierEasing::create(b.x1, b.y1, b.x2, b.y2).value();
 }
 
-float preset_easing(MotionEasingPreset preset, float t)
-{
-    using E = MotionEasingPreset;
-    constexpr float p = std::numbers::pi_v<float>;
-    constexpr float s = 1.70158f;
-    switch (preset) {
-    case E::Linear:
-        return t;
-    case E::QuadraticIn:
-        return t * t;
-    case E::QuadraticOut:
-        return -t * (t - 2);
-    case E::QuadraticInOut:
-        t *= 2;
-        return t < 1 ? .5f * t * t : -.5f * ((t - 1) * (t - 3) - 1);
-    case E::CubicIn:
-        return t * t * t;
-    case E::CubicOut:
-        t -= 1;
-        return t * t * t + 1;
-    case E::CubicInOut:
-        t *= 2;
-        if (t < 1)
-            return .5f * t * t * t;
-        t -= 2;
-        return .5f * (t * t * t + 2);
-    case E::QuarticIn:
-        return t * t * t * t;
-    case E::QuarticOut:
-        t -= 1;
-        return 1 - t * t * t * t;
-    case E::QuarticInOut:
-        t *= 2;
-        if (t < 1)
-            return .5f * t * t * t * t;
-        t -= 2;
-        return -.5f * (t * t * t * t - 2);
-    case E::QuinticIn:
-        return t * t * t * t * t;
-    case E::QuinticOut:
-        t -= 1;
-        return t * t * t * t * t + 1;
-    case E::QuinticInOut:
-        t *= 2;
-        if (t < 1)
-            return .5f * t * t * t * t * t;
-        t -= 2;
-        return .5f * (t * t * t * t * t + 2);
-    case E::SineIn:
-        return 1 - std::cos(t * (p / 2));
-    case E::SineOut:
-        return std::sin(t * (p / 2));
-    case E::SineInOut:
-        return -.5f * (std::cos(p * t) - 1);
-    case E::ExponentialIn:
-        return t == 0 ? 0 : std::pow(2.f, 10 * (t - 1));
-    case E::ExponentialOut:
-        return t == 1 ? 1 : 1 - std::pow(2.f, -10 * t);
-    case E::ExponentialInOut:
-        if (t == 0 || t == 1)
-            return t;
-        t *= 2;
-        return t < 1 ? .5f * std::pow(2.f, 10 * (t - 1)) : .5f * (2 - std::pow(2.f, -10 * (t - 1)));
-    case E::CircularIn:
-        return 1 - std::sqrt(1 - t * t);
-    case E::CircularOut:
-        return std::sqrt(1 - (t - 1) * (t - 1));
-    case E::CircularInOut:
-        t *= 2;
-        if (t < 1)
-            return -.5f * (std::sqrt(1 - t * t) - 1);
-        t -= 2;
-        return .5f * (std::sqrt(1 - t * t) + 1);
-    case E::BackIn:
-        return t * t * ((s + 1) * t - s);
-    case E::BackOut:
-        t -= 1;
-        return t * t * ((s + 1) * t + s) + 1;
-    case E::BackInOut: {
-        constexpr float adjusted = s * 1.525f;
-        t *= 2;
-        if (t < 1)
-            return .5f * (t * t * ((adjusted + 1) * t - adjusted));
-        t -= 2;
-        return .5f * (t * t * ((adjusted + 1) * t + adjusted) + 2);
-    }
-    case E::BounceIn:
-        return 1 - bounce_out(1 - t);
-    case E::BounceOut:
-        return bounce_out(t);
-    case E::BounceInOut:
-        return t < .5f ? (1 - bounce_out(1 - t * 2)) * .5f : bounce_out(t * 2 - 1) * .5f + .5f;
-    case E::ElasticIn:
-        if (t == 0 || t == 1)
-            return t;
-        t -= 1;
-        return -std::pow(2.f, 10 * t) * std::sin((t - .3f / 4) * (2 * p) / .3f);
-    case E::ElasticOut:
-        if (t == 0 || t == 1)
-            return t;
-        return std::pow(2.f, -10 * t) * std::sin((t - .3f / 4) * (2 * p) / .3f) + 1;
-    case E::ElasticInOut: {
-        if (t == 0 || t == 1)
-            return t;
-        constexpr float period = .3f * 1.5f;
-        t = t * 2 - 1;
-        const auto wave = std::sin((t - period / 4) * (2 * p) / period);
-        return t < 0 ? -.5f * std::pow(2.f, 10 * t) * wave
-                     : .5f * std::pow(2.f, -10 * t) * wave + 1;
-    }
-    }
-    return t;
-}
+twink::Time authored_time(std::int64_t ms) { return twink::Time::from_nanoseconds(ms * 1'000'000); }
 
-double bezier_component(double t, double a, double b)
+twink::Duration authored_duration(std::int64_t ms)
 {
-    const double u = 1 - t;
-    return 3 * u * u * t * a + 3 * u * t * t * b + t * t * t;
+    return twink::Duration::from_nanoseconds(authored_time(ms).nanoseconds()).value();
 }
 
 bool valid_time(std::int64_t t) { return t >= 0 && t <= max_motion_time_ms; }
@@ -391,92 +337,157 @@ Schedule schedule_track(const MotionTrack& track)
     return schedule;
 }
 
-MotionValue interpolate(const MotionValue& a, const MotionValue& b, double fraction)
+struct MotionInterpolation {
+    template<class T> T interpolate(const T& left, const T& right, double fraction) const noexcept
+    {
+        if constexpr (std::is_same_v<T, Vec3>)
+            return Vec3{twink::lerp(left.x, right.x, fraction),
+                        twink::lerp(left.y, right.y, fraction),
+                        twink::lerp(left.z, right.z, fraction)};
+        else if constexpr (std::is_same_v<T, Quaternion>)
+            return slerp(left, right, static_cast<float>(fraction));
+        else if constexpr (std::is_same_v<T, bool>)
+            return left;
+        else if constexpr (std::is_same_v<T, compiled::MaterialColorValue>)
+            return compiled::MaterialColorValue{
+                twink::lerp(left.r, right.r, fraction), twink::lerp(left.g, right.g, fraction),
+                twink::lerp(left.b, right.b, fraction), twink::lerp(left.a, right.a, fraction)};
+        else
+            return twink::lerp(left, right, fraction);
+    }
+};
+
+using LeafDefinition = twink::TypedDefinition<MotionChannelSample>;
+using LeafSample = twink::Sample<MotionChannelSample>;
+
+LeafSample checked_sample(MotionChannelSample sample, MotionProperty property,
+                          MotionBlend blend) noexcept
 {
-    return std::visit(
-        [&](const auto& left) -> MotionValue {
-            using T = std::decay_t<decltype(left)>;
-            const auto& right = std::get<T>(b);
-            const auto lerp = [fraction](double x, double y) { return std::lerp(x, y, fraction); };
-            if constexpr (std::is_same_v<T, Vec3>)
-                return Vec3{static_cast<float>(lerp(left.x, right.x)),
-                            static_cast<float>(lerp(left.y, right.y)),
-                            static_cast<float>(lerp(left.z, right.z))};
-            else if constexpr (std::is_same_v<T, Quaternion>)
-                return slerp(left, right, static_cast<float>(fraction));
-            else if constexpr (std::is_same_v<T, bool>)
-                return left;
-            else if constexpr (std::is_same_v<T, double>)
-                return lerp(left, right);
-            else if constexpr (std::is_same_v<T, compiled::MaterialColorValue>)
-                return compiled::MaterialColorValue{lerp(left.r, right.r), lerp(left.g, right.g),
-                                                    lerp(left.b, right.b), lerp(left.a, right.a)};
-            else {
-                T result{};
-                for (std::size_t i = 0; i < result.size(); ++i)
-                    result[i] = lerp(left[i], right[i]);
-                return result;
+    auto& value = sample.value;
+    if (property == MotionProperty::Opacity && blend == MotionBlend::Replace)
+        value = std::clamp(std::get<double>(value), 0., 1.);
+    if (auto* color = std::get_if<compiled::MaterialColorValue>(&value)) {
+        color->r = std::clamp(color->r, 0., 1.);
+        color->g = std::clamp(color->g, 0., 1.);
+        color->b = std::clamp(color->b, 0., 1.);
+        color->a = std::clamp(color->a, 0., 1.);
+    }
+    if (auto* rotation = std::get_if<Quaternion>(&value))
+        *rotation = slerp(*rotation, *rotation, 0);
+    if (!finite_value(value))
+        return LeafSample::failure(twink::ErrorCode::NonFiniteValue);
+    if (property == MotionProperty::Scale &&
+        !local_matrix(Transform{.scale = std::get<Vec3>(value)}))
+        return LeafSample::failure(twink::ErrorCode::InvalidArgument);
+    return LeafSample::present(std::move(sample));
+}
+
+template<class T>
+twink::Result<LeafDefinition> prepare_keyframes(const ScheduledChannel& channel, MotionBlend blend)
+{
+    const auto duration = authored_duration(channel.end - channel.start);
+    twink::KeyframeTrackBuilder<T, MotionInterpolation> builder;
+    builder.set_duration(duration);
+    builder.set_discrete_mode(twink::DiscreteMode::LeftContinuous);
+    for (const auto& frame : channel.frames->frames)
+        builder.keys().push_back({authored_time(frame.time_ms), std::get<T>(frame.value),
+                                  std::is_same_v<T, bool> ? twink::KeyframeSegment::Step
+                                                          : twink::KeyframeSegment::Linear,
+                                  to_twink_easing(frame.easing)});
+    auto prepared = builder.build();
+    if (!prepared)
+        return twink::Result<LeafDefinition>::err(prepared.error());
+    return twink::make_procedural<MotionChannelSample>(
+        duration, [keys = std::move(prepared).value(), duration,
+                   property = channel.channel.property, blend](twink::Time time) noexcept {
+            if constexpr (std::is_same_v<T, bool>) {
+                // Twink's last key is exact; NovelTea's final *segment* endpoint is exact.
+                // A final key before that endpoint still has interior step semantics.
+                const auto& frames = keys.keys();
+                if (frames.size() > 1 && time == frames.back().time && time != duration.as_time())
+                    return LeafSample::present({MotionValue((frames.end() - 2)->value)});
             }
-        },
-        a);
+            auto sampled = keys.sample(time);
+            if (sampled.is_error())
+                return LeafSample::failure(sampled.error());
+            if (sampled.is_absent())
+                return LeafSample::absent();
+            return checked_sample({MotionValue(std::move(sampled).value())}, property, blend);
+        });
 }
 
-MotionValue sample_frames(const MotionKeyframes& channel, double time)
+twink::Result<LeafDefinition> prepare_leaf(const ScheduledChannel& channel, MotionBlend blend)
 {
-    const auto& frames = channel.frames;
-    const auto right =
-        std::lower_bound(frames.begin(), frames.end(), time,
-                         [](const MotionKeyframe& frame, double t) { return frame.time_ms < t; });
-    if (right == frames.begin())
-        return right->value;
-    if (right == frames.end())
-        return frames.back().value;
-    if (std::holds_alternative<bool>(right->value))
-        return (right - 1)->value; // Left-continuous at internal keyframe boundaries.
-    if (time == right->time_ms)
-        return right->value;
-    const auto& left = *(right - 1);
-    const auto fraction = (time - left.time_ms) / (right->time_ms - left.time_ms);
-    return interpolate(left.value, right->value, evaluate_motion_easing(left.easing, fraction));
+    if (channel.frames)
+        return std::visit(
+            [&](const auto& value) {
+                return prepare_keyframes<std::decay_t<decltype(value)>>(channel, blend);
+            },
+            channel.frames->frames.front().value);
+    const auto& oscillator = *channel.oscillation;
+    const auto duration = authored_duration(channel.end - channel.start);
+    auto sine = twink::make_sine(0., oscillator.amplitude, authored_duration(oscillator.period_ms),
+                                 authored_time(oscillator.phase_offset_ms), duration);
+    if (!sine)
+        return twink::Result<LeafDefinition>::err(sine.error());
+    return twink::make_procedural<MotionChannelSample>(
+        duration, [sine = std::move(sine).value(), kind = oscillator.kind, space = oscillator.space,
+                   property = channel.channel.property, blend](twink::Time time) noexcept {
+            const auto sampled = sine.sample(time);
+            if (sampled.is_error())
+                return LeafSample::failure(sampled.error());
+            if (sampled.is_absent())
+                return LeafSample::absent();
+            const auto amount = static_cast<float>(sampled.value());
+            Vec3 value{};
+            switch (kind) {
+            case MotionOscillationKind::Horizontal:
+                value.x = amount;
+                break;
+            case MotionOscillationKind::Vertical:
+                value.y = amount;
+                break;
+            case MotionOscillationKind::Scale:
+                value = {1 + amount, 1 + amount, 1};
+                break;
+            }
+            return checked_sample({value, space}, property, blend);
+        });
 }
 
-MotionChannelSample sample_channel(const ScheduledChannel& channel, double phase, MotionBlend blend)
+twink::Result<twink::Time> mapped_time(double time_ms, double rate, std::int64_t duration_ms,
+                                       MotionTrackLoop loop)
 {
-    const double time = std::clamp(phase - channel.start, 0., double(channel.end - channel.start));
-    if (channel.frames) {
-        auto value = sample_frames(*channel.frames, time);
-        // The terminal value is exact even for a left-continuous visibility channel.
-        if (time == channel.end - channel.start)
-            value = channel.frames->frames.back().value;
-        if (channel.channel.property == MotionProperty::Opacity && blend == MotionBlend::Replace)
-            value = std::clamp(std::get<double>(value), 0., 1.);
-        if (auto* color = std::get_if<compiled::MaterialColorValue>(&value)) {
-            color->r = std::clamp(color->r, 0., 1.);
-            color->g = std::clamp(color->g, 0., 1.);
-            color->b = std::clamp(color->b, 0., 1.);
-            color->a = std::clamp(color->a, 0., 1.);
-        }
-        if (auto* rotation = std::get_if<Quaternion>(&value))
-            *rotation = slerp(*rotation, *rotation, 0);
-        return {value};
+    using namespace twink::evaluation;
+    double elapsed = std::max(time_ms, 0.);
+    if (loop == MotionTrackLoop::Once)
+        elapsed = std::min(elapsed, static_cast<double>(max_motion_time_ms));
+    double scaled = elapsed * rate;
+    if (!std::isfinite(scaled))
+        return twink::Result<twink::Time>::err(twink::ErrorCode::TimeOverflow);
+    const auto duration = authored_duration(duration_ms);
+    // Preserve the full authored double rate domain, including rates below Q31.32.
+    // Long-running loops may have an unrepresentable transport but a bounded phase.
+    // On Web, long double has double precision. Reduce large loop transports
+    // before converting when integer nanoseconds are no longer exactly representable.
+    constexpr double max_exact_ns_as_double_ms = 9'007'199'254.740992;
+    if (loop != MotionTrackLoop::Once && scaled >= max_exact_ns_as_double_ms) {
+        const double period =
+            static_cast<double>(duration_ms) * (loop == MotionTrackLoop::PingPong ? 2. : 1.);
+        scaled = std::fmod(scaled, period);
     }
-    const auto& oscillation = *channel.oscillation;
-    const auto angle = std::fmod(time + oscillation.phase_offset_ms, oscillation.period_ms) /
-                       oscillation.period_ms * 2 * pi;
-    const auto amount = static_cast<float>(oscillation.amplitude * std::sin(angle));
-    Vec3 value{};
-    switch (oscillation.kind) {
-    case MotionOscillationKind::Horizontal:
-        value.x = amount;
-        break;
-    case MotionOscillationKind::Vertical:
-        value.y = amount;
-        break;
-    case MotionOscillationKind::Scale:
-        value = {1 + amount, 1 + amount, 1};
-        break;
-    }
-    return {value, oscillation.space};
+    auto coordinate = twink::Time::from_chrono(std::chrono::duration<double, std::milli>(scaled));
+    if (!coordinate)
+        return twink::Result<twink::Time>::err(coordinate.error());
+    const PlaybackPolicy policy{.end = duration.as_time(),
+                                .iterations = loop == MotionTrackLoop::Once ? 1u : 0u,
+                                .loop = loop == MotionTrackLoop::PingPong ? LoopMode::PingPong
+                                                                          : LoopMode::Repeat};
+    auto mapped =
+        map_playback(policy, {coordinate.value()}, Direction::Forward, Direction::Forward);
+    if (!mapped)
+        return twink::Result<twink::Time>::err(mapped.error());
+    return twink::Result<twink::Time>::ok(mapped.value().local_time);
 }
 
 } // namespace
@@ -494,23 +505,7 @@ double evaluate_motion_easing(const MotionEasing& easing, double fraction)
 {
     if (!valid_motion_easing(easing) || !std::isfinite(fraction))
         return std::numeric_limits<double>::quiet_NaN();
-    fraction = std::clamp(fraction, 0., 1.);
-    if (const auto* preset = std::get_if<MotionEasingPreset>(&easing))
-        return preset_easing(*preset, static_cast<float>(fraction));
-    if (fraction == 0 || fraction == 1)
-        return fraction;
-    const auto& b = std::get<MotionBezier>(easing);
-    double lo = 0, hi = 1;
-    // x is monotone on the permitted control-point domain. Bisection also
-    // handles flat tangents without division by a near-zero derivative.
-    for (int i = 0; i < 52; ++i) {
-        const auto mid = (lo + hi) / 2;
-        if (bezier_component(mid, b.x1, b.x2) < fraction)
-            lo = mid;
-        else
-            hi = mid;
-    }
-    return bezier_component((lo + hi) / 2, b.y1, b.y2);
+    return to_twink_easing(easing).evaluate(std::clamp(fraction, 0., 1.));
 }
 
 Result<void, Diagnostics> validate_motion_track(const MotionTrack& track)
@@ -584,46 +579,160 @@ Result<MotionValue, Diagnostics> blend_motion_value(MotionProperty property,
     return R::success(std::move(value));
 }
 
+struct PreparedMotionTrack::Definition {
+    twink::Timeline timeline;
+    std::map<MotionChannel, twink::ChannelHandle<MotionChannelSample>> channels;
+    MotionBlend blend;
+    MotionTrackLoop loop;
+    double rate;
+    std::int64_t duration_ms;
+    std::vector<MotionMarker> markers;
+    // Earlier invalid terminal holds still fail even when a later writer wins.
+    std::optional<twink::Time> first_invalid_hold;
+};
+
+struct PreparedMotionTrack::Scratch {
+    twink::EvaluationBuffer buffer;
+    std::vector<MotionTrackContribution> channels;
+    twink::MarkerCrossings crossings{32};
+};
+
+PreparedMotionTrack::PreparedMotionTrack() = default;
+PreparedMotionTrack::~PreparedMotionTrack() = default;
+PreparedMotionTrack::PreparedMotionTrack(const PreparedMotionTrack& other)
+    : m_definition(other.m_definition)
+{
+}
+PreparedMotionTrack& PreparedMotionTrack::operator=(const PreparedMotionTrack& other)
+{
+    if (this != &other && m_definition != other.m_definition) {
+        m_definition = other.m_definition;
+        m_scratch.reset();
+    }
+    return *this;
+}
+PreparedMotionTrack::PreparedMotionTrack(PreparedMotionTrack&&) noexcept = default;
+PreparedMotionTrack& PreparedMotionTrack::operator=(PreparedMotionTrack&&) noexcept = default;
+PreparedMotionTrack::operator bool() const noexcept { return bool(m_definition); }
+
+Result<PreparedMotionTrack, Diagnostics> prepare_motion_track(const MotionTrack& track)
+{
+    using R = Result<PreparedMotionTrack, Diagnostics>;
+    auto schedule = schedule_track(track);
+    if (!schedule.errors.empty())
+        return R::failure(std::move(schedule.errors));
+    auto definition = std::make_shared<PreparedMotionTrack::Definition>();
+    definition->blend = track.blend;
+    definition->loop = track.loop;
+    definition->rate = track.playback_rate;
+    definition->duration_ms = track.duration_ms;
+    definition->markers = track.markers;
+    const auto failed = [](const twink::Error& error) {
+        return R::failure({{"motion.preparation_failed", error.message}});
+    };
+    twink::TimelineBuilder builder;
+    builder.set_duration(authored_duration(track.duration_ms));
+    std::map<MotionChannel, std::size_t> ids;
+    for (const auto& channel : schedule.channels) {
+        const auto [id, _] = ids.try_emplace(channel.channel, ids.size());
+        auto leaf = prepare_leaf(channel, track.blend);
+        if (!leaf)
+            return failed(leaf.error());
+        if (leaf.value().sample(authored_time(channel.end - channel.start)).is_error()) {
+            const auto end = authored_time(channel.end);
+            if (!definition->first_invalid_hold || end < *definition->first_invalid_hold)
+                definition->first_invalid_hold = end;
+        }
+        auto added = builder.add(twink::ChannelId::compact(id->second),
+                                 authored_time(channel.start), std::move(leaf).value());
+        if (!added)
+            return failed(added.error());
+    }
+    for (std::size_t i = 0; i < track.markers.size(); ++i) {
+        const auto& marker = track.markers[i];
+        if ((!marker.signal || marker.signal->empty()) && !marker.composition_signal)
+            continue;
+        auto added = builder.add_marker(twink::Marker::with_payload(
+            authored_time(marker.time_ms), twink::MarkerId::compact(i), i));
+        if (!added)
+            return failed(added.error());
+    }
+    auto timeline = builder.build();
+    if (!timeline)
+        return failed(timeline.error());
+    definition->timeline = std::move(timeline).value();
+    for (const auto& [channel, id] : ids) {
+        auto handle =
+            definition->timeline.channel<MotionChannelSample>(twink::ChannelId::compact(id));
+        if (!handle)
+            return failed(handle.error());
+        definition->channels.emplace(channel, handle.value());
+    }
+    PreparedMotionTrack result;
+    result.m_definition = std::move(definition);
+    return R::success(std::move(result));
+}
+
+Result<MotionTrackSampleView, Diagnostics> PreparedMotionTrack::sample_at(double time_ms) const
+{
+    using R = Result<MotionTrackSampleView, Diagnostics>;
+    if (!m_definition)
+        return R::failure({{"motion.invalid_track", "Motion Track is not prepared"}});
+    if (!std::isfinite(time_ms))
+        return R::failure({{"motion.invalid_time", "Motion Track evaluation time must be finite"}});
+    const auto& definition = *m_definition;
+    auto phase = mapped_time(time_ms, definition.rate, definition.duration_ms, definition.loop);
+    if (!phase)
+        return R::failure(
+            {{"motion.invalid_time", "Motion Track evaluation time exceeds its range"}});
+    if (definition.first_invalid_hold && phase.value() >= *definition.first_invalid_hold)
+        return R::failure(
+            {{"spatial.invalid_transform", "Motion Track produced an invalid channel value"}});
+    if (!m_scratch)
+        m_scratch = std::make_unique<Scratch>();
+    if (!m_scratch->buffer.valid()) {
+        auto buffer = twink::EvaluationBuffer::create(definition.timeline.output_layout());
+        if (!buffer)
+            return R::failure({{"motion.preparation_failed", buffer.error().message}});
+        m_scratch->buffer = std::move(buffer).value();
+        m_scratch->channels.reserve(definition.channels.size());
+    }
+    auto& scratch = *m_scratch;
+    auto evaluated = definition.timeline.evaluate(phase.value(), scratch.buffer);
+    if (!evaluated)
+        return R::failure(
+            {{"spatial.invalid_transform", "Motion Track produced an invalid channel value"}});
+    // The bulk buffer has already committed atomically; reuse storage even when
+    // a seek changes which channels are present.
+    scratch.channels.clear();
+    for (const auto& [channel, handle] : definition.channels) {
+        const auto value = scratch.buffer.read(handle);
+        if (value.is_error()) {
+            scratch.channels.clear();
+            return R::failure({{"motion.evaluation_failed", value.error().message}});
+        }
+        if (value.is_present())
+            scratch.channels.push_back({&channel, value.value()});
+    }
+    return R::success({definition.blend, scratch.channels});
+}
+
 Result<MotionTrackSample, Diagnostics> evaluate_motion_track_at(const MotionTrack& track,
                                                                 double time_ms)
 {
+    using R = Result<MotionTrackSample, Diagnostics>;
     if (!std::isfinite(time_ms))
-        return Result<MotionTrackSample, Diagnostics>::failure(
-            {{"motion.invalid_time", "Motion Track evaluation time must be finite"}});
-    auto schedule = schedule_track(track);
-    if (!schedule.errors.empty())
-        return Result<MotionTrackSample, Diagnostics>::failure(std::move(schedule.errors));
-    const double clamped = time_ms < 0.0 ? 0.0 : time_ms;
-    const double duration = static_cast<double>(track.duration_ms);
-    double phase = 0.0;
-    switch (track.loop) {
-    case MotionTrackLoop::Once:
-        phase = std::min(std::min(clamped, static_cast<double>(max_motion_time_ms)) *
-                             track.playback_rate,
-                         duration);
-        break;
-    case MotionTrackLoop::Loop:
-        phase = std::fmod(clamped * track.playback_rate, duration);
-        break;
-    case MotionTrackLoop::PingPong:
-        phase = std::fmod(clamped * track.playback_rate, 2 * duration);
-        if (phase > duration)
-            phase = 2 * duration - phase;
-        break;
-    }
-    std::stable_sort(schedule.channels.begin(), schedule.channels.end(),
-                     [](const auto& a, const auto& b) { return a.start < b.start; });
-    MotionTrackSample sample{track.blend, {}};
-    for (const auto& channel : schedule.channels) {
-        if (phase < channel.start)
-            continue;
-        auto value = sample_channel(channel, phase, track.blend);
-        if (!finite_value(value.value) || !valid_channel_value(channel.channel, value.value))
-            return Result<MotionTrackSample, Diagnostics>::failure(
-                {{"spatial.invalid_transform", "Motion Track produced an invalid channel value"}});
-        sample.channels.insert_or_assign(channel.channel, std::move(value));
-    }
-    return Result<MotionTrackSample, Diagnostics>::success(std::move(sample));
+        return R::failure({{"motion.invalid_time", "Motion Track evaluation time must be finite"}});
+    auto prepared = prepare_motion_track(track);
+    if (!prepared)
+        return R::failure(std::move(prepared).error());
+    auto sample = prepared.value().sample_at(time_ms);
+    if (!sample)
+        return R::failure(std::move(sample).error());
+    MotionTrackSample owned{sample.value().blend, {}};
+    for (const auto& [channel, contribution] : sample.value().channels)
+        owned.channels.emplace(*channel, contribution);
+    return R::success(std::move(owned));
 }
 
 Result<MotionTrackSample, Diagnostics> evaluate_motion_track(const MotionTrack& track,
@@ -641,28 +750,48 @@ bool motion_track_has_routable_markers(const MotionTrack& track) noexcept
     });
 }
 
+Result<std::vector<MotionMarkerCrossing>, Diagnostics>
+PreparedMotionTrack::marker_crossings(std::int64_t previous_ms, std::int64_t current_ms,
+                                      bool include_start) const
+{
+    using R = Result<std::vector<MotionMarkerCrossing>, Diagnostics>;
+    std::vector<MotionMarkerCrossing> crossings;
+    if (!m_definition)
+        return R::failure({{"motion.invalid_track", "Motion Track is not prepared"}});
+    if (current_ms < 0 || (!include_start && previous_ms >= current_ms))
+        return R::success({});
+    const auto& definition = *m_definition;
+    // The finite causal caller uses authored integer time, not loop transport time.
+    // Clamp the query to the authored extent before canonical conversion.
+    const auto from =
+        include_start
+            ? twink::Time::from_nanoseconds(-1)
+            : authored_time(std::clamp(previous_ms, std::int64_t{-1}, definition.duration_ms));
+    const auto to = authored_time(std::min(current_ms, definition.duration_ms));
+    if (!m_scratch)
+        m_scratch = std::make_unique<Scratch>();
+    auto& buffer = m_scratch->crossings;
+    const auto result = definition.timeline.marker_track().crossings(from, to, buffer);
+    if (!result)
+        return R::failure({{"motion.marker_crossing_failed", result.error().message}});
+    crossings.reserve(buffer.size());
+    for (std::size_t i = 0; i < buffer.size(); ++i) {
+        const auto index = *buffer.at(i)->payload<std::size_t>();
+        crossings.push_back({index, definition.markers[index]});
+    }
+    return R::success(std::move(crossings));
+}
+
 std::vector<MotionMarkerCrossing> collect_motion_marker_crossings(const MotionTrack& track,
                                                                   std::int64_t previous_ms,
                                                                   std::int64_t current_ms,
                                                                   bool include_start)
 {
-    std::vector<MotionMarkerCrossing> crossings;
-    for (std::size_t index = 0; index < track.markers.size(); ++index) {
-        const auto& marker = track.markers[index];
-        if ((!marker.signal || marker.signal->empty()) && !marker.composition_signal)
-            continue;
-        const bool in_window = include_start
-                                   ? (marker.time_ms >= 0 && marker.time_ms <= current_ms)
-                                   : (marker.time_ms > previous_ms && marker.time_ms <= current_ms);
-        if (in_window)
-            crossings.push_back({index, marker});
-    }
-    std::stable_sort(crossings.begin(), crossings.end(),
-                     [](const MotionMarkerCrossing& left, const MotionMarkerCrossing& right) {
-                         return std::pair{left.marker.time_ms, left.authored_index} <
-                                std::pair{right.marker.time_ms, right.authored_index};
-                     });
-    return crossings;
+    auto prepared = prepare_motion_track(track);
+    if (!prepared)
+        return {};
+    auto crossings = prepared.value().marker_crossings(previous_ms, current_ms, include_start);
+    return crossings ? std::move(crossings).value() : std::vector<MotionMarkerCrossing>{};
 }
 
 } // namespace noveltea::core

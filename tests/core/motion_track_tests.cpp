@@ -349,6 +349,121 @@ TEST_CASE("Finite Motion marker queries preserve authored ties and forward-only 
     CHECK(collect_motion_marker_crossings(motion, 100, 0, false).empty());
 }
 
+TEST_CASE("Prepared Motion definitions isolate instances and survive authored edits",
+          "[motion-track]")
+{
+    std::vector<StageNodePath> targets;
+    for (int i = 0; i < 64; ++i)
+        targets.push_back({StageNodeId::create("target-" + std::to_string(i)).value()});
+    auto motion = track({163, MotionStagger{1, {translation(100, 0, 10)}, targets}});
+    auto prepared = prepare_motion_track(motion);
+    REQUIRE(prepared);
+    std::vector<PreparedMotionTrack> instances(64, prepared.value());
+    auto late = instances.front().sample_at(163);
+    REQUIRE(late);
+    REQUIRE(late.value().channels.size() == 64);
+    const auto* storage = late.value().channels.data();
+    for (auto& instance : instances) {
+        auto early = instance.sample_at(0);
+        REQUIRE(early);
+        REQUIRE(early.value().channels.size() == 1);
+        CHECK(std::get<Vec3>(early.value().channels.front().sample.value).x == 0);
+    }
+    auto repeated = instances.front().sample_at(163);
+    REQUIRE(repeated);
+    CHECK(repeated.value().channels.data() == storage);
+    REQUIRE(repeated.value().channels.size() == 64);
+    for (const auto& entry : repeated.value().channels)
+        CHECK(std::get<Vec3>(entry.sample.value).x == 10);
+    motion = track(translation(100, 0, 50));
+    auto rebuilt = prepare_motion_track(motion);
+    REQUIRE(rebuilt);
+    auto changed = rebuilt.value().sample_at(100);
+    REQUIRE(changed);
+    REQUIRE(changed.value().channels.size() == 1);
+    CHECK(std::get<Vec3>(changed.value().channels.front().sample.value).x == 50);
+    CHECK(instances.back().sample_at(163).value().channels.size() == 64);
+}
+
+TEST_CASE("Prepared Motion samples use checked canonical time and recover after invalid seeks",
+          "[motion-track]")
+{
+    const MotionChannel opacity{{}, MotionProperty::Opacity, {}};
+    auto motion = track({100, MotionKeyframes{opacity, {{0, 0.}, {100, 1.}}}});
+    auto prepared = prepare_motion_track(motion);
+    REQUIRE(prepared);
+    auto& evaluator = prepared.value();
+    const auto at = [&](double time) {
+        const auto sample = evaluator.sample_at(time);
+        REQUIRE(sample);
+        return std::get<double>(sample.value().channels.front().sample.value);
+    };
+    CHECK(at(12.1250004) == at(12.125));
+    CHECK(at(12.125002) > at(12.125));
+    CHECK(at(-1) == 0);
+    CHECK_FALSE(evaluator.sample_at(std::numeric_limits<double>::quiet_NaN()));
+    CHECK(at(100) == 1);
+    motion.loop = MotionTrackLoop::Loop;
+    motion.playback_rate = 2;
+    auto looping = prepare_motion_track(motion);
+    REQUIRE(looping);
+    const auto overflow = looping.value().sample_at(std::numeric_limits<double>::max());
+    REQUIRE_FALSE(overflow);
+    CHECK(overflow.error().front().code == "motion.invalid_time");
+    auto large = looping.value().sample_at(1e13 + 25);
+    REQUIRE(large);
+    CHECK(std::get<double>(large.value().channels.front().sample.value) == Approx(.5));
+}
+
+TEST_CASE("Prepared Motion rejects invalid samples without exposing partial contributions",
+          "[motion-track]")
+{
+    const MotionChannel scale{{}, MotionProperty::Scale, {}};
+    const MotionSegment scale_leaf{
+        100, MotionKeyframes{scale, {{0, Vec3{1, 1, 1}}, {100, Vec3{-1, 1, 1}}}}};
+    auto motion = track({100, MotionParallel{{translation(100, 0, 10), scale_leaf}}});
+    auto prepared = prepare_motion_track(motion);
+    REQUIRE(prepared);
+    REQUIRE(prepared.value().sample_at(25));
+    auto invalid = prepared.value().sample_at(50);
+    REQUIRE_FALSE(invalid);
+    CHECK(invalid.error().front().code == "spatial.invalid_transform");
+    auto recovered = prepared.value().sample_at(75);
+    REQUIRE(recovered);
+    CHECK(recovered.value().channels.size() == 2);
+
+    // The old evaluator validated held contributions before selecting the later
+    // writer, so an invalid oscillator terminal cannot be masked by precedence.
+    auto hold = track(
+        {200,
+         MotionSequence{{{100, MotionOscillate{{}, MotionOscillationKind::Horizontal, 1e100, 400}},
+                         translation(100, 0, 10)}}});
+    auto held = prepare_motion_track(hold);
+    REQUIRE(held);
+    REQUIRE(held.value().sample_at(0));
+    CHECK_FALSE(held.value().sample_at(150));
+    CHECK(held.value().sample_at(0));
+}
+
+TEST_CASE("Prepared marker crossings retain all markers at the authored capacity", "[motion-track]")
+{
+    auto motion = track(translation(100, 0, 1));
+    for (int i = 0; i < 32; ++i)
+        motion.markers.push_back({50, "marker-" + std::to_string(i), {}, "signal"});
+    auto prepared = prepare_motion_track(motion);
+    REQUIRE(prepared);
+    auto crossings = prepared.value().marker_crossings(0, 100, true);
+    REQUIRE(crossings);
+    REQUIRE(crossings.value().size() == 32);
+    for (std::size_t i = 0; i < crossings.value().size(); ++i)
+        CHECK(crossings.value()[i].authored_index == i);
+    auto empty = prepared.value().marker_crossings(100, 0, false);
+    REQUIRE(empty);
+    CHECK(empty.value().empty());
+    motion.markers.push_back({50, "overflow", {}, "signal"});
+    CHECK_FALSE(prepare_motion_track(motion));
+}
+
 TEST_CASE("Motion additive numeric channels compose offsets before opacity clamping",
           "[motion-track]")
 {

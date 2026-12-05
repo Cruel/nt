@@ -388,10 +388,11 @@ void apply_commit_source_desired(const core::MountedStage& current_stage,
                                  const RealizedStageFrame* source_frame,
                                  core::StageOccurrenceId binding_node,
                                  core::MotionTrackRefKind track_kind,
-                                 const core::MotionTrackSample& sample,
+                                 const core::MotionTrackSampleView& sample,
                                  core::StageDesiredState& effective_desired)
 {
-    for (const auto& [channel, ch_sample] : sample.channels) {
+    for (const auto& [channel_ptr, ch_sample] : sample.channels) {
+        const auto& channel = *channel_ptr;
         if (ch_sample.space != core::MotionSpace::Local)
             continue;
         if (channel.property != core::MotionProperty::Position &&
@@ -707,7 +708,7 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
                                "Finite stage-motion requires a once-mode Motion Track")};
                 return std::nullopt;
             }
-            auto checked = core::validate_motion_track(value.track);
+            auto checked = core::prepare_motion_track(value.track);
             if (!checked) {
                 preparation_failure = std::move(checked).error();
                 return std::nullopt;
@@ -723,7 +724,9 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
                                          value.persistence,
                                          0,
                                          false,
-                                         {}};
+                                         {},
+                                         {},
+                                         std::move(checked).value()};
                 for (std::size_t index = 0; index < value.track.markers.size(); ++index) {
                     const auto& marker = value.track.markers[index];
                     if (!marker.composition_signal)
@@ -794,6 +797,13 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
             }
         }
     }
+    std::vector<core::MotionMarkerCrossing> start_markers;
+    if (auto* motion = std::get_if<StageMotionEffect>(&*effect)) {
+        auto crossings = motion->prepared.marker_crossings(0, 0, true);
+        if (!crossings)
+            return Result::failure(std::move(crossings).error());
+        start_markers = std::move(crossings).value();
+    }
     const auto started =
         clock(common.clock)
             .start_scalar(
@@ -831,7 +841,7 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
     m_active.push_back(
         {delivery.metadata, common, std::move(domain), std::move(*effect), started.value()});
     emit_cues(m_active.back(), 0);
-    emit_motion_markers(m_active.back(), 0, true);
+    publish_motion_markers(m_active.back(), 0, start_markers);
     update_whole_stage();
     acknowledge(delivery.metadata, core::BackendOperationRunning{});
     return Result::success();
@@ -858,7 +868,16 @@ void StageTransitionBackend::advance(const core::RuntimeClockUpdate& clocks)
                                   static_cast<double>(stage_motion->track.duration_ms) *
                                   sample->value)),
                               0, stage_motion->track.duration_ms);
-                emit_motion_markers(*it, current_ms, !stage_motion->started_emitted);
+                if (auto failure =
+                        emit_motion_markers(*it, current_ms, !stage_motion->started_emitted)) {
+                    const auto metadata = it->metadata;
+                    (void)clock(it->common.clock).cancel(it->tween);
+                    acknowledge(metadata, core::BackendOperationFailed{
+                                              core::PresentationFailureDomain::WorldPresentation,
+                                              std::move(*failure)});
+                    it = m_active.erase(it);
+                    continue;
+                }
             }
             if (auto* motion = std::get_if<PreparedStageMotion>(&it->effect)) {
                 const auto elapsed =
@@ -916,8 +935,12 @@ void StageTransitionBackend::skip_operation(core::PresentationOperationRef opera
         m_active, [&](const auto& active) { return active.metadata.operation == operation; });
     if (found != m_active.end()) {
         if (auto* stage_motion = std::get_if<StageMotionEffect>(&found->effect)) {
-            emit_motion_markers(*found, stage_motion->track.duration_ms,
-                                !stage_motion->started_emitted);
+            if (auto failure = emit_motion_markers(*found, stage_motion->track.duration_ms,
+                                                   !stage_motion->started_emitted)) {
+                acknowledge(found->metadata, core::BackendOperationFailed{
+                                                 core::PresentationFailureDomain::WorldPresentation,
+                                                 std::move(*failure)});
+            }
         }
         (void)clock(found->common.clock).cancel(found->tween);
         m_active.erase(found);
@@ -964,14 +987,26 @@ std::vector<StageMotionMarkerCrossing> StageTransitionBackend::take_motion_marke
 {
     return std::exchange(m_motion_markers, {});
 }
-void StageTransitionBackend::emit_motion_markers(Active& active, std::int64_t current_ms,
-                                                 bool include_start)
+std::optional<core::Diagnostic> StageTransitionBackend::emit_motion_markers(Active& active,
+                                                                            std::int64_t current_ms,
+                                                                            bool include_start)
+{
+    auto* stage_motion = std::get_if<StageMotionEffect>(&active.effect);
+    if (!stage_motion)
+        return std::nullopt;
+    auto crossings = stage_motion->prepared.marker_crossings(stage_motion->last_sample_ms,
+                                                             current_ms, include_start);
+    if (!crossings)
+        return std::move(crossings).error().front();
+    publish_motion_markers(active, current_ms, crossings.value());
+    return std::nullopt;
+}
+void StageTransitionBackend::publish_motion_markers(
+    Active& active, std::int64_t current_ms, std::span<const core::MotionMarkerCrossing> crossings)
 {
     auto* stage_motion = std::get_if<StageMotionEffect>(&active.effect);
     if (!stage_motion)
         return;
-    const auto crossings = core::collect_motion_marker_crossings(
-        stage_motion->track, stage_motion->last_sample_ms, current_ms, include_start);
     for (const auto& crossing : crossings) {
         if (!stage_motion->emitted_markers.insert(crossing.authored_index).second)
             continue;
@@ -1208,7 +1243,7 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                 const double time_ms = (static_cast<double>(stage_motion->track.duration_ms) /
                                         stage_motion->track.playback_rate) *
                                        static_cast<double>(progress(active));
-                auto evaluated = core::evaluate_motion_track_at(stage_motion->track, time_ms);
+                auto evaluated = stage_motion->prepared.sample_at(time_ms);
                 if (!evaluated)
                     return core::Result<bool, core::Diagnostics>::failure(
                         std::move(evaluated).error());

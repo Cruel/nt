@@ -166,6 +166,7 @@ struct RealizedStageFrame {
         core::MotionTrack track;
         core::MotionTrackRefKind track_kind = core::MotionTrackRefKind::Record;
         std::optional<std::chrono::microseconds> started_at = std::nullopt;
+        core::PreparedMotionTrack prepared;
     };
     std::map<core::StageOccurrenceId, AmbientMotion> ambient_motions = {};
     StageMotionNodeSamples ambient_samples = {};

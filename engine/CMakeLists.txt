@@ -27,7 +27,7 @@ endfunction()
 noveltea_module_sources(NOVELTEA_DOMAIN_FILES noveltea_domain)
 add_library(noveltea_domain STATIC ${NOVELTEA_DOMAIN_FILES})
 noveltea_configure_internal_module(noveltea_domain)
-target_link_libraries(noveltea_domain PRIVATE twink::math)
+target_link_libraries(noveltea_domain PRIVATE twink::math twink::evaluation)
 
 find_package(nlohmann_json CONFIG QUIET)
 if(NOT TARGET nlohmann_json::nlohmann_json)

@@ -89,7 +89,7 @@ std::optional<core::StageOccurrenceId> resolve_motion_target_occurrence(
 void accumulate_motion_track_sample(const core::MountedStage& stage,
                                     core::StageOccurrenceId binding_node,
                                     core::MotionTrackRefKind track_kind,
-                                    const core::MotionTrackSample& sample, bool as_finite,
+                                    const core::MotionTrackSampleView& sample, bool as_finite,
                                     StageMotionNodeSamples& out);
 core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realized,
                                                      const core::MountedStage& stage,
