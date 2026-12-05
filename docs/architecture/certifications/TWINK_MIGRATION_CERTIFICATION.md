@@ -226,18 +226,126 @@ proof that the first failure was caused by contention. Retain both logs.
 These runs use the rebuilt Web preview at `2eb80a83a`; they do not establish
 a matched authored Motion Track pose across every surface.
 
+## Continued certification: exported pose, authoring and reactive profile
+
+Witness commit `f07d13709e982c02a74d5ca9d36086cbed694359` changes tests and
+certification tooling only, leaving the production source at the certified
+pin and portability correction above. All six native suites were rebuilt
+and rerun after that correction (651 cases, 45,948 assertions), with
+`cxx-policy` and pinned formatting passing. The explicitly selected package
+certificate adds 193 assertions. The newly rebuilt native authoring addon,
+editor typecheck and expanded `motion-track-native-roundtrip.test.tsx` pass.
+The round-trip exports before edits, replays the actual undo/redo command
+patches through native authority, checks intermediate undo and redone native
+preparations, saves each owner, reloads/fmts/validates, then compares changed
+package checksums and bytes with the original and identical repeated exports.
+This demonstrates native source/cache invalidation; it does not instrument
+every internal cache entry. React act warnings remain non-failing.
+
+The optional `b-motion` variant derives a temporary authored Project from
+Spatial Reference B without modifying the tracked fixture. One standalone
+linear once Motion Track moves a Stage marker and a Composition marker from
+`[300, 200, 0]` to `[1500, 200, 0]` in 1000 ms; the Composition mount adds
+400 to y. The native CLI compiles and exports the exact binding and frames.
+The hidden native package certificate explicitly reads that exported `game`,
+decodes it through the production content codec and compares pure domain
+evaluation with both occurrence-local live Stage samples (0, 250, 500,
+750, 1000, 1500 ms) and reverse/repeated fixed-time scrubs. No native marker
+dispatch or publication-generation change is allowed during scrubbing. The
+actual Debug player reaches the held endpoint in its 120-frame fixed-delta
+smoke, with both white marker pixel regions passing and no stale initial
+pose. The optimized Electron/WASM Stage and standalone Composition previews
+read the same exported compiled track and white asset, verify seven
+non-monotonic timestamps, and reject white pixels at all other sampled
+positions. Only the player's held endpoint is pixel-checked; its precise
+intermediate pose is witnessed in the native live realization test.
+
+Reproduce on Linux from the root, using a fresh output directory for package
+creation. The normal Catch2 discovery excludes the explicit package test.
+
+```sh
+o="$PWD/build/reports/issue704/motion-reference"
+python3 scripts/spatial-reference-fixtures.py package --output "$o" --fixture b-motion \
+  --cli build/cli/linux/noveltea
+python3 scripts/spatial-reference-fixtures.py readback --output "$o" --fixture b-motion
+xvfb-run -a python3 scripts/spatial-reference-fixtures.py capture --output "$o" \
+  --fixture b-motion --player build/linux-debug/apps/player/noveltea-player
+python3 scripts/spatial-reference-fixtures.py verify --output "$o" --fixture b-motion
+NOVELTEA_MOTION_CERT_GAME="$o/b-motion/compiled/game" \
+  build/linux-debug/tests/noveltea_render_backend_tests '[.motion-package-certification]'
+xvfb-run -a pnpm -C editor exec electron scripts/certify-stage-transform-delta.cjs \
+  "$PWD/build/web-editor-preview/apps/editor_preview" "$o/b-motion/compiled" --motion-pose-only
+node editor/scripts/build-native-authoring-addon.mjs --addon-only
+NOVELTEA_AUTHORING_NODE_ADDON="$PWD/build/native-authoring-host/noveltea-authoring-node.node" \
+NOVELTEA_CLI_PATH="$PWD/build/cli/linux/noveltea" \
+  pnpm -C editor test src/renderer/test/motion-track-native-roundtrip.test.tsx
+```
+
+The real Web Debug player rebuilt with the certified pin, all three Twink
+components and `cxx-dependency-policy` (194 first-party, 343 dependency, 240
+fetched RmlUi commands). `node scripts/web-player-package-smoke.mjs --build-dir
+build/web-debug --package "$o/b-motion/fixture.ntpkg"` passed the package
+download, verification, index and startup-content phases. This is a Debug
+browser package startup witness, not release player-template certification.
+
+### Representative current runtime and scrub measurements
+
+In addition to the pose checks, the real native WASM scrub export was timed
+over 64 further out-of-order requests for each owner. The median/p95 native
+call times were 0.115/0.150 ms for Stage (two markers), and 0.100/0.140 ms for
+standalone Composition (one marker). Message polling and raster readback are
+excluded from native call times. The 64-request wall loops took 1089/1078 ms;
+the harness's 20 ms acknowledgment polling contributes to that latency.
+The Linux Debug player ran 600 fixed-delta frames of the same fixture with
+`--render-perf`: median across 16 one-second windows was 37.1 fps, CPU-owner
+tick 26.95 ms, runtime 1.54 ms, render 24.95 ms (Xvfb, vsync on; not GPU
+execution timing). Most of these frames sample a held once endpoint. These
+are reproducible current-candidate whole-path observations, not historical
+before/after timings or a large-project performance threshold. Raw evidence:
+`motion-pose-electron-timed.log`, `native-player-frame-perf.log`.
+
+### Reactive performance isolation
+
+`python3 scripts/benchmark-twink-migration.py --reactive-only` repeats the
+original mixed workload and separates spring-only and damping-only cases
+with the same archived legacy adapter and certified dependency. The median
+of three alternating trials (microseconds per 64-driver frame) is:
+
+| Workload | Legacy | Current | Ratio |
+| --- | ---: | ---: | ---: |
+| Mixed | 4.598 | 90.668 | 19.7x |
+| Spring only | 5.855 | 107.835 | 18.4x |
+| First-order damping only | 3.335 | 73.064 | 21.9x |
+
+All corresponding checksums match exactly; all six workload/version pairs
+allocate zero C++ heap blocks in the measured loops. The original 17.7x
+mixed result remains recorded above; variation between runs is not a fix.
+Linux `perf record -F 999 -g --call-graph dwarf -- <optimized-debug-symbols-
+benchmark> reactive` captured 1013 cycle samples, none lost. Self overhead
+was `__fmal` 18.26%, `fesetround` 15.66%, `feclearexcept` 14.29%, `fesetenv`
+12.84%, `feholdexcept` 9.34%, `fetestexcept` 2.46%, `feupdateenv` 1.87%.
+The sampled fmal stacks resolve to Twink `reactive_blend`, `ReactiveMotion::advance`
+and `DampedValue::update`. Thus the dominant observed work is software wide
+fused arithmetic and floating-point environment handling on this host, not
+primarily adapter construction. This is tracked upstream in
+[Twink #16](https://github.com/Cruel/twink/issues/16), with a requirement to
+preserve extreme-range numerics and recertify before a new immutable pin.
+No downstream solver fork or unchecked precision shortcut was introduced.
+Raw data: `reactive-breakdown.csv`, `reactive-profile.txt`, `reactive.perf`.
+
 ## Remaining combined gates
 
-The source-level parity and Linux suites above do not independently prove
-equivalent pose across exported project, native player, and native WASM
-editor. The physical native record/edit/revalidation/undo/redo/export
-round-trip and motion-specific matched-time scrub still require witnesses;
-the available authoring addon was built before migration. The full native
-player/CLI package and sanitizer suites predate the final portability-only
-correction; the focused native recheck above covers that correction.
-Verify release package/cache/license outputs, the Web player build and
-applicable Windows and Android package gates. Android SDK/NDK and Windows
-cross compiler were not located on dev-lawdeep; no platform waiver has been
-granted for #704. #703 remains open. This gate must remain open pending
-remaining evidence and maintainer disposition of measured tradeoffs and
-required unavailable platforms.
+The combined native and Web editor/Debug player evidence is substantially
+expanded, but the original release CLI/package and sanitizer witnesses above
+predate the portability-only correction; the native suites and Web builds
+now cover that production correction. The release template/cache/license
+outputs and applicable Windows and Android package gates remain outstanding.
+Android SDK/NDK and Windows cross compiler were not located on dev-lawdeep;
+no platform waiver has been granted. Representative historical whole-path
+frame/scrub comparison remains outstanding; current whole-path timing and
+historical isolated animation measurements are distinct. The measured reactive
+regression is not accepted and the certified dependency must not move until
+Twink #16 is addressed and recertified, or the maintainer explicitly accepts
+the tradeoff. #703 remains open for its owning-slice disposition. Keep #704
+open; neither an unaccepted regression nor required unavailable evidence is a
+pass.
