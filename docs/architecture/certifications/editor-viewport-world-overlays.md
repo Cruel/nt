@@ -279,14 +279,15 @@ headless pass does not satisfy this checklist.
 
 | Check | Linux | WSLg |
 | --- | --- | --- |
-| Open reference-B `world`: Edit by default; Layers and viewport box selection show crisp outline and Select gizmo; Preview removes overlays, restores authored camera and input. | Pending | Pending |
+| Open reference-B `world`: Edit by default; Layers and viewport box selection show crisp outline and Q Transform gizmo; Preview removes overlays, restores authored camera and input. | Pending | Pending |
 | Move box behind plane: solid visible edge and dim dashed hidden edge; select camera to see its frustum. | Pending | Pending |
 | Rapid consecutive Q/W/E/R drags, T Local/World, Ctrl snap inversion, Shift precision; live readout, one Ctrl+Z per gesture and Esc cancellation without history. | Pending | Pending |
 | RMB Fly: WASD/QE and Shift boost; release/blur stops movement; F frames box with comfortable inset. | Pending | Pending |
 | Canvas2D: corner Shift, Alt and combined resize, mid-edge resize, exterior rotation, V pivot remains visually anchored and Ctrl+Z undoes the pair atomically. | Pending | Pending |
 | With no Project, open Settings → 3D Viewport: orbit/fly the demo; exercise Transform, Move, Rotate, Scale and Local/World; verify stable axes and full view-roll ring across camera angles. | Pending | Pending |
-| Change size, thickness, opacity and pick tolerance; use Show hit regions to verify actual arrowhead body, planes, cubes, rings and free center (not guide shafts). Try zero and maximum tolerance, off-center picks and a drag after an orbit. | Pending | Pending |
-| Select bright/dark editable meshes and nested read-only mesh; inspect silhouette, bounds, Both, both colors, outline width, visible and occluded edges; resize the Settings pane and verify usable preview. | Pending | Pending |
+| Change size, thickness, opacity and pick tolerance; use Show hit regions to verify actual arrowhead body, planes, cubes, rings and free center (not guide shafts). Try zero and maximum tolerance, near-arrowhead and near-ring hits, shaft-only misses, hover/gesture agreement and a drag after an orbit. | Pending | Pending |
+| Select bright/dark editable meshes and nested read-only mesh; inspect silhouette, bounds, Both, both colors, outline width, visible and occluded edges, aggregate parent bounds and flat planes; resize the Settings pane and verify usable preview. | Pending | Pending |
+| Multi-select remains centroid World Move with clear restriction; prior tool restores on single selection; verify near-grazing handle disable, Local fallback and unchanged scene picking. | Pending | Pending |
 | Keep a Stage and standalone Composition open, change preferences, switch tabs and verify native viewports update without document edits, camera resets or diagnostic hit regions. Restore defaults independently of Reset scene; restart the editor and verify persistence, no-Project startup and no changes to Play/Preview. | Pending | Pending |
 
 Keep #695 and #688 open and #684 blocked until all automated gates and
@@ -439,3 +440,119 @@ Linux and WSLg physical-display checklist remains mandatory on #695.
 The final full Phase 2/Room and release-isolation gates remain with their
 existing owning tickets; this witness does not waive or close #695, #688,
 #684 or #687.
+
+### Integrated #695 automated recertification (2026-12-05)
+
+Certified clean production revision `20120bb10e7b33aa223c4fc4796696974b8e9ce1`
+(`refactor/spatial-presentation`), including #696–#698 and the Twink v0.2.2
+pin `63db875f21eae5373c6fdc9c6fe0d13705bcebc4`. No production code changed
+for this recertification. The historical evidence above describes earlier
+revisions; the results below supersede their automated gate results.
+Raw logs and reports are in `build/reports/spatial-695-final/`.
+
+**Fresh native and Electron witnesses.** The editor-enabled Linux Debug
+presentation suite passed 218 cases (27,150 assertions), and the native
+bgfx viewport readback verifier passed. The normal `linux-debug` build
+rejected a stale shared vcpkg fingerprint; the existing private
+`build/issue-694-linux` configuration regenerated and rebuilt successfully
+with the current pin and editor viewport enabled. Linux and Web C++ policy
+checks passed; clang-format 18.1.8 checked all 804 files. The optimized
+`web-editor-preview` build was rebuilt with the same pin (WASM SHA-256
+`6e9122bbc49f0b492ee6104505e9acf40fd9e2d93a581355d355fdd3300df901`).
+Both actual Electron/WebGL2 pixel suites (1x and 2x) passed, with 1,873 and
+7,955 translucent ring samples respectively and no incorrect blending.
+The frozen Canvas parallax pivot left zero changed Preview pixels at either
+scale. The no-Project Settings native witness passed, including two releases
+before acknowledgement, cancellation, native orbit, remount, revocation and
+isolation; style, diagnostic and tolerance witnesses changed 20,936,
+40,192 and 33,838 pixels respectively.
+
+The full optimized Stage delta, gesture, Composition and reference-B package
+witness passed with overlays and hover active:
+
+| Space | Delta p95 (ms) | Active sampling p95 (ms) |
+| --- | ---: | ---: |
+| Canvas2D | 0.225 | 0.010 |
+| World3D | 0.355 | 0.010 |
+
+Both meet the #669 limits (5 ms / 1 ms). The production host coalesced 360
+pointer events into 120 samples with **zero main-process IPC**; the reference-B
+monitor hover changed 824 pixels. The newly exported reference-B package has
+15 entries and its extracted contents are byte-identical to the #698 fixture
+used for this run. The existing transparent stacked World ownership limitation
+remains assigned to #684, not silently certified as per-pixel ownership.
+
+**Actual packaged editor.** A new distribution was built using the fresh
+CLI and optimized WASM, with the previously certified native authoring addon
+(`build/native-authoring-host/noveltea-authoring-node.node`); native authoring
+code is unchanged. The packaged WASM hash matches the new preview build.
+The standard package smoke passed (including token authorization/rejection,
+resource and native-tool checks). The actual packaged Settings/workbench
+witness passed with two resident project hosts, native style acknowledgements,
+diagnostic isolation, unchanged authored files, persisted preferences across
+restart, suspension and disposal. The first witness run timed out waiting
+for restored Project admission during a concurrent benchmark compilation;
+the isolated retry passed without changing code or timeouts. See
+`packaged-settings.log` and `packaged-settings-retry.log`. Package identity:
+`1.0.0-dev.20120bb10e7b-linux-x64-20120bb10e7b-20261205124150526`.
+
+The full editor check/test result from #698 is reused: 343 test files passed,
+15 skipped; 2,717 tests passed, 223 skipped. The editor, engine, preview,
+test and CMake-module source trees are identical to the certified `74248a105`
+revision; `git diff --exit-code 74248a105 20120bb10 -- editor engine apps tests cmake`
+passes. The intervening changes are the root CMake Twink pin, certification/
+architecture documentation and the migration benchmark script. The affected
+native and packaged gates were rerun above, and the new distribution build
+also reran its typecheck and bundle checks. This does not replace #706's full
+downstream platform recertification of the updated dependency.
+
+**Fresh release isolation.** The current Linux Release player was rebuilt
+with `NOVELTEA_ENABLE_EDITOR_VIEWPORT:BOOL=OFF` and retains `.symtab`.
+The 61,045-line `nm -C` listing contains zero concrete editor-overlay symbol
+matches; the enabled positive controls contain 1,114 `ViewportEditOverlay::`
+matches and 123 matching renderer symbols. The generic unconditional
+`EngineTooling::set_focused_stage_overlay` tooling boundary is retained, not
+counted as an implementation. Staged Release `runtime-assets` contain no
+editor shader binaries. All twelve real editor binaries (six program pairs)
+were copied into an isolated runtime source and destination; the actual
+staging script removed all twelve destination binaries (`source-before=12`,
+`dest-before=12`, `dest-after=0`). The first staging invocation omitted the
+stamp argument; the corrected invocation recontaminated the destination
+and passed. The fresh CLI's actual exported `reference-b.ntpkg` ZIP contains
+zero editor shader entries; SHA-256
+`dabb97302f5f2ea529b489edc3afe05fd5caa1a0757dc72a8678a829fe634c44`.
+
+**Fresh #653 counter parity.** The editor-disabled private Linux Debug
+benchmark build and current CLI completed all four static/active ×
+clean/diagnostic reports (300 frames × three repeats per report, 3,600
+measured frames total). The `spatial-662-candidate-final` baseline and
+current manifests match in pinned Feature Lab tree, 1280×720 viewport,
+fixed-step clock, workload settings and both package SHA-256 digests.
+All 900 static and all 900 active diagnostic frames, checked per trial
+using the counter minimum, maximum and 300 snapshots, match exactly:
+
+| Workload | Spatial passes | Color allocations | Depth allocations | Merges | Unchanged structure/batch rebuilds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Static (baseline and candidate) | 4 | 1 | 0 | 0 | 0 / 0 |
+| Active (baseline and candidate) | 4 | 1 | 0 | 0 | 0 / 0 |
+
+The native viewport readback also passed the ordinary Preview no-allocation
+assertions. The benchmark reports identify the clean current production
+revision. See `benchmark-full/manifest.json`, all four JSON reports and
+`counter-parity.log` in the evidence directory. Software-rendered frame
+medians/p95 (ms) are recorded for reproducibility, not hardware GPU timing
+qualification:
+
+| Workload/profile | Baseline median/p95 | Candidate median/p95 |
+| --- | ---: | ---: |
+| Static clean | 58.81 / 92.74 | 56.55 / 90.01 |
+| Static diagnostic | 58.81 / 93.13 | 56.43 / 90.02 |
+| Active clean | 58.94 / 92.54 | 56.87 / 90.45 |
+| Active diagnostic | 58.98 / 92.43 | 56.78 / 90.26 |
+
+**Disposition.** All automated #695 gates pass on the integrated revision
+(fresh or explicitly reused as documented above). The revised physical-display
+checklist remains pending for the repository maintainer on native Linux and
+WSLg; the earlier display feedback predates the final #696–#698 ergonomics.
+Headless Xvfb and software WebGL2 results are not physical display acceptance.
+Do not close #695/#688 or unblock #684 until both sign-offs are recorded.
