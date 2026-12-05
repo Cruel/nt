@@ -465,13 +465,99 @@ trust (no published attestation claimed). Raw logs: `v021-linux-release-build.lo
 and `v021-license-final-tests.log`. This is local Linux release packaging,
 not a glibc 2.28 deployment/CI certification.
 
-## Remaining combined gates
+## Final local integration qualification and disposition
 
-Keep #704 open. The remaining Web release template gate, Windows
-and Android package gates, and historical representative whole-path frame/
-scrub comparison remain distinct from the expanded native/Debug Web evidence.
-Android SDK/NDK and Windows cross compiler were not located on dev-lawdeep;
-no platform waiver has been granted. The v0.2.1 reactive regression remains
-unaccepted despite its reduced absolute cost; require maintainer disposition.
-#703 remains open for its owning-slice disposition. Do not close on the
-strength of upstream certification alone.
+The maintainer accepted the measured v0.2.1 reactive performance tradeoff
+for this integration (see [#704](https://github.com/Cruel/nt/issues/704#issuecomment-7437009211)).
+Further upstream optimization is nonblocking and independently tracked in
+[Twink #16](https://github.com/Cruel/twink/issues/16#issuecomment-7437008832).
+Earlier unaccepted-regression statements in this ledger are historical.
+
+### Matched historical runtime measurement
+
+`b538b91a3` adds a reproducible actual-player benchmark. The derived
+`b-motion-perf` fixture has 64 mounted Composition instances sharing an
+authored, continuously ping-ponging Motion Track, distributed over 64
+distinct screen cells. CLI validation, export and compiled binding readback
+passed. Package SHA256:
+`7ce2efc1c5dd68e031b9da7b8e90f4b0ad1f79e2339cabbba7ef786dd1c2cd51`.
+Package and player digests are recorded in `runtime-perf-comparison/identity.json`.
+
+The preserved #700 baseline checkout (`7b187d213`) has identical tracked
+`engine/` and `apps/player/` sources to pre-migration `cb8d8d561`; its player
+was built in its existing build directory without changing tracked files.
+Its resolved Twink pin is `6ea7d7a6816fd80c4d25d8c2d20711595201fc2b`.
+The candidate player is the previously rebuilt v0.2.1 native Debug player.
+Both configurations use GCC 12.2, Debug, C++20, exceptions/RTTI disabled,
+split DWARF, threads, editor viewport, devtools and render performance
+instrumentation; screenshot mode disables debug UI and fixes delta to 1/60 s.
+The two actual players run under Xvfb at 1280x720 with vsync enabled.
+No concurrent builds were running during the comparison. Commands:
+
+```sh
+o="$PWD/build/reports/issue704"
+python3 scripts/spatial-reference-fixtures.py package --output "$o/runtime-perf" \
+  --fixture b-motion-perf --cli build/cli/linux/noveltea
+python3 scripts/spatial-reference-fixtures.py readback --output "$o/runtime-perf" \
+  --fixture b-motion-perf
+python3 scripts/benchmark-twink-player.py \
+  --legacy /home/dev/.devspace/worktrees/nt-7c7c52b0/build/linux-debug/apps/player/noveltea-player \
+  --candidate build/linux-debug/apps/player/noveltea-player \
+  --fixture "$o/runtime-perf/b-motion-perf/player.json" \
+  --output "$o/runtime-perf-comparison" --frames 360 --repetitions 3
+```
+
+Fresh output directories are required. Three alternating trials per player,
+360 frames each, ten one-second windows per trial after discarding startup;
+median of trial medians:
+
+| Actual player measurement | Legacy | v0.2.1 |
+| --- | ---: | ---: |
+| FPS | 31.10 | 31.15 |
+| CPU-owner tick (ms) | 32.155 | 32.090 |
+| Runtime (ms) | 4.580 | 4.535 |
+| Render (ms) | 25.650 | 25.685 |
+| bgfx frame (ms) | 23.570 | 23.595 |
+
+All six captured frames were byte-identical (SHA256
+`2a8e1dc133f6f04b15656a59e89e6a65685e16d3242cfd7f1f4eb20c8101a69b`),
+and every cell contained exactly 400 bright marker pixels. The committed
+benchmark enforces cell visibility and screenshot hash parity; these checks
+were also run on the six captured frames. Logs and raw timings are in
+`runtime-perf-comparison/` and `runtime-perf-comparison.log`. This meets the
+representative runtime-loop before/after witness; the separately measured
+actual editor scrub observations remain current-candidate measurements,
+not a historical editor comparison. The small differences in the table do
+not establish a meaningful speedup or regression, and Xvfb/vsync timings
+are not a hardware GPU performance claim.
+
+### Optimized threaded Web release qualification
+
+The standard `web-release` preset built the actual player and all three
+Twink targets at the clean exact v0.2.1 SHA. `cxx-dependency-policy` passed
+(189 first-party, 338 dependency, 240 fetched RmlUi commands). The release
+WASM audit passed (14,637,683-byte runtime Wasm, 63,338,324-byte separate
+DWARF). The normal Web template packaging script produced both the template
+and symbols ZIP; `verifyEngineNoticeIndex` verified the actual SBOM, notice
+index and inventory, with Twink at `ede964ff3c47127c8c92ea1c131c4e4f43e1561e`.
+The production CLI installed the actual archive into the isolated registry
+with `verified: true` and local-untrusted trust. Browser startup smoke of
+the 64-instance exported package passed download, hash verification, package
+index opening and startup-content loading. Logs: `web-release-configure.log`,
+`web-release-build.log`, `web-release-package.log`,
+`web-release-template-install.log`, `web-release-smoke.log`.
+
+### Closure scope
+
+All locally executed integration gates are complete at v0.2.1. The maintainer
+requested #704 closure; unavailable downstream platform release qualification
+is explicitly carried forward in [#706](https://github.com/Cruel/nt/issues/706),
+not marked as passed or waived. Windows and Android toolchains/runners were
+not available here; the applicable Web single-threaded/other release
+variants and release CI matrix remain to be qualified there. The existing
+remote branch runs predate the pin and do not count as evidence. The base
+branch is intentionally unpushed; maintainer owns the push and CI. #703's
+implementation is integrated and its local owning-slice witnesses are
+covered here, but its separate issue disposition remains with its owner.
+No unrelated tickets are closed, no downstream solver fork is introduced,
+and no further Twink optimization is required for this integration closure.
