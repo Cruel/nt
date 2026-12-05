@@ -2,8 +2,10 @@
 
 #include <nlohmann/json.hpp>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace noveltea::narrative {
@@ -37,6 +39,24 @@ inline bool is_private_inbox_path(const std::filesystem::path& relative)
 {
     const auto first = relative.begin();
     return first != relative.end() && *first == ".story-inbox";
+}
+inline constexpr auto kUnplacedChronology = std::numeric_limits<std::size_t>::max();
+inline Json chronology_json(std::size_t position)
+{
+    return position == kUnplacedChronology ? Json(nullptr) : Json(position);
+}
+inline std::size_t chronology_layer(const Json& row)
+{
+    const auto& layer = row.at("chronologyLayer");
+    return layer.is_null() ? kUnplacedChronology : layer.get<std::size_t>();
+}
+inline bool chronology_less(const Json& a, const Json& b)
+{
+    const auto left = chronology_layer(a);
+    const auto right = chronology_layer(b);
+    return left != right
+               ? left < right
+               : a["id"].get_ref<const std::string&>() < b["id"].get_ref<const std::string&>();
 }
 const Json& parsed_contract();
 // An in-memory source snapshot uses the exact same admission and reference parser as disk.

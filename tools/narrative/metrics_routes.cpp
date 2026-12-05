@@ -75,7 +75,7 @@ std::size_t body_word_count(std::string_view body)
 }
 } // namespace
 
-Json route_metrics(const Catalog& catalog, const Json& coverage)
+Json route_metrics(const Catalog& catalog, const Json& coverage, const EventLayers& layers)
 {
     const auto traced = trace_story_routes(catalog);
     const Record* direction = nullptr;
@@ -110,6 +110,9 @@ Json route_metrics(const Catalog& catalog, const Json& coverage)
     std::size_t ambiguous_histories = 0;
     for (const auto& history : traced["histories"]) {
         const auto completed = ids(history["events"]);
+        EventLayers positions;
+        for (std::size_t i = 0; i < history["events"].size(); ++i)
+            positions.emplace(history["events"][i].get<std::string>(), i);
         Json selections = Json::array();
         Json duration_issues = Json::array();
         Json narrative = {{"min_minutes", 0.0}, {"max_minutes", 0.0}};
@@ -195,22 +198,34 @@ Json route_metrics(const Catalog& catalog, const Json& coverage)
             selected_alternatives.push_back({selection["milestoneId"], selection["alternative"]});
         // Duration estimates and editorial difference prose can change at a
         // new source revision without changing which causal route was chosen.
-        const auto signature = Json::array({history["events"], history["branches"],
-                                            history["state"], selected_alternatives})
-                                   .dump();
+        auto sorted_events = history["events"];
+        auto sorted_branches = history["branches"];
+        std::sort(sorted_events.begin(), sorted_events.end());
+        std::sort(sorted_branches.begin(), sorted_branches.end());
+        const auto signature =
+            Json::array({sorted_events, sorted_branches, history["state"], selected_alternatives})
+                .dump();
         if (!signatures.insert(signature).second)
             continue;
-        Json content_ids = Json::array();
+        // Sort only presentation; the original accounting and signature remain unchanged.
+        std::sort(selections.begin(), selections.end(), [&](const Json& a, const Json& b) {
+            return std::tuple{earliest_position(positions, a["events"]), a["milestoneId"]} <
+                   std::tuple{earliest_position(positions, b["events"]), b["milestoneId"]};
+        });
+        std::vector<std::pair<std::size_t, std::string>> ordered_content;
         std::size_t route_words = 0;
         for (const auto& [record, words] : content) {
             const auto& linked = record->metadata["events"];
-            if (std::any_of(linked.begin(), linked.end(), [&](const Json& id) {
-                    return completed.contains(id.get<std::string>());
-                })) {
-                content_ids.push_back(record->metadata["id"]);
+            const auto position = earliest_position(positions, linked);
+            if (position != kUnplacedChronology) {
+                ordered_content.emplace_back(position, record->metadata["id"].get<std::string>());
                 route_words += words;
             }
         }
+        std::sort(ordered_content.begin(), ordered_content.end());
+        Json content_ids = Json::array();
+        for (const auto& [position, id] : ordered_content)
+            content_ids.push_back(id);
         routes.push_back({{"id", core::xxh3_128_revision(signature)},
                           {"status", "structurally-reachable"},
                           {"completedEvents", history["events"]},
@@ -291,6 +306,8 @@ Json route_metrics(const Catalog& catalog, const Json& coverage)
                                     : present == 0             ? "unassigned"
                                                                : "route-exclusive";
         content_records.push_back({{"id", id},
+                                   {"chronologyLayer", chronology_json(earliest_position(
+                                                           layers, record->metadata["events"]))},
                                    {"path", record->path},
                                    {"events", record->metadata["events"]},
                                    {"witnessedRoutes", present},
@@ -308,6 +325,8 @@ Json route_metrics(const Catalog& catalog, const Json& coverage)
             }
         }
     }
+
+    std::sort(content_records.begin(), content_records.end(), chronology_less);
 
     const auto concepts = planning.value("illustration_concepts", Json(nullptr));
     Json illustrations = Json::array();

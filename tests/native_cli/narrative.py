@@ -101,7 +101,7 @@ with tempfile.TemporaryDirectory(prefix='nt-narrative-') as temporary:
             return [project(v) for v in value]
         if isinstance(value, dict):
             return {k: project(v) for k, v in value.items()
-                    if k not in ('keys', 'pointer', 'action', 'witness', 'branches')}
+                    if k not in ('keys', 'pointer', 'action', 'witness', 'branches', 'chronologyLayer')}
         return value
 
     suite = json.loads((source / 'tests/fixtures/narrative/conformance.json').read_text(encoding='utf-8'))
@@ -121,7 +121,10 @@ with tempfile.TemporaryDirectory(prefix='nt-narrative-') as temporary:
             differences.append(('diagnostics', diagnostics, expected['diagnostics']))
         if digest(actual['records']) != expected['recordsHash']:
             differences.append(('records',))
-        if digest(project(actual['coverage'])) != expected['coverageHash']:
+        # The upstream oracle predates native-only chronology presentation.
+        projected = project(actual['coverage'])
+        projected['eventProgress'].sort(key=lambda row: row['path'])
+        if digest(projected) != expected['coverageHash']:
             differences.append(('coverage',))
         if differences:
             failure_path = Path(tempfile.gettempdir()) / ('nt-narrative-' + case['name'] + '-actual.json')
