@@ -319,6 +319,7 @@ noveltea_apply_policy_warnings(noveltea_narrative)
 
 add_executable(noveltea-native-cli EXCLUDE_FROM_ALL
     native_cli.cpp native_cli_daemon.cpp native_cli_agent.cpp native_cli_media.cpp native_cli_comfyui.cpp
+    native_cli_render.cpp
     native_cli_narrative_coverage.cpp
     native_cli_narrative_report.cpp
     native_cli_platform.cpp native_cli_platform_stage.cpp
@@ -456,6 +457,11 @@ if(BUILD_TESTING)
                 --preparation "$<TARGET_FILE:noveltea-focused-preparation-certify>"
                 --source-root "${CMAKE_SOURCE_DIR}")
         set_tests_properties(native_cli_focused_worker PROPERTIES TIMEOUT 180)
+        add_test(NAME native_cli_focused_render
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/focused_render.py"
+                --cli "$<TARGET_FILE:noveltea-native-cli>"
+                --source-root "${CMAKE_SOURCE_DIR}")
+        set_tests_properties(native_cli_focused_render PROPERTIES TIMEOUT 240)
     endif()
     add_executable(noveltea-cli-windows-pe-certify
         "${CMAKE_SOURCE_DIR}/tests/tooling/native_cli_windows_pe_tests.cpp")

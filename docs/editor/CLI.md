@@ -108,6 +108,38 @@ and Interaction rules. These author-only references persist in YAML and portable
 exports, but have no runtime effect and do not require a Story root. See
 [Project narrative traceability](../engine/PROJECT.md#optional-narrative-traceability-529).
 
+## Static Stage rendering (Linux)
+
+```sh
+noveltea render status --backend software --json
+noveltea --project . render stage layered --output /tmp/stage.png --width 1280 --json
+```
+
+The status probe initializes OpenGL and performs an offscreen readback without a
+Project. Stage rendering uses saved source, the authored camera outputs and a
+fixed sample time (default 0 ms). Use `--camera <authored-node-path>` to select one
+unique viewport camera output, `--time-ms <0..86400000>` to sample motion,
+`--locale <declared-locale>` to select the locale, and `--width` or `--height`
+to fit the reference aspect ratio (both are maximum bounds). The default size is
+the Project reference resolution. Maximum output is 8192 per axis and 16,777,216
+pixels. Integral Layout initialization is allowed with a shared restricted Lua
+budget; gameplay progression, simulated input, and frame callbacks are not.
+This is not a gameplay screenshot or a whole-Project validation.
+
+`--backend auto|hardware|software` defaults to auto, with one software retry
+on graphics initialization failure. `--timeout-ms` defaults to 120000 and
+applies to preparation, rendering, and publication. No display server, audio,
+daemon, or Xvfb is required. Unsupported platforms return code 6. Only Stage
+and status are exposed at this implementation boundary.
+
+Output must be a .png path in an existing non-symlink directory, outside
+authored source/cache paths. A prior output is preserved on failure.
+JSON returns `renderStatus` for the status probe and `render` only after
+successful PNG publication (absolute output path, source SHA-256 revision,
+dimensions, sample time, locale, and renderer identity). Exit codes: 2 usage,
+3 Workspace discovery, 4 admission, 5 source drift/publication, 6 unavailable
+or timeout, 70 invalid worker response/internal invariant, 130 interruption.
+
 ## Project discovery and direct editing
 
 A project is identified by its root directory and `<project-root>/project.yaml`. Use `--project <project-directory>` to select a project explicitly. Without it, the CLI walks upward from the current directory and stops at the first `project.yaml`. A malformed NovelTea manifest, wrong workspace identity, or unsupported workspace version is a terminal discovery error at that directory; discovery does not fall through to a parent project or accept a retired monolithic project file.

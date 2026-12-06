@@ -8,6 +8,7 @@
 #include "native_cli_narrative_report.hpp"
 #include "native_cli_comfyui.hpp"
 #include "native_cli_media.hpp"
+#include "native_cli_render.hpp"
 #include "native_cli_platform.hpp"
 #include "native_cli_test_catalog.hpp"
 #include "native_cli_working_view.hpp"
@@ -2780,6 +2781,13 @@ int run(const std::vector<std::string>& argv)
             command += (command.empty() ? "" : " ") + word;
         return usage(args.json, "Unknown command path '" + command + "'.");
     }
+    if (args.command.front() == "render") {
+        const auto result = run_native_render(args.command, args.project,
+                                              args.command.size() > 1 && args.command[1] == "stage"
+                                                  ? project_root(args.project)
+                                                  : std::filesystem::path{});
+        return emit(Json::parse(result.envelope), args.json, result.message);
+    }
     const char* disabled_daemon = std::getenv("NOVELTEA_NO_DAEMON");
     if (!args.no_daemon && !(disabled_daemon && std::string_view(disabled_daemon) == "1")) {
         const auto& family = args.command[0];
@@ -3802,6 +3810,16 @@ int main(int argc, char** argv)
 #endif
         if (args.size() == 2 && args[0] == "__editor-native")
             return run_editor_native_operation(args[1]);
+        // Render is always direct, even when a resident daemon is available.
+        if (std::find(args.begin(), args.end(), "render") != args.end()) {
+            try {
+                const auto parsed = noveltea::cli::parse(args);
+                if (!parsed.command.empty() && parsed.command.front() == "render")
+                    return noveltea::cli::run(args);
+            } catch (const std::invalid_argument&) {
+                return noveltea::cli::run(args);
+            }
+        }
         if (const auto daemon = noveltea::cli::run_native_daemon_process(
                 args,
                 [](const std::vector<std::string>& local_args) {

@@ -54,6 +54,8 @@ const witnesses = {
   shaderc: 'certify-native-cli-public-contracts.mjs',
   texturec: 'certify-native-cli-public-contracts.mjs',
   'media-tool check': 'certify-native-cli-public-contracts.mjs',
+  'render status': '../../tests/native_cli/focused_render.py',
+  'render stage': '../../tests/native_cli/focused_render.py',
   'daemon status': 'certify-native-cli-owner-lifecycle.mjs',
   'daemon stop': 'certify-native-cli-owner-lifecycle.mjs',
   'test run': 'certify-native-cli-tests.mjs',

@@ -89,6 +89,7 @@ set(approved_source_paths
     "engine/src/runtime_preview_controller.cpp"
     "tools/benchmark/main.cpp"
     "tools/editor_tool/native_cli.cpp"
+    "tools/editor_tool/native_cli_render.cpp"
     # Host-only external process, CLI command and HTTP JSON protocol adapters.
     "tools/editor_tool/native_cli_daemon.cpp"
     "tools/editor_tool/native_cli_agent.cpp"

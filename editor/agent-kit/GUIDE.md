@@ -60,6 +60,14 @@ materialize localization tracking.
 Structural and behavioral validation is the agent's responsibility. Visual judgment such as whether
 a sprite or hotspot is positioned attractively or precisely remains a user decision.
 
+For static Stage visual evidence on Linux, use `noveltea render status --json` to
+probe the renderer, then `noveltea --project . render stage <id> --output /tmp/stage.png --json`.
+Select an authored camera with `--camera <node-path>`, sample motion with `--time-ms`,
+and fit the output with `--width` / `--height`. The image uses saved source and
+restricted initialization only; it does not simulate gameplay or validate unrelated
+records. Read the published PNG only on success. Use `--backend software` for a
+displayless CPU-only environment. Other render subjects are not yet supported.
+
 When the editor is open, continue editing tracked Project source normally unless an unsaved working
 source is explicitly identified in the publication manifest. This also works after the editor closes:
 its native checkpoint and working files remain on disk. Working-file edits are proposals to the
