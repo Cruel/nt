@@ -39,6 +39,9 @@ export interface StageViewportEditConfig {
   showGrid?: boolean;
   pivotEdit?: boolean;
   snap?: StageViewportSnapConfig;
+  /** Implicit Canvas Room edit lease. Explicit Stage stacks remain read-only. */
+  roomSemantics?: boolean;
+  roomSelection?: RoomViewportTarget[];
 }
 
 export interface StageViewportSnapConfig {
@@ -259,6 +262,89 @@ export type RoomViewportSelectionEvent = {
   mount: RoomViewportMount | null;
   open: boolean;
 };
+export type RoomViewportTarget = {
+  kind:
+    | 'placement'
+    | 'placement-layout'
+    | 'anchor'
+    | 'interactable'
+    | 'prop'
+    | 'cast'
+    | 'environment'
+    | 'overlay'
+    | 'hotspot';
+  id: string;
+};
+export type RoomViewportGeometryIntent =
+  | { kind: 'translate'; delta: PreviewPosition }
+  | { kind: 'resize'; bounds: ViewportBounds };
+export type RoomViewportSemanticEvent = {
+  version: 1;
+  type: 'room-viewport-semantic';
+  configurationId: string;
+  routeId: string;
+  revision: string;
+} & (
+  | { phase: 'selection'; selection: RoomViewportTarget[] }
+  | { phase: 'begin'; gestureId: string; selection: RoomViewportTarget[] }
+  | { phase: 'release'; gestureId: string; intent: RoomViewportGeometryIntent }
+  | { phase: 'cancel'; gestureId: string }
+);
+export function isRoomViewportSelection(value: unknown): value is RoomViewportTarget[] {
+  if (!Array.isArray(value)) return false;
+  const keys = new Set<string>();
+  return value.every((item) => {
+    if (
+      !isRecord(item) ||
+      Object.keys(item).length !== 2 ||
+      typeof item.kind !== 'string' ||
+      ![
+        'placement',
+        'placement-layout',
+        'anchor',
+        'interactable',
+        'prop',
+        'cast',
+        'environment',
+        'overlay',
+        'hotspot',
+      ].includes(item.kind) ||
+      typeof item.id !== 'string' ||
+      !/^[a-z][a-z0-9-]*$/.test(item.id)
+    )
+      return false;
+    const key = item.kind + ':' + item.id;
+    if (keys.has(key)) return false;
+    keys.add(key);
+    return true;
+  });
+}
+export function isRoomViewportGeometryIntent(value: unknown): value is RoomViewportGeometryIntent {
+  const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+  if (!isRecord(value) || Object.keys(value).length !== 2) return false;
+  if (value.kind === 'translate') {
+    const delta = value.delta;
+    return isRecord(delta) && Object.keys(delta).length === 2 && finite(delta.x) && finite(delta.y);
+  }
+  if (value.kind === 'resize') {
+    const b = value.bounds;
+    return (
+      isRecord(b) &&
+      Object.keys(b).length === 4 &&
+      finite(b.x) &&
+      finite(b.y) &&
+      finite(b.width) &&
+      finite(b.height) &&
+      b.x >= 0 &&
+      b.y >= 0 &&
+      b.width > 0 &&
+      b.height > 0 &&
+      b.x + b.width <= 1 &&
+      b.y + b.height <= 1
+    );
+  }
+  return false;
+}
 export const CANVAS_DROP_MIME = 'application/x-noveltea-canvas-record';
 export type CanvasDropRecord = {
   projectInstanceId: string;
@@ -338,6 +424,7 @@ export type StageViewportEvent =
   | StageViewportDragEvent
   | StageViewportSelectionEvent
   | RoomViewportSelectionEvent
+  | RoomViewportSemanticEvent
   | StageViewportDropEvent
   | StageViewportHoverEvent
   | StageViewportShortcutEvent;
@@ -428,6 +515,11 @@ function isStageViewportEditConfig(value: unknown): value is StageViewportEditCo
         value.nodePath.length === 0 &&
         value.selectionPath === undefined &&
         value.selectionPaths === undefined)) &&
+    (value.roomSemantics === undefined ||
+      (value.ownerKind === 'room-preview' &&
+        value.roomSemantics === true &&
+        isRoomViewportSelection(value.roomSelection))) &&
+    (value.roomSelection === undefined || value.roomSemantics === true) &&
     Array.isArray(value.nodePath) &&
     value.nodePath.length <= 128 &&
     (value.nodePath.length === 0 || isViewportEditPath(value.nodePath)) &&
@@ -3166,6 +3258,24 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
             (mount.compositionId === undefined || id(mount.compositionId)))
       );
     }
+    case 'room-viewport-semantic':
+      return (
+        typeof value.configurationId === 'string' &&
+        value.configurationId.length > 0 &&
+        typeof value.routeId === 'string' &&
+        value.routeId.length > 0 &&
+        typeof value.revision === 'string' &&
+        /^sha256:[0-9a-f]{64}$/.test(value.revision) &&
+        (value.phase === 'selection'
+          ? isRoomViewportSelection(value.selection)
+          : typeof value.gestureId === 'string' &&
+            value.gestureId.length > 0 &&
+            ((value.phase === 'begin' &&
+              isRoomViewportSelection(value.selection) &&
+              value.selection.length > 0) ||
+              (value.phase === 'release' && isRoomViewportGeometryIntent(value.intent)) ||
+              value.phase === 'cancel'))
+      );
     case 'stage-viewport-drag':
       return (
         typeof value.configurationId === 'string' &&

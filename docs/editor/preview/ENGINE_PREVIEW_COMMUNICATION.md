@@ -1203,10 +1203,26 @@ the owning placement association even outside its rectangle. Passive inert
 Room Hotspots, anchors and placement Layout placeholders are candidates
 without admitting gameplay input. Anchor translation and resize use the Room
 CommandBus geometry operations (including the same clamped atomic group move
-as placements). The new query is not yet the active implicit Room gesture
-transport.
-The legacy Room Edit adapter remains until native semantic gestures and
-publication parity are certified.
+as placements). The separate implicit Room semantic Edit lease now admits
+selection and native disposable move/resize samples. A placement move samples
+its mounted occupants together, direct occurrence edits preserve the shared
+placement split semantics at CommandBus release, and resize uses the four
+normalized corners. The native overlay draws selection and authoring markers
+from the sampled frame. The gesture owner is the exact Room publication and
+lease, never the mounted Stage authoring authority. The editor correlates each
+begin/release with the admitted Project and native working revisions; only
+release submits one Room command. Save/Undo flush the released command and
+cancel an active pointer gesture. The current transport deliberately permits
+one released gesture awaiting publication, rather than Stage's multi-release
+FIFO.
+
+The semantic lease is exercised through `RoomNativeViewport` and the native
+geometry and widget parity tests. It is not yet enabled in the production
+implicit Room editor: workspace navigation, native Layout placeholders,
+animated hotspot/coverage parity, drag/drop, selection synchronization,
+multi-release chaining, and packaged Electron visual certification remain
+outstanding. The legacy Room Edit adapter and `roomResolution` remain until
+these parity requirements are satisfied.
 
 For an already resident authored Stage, `set-focused-preview-sample-time` carries
 the acknowledged native `applySequence` as `generation`, a strictly increasing

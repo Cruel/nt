@@ -23,6 +23,83 @@ namespace {
 ViewportEditOverlay overlay;
 std::optional<std::uint64_t> generation;
 std::string result_json;
+struct RoomViewportGesture {
+    std::uint64_t generation;
+    std::string project, record, revision, lease;
+    RoomGeometryGesture plan;
+    core::CanvasStageOutputFrame basis;
+    Vec2 start;
+    bool released = false;
+};
+std::optional<RoomViewportGesture> room_gesture;
+struct RoomViewportLease {
+    std::uint64_t generation;
+    std::string project, record, revision, lease;
+    std::vector<RoomSemanticPick> selection;
+};
+std::optional<RoomViewportLease> room_edit_lease;
+
+void cancel_room_gesture()
+{
+    room_gesture.reset();
+    if (g_engine)
+        EngineTooling::clear_focused_room_samples(*g_engine);
+}
+
+void clear_room_edit()
+{
+    cancel_room_gesture();
+    room_edit_lease.reset();
+    if (g_engine)
+        EngineTooling::clear_focused_room_overlay(*g_engine);
+}
+
+std::optional<core::RoomAuthoringTarget> room_edit_target(const nlohmann::json& json)
+{
+    const auto kind = core::json_access::member_as<std::string>(json, "kind");
+    const auto id = core::json_access::member_as<std::string>(json, "id");
+    if (!kind || !id || json.size() != 2)
+        return std::nullopt;
+    const auto decode = [&]<class Id>() -> std::optional<core::RoomAuthoringTarget> {
+        auto parsed = Id::create(*id);
+        return parsed ? std::optional<core::RoomAuthoringTarget>{parsed.value()} : std::nullopt;
+    };
+    if (*kind == "placement" || *kind == "placement-layout")
+        return decode.template operator()<core::RoomPlacementId>();
+    if (*kind == "anchor")
+        return decode.template operator()<core::RoomAnchorId>();
+    if (*kind == "interactable")
+        return decode.template operator()<core::RoomInteractableEntryId>();
+    if (*kind == "prop")
+        return decode.template operator()<core::RoomPropId>();
+    if (*kind == "cast")
+        return decode.template operator()<core::RoomCastEntryId>();
+    if (*kind == "environment")
+        return decode.template operator()<core::RoomEnvironmentId>();
+    if (*kind == "overlay")
+        return decode.template operator()<core::RoomOverlayId>();
+    if (*kind == "hotspot")
+        return decode.template operator()<core::HotspotId>();
+    return std::nullopt;
+}
+
+std::optional<std::vector<RoomSemanticPick>> room_edit_selection(const nlohmann::json& value)
+{
+    if (!value.is_array())
+        return std::nullopt;
+    std::vector<RoomSemanticPick> selection;
+    for (const auto& item : value) {
+        const auto target = room_edit_target(item);
+        if (!target)
+            return std::nullopt;
+        const bool layout = item.at("kind") == "placement-layout";
+        const RoomSemanticPick pick{*target, std::nullopt, layout};
+        if (std::ranges::find(selection, pick) != selection.end())
+            return std::nullopt;
+        selection.push_back(pick);
+    }
+    return selection;
+}
 core::StageViewOverrides workspace_views;
 std::string workspace_project, workspace_record, workspace_lease;
 std::optional<core::CompositionId> composition_owner;
@@ -369,6 +446,75 @@ void canvas_selection_outline(QuadBatch& batch, const CanvasOutline& outline, Co
         quad.rect = {corners[0].x, corners[0].y, 1, 1};
         batch.draw(std::move(quad));
     }
+}
+
+std::optional<CanvasOutline> room_resize_outline(const core::MountedStage& stage,
+                                                 const core::CanvasStageOutputFrame& output)
+{
+    if (!room_edit_lease || room_edit_lease->selection.size() != 1)
+        return std::nullopt;
+    const auto& pick = room_edit_lease->selection.front();
+    if (pick.layout_placeholder || std::holds_alternative<core::RoomCastEntryId>(pick.target) ||
+        std::holds_alternative<core::RoomOverlayId>(pick.target) ||
+        std::holds_alternative<core::HotspotId>(pick.target))
+        return std::nullopt;
+    const auto node = std::ranges::find_if(
+        stage.nodes, [&](const auto& item) { return item.room_authoring_target == pick.target; });
+    if (node == stage.nodes.end() || !node->canvas_bounds)
+        return std::nullopt;
+    return project_canvas_bounds(output, *node, *node->canvas_bounds);
+}
+
+QuadBatch room_geometry_overlay(const RealizedStageFrame& frame)
+{
+    QuadBatch batch;
+    if (!room_edit_lease || !frame.snapshot || frame.snapshot->stages.size() != 1)
+        return batch;
+    const auto& stage = frame.snapshot->stages.front();
+    const float unit = EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
+    const auto selected = [](const core::RoomAuthoringTarget& target) {
+        return std::ranges::any_of(room_edit_lease->selection,
+                                   [&](const auto& item) { return item.target == target; });
+    };
+    const Color highlight{.25f, .8f, 1, 1};
+    for (const auto& realized : frame.outputs) {
+        if (realized.surface || realized.world || realized.geometry.stage != stage.key)
+            continue;
+        const auto& output = realized.geometry;
+        for (const auto& node : stage.nodes) {
+            if (!node.room_authoring_target || !node.canvas_bounds)
+                continue;
+            const auto& target = *node.room_authoring_target;
+            const bool active = selected(target);
+            const bool marker = std::holds_alternative<core::RoomPlacementId>(target) ||
+                                std::holds_alternative<core::RoomAnchorId>(target);
+            if (!active && !marker)
+                continue;
+            if (const auto outline = project_canvas_bounds(output, node, *node.canvas_bounds))
+                canvas_selection_outline(batch, *outline,
+                                         active ? highlight : Color{.6f, .65f, .7f, .7f},
+                                         output.viewport, (active ? 2.f : 1.f) * unit);
+        }
+        for (const auto& draw : output.sprites) {
+            const auto* owner = room_authoring_node(stage, draw.node);
+            if (owner && !owner->canvas_bounds && selected(*owner->room_authoring_target))
+                canvas_selection_outline(batch, draw.corners, highlight, output.viewport, 2 * unit);
+        }
+        if (const auto outline = room_resize_outline(stage, output)) {
+            for (const auto& point : *outline) {
+                const float radius = 4 * unit;
+                const float left = std::max(point.x - radius, output.viewport.x);
+                const float top = std::max(point.y - radius, output.viewport.y);
+                const float right =
+                    std::min(point.x + radius, output.viewport.x + output.viewport.width);
+                const float bottom =
+                    std::min(point.y + radius, output.viewport.y + output.viewport.height);
+                if (right > left && bottom > top)
+                    batch.draw_colored_quad({left, top, right - left, bottom - top}, highlight);
+            }
+        }
+    }
+    return batch;
 }
 
 std::optional<Vec2> node_handle(const core::MountedStage& stage, const RealizedStageOutput& output,
@@ -1660,6 +1806,22 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_room_viewport_semantics(const char* pr
                              {"delta", nullptr},
                              {"defaultIndex", nullptr}};
     if (start && end) {
+        if (x0 == x1 && y0 == y1 && room_edit_lease &&
+            room_edit_lease->generation == view->generation &&
+            room_edit_lease->project == project && room_edit_lease->record == record &&
+            room_edit_lease->revision == revision) {
+            if (const auto outline = room_resize_outline(stage, output->geometry)) {
+                constexpr std::array names{"nw", "ne", "se", "sw"};
+                const float radius =
+                    8 * EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
+                for (std::size_t i = 0; i < outline->size(); ++i)
+                    if (std::hypot((*outline)[i].x - start->x, (*outline)[i].y - start->y) <=
+                        radius) {
+                        result["resizeCorner"] = names[i];
+                        break;
+                    }
+            }
+        }
         const ViewportPickOutput pick{output->geometry,
                                       nullptr,
                                       false,
@@ -1712,6 +1874,165 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_room_viewport_semantics(const char* pr
             result["point"] = {a->x, a->y};
             result["delta"] = {b->x - a->x, b->y - a->y};
         }
+    }
+    result_json = result.dump();
+    return result_json.c_str();
+}
+
+// The Room gesture endpoint never grants Stage editing authority. A released
+// sample stays disposable until the editor acknowledges or replaces its Room
+// publication. Every request must refer to the exact owning revision and lease.
+EMSCRIPTEN_KEEPALIVE const char*
+noveltea_room_viewport_gesture(const char* project, const char* record, const char* revision,
+                               const char* lease, const char* request)
+{
+    if (!g_engine || !project || !record || !revision || !lease || !*lease || !request)
+        return "";
+    const auto json = nlohmann::json::parse(request, nullptr, false);
+    const auto action = core::json_access::member_as<std::string>(json, "action");
+    if (!action)
+        return "";
+    const auto view = EngineTooling::focused_room_view(*g_engine);
+    const bool current = view && view->project_instance_id == project &&
+                         view->record_id == record && view->revision == revision;
+    const bool owns = room_gesture && room_gesture->project == project &&
+                      room_gesture->record == record && room_gesture->revision == revision &&
+                      room_gesture->lease == lease;
+    const bool owns_lease = room_edit_lease && room_edit_lease->project == project &&
+                            room_edit_lease->record == record &&
+                            room_edit_lease->revision == revision &&
+                            room_edit_lease->lease == lease;
+    if (*action == "deconfigure") {
+        if (owns_lease)
+            clear_room_edit();
+        return owns_lease ? "true" : "";
+    }
+    if (*action == "cancel") {
+        if (owns)
+            cancel_room_gesture();
+        return owns ? "true" : "";
+    }
+    if (!current)
+        return "";
+    if (*action == "configure") {
+        const auto selection = json.find("selection");
+        const auto parsed =
+            selection != json.end() ? room_edit_selection(*selection) : std::nullopt;
+        if (!parsed)
+            return "";
+        clear_room_edit();
+        if (!EngineTooling::set_focused_room_overlay(*g_engine, view->generation, lease,
+                                                     room_geometry_overlay))
+            return "";
+        room_edit_lease.emplace(
+            RoomViewportLease{view->generation, project, record, revision, lease, *parsed});
+        return "true";
+    }
+    if (!owns_lease || room_edit_lease->generation != view->generation)
+        return "";
+    if (*action == "select") {
+        if (room_gesture)
+            return "";
+        const auto selection = json.find("selection");
+        const auto parsed =
+            selection != json.end() ? room_edit_selection(*selection) : std::nullopt;
+        if (!parsed)
+            return "";
+        room_edit_lease->selection = *parsed;
+        return "true";
+    }
+    if (room_gesture && room_gesture->generation != view->generation)
+        cancel_room_gesture();
+    const auto x = core::json_access::member_as<float>(json, "x");
+    const auto y = core::json_access::member_as<float>(json, "y");
+    if (!x || !y || !std::isfinite(*x) || !std::isfinite(*y))
+        return "";
+    if (*action == "begin") {
+        if (room_gesture)
+            return "";
+        const auto* frame = EngineTooling::focused_room_edit_frame(*g_engine);
+        if (!frame || !frame->snapshot || frame->snapshot->stages.size() != 1)
+            return "";
+        const auto& stage = frame->snapshot->stages.front();
+        const auto output = std::ranges::find_if(frame->outputs, [&](const auto& candidate) {
+            return !candidate.surface && !candidate.world && candidate.geometry.stage == stage.key;
+        });
+        const auto selection = json.find("selection");
+        if (output == frame->outputs.end() || selection == json.end() || !selection->is_array() ||
+            selection->empty())
+            return "";
+        std::vector<core::RoomAuthoringTarget> targets;
+        const auto parsed = room_edit_selection(*selection);
+        if (!parsed || *parsed != room_edit_lease->selection)
+            return "";
+        for (const auto& pick : *parsed) {
+            if (pick.layout_placeholder || std::ranges::find(targets, pick.target) != targets.end())
+                return "";
+            targets.push_back(pick.target);
+        }
+        std::optional<BoundsCorner> corner;
+        if (json.contains("corner")) {
+            const auto value = core::json_access::member_as<std::string>(json, "corner");
+            if (value == "nw")
+                corner = BoundsCorner::NorthWest;
+            else if (value == "ne")
+                corner = BoundsCorner::NorthEast;
+            else if (value == "sw")
+                corner = BoundsCorner::SouthWest;
+            else if (value == "se")
+                corner = BoundsCorner::SouthEast;
+            else
+                return "";
+        }
+        const auto reference = EngineTooling::focused_stage_reference_point(*g_engine, {*x, *y});
+        if (!reference)
+            return "";
+        const auto& geometry = output->geometry;
+        const auto point = project_room_normalized_point(geometry, *reference);
+        auto plan = RoomGeometryGesture::begin(stage, geometry, targets, corner);
+        if (!point || !plan)
+            return "";
+        // Freeze just the evaluated camera lens, not the whole sprite list.
+        core::CanvasStageOutputFrame basis{
+            geometry.stage, geometry.camera, geometry.viewport, false, {}, {}};
+        basis.projection = geometry.projection;
+        basis.camera_world = geometry.camera_world;
+        room_gesture.emplace(RoomViewportGesture{view->generation, project, record, revision, lease,
+                                                 std::move(*plan), std::move(basis), *point});
+        return "true";
+    }
+    if (!owns || !room_gesture || room_gesture->released ||
+        (*action != "update" && *action != "release"))
+        return "";
+    const auto reference = EngineTooling::focused_stage_reference_point(*g_engine, {*x, *y}, true);
+    const auto point = reference
+                           ? project_room_normalized_point(room_gesture->basis, *reference, true)
+                           : std::nullopt;
+    auto sample = point ? room_gesture->plan.sample(
+                              {point->x - room_gesture->start.x, point->y - room_gesture->start.y})
+                        : std::nullopt;
+    if (!sample || !EngineTooling::set_focused_room_samples(*g_engine, view->generation,
+                                                            std::move(sample->transforms),
+                                                            std::move(sample->bounds))) {
+        cancel_room_gesture();
+        return "";
+    }
+    if (*action == "update")
+        return "true";
+    room_gesture->released = true;
+    nlohmann::json result;
+    if (sample->resized) {
+        const auto& b = *sample->resized;
+        // Keep normalized bounds valid after float-to-double conversion.
+        result = {{"kind", "resize"},
+                  {"bounds",
+                   {{"x", b.x},
+                    {"y", b.y},
+                    {"width", std::min<double>(b.width, 1.0 - b.x)},
+                    {"height", std::min<double>(b.height, 1.0 - b.y)}}}};
+    } else {
+        result = {{"kind", "translate"},
+                  {"delta", {{"x", sample->delta.x}, {"y", sample->delta.y}}}};
     }
     result_json = result.dump();
     return result_json.c_str();

@@ -4254,7 +4254,10 @@ void Engine::Impl::render()
     tooling_stage_frame.reset();
     if (m_focused_stage_samples) {
         const auto& owner = m_preview_host.focused_content_owner();
-        if (!stage_frame || &stage_backend != &m_focused_stage || owner.room_adapter ||
+        if (!stage_frame || &stage_backend != &m_focused_stage ||
+            owner.room_adapter != m_focused_stage_samples->room_adapter ||
+            (owner.room_adapter &&
+             m_focused_stage_samples->generation != m_focused_stage.generation()) ||
             owner.kind != host::FocusedContentKind::Stage ||
             owner.composition_adapter != m_focused_stage_samples->composition_adapter ||
             m_focused_stage_samples->project_instance_id != owner.project_instance_id ||
@@ -5097,6 +5100,109 @@ std::span<const RealizedStageOutput> EngineTooling::focused_room_pick_outputs(co
                                      : std::span<const RealizedStageOutput>{};
 }
 
+bool EngineTooling::set_focused_room_samples(Engine& engine, std::uint64_t generation,
+                                             core::StageTransformSamples samples,
+                                             core::StageBoundsSamples bounds)
+{
+    const auto view = focused_room_view(engine);
+    if (!view || view->generation != generation)
+        return false;
+    const auto* frame = engine.m_impl->m_focused_stage.frame();
+    if (!frame || !frame->snapshot || frame->snapshot->stages.size() != 1)
+        return false;
+    const auto& stage = frame->snapshot->stages.front();
+    if (stage.space != core::StageSpace::Canvas2D ||
+        !std::holds_alternative<core::ShellPresentationOwner>(stage.key.owner))
+        return false;
+    const auto node_for = [&](core::StageOccurrenceId occurrence) -> const core::MountedStageNode* {
+        const auto found =
+            std::ranges::find(stage.nodes, occurrence, &core::MountedStageNode::occurrence);
+        if (found == stage.nodes.end() || found->parent || !found->room_authoring_target)
+            return nullptr;
+        const auto& target = *found->room_authoring_target;
+        return std::holds_alternative<core::HotspotId>(target) ||
+                       std::holds_alternative<core::RoomOverlayId>(target)
+                   ? nullptr
+                   : &*found;
+    };
+    for (const auto& [id, sample] : samples)
+        if (!node_for(id) || !sample.position || sample.rotation || sample.scale || sample.pivot ||
+            sample.billboard || !std::isfinite(sample.position->x) ||
+            !std::isfinite(sample.position->y) || !std::isfinite(sample.position->z))
+            return false;
+    for (const auto& [id, rect] : bounds) {
+        const auto* node = node_for(id);
+        if (!node || !node->canvas_bounds || !std::isfinite(rect.x) || !std::isfinite(rect.y) ||
+            !std::isfinite(rect.width) || !std::isfinite(rect.height) || rect.width <= 0 ||
+            rect.height <= 0)
+            return false;
+    }
+    engine.m_impl->m_focused_stage_samples = FocusedStageToolingSample{
+        generation, view->project_instance_id, view->record_id, std::move(samples),
+        {},         std::move(bounds),         false,           true};
+    engine.m_impl->m_focused_stage_sampled_frame.reset();
+    return true;
+}
+
+void EngineTooling::clear_focused_room_samples(Engine& engine) noexcept
+{
+    auto& impl = *engine.m_impl;
+    if (impl.m_focused_stage_samples && impl.m_focused_stage_samples->room_adapter)
+        clear_focused_stage_samples(engine);
+}
+
+const RealizedStageFrame* EngineTooling::focused_room_edit_frame(const Engine& engine)
+{
+    const auto view = focused_room_view(engine);
+    if (!view)
+        return nullptr;
+    auto& impl = *engine.m_impl;
+    const auto& sample = impl.m_focused_stage_samples;
+    if (!sample || !sample->room_adapter || sample->generation != view->generation ||
+        sample->project_instance_id != view->project_instance_id ||
+        sample->record_id != view->record_id)
+        return impl.m_focused_stage.frame();
+    if (!impl.m_focused_stage_sampled_frame) {
+        auto sampled =
+            impl.m_focused_stage.sample_disposable(sample->transforms, {}, sample->bounds);
+        if (!sampled)
+            return nullptr;
+        impl.m_focused_stage_sampled_frame = std::move(sampled).value();
+    }
+    return &*impl.m_focused_stage_sampled_frame;
+}
+
+bool EngineTooling::set_focused_room_overlay(Engine& engine, std::uint64_t generation,
+                                             std::string_view lease_id,
+                                             FocusedStageOverlayDraw draw)
+{
+    const auto view = focused_room_view(engine);
+    const auto* frame = engine.m_impl->m_focused_stage.frame();
+    if (!view || view->generation != generation || lease_id.empty() || !draw || !frame ||
+        !frame->snapshot || frame->snapshot->stages.size() != 1 ||
+        frame->snapshot->stages.front().space != core::StageSpace::Canvas2D ||
+        !std::holds_alternative<core::ShellPresentationOwner>(
+            frame->snapshot->stages.front().key.owner))
+        return false;
+    auto& impl = *engine.m_impl;
+    auto& registration = impl.m_focused_stage_overlay;
+    registration.emplace(Engine::Impl::FocusedStageOverlayRegistration{
+        generation, view->project_instance_id, view->record_id, std::string(lease_id),
+        std::move(draw)});
+    registration->room_adapter = true;
+    impl.m_focused_stage_input.cancel();
+    impl.m_runtime_ui.cancel_layout_surface_pointer();
+    impl.m_runtime_ui.cancel_mouse_input();
+    return true;
+}
+
+void EngineTooling::clear_focused_room_overlay(Engine& engine) noexcept
+{
+    if (engine.m_impl->m_focused_stage_overlay &&
+        engine.m_impl->m_focused_stage_overlay->room_adapter)
+        engine.m_impl->m_focused_stage_overlay.reset();
+}
+
 bool EngineTooling::apply_stage_transform_delta(
     Engine& engine, const core::editor::StageTransformDeltaRequest& request,
     std::optional<core::StageTransformSamples> remaining_samples)
@@ -5219,7 +5325,8 @@ bool EngineTooling::set_focused_stage_overlay(Engine& engine, std::uint64_t gene
     if (!view || view->generation != generation || lease_id.empty() || !draw)
         return false;
     auto& registered = engine.m_impl->m_focused_stage_overlay;
-    if (registered && registered->project_instance_id == view->project_instance_id &&
+    if (registered && !registered->room_adapter &&
+        registered->project_instance_id == view->project_instance_id &&
         registered->record_id == view->record_id && registered->lease_id == lease_id) {
         registered->generation = generation;
         registered->draw = std::move(draw);
@@ -5247,7 +5354,8 @@ bool Engine::Impl::focused_stage_edit_active() const noexcept
            m_focused_stage_overlay->generation == m_focused_stage.generation() &&
            m_focused_stage_overlay->project_instance_id == owner.project_instance_id &&
            m_focused_stage_overlay->record_id == owner.record_id &&
-           owner.kind == host::FocusedContentKind::Stage && !owner.room_adapter;
+           owner.kind == host::FocusedContentKind::Stage &&
+           m_focused_stage_overlay->room_adapter == owner.room_adapter;
 }
 
 void EngineTooling::clear_focused_stage_overlay(Engine& engine) noexcept

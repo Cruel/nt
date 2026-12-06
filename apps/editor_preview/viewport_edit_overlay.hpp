@@ -75,6 +75,36 @@ default_room_semantic_pick(std::span<const RoomSemanticPick> hits, bool exact);
 project_room_normalized_point(const core::CanvasStageOutputFrame& output, Vec2 point,
                               bool captured = false);
 
+// Room geometry intent is normalized in authored Room space, not in a
+// synthetic Stage node's local coordinates. A plan is disposable and never
+// changes the admitted snapshot or grants external Stage write authority.
+struct RoomGeometrySample {
+    core::StageTransformSamples transforms;
+    core::StageBoundsSamples bounds;
+    Vec2 delta{};
+    std::optional<Rect> resized;
+};
+class RoomGeometryGesture {
+public:
+    [[nodiscard]] static std::optional<RoomGeometryGesture>
+    begin(const core::MountedStage& stage, const core::CanvasStageOutputFrame& output,
+          std::span<const core::RoomAuthoringTarget> selection,
+          std::optional<BoundsCorner> corner = std::nullopt);
+    [[nodiscard]] std::optional<RoomGeometrySample> sample(Vec2 normalized_delta) const;
+
+private:
+    struct Node {
+        core::StageOccurrenceId occurrence;
+        Vec3 position;
+        std::optional<Rect> bounds;
+        bool cast = false;
+    };
+    Size m_size;
+    std::vector<Rect> m_source_bounds;
+    std::vector<Node> m_nodes;
+    std::optional<BoundsCorner> m_corner;
+};
+
 struct RoomMountPick {
     core::StageMountSlotId slot;
     core::StageId stage;

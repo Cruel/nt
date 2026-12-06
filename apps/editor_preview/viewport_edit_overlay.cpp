@@ -767,6 +767,135 @@ std::optional<Vec2> project_room_normalized_point(const core::CanvasStageOutputF
                 local.y / output.projection.reference_size.height};
 }
 
+std::optional<RoomGeometryGesture> RoomGeometryGesture::begin(
+    const core::MountedStage& stage, const core::CanvasStageOutputFrame& output,
+    std::span<const core::RoomAuthoringTarget> selection, std::optional<BoundsCorner> corner)
+{
+    if (stage.key != output.stage ||
+        !std::holds_alternative<core::ShellPresentationOwner>(stage.key.owner) ||
+        stage.space != core::StageSpace::Canvas2D || selection.empty() ||
+        (corner && selection.size() != 1))
+        return std::nullopt;
+    if (corner && *corner != BoundsCorner::NorthWest && *corner != BoundsCorner::NorthEast &&
+        *corner != BoundsCorner::SouthWest && *corner != BoundsCorner::SouthEast)
+        return std::nullopt;
+    RoomGeometryGesture plan;
+    plan.m_size = output.projection.reference_size;
+    plan.m_corner = corner;
+    if (!std::isfinite(plan.m_size.width) || !std::isfinite(plan.m_size.height) ||
+        plan.m_size.width <= 0 || plan.m_size.height <= 0)
+        return std::nullopt;
+    const auto selected = [&](const core::RoomAuthoringTarget& target) {
+        return std::ranges::find(selection, target) != selection.end();
+    };
+    const auto find =
+        [&](const core::RoomAuthoringTarget& target) -> const core::MountedStageNode* {
+        const auto node = std::ranges::find_if(
+            stage.nodes, [&](const auto& value) { return value.room_authoring_target == target; });
+        return node == stage.nodes.end() ? nullptr : &*node;
+    };
+    for (const auto& target : selection) {
+        const auto* node = find(target);
+        if (!node || node->parent || std::holds_alternative<core::HotspotId>(target) ||
+            std::holds_alternative<core::RoomOverlayId>(target) ||
+            (corner && std::holds_alternative<core::RoomCastEntryId>(target)))
+            return std::nullopt;
+        const auto* source =
+            node->room_authoring_placement ? find(*node->room_authoring_placement) : node;
+        if (!source || !source->canvas_bounds)
+            return std::nullopt;
+        const auto& rect = *source->canvas_bounds;
+        Rect normalized{rect.x / plan.m_size.width, rect.y / plan.m_size.height,
+                        rect.width / plan.m_size.width, rect.height / plan.m_size.height};
+        if (!std::isfinite(normalized.x) || !std::isfinite(normalized.y) ||
+            !std::isfinite(normalized.width) || !std::isfinite(normalized.height) ||
+            normalized.x < 0 || normalized.y < 0 || normalized.width <= 0 ||
+            normalized.height <= 0 || normalized.x + normalized.width > 1.000001f ||
+            normalized.y + normalized.height > 1.000001f)
+            return std::nullopt;
+        normalized.width = std::min(normalized.width, 1.f - normalized.x);
+        normalized.height = std::min(normalized.height, 1.f - normalized.y);
+        plan.m_source_bounds.push_back(normalized);
+    }
+    for (const auto& node : stage.nodes) {
+        if (!node.room_authoring_target)
+            continue;
+        const auto& target = *node.room_authoring_target;
+        bool included = selected(target) ||
+                        (node.room_authoring_placement && selected(*node.room_authoring_placement));
+        // If all occupants move together and there is no attached Layout,
+        // the existing placement moves rather than being split on release.
+        if (!included && std::holds_alternative<core::RoomPlacementId>(target) &&
+            !node.authoring_layout_placeholder) {
+            const auto& placement = std::get<core::RoomPlacementId>(target);
+            bool any = false, all = true;
+            for (const auto& occupant : stage.nodes)
+                if (occupant.room_authoring_placement == placement) {
+                    any = true;
+                    all &=
+                        occupant.room_authoring_target && selected(*occupant.room_authoring_target);
+                }
+            included = any && all;
+        }
+        if (!included)
+            continue;
+        const auto matrix = core::local_matrix(node.authored_transform);
+        if (node.parent || !matrix || !core::inverse_affine(*matrix))
+            return std::nullopt;
+        const bool cast = std::holds_alternative<core::RoomCastEntryId>(target);
+        if (corner && !node.canvas_bounds && !cast)
+            return std::nullopt;
+        plan.m_nodes.push_back(
+            {node.occurrence, node.authored_transform.position, node.canvas_bounds, cast});
+    }
+    return plan.m_nodes.empty() ? std::nullopt : std::optional{std::move(plan)};
+}
+
+std::optional<RoomGeometrySample> RoomGeometryGesture::sample(Vec2 delta) const
+{
+    if (!std::isfinite(delta.x) || !std::isfinite(delta.y) || m_source_bounds.empty())
+        return std::nullopt;
+    RoomGeometrySample result;
+    if (m_corner) {
+        const auto original = m_source_bounds.front();
+        const auto resized = resize_canvas_rect(original, *m_corner, delta, true);
+        if (!resized)
+            return std::nullopt;
+        result.resized = *resized;
+        const Rect world{resized->x * m_size.width, resized->y * m_size.height,
+                         resized->width * m_size.width, resized->height * m_size.height};
+        for (const auto& node : m_nodes) {
+            if (node.cast) {
+                auto position = node.position;
+                position.x += (resized->x + resized->width / 2 - original.x - original.width / 2) *
+                              m_size.width;
+                position.y +=
+                    (resized->y + resized->height - original.y - original.height) * m_size.height;
+                result.transforms.emplace(node.occurrence,
+                                          core::TransformOverride{.position = position});
+            } else if (node.bounds) {
+                result.bounds.emplace(node.occurrence, world);
+            }
+        }
+        return result;
+    }
+    float min_x = -1, max_x = 1, min_y = -1, max_y = 1;
+    for (const auto& bounds : m_source_bounds) {
+        min_x = std::max(min_x, -bounds.x);
+        min_y = std::max(min_y, -bounds.y);
+        max_x = std::min(max_x, std::max(0.f, 1 - bounds.x - bounds.width));
+        max_y = std::min(max_y, std::max(0.f, 1 - bounds.y - bounds.height));
+    }
+    result.delta = {std::clamp(delta.x, min_x, max_x), std::clamp(delta.y, min_y, max_y)};
+    for (const auto& node : m_nodes) {
+        auto position = node.position;
+        position.x += result.delta.x * m_size.width;
+        position.y += result.delta.y * m_size.height;
+        result.transforms.emplace(node.occurrence, core::TransformOverride{.position = position});
+    }
+    return result;
+}
+
 core::StageViewOverride fit_canvas_workspace(core::Canvas2D projection)
 {
     projection.zoom = 1;

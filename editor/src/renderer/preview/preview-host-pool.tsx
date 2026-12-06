@@ -356,11 +356,14 @@ function PreviewHostSlot({
         (message.type === 'stage-viewport-drag' ||
           message.type === 'stage-viewport-selection' ||
           message.type === 'room-viewport-selection' ||
+          message.type === 'room-viewport-semantic' ||
           message.type === 'stage-viewport-drop' ||
           message.type === 'stage-viewport-hover' ||
           message.type === 'stage-viewport-shortcut') &&
         (host.lease?.mode === 'stage' ||
-          (host.lease?.mode === 'room' && message.type === 'room-viewport-selection')) &&
+          (host.lease?.mode === 'room' &&
+            (message.type === 'room-viewport-selection' ||
+              message.type === 'room-viewport-semantic'))) &&
         host.lease.visible
       )
         return dispatchStageViewportEvent(host.lease.leaseId, message);

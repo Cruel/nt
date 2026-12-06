@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useProjectStore } from '@/project/project-store';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
 import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import { subscribeStageViewportEvents } from '@/preview/stage-viewport-events';
+import { RoomViewportTransaction } from '@/preview/room-viewport-transaction';
 import type { AppliedPreviewDocumentResult } from '../../../shared/focused-preview-contracts';
-import type { RoomViewportMount, StageViewportEditConfig } from '../../../shared/preview-protocol';
+import type {
+  RoomViewportMount,
+  RoomViewportTarget,
+  StageViewportEditConfig,
+} from '../../../shared/preview-protocol';
 
 /** Retain the single native Room publication across Edit and Preview.
  * Explicit stacks grant only mount selection/navigation, not Stage mutations.
@@ -16,6 +21,8 @@ export function RoomNativeViewport({
   enabled,
   reveal,
   selectMounts,
+  semanticEdit = false,
+  onSemanticSelection,
   onApplied,
   onMount,
 }: {
@@ -24,6 +31,9 @@ export function RoomNativeViewport({
   enabled: boolean;
   reveal: boolean;
   selectMounts: boolean;
+  /** Native implicit-Room cutover is admitted separately from mount picking. */
+  semanticEdit?: boolean;
+  onSemanticSelection?: (selection: RoomViewportTarget[]) => void;
   onApplied: (result: AppliedPreviewDocumentResult) => void;
   onMount: (mount: RoomViewportMount | null, open: boolean) => void;
 }) {
@@ -54,13 +64,22 @@ export function RoomNativeViewport({
     [onApplied, projectInstanceId, projectRevision, roomId],
   );
   const [error, setError] = useState<string | null>(null);
+  const semanticSelection = useRef<RoomViewportTarget[]>([]);
+  const onSemanticSelectionRef = useRef(onSemanticSelection);
+  onSemanticSelectionRef.current = onSemanticSelection;
+  // The released disposable image may remain until the actual native
+  // publication, not merely until the CommandBus updates the Project store.
+  // New gestures still require the exact current project revision.
+  const configurationProjectRevision = semanticEdit ? proof?.projectRevision : projectRevision;
   useEffect(() => {
     if (
       !enabled ||
-      !selectMounts ||
+      (!selectMounts && !semanticEdit) ||
+      (selectMounts && semanticEdit) ||
       !lease ||
       !projectInstanceId ||
-      proof?.projectRevision !== projectRevision ||
+      !proof ||
+      proof.projectRevision !== configurationProjectRevision ||
       proof.result.projectInstanceId !== projectInstanceId ||
       proof.result.recordId !== roomId
     )
@@ -82,22 +101,65 @@ export function RoomNativeViewport({
       revision: proof.result.revision,
       nodePath: [],
       tool: 'select',
+      ...(semanticEdit ? { roomSemantics: true, roomSelection: semanticSelection.current } : {}),
     };
     let disposed = false;
     let admitted = false;
     setError(null);
+    const cancel = () => {
+      if (disposed) return;
+      void lease
+        .send(async (controller) =>
+          controller.sendStageInput({
+            kind: 'cancel',
+            configurationId: configuration.configurationId,
+            routeId: configuration.routeId,
+          }),
+        )
+        .catch(() => {});
+    };
+    const transaction = semanticEdit ? new RoomViewportTransaction(roomId, cancel) : null;
     const unsubscribe = subscribeStageViewportEvents(lease.leaseId, (event) => {
       if (
         disposed ||
         !admitted ||
-        event.type !== 'room-viewport-selection' ||
+        (event.type !== 'room-viewport-selection' && event.type !== 'room-viewport-semantic') ||
         event.configurationId !== configuration.configurationId ||
         event.revision !== configuration.revision ||
-        useProjectStore.getState().projectRevision !== projectRevision ||
         useProjectStore.getState().projectInstanceId !== projectInstanceId
       )
         return;
-      onMount(event.mount, event.open);
+      if (event.type === 'room-viewport-semantic') {
+        if (!transaction) return false;
+        if (event.phase === 'cancel') {
+          transaction.cancel(event.gestureId);
+          return true;
+        }
+        if (useProjectStore.getState().projectRevision !== configurationProjectRevision) {
+          cancel();
+          return true;
+        }
+        if (event.phase === 'selection') {
+          semanticSelection.current = event.selection;
+          onSemanticSelectionRef.current?.(event.selection);
+        } else if (event.phase === 'begin') {
+          if (!transaction.begin(event.gestureId, event.selection, proof.projectRevision)) cancel();
+        } else {
+          void transaction.release(event.gestureId, event.intent).then((result) => {
+            if (!disposed && !result.ok) {
+              cancel();
+              setError(result.diagnostics[0]?.message ?? 'Room viewport command rejected.');
+            }
+          });
+        }
+      } else {
+        if (
+          semanticEdit ||
+          useProjectStore.getState().projectRevision !== configurationProjectRevision
+        )
+          return false;
+        onMount(event.mount, event.open);
+      }
       return true;
     });
     void lease
@@ -111,9 +173,20 @@ export function RoomNativeViewport({
     return () => {
       disposed = true;
       unsubscribe();
+      transaction?.dispose();
       void lease.send((controller) => controller.setStageViewportEdit(null)).catch(() => {});
     };
-  }, [enabled, lease, onMount, projectInstanceId, projectRevision, proof, roomId, selectMounts]);
+  }, [
+    enabled,
+    lease,
+    onMount,
+    projectInstanceId,
+    configurationProjectRevision,
+    proof,
+    roomId,
+    selectMounts,
+    semanticEdit,
+  ]);
   return (
     <>
       <DerivedPreviewPane
@@ -126,7 +199,7 @@ export function RoomNativeViewport({
         onLease={setLease}
         revealFocusedDocument={reveal}
       />
-      {selectMounts && error && (
+      {(selectMounts || semanticEdit) && error && (
         <div className="absolute bottom-2 left-2 right-2 text-xs text-destructive" role="alert">
           {error}
         </div>

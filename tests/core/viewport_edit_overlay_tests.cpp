@@ -833,6 +833,102 @@ TEST_CASE("Native Room semantic selection uses typed placements, anchors and ine
     CHECK(captured->x == Approx(1.25));
 }
 
+TEST_CASE("Room geometry gestures move semantic groups and resize placements without editing Stage "
+          "records",
+          "[viewport-edit]")
+{
+    const auto stage_id = id<StageId>("room");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{200, 100}, 1, 100}});
+    StageNode placement{.id = id<StageNodeId>("seat-marker")};
+    placement.room_authoring_target = id<RoomPlacementId>("seat");
+    placement.canvas_bounds = Rect{20, 20, 40, 20};
+    StageNode prop{.id = id<StageNodeId>("lamp")};
+    prop.room_authoring_target = id<RoomPropId>("lamp");
+    prop.room_authoring_placement = id<RoomPlacementId>("seat");
+    prop.canvas_bounds = placement.canvas_bounds;
+    prop.attachments.emplace_back(Visual{.color = Color{}, .bounds = *prop.canvas_bounds});
+    StageNode cast{.id = id<StageNodeId>("hero")};
+    cast.room_authoring_target = id<RoomCastEntryId>("hero");
+    cast.room_authoring_placement = id<RoomPlacementId>("seat");
+    cast.transform.position = {40, 40, 0};
+    StageNode anchor{.id = id<StageNodeId>("focus-marker")};
+    anchor.room_authoring_target = id<RoomAnchorId>("focus");
+    anchor.canvas_bounds = Rect{150, 40, 50, 20};
+    SpatialDefinitions source;
+    source.stages.emplace(stage_id,
+                          Stage{stage_id,
+                                StageSpace::Canvas2D,
+                                {camera, placement, prop, cast, anchor},
+                                {{{{}, {camera.id}}, ViewportOutput{.admits_input = false}}}});
+    StageOccurrences occurrences;
+    const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("default")},
+                           stage_id};
+    REQUIRE(occurrences.recompose(source, {mount}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto& stage = snapshot.stages.front();
+    auto canvas = evaluate_canvas_output(stage, snapshot.outputs.front(), {0, 0, 200, 100}, {});
+    REQUIRE(canvas);
+    using noveltea::editor_preview::BoundsCorner;
+    using noveltea::editor_preview::RoomGeometryGesture;
+    const auto occurrence = [&](auto target) {
+        return std::ranges::find_if(stage.nodes,
+                                    [&](const auto& node) {
+                                        return node.room_authoring_target ==
+                                               RoomAuthoringTarget{target};
+                                    })
+            ->occurrence;
+    };
+    const std::array selection{RoomAuthoringTarget{id<RoomPlacementId>("seat")},
+                               RoomAuthoringTarget{id<RoomAnchorId>("focus")},
+                               RoomAuthoringTarget{id<RoomPropId>("lamp")}};
+    auto move = RoomGeometryGesture::begin(stage, canvas.value(), selection);
+    REQUIRE(move);
+    auto sample = move->sample({.5f, .25f});
+    REQUIRE(sample);
+    CHECK(sample->delta.x == Approx(0));
+    CHECK(sample->delta.y == Approx(.25));
+    CHECK(sample->transforms.size() == 4);
+    CHECK(sample->transforms.at(occurrence(id<RoomCastEntryId>("hero"))).position ==
+          Vec3{40, 65, 0});
+    CHECK(sample->transforms.at(occurrence(id<RoomPropId>("lamp"))).position == Vec3{0, 25, 0});
+    // A direct occurrence move leaves its shared placement and cast alone.
+    const std::array only_prop{RoomAuthoringTarget{id<RoomPropId>("lamp")}};
+    move = RoomGeometryGesture::begin(stage, canvas.value(), only_prop);
+    REQUIRE(move);
+    sample = move->sample({.1f, -.1f});
+    REQUIRE(sample);
+    CHECK(sample->transforms.size() == 1);
+    CHECK(sample->transforms.at(occurrence(id<RoomPropId>("lamp"))).position == Vec3{20, -10, 0});
+    const std::array only_placement{RoomAuthoringTarget{id<RoomPlacementId>("seat")}};
+    auto resize =
+        RoomGeometryGesture::begin(stage, canvas.value(), only_placement, BoundsCorner::SouthEast);
+    REQUIRE(resize);
+    sample = resize->sample({.2f, .1f});
+    REQUIRE(sample);
+    REQUIRE(sample->resized);
+    CHECK(sample->resized->width == Approx(.4));
+    CHECK(sample->resized->height == Approx(.3));
+    CHECK(sample->bounds.size() == 2);
+    CHECK(sample->bounds.at(occurrence(id<RoomPropId>("lamp"))).width == Approx(80));
+    CHECK(sample->transforms.at(occurrence(id<RoomCastEntryId>("hero"))).position->x == Approx(60));
+    CHECK(sample->transforms.at(occurrence(id<RoomCastEntryId>("hero"))).position->y == Approx(50));
+    const std::array invalid{RoomAuthoringTarget{id<RoomPlacementId>("seat")},
+                             RoomAuthoringTarget{id<RoomAnchorId>("missing")}};
+    CHECK_FALSE(RoomGeometryGesture::begin(stage, canvas.value(), invalid));
+    const std::array cast_only{RoomAuthoringTarget{id<RoomCastEntryId>("hero")}};
+    CHECK_FALSE(
+        RoomGeometryGesture::begin(stage, canvas.value(), cast_only, BoundsCorner::SouthEast));
+    CHECK_FALSE(resize->sample({std::numeric_limits<float>::infinity(), 0}));
+    CHECK(stage.nodes[1].canvas_bounds == placement.canvas_bounds);
+    auto external = stage;
+    external.key.owner = RoomPresentationOwner{id<RoomId>("hall")};
+    auto external_output = canvas.value();
+    external_output.stage = external.key;
+    CHECK_FALSE(RoomGeometryGesture::begin(external, external_output, selection));
+}
+
 TEST_CASE("Native viewport move is a disposable parent-local transform", "[viewport-edit]")
 {
     Fixture fixture;

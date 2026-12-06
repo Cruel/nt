@@ -93,6 +93,106 @@ function harness(previewMode = 'stage') {
 }
 
 describe('Stage viewport widget gesture transport', () => {
+  it('routes implicit Room gestures through live native samples and one retained release', () => {
+    const h = harness('room');
+    const selection = [{ kind: 'placement', id: 'seat' }];
+    const config = {
+      configurationId: 'room-config',
+      routeId: 'lease',
+      projectInstanceId: 'project',
+      recordId: 'hall',
+      revision: 'sha256:' + 'a'.repeat(64),
+      ownerKind: 'room-preview',
+      nodePath: [],
+      tool: 'select',
+      hostInput: true,
+      roomSemantics: true,
+      roomSelection: selection,
+    };
+    const state: { corner?: string } = {};
+    const requests: Record<string, unknown>[] = [];
+    h.ccall.mockImplementation((name, ...args) => {
+      if (name === 'noveltea_room_viewport_semantics')
+        return JSON.stringify({
+          candidates: selection,
+          defaultIndex: 0,
+          resizeCorner: state.corner,
+        });
+      if (name === 'noveltea_room_viewport_gesture') {
+        const request = JSON.parse((args[2] as string[])[4]!);
+        requests.push(request);
+        if (request.action === 'release')
+          return JSON.stringify(
+            state.corner
+              ? { kind: 'resize', bounds: { x: 0.1, y: 0.1, width: 0.3, height: 0.4 } }
+              : { kind: 'translate', delta: { x: 0.2, y: 0.1 } },
+          );
+        return 'true';
+      }
+      return 1;
+    });
+    h.api.setStageEditConfiguration(config);
+    const input = (kind: string, point = [0.4, 0.4]) =>
+      h.api.applyStageHostInput({
+        version: 1,
+        type: 'stage-viewport-input',
+        kind,
+        point,
+        configurationId: config.configurationId,
+        routeId: config.routeId,
+        pointerId: 2,
+        button: 0,
+        buttons: kind === 'up' ? 0 : 1,
+      });
+    h.ccall.mockClear();
+    input('down');
+    input('move', [0.6, 0.5]);
+    input('move', [0.7, 0.5]);
+    input('up', [0.7, 0.5]);
+    expect(requests.map((r) => r.action)).toEqual([
+      'configure',
+      'select',
+      'begin',
+      'update',
+      'update',
+      'release',
+    ]);
+    expect(h.send.mock.calls.map(([event]) => event.phase)).toEqual([
+      'selection',
+      'begin',
+      'release',
+    ]);
+    expect(h.send).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: 'room-viewport-semantic',
+        phase: 'release',
+        intent: { kind: 'translate', delta: { x: 0.2, y: 0.1 } },
+      }),
+    );
+    expect(h.ccall.mock.calls.every(([name]) => name.startsWith('noveltea_room_'))).toBe(true);
+    input('down');
+    input('move', [0.9, 0.9]);
+    input('up', [0.9, 0.9]);
+    expect(requests).toHaveLength(6);
+    input('cancel');
+    expect(requests.at(-1)?.action).toBe('cancel');
+    state.corner = 'se';
+    input('down');
+    input('move', [0.6, 0.6]);
+    input('up', [0.6, 0.6]);
+    expect(requests.findLast((r) => r.action === 'begin')).toMatchObject({
+      corner: 'se',
+      selection,
+    });
+    expect(h.send).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        phase: 'release',
+        intent: { kind: 'resize', bounds: { x: 0.1, y: 0.1, width: 0.3, height: 0.4 } },
+      }),
+    );
+    h.api.setStageEditConfiguration(null);
+    expect(requests.at(-1)?.action).toBe('deconfigure');
+  });
   it('routes Room click and double-click to read-only native mount picking', () => {
     const h = harness('room');
     const config = {

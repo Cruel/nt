@@ -872,6 +872,7 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
                     rect.height <= 0)
                     return failure<RealizedStageFrame>("stage.preview_bounds_invalid",
                                                        "Invalid disposable Canvas bounds");
+                const auto old = *node.canvas_bounds;
                 node.canvas_bounds = rect;
                 for (auto& attachment : node.attachments) {
                     if (auto* visual = std::get_if<core::Visual>(&attachment))
@@ -879,6 +880,17 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
                     else if (auto* region = std::get_if<core::InputRegion>(&attachment);
                              region && region->canvas_bounds_linked)
                         region->shape = rect;
+                    else if (auto* region = std::get_if<core::InputRegion>(&attachment);
+                             region && node.room_authoring_target && old.width > 0 &&
+                             old.height > 0) {
+                        // Room Regions are derived from the owning normalized
+                        // placement, including custom cropped hotspot rectangles.
+                        if (auto* shape = std::get_if<Rect>(&region->shape))
+                            *shape = {rect.x + (shape->x - old.x) / old.width * rect.width,
+                                      rect.y + (shape->y - old.y) / old.height * rect.height,
+                                      shape->width / old.width * rect.width,
+                                      shape->height / old.height * rect.height};
+                    }
                 }
             }
         }
