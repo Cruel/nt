@@ -101,6 +101,12 @@ SAMPLES = {
                     (824, 156, GREEN), (287, 190, BACKGROUND),
                     (287, 430, BACKGROUND)],
     "foreground": [(100, 100, WHITE), (1000, 675, BACKGROUND)],
+    # World alone excludes the unrelated foreground mount; depth and
+    # integral LayoutSurface regions use the existing Fixture B witness.
+    "world": [(490, 360, RED), (840, 360, GREEN),
+              (870, 165, (60, 120, 240)), (1000, 675, BACKGROUND)],
+    "world-init": [(490, 360, RED), (840, 360, GREEN),
+                   (870, 165, (8, 112, 32)), (1000, 675, BACKGROUND)],
 }
 
 
@@ -198,6 +204,71 @@ def worker_witness(preparation, worker, source_root):
                 "Explicit default camera or repeat changed pixels")
         successful_frame(prepare("pan", stage="layered-pan"), "layered-pan")
         successful_frame(prepare("foreground", stage="foreground", family="b"), "foreground")
+        world = successful_frame(prepare("world", stage="world", family="b"), "world")
+        require(successful_frame(prepare("world-repeat", stage="world", family="b"), "world") ==
+                world, "Repeated World Stage pixels differ")
+
+        # Use the actual integral monitor Layout, not a separate Layout
+        # render subject. Dedicated Lua, RML script and load event share
+        # state within the isolated one-shot environment.
+        monitor = projects["b"] / "records/layouts/monitor"
+        lua = monitor / "layout.lua"
+        rml = monitor / "layout.rml"
+        initial_rml = rml.read_text()
+        lua.write_text("static_monitor_state = { count = 1 }\n")
+        rml.write_text(initial_rml.replace(
+            "</head>", "<script>static_monitor_state.count = static_monitor_state.count + 1</script></head>"
+        ).replace(
+            "<body ", '<body onload="static_monitor_state.count = static_monitor_state.count + 1; '
+            "document:GetElementById('action'):SetClass('clicked', static_monitor_state.count == 3)\" "
+        ))
+        initialized = prepare("world-init", stage="world", family="b")
+        successful_frame(initialized, "world-init")
+        rml.write_text(initial_rml)
+
+        def rejected_layout(name, source, expected_message, *, embedded=False):
+            lua.write_text("-- No dedicated initialization.\n" if embedded else source)
+            rml.write_text(initial_rml.replace(
+                "</head>", "<script>" + source + "</script></head>"
+            ) if embedded else initial_rml)
+            directory = prepare(name, stage="world", family="b")
+            rejected = run(directory, 1, 4)
+            require(any(expected_message.lower() in d["message"].lower()
+                        for d in rejected["diagnostics"]) and
+                    not (directory / "frame.png").exists(),
+                    f"Static Layout initialization did not fail closed: {rejected}")
+
+        # Both Lua entry points must fail even if an authored script ignores
+        # a command's boolean/error return value.
+        rejected_layout("world-denied", 'Game.set_prop("count", 7)\n',
+                        "Static Layout initialization")
+        rejected_layout("world-denied-embedded", "Game.ui.continue()",
+                        "Static Layout initialization", embedded=True)
+        rejected_layout("world-denied-caught",
+                        'pcall(function() Game.set_prop("count", 7) end)',
+                        "Static Layout initialization", embedded=True)
+        rejected_layout("world-denied-cursor", 'noveltea.presentation.cursor.hide()',
+                        "Static Layout initialization")
+        rejected_layout("world-denied-rmlui",
+                        'pcall(function() rmlui:CreateContext("forbidden") end)',
+                        "RmlUi lifecycle or input authority denied", embedded=True)
+        rejected_layout("world-runaway", "while true do end\n", "instruction budget")
+        rejected_layout("world-runaway-embedded", "while true do end",
+                        "instruction budget", embedded=True)
+        rejected_layout("world-runaway-caught", "pcall(function() while true do end end)",
+                        "instruction budget", embedded=True)
+        # Each chunk individually fits, but their combined instruction count
+        # does not. This witnesses one cumulative budget across Lua threads.
+        lua.write_text("local sum = 0; for i = 1, 320000 do sum = sum + i end\n")
+        rml.write_text(initial_rml.replace(
+            "</head>", "<script>local sum = 0; for i = 1, 320000 do sum = sum + i end</script></head>"
+        ))
+        cumulative = prepare("world-cumulative-budget", stage="world", family="b")
+        rejected = run(cumulative, 1, 4)
+        require(any("instruction budget" in d["message"].lower() for d in rejected["diagnostics"])
+                and not (cumulative / "frame.png").exists(),
+                f"Separate Layout chunks reset the shared instruction budget: {rejected}")
+        rml.write_text(initial_rml)
 
         corrupt = prepare("corrupt")
         asset = corrupt / "resources/assets/images/red.png"

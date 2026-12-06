@@ -2143,6 +2143,13 @@ bool Engine::Impl::initialize(const PlatformConfig& config, const EngineConfig& 
 
     m_running = true;
     m_initialized = true;
+    if (m_static_focused_preview) {
+        if (!m_scripts.begin_static_initialization()) {
+            rollback();
+            return false;
+        }
+        m_runtime_ui.enable_static_initialization(m_scripts);
+    }
     SDL_Log("[engine] initialized (renderer: %s, logical=%dx%d framebuffer=%dx%d scale=%.3fx%.3f)",
             m_renderer.renderer_name(), m_platform.host_logical_width(),
             m_platform.host_logical_height(), m_platform.host_framebuffer_width(),
@@ -4251,8 +4258,10 @@ void Engine::Impl::render()
     const float unscaled_time_seconds =
         std::chrono::duration<float>(clocks.unscaled_presentation_time).count();
     const auto* pointer_stage = using_stage() ? active_stage().frame() : nullptr;
-    m_runtime_ui.begin_frame(clocks, !pointer_stage || pointer_stage->layout_surfaces.empty() ||
-                                         !m_panel_host_pointer);
+    m_runtime_ui.begin_frame(
+        clocks,
+        !m_static_focused_preview &&
+            (!pointer_stage || pointer_stage->layout_surfaces.empty() || !m_panel_host_pointer));
     if (m_stage_resize_pending)
         resize_stage_presentation();
     // UI updates can enqueue presentation work before this frame chooses its render passes.
@@ -5131,6 +5140,11 @@ ToolingRendererIdentity EngineTooling::renderer_identity(const Engine& engine)
     const std::string_view name = renderer.renderer_name();
     return {name.starts_with("OpenGL ") ? "opengl" : std::string(name),
             renderer.device_diagnostics()};
+}
+
+std::string_view EngineTooling::static_initialization_failure(const Engine& engine)
+{
+    return engine.m_impl->m_scripts.static_initialization_failure();
 }
 
 void EngineTooling::set_preview_running(Engine& engine, bool running)

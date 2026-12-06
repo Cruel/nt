@@ -2560,10 +2560,10 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                 return core::Result<FocusedState, core::Diagnostics>::failure(
                     {error("editor_preview.static_sample_required",
                            "Static Stage rendering requires an explicit sample time.")});
-            if (request.static_only && !decoded.value().layouts.empty())
+            if (request.static_only && !m_dependencies.scripts.static_initialization_active())
                 return core::Result<FocusedState, core::Diagnostics>::failure(
                     {error("editor_preview.static_layout_not_admitted",
-                           "Static Layout initialization policy is not available yet.")});
+                           "Static Layout initialization requires an isolated script runtime.")});
             return prepare_stage_state(request, decoded.value(), mounted_layouts);
         }
         auto decoded = core::editor::decode_editor_room_preview_document_text(request.data_json);
@@ -2840,7 +2840,9 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
     runtime::RuntimeCapabilityIssuer layout_issuer(*candidate.state.query_provider,
                                                    *candidate.state.cursor_commands, *generation);
     const auto layout_capabilities =
-        layout_issuer.issue(runtime::RuntimeCapabilityProfile::GameplayLayoutEvent);
+        layout_issuer.issue(candidate.request.static_only
+                                ? runtime::RuntimeCapabilityProfile::StaticLayoutInitialization
+                                : runtime::RuntimeCapabilityProfile::GameplayLayoutEvent);
     if (!layout_capabilities) {
         m_dependencies.complete(candidate.request, "failed",
                                 {error("editor_preview.focused_layout_capabilities_failed",
@@ -2880,6 +2882,16 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
     m_dependencies.bind_candidate_materials(nullptr);
     if (!layout_result) {
         m_dependencies.complete(candidate.request, "failed", std::move(layout_result).error());
+        release_state(candidate.state);
+        return;
+    }
+    if (candidate.request.static_only &&
+        !m_dependencies.scripts.static_initialization_failure().empty()) {
+        m_dependencies.layouts.rollback_focused_preview();
+        m_dependencies.complete(
+            candidate.request, "failed",
+            {error("editor_preview.static_layout_initialization",
+                   std::string(m_dependencies.scripts.static_initialization_failure()))});
         release_state(candidate.state);
         return;
     }
@@ -2955,7 +2967,18 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
     m_dependencies.bind_input_sink(&m_passive_input);
     if (m_dependencies.retire_legacy_preview)
         m_dependencies.retire_legacy_preview();
-    m_dependencies.layouts.commit_focused_preview();
+    if (candidate.request.static_only) {
+        // The initial show is part of the same admitted environment and
+        // instruction budget as dedicated Lua and RML load events.
+        auto activation =
+            m_dependencies.scripts.activate_environment(candidate.state.script_environment);
+        m_dependencies.scripts.replace_runtime_capabilities(*layout_capabilities);
+        m_dependencies.layouts.commit_focused_preview();
+        m_dependencies.scripts.clear_runtime_capabilities();
+        m_dependencies.scripts.seal_static_initialization();
+    } else {
+        m_dependencies.layouts.commit_focused_preview();
+    }
     m_dependencies.world_resources.set_asset_lease_lookup_scope(
         assets::AssetLeaseLookupScope::FocusedPreview);
     m_dependencies.world_resources.bind_catalog(candidate.state.world_catalog);
@@ -2968,7 +2991,15 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
     m_rollback = std::move(m_committed);
     candidate.state.sample_generation = candidate.request.apply_sequence;
     m_committed = std::move(candidate.state);
-    m_dependencies.complete(candidate.request, "applied", {});
+    if (candidate.request.static_only &&
+        !m_dependencies.scripts.static_initialization_failure().empty()) {
+        m_dependencies.complete(
+            candidate.request, "failed",
+            {error("editor_preview.static_layout_initialization",
+                   std::string(m_dependencies.scripts.static_initialization_failure()))});
+    } else {
+        m_dependencies.complete(candidate.request, "applied", {});
+    }
 }
 
 void FocusedPreviewPresenter::update()

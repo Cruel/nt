@@ -22,6 +22,10 @@ struct RuntimeMessageReference {
 struct LuaRuntimeBindingState {
     std::optional<runtime::RuntimeCapabilitySet> capabilities;
     core::PersistableValue startup_context{core::PersistableValue::Object{}};
+    bool static_initialization = false;
+    bool static_sealed = false;
+    std::uint32_t static_instructions_remaining = 0;
+    mutable std::string static_failure;
 };
 
 namespace detail {

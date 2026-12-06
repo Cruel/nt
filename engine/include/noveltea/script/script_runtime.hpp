@@ -190,6 +190,13 @@ public:
 
     void replace_runtime_capabilities(runtime::RuntimeCapabilitySet capabilities) noexcept;
     void clear_runtime_capabilities() noexcept;
+    // Private static-render lifecycle. One budget for the complete admitted
+    // initialization, including embedded RmlUi scripts and Lua threads.
+    [[nodiscard]] bool begin_static_initialization();
+    void seal_static_initialization() noexcept;
+    void record_static_initialization_failure(std::string message);
+    [[nodiscard]] std::string_view static_initialization_failure() const noexcept;
+    [[nodiscard]] bool static_initialization_active() const noexcept;
 
 private:
     friend struct detail::ScriptRuntimeAccess;

@@ -91,7 +91,8 @@ enum class RuntimeCapabilityProfile : std::uint8_t {
     RoomComposition,
     GameplayLayoutEvent,
     ShellLayoutEvent,
-    Tooling
+    Tooling,
+    StaticLayoutInitialization
 };
 
 enum class RuntimeCapabilityGroup : std::uint8_t {
@@ -510,6 +511,7 @@ describe(RuntimeCapabilityProfile profile) noexcept
     case RuntimeCapabilityProfile::OnGameReady:
         return {profile, all_gameplay_queries, 0, false, false};
     case RuntimeCapabilityProfile::SynchronousExpression:
+    case RuntimeCapabilityProfile::StaticLayoutInitialization:
         return {profile, expression_queries, 0, false, false};
     case RuntimeCapabilityProfile::RoomComposition:
         return {profile, expression_queries, 0, false, true};
@@ -536,6 +538,7 @@ describe(RuntimeCapabilityProfile profile) noexcept
     case RuntimeCapabilityProfile::GameplayLayoutEvent:
     case RuntimeCapabilityProfile::ShellLayoutEvent:
     case RuntimeCapabilityProfile::Tooling:
+    case RuntimeCapabilityProfile::StaticLayoutInitialization:
         return true;
     }
     return false;

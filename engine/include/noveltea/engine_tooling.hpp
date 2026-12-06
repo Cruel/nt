@@ -162,6 +162,7 @@ public:
                                                                   std::uint64_t request_id);
     static void cancel_memory_capture(Engine& engine, std::uint64_t request_id);
     [[nodiscard]] static ToolingRendererIdentity renderer_identity(const Engine& engine);
+    [[nodiscard]] static std::string_view static_initialization_failure(const Engine& engine);
     static void set_preview_running(Engine& engine, bool running);
     static void set_show_fps_counter(Engine& engine, bool show);
     static void set_fps_cap(Engine& engine, uint32_t frames_per_second);

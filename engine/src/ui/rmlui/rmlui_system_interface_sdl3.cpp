@@ -102,9 +102,11 @@ void SdlSystemInterface::DeactivateKeyboard()
         SDL_StopTextInput(m_window);
 }
 
-void SdlSystemInterface::set_error_sink(std::function<void(std::string)> sink)
+void SdlSystemInterface::set_error_sink(std::function<void(std::string)> sink,
+                                        bool include_warnings)
 {
     m_error_sink = std::move(sink);
+    m_error_sink_includes_warnings = include_warnings;
 }
 
 bool SdlSystemInterface::LogMessage(Rml::Log::Type type, const Rml::String& message)
@@ -126,7 +128,8 @@ bool SdlSystemInterface::LogMessage(Rml::Log::Type type, const Rml::String& mess
     } else if (type == Rml::Log::LT_DEBUG) {
         priority = SDL_LOG_PRIORITY_DEBUG;
     }
-    if (m_error_sink && (type == Rml::Log::LT_ERROR || type == Rml::Log::LT_ASSERT))
+    if (m_error_sink && (type == Rml::Log::LT_ERROR || type == Rml::Log::LT_ASSERT ||
+                         (m_error_sink_includes_warnings && type == Rml::Log::LT_WARNING)))
         m_error_sink(message);
     SDL_LogMessage(SDL_LOG_CATEGORY_APPLICATION, priority, "[rmlui] %s", message.c_str());
 #if NOVELTEA_ENABLE_DEVTOOLS

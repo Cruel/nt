@@ -33,6 +33,49 @@ ScriptError make_error(ScriptErrorCode code, std::string message, std::string ch
 }
 
 char data_null_sentinel;
+char static_binding_key;
+constexpr int static_hook_interval = 1000;
+constexpr std::uint32_t static_instruction_budget = 1'000'000;
+
+LuaRuntimeBindingState* static_binding(lua_State* state)
+{
+    lua_rawgetp(state, LUA_REGISTRYINDEX, &static_binding_key);
+    auto* binding = static_cast<LuaRuntimeBindingState*>(lua_touserdata(state, -1));
+    lua_pop(state, 1);
+    return binding;
+}
+
+void static_instruction_hook(lua_State* state, lua_Debug*)
+{
+    auto* binding = static_binding(state);
+    if (!binding)
+        return;
+    if (binding->static_sealed) {
+        if (binding->static_failure.empty())
+            binding->static_failure =
+                "Static Layout initialization: post-initialization Lua is forbidden";
+        luaL_error(state, "Static Layout initialization is sealed");
+        return;
+    }
+    if (binding->static_instructions_remaining <= static_hook_interval) {
+        binding->static_instructions_remaining = 0;
+        if (binding->static_failure.empty())
+            binding->static_failure =
+                "Static Layout initialization: cumulative Lua instruction budget exhausted";
+        luaL_error(state, "Static Layout Lua instruction budget exhausted");
+        return;
+    }
+    binding->static_instructions_remaining -= static_hook_interval;
+}
+
+int static_forbidden(lua_State* state)
+{
+    auto* binding = static_binding(state);
+    if (binding && binding->static_failure.empty())
+        binding->static_failure =
+            "Static Layout initialization: forbidden nondeterministic or dynamic Lua authority";
+    return luaL_error(state, "Operation is forbidden in static Layout initialization");
+}
 
 bool push_data_value(lua_State* state, const core::PersistableValue& value)
 {
@@ -389,6 +432,8 @@ int focused_load(lua_State* state)
         if (!same)
             return luaL_error(state, "focused load rejects an explicit foreign environment");
     }
+    if (static_binding(state) && std::string_view(mode) != "t")
+        return static_forbidden(state);
     const int loaded = luaL_loadbufferx(state, source, size, chunk, mode);
     if (loaded != LUA_OK) {
         lua_pushnil(state);
@@ -2051,6 +2096,62 @@ void ScriptRuntime::clear_runtime_capabilities() noexcept
 {
     if (is_initialized())
         m_impl->runtime_binding.capabilities.reset();
+}
+
+bool ScriptRuntime::begin_static_initialization()
+{
+    if (!is_initialized() || m_impl->runtime_binding.static_initialization)
+        return false;
+    auto& binding = m_impl->runtime_binding;
+    binding.static_initialization = true;
+    binding.static_instructions_remaining = static_instruction_budget;
+    lua_State* state = m_impl->lua.lua_state();
+    lua_pushlightuserdata(state, &binding);
+    lua_rawsetp(state, LUA_REGISTRYINDEX, &static_binding_key);
+    // No script-created coroutine can reset the instruction counter. The
+    // host's synchronous invocation threads inherit the main state's hook.
+    for (const char* name :
+         {"coroutine", "os", "debug", "io", "package", "require", "dofile", "loadfile", "hooks"}) {
+        lua_pushnil(state);
+        lua_setglobal(state, name);
+    }
+    lua_getglobal(state, "string");
+    lua_pushcfunction(state, static_forbidden);
+    lua_setfield(state, -2, "dump");
+    lua_pop(state, 1);
+    // Protected Lua calls may handle errors, but cannot clear the exhaustion
+    // or capability-failure latch. The supervising process also has a deadline.
+    lua_pushcfunction(state, static_forbidden);
+    lua_setglobal(state, "collectgarbage");
+    lua_sethook(state, static_instruction_hook, LUA_MASKCOUNT, static_hook_interval);
+    return true;
+}
+
+void ScriptRuntime::seal_static_initialization() noexcept
+{
+    if (!static_initialization_active())
+        return;
+    m_impl->runtime_binding.static_sealed = true;
+    lua_sethook(m_impl->lua.lua_state(), static_instruction_hook, LUA_MASKCOUNT, 1);
+}
+
+void ScriptRuntime::record_static_initialization_failure(std::string message)
+{
+    if (static_initialization_active() && m_impl->runtime_binding.static_failure.empty()) {
+        if (!message.starts_with("Static Layout initialization"))
+            message = "Static Layout initialization: " + message;
+        m_impl->runtime_binding.static_failure = std::move(message);
+    }
+}
+
+std::string_view ScriptRuntime::static_initialization_failure() const noexcept
+{
+    return m_impl ? std::string_view(m_impl->runtime_binding.static_failure) : std::string_view{};
+}
+
+bool ScriptRuntime::static_initialization_active() const noexcept
+{
+    return m_impl && m_impl->runtime_binding.static_initialization;
 }
 
 core::Result<ScriptInvocationOutcome, ScriptError> ScriptRuntime::begin_invocation(

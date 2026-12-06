@@ -33,6 +33,7 @@ public:
     void set_lua_state(lua_State* state) noexcept;
     void bind_input_sink(RuntimeUiInputSink* sink) noexcept;
     void bind_layout_gameplay_admission(std::function<bool()> admission);
+    void bind_static_initialization_failure(std::function<void(std::string)> failure);
 
     void set_startup_context(core::PersistableValue context) noexcept;
     [[nodiscard]] bool apply(const RuntimeUiGameplayValues& values);
@@ -122,6 +123,7 @@ private:
     lua_State* m_lua_state = nullptr;
     RuntimeUiInputSink* m_input_sink = nullptr;
     std::function<bool()> m_layout_gameplay_admission;
+    std::function<void(std::string)> m_static_initialization_failure;
     std::optional<RuntimeUiGameplayValues> m_values;
     core::PersistableValue m_startup_context{core::PersistableValue::Object{}};
     std::optional<CommandBuilderDraft> m_command_builder_draft;

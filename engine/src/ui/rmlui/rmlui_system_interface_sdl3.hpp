@@ -40,7 +40,7 @@ public:
     double GetElapsedTime() override;
     void set_elapsed_time(std::chrono::microseconds elapsed) noexcept;
     void set_cursor_request_sink(CursorRequestSink sink);
-    void set_error_sink(std::function<void(std::string)> sink);
+    void set_error_sink(std::function<void(std::string)> sink, bool include_warnings = false);
 #if NOVELTEA_ENABLE_DEVTOOLS
     void set_devtools_log_sink(DevtoolsLogSink sink);
 #endif
@@ -57,6 +57,7 @@ private:
     SDL_Window* m_window = nullptr;
     CursorRequestSink m_cursor_request_sink;
     std::function<void(std::string)> m_error_sink;
+    bool m_error_sink_includes_warnings = false;
 #if NOVELTEA_ENABLE_DEVTOOLS
     DevtoolsLogSink m_devtools_log_sink;
 #endif

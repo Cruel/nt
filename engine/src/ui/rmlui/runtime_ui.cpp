@@ -3760,6 +3760,70 @@ void RuntimeUI::bind_rmlui_error_sink(std::function<void(std::string)> sink)
         m_state->host->set_error_sink(std::move(sink));
 }
 
+void RuntimeUI::enable_static_initialization(script::ScriptRuntime& scripts)
+{
+    if (!m_state || !m_state->action_gateway)
+        return;
+    auto failure = [&scripts](std::string message) {
+        scripts.record_static_initialization_failure(std::move(message));
+    };
+    m_state->action_gateway->bind_static_initialization_failure(failure);
+    m_state->install_shell_lua_api();
+    if (m_state->host)
+        // RmlUi's Lua LoadFile reports missing or invalid script files as
+        // warnings, not errors. Treat those as failed static admission.
+        m_state->host->set_error_sink(std::move(failure), true);
+
+    // The Lua plugin exposes context lifecycle and simulated input directly,
+    // outside NovelTea capability bindings. Restrict its class method tables
+    // before the focused environment is cloned; leave local DOM/data models.
+    lua_State* state = m_state->lua_state;
+    if (!state)
+        return;
+    const auto denied = [](lua_State* lua) -> int {
+        auto* runtime =
+            static_cast<script::ScriptRuntime*>(lua_touserdata(lua, lua_upvalueindex(1)));
+        runtime->record_static_initialization_failure(
+            "Static Layout initialization: RmlUi lifecycle or input authority denied");
+        return luaL_error(lua, "RmlUi lifecycle or input authority denied");
+    };
+    const auto replace = [&](const char* method) {
+        lua_pushlightuserdata(state, &scripts);
+        lua_pushcclosure(state, denied, 1);
+        lua_setfield(state, -2, method);
+    };
+    const auto restrict_methods = [&](const char* type,
+                                      std::initializer_list<const char*> methods) {
+        lua_getglobal(state, type);
+        if (lua_istable(state, -1))
+            for (const auto* method : methods)
+                replace(method);
+        lua_pop(state, 1);
+    };
+    restrict_methods("LuaRmlUi", {"CreateContext", "LoadFontFace", "RegisterTag"});
+    restrict_methods("Context",
+                     {"CreateDocument", "LoadDocument", "Render", "Update", "UnloadDocument",
+                      "UnloadAllDocuments", "ProcessMouseMove", "ProcessMouseButtonDown",
+                      "ProcessMouseButtonUp", "ProcessMouseWheel", "ProcessMouseLeave",
+                      "ProcessKeyDown", "ProcessKeyUp", "ProcessTextInput"});
+    for (const auto* type : {"Element", "Document", "ElementText", "ElementForm", "ElementTabSet",
+                             "ElementFormControl", "ElementFormControlInput",
+                             "ElementFormControlSelect", "ElementFormControlTextArea"})
+        restrict_methods(type, {"Click", "DispatchEvent", "Focus", "Blur"});
+    restrict_methods("Document", {"Show", "Hide", "Close", "PullToFront", "PushToBack"});
+    restrict_methods("ElementForm", {"Submit"});
+    lua_getglobal(state, "Context");
+    if (lua_istable(state, -1)) {
+        lua_getfield(state, -1, "__setters");
+        if (lua_istable(state, -1)) {
+            replace("dimensions");
+            replace("dp_ratio");
+        }
+        lua_pop(state, 1);
+    }
+    lua_pop(state, 1);
+}
+
 #if NOVELTEA_ENABLE_DEVTOOLS
 void RuntimeUI::bind_devtools_console_sink(
     std::function<void(devtools::ConsoleSeverity severity, std::string message)> sink)

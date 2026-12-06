@@ -822,6 +822,12 @@ core::Result<void, core::Diagnostics> LayoutRealizer::stage_focused_preview_impl
                      .source_path = layout.source_url});
                 return false;
             });
+            // Synchronous invocation clears its capability set on exit. RML
+            // load callbacks must retain the same restricted initialization
+            // authority, rather than run outside the admitted profile.
+            if (capabilities->profile() ==
+                runtime::RuntimeCapabilityProfile::StaticLayoutInitialization)
+                scripts->replace_runtime_capabilities(*capabilities);
             if (!executed) {
                 rollback_focused_preview();
                 if (invocation_diagnostics.empty()) {
@@ -860,7 +866,9 @@ core::Result<void, core::Diagnostics> LayoutRealizer::stage_focused_preview_impl
         }
     }
     for (std::size_t index = 0; index < m_focused_candidate_documents.size(); ++index) {
-        if (layouts[index].synthetic_semantic_mount)
+        if (layouts[index].synthetic_semantic_mount ||
+            (capabilities && capabilities->profile() ==
+                                 runtime::RuntimeCapabilityProfile::StaticLayoutInitialization))
             continue;
         const auto& document_id = m_focused_candidate_documents[index];
         if (!m_backend.set_visible(document_id, true) ||

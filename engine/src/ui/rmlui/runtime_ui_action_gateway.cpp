@@ -216,6 +216,13 @@ void RuntimeUiActionGateway::bind_layout_gameplay_admission(std::function<bool()
     m_layout_gameplay_admission = std::move(admission);
 }
 
+void RuntimeUiActionGateway::bind_static_initialization_failure(
+    std::function<void(std::string)> failure)
+{
+    m_static_initialization_failure = std::move(failure);
+    install_lua_api();
+}
+
 void RuntimeUiActionGateway::set_startup_context(core::PersistableValue context) noexcept
 {
     m_startup_context = std::move(context);
@@ -329,6 +336,9 @@ std::uint64_t RuntimeUiActionGateway::revision() const noexcept
 
 bool RuntimeUiActionGateway::dispatch_input(const core::RuntimeInputMessage& input)
 {
+    if (m_static_initialization_failure)
+        return invalid("runtime_ui.static_input_denied",
+                       "Static Layout initialization cannot dispatch gameplay input");
     if (!m_input_sink) {
         m_diagnostics.push_back(
             core::Diagnostic{.code = "runtime_ui.input_sink_unavailable",
@@ -344,6 +354,9 @@ bool RuntimeUiActionGateway::dispatch_input(const core::RuntimeInputMessage& inp
 
 bool RuntimeUiActionGateway::dispatch_layout_input(const core::RuntimeInputMessage& input)
 {
+    if (m_static_initialization_failure)
+        return invalid("runtime_ui.static_input_denied",
+                       "Static Layout initialization cannot dispatch Layout input");
     if (m_layout_gameplay_admission && !m_layout_gameplay_admission())
         return invalid("runtime_ui.layout_input_blocked",
                        "Gameplay input from RuntimeUI is blocked by the active Layout policy");
@@ -352,6 +365,9 @@ bool RuntimeUiActionGateway::dispatch_layout_input(const core::RuntimeInputMessa
 
 bool RuntimeUiActionGateway::dispatch_shell_command(const core::RuntimeShellCommand& command)
 {
+    if (m_static_initialization_failure)
+        return invalid("runtime_ui.static_shell_denied",
+                       "Static Layout initialization cannot dispatch shell commands");
     if (!m_input_sink) {
         m_diagnostics.push_back(
             core::Diagnostic{.code = "runtime_ui.input_sink_unavailable",
@@ -392,6 +408,8 @@ RuntimeUiEventResult RuntimeUiActionGateway::finish_event_capture() noexcept
 
 bool RuntimeUiActionGateway::invalid(std::string code, std::string message)
 {
+    if (m_static_initialization_failure)
+        m_static_initialization_failure(message);
     m_diagnostics.push_back(
         core::Diagnostic{.code = std::move(code), .message = std::move(message)});
     return false;
@@ -399,6 +417,9 @@ bool RuntimeUiActionGateway::invalid(std::string code, std::string message)
 
 bool RuntimeUiActionGateway::require_view()
 {
+    if (m_static_initialization_failure)
+        return invalid("runtime_ui.static_action_denied",
+                       "Static Layout initialization cannot perform a gameplay action");
     return view() != nullptr ||
            invalid("runtime_ui.view_unavailable", "Typed runtime view is unavailable");
 }
@@ -835,7 +856,7 @@ bool RuntimeUiActionGateway::action_load_slot(std::string kind, std::uint64_t nu
 
 void RuntimeUiActionGateway::install_lua_api()
 {
-    if (!m_lua_state || !m_input_sink)
+    if (!m_lua_state || (!m_input_sink && !m_static_initialization_failure))
         return;
 
     sol::state_view lua(m_lua_state);

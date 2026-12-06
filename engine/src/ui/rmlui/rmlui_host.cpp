@@ -536,10 +536,10 @@ const std::vector<RmlUiHost::ContextRecord>& RmlUiHost::contexts() const noexcep
 
 std::vector<RmlUiHost::ContextRecord>& RmlUiHost::contexts() noexcept { return m_contexts; }
 
-void RmlUiHost::set_error_sink(std::function<void(std::string)> sink)
+void RmlUiHost::set_error_sink(std::function<void(std::string)> sink, bool include_warnings)
 {
     if (m_system_interface)
-        m_system_interface->set_error_sink(std::move(sink));
+        m_system_interface->set_error_sink(std::move(sink), include_warnings);
 }
 
 #if NOVELTEA_ENABLE_DEVTOOLS

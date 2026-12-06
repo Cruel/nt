@@ -188,6 +188,7 @@ public:
 
     void enable_render_perf_logging(bool enabled = true);
     void bind_rmlui_error_sink(std::function<void(std::string)> sink);
+    void enable_static_initialization(script::ScriptRuntime& scripts);
 
     const char* backend_name() const;
     const char* status_text() const;

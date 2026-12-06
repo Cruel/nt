@@ -380,6 +380,9 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
             return fail(6, "render.timeout", "Worker did not complete PNG readback.");
         }
         auto capture = EngineTooling::poll_memory_capture(engine, *capture_id);
+        if (!EngineTooling::static_initialization_failure(engine).empty())
+            return fail(4, "render.static_layout_initialization",
+                        std::string(EngineTooling::static_initialization_failure(engine)));
         if (capture.state == ToolingCaptureState::Pending)
             continue;
         if (capture.state != ToolingCaptureState::Completed)
