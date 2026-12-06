@@ -151,6 +151,10 @@ public:
     [[nodiscard]] bool
     apply_focused_editor_document(core::editor::FocusedEditorDocumentRequest request);
     [[nodiscard]] bool
+    begin_tracked_focused_apply(core::editor::FocusedEditorDocumentRequest request);
+    [[nodiscard]] std::optional<core::editor::FocusedApplyResult>
+    poll_focused_apply(std::string_view request_id, std::uint64_t apply_sequence);
+    [[nodiscard]] bool
     apply_stage_transform_delta(const core::editor::StageTransformDeltaRequest& request);
     [[nodiscard]] bool
     set_focused_preview_sample_time(const core::editor::FocusedPreviewSampleTimeRequest& request);
@@ -196,7 +200,7 @@ public:
 private:
     void complete_focused_request(const core::editor::FocusedEditorDocumentRequest& request,
                                   std::string_view status,
-                                  const core::Diagnostics& diagnostics = {}) const;
+                                  const core::Diagnostics& diagnostics = {});
     [[nodiscard]] bool running_game_available() const noexcept;
     void report_diagnostic(core::Diagnostic diagnostic);
     void emit_diagnostic(const core::Diagnostic& diagnostic) const;
@@ -207,6 +211,7 @@ private:
     StagePresentationBackend m_fallback_stage;
     core::Diagnostics m_preview_diagnostics;
     std::uint64_t m_host_generation = 1;
+    std::optional<core::editor::FocusedApplyResult> m_tracked_apply;
     std::unique_ptr<FocusedPreviewPresenter> m_focused_presenter;
 };
 

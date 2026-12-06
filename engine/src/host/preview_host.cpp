@@ -1011,8 +1011,19 @@ bool PreviewHost::apply_editor_document(core::editor::TypedEditorPreviewDocument
 
 void PreviewHost::complete_focused_request(
     const core::editor::FocusedEditorDocumentRequest& request, std::string_view status,
-    const core::Diagnostics& diagnostics) const
+    const core::Diagnostics& diagnostics)
 {
+    using State = core::editor::FocusedApplyState;
+    if (m_tracked_apply && m_tracked_apply->state == State::Pending &&
+        m_tracked_apply->request_id == request.request_id &&
+        m_tracked_apply->apply_sequence == request.apply_sequence) {
+        m_tracked_apply->state = status == "applied"      ? State::Applied
+                                 : status == "superseded" ? State::Superseded
+                                                          : State::Failed;
+        m_tracked_apply->diagnostics = diagnostics;
+        if (status == "applied")
+            m_tracked_apply->committed_revision = focused_content_owner().revision;
+    }
     nlohmann::json encoded = nlohmann::json::array();
     for (const auto& diagnostic : diagnostics) {
         const auto severity = diagnostic.severity == core::ErrorSeverity::Info      ? "info"
@@ -1042,6 +1053,33 @@ void PreviewHost::complete_focused_request(
 bool PreviewHost::apply_focused_editor_document(core::editor::FocusedEditorDocumentRequest request)
 {
     return m_focused_presenter->apply(std::move(request));
+}
+
+bool PreviewHost::begin_tracked_focused_apply(core::editor::FocusedEditorDocumentRequest request)
+{
+    if (m_tracked_apply || request.request_id.empty())
+        return false;
+    m_tracked_apply.emplace();
+    m_tracked_apply->request_id = request.request_id;
+    m_tracked_apply->apply_sequence = request.apply_sequence;
+    const auto accepted = apply_focused_editor_document(std::move(request));
+    if (!accepted && m_tracked_apply->state == core::editor::FocusedApplyState::Pending) {
+        m_tracked_apply->state = core::editor::FocusedApplyState::Failed;
+        m_tracked_apply->diagnostics.push_back(
+            preview_error("editor_preview.apply_rejected", "Focused document was rejected."));
+    }
+    return true;
+}
+
+std::optional<core::editor::FocusedApplyResult>
+PreviewHost::poll_focused_apply(std::string_view request_id, std::uint64_t apply_sequence)
+{
+    if (!m_tracked_apply || m_tracked_apply->request_id != request_id ||
+        m_tracked_apply->apply_sequence != apply_sequence)
+        return std::nullopt;
+    if (m_tracked_apply->state == core::editor::FocusedApplyState::Pending)
+        return m_tracked_apply;
+    return std::exchange(m_tracked_apply, std::nullopt);
 }
 
 bool PreviewHost::apply_stage_transform_delta(

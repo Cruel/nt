@@ -79,6 +79,12 @@ public:
     bool execute_lua(std::string source, std::string chunk_name = "editor_preview.lua");
     bool apply_editor_document(core::editor::TypedEditorPreviewDocument document);
     bool apply_focused_editor_document(core::editor::FocusedEditorDocumentRequest request);
+    // Native owner-thread caller: retain exactly one terminal result until
+    // consumed. Editor bridge callers retain their existing notifications.
+    [[nodiscard]] bool
+    begin_tracked_focused_apply(core::editor::FocusedEditorDocumentRequest request);
+    [[nodiscard]] std::optional<core::editor::FocusedApplyResult>
+    poll_focused_apply(std::string_view request_id, std::uint64_t apply_sequence);
     bool request_screenshot(std::string path);
     [[nodiscard]] AudioVoiceHandle play_audio_sfx(const std::string& path, float volume = 1.0f,
                                                   float pitch = 1.0f);

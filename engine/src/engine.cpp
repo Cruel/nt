@@ -956,7 +956,8 @@ core::Result<void, core::Diagnostics> Engine::Impl::apply_authored_preview_envir
     const core::editor::TypedEditorAuthoredPreviewEnvironment& environment)
 {
     auto display = environment.project_display;
-    display.reference_resolution = environment.native_resolution;
+    if (!m_static_focused_preview)
+        display.reference_resolution = environment.native_resolution;
     const auto candidate_settings = presentation_settings_from(display);
     auto candidate_presentation =
         make_presentation_metrics(m_platform.surface(), candidate_settings);
@@ -1002,7 +1003,8 @@ Engine::Impl::prepare_authored_preview_environment_commit(
     const core::editor::TypedEditorAuthoredPreviewEnvironment& environment)
 {
     auto display = environment.project_display;
-    display.reference_resolution = environment.native_resolution;
+    if (!m_static_focused_preview)
+        display.reference_resolution = environment.native_resolution;
     const auto candidate_settings = presentation_settings_from(display);
     auto candidate_presentation =
         make_presentation_metrics(m_platform.surface(), candidate_settings);
@@ -1822,6 +1824,11 @@ void Engine::Impl::request_shell_quit() { m_platform.request_quit(); }
 bool Engine::Impl::initialize(const PlatformConfig& config, const EngineConfig& engine_config,
                               const EngineToolingConfig& tooling_config)
 {
+    if (tooling_config.static_focused_preview &&
+        (!config.windowless || !engine_config.compiled_project.empty() ||
+         !tooling_config.runtime_ui_document.empty()))
+        return false;
+    m_static_focused_preview = tooling_config.static_focused_preview;
     SDL_Log("[engine] initializing...");
     m_layout_realizer.set_layout_surface_slot_reservation(
         [this](std::uint16_t slot) { return m_renderer.layout_surface_slot_queued(slot); });
@@ -2243,8 +2250,10 @@ bool Engine::Impl::tick()
     const bool runtime_mandatory_loading = m_game_host.mandatory_assets_pending();
     const bool runtime_input_admitted = m_preview_running && !runtime_mandatory_loading;
     m_game_host_values.runtime_input_admitted = runtime_input_admitted;
-    if (auto effective_pause = update_host_clocks(
-            m_fixed_delta_seconds > 0.0 ? m_fixed_delta_seconds : m_platform.delta_time())) {
+    if (auto effective_pause =
+            update_host_clocks(m_static_focused_preview      ? 0.0
+                               : m_fixed_delta_seconds > 0.0 ? m_fixed_delta_seconds
+                                                             : m_platform.delta_time())) {
         (void)m_game_host.advance({.frame_clock = m_game_host_values.frame_clock,
                                    .effective_gameplay_pause = std::move(*effective_pause),
                                    .runtime_input_admitted = runtime_input_admitted});

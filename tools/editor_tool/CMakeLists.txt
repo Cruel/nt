@@ -154,9 +154,19 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
 endif()
 noveltea_apply_policy_warnings(noveltea_tooling_native)
 
-add_executable(noveltea-engine-worker tooling_engine_worker.cpp)
+include("${CMAKE_SOURCE_DIR}/cmake/NovelTeaShaderManifest.cmake")
+set(_worker_programs "")
+list(LENGTH NOVELTEA_SHADER_PROGRAMS _worker_program_fields)
+math(EXPR _worker_program_last "${_worker_program_fields} - 1")
+foreach(_index RANGE 0 ${_worker_program_last} 3)
+    list(GET NOVELTEA_SHADER_PROGRAMS ${_index} _program)
+    string(APPEND _worker_programs "\"${_program}\",\n")
+endforeach()
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/engine_worker_shader_programs.inc"
+    CONTENT "${_worker_programs}")
+add_executable(noveltea-engine-worker tooling_engine_worker.cpp engine_worker_render.cpp)
 target_include_directories(noveltea-engine-worker PRIVATE
-    "${CMAKE_SOURCE_DIR}/engine/src")
+    "${CMAKE_SOURCE_DIR}/engine/src" "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(noveltea-engine-worker PRIVATE
     noveltea_engine
     RmlUi::Core
@@ -439,6 +449,14 @@ endif()
 if(BUILD_TESTING)
     set_target_properties(noveltea-native-cli PROPERTIES EXCLUDE_FROM_ALL FALSE)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME native_cli_focused_worker
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/focused_render.py"
+                --worker "$<TARGET_FILE_DIR:noveltea-native-cli>/$<TARGET_FILE_NAME:noveltea-engine-worker>"
+                --preparation "$<TARGET_FILE:noveltea-focused-preparation-certify>"
+                --source-root "${CMAKE_SOURCE_DIR}")
+        set_tests_properties(native_cli_focused_worker PROPERTIES TIMEOUT 180)
+    endif()
     add_executable(noveltea-cli-windows-pe-certify
         "${CMAKE_SOURCE_DIR}/tests/tooling/native_cli_windows_pe_tests.cpp")
     target_link_libraries(noveltea-cli-windows-pe-certify PRIVATE

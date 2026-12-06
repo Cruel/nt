@@ -126,6 +126,7 @@ private:
         std::optional<core::RuntimePresentationSnapshot> snapshot;
         core::StageOccurrences occurrences;
         std::optional<std::uint64_t> sample_time_ms;
+        bool static_only = false;
         std::uint64_t sample_generation = 0;
         std::uint64_t sample_request_seq = 0;
         core::editor::TypedEditorPreviewCursorSettings cursors;

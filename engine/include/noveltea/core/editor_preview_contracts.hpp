@@ -73,6 +73,23 @@ struct FocusedEditorDocumentRequest {
     // Room Edit is a frozen transport adapter, not a separate presenter kind.
     bool room_adapter = true;
     bool composition_adapter = false;
+    // Native worker policy, never accepted from the editor wire protocol.
+    bool static_only = false;
+};
+
+enum class FocusedApplyState : std::uint8_t {
+    Pending,
+    Applied,
+    Failed,
+    Superseded,
+};
+
+struct FocusedApplyResult {
+    std::string request_id;
+    std::uint64_t apply_sequence = 0;
+    FocusedApplyState state = FocusedApplyState::Pending;
+    std::optional<std::string> committed_revision;
+    Diagnostics diagnostics;
 };
 
 struct StageTransformDelta {

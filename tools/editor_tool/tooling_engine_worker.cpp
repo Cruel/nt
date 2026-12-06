@@ -21,6 +21,7 @@
 #include <noveltea/text/text_asset_loader.hpp>
 
 #include "host/host_lifecycle_contracts.hpp"
+#include "engine_worker_render.hpp"
 #include "host/layout_realizer.hpp"
 #include "host/presentation_layout_reconciler.hpp"
 #include "text/text_engine.hpp"
@@ -1369,6 +1370,18 @@ int main(int argc, char** argv)
     const auto request_text = read_all(input);
     const auto request = nlohmann::json::parse(request_text, nullptr, false);
     const auto system_asset_root = resolve_system_asset_root(std::filesystem::absolute(argv[0]));
+    if (request.is_object()) {
+        const auto schema = request.find("schema");
+        if (schema != request.end() && schema->is_string() &&
+            *schema == "noveltea.engine-render-request") {
+            if (request_text.size() >
+                noveltea::core::editor::FocusedEditorDocumentLimits{}.max_request_bytes)
+                return 2;
+            return noveltea::cli::run_engine_worker_render(
+                request_text, std::filesystem::absolute(argv[1]), std::filesystem::absolute(argv[2]),
+                system_asset_root);
+        }
+    }
     const auto response = request.is_discarded() ? fail("Request JSON is malformed.")
                           : request.is_object() && request.value("operation", std::string{}) ==
                                                        "license-export-acceptance"

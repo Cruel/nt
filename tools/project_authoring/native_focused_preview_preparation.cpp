@@ -449,9 +449,56 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                   {"layouts", std::move(layout_documents)},
                   {"shaderMaterials", materials},
                   {"sampleTimeMs", options.time_ms}};
-        const auto typed = core::editor::decode_editor_stage_preview_document_text(data.dump());
+        auto typed = core::editor::decode_editor_stage_preview_document_text(data.dump());
         if (!typed)
             throw Failure(4, diagnostic_message(typed.error()));
+        if (options.camera) {
+            const auto stage_id = checked_id<core::StageId>(options.id);
+            const auto& stage = typed.value().definitions->stages.at(stage_id);
+            const auto address_path = [](const core::StageNodeAddress& address) {
+                std::string path;
+                const auto append = [&](const core::StageNodePath& segment) {
+                    for (const auto& node : segment)
+                        path += "/" + node.text();
+                };
+                for (const auto& segment : address.composition_instances) {
+                    append(segment);
+                    path += "::";
+                }
+                append(address.terminal);
+                return path;
+            };
+            const auto selected_path =
+                options.camera->starts_with("/") ? *options.camera : "/" + *options.camera;
+            std::optional<std::size_t> selected;
+            for (std::size_t index = 0; index < stage.outputs.size(); ++index) {
+                if (address_path(stage.outputs[index].camera) != selected_path)
+                    continue;
+                if (selected)
+                    throw Failure(4, "Ambiguous authored Stage camera output: " + *options.camera);
+                selected = index;
+            }
+            if (!selected ||
+                !std::holds_alternative<core::ViewportOutput>(stage.outputs[*selected].target))
+                throw Failure(4, "No unique authored viewport camera output: " + *options.camera);
+            auto& stage_wire = data["stages"][0];
+            if (stage_wire.contains("outputs")) {
+                const auto output = stage_wire.at("outputs").at(*selected);
+                stage_wire["outputs"] = Json::array({output});
+            } else {
+                // Canonical decoder supplied the single direct default Camera.
+                const auto& camera = stage.outputs[*selected].camera;
+                Json terminal = Json::array();
+                for (const auto& node : camera.terminal)
+                    terminal.push_back(node.text());
+                stage_wire["outputs"] = Json::array(
+                    {{{"camera", {{"compositionInstances", Json::array()}, {"terminal", terminal}}},
+                      {"target", {{"kind", "viewport"}}}}});
+            }
+            typed = core::editor::decode_editor_stage_preview_document_text(data.dump());
+            if (!typed)
+                throw Failure(4, diagnostic_message(typed.error()));
+        }
         auto catalog =
             core::compiled_feature_resources(typed_catalog.value().assets, typed.value().animations,
                                              typed_catalog.value().layouts, {});

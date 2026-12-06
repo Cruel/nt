@@ -1370,8 +1370,8 @@ FocusedPreviewPresenter::~FocusedPreviewPresenter() { clear(); }
 bool FocusedPreviewPresenter::dispatch_layout_event(core::MountedLayoutOwner owner,
                                                     const std::function<bool()>& dispatch)
 {
-    if (owner != core::MountedLayoutOwner::Gameplay || !dispatch || !m_committed.query_provider ||
-        !m_committed.script_environment)
+    if (m_committed.static_only || owner != core::MountedLayoutOwner::Gameplay || !dispatch ||
+        !m_committed.query_provider || !m_committed.script_environment)
         return false;
     const auto generation =
         runtime::CapabilityGeneration::from_number(m_committed.owner.apply_sequence);
@@ -1392,7 +1392,8 @@ bool FocusedPreviewPresenter::dispatch_layout_event(core::MountedLayoutOwner own
 
 bool FocusedPreviewPresenter::submit_focused_preview_input(const core::RuntimeInputMessage& input)
 {
-    return (m_committed.owner.kind == FocusedContentKind::Layout ||
+    return !m_committed.static_only &&
+           (m_committed.owner.kind == FocusedContentKind::Layout ||
             m_committed.owner.kind == FocusedContentKind::Stage) &&
            m_dependencies.layouts.submit_focused_preview_input(input);
 }
@@ -2218,6 +2219,7 @@ FocusedPreviewPresenter::prepare_stage_state(
         .accessibility = document.environment.accessibility};
     state.materials = document.shader_materials;
     state.sample_time_ms = document.sample_time_ms;
+    state.static_only = request.static_only;
     std::set<core::AssetId> images;
     std::set<core::AssetId> alpha_images;
     std::set<std::string> paths;
@@ -2401,9 +2403,9 @@ bool FocusedPreviewPresenter::apply_transform_delta(
 {
     const auto& delta = request.delta;
     auto& owner = m_committed.owner;
-    if (m_candidate || m_non_room_candidate || owner.kind != FocusedContentKind::Stage ||
-        owner.room_adapter || owner.composition_adapter ||
-        owner.project_instance_id != delta.project_instance_id ||
+    if (m_committed.static_only || m_candidate || m_non_room_candidate ||
+        owner.kind != FocusedContentKind::Stage || owner.room_adapter ||
+        owner.composition_adapter || owner.project_instance_id != delta.project_instance_id ||
         owner.record_id != delta.record_id || owner.revision != delta.base_revision ||
         delta.next_revision.empty() || delta.next_revision == delta.base_revision ||
         request.apply_sequence <= m_latest_apply_sequence ||
@@ -2437,9 +2439,9 @@ bool FocusedPreviewPresenter::set_sample_time(
     const core::editor::FocusedPreviewSampleTimeRequest& request)
 {
     auto& state = m_committed;
-    if (m_candidate || m_non_room_candidate || state.owner.kind != FocusedContentKind::Stage ||
-        state.owner.room_adapter || request.generation == 0 ||
-        request.generation != state.sample_generation ||
+    if (state.static_only || m_candidate || m_non_room_candidate ||
+        state.owner.kind != FocusedContentKind::Stage || state.owner.room_adapter ||
+        request.generation == 0 || request.generation != state.sample_generation ||
         request.generation != m_latest_apply_sequence ||
         request.request_seq <= state.sample_request_seq)
         return false;
@@ -2453,6 +2455,15 @@ bool FocusedPreviewPresenter::set_sample_time(
 
 bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest request)
 {
+    const auto reject = [&](core::Diagnostics diagnostics) {
+        m_dependencies.report(diagnostics);
+        m_dependencies.complete(request, "failed", diagnostics);
+        return false;
+    };
+    if (request.static_only && (request.kind != core::editor::FocusedEditorDocumentKind::Stage ||
+                                request.room_adapter || request.composition_adapter))
+        return reject({error("editor_preview.static_subject_unsupported",
+                             "Static native rendering currently supports only Stage documents.")});
     if (request.project_instance_id != m_project_instance_id) {
         supersede_candidate();
         m_dependencies.layouts.clear_focused_preview();
@@ -2468,9 +2479,8 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
         m_resource_generation = 0;
     }
     if (request.apply_sequence == 0 || request.apply_sequence <= m_latest_apply_sequence) {
-        m_dependencies.report({error("editor_preview.stale_apply_sequence",
-                                     "Focused preview apply sequence is stale or invalid.")});
-        return false;
+        return reject({error("editor_preview.stale_apply_sequence",
+                             "Focused preview apply sequence is stale or invalid.")});
     }
     m_latest_apply_sequence = request.apply_sequence;
     // Keep the superseded group's interest until the replacement has submitted
@@ -2479,15 +2489,13 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
     std::unique_ptr<assets::MandatoryAssetRequestGroup> superseded;
     supersede_candidate(&superseded);
     if (request.resource_stage_generation < m_resource_generation) {
-        m_dependencies.report({error("editor_preview.stale_resource_generation",
-                                     "Focused preview resource generation is stale.")});
-        return false;
+        return reject({error("editor_preview.stale_resource_generation",
+                             "Focused preview resource generation is stale.")});
     }
     if (request.resource_stage_generation > m_resource_generation) {
         auto refreshed = m_dependencies.assets.refresh_namespace_on_owner("project");
         if (!refreshed) {
-            m_dependencies.report({std::move(refreshed).error()});
-            return false;
+            return reject({std::move(refreshed).error()});
         }
         m_resource_generation = request.resource_stage_generation;
     }
@@ -2498,8 +2506,7 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                               : "shader-preview";
         auto decoded = core::editor::decode_editor_preview_document_text(kind, request.data_json);
         if (!decoded) {
-            m_dependencies.report(std::move(decoded).error());
-            return false;
+            return reject(std::move(decoded).error());
         }
         ShaderMaterialProject materials;
         std::visit(
@@ -2549,6 +2556,14 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
             if (!decoded)
                 return core::Result<FocusedState, core::Diagnostics>::failure(
                     std::move(decoded).error());
+            if (request.static_only && !decoded.value().sample_time_ms)
+                return core::Result<FocusedState, core::Diagnostics>::failure(
+                    {error("editor_preview.static_sample_required",
+                           "Static Stage rendering requires an explicit sample time.")});
+            if (request.static_only && !decoded.value().layouts.empty())
+                return core::Result<FocusedState, core::Diagnostics>::failure(
+                    {error("editor_preview.static_layout_not_admitted",
+                           "Static Layout initialization policy is not available yet.")});
             return prepare_stage_state(request, decoded.value(), mounted_layouts);
         }
         auto decoded = core::editor::decode_editor_room_preview_document_text(request.data_json);

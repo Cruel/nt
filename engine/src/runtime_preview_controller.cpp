@@ -657,6 +657,19 @@ bool RuntimePreviewController::apply_focused_editor_document(
     return m_preview_host->apply_focused_editor_document(std::move(request));
 }
 
+bool RuntimePreviewController::begin_tracked_focused_apply(
+    core::editor::FocusedEditorDocumentRequest request)
+{
+    return m_preview_host->begin_tracked_focused_apply(std::move(request));
+}
+
+std::optional<core::editor::FocusedApplyResult>
+RuntimePreviewController::poll_focused_apply(std::string_view request_id,
+                                             std::uint64_t apply_sequence)
+{
+    return m_preview_host->poll_focused_apply(request_id, apply_sequence);
+}
+
 bool RuntimePreviewController::request_screenshot(std::string path)
 {
     return m_preview_host->request_screenshot(std::move(path));

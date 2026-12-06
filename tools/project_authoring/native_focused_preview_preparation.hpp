@@ -19,6 +19,7 @@ struct FocusedStageOptions {
     std::optional<std::uint32_t> width;
     std::optional<std::uint32_t> height;
     std::string shader_variant = "glsl-330";
+    std::optional<std::string> camera;
 };
 
 struct PreparedFocusedStage {

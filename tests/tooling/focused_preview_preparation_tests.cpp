@@ -41,6 +41,45 @@ struct Fixture {
 int main(int argc, char** argv)
 {
     try {
+        if (argc == 6 && std::string_view(argv[1]) == "--emit-worker-request") {
+            const auto root = fs::canonical(argv[2]);
+            const auto private_root = fs::canonical(argv[3]);
+            std::string error;
+            auto session = authoring::ProjectSession::open_editor(root, error);
+            require(session != nullptr, error);
+            const auto snapshot = session->prepare_focused_working(0, "stage", argv[4]);
+            require(snapshot.accepted, snapshot.error);
+            cli::FocusedStageOptions options{
+                .id = argv[4], .request_id = "worker-witness", .width = 1280, .height = 720};
+            if (std::string_view(argv[5]) != "-")
+                options.camera = argv[5];
+            const auto result = cli::prepare_focused_stage(snapshot, root, private_root, options);
+            std::string diagnostics;
+            for (const auto& item : result.diagnostics)
+                diagnostics += item.message + "\n";
+            require(result.prepared.has_value(), diagnostics);
+            const auto& prepared = *result.prepared;
+            const nlohmann::json request{{"schema", "noveltea.engine-render-request"},
+                                         {"version", 1},
+                                         {"operation", "render-frame"},
+                                         {"requestId", options.request_id},
+                                         {"backend", "software"},
+                                         {"timeoutMs", 30'000},
+                                         {"sourceRevision", prepared.source_revision},
+                                         {"subject", "stage"},
+                                         {"id", options.id},
+                                         {"locale", prepared.locale},
+                                         {"timeMs", options.time_ms},
+                                         {"width", prepared.width},
+                                         {"height", prepared.height},
+                                         {"document", prepared.request_wire},
+                                         {"resourceRoot", prepared.resource_root.string()}};
+            std::ofstream output(private_root / "request.json", std::ios::binary);
+            output << request.dump();
+            output.close();
+            require(bool(output), "Could not write worker witness request.");
+            return 0;
+        }
         require(argc == 2 || argc == 3, "Expected spatial-reference-a and optional 3D fixture.");
         Fixture fixture(argv[1]);
         const auto root = fixture.directory / "project";
@@ -85,6 +124,59 @@ int main(int argc, char** argv)
         const auto repeated = cli::prepare_focused_stage(snapshot, root, repeated_dir, options);
         require(repeated.prepared && repeated.prepared->request_wire == prepared.request_wire,
                 "Repeated fixed-input preparation produced a different document or manifest.");
+        const auto selected_dir = fixture.directory / "selected";
+        fs::create_directory(selected_dir);
+        options.camera = "camera";
+        const auto selected = cli::prepare_focused_stage(snapshot, root, selected_dir, options);
+        require(selected.prepared && selected.prepared->request_wire.at("data")
+                                             .at("stages")
+                                             .at(0)
+                                             .at("outputs")
+                                             .size() == 1,
+                "Canonical default camera selection failed.");
+        const auto invalid_dir = fixture.directory / "invalid";
+        fs::create_directory(invalid_dir);
+        options.camera = "missing-camera";
+        const auto invalid = cli::prepare_focused_stage(snapshot, root, invalid_dir, options);
+        require(invalid.exit_code == 4 && !invalid.prepared && fs::is_empty(invalid_dir),
+                "Invalid camera did not fail closed.");
+        options.camera.reset();
+        {
+            Fixture explicit_camera(argv[1]);
+            const auto explicit_root = explicit_camera.directory / "project";
+            const auto stage_file = explicit_root / "records/stages/layered.yaml";
+            std::ofstream(stage_file, std::ios::app)
+                << "\n  outputs:\n"
+                   "    - camera: {compositionInstances: [], terminal: [camera]}\n"
+                   "      target: {kind: viewport, bounds: {x: 0.25, \"y\": 0.25, width: 0.5, height: 0.5}}\n";
+            auto explicit_session = authoring::ProjectSession::open_editor(explicit_root, error);
+            require(explicit_session != nullptr, error);
+            auto explicit_snapshot = explicit_session->prepare_focused_working(0, "stage", "layered");
+            require(explicit_snapshot.accepted, explicit_snapshot.error);
+            options.camera = "/camera";
+            const auto explicit_result = cli::prepare_focused_stage(
+                explicit_snapshot, explicit_root, explicit_camera.directory / "private", options);
+            require(explicit_result.prepared.has_value(), "Explicit viewport preparation failed.");
+            const auto& output = explicit_result.prepared->request_wire.at("data").at("stages")
+                                     .at(0).at("outputs").at(0).at("target");
+            require(output.at("bounds").at("x") == 0.25 &&
+                        output.at("bounds").at("width") == 0.5,
+                    "Camera selection changed the authored viewport.");
+            std::ofstream(stage_file, std::ios::app)
+                << "    - camera: {compositionInstances: [], terminal: [camera]}\n"
+                   "      target: {kind: viewport}\n";
+            explicit_session = authoring::ProjectSession::open_editor(explicit_root, error);
+            require(explicit_session != nullptr, error);
+            explicit_snapshot = explicit_session->prepare_focused_working(0, "stage", "layered");
+            require(explicit_snapshot.accepted, explicit_snapshot.error);
+            const auto ambiguous_dir = explicit_camera.directory / "ambiguous";
+            fs::create_directory(ambiguous_dir);
+            const auto ambiguous = cli::prepare_focused_stage(
+                explicit_snapshot, explicit_root, ambiguous_dir, options);
+            require(ambiguous.exit_code == 4 && !ambiguous.prepared && fs::is_empty(ambiguous_dir),
+                    "Ambiguous Camera output was accepted.");
+            options.camera.reset();
+        }
         const auto image = root / "assets/images/red.png";
         std::ofstream(image, std::ios::binary | std::ios::app) << "drift";
         require(!cli::verify_focused_source_revisions(snapshot, root),

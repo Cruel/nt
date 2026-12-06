@@ -281,6 +281,7 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     } m_frame_perf_sample;
     bool m_audio_enabled = true;
     bool m_preview_widget = false;
+    bool m_static_focused_preview = false;
     bool m_show_fps_counter = false;
     uint32_t m_fps_sample_frames = 0;
     uint64_t m_fps_sample_start_counter = 0;
