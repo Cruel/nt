@@ -100,6 +100,10 @@ def main():
     parser.add_argument("--revision", default="HEAD", help="Expected benchmark build revision")
     parser.add_argument("--frames", type=int, default=300)
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--workload", choices=["baseline", "motion", "all"], default="baseline",
+                        help="Pinned #653 workloads, Phase 2 64-node stagger, or both")
+    parser.add_argument("--require-clean", action="store_true",
+                        help="Reject dirty benchmark builds for final certification")
     parser.add_argument("--prepare-only", action="store_true")
     args = parser.parse_args()
     if not args.prepare_only and args.benchmark is None:
@@ -121,27 +125,40 @@ def main():
                 "vsync": False, "warmup_seconds": 0, "preparation_frames": 4,
                 "sample_frames": args.frames, "repeats": args.repeats,
                 "packages": {}, "reports": {}}
-    with tempfile.TemporaryDirectory(prefix="noveltea-spatial-baseline-") as tmp:
-        archive = Path(tmp) / "fixture.tar"
-        run("git", "archive", "--format=tar", "-o", archive, fixture_tree)
-        source = Path(tmp) / "source"
-        with tarfile.open(archive) as tar:
-            tar.extractall(source)
-        for name in ("static", "active"):
-            package = output / f"{name}.ntpkg"
-            fixture = output / name
-            make_fixture(source, fixture, name == "active")
-            run(cli, "--project", fixture, "package", "export", "--output", package,
-                "--include-unused-assets", "--allow-localization-warnings")
-            manifest["packages"][name] = {
-                "path": package.name,
-                "sha256": hashlib.sha256(package.read_bytes()).hexdigest(),
-            }
+    if args.workload != "motion":
+        with tempfile.TemporaryDirectory(prefix="noveltea-spatial-baseline-") as tmp:
+            archive = Path(tmp) / "fixture.tar"
+            run("git", "archive", "--format=tar", "-o", archive, fixture_tree)
+            source = Path(tmp) / "source"
+            with tarfile.open(archive) as tar:
+                tar.extractall(source)
+            for name in ("static", "active"):
+                package = output / f"{name}.ntpkg"
+                fixture = output / name
+                make_fixture(source, fixture, name == "active")
+                run(cli, "--project", fixture, "package", "export", "--output", package,
+                    "--include-unused-assets", "--allow-localization-warnings")
+                manifest["packages"][name] = {
+                    "path": package.name,
+                    "sha256": hashlib.sha256(package.read_bytes()).hexdigest(),
+                }
+
+    if args.workload != "baseline":
+        run("python3", ROOT / "scripts/spatial-reference-fixtures.py", "package",
+            "--fixture", "c-motion-perf", "--output", output, "--cli", cli)
+        run("python3", ROOT / "scripts/spatial-reference-fixtures.py", "readback",
+            "--fixture", "c-motion-perf", "--output", output)
+        package = output / "c-motion-perf" / "fixture.ntpkg"
+        manifest["packages"]["motion"] = {
+            "path": str(package.relative_to(output)),
+            "sha256": hashlib.sha256(package.read_bytes()).hexdigest(),
+            "fixture": "64 Canvas2D nodes, staggered additive ping-pong, two markers",
+        }
 
     manifest_path = output / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     for name in manifest["packages"]:
-        package = output / f"{name}.ntpkg"
+        package = output / manifest["packages"][name]["path"]
         if args.prepare_only:
             continue
         for profile in ("clean", "diagnostic"):
@@ -153,6 +170,8 @@ def main():
             result = json.loads(report.read_text(encoding="utf-8"))
             if result["outcome"] != "complete" or result["build"]["revision"] != revision:
                 raise RuntimeError(f"incomplete or wrong-revision benchmark: {report}")
+            if args.require_clean and result["build"]["tracked_source_dirty"] is not False:
+                raise RuntimeError(f"dirty benchmark build: {report}")
             manifest["reports"][f"{name}-{profile}"] = {
                 "path": report.name, "build": result["build"], "graphics": result["graphics"]
             }

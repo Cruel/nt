@@ -42,6 +42,47 @@ C_VARIANTS = ("c-base", "c-scene-override")
 VARIANTS = PHASE1_VARIANTS + C_VARIANTS
 
 
+def author_stagger_workload(source):
+    """Derive a pure Canvas workload from Fixture C's Project scaffold."""
+    records = source / "records"
+    # No World3D, Scene, or Material overhead in this bounded motion workload.
+    for folder in ("stages", "compositions", "motion-tracks", "scenes", "materials"):
+        shutil.rmtree(records / folder)
+    (records / "stages").mkdir()
+    (records / "motion-tracks").mkdir()
+    (records / "rooms/hall.yaml").write_text(
+        'id: hall\nlabel: Stagger workload\ndata:\n  displayName: Stagger workload\n'
+        '  presentationSpace:\n    size: {width: 1920, height: 1080}\n'
+        '    defaultView: {center: {x: 960, "y": 540}}\n'
+        '  stages: [{slotId: foreground, stage: foreground}]\n')
+    node_ids = [f"marker-{index}" for index in range(64)]
+    nodes = "".join(
+        f'        - id: {node_id}\n'
+        f'          transform: {{position: [{(index % 8) * 230 + 40}, '
+        f'{(index // 8) * 125 + 60}, 0]}}\n'
+        '          bounds: {x: -15, "y": -15, width: 30, height: 30}\n'
+        '          visual: {kind: image, image: white}\n'
+        for index, node_id in enumerate(node_ids)
+    )
+    (records / "stages/foreground.yaml").write_text(
+        'id: foreground\nlabel: Stagger workload\ndata:\n  space: canvas-2d\n'
+        '  nodes:\n'
+        '    - id: camera\n      camera: {projection: canvas-2d, referenceSize: [1920, 1080]}\n'
+        '    - id: grid\n      motion: {track: grid-stagger}\n      children:\n' + nodes)
+    targets = ", ".join(f"[{node_id}]" for node_id in node_ids)
+    (records / "motion-tracks/grid-stagger.yaml").write_text(
+        'id: grid-stagger\nlabel: Grid stagger\ndata:\n  durationMs: 1630\n'
+        '  loop: ping-pong\n  blend: additive\n'
+        '  markers:\n    - {timeMs: 500, name: quarter}\n'
+        '    - {timeMs: 1000, name: midpoint}\n'
+        '  root:\n    type: stagger\n    durationMs: 1630\n    stepMs: 10\n'
+        f'    targets: [{targets}]\n'
+        '    children:\n      - type: keyframes\n        durationMs: 1000\n'
+        '        target: self\n        property: position\n        frames:\n'
+        '          - {timeMs: 0, value: [0, 0, 0]}\n'
+        '          - {timeMs: 1000, value: [120, 0, 0]}\n')
+
+
 def package(output, cli, variant):
     directory = output / variant
     directory.mkdir(parents=True, exist_ok=False)
@@ -49,6 +90,8 @@ def package(output, cli, variant):
     family = variant.split("-")[0]
     shutil.copytree(ROOT / "tests/projects" / f"spatial-reference-{family}", source,
                     ignore=shutil.ignore_patterns(".noveltea"))
+    if variant == "c-motion-perf":
+        author_stagger_workload(source)
     if variant in ("b-motion", "b-motion-perf"):
         # A certification-only derived Project: the exact same authored track
         # is used by a Stage node and a mounted Composition node. No synthetic
@@ -140,21 +183,35 @@ def readback(output, variant):
         manifest = json.loads(archive.read("manifest.json"))
         game = json.loads(archive.read("game"))
         family = variant.split("-")[0]
-        expected = [] if family == "a" else ["spatial-3d"]
+        expected = [] if family == "a" or variant == "c-motion-perf" else ["spatial-3d"]
         if manifest.get("required_features", []) != expected:
             raise RuntimeError(f"{variant}: unexpected feature requirements: {manifest}")
         if not game["saveContract"].startswith("sc2:"):
             raise RuntimeError(f"{variant}: unexpected Save Contract")
         room = "hall-pan" if variant == "a-pan" else "hall"
         mounts = game["roomStageMounts"][room]
-        expected_stages = (["layered-pan"] if variant == "a-pan" else ["layered"]
+        expected_stages = (["foreground"] if variant == "c-motion-perf" else
+                           ["layered-pan"] if variant == "a-pan" else ["layered"]
                            if family == "a" else ["world", "foreground"])
         if [mount["stage"]["id"] for mount in mounts] != expected_stages:
             raise RuntimeError(f"{variant}: unexpected Stage mounts: {mounts}")
-        for name in COLORS:
+        for name in ("white",) if variant == "c-motion-perf" else COLORS:
             if f"assets/images/{name}.png" not in archive.namelist():
                 raise RuntimeError(f"{variant}: missing asset {name}")
-        if family == "c":
+        if variant == "c-motion-perf":
+            stage = next(s for s in game["stages"] if s["id"] == "foreground")
+            grid = next(n for n in stage["nodes"] if n["id"] == "grid")
+            track = next(t for t in game["motionTracks"] if t["id"] == "grid-stagger")
+            targets = [[f"marker-{index}"] for index in range(64)]
+            if (grid["motion"]["track"] != {"kind": "motion-track", "id": "grid-stagger"} or
+                    [n["id"] for n in grid["children"]] != [t[0] for t in targets] or
+                    track["root"]["type"] != "stagger" or track["root"]["stepMs"] != 10 or
+                    track["root"]["targets"] != targets or track["loop"] != "ping-pong" or
+                    track["blend"] != "additive" or track["durationMs"] != 1630 or
+                    [(m["timeMs"], m["name"]) for m in track["markers"]] !=
+                    [(500, "quarter"), (1000, "midpoint")]):
+                raise RuntimeError(f"{variant}: incomplete 64-target stagger workload")
+        elif family == "c":
             tracks = {track["id"]: track for track in game["motionTracks"]}
             if not {"tile-motion", "scene-move"} <= tracks.keys():
                 raise RuntimeError(f"{variant}: missing ambient or Scene-only track")
@@ -251,8 +308,26 @@ def verify_motion_performance_frame(path):
 
 
 def verify(output, variant):
-    if variant == "b-motion-perf":
-        verify_motion_performance_frame(output / variant / "frame.ppm")
+    if variant in ("b-motion-perf", "c-motion-perf"):
+        path = output / variant / "frame.ppm"
+        verify_motion_performance_frame(path)
+        if variant == "c-motion-perf":
+            width, pixels = read_ppm(path)
+            # At frame 120, the early targets have reached the held end
+            # of the ping-pong leg while late targets are staggered behind.
+            # Sample interiors and vacated cells, not merely sprite counts.
+            for x, y, expected in [(106, 40, COLORS["white"]),
+                                   (1152, 623, COLORS["white"]),
+                                   (26, 40, (32, 36, 44)),
+                                   (1179, 623, (32, 36, 44))]:
+                for row in range(y - 2, y + 3):
+                    for col in range(x - 2, x + 3):
+                        offset = (row * width + col) * 3
+                        actual = pixels[offset:offset + 3]
+                        if any(abs(a - e) > 12 for a, e in zip(actual, expected)):
+                            raise RuntimeError(
+                                f"{variant}: stagger witness at ({col}, {row}): "
+                                f"expected {expected}, got {tuple(actual)}")
         print(f"{variant}: all 64 animated marker cells visible: pass")
         return
     width, pixels = read_ppm(output / variant / "frame.ppm")
@@ -364,7 +439,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=["package", "readback", "capture", "verify"])
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--fixture", choices=[*VARIANTS, "both", "all", "c", "b-motion", "b-motion-perf"],
+    parser.add_argument("--fixture", choices=[*VARIANTS, "both", "all", "c", "b-motion", "b-motion-perf",
+                                               "c-motion-perf"],
                         default="both")
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--player", type=Path)
