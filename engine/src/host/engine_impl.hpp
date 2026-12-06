@@ -183,6 +183,10 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     Renderer m_renderer;
     StagePresentationBackend m_stage_presentation;
     StageInputController m_stage_hotspots;
+#if !defined(NDEBUG)
+    bool m_smoke_capture_composition_signal = false;
+    std::optional<core::MountedCompositionSignal> m_smoke_composition_signal;
+#endif
     StagePresentationBackend m_focused_stage;
     StageInputController m_focused_stage_input;
     std::optional<FocusedStageToolingSample> m_focused_stage_samples;

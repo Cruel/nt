@@ -880,9 +880,8 @@ TEST_CASE("Native Room semantic selection uses typed placements, anchors and ine
     StageNode interactable{.id = id<StageNodeId>("lamp-entry")};
     interactable.room_authoring_target = id<RoomInteractableEntryId>("lamp-occ");
     interactable.canvas_bounds = Rect{70, 10, 20, 20};
-    interactable.attachments.emplace_back(
-        Visual{.source = compiled::ImageVisual{id<AssetId>("lamp-img")},
-               .bounds = Rect{70, 10, 20, 20}});
+    interactable.attachments.emplace_back(Visual{
+        .source = compiled::ImageVisual{id<AssetId>("lamp-img")}, .bounds = Rect{70, 10, 20, 20}});
     InputRegion visual_alpha_region{id<InputRegionId>("lamp-alpha"), Rect{70, 10, 20, 20}};
     visual_alpha_region.sample_visual_alpha = true;
     visual_alpha_region.alpha_threshold = 0.5f;

@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import statistics
 import subprocess
 import tarfile
 import tempfile
@@ -104,12 +105,18 @@ def main():
                         help="Pinned #653 workloads, Phase 2 64-node stagger, or both")
     parser.add_argument("--require-clean", action="store_true",
                         help="Reject dirty benchmark builds for final certification")
+    parser.add_argument("--check-phase2-gates", action="store_true",
+                        help="Enforce #653 timing/counter thresholds on the matched host")
     parser.add_argument("--prepare-only", action="store_true")
     args = parser.parse_args()
     if not args.prepare_only and args.benchmark is None:
         parser.error("--benchmark is required unless --prepare-only is supplied")
     if args.frames < 1 or args.repeats < 1:
         parser.error("--frames and --repeats must be positive")
+    if args.check_phase2_gates and (args.prepare_only or args.workload != "all" or
+                                   args.frames != 300 or args.repeats != 3 or
+                                   not args.require_clean):
+        parser.error("Phase 2 gates require --workload all --frames 300 --repeats 3 --require-clean")
     cli = args.cli.resolve(strict=True)
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -176,6 +183,72 @@ def main():
                 "path": report.name, "build": result["build"], "graphics": result["graphics"]
             }
             manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    if args.check_phase2_gates:
+        check_phase2_gates(output, manifest)
+
+
+def check_phase2_gates(output, manifest):
+    """Use the documented medians of trials, not pooled frame quantiles."""
+    baseline = {"static": (59.14, 92.25), "active": (59.03, 92.25)}
+    failures = []
+    summary = {}
+    for name in ("static", "active", "motion"):
+        entry = {}
+        summary[name] = entry
+        for profile in ("clean", "diagnostic"):
+            report = json.loads((output / f"{name}-{profile}.json").read_text())
+            settings = report["configuration"]["settings"]
+            graphics = report["graphics"]
+            if (report["build"]["type"] != "Debug" or report["build"]["compiler"] != "GNU 12.2.0" or
+                    report["build"]["devtools"] is not False or
+                    graphics["renderer"] != "OpenGL 4.3" or graphics["platform"] != "Linux" or
+                    graphics["video_driver"] != "x11" or graphics["gpu_vendor_id"] != 0 or
+                    graphics["gpu_device_id"] != 0 or
+                    report["configuration"]["clock_policy"] != "fixed-step" or
+                    any(settings[k] != v for k, v in {"width": 1280, "height": 720,
+                        "vsync": False, "measurement_frames": 300, "repeats": 3,
+                        "warmup_seconds": 0, "raw_samples": True, "profile": profile, "no_ui": True}.items())):
+                failures.append(f"{name}/{profile}: incompatible baseline configuration")
+            trials = report["scenarios"][0]["trials"]
+            if len(trials) != 3 or any(t["outcome"] != "complete" or
+                                      t["measured_frames"] != 300 or len(t["raw_samples"]) != 300
+                                      for t in trials):
+                failures.append(f"{name}/{profile}: incomplete trials")
+                continue
+            p50 = statistics.median(t["frame_wall_ms"]["p50_ms"] for t in trials)
+            p95 = statistics.median(t["frame_wall_ms"]["p95_ms"] for t in trials)
+            result = {"p50_ms": p50, "p95_ms": p95}
+            entry[profile] = result
+            if profile == "clean" and name in baseline:
+                limit50, limit95 = baseline[name][0] * 1.05, baseline[name][1] * 1.10
+                result.update({"limit_p50_ms": limit50, "limit_p95_ms": limit95})
+                if p50 > limit50 or p95 > limit95:
+                    failures.append(f"{name}: timing regression")
+            if profile == "diagnostic":
+                limits = {"spatial_depth_allocations": 0, "spatial_color_allocations": 1,
+                          "spatial_passes": 14}
+                if name == "static":
+                    limits.update(unchanged_structure_rebuilds=0, unchanged_batch_rebuilds=0)
+                if name == "motion":
+                    limits.update(unchanged_structure_rebuilds=0)
+                counters = {}
+                for key, limit in limits.items():
+                    values = [t["diagnostic"][key] for t in trials]
+                    counters[key] = max(v["max"] for v in values)
+                    if any(v["snapshots"] != 300 or v["max"] > limit for v in values):
+                        failures.append(f"{name}: {key} exceeds {limit} or lacks samples")
+                merges = [t["diagnostic"]["spatial_merged_quads"] for t in trials]
+                counters["spatial_merged_quads_min"] = min(v["min"] for v in merges)
+                if name == "motion" and any(v["snapshots"] != 300 or v["min"] < 63 for v in merges):
+                    failures.append("motion: 64 compatible quads no longer merge")
+                result["counters"] = counters
+    evidence = {"revision": manifest["revision"], "workloads": summary,
+                "failures": failures, "passed": not failures,
+                "qualification": "Matched host required; independent quad batching CTest also required."}
+    (output / "phase2-gates.json").write_text(json.dumps(evidence, indent=2) + "\n")
+    print(json.dumps(evidence, indent=2))
+    if failures:
+        raise RuntimeError("Phase 2 performance gate failed")
 
 
 if __name__ == "__main__":

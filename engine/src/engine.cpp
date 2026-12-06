@@ -3145,8 +3145,19 @@ void Engine::Impl::handle_events()
                 spatial_trace.layout_surface_consumed = panel.consumed;
 #endif
                 if (world.composition_signal && !focused_preview_active) {
+#if !defined(NDEBUG)
+                    auto captured = m_smoke_capture_composition_signal ? world.composition_signal
+                                                                       : std::nullopt;
+#endif
                     auto result = m_game_host.submit_runtime_input(
                         core::CompositionSignalInput{std::move(*world.composition_signal)});
+#if !defined(NDEBUG)
+                    if (captured &&
+                        result.disposition == runtime::RuntimeInputDisposition::Handled) {
+                        m_smoke_composition_signal = std::move(captured);
+                        m_smoke_capture_composition_signal = false;
+                    }
+#endif
                     if (!result.accepted())
                         core::append_diagnostics(routed.diagnostics, std::move(result.diagnostics));
                     m_stage_hotspots.target_completed();
@@ -4963,6 +4974,50 @@ bool EngineTooling::set_smoke_gameplay_paused(Engine& engine, bool paused)
 {
     auto* running = engine.m_impl->m_game_host.running_game();
     return running && static_cast<bool>(running->session().gateway().set_gameplay_paused(paused));
+}
+
+void EngineTooling::arm_smoke_composition_signal_capture(Engine& engine)
+{
+    engine.m_impl->m_smoke_composition_signal.reset();
+    engine.m_impl->m_smoke_capture_composition_signal = true;
+}
+
+bool EngineTooling::replay_smoke_composition_signal(Engine& engine)
+{
+    auto& impl = *engine.m_impl;
+    const auto* frame = impl.m_stage_presentation.frame();
+    if (!impl.m_smoke_composition_signal || !frame || !frame->snapshot)
+        return false;
+    auto signal = *impl.m_smoke_composition_signal;
+    const auto* owner =
+        std::get_if<core::CurrentRoomPresentationOwner>(&signal.instance.mount.owner);
+    if (!owner)
+        return false;
+    // A restored Room visit has a new ephemeral owner. Rebind only the
+    // recorded Room, exact slot, and address, never a similarly named node.
+    const core::MountedStageNode* mounted = nullptr;
+    for (const auto& stage : frame->snapshot->stages) {
+        const auto* current = std::get_if<core::CurrentRoomPresentationOwner>(&stage.key.owner);
+        if (!current || current->room != owner->room ||
+            stage.key.slot != signal.instance.mount.slot)
+            continue;
+        for (const auto& node : stage.nodes) {
+            if (node.key.address != signal.instance.address ||
+                node.composition != signal.composition)
+                continue;
+            if (mounted)
+                return false;
+            mounted = &node;
+        }
+    }
+    if (!mounted || mounted->composition != signal.composition)
+        return false;
+    // Replay the resolved durable semantic input, not pointer coordinates or
+    // an obsolete occurrence. The ordinary runtime validates the payload.
+    signal.instance = mounted->key;
+    signal.occurrence = mounted->occurrence;
+    const auto result = impl.m_game_host.submit_runtime_input(core::CompositionSignalInput{signal});
+    return result.disposition == runtime::RuntimeInputDisposition::Handled;
 }
 #endif
 

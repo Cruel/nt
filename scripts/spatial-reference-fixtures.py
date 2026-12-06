@@ -48,10 +48,13 @@ POINTERS = {
                        (33, "up", 1000, 500), (98, "move", 790, 120),
                        (99, "down", 790, 120), (100, "up", 790, 120)],
     "c-signals-restore": [(19, "move", 195, 120), (20, "down", 195, 120),
-                          (21, "up", 195, 120), (55, "move", 170, 120),
-                          (56, "down", 170, 120), (57, "up", 170, 120),
+                          (21, "up", 195, 120),
                           (130, "move", 770, 120), (131, "down", 770, 120),
                           (132, "up", 770, 120)],
+    "c-signals-replacement": [(19, "move", 195, 120), (20, "down", 195, 120),
+                              (21, "up", 195, 120)],
+    "c-reactive-replay": [(80, "move", 1270, 360), (110, "down", 360, 120),
+                          (111, "up", 360, 120), (130, "move", 0, 360)],
 }
 # Debug-player input schedule: each position goes through the normal queued
 # Stage transform command, not a renderer-side override.
@@ -66,7 +69,8 @@ PHASE1_VARIANTS = ("a", "a-pan", "a-click", "a-dolly", "b", "b-staged", "b-hover
 C_VARIANTS = ("c-base", "c-scene-override", "c-scene-restore", "c-additive-move",
               "c-skip", "c-reactive", "c-reactive-click", "c-reactive-neutral",
               "c-signals-left", "c-signals-right", "c-skip-transient", "c-clocks", "c-signals",
-              "c-signals-skip", "c-signals-restore")
+              "c-signals-skip", "c-signals-restore", "c-signals-replacement",
+              "c-reactive-replay", "c-additive-rollback")
 VARIANTS = PHASE1_VARIANTS + C_VARIANTS
 ACTIONS = {
     "c-scene-restore": [(65, "save"), (80, "load"), (81, "observe")],
@@ -77,9 +81,15 @@ ACTIONS = {
     "c-signals": [(18, "observe"), (25, "observe"), (35, "save"),
                   (36, "autosave"), (45, "observe"), (75, "observe"), (101, "observe")],
     "c-signals-skip": [(18, "observe"), (25, "observe"), (35, "observe"), (101, "observe")],
-    "c-signals-restore": [(18, "observe"), (35, "save"), (45, "observe"), (50, "load"),
-                          (51, "observe"), (65, "observe"), (85, "observe"), (112, "observe"),
+    "c-signals-restore": [(18, "capture-signal"), (35, "save"), (45, "observe"), (50, "load"),
+                          (51, "observe"), (57, "replay-signal"), (65, "observe"), (85, "observe"), (112, "observe"),
                           (133, "observe")],
+    "c-signals-replacement": [(18, "observe"), (25, "observe"), (45, "observe"),
+                              (75, "observe"), (110, "observe")],
+    "c-reactive-replay": [(100, "save"), (100, "capture-signal"), (112, "observe"),
+                          (125, "load"), (126, "observe"), (150, "replay-signal")],
+    "c-additive-rollback": [(20, "save"), (60, "load"), (61, "observe"),
+                            (90, "observe")],
     "c-reactive-click": [(112, "observe")],
     "c-reactive-neutral": [(112, "observe")],
     "c-signals-left": [(108, "observe")],
@@ -91,6 +101,8 @@ CAPTURE_FRAMES = {
     "c-skip-transient": (80,),
     "c-clocks": (29, 89, 91, 120),
     "c-signals-restore": (150,),
+    "c-reactive-replay": (109, 127, 149, 160),
+    "c-additive-rollback": (62, 120),
 }
 
 
@@ -154,6 +166,22 @@ def package(output, cli, variant):
     if variant == "c-skip-transient":
         scene = source / "records/scenes/additive.yaml"
         scene.write_text(scene.read_text().replace("persistence: commit", "persistence: transient"))
+    if variant == "c-signals-replacement":
+        scene = source / "records/scenes/signals.yaml"
+        original = scene.read_text()
+        cue = original[original.index("    - id: cue\n"):original.index("    - id: marker-one\n")]
+        replacement = cue.replace("id: cue\n", "id: replacement\n", 1).replace(
+            "Start finite markers", "Replace after first marker").replace(
+            "        click-left\n", "        marker-one\n").replace("id: signal-cue", "id: signal-replacement")
+        track = source / "records/motion-tracks/scene-move.yaml"
+        (track.parent / "signal-replacement.yaml").write_text(
+            track.read_text().replace("id: scene-move", "id: signal-replacement")
+            .replace("Scene-only move", "Distinct replacement endpoint").replace("            360,", "            540,"))
+        # The next wait must arm after replacement, so an uncrossed marker
+        # from the original operation would incorrectly advance this wait.
+        tail = original.index("    - id: marker-two\n")
+        scene.write_text(original[:tail] + replacement +
+                         original[tail:].replace("        marker-one\n", "        replacement\n", 1))
     if variant in ("b-motion", "b-motion-perf"):
         # A certification-only derived Project: the exact same authored track
         # is used by a Stage node and a mounted Composition node. No synthetic
@@ -205,7 +233,8 @@ def package(output, cli, variant):
                              .replace('[1500, 200, 0]', '[160, 60, 0]'))
     if variant in ("a-pan", "b-staged", "b-cross-staged", "c-scene-override",
                    "c-scene-restore", "c-additive-move", "c-skip", "c-skip-transient", "c-clocks",
-                   "c-signals", "c-signals-skip", "c-signals-restore"):
+                   "c-signals", "c-signals-skip", "c-signals-restore", "c-signals-replacement",
+                   "c-additive-rollback"):
         manifest_path = source / "project.yaml"
         manifest = manifest_path.read_text()
         entrypoint = "entrypoint:\n  kind: room\n  id: hall\n"
@@ -216,7 +245,7 @@ def package(output, cli, variant):
                      "entrypoint:\n  kind: scene\n  id: override\n"
                      if variant in ("c-scene-override", "c-scene-restore") else
                      "entrypoint:\n  kind: scene\n  id: additive\n"
-                     if variant in ("c-additive-move", "c-skip", "c-skip-transient") else
+                     if variant in ("c-additive-move", "c-skip", "c-skip-transient", "c-additive-rollback") else
                      "entrypoint:\n  kind: room\n  id: clock-hall\n"
                      if variant == "c-clocks" else
                      "entrypoint:\n  kind: room\n  id: signal-hall\n"
@@ -469,8 +498,8 @@ def verify_fixture_c_clocks(directory):
         raise RuntimeError("c-clocks: freeze, unscaled continuation or resume-delta failure")
 
 
-def read_fixture_c_save(directory, filename):
-    saves = list((directory / "data").rglob(filename))
+def read_fixture_c_save(directory, filename, data_dir="data"):
+    saves = list((directory / data_dir).rglob(filename))
     if len(saves) != 1:
         raise RuntimeError(f"{directory}: expected one newly written {filename}")
     bundle = saves[0].read_bytes()
@@ -518,11 +547,13 @@ def verify_fixture_c_signals(directory, variant):
         "c-signals-restore": [(18, "click-left"), (35, "marker-one"), (45, "marker-two"),
                               (50, "click-left"), (51, "click-left"), (65, "marker-one"),
                               (85, "marker-two"), (112, "click-right"), (133, "hold"), (150, "hold")],
+        "c-signals-replacement": [(18, "click-left"), (25, "marker-one"), (45, "marker-two"),
+                                  (75, "marker-two"), (110, "marker-two"), (120, "marker-two")],
     }[variant]
     for when, step in observations:
         if f"NOVELTEA_SMOKE_OBSERVE frame={when} room=signal-hall scene=signals next={step}\n" not in log:
             raise RuntimeError(f"{variant}: unexpected signal routing at frame {when}")
-    if variant != "c-signals-skip":
+    if variant in ("c-signals", "c-signals-restore"):
         retained = read_fixture_c_save(directory, "slot-1.ntsav")
         if (retained["flowStack"][-1]["position"]["nextStep"] != "click-left" or
                 retained["presentation"]["stageNodes"]):
@@ -536,12 +567,61 @@ def verify_fixture_c_signals(directory, variant):
             raise RuntimeError(f"{variant}: deferred autosave did not settle after the barrier")
     if variant == "c-signals-restore" and "NOVELTEA_SMOKE_SAVE frame=50 status=1 autosave=0\n" not in log:
         raise RuntimeError(f"{variant}: no committed restore")
+    if variant == "c-signals-restore" and "NOVELTEA_SMOKE_ACTION frame=57 action=replay-signal accepted=1\n" not in log:
+        raise RuntimeError(f"{variant}: no accepted semantic replay")
+    replacement = variant == "c-signals-replacement"
     verify_regions(directory / "frame.ppm", [
-        ("committed left tile", 390, 360, (16, 193, 32) if frame == 150 else (11, 191, 32)),
+        ("committed left tile", 390, 480 if replacement else 360,
+         (16, 193, 32) if frame == 150 else (11, 191, 32)),
         ("vacated pre-cue position", 390, 120, (32, 36, 44)),
         ("unmodified right tile", 800, 120, (147, 93, 101) if frame == 150 else (143, 96, 103)),
         ("World backdrop", 640, 480, COLORS["red"]),
     ])
+    if replacement:
+        verify_regions(directory / "frame.ppm", [
+            ("superseded endpoint vacated", 390, 360, (32, 36, 44)),
+        ])
+
+
+def verify_fixture_c_rollback(directory):
+    rows = [(160, COLORS["white"]), (320, COLORS["red"]), (480, COLORS["green"])]
+    for frame, centers, step in [(62, (203, 200, 203), "delay"),
+                                 (120, (280, 297, 377), "combined")]:
+        path = directory / f"frame-{frame}.ppm"
+        verify_regions(path, [(label, x, y, color) for label, x, (y, color) in
+                              zip(("ambient", "finite", "combined"), centers, rows)])
+        ambient, finite, combined = [sprite_center(path, y, color) for y, color in rows]
+        if abs((combined - finite) - (ambient - 199.5)) > 1:
+            raise RuntimeError("rollback: additive phase did not reconstruct")
+        log = verify_actions(directory, "c-additive-rollback", frame)
+        if ("NOVELTEA_SMOKE_SAVE frame=60 status=1 autosave=0\n" not in log or
+                f"NOVELTEA_SMOKE_OBSERVE frame={frame} room=- scene=additive next={step}\n" not in log):
+            raise RuntimeError("rollback: incorrect restored checkpoint")
+
+
+def verify_fixture_c_replay(directory):
+    samples = {
+        109: [("displaced tile", 445, 120, (14,194,32)), ("old position vacated", 160, 120, (32,36,44))],
+        127: [("reset tile", 160, 120, (32,132,38)), ("old displacement vacated", 445, 120, (32,36,44))],
+        149: [("opposite pointer tile", 160, 120, (31,150,37)), ("old displacement vacated", 445, 120, (32,36,44))],
+        160: [("replayed left Room", 640, 300, COLORS["green"])],
+    }
+    for frame, regions in samples.items():
+        verify_regions(directory / f"frame-{frame}.ppm", regions)
+        log = verify_actions(directory, "c-reactive-replay", frame)
+        if "NOVELTEA_SMOKE_SAVE frame=100 status=0 autosave=0\n" not in log:
+            raise RuntimeError("reactive replay: missing save with active driver")
+        save = read_fixture_c_save(directory, "slot-1.ntsav", f"data-{frame}")
+        if save["presentation"]["stageNodes"]:
+            raise RuntimeError("reactive replay: disposable motion entered Desired State")
+        room = "left-hit" if frame == 160 else "hall"
+        if f"NOVELTEA_SMOKE_OBSERVE frame={frame} room={room} scene=- next=-\n" not in log:
+            raise RuntimeError("reactive replay: wrong semantic destination")
+        if frame >= 127 and ("NOVELTEA_SMOKE_OBSERVE frame=112 room=left-hit scene=- next=-\n" not in log or
+                             "NOVELTEA_SMOKE_SAVE frame=125 status=1 autosave=0\n" not in log):
+            raise RuntimeError("reactive replay: missing original click or restore")
+        if frame == 160 and "NOVELTEA_SMOKE_ACTION frame=150 action=replay-signal accepted=1\n" not in log:
+            raise RuntimeError("reactive replay: missing accepted resolved input")
 
 
 def verify(output, variant):
@@ -555,8 +635,14 @@ def verify(output, variant):
     if variant == "c-scene-restore":
         verify_fixture_c_save(directory)
         return
-    if variant in ("c-signals", "c-signals-skip", "c-signals-restore"):
+    if variant in ("c-signals", "c-signals-skip", "c-signals-restore", "c-signals-replacement"):
         verify_fixture_c_signals(directory, variant)
+        return
+    if variant == "c-additive-rollback":
+        verify_fixture_c_rollback(directory)
+        return
+    if variant == "c-reactive-replay":
+        verify_fixture_c_replay(directory)
         return
     if variant in ("c-reactive-click", "c-reactive-neutral", "c-signals-left", "c-signals-right"):
         right = variant == "c-signals-right"

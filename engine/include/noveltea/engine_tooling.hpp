@@ -217,6 +217,8 @@ public:
     [[nodiscard]] static bool queue_smoke_stage_position(Engine& engine, std::string_view stage,
                                                          std::string_view root_node, Vec3 position);
     [[nodiscard]] static bool set_smoke_gameplay_paused(Engine& engine, bool paused);
+    static void arm_smoke_composition_signal_capture(Engine& engine);
+    [[nodiscard]] static bool replay_smoke_composition_signal(Engine& engine);
 #endif
 #if NOVELTEA_ENABLE_DEVTOOLS
     [[nodiscard]] static std::span<const std::string_view> devtools_capabilities() noexcept;

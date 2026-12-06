@@ -1,8 +1,9 @@
 # Spatial Phase 2 certification (#687)
 
-**Status: incomplete; not accepted.** This ledger records preliminary evidence
-and outstanding gates. It does not supersede the Phase 1 certification or
-change the ADR/roadmap acceptance state.
+**Status: implementation and targeted Fixture C witnesses complete; final
+certification pending.** This ledger records the evidence and the long-running
+qualification still required. It does not supersede the Phase 1 certification
+or change the ADR/roadmap acceptance state.
 
 ## Initial authored fixture and evidence — 2026-12-06
 
@@ -269,15 +270,124 @@ preview events or reactive-visual-only markers are produced.
   was consulted; no performance parity measurements were taken during
   those builds.
 
-## Outstanding acceptance gates
+## Completed remaining targeted witnesses
 
-- Complete the live finite-operation replacement cancellation, additive
-  rollback, and reactive Save/Load, rollback and semantic replay witnesses.
-- Complete the full Linux Debug/Release and Web Debug/package smoke
-  qualification, including unchanged Feature Lab cold CLI and authored
-  flow/UI tests and packaged Electron smoke.
-- Match the #653 timing/counter baseline and repeat the 64-node workload
-  with an exact-revision compiler and no concurrent builds/tests.
-- Rerun the revised native Room cutover certification under #684.
-  Deferred comprehensive legacy Room parity is not reintroduced as a gate.
-- Record the final evidence and acceptance decision before closing Phase 2.
+The expanded Debug player includes a certification-only capture/replay
+action: arm capture, retain the actual accepted Input Region signal (including
+resolved payload), restore the checkpoint, then rebind only the exact Room,
+slot and Composition address to the new visit/occurrence. The ordinary runtime
+validates and routes the semantic input. No pixel coordinates, elapsed motion
+phase, driver velocity or finite-operation marker IDs are replayed. This is
+not a new public Rollback UI or general recording subsystem. The generic
+recording controls are not used as a substitute for semantic replay.
+
+Targeted runs used the CLI from the preceding exact-revision run and the
+rebuilt Debug player SHA-256
+`f09e9dde8f0a3939dda38e70ff4dd84e14bc8aa4c53e0dfff7a6c599cae3422b`.
+Final clean-revision rebuild and rerun remain required.
+
+| Variant | Frame | Center(s) and expected RGB (5×5, ±12) |
+|---|---:|---|
+| C-additive-rollback | 62 | (203,160) white; (200,320) red; (203,480) green |
+| C-additive-rollback | 120 | (280,160) white; (297,320) red; (377,480) green |
+| C-reactive-replay | 109 | (445,120) (14,194,32); (160,120) clear |
+| C-reactive-replay | 127 | (160,120) (32,132,38); (445,120) clear |
+| C-reactive-replay | 149 | (160,120) (31,150,37); (445,120) clear |
+| C-reactive-replay | 160 | (640,300) green |
+| C-signals-replacement | 120 | (390,480) (11,191,32); (390,120) clear; (390,360) clear; (800,120) (143,96,103); (640,480) red |
+
+All 18 additional pixel checks passed. In C-additive-rollback, the live
+mid-operation load reconstructs the pre-operation delay, resets the ambient
+epoch, and resumes the same combined/finite/ambient displacement relationship.
+C-reactive-replay saves while the driver is active (the save contains no
+Stage Node mutations), routes an actual neutral-coordinate click with
+displaced pixels, restores the saved Room, checks the reset visual pose, moves
+the pointer to the opposite side, and dispatches the recorded signal without
+a second click. The same destination is reached. C-signals-restore now
+uses that recorded semantic signal after restoring the retained checkpoint;
+both finite marker waits advance again exactly once and the final right
+click reaches the hold step. C-signals-replacement launches a distinct
+replacement endpoint after the first marker. The old endpoint is vacated and
+the second-marker wait remains blocked even after the original marker time
+and replacement completion. The existing backend test
+`Finite Composition marker delivery retains exact instance payload and consumes once`
+also passes all 77 assertions, including explicit replacement lifecycle and
+duplicate-consumption checks.
+
+Artifacts: `build/reports/spatial-687-replay`,
+`build/reports/spatial-687-replacement-final` and the refreshed
+`c-signals-restore` capture in `build/reports/spatial-687-all-2a3c`.
+The native Room semantic-selection test passed 31 assertions after the
+namespace fix; the complete targeted `[viewport-edit]` group passed 38
+cases / 54,432 assertions. The previous full CTest run was stopped during
+the long native CLI cases and is not a full-suite pass.
+
+## Mandatory regression and six-axis witness matrix
+
+| Regression from #677 | Owning witnesses to rerun |
+|---|---|
+| Pure motion/easing and arbitrary scrub | `tests/core/motion_track_tests.cpp`; `tests/host/fixture_c_scrub_tests.cpp`; Electron motion-pose |
+| Additive finite precedence and legacy oscillation | C-additive-move/rollback; `tests/render/motion_track_realization_tests.cpp` (additive and Character idle cases) |
+| Causal marker order, replacement, checkpoint and replay | C-signals, C-signals-skip, C-signals-restore, C-signals-replacement; `tests/runtime/composition_runtime_tests.cpp`; finite marker backend cases |
+| Disposable driver reset, neutral input and clocks | C-reactive/neutral/click/replay, C-clocks, GPU scrub; `tests/core/reactive_driver_tests.cpp` |
+| Scene resource closure and failure atomicity | C-scene-override/restore; `tests/core/spatial_stage_tests.cpp` Scene-only roots; failed-candidate stage-motion backend test; native CLI contract |
+| Composition inputs, sibling isolation and routing | C-base, C-signals-left/right and Scene waits; spatial and Composition runtime tests; native editor contract/roundtrip tests |
+| Canonical V1/sc2 | C-scene-restore, C-signals retained/deferred files; V1 seven-key spatial test; compiled-project wire/golden tests |
+| Revised Room native cutover | Native viewport tests; Room editor and Stage viewport Vitest; Room-only native/WASM witness; removed-module and protocol scans; packaged Electron |
+| Release exclusion | Release CMake cache and two independent demangled symbol scans, including new Debug replay methods |
+| Reference, performance and unchanged Feature Lab | A/B/C live, FocusedPreviewPresenter GPU scrub, cold production CLI and authored flow/UI suite, matched #653 timing/counters, independent quad batching and 64-node stagger |
+
+| Invariance axis | Fixture C witness |
+|---|---|
+| Save/Load | C-scene-restore, C-signals, C-reactive-replay |
+| Rollback (checkpoint reconstruction) | C-additive-rollback, C-signals-restore, C-reactive-replay |
+| Scrub | FocusedPreviewPresenter GPU random access and driver-free control |
+| Skip | C-skip, C-skip-transient, C-signals-skip |
+| Replay (resolved semantic input or fresh finite crossing from checkpoint) | C-signals-restore, C-reactive-replay |
+| Pause | C-clocks |
+
+## Remaining execution and acceptance
+
+Run the long-running final matrix on the original matched Linux host, from
+a clean committed checkout. The script uses the existing build directories
+by default, keeps builds sequential, logs each gate, and never modifies
+tracked sources, changes ADR status or closes an issue:
+
+```sh
+cd ~/dev/nt
+export VCPKG_ROOT="$HOME/dev/vcpkg"
+export CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-8}"
+bash scripts/certify-spatial-phase2.sh
+```
+
+Alternatively run the same stages in order:
+
+```sh
+bash scripts/certify-spatial-phase2.sh native
+bash scripts/certify-spatial-phase2.sh fixtures
+bash scripts/certify-spatial-phase2.sh web
+bash scripts/certify-spatial-phase2.sh editor
+bash scripts/certify-spatial-phase2.sh performance
+```
+
+Use `NOVELTEA_PHASE2_DEBUG_BUILD`, `NOVELTEA_PHASE2_RELEASE_BUILD` and
+`NOVELTEA_PHASE2_REPORT` to override the paths; the default Debug directory
+is `build/issue-694-linux` because the standard directory previously had
+a stale shared-vcpkg fingerprint. The default report root is
+`build/reports/spatial-phase2-<full SHA>`. Resume individual failed stages
+against the same report root; move an existing fixture/performance output
+directory aside before rerunning its stage. Do not run the performance stage
+alongside any other build or test. The performance checker uses the median
+of the three individual trial p50/p95 statistics, requires 300 raw samples
+per trial, enforces the documented baseline thresholds and counter gates,
+and writes `performance/phase2-gates.json`. Historical report inputs were
+used to verify the checker itself; they do not certify the current revision.
+
+All five `.passed` stamps must match the same clean revision. Inspect the
+CTest skips (the required cold CLI acceptance is also invoked directly),
+native-artifact-enabled Vitest results, Room cutover and packaged smoke logs,
+and the matched-host performance metadata. Only after every required gate
+passes, append the final exact SHA and evidence to this ledger, mark ADR 0005
+accepted, update the Phase 2 roadmap status, and close #687 (and evaluate
+parent #677). Comprehensive legacy Room parity remains deferred under the
+2026-12-06 scope amendment; it is not a final gate.
