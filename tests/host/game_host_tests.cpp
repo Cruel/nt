@@ -2725,17 +2725,7 @@ TEST_CASE("GameHost rejected startup finite operation rolls back without deadloc
 
     assets::MandatoryAssetGate gate(assets);
     bool reject_candidate = false;
-    REQUIRE(host.runtime_presentation().bind_snapshot_backend(
-        [&](const core::RuntimePresentationSnapshot&,
-            const RuntimePresentationBridge::SnapshotAdmission&,
-            const core::CoordinatedOperationDelivery*) {
-            if (reject_candidate) {
-                return core::Result<void, core::Diagnostics>::failure(
-                    {{.code = "host.test_startup_candidate_rejected",
-                      .message = "Startup candidate rejected for test"}});
-            }
-            return core::Result<void, core::Diagnostics>::success();
-        }));
+    std::size_t predecessor_realizations = 0;
     GameHostLoadHooks hooks;
     hooks.commit_candidate_resources = [&](const runtime::RunningGame& candidate,
                                            const runtime::RuntimePublication&) {
@@ -2744,7 +2734,21 @@ TEST_CASE("GameHost rejected startup finite operation rolls back without deadloc
         if (!bound)
             return core::Result<void, core::Diagnostics>::failure({std::move(bound).error()});
         host.runtime_presentation().bind_mandatory_asset_gate(&gate);
-        return core::Result<void, core::Diagnostics>::success();
+        return host.runtime_presentation().bind_snapshot_backend(
+            [&](const core::RuntimePresentationSnapshot&,
+                const RuntimePresentationBridge::SnapshotAdmission& admit,
+                const core::CoordinatedOperationDelivery*) {
+                if (!admit) {
+                    ++predecessor_realizations;
+                    return core::Result<void, core::Diagnostics>::success();
+                }
+                if (reject_candidate) {
+                    return core::Result<void, core::Diagnostics>::failure(
+                        {{.code = "host.test_startup_candidate_rejected",
+                          .message = "Startup candidate rejected for test"}});
+                }
+                return admit();
+            });
     };
     REQUIRE(host.load_compiled_project({.logical_path = "project:/startup-transition.json",
                                         .runtime_locale = "en",
@@ -2752,10 +2756,12 @@ TEST_CASE("GameHost rejected startup finite operation rolls back without deadloc
                                         .stop_runtime_after_load = false},
                                        hooks));
     REQUIRE(host.runtime_presentation().mandatory_assets_pending());
+    CHECK(predecessor_realizations == 0);
 
     reject_candidate = true;
     core::Diagnostics flush_diagnostics;
     CHECK_FALSE(host.flush_runtime_presentation(&flush_diagnostics));
+    CHECK(predecessor_realizations == 1);
     REQUIRE_FALSE(flush_diagnostics.empty());
     REQUIRE(host.running_game());
     CHECK_FALSE(host.running_game()->session().presentation_state().blocker());

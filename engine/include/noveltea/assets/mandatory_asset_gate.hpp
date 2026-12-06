@@ -228,7 +228,8 @@ public:
     [[nodiscard]] MandatoryAssetGateResult
     begin_on_owner(const core::RuntimePresentationSnapshot& snapshot,
                    MandatoryAssetRequestGroup::Clock::time_point now =
-                       MandatoryAssetRequestGroup::Clock::now()) noexcept;
+                       MandatoryAssetRequestGroup::Clock::now(),
+                   const core::RuntimePresentationSnapshot* cold_predecessor = nullptr) noexcept;
     [[nodiscard]] MandatoryAssetGateResult
     poll_on_owner(MandatoryAssetRequestGroup::Clock::time_point now =
                       MandatoryAssetRequestGroup::Clock::now()) noexcept;

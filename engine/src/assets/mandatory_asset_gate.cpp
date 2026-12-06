@@ -1307,6 +1307,7 @@ struct MandatoryAssetGate::Impl {
     std::optional<core::PresentationSnapshotRevision> snapshot_revision;
     std::shared_ptr<const core::StageSnapshot> published_stages;
     std::optional<core::RuntimePresentationSnapshot> pending_snapshot;
+    std::optional<core::RuntimePresentationSnapshot> cold_predecessor;
     std::optional<core::RuntimePresentationSnapshot> latest_snapshot;
     bool transaction_active = false;
 };
@@ -1476,9 +1477,10 @@ void MandatoryAssetGate::clear_package_on_owner() noexcept
     m_impl->publication.clear_on_owner();
 }
 
-MandatoryAssetGateResult
-MandatoryAssetGate::begin_on_owner(const core::RuntimePresentationSnapshot& snapshot,
-                                   MandatoryAssetRequestGroup::Clock::time_point now) noexcept
+MandatoryAssetGateResult MandatoryAssetGate::begin_on_owner(
+    const core::RuntimePresentationSnapshot& snapshot,
+    MandatoryAssetRequestGroup::Clock::time_point now,
+    const core::RuntimePresentationSnapshot* cold_predecessor) noexcept
 {
     if (!m_impl->collector) {
         return {.disposition = MandatoryAssetGateDisposition::Failed,
@@ -1516,6 +1518,25 @@ MandatoryAssetGate::begin_on_owner(const core::RuntimePresentationSnapshot& snap
     rollback_candidate_on_owner();
     m_impl->latest_snapshot = snapshot;
     m_impl->dependencies = m_impl->collector->collect(m_impl->context_for(snapshot));
+    if (cold_predecessor) {
+        // Startup can reach an operation before any predecessor has been
+        // rendered. Both exact revisions must be resident in the same
+        // candidate transaction, including source-only attachments.
+        auto source = m_impl->collector->collect(m_impl->context_for(*cold_predecessor));
+        core::append_diagnostics(m_impl->dependencies.diagnostics, std::move(source.diagnostics));
+        for (auto& descriptor : source.requests) {
+            const auto existing =
+                std::ranges::find_if(m_impl->dependencies.requests, [&](const auto& current) {
+                    return current.cache_key == descriptor.cache_key;
+                });
+            if (existing == m_impl->dependencies.requests.end()) {
+                m_impl->dependencies.requests.push_back(std::move(descriptor));
+            } else if (auto* texture = std::get_if<TextureAssetRequest>(&existing->request)) {
+                if (const auto* incoming = std::get_if<TextureAssetRequest>(&descriptor.request))
+                    texture->retain_alpha_coverage |= incoming->retain_alpha_coverage;
+            }
+        }
+    }
     if (snapshot.mode != core::PresentationRuntimeMode::Room || !snapshot.current_room ||
         !m_impl->resident_root || m_impl->resident_root->room != *snapshot.current_room) {
         m_impl->resident_root.reset();
@@ -1528,6 +1549,8 @@ MandatoryAssetGate::begin_on_owner(const core::RuntimePresentationSnapshot& snap
     }
     m_impl->snapshot_revision = snapshot.revision;
     m_impl->pending_snapshot = snapshot;
+    if (cold_predecessor)
+        m_impl->cold_predecessor = *cold_predecessor;
     m_impl->group.emplace(
         m_impl->assets, m_impl->dependencies.requests,
         MandatoryAssetGroupOptions{.phase = core::LoadingPhase::LoadingRuntimeDemand,
@@ -1551,6 +1574,7 @@ MandatoryAssetGate::poll_on_owner(MandatoryAssetRequestGroup::Clock::time_point 
         // (notably when editor focused-preview resources advance). Those request handles belong to
         // the retired generation and must never be promoted into the next world publication.
         const auto snapshot = m_impl->pending_snapshot;
+        const auto predecessor = m_impl->cold_predecessor;
         rollback_candidate_on_owner();
 #if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
         const auto released_generation = m_impl->prefetch.active_generation_on_owner();
@@ -1574,7 +1598,7 @@ MandatoryAssetGate::poll_on_owner(MandatoryAssetRequestGroup::Clock::time_point 
                         "Mandatory asset generation changed without a retained presentation "
                         "snapshot")}};
         }
-        return begin_on_owner(*snapshot, now);
+        return begin_on_owner(*snapshot, now, predecessor ? &*predecessor : nullptr);
     }
     m_impl->group->poll_on_owner(now);
     return gate_result(&*m_impl->group);
@@ -1982,9 +2006,11 @@ MandatoryAssetGate::validate_spatial_residency_on_owner(bool retain_predecessor)
     if (!m_impl->collector || !m_impl->pending_snapshot ||
         m_impl->dependency_generation != m_impl->assets.source_generation_on_owner())
         return Result::success();
+    const auto* predecessor = retain_predecessor ? m_impl->published_stages.get() : nullptr;
+    if (m_impl->cold_predecessor)
+        predecessor = m_impl->cold_predecessor->stages.get();
     const auto residency = m_impl->collector->collect_spatial_residency(
-        m_impl->pending_snapshot->stages.get(),
-        retain_predecessor ? m_impl->published_stages.get() : nullptr);
+        m_impl->pending_snapshot->stages.get(), predecessor);
     if (!residency.diagnostics.empty())
         return Result::failure(residency.diagnostics.front());
     for (const auto& request : residency.requests)
@@ -2019,6 +2045,7 @@ void MandatoryAssetGate::commit_ready_transaction_on_owner() noexcept
     m_impl->group.reset();
     m_impl->snapshot_revision.reset();
     m_impl->pending_snapshot.reset();
+    m_impl->cold_predecessor.reset();
 }
 
 void MandatoryAssetGate::abandon_ready_transaction_on_owner() noexcept
@@ -2031,6 +2058,7 @@ void MandatoryAssetGate::abandon_ready_transaction_on_owner() noexcept
     m_impl->group.reset();
     m_impl->snapshot_revision.reset();
     m_impl->pending_snapshot.reset();
+    m_impl->cold_predecessor.reset();
 }
 
 void MandatoryAssetGate::release_previous_publication_on_owner() noexcept
@@ -2049,6 +2077,7 @@ void MandatoryAssetGate::rollback_candidate_on_owner() noexcept
     m_impl->group.reset();
     m_impl->snapshot_revision.reset();
     m_impl->pending_snapshot.reset();
+    m_impl->cold_predecessor.reset();
 }
 
 void MandatoryAssetGate::cancel_on_owner() noexcept { rollback_candidate_on_owner(); }

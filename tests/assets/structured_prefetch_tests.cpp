@@ -2001,6 +2001,30 @@ TEST_CASE(
     CHECK(occurrences.resolve(key)->composition_inputs.at("image") ==
           core::CompositionValue{id<core::AssetId>("composition-default")});
 
+    // A cold finite operation can require two revisions before either has
+    // been published. In particular, its predecessor-only image must be
+    // available to the renderer during candidate admission.
+    {
+        PlannerFixture cold_assets;
+        assets::MandatoryAssetGate cold_gate(cold_assets.manager);
+        REQUIRE(cold_gate.bind_package_on_owner(package, "glsl-330",
+                                                cold_assets.manager.source_generation_on_owner()));
+        REQUIRE(
+            cold_gate
+                .begin_on_owner(target, assets::MandatoryAssetRequestGroup::Clock::now(), &source)
+                .disposition != assets::MandatoryAssetGateDisposition::Failed);
+        cold_assets.run_until_idle();
+        REQUIRE(cold_gate.poll_on_owner().disposition ==
+                assets::MandatoryAssetGateDisposition::Ready);
+        auto transaction = cold_gate.take_ready_transaction_on_owner();
+        REQUIRE(transaction);
+        CHECK(cold_assets.manager.leased_texture_on_owner(default_request));
+        CHECK(cold_assets.manager.leased_texture_on_owner(cue_request));
+        transaction->rollback_on_owner();
+        CHECK_FALSE(cold_assets.manager.leased_texture_on_owner(default_request));
+        CHECK_FALSE(cold_assets.manager.leased_texture_on_owner(cue_request));
+    }
+
     // A separate restored session must require the Scene-only operand, not the
     // authored default. Use a fresh asset generation, as a new game load does.
     auto save = core::make_save_state(project, state.value());

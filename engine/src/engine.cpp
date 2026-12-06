@@ -1308,6 +1308,10 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
         m_runtime_ui.bind_message_localization(project.localization(),
                                                std::string(game.runtime_locale()));
         m_presentation_layouts.bind_project(project);
+        // Binding the backend can prime an initial operation predecessor.
+        // Install the package's gate first so that realization is deferred
+        // until both exact revisions have their mandatory leases.
+        m_game_host.runtime_presentation().bind_mandatory_asset_gate(&m_mandatory_assets);
         auto snapshot_backend = m_game_host.runtime_presentation().bind_snapshot_backend(
             [this, &project](const core::RuntimePresentationSnapshot& snapshot,
                              const RuntimePresentationBridge::SnapshotAdmission& admit,

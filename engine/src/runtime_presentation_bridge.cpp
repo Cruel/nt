@@ -657,6 +657,8 @@ RuntimePresentationBridge::prime_snapshot_backend(const core::RuntimePresentatio
     m_primed_predecessor_snapshot = snapshot;
     if (!m_snapshot_backend)
         return core::Result<void, core::Diagnostics>::success();
+    if (m_mandatory_asset_gate && !m_published_snapshot)
+        return core::Result<void, core::Diagnostics>::success();
     auto primed = m_snapshot_backend(snapshot, {}, nullptr);
     if (!primed)
         return primed;
@@ -768,7 +770,12 @@ RuntimePresentationBridge::reconcile(const core::RuntimePresentationSnapshot& sn
     if (m_pending_mandatory_snapshot && *m_pending_mandatory_snapshot == snapshot)
         return core::Result<void, core::Diagnostics>::success();
     if (m_mandatory_asset_gate) {
-        auto started = m_mandatory_asset_gate->begin_on_owner(snapshot);
+        const auto* cold_predecessor =
+            !m_published_snapshot && m_reconciling_operation && m_primed_predecessor_snapshot
+                ? &*m_primed_predecessor_snapshot
+                : nullptr;
+        auto started = m_mandatory_asset_gate->begin_on_owner(
+            snapshot, assets::MandatoryAssetRequestGroup::Clock::now(), cold_predecessor);
         if (started.disposition == assets::MandatoryAssetGateDisposition::Failed ||
             started.disposition == assets::MandatoryAssetGateDisposition::Canceled) {
             return core::Result<void, core::Diagnostics>::failure(std::move(started.diagnostics));
@@ -815,6 +822,16 @@ core::Result<void, core::Diagnostics> RuntimePresentationBridge::commit_pending_
     const auto operation = std::exchange(m_pending_snapshot_operation, std::nullopt);
     const auto delivery =
         operation ? m_coordinator.pending_finite_delivery(*operation) : std::nullopt;
+    if (operation && !m_published_snapshot && m_primed_predecessor_snapshot && m_snapshot_backend) {
+        // The candidate lease scope now covers both revisions. Do not
+        // publish the predecessor to the coordinator or commit its leases
+        // separately; the target still owns the single admission boundary.
+        auto primed = m_snapshot_backend(*m_primed_predecessor_snapshot, {}, nullptr);
+        if (!primed) {
+            m_pending_mandatory_snapshot.reset();
+            return primed;
+        }
+    }
     auto audio = m_audio.reconcile_desired(candidate.desired_audio);
     if (!audio) {
         m_pending_mandatory_snapshot.reset();
@@ -949,7 +966,8 @@ core::Result<void, core::Diagnostics>
 RuntimePresentationBridge::bind_snapshot_backend(SnapshotBackend backend)
 {
     m_snapshot_backend = std::move(backend);
-    if (!m_snapshot_backend || !m_primed_predecessor_snapshot)
+    if (!m_snapshot_backend || !m_primed_predecessor_snapshot ||
+        (m_mandatory_asset_gate && !m_published_snapshot))
         return core::Result<void, core::Diagnostics>::success();
     return m_snapshot_backend(*m_primed_predecessor_snapshot, {}, nullptr);
 }
