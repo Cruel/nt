@@ -6,6 +6,10 @@
 
 namespace noveltea::cli {
 
+struct NativeMessageProjection;
+[[nodiscard]] nlohmann::json lower_compiled_localization(const nlohmann::json& project,
+                                                         const NativeMessageProjection& messages);
+
 class NativeCompileDiagnostic : public std::runtime_error {
 public:
     NativeCompileDiagnostic(std::string path, std::string code, std::string message);

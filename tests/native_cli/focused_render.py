@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -426,6 +427,51 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None):
             _, repaired = sample(250, tool)
             require(red == repaired, "Rebuilt prepared stream changed decoded pixels")
 
+            # Transparent VP9 color + lossless WebP alpha sidecar through
+            # the same authored Stage and the same static sample clock.
+            # Keep one opaque background so the three alpha bands have
+            # independently observable coverage in the rendered image.
+            source = project / "assets/video/opaque-colors.mp4"
+            transparent = source.with_name("transparent.mov")
+            generated = subprocess.run([
+                tool["NOVELTEA_FFMPEG"], "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+                "-i", str(source), "-an", "-vf",
+                "format=yuva444p,geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':"
+                "a='if(lt(X,32),0,if(lt(X,64),128,255))'",
+                "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le",
+                "-alpha_bits", "16", "-threads", "2", str(transparent),
+            ], capture_output=True, timeout=90)
+            require(generated.returncode == 0, f"Transparent fixture generation failed: {generated.stderr!r}")
+            asset_record = project / "records/assets/opaque-colors.yaml"
+            original_record = asset_record.read_text()
+            asset_record.write_text(re.sub(
+                r"contentHash: sha256:[0-9a-f]+", "contentHash: " + digest(transparent.read_bytes()),
+                re.sub(r"byteSize: \d+", "byteSize: " + str(transparent.stat().st_size),
+                       original_record.replace("opaque-colors.mp4", "transparent.mov")
+                       .replace("video/mp4", "video/quicktime").replace("extension: .mp4", "extension: .mov"))))
+            stage_record = project / "records/stages/video-stage.yaml"
+            original_stage = stage_record.read_text()
+            stage_record.write_text(original_stage.replace(
+                "    - id: panel",
+                "    - id: background\n"
+                "      bounds: {x: 0, \"y\": 0, width: 1920, height: 1080}\n"
+                "      visual: {kind: image, image: white}\n"
+                "    - id: panel"))
+            _, alpha_pixels = sample(250, tool)
+            alpha_cache = list((project / ".noveltea/build/prepared-media").glob("*/alpha.webp"))
+            require(len(alpha_cache) == 1, "Missing transparent prepared media sidecar")
+            for x, expected in ((200, (255, 255, 255)), (640, (255, 127, 127)),
+                                (1080, (255, 0, 0))):
+                actual = alpha_pixels[(360 * 1280 + x) * 4:(360 * 1280 + x) * 4 + 3]
+                require(all(abs(a - b) < 25 for a, b in zip(actual, expected)),
+                        f"Transparent Stage video coverage mismatch at {x}: {tuple(actual)}")
+            _, alpha_again = sample(250, missing)
+            require(alpha_again == alpha_pixels, "Transparent warm-cache sample differed")
+            asset_record.write_text(original_record)
+            stage_record.write_text(original_stage)
+            transparent.unlink()
+            output.write_bytes(previous)
+
             # Cancel during real media preparation, before a worker exists.
             # The supervised group must include the media tool's descendants
             # and the project-cache staging directory must not survive.
@@ -513,6 +559,71 @@ while True:
         variant.unlink()
         variant_bytes.unlink()
         shutil.rmtree(maps)
+
+        # Integral diegetic Layout: exercise compiled named Message arguments,
+        # locale number/text realization, a managed dedicated Lua call, and
+        # an authored font loaded exclusively from the pinned manifest.
+        world_project = projects["b"]
+        monitor = world_project / "records/layouts/monitor"
+        saved_monitor = {name: (monitor / name).read_bytes()
+                         for name in ("layout.rml", "layout.lua", "layout.yaml", "layout.rcss")}
+        localization_policy = world_project / "i18n/project.yaml"
+        saved_policy = localization_policy.read_bytes()
+        localization_policy.write_text(saved_policy.decode() +
+                                       "  fr: {supported: true, parentLocale: en, fontStack: [{$ref: {collection: assets, id: dejavusans}}]}\n"
+                                       "  fr-FR: {supported: true, parentLocale: fr, fontStack: [{$ref: {collection: assets, id: dejavusans}}]}\n")
+        font = source_root / "tests/projects/feature-lab"
+        (world_project / "assets/fonts").mkdir(exist_ok=True)
+        shutil.copy2(font / "assets/fonts/DejaVuSans.ttf", world_project / "assets/fonts")
+        shutil.copy2(font / "records/assets/dejavusans.yaml", world_project / "records/assets")
+        messages_file = world_project / "i18n/messages.yaml"
+        saved_messages = messages_file.read_bytes()
+        messages_file.write_text(
+            "messages:\n"
+            "  25700000-0000-4000-8000-000000000001:\n"
+            "    key: lab.greeting\n    kind: named\n    source: Hello, {name}!\n"
+            "    arguments: {name: string}\n"
+            "structuredMessageIds: {}\n")
+        locale_dir = world_project / "i18n/locales"
+        locale_dir.mkdir(exist_ok=True)
+        (locale_dir / "fr.yaml").write_text(
+            "25700000-0000-4000-8000-000000000001:\n"
+            "  origin: ai\n  review: needs-review\n"
+            "  sourceFingerprint: fnv1a:e4575e35161e76493cd60f3f2f481585\n"
+            "  text: Bonjour, {name} !\n")
+        (monitor / "layout.yaml").write_text(saved_monitor["layout.yaml"].decode()
+                                            .replace("fonts: []", "fonts: [dejavusans]"))
+        rml_template = (
+            '<rml><head><title>Localized monitor</title></head>'
+            '<body style="margin: 0; background-color: #f0f0f0; font-family: dejavusans; font-size: 24px;" '
+            'onload="if localized_greeting == \'Bonjour, Ada !\' then document:GetElementById(\'label\'):SetClass(\'translated\', true) end">'
+            '<div id="label" style="position: absolute; left: 0; top: 0; width: 100%; height: 100%;">'
+            '<nt-tr key="lab.greeting" arg-name="Ada"/>'
+            '</div></body></rml>')
+        (monitor / "layout.rml").write_text(rml_template)
+        (monitor / "layout.lua").write_text('localized_greeting = Text.msg("lab.greeting", {name = "Ada"})\n')
+        (monitor / "layout.rcss").write_text("#label.translated { background-color: #20e020; }\n")
+        world_text = {}
+        for locale in ("en", "fr", "fr-FR"):
+            call(frame_args("world", output, "b", "--locale", locale))
+            world_text[locale] = decode_png(output)[2]
+        require(world_text["en"] != world_text["fr"] == world_text["fr-FR"],
+                "Integral Layout localization or parent fallback was not realized")
+        # Compare the localized result with a literal, nonlocalized reference
+        # using the same font, initialization class and authored geometry.
+        (monitor / "layout.rml").write_text(rml_template.replace(
+            '<nt-tr key="lab.greeting" arg-name="Ada"/>', 'Bonjour, Ada !'))
+        (monitor / "layout.lua").write_text('localized_greeting = "Bonjour, Ada !"\n')
+        call(frame_args("world", output, "b", "--locale", "fr"))
+        require(decode_png(output)[2] == world_text["fr"],
+                "Named RML and Lua Message realization differs from literal reference")
+        for name, contents in saved_monitor.items():
+            (monitor / name).write_bytes(contents)
+        localization_policy.write_bytes(saved_policy)
+        messages_file.write_bytes(saved_messages)
+        (locale_dir / "fr.yaml").unlink()
+        (world_project / "records/assets/dejavusans.yaml").unlink()
+        (world_project / "assets/fonts/DejaVuSans.ttf").unlink()
         # Saved Project upward discovery and caller-relative output; one
         # requested dimension preserves aspect.
         smaller = projects["a"] / "small.png"

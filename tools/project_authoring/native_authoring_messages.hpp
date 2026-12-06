@@ -23,7 +23,8 @@ struct NativeMessageProjection {
     nlohmann::json rml_workflow_fingerprints = nlohmann::json::object();
 };
 
-[[nodiscard]] NativeMessageProjection lower_authoring_messages(const nlohmann::json& project);
+[[nodiscard]] NativeMessageProjection lower_authoring_messages(const nlohmann::json& project,
+                                                               bool focused = false);
 [[nodiscard]] nlohmann::json lower_authoring_text(const nlohmann::json& project,
                                                   const NativeMessageProjection& messages,
                                                   const nlohmann::json& text,

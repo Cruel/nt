@@ -339,6 +339,11 @@ void validate_closure(const Json& wire)
 }
 } // namespace
 
+Json lower_compiled_localization(const Json& project, const NativeMessageProjection& messages)
+{
+    return localization(project, messages);
+}
+
 Json compile_native_compiled_project(const Json& project)
 {
     if (!project.contains("entrypoint") || project.at("entrypoint").is_null())

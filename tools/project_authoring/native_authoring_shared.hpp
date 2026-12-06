@@ -21,5 +21,7 @@ lower_shared_authoring_project(const nlohmann::json& admitted_project,
 [[nodiscard]] nlohmann::json lower_spatial_authoring_project(const nlohmann::json& project);
 // Layout resource contracts without gameplay/message rewriting, for focused
 // presentation. The caller selects the static initialization policy.
-[[nodiscard]] nlohmann::json lower_focused_layout_resources(const nlohmann::json& project);
+[[nodiscard]] nlohmann::json
+lower_focused_layout_resources(const nlohmann::json& project,
+                               const NativeMessageProjection& messages);
 } // namespace noveltea::cli

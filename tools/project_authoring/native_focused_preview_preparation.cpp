@@ -2,6 +2,8 @@
 
 #include "material_semantics.hpp"
 #include "native_authoring_resources.hpp"
+#include "native_authoring_messages.hpp"
+#include "native_compiled_project.hpp"
 #include "native_authoring_shared.hpp"
 #include "native_runtime_materials.hpp"
 #include "native_runtime_media.hpp"
@@ -266,7 +268,16 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         const auto& reference = display.at("referenceResolution");
         const auto [width, height] = output_extent(reference, options);
         const auto resources = lower_static_authoring_resources(project);
-        const auto layouts = lower_focused_layout_resources(project);
+        const auto messages = lower_authoring_messages(project, true);
+        const auto layouts = lower_focused_layout_resources(project, messages);
+        auto compiled_localization = lower_compiled_localization(project, messages);
+        // The worker is a detached one-shot locale, not a running game.
+        // Keep all locale definitions for MessageRealizer fallback, but
+        // retain only the admitted active font stack.
+        compiled_localization["defaultLocale"] = locale;
+        for (auto& definition : compiled_localization["locales"])
+            if (definition.at("locale") != locale)
+                definition["fontStack"] = Json::array();
         const auto typed_catalog = core::editor::decode_focused_resource_catalog_text(
             Json{{"assets", resources.at("assets")}, {"layouts", layouts}}.dump());
         if (!typed_catalog)
@@ -440,16 +451,21 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                     {"sourceKind", "project-source"},
                                     {"kind", "lua"}});
         }
-        Json data{{"schema", "noveltea.stage-preview"},
-                  {"environment", environment},
-                  {"stages", spatial.at("stages")},
-                  {"compositions", spatial.value("compositions", Json::array())},
-                  {"motionTracks", spatial.value("motionTracks", Json::array())},
-                  {"mounts", Json::array({{{"slotId", options.id}, {"stageId", options.id}}})},
-                  {"animations", resources.at("animations")},
-                  {"layouts", std::move(layout_documents)},
-                  {"shaderMaterials", materials},
-                  {"sampleTimeMs", options.time_ms}};
+        Json data{
+            {"schema", "noveltea.stage-preview"},
+            {"environment", environment},
+            {"stages", spatial.at("stages")},
+            {"compositions", spatial.value("compositions", Json::array())},
+            {"motionTracks", spatial.value("motionTracks", Json::array())},
+            {"mounts", Json::array({{{"slotId", options.id}, {"stageId", options.id}}})},
+            {"animations", resources.at("animations")},
+            {"layouts", std::move(layout_documents)},
+            {"shaderMaterials", materials},
+            {"sampleTimeMs", options.time_ms},
+            {"localization", std::move(compiled_localization)},
+            {"defaultFont", settings.at("text").at("defaultFont").is_null()
+                                ? Json(nullptr)
+                                : Json(settings.at("text").at("defaultFont").at("$ref").at("id"))}};
         auto typed = core::editor::decode_editor_stage_preview_document_text(data.dump());
         if (!typed)
             throw Failure(4, diagnostic_message(typed.error()));

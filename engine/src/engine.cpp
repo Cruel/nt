@@ -4806,6 +4806,7 @@ bool Engine::Impl::shutdown()
         m_pending_debug_ui_commands.clear();
         m_preview_host.stop_all_preview_audio();
         m_runtime_ui.clear_message_localization();
+        m_static_localization.reset();
         m_game_host.shutdown();
         m_shutdown_finalized = true;
         return true;
@@ -4817,6 +4818,7 @@ bool Engine::Impl::shutdown()
     m_checkpoint_thumbnail_captures.reset();
     m_screenshot_service.reset();
     m_runtime_ui.clear_message_localization();
+    m_static_localization.reset();
     m_game_host.shutdown();
     m_game_host.runtime_layouts().bind_document_host(nullptr);
     m_layout_realizer.clear_session();
@@ -5145,6 +5147,56 @@ ToolingRendererIdentity EngineTooling::renderer_identity(const Engine& engine)
 std::string_view EngineTooling::static_initialization_failure(const Engine& engine)
 {
     return engine.m_impl->m_scripts.static_initialization_failure();
+}
+
+bool EngineTooling::configure_static_stage_localization(
+    Engine& engine, const core::editor::TypedEditorStagePreviewDocument& document,
+    std::span<const core::editor::FocusedEditorManifestProjection> resources)
+{
+    auto& impl = *engine.m_impl;
+    if (!impl.m_initialized || !impl.m_static_focused_preview || impl.m_static_localization ||
+        !document.localization)
+        return false;
+    const auto& localization = *document.localization;
+    const auto active = std::ranges::find(localization.locales, localization.default_locale,
+                                          &core::compiled::LocaleDefinition::locale);
+    if (active == localization.locales.end())
+        return false;
+    assets::FontAssetConfig fonts;
+    fonts.active_locale = localization.default_locale;
+    std::set<std::string> admitted;
+    for (const auto& resource : resources) {
+        if (resource.kind != "font" || resource.source_kind != "authoring-asset" ||
+            !resource.asset_id)
+            continue;
+        admitted.insert(*resource.asset_id);
+        fonts.families.push_back(
+            assets::FontFamilyAssetDesc{.alias = *resource.asset_id,
+                                        .regular = FontDesc{.asset_path = resource.logical_path},
+                                        .bold = std::nullopt,
+                                        .italic = std::nullopt,
+                                        .bold_italic = std::nullopt,
+                                        .synthetic_styles = true});
+    }
+    if (document.default_font) {
+        if (!admitted.contains(document.default_font->text()))
+            return false;
+        fonts.default_alias = document.default_font->text();
+    }
+    for (const auto& font : active->font_stack) {
+        if (!admitted.contains(font.text()))
+            return false;
+        fonts.fallback_aliases.push_back(font.text());
+    }
+    impl.m_assets.configure_fonts(std::move(fonts));
+    if (!impl.m_runtime_ui.configure_fonts(impl.m_assets.font_config()))
+        return false;
+    impl.m_static_localization = localization;
+    impl.m_scripts.synchronize_runtime_localization(*impl.m_static_localization);
+    impl.m_scripts.set_runtime_locale(localization.default_locale);
+    impl.m_runtime_ui.bind_message_localization(*impl.m_static_localization,
+                                                localization.default_locale);
+    return true;
 }
 
 void EngineTooling::set_preview_running(Engine& engine, bool running)

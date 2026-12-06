@@ -2678,13 +2678,11 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                 current = member_string(locales.at(current), "parentLocale");
             }
         }
-        // Font stacks are locale-owned presentation roots, including their
-        // parent chain (normal fallback still includes Project text settings).
-        std::set<std::string> font_locales;
-        auto font_locale = result.locale;
-        while (!font_locale.empty() && locales.contains(font_locale) &&
-               font_locales.insert(font_locale).second) {
-            const auto& definition = locales.at(font_locale);
+        // Canonical font selection uses the active locale's explicit stack,
+        // or the Project text stack already admitted above. Unlike messages
+        // and Asset realizations, font stacks do not inherit parent locales.
+        {
+            const auto& definition = locales.at(result.locale);
             if (definition.contains("fontStack") && definition.at("fontStack").is_array())
                 for (const auto& font : definition.at("fontStack").array_range()) {
                     const auto font_id = member_string(font.at("$ref"), "id");
@@ -2693,7 +2691,6 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                         throw std::runtime_error("Missing focused locale font: " + font_id);
                     result.owners.insert("assets/" + font_id);
                 }
-            font_locale = member_string(definition, "parentLocale");
         }
         const auto pin_record = [&](const std::string& owner) -> RoomSessionSnapshot {
             if (deleted_records_.contains(owner))

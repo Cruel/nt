@@ -126,6 +126,11 @@ pixels. Integral Layout initialization is allowed with a shared restricted Lua
 budget; gameplay progression, simulated input, and frame callbacks are not.
 This is not a gameplay screenshot or a whole-Project validation.
 
+The selected locale applies to localized Asset realizations and managed
+Messages in integral Layout documents, with the declared font stack.
+Video-backed Stage Animations use the native prepared VP9/alpha representation;
+cold preparation needs pinned FFmpeg, while a verified warm media cache does not.
+
 `--backend auto|hardware|software` defaults to auto, with one software retry
 on graphics initialization failure. `--timeout-ms` defaults to 120000 and
 applies to preparation, rendering, and publication. No display server, audio,

@@ -2560,6 +2560,11 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                 return core::Result<FocusedState, core::Diagnostics>::failure(
                     {error("editor_preview.static_sample_required",
                            "Static Stage rendering requires an explicit sample time.")});
+            if (!request.static_only &&
+                (decoded.value().localization || decoded.value().default_font))
+                return core::Result<FocusedState, core::Diagnostics>::failure(
+                    {error("editor_preview.static_localization_context",
+                           "Detached localization is only admitted by the static Stage worker.")});
             if (request.static_only && !m_dependencies.scripts.static_initialization_active())
                 return core::Result<FocusedState, core::Diagnostics>::failure(
                     {error("editor_preview.static_layout_not_admitted",

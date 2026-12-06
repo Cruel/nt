@@ -560,6 +560,10 @@ struct TypedEditorStagePreviewDocument {
     std::vector<TypedEditorLayoutPreviewDocument> layouts;
     ShaderMaterialProject shader_materials;
     std::optional<std::uint64_t> sample_time_ms;
+    // Optional one-shot localization projection. Existing interactive
+    // editor Stage documents omit this field.
+    std::optional<compiled::Localization> localization;
+    std::optional<AssetId> default_font;
     struct CompositionContext {
         CompositionId composition;
         StageSpace space;

@@ -2818,7 +2818,8 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
     else
         exact_fields(document,
                      {"schema", "environment", "stages", "compositions", "mounts", "animations",
-                      "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks"},
+                      "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks", "localization",
+                      "defaultFont"},
                      diagnostics, "/");
     if (json_access::member_as<std::string>(document, "schema") !=
         (composition_preview ? "noveltea.composition-preview" : "noveltea.stage-preview"))
@@ -2906,6 +2907,10 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
                 }))
             result.animations = std::move(*decoded);
     decoder.duplicate_ids(result.animations, "/animations", [](const auto& a) { return a.id; });
+    if (const auto* localization = json_access::member(document, "localization"))
+        result.localization = wire::decode_localization(decoder, *localization, "/localization");
+    if (const auto* font = json_access::member(document, "defaultFont"); font && !font->is_null())
+        result.default_font = decoder.id<AssetId>(*font, "/defaultFont");
     auto spatial_diagnostics = decoder.take_diagnostics();
     diagnostics.insert(diagnostics.end(), std::make_move_iterator(spatial_diagnostics.begin()),
                        std::make_move_iterator(spatial_diagnostics.end()));

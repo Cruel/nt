@@ -672,7 +672,7 @@ void collect_dialogue_cues(const Json& project, const Json& localization,
 }
 } // namespace
 
-NativeMessageProjection lower_authoring_messages(const Json& project)
+NativeMessageProjection lower_authoring_messages(const Json& project, bool focused)
 {
     const auto& localization = object(project, "localization");
     std::map<std::string, Message> messages;
@@ -685,41 +685,44 @@ NativeMessageProjection lower_authoring_messages(const Json& project)
         const auto it = records.find(std::string(id));
         return it == records.end() ? std::nullopt : std::optional<std::string>(it->dump());
     };
-    for (const auto* family : {"characters", "rooms", "interactables", "dialogues", "scenes",
-                               "verbs", "interactions", "maps"}) {
-        for (const auto& [id, record] : object(project, family).items()) {
-            Json resolved;
-            if (record.contains("archetype") && !record.at("archetype").is_null()) {
-                const auto effective =
-                    authoring::validate_archetype_owner(family, record.dump(), record_resolver);
-                if (!effective.accepted || effective.effective_json.empty())
-                    throw std::runtime_error("Admitted archetype owner could not be lowered at /" +
-                                             std::string(family) + "/" + escape(id));
-                resolved = Json::parse(effective.effective_json);
+    if (!focused) {
+        for (const auto* family : {"characters", "rooms", "interactables", "dialogues", "scenes",
+                                   "verbs", "interactions", "maps"}) {
+            for (const auto& [id, record] : object(project, family).items()) {
+                Json resolved;
+                if (record.contains("archetype") && !record.at("archetype").is_null()) {
+                    const auto effective =
+                        authoring::validate_archetype_owner(family, record.dump(), record_resolver);
+                    if (!effective.accepted || effective.effective_json.empty())
+                        throw std::runtime_error(
+                            "Admitted archetype owner could not be lowered at /" +
+                            std::string(family) + "/" + escape(id));
+                    resolved = Json::parse(effective.effective_json);
+                }
+                const auto& data =
+                    resolved.is_object() ? object(resolved, "data") : object(record, "data");
+                const auto base = "/" + std::string(family) + "/" + escape(id) + "/data";
+                register_record(data, base, localization, messages);
             }
-            const auto& data =
-                resolved.is_object() ? object(resolved, "data") : object(record, "data");
-            const auto base = "/" + std::string(family) + "/" + escape(id) + "/data";
-            register_record(data, base, localization, messages);
         }
+        for (const auto& [id, record] : object(project, "archetypes").items()) {
+            const auto effective =
+                authoring::validate_archetype_dependencies(id, record.dump(), record_resolver);
+            if (!effective.accepted || effective.effective_json.empty())
+                throw std::runtime_error("Admitted archetype could not be lowered at /archetypes/" +
+                                         escape(id));
+            const auto resolved = Json::parse(effective.effective_json);
+            register_record(object(resolved, "data"),
+                            "/archetypes/" + escape(id) + "/configuration", localization, messages);
+        }
+        const auto& settings = object(object(project, "settings"), "titleScreen");
+        for (const auto* name : {"subtitle", "startLabel"})
+            register_message(messages, localization, std::string("/settings/titleScreen/") + name,
+                             settings.at(name).get<std::string>());
+        visit(project.at("undefinedInteractionProgram"), "/undefinedInteractionProgram",
+              localization, messages);
+        collect_dialogue_cues(project, localization, messages);
     }
-    for (const auto& [id, record] : object(project, "archetypes").items()) {
-        const auto effective =
-            authoring::validate_archetype_dependencies(id, record.dump(), record_resolver);
-        if (!effective.accepted || effective.effective_json.empty())
-            throw std::runtime_error("Admitted archetype could not be lowered at /archetypes/" +
-                                     escape(id));
-        const auto resolved = Json::parse(effective.effective_json);
-        register_record(object(resolved, "data"), "/archetypes/" + escape(id) + "/configuration",
-                        localization, messages);
-    }
-    const auto& settings = object(object(project, "settings"), "titleScreen");
-    for (const auto* name : {"subtitle", "startLabel"})
-        register_message(messages, localization, std::string("/settings/titleScreen/") + name,
-                         settings.at(name).get<std::string>());
-    visit(project.at("undefinedInteractionProgram"), "/undefinedInteractionProgram", localization,
-          messages);
-    collect_dialogue_cues(project, localization, messages);
     std::vector<ManagedSource> lua_sources;
     std::vector<RmlSource> rml_sources;
     add_managed_sources(project, localization, messages, lua_sources, rml_sources);
@@ -821,6 +824,8 @@ NativeMessageProjection lower_authoring_messages(const Json& project)
     output.rewritten_sources =
         rewrite_managed_sources(output.lowered_project, lua_sources, output.ids);
     output.rewritten_rml = rewrite_rml_sources(output.lowered_project, rml_sources, output.ids);
+    if (focused)
+        return output;
     // Expose compiled text references for the same schema-owned text surfaces
     // that downstream definition lowering will consume. This remains a
     // nonpublishable projection, with its semantic owner paths retained.

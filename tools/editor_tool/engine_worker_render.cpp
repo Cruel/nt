@@ -217,6 +217,7 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
     const auto deadline = Clock::now() + std::chrono::milliseconds(*timeout);
     const auto expired = [&] { return Clock::now() >= deadline; };
     std::optional<core::editor::FocusedEditorDocumentRequest> document;
+    std::optional<core::editor::TypedEditorStagePreviewDocument> localized_stage;
     std::optional<std::string> source_revision;
     std::optional<std::uint64_t> time_ms;
     auto width = std::uint32_t{64}, height = std::uint32_t{36};
@@ -270,6 +271,9 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
             data.environment.native_resolution.width != width ||
             data.environment.native_resolution.height != height)
             return 2;
+        if (!data.localization || data.localization->default_locale != *locale)
+            return 2;
+        localized_stage = data;
         std::set<std::string> expected_paths;
         std::uint64_t total = 0;
         for (const auto& resource : document->resources) {
@@ -346,6 +350,10 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
         return true;
     };
     if (document) {
+        if (!localized_stage || !EngineTooling::configure_static_stage_localization(
+                                    engine, *localized_stage, document->resources))
+            return fail(4, "render.localization_admission",
+                        "Could not admit static Stage localization and fonts.");
         auto& preview = EngineTooling::preview(engine);
         const auto revision = document->revision;
         const auto sequence = document->apply_sequence;

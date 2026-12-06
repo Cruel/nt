@@ -30,6 +30,8 @@ namespace noveltea {
 namespace core::editor {
 struct StageTransformDeltaRequest;
 struct FocusedPreviewSampleTimeRequest;
+struct FocusedEditorManifestProjection;
+struct TypedEditorStagePreviewDocument;
 } // namespace core::editor
 
 class RuntimePreviewController;
@@ -163,6 +165,9 @@ public:
     static void cancel_memory_capture(Engine& engine, std::uint64_t request_id);
     [[nodiscard]] static ToolingRendererIdentity renderer_identity(const Engine& engine);
     [[nodiscard]] static std::string_view static_initialization_failure(const Engine& engine);
+    [[nodiscard]] static bool configure_static_stage_localization(
+        Engine& engine, const core::editor::TypedEditorStagePreviewDocument& document,
+        std::span<const core::editor::FocusedEditorManifestProjection> resources);
     static void set_preview_running(Engine& engine, bool running);
     static void set_show_fps_counter(Engine& engine, bool show);
     static void set_fps_cap(Engine& engine, uint32_t frames_per_second);

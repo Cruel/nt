@@ -647,17 +647,19 @@ Rml::Element* find_first_tag(Rml::ElementDocument& doc, const char* tag)
     return elements.empty() ? nullptr : elements.front();
 }
 
-void realize_message_elements(Rml::ElementDocument& document,
+bool realize_message_elements(Rml::ElementDocument& document,
                               const core::compiled::Localization& localization,
                               std::string_view locale)
 {
     const core::MessageRealizer realizer(localization);
     Rml::ElementList elements;
     document.GetElementsByTagName(elements, "nt-tr");
+    bool success = true;
     for (auto* element : elements) {
         if (auto* translation = rmlui_dynamic_cast<ui::rmlui::NtTrElement*>(element))
-            (void)translation->realize(realizer, locale);
+            success = translation->realize(realizer, locale) && success;
     }
+    return success;
 }
 
 Rml::Element* find_ancestor_tag(Rml::Element* element, const char* tag)
@@ -936,7 +938,9 @@ void RuntimeUI::State::refresh_message_elements(Rml::ElementDocument& document)
 {
     if (!message_localization)
         return;
-    realize_message_elements(document, *message_localization, message_locale);
+    if (!realize_message_elements(document, *message_localization, message_locale) && scripts &&
+        scripts->static_initialization_active())
+        scripts->record_static_initialization_failure("Cannot realize a localized Layout Message.");
 }
 
 void RuntimeUI::State::refresh_message_elements()
