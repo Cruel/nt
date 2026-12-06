@@ -42,6 +42,192 @@ with tempfile.TemporaryDirectory(prefix='nt-narrative-routes-') as scratch:
         assert data['success'] == (code == 0)
         return data
 
+    # A small Story whose filenames and IDs deliberately disagree with chronology.
+    chronological = root / 'chronological'
+    shutil.copytree(source / 'tests/fixtures/narrative/planning-stages/02-architecture',
+                    chronological)
+    milestone = chronological / 'milestones/warning.md'
+    milestone_template = milestone.read_text()
+    milestone.unlink()
+    (chronological / 'events/restore-bell.md').unlink()
+
+    def write_record(filename, metadata):
+        # JSON is also valid YAML frontmatter; no external Python YAML dependency.
+        (chronological / filename).write_text(
+            '---\n' + json.dumps({'schema': '0.1', 'status': 'draft', 'decisions': [],
+                                  'title': filename, **metadata}) + '\n---\nStory prose.\n')
+
+    def event(name, completed=(), *, after=(), alternatives=None, steps=(), partial=False):
+        write_record(name + '.md', {
+            'type': 'event', 'id': 'event.' + name, 'participants': [], 'arcs': [],
+            'consequences': ['Something happens'], 'after': list(after),
+            'prerequisites': {'any_of': alternatives if alternatives is not None else [
+                {'completed': list(completed), 'not_completed': []}]},
+            'steps': list(steps), **({'completeness': 'partial'} if partial else {}),
+        })
+
+    def bound(name, events):
+        write_record('milestone-' + name + '.md', {
+            'type': 'milestone', 'id': 'milestone.' + name, 'arcs': ['arc.warning'],
+            'change': 'The warning progresses', 'fulfillment': {'any_of': [events]},
+        })
+
+    def prose(name, events):
+        write_record('content-' + name + '.md', {
+            'type': 'authored-content', 'id': 'authored-content.' + name,
+            'events': events, 'revelations': [],
+            **({'completeness': 'partial'} if not events else {}),
+        })
+
+    predicate = {'kind': 'truth', 'fact': 'fact.ready', 'value': True}
+    write_record('fact.md', {'type': 'fact', 'id': 'fact.ready', 'initial': False})
+    event('z-start', steps=[{'id': 'z-set', 'branches': [
+        {'id': 'set', 'conditions': [], 'effects': [predicate]}]},
+        {'id': 'a-follow', 'branches': [{'id': 'follow', 'conditions': [], 'effects': []}]}])
+    event('y-parallel')
+    event('x-middle', ['event.z-start'])
+    event('b-state', alternatives=[{'completed': [], 'not_completed': [],
+                                    'conditions': [predicate]}])
+    event('a-end', alternatives=[
+        {'completed': ['event.x-middle', 'event.b-state'], 'not_completed': []},
+        {'completed': ['event.y-parallel'], 'not_completed': [],
+         'conditions': [predicate]},
+    ], after=['event.x-middle', 'event.b-state'])
+    bound('z-opening', ['event.z-start', 'event.y-parallel'])
+    bound('a-ending', ['event.a-end'])
+    prose('z-opening', ['event.z-start', 'event.x-middle'])
+    prose('y-parallel', ['event.y-parallel'])
+    prose('a-ending', ['event.a-end'])
+    prose('b-middle', ['event.x-middle', 'event.b-state'])
+
+    def chronology():
+        return [(r['id'], r['chronologyLayer']) for r in
+                invoke('validate', chronological)['catalog']['coverage']['eventProgress']]
+
+    def ordered_layers(rows):
+        return [(r['id'], r['chronologyLayer']) for r in rows]
+
+    assert chronology() == [('event.y-parallel', 0), ('event.z-start', 0),
+                            ('event.b-state', 1), ('event.x-middle', 1), ('event.a-end', 2)], chronology()
+    chronological_metrics = invoke(path=chronological)['metrics']
+    assert ordered_layers(chronological_metrics['milestones']) == [
+        ('milestone.z-opening', 0), ('milestone.a-ending', 2)]
+    assert ordered_layers(chronological_metrics['contentFootprint']['authoredContent']) == [
+        ('authored-content.y-parallel', 0), ('authored-content.z-opening', 0),
+        ('authored-content.b-middle', 1), ('authored-content.a-ending', 2)]
+    assert chronological_metrics['routes']
+    for route in chronological_metrics['routes']:
+        completed = route['completedEvents']
+        ending = completed.index('event.a-end')
+        assert completed.index('event.z-start') < ending
+        assert all(completed.index(e) < ending for e in ('event.x-middle', 'event.b-state')
+                   if e in completed)
+        assert ('event.y-parallel' in completed[:ending] or
+                {'event.x-middle', 'event.b-state'} <= set(completed[:ending]))
+        assert route['chosenBranches'] == ['event.z-start#z-set/set', 'event.z-start#a-follow/follow']
+        assert [m['milestoneId'] for m in route['milestones']] == [
+            'milestone.z-opening', 'milestone.a-ending']
+        content = chronological_metrics['contentFootprint']['authoredContent']
+        expected_content = sorted(
+            (r for r in content if set(r['events']) & set(completed)),
+            key=lambda r: (min(completed.index(e) for e in r['events'] if e in completed), r['id']))
+        assert route['authoredContentIds'] == [r['id'] for r in expected_content]
+    # Reordering discovery changes the representative concurrent witness, not its ID.
+    (chronological / 'z-start.md').rename(chronological / '00-start.md')
+    reordered = invoke(path=chronological)['metrics']
+    assert {r['id'] for r in reordered['routes']} == {r['id'] for r in chronological_metrics['routes']}
+    assert {r['id']: r['completedEvents'] for r in reordered['routes']} != {
+        r['id']: r['completedEvents'] for r in chronological_metrics['routes']}
+    assert chronology() == [('event.y-parallel', 0), ('event.z-start', 0),
+                            ('event.b-state', 1), ('event.x-middle', 1), ('event.a-end', 2)], chronology()
+    # Planning remains useful without any complete Milestone-route witness.
+    milestone.write_text(milestone_template.replace('milestone.warning', 'milestone.aa-unbound'))
+    prose('aa-unassigned', [])
+    event('c-partial', ['event.a-end'], partial=True,
+          steps=[{'id': 'unfinished', 'branches': []}])
+    write_record('future-fact.md', {'type': 'fact', 'id': 'fact.future', 'initial': False})
+    event('d-optimistic', alternatives=[{'completed': [], 'not_completed': [],
+                                         'conditions': [{**predicate, 'fact': 'fact.future'}]}])
+    write_record('milestone-span.md', {
+        'type': 'milestone', 'id': 'milestone.a-span', 'arcs': ['arc.warning'],
+        'change': 'The warning progresses across Events',
+        'fulfillment': {'any_of': [['event.a-end'], ['event.z-start', 'event.x-middle']]},
+    })
+    draft = invoke(path=chronological)['metrics']
+    assert not draft['routes']
+    assert ordered_layers(draft['milestones']) == [
+        ('milestone.z-opening', 0), ('milestone.a-span', 0),
+        ('milestone.a-ending', 2), ('milestone.aa-unbound', None)]
+    assert draft['contentFootprint']['authoredContent'][-1]['chronologyLayer'] is None
+    assert dict(chronology())['event.c-partial'] == 3
+    assert dict(chronology())['event.d-optimistic'] == 4
+    compact_draft = invoke(path=chronological, compact=True)['metrics']
+    for field in ('milestones', 'contentFootprint'):
+        assert compact_draft[field] == draft[field]
+    event('a-end', after=['event.a-end'])
+    invalid = invoke('validate', chronological, code=1)['catalog']
+    assert any(d['code'] == 'chronology-cycle' for d in invalid['diagnostics'])
+    assert all(r['chronologyLayer'] is None for r in invalid['coverage']['eventProgress'])
+    assert 'milestones' not in invoke(path=chronological, code=1)['metrics']
+
+    # Typed state gates inherit the chronological layer of their actual producer,
+    # including optional "after" edges that need not occur in a given witness.
+    chronological = root / 'state-chronology'
+    shutil.copytree(source / 'tests/fixtures/narrative/planning-stages/02-architecture',
+                    chronological)
+    (chronological / 'events/restore-bell.md').unlink()
+    write_record('fact.md', {'type': 'fact', 'id': 'fact.ready', 'initial': False})
+    event('z-base')
+    event('w-other')
+    event('y-middle', ['event.z-base'])
+    event('x-writer', after=['event.y-middle'], steps=[
+        {'id': 'write', 'branches': [{'id': 'set', 'conditions': [], 'effects': [predicate]}]}])
+    event('a-gated', alternatives=[
+        {'completed': [], 'not_completed': [], 'conditions': [predicate]}])
+    # The first alternative admits entry but cannot complete the conditioned
+    # branch. The second is the only successful alternative.
+    event('b-dead-end', alternatives=[
+        {'completed': [], 'not_completed': ['event.x-writer']},
+        {'completed': ['event.x-writer'], 'not_completed': []},
+    ], steps=[{'id': 'finish', 'branches': [
+        {'id': 'ready', 'conditions': [predicate], 'effects': []}]}])
+    # An initially true condition must not turn two concurrent prerequisites
+    # into a fictitious sequential chain.
+    event('c-concurrent', alternatives=[
+        {'completed': ['event.z-base', 'event.w-other'], 'not_completed': [],
+         'conditions': [{**predicate, 'value': False}]}])
+    event('d-disjunction', alternatives=[
+        {'completed': ['event.d-disjunction'], 'not_completed': []},
+        {'completed': ['event.z-base'], 'not_completed': []},
+    ])
+    assert chronology() == [
+        ('event.w-other', 0), ('event.z-base', 0),
+        ('event.c-concurrent', 1), ('event.d-disjunction', 1), ('event.y-middle', 1),
+        ('event.x-writer', 2), ('event.a-gated', 3), ('event.b-dead-end', 3),
+    ], chronology()
+
+    # Bounded exploration must not erase a declared static outline. A typed
+    # gate with no observed state witness remains unplaced instead.
+    chronological = root / 'bounded-chronology'
+    shutil.copytree(source / 'tests/fixtures/narrative/planning-stages/02-architecture',
+                    chronological)
+    (chronological / 'events/restore-bell.md').unlink()
+    leads = [f'lead-{i:02}' for i in range(13)]
+    for lead in leads:
+        event(lead)
+    event('z-tail', ['event.' + lead for lead in leads])
+    write_record('fact.md', {'type': 'fact', 'id': 'fact.ready', 'initial': False})
+    event('zz-gated', alternatives=[{'completed': ['event.z-tail'], 'not_completed': [],
+                                     'conditions': [predicate]}])
+    bound('bounded', ['event.lead-00', 'event.zz-gated'])
+    limited = invoke('validate', chronological)['catalog']['coverage']
+    assert limited['search']['truncated']
+    assert dict(ordered_layers(limited['eventProgress']))['event.z-tail'] == 1
+    assert dict(ordered_layers(limited['eventProgress']))['event.zz-gated'] is None
+    limited_metrics = invoke(path=chronological)['metrics']
+    assert ordered_layers(limited_metrics['milestones']) == [
+        ('milestone.bounded', 0), ('milestone.warning', None)]
+
     # Two reachable endings arise from typed Choice/Relationship consequences.
     # Both use the same harbor illustration, but have separate ending prose.
     direction = story / 'creative-direction/last-bell.md'
@@ -184,7 +370,7 @@ One reusable ending scene after both branches converge.
             'byCode': dict(Counter(f['code'] for f in findings)),
             'detailsOmitted': bool(findings),
         }
-        assert '--full' in summary['fullDetail']
+        assert '--detail' in summary['fullDetail'] and '--full' not in summary['fullDetail']
         assert invoke(compact=True) == response
         return json_size(response)
 
@@ -206,8 +392,48 @@ One reusable ending scene after both branches converge.
     assert data['routeBounds']['status'] == 'declared-exhaustive'
     routes = data['routes']
     assert routes and all(r['status'] == 'structurally-reachable' for r in routes)
+    index = invoke(compact=True, extra=('--detail', 'route-index'))['detail']
+    assert index['items'] == [{**{k: r[k] for k in (
+        'id', 'status', 'wordCount', 'narrativeMinutes', 'explorationMinutes', 'totalMinutes')},
+        'durationIssueCodes': sorted({issue['code'] for issue in r['durationIssues']})}
+        for r in routes]
+    assert index['routeCoverage'] == data['routeCoverage']
+    branch = next(b for r in routes for b in r['chosenBranches'])
+    for witness, field in (('event.bell-restored', 'completedEvents'), (branch, 'chosenBranches')):
+        selected = invoke(compact=True, extra=('--detail', 'route-index', '--id', witness))['detail']
+        assert [r['id'] for r in selected['items']] == [
+            r['id'] for r in routes if witness in r[field]]
+        assert selected['selection']['total'] == len(routes)
+    absent = invoke(compact=True, code=1, extra=('--detail', 'route-index', '--id', 'event.absent'))
+    assert absent['detail']['selection']['status'] == 'no-match'
+    for route in routes:
+        query = invoke(compact=True, extra=('--detail', 'route', '--id', route['id']))
+        detail = query['detail']
+        assert detail['items'] == [route]
+        assert detail['catalogSourceRevision'] == data['catalogSourceRevision']
+        assert detail['routeCoverage'] == data['routeCoverage']
+        assert detail['selection']['truncated'] is False
+        assert json_size(query) < full_size / 2
+    budget_query = invoke(compact=True, extra=('--detail', 'budget', '--id', 'character-artwork-main'))
+    assert budget_query['detail']['items'] == [
+        f for f in data['budgetFindings'] if f['dimension'] == 'character-artwork-main']
+    assert invoke(compact=True, extra=('--detail', 'budget'))['detail']['items'] == data['budgetFindings']
+    missing = invoke(compact=True, code=1, extra=('--detail', 'route', '--id', 'unknown'))
+    assert missing['detail']['selection']['status'] == 'no-match'
+    for flags in (('--detail', 'route'), ('--detail', 'route-index', '--id', ''),
+                  ('--detail', 'route-index', '--full'), ('--detail', 'invalid'),
+                  ('--detail', 'budget', '--detail', 'route-index'), ('--id', 'x')):
+        invoke(compact=True, code=2, extra=flags)
     assert len({r['id'] for r in routes}) == len(routes)
     assert all(len(r['milestones']) == 3 for r in routes)
+    for route in routes:
+        outcome = next(s['value'] for s in route['state']
+                       if s['predicate'] == {'kind': 'outcome',
+                                             'choice_point': 'choice-point.question-ivo'})
+        assert outcome == ('ask' if 'event.bell-restored' in route['completedEvents'] else 'leave')
+        branches = route['chosenBranches']
+        assert branches.index(f'event.question-ivo#question/{outcome}') < branches.index(
+            'event.question-ivo#answer/' + ('confession-heard' if outcome == 'ask' else 'no-answer'))
     assert all('event.epilogue' in r['completedEvents'] for r in routes)
     assert all(len(set(r['completedEvents'])) == len(r['completedEvents']) for r in routes)
     selected = lambda route, id: next(m for m in route['milestones'] if m['milestoneId'] == id)
@@ -377,6 +603,15 @@ The shared event is one physical story segment, not two separate scenes.
                for route in overlapping['routes'] for m in route['milestones'])
     assert all(r['totalMinutes'] is None for r in overlapping['routes'])
     assert overlapping['routeBounds']['guaranteedMinutes'] is None
+    issues = overlapping['routeBounds']['durationIssues']
+    assert issues['byCode']['overlapping-milestone-events'] >= 1
+    assert any('event.inspection-permitted' in i['eventIds']
+               and i['otherMilestoneIds']
+               for i in issues['sample'] if i['code'] == 'overlapping-milestone-events')
+    overlap_index = invoke(compact=True, extra=('--detail', 'route-index'))['detail']
+    assert all('overlapping-milestone-events' in r['durationIssueCodes']
+               for r in overlap_index['items'])
+    assert overlap_index['routeBounds'] == overlapping['routeBounds']
     assert overlapping['route']['totalMinutes'] is None
     assert overlapping['coverage']['routeTotalAvailable'] is False
     last.write_text(previous_last)
@@ -415,10 +650,22 @@ The player may witness optional discovery {index}.
             assert json_size(expanded_response) > 64 * 1024
             assert expanded_size < 64 * 1024
             assert expanded_size < compact_size * 2
+            route = expanded['routes'][0]
+            focused = invoke(compact=True, extra=('--detail', 'route', '--id', route['id']))
+            assert focused['detail']['items'] == [route]
+            assert json_size(focused) < json_size(expanded_response) / 4
     crowded = invoke()['metrics']
     check_summary(crowded)
     assert crowded['routeCoverage']['status'] == 'unverified', crowded['routeCoverage']
     assert crowded['routeCoverage']['truncated'] is True
+    crowded_index = invoke(compact=True, extra=('--detail', 'route-index'))['detail']
+    assert crowded_index['routeCoverage'] == crowded['routeCoverage']
+    assert crowded_index['routeBounds'] == crowded['routeBounds']
+    assert [r['id'] for r in crowded_index['items']] == [r['id'] for r in crowded['routes']]
+    assert crowded_index['selection']['truncated'] is False  # display vs solver bounds
+    missing = invoke(compact=True, code=1, extra=('--detail', 'route', '--id', 'unwitnessed'))
+    assert missing['detail']['routeCoverage']['truncated'] is True
+    assert missing['detail']['selection']['status'] == 'no-match'
     assert crowded['routeBounds']['guaranteedMinutes'] is None
     assert crowded['contentFootprint']['classificationCoverage'] == 'unverified'
     assert all(d['status'] == 'unverified' for d in crowded['budgetFindings']

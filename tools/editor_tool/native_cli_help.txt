@@ -22,18 +22,33 @@ Commands:
                      [--view <design|approved>] [--milestone <milestone-id>]...]
                      Compact JSON by default; --full includes records, witnesses and full findings.
                      --position: include predicate state for up to 16 unique positions in the summary.
+                     --detail event|milestone-routes|puzzle --id <typed-id>: exact progression evidence.
+                     --detail impact-index (with --base): changed, moved, affected identities.
+                     --detail impact --id <typed-id> (with --base): affected evidence and moves.
+                     With --readiness: --detail obligations [--id <subject-id>] (0 or 1 --milestone)
+                       or --detail outstanding [--id <record-id>] (no --milestone).
+                     --detail requires --json; incompatible with --full and --position.
                      Both whole-Story views are returned. One --view and --stage select
                      whole-Story focus and requested Milestone cluster minima (default design/review).
   narrative metrics <catalog-root> [--full]
                     Reports planning estimates and raw Markdown body word counts by record and route,
                     with Story totals and observed route bounds (not measured playtime).
                     Compact by default; --full includes routes, source revisions and detailed budget findings.
+                    --detail route-index [--id <event-or-branch-id>]: witnessed route IDs, duration and word counts.
+                    --detail route --id <route-id>: one full witnessed route.
+                    --detail budget [--id <dimension-or-route-id>]: exact budget findings.
+                    --detail requires --json; incompatible with --full.
   narrative coverage <catalog-root> --project <project-directory> [--test-report <suite.json>]...
   narrative readiness <catalog-root> [--stage <foundation|architecture|interactive|composition|review>]
                       [--view <design|approved>] [--milestone <milestone-id>]... [--full]
                       Both whole-Story views are returned. One --view and --stage select
                       whole-Story focus and cluster minima (default design/interactive).
-                      Compact by default; use --full for findings and witnesses.
+                      Compact by default; --full includes all findings and witnesses.
+                      --detail obligations [--id <subject-id>]: blocking gaps at selected stage/view,
+                        whole Story or one --milestone.
+                      --detail outstanding [--id <record-id>]: whole-Story planning obligations.
+                      All --detail queries require --json; cannot combine with --full or --position.
+                      Specify one detail kind and at most one exact --id.
   narrative context <catalog-root> --kind <dialogue|event|character|puzzle|milestone|review>
                     [--id <typed-id>]... (up to 32 IDs) [--position <narrative-position-id>]
                     [--scope <focused|related>] (default focused)

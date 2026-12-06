@@ -119,7 +119,7 @@ const cachedArchives = Object.fromEntries(cmakeDeclarations.flatMap((cmake) =>
 
 function fetchedDeclarations(name) {
   return cmakeDeclarations.flatMap((source) =>
-    [...source.matchAll(/FetchContent_Declare\(\s*([\w.]+)([\s\S]*?)\n\s*\)/gi)]
+    [...source.matchAll(/(?:noveltea_)?FetchContent_Declare\(\s*([\w.]+)([\s\S]*?)\n\s*\)/gi)]
       .filter((match) => match[1].toLowerCase() === name.toLowerCase())
       .map((match) => match[2]),
   );
@@ -216,19 +216,21 @@ function verifyResolvedFetchedSource(name, source, licenseSources) {
   }
   if (!info.includes('method=url'))
     throw new Error(`Unknown FetchContent method for ${name}`);
-  const url = /^url\(s\)=(\S+)/m.exec(info)?.[1];
+  const url = /^url\(s\)=(.+)$/m.exec(info)?.[1]?.trim();
   const pinnedHash = /^hash=(SHA256|SHA512)=([a-f0-9]+)$/mi.exec(info);
   if (!url || !pinnedHash) throw new Error(`Unpinned downloaded source ${name}`);
   const archives = declaration.map((entry) => archiveDeclaration(entry, name)).filter(Boolean);
   const expectedHash = `${pinnedHash[1].toUpperCase()}=${pinnedHash[2]}`;
   const cacheRoot = /^NOVELTEA_BUILD_CACHE_ROOT:[^=]*=(.+)$/m.exec(cacheContents)?.[1];
-  const localCacheArchive = cacheRoot && path.isAbsolute(url) &&
+  const localArchive = path.isAbsolute(url) ? path.resolve(url) :
+    url.startsWith('file://') ? fileURLToPath(url) : null;
+  const localCacheArchive = cacheRoot && localArchive &&
     /^dependencies\/source-archive\/[a-f0-9]{64}\/source\.tar\.gz$/.test(
-      path.relative(cacheRoot, url).split(path.sep).join('/'));
+      path.relative(path.resolve(cacheRoot), localArchive).split(path.sep).join('/'));
   if (!archives.some((entry) => entry.hash === expectedHash &&
-      (entry.url === url || (entry.cached && localCacheArchive))))
+      (entry.url === url || localCacheArchive)))
     throw new Error(`Resolved download for ${name} disagrees with CMake URL/hash pin`);
-  const archive = localCacheArchive ? url : path.join(prefix, path.posix.basename(new URL(url).pathname));
+  const archive = localCacheArchive ? localArchive : path.join(prefix, path.posix.basename(new URL(url).pathname));
   if (!existsSync(archive))
     throw new Error(`Cannot attest extracted ${name} without downloaded archive: ${archive}`);
   const actualHash = createHash(pinnedHash[1].toLowerCase()).update(readFileSync(archive)).digest('hex');

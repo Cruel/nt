@@ -27,7 +27,9 @@ the installed CLI by `certify-native-cli-public-contracts.mjs`.
 `narrative_routes.py` adds mutually exclusive Story ending estimates, shared
 Event/Content reuse, post-convergence typed-state divergence, logical artwork
 and Character tiers, hard/soft budget findings, unknown/overlapping time
-allocations, invalid references, and bounded-search exhaustion. Both metrics
+allocations, invalid references, bounded-search exhaustion, witnessed execution
+order, stable route IDs and whole-Story chronology layers (including optimistic
+drafts and concurrent Events). Both metrics
 suites run as native CTest and installed public-CLI certification.
 `narrative_git.py` additionally exercises the public `--base` Git boundary,
 protected-decision status and source locations, graph impact witnesses, path

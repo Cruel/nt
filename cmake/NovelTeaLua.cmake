@@ -18,7 +18,7 @@ function(noveltea_provide_lua_dependencies)
         include(FetchContent)
 
         if(NOT TARGET Lua::Lua)
-            FetchContent_Declare(
+            noveltea_fetchcontent_declare(
                 lua_src
                 URL https://www.lua.org/ftp/lua-5.5.0.tar.gz
                 URL_HASH SHA256=57ccc32bbbd005cab75bcc52444052535af691789dba2b9016d5c50640d68b3d
@@ -54,7 +54,7 @@ function(noveltea_provide_lua_dependencies)
             set(SOL2_DOCS OFF CACHE BOOL "" FORCE)
             set(SOL2_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
             set(SOL2_BUILD_LUA OFF CACHE BOOL "" FORCE)
-            FetchContent_Declare(
+            noveltea_fetchcontent_declare(
                 sol2
                 GIT_REPOSITORY https://github.com/ThePhD/sol2.git
                 GIT_TAG 9190880c593dfb018ccf5cc9729ab87739709862

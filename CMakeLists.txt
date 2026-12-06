@@ -269,7 +269,7 @@ if(NOT TARGET miniz::miniz)
     include(FetchContent)
     set(MINIZ_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     set(MINIZ_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    FetchContent_Declare(
+    noveltea_fetchcontent_declare(
         miniz
         URL https://github.com/richgel999/miniz/archive/refs/tags/3.1.1.tar.gz
         URL_HASH SHA256=8bb29c7bd6f22356e5583e794bed4a0b3e6dfcbcadb49974fc9270ccca1e5557
@@ -301,7 +301,7 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Android")
     set(PNG_STATIC ON CACHE BOOL "" FORCE)
     set(PNG_TESTS OFF CACHE BOOL "" FORCE)
     set(PNG_TOOLS OFF CACHE BOOL "" FORCE)
-    FetchContent_Declare(
+    noveltea_fetchcontent_declare(
         libpng
         URL https://github.com/pnggroup/libpng/archive/refs/tags/v1.6.58.tar.gz
         URL_HASH SHA256=a9d4df463d36a6e5f9c29bd6f4967312d17e996c1854f3511f833924eb1993cf
@@ -349,9 +349,6 @@ elseif(NOVELTEA_LOCAL_CACHE_PRODUCER STREQUAL "rmlui" OR NOVELTEA_LOCAL_CACHE_PR
     # These packages do not link the renderer.
 elseif(NOVELTEA_FETCH_BGFX)
     include(FetchContent)
-    noveltea_cached_source(source-archive
-        "https://github.com/bkaradzic/bgfx.cmake/releases/download/v${NOVELTEA_BGFX_VERSION}/bgfx.cmake.v${NOVELTEA_BGFX_VERSION}.tar.gz"
-        "${NOVELTEA_BGFX_ARCHIVE_SHA256}" _noveltea_bgfx_archive)
     unset(BGFX_DIR CACHE)
     unset(BX_DIR CACHE)
     unset(BIMG_DIR CACHE)
@@ -395,9 +392,9 @@ elseif(NOVELTEA_FETCH_BGFX)
             BIMG_CONFIG_PARSE_PSD=0   BIMG_CONFIG_PARSE_TGA=0
         )
 
-        FetchContent_Declare(
+        noveltea_fetchcontent_declare(
             bgfx.cmake
-            URL "${_noveltea_bgfx_archive}"
+            URL "https://github.com/bkaradzic/bgfx.cmake/releases/download/v${NOVELTEA_BGFX_VERSION}/bgfx.cmake.v${NOVELTEA_BGFX_VERSION}.tar.gz"
             URL_HASH SHA256=${NOVELTEA_BGFX_ARCHIVE_SHA256}
             SOURCE_SUBDIR .
             PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/patch-bgfx-emscripten.cmake
@@ -406,9 +403,9 @@ elseif(NOVELTEA_FETCH_BGFX)
             COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/patch-bimg-texturec-entry.cmake
         )
     else()
-        FetchContent_Declare(
+        noveltea_fetchcontent_declare(
             bgfx.cmake
-            URL "${_noveltea_bgfx_archive}"
+            URL "https://github.com/bkaradzic/bgfx.cmake/releases/download/v${NOVELTEA_BGFX_VERSION}/bgfx.cmake.v${NOVELTEA_BGFX_VERSION}.tar.gz"
             URL_HASH SHA256=${NOVELTEA_BGFX_ARCHIVE_SHA256}
             SOURCE_SUBDIR .
             PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/patch-bgfx-miniz.cmake
@@ -501,7 +498,7 @@ endif()
 if(EMSCRIPTEN OR CMAKE_SYSTEM_NAME STREQUAL "Android")
     include(FetchContent)
     set(FASTFLOAT_INSTALL OFF CACHE BOOL "" FORCE)
-    FetchContent_Declare(
+    noveltea_fetchcontent_declare(
         fast_float
         URL https://github.com/fastfloat/fast_float/archive/refs/tags/v8.2.8.tar.gz
         URL_HASH SHA512=0e6a7ed5d4fe692718527577bb1214bdd7eb2f6ca5fb8494d4918e0995a50061ae7e5c784053766b94e7ef8b20ba180f756015dda31b39618dc66dc1e779a429
@@ -530,7 +527,7 @@ set(TWINK_INSTALL OFF CACHE BOOL "" FORCE)
 # Twink's standalone strict option enforces exact C++17; use the runtime policy on
 # each compiled component instead so this consumer retains C++20.
 set(TWINK_STRICT OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(
+noveltea_fetchcontent_declare(
     twink
     GIT_REPOSITORY https://github.com/Cruel/twink.git
     GIT_TAG 63db875f21eae5373c6fdc9c6fe0d13705bcebc4 # v0.2.2 (reactive performance and portability)
@@ -593,7 +590,7 @@ elseif(NOVELTEA_USE_LOCAL_RMLUI_BGFX)
     set(RMLUI_BGFX_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
     set(RMLUI_BGFX_INSTALL OFF CACHE BOOL "" FORCE)
     set(RMLUI_BGFX_ENABLE_RENDER_PERF ${NOVELTEA_ENABLE_RENDER_PERF} CACHE BOOL "" FORCE)
-    FetchContent_Declare(
+    noveltea_fetchcontent_declare(
         rmlui_bgfx
         SOURCE_DIR "${NOVELTEA_LOCAL_RMLUI_BGFX_DIR_ABS}"
     )
@@ -608,11 +605,9 @@ else()
         set(RMLUI_BGFX_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
         set(RMLUI_BGFX_INSTALL OFF CACHE BOOL "" FORCE)
         set(RMLUI_BGFX_ENABLE_RENDER_PERF ${NOVELTEA_ENABLE_RENDER_PERF} CACHE BOOL "" FORCE)
-        noveltea_cached_source(source-git "${NOVELTEA_RMLUI_BGFX_GIT_REPOSITORY}"
-            "${NOVELTEA_RMLUI_BGFX_GIT_TAG}" _noveltea_rmlui_bgfx_repository)
-        FetchContent_Declare(
+        noveltea_fetchcontent_declare(
             rmlui_bgfx
-            GIT_REPOSITORY "${_noveltea_rmlui_bgfx_repository}"
+            GIT_REPOSITORY "${NOVELTEA_RMLUI_BGFX_GIT_REPOSITORY}"
             GIT_TAG ${NOVELTEA_RMLUI_BGFX_GIT_TAG}
         )
         FetchContent_MakeAvailable(rmlui_bgfx)

@@ -75,7 +75,7 @@ std::size_t body_word_count(std::string_view body)
 }
 } // namespace
 
-Json route_metrics(const Catalog& catalog, const Json& coverage)
+Json route_metrics(const Catalog& catalog, const Json& coverage, const EventLayers& layers)
 {
     const auto traced = trace_story_routes(catalog);
     const Record* direction = nullptr;
@@ -110,10 +110,14 @@ Json route_metrics(const Catalog& catalog, const Json& coverage)
     std::size_t ambiguous_histories = 0;
     for (const auto& history : traced["histories"]) {
         const auto completed = ids(history["events"]);
+        EventLayers positions;
+        for (std::size_t i = 0; i < history["events"].size(); ++i)
+            positions.emplace(history["events"][i].get<std::string>(), i);
         Json selections = Json::array();
+        Json duration_issues = Json::array();
         Json narrative = {{"min_minutes", 0.0}, {"max_minutes", 0.0}};
         Json exploration = narrative;
-        std::set<std::string> accounted_events;
+        std::map<std::string, std::set<std::string>> accounted_events;
         std::map<std::string, Json> accounted_selectors;
         bool supported = true;
         for (const auto* record : milestones) {
@@ -130,10 +134,17 @@ Json route_metrics(const Catalog& catalog, const Json& coverage)
             const auto duration = duration_for(milestone, matched.front());
             const auto& selected_events = alternatives[matched.front()];
             const auto selector = route_key(selected_events);
-            const bool overlaps =
-                std::any_of(selected_events.begin(), selected_events.end(), [&](const Json& id) {
-                    return accounted_events.contains(id.get<std::string>());
-                });
+            Json overlap = Json::array();
+            std::set<std::string> earlier_milestones;
+            for (const auto& id : selected_events) {
+                const auto event = id.get<std::string>();
+                if (const auto found = accounted_events.find(event);
+                    found != accounted_events.end()) {
+                    overlap.push_back(event);
+                    earlier_milestones.insert(found->second.begin(), found->second.end());
+                }
+            }
+            const bool overlaps = !overlap.empty();
             const bool shared = overlaps && accounted_selectors.contains(selector) &&
                                 accounted_selectors.at(selector) == duration;
             const auto accounting = shared     ? "shared-deduplicated"
@@ -142,14 +153,24 @@ Json route_metrics(const Catalog& catalog, const Json& coverage)
             if (!shared && overlaps) {
                 // Distinct Milestones can describe the same Event's time. A
                 // partial overlap cannot be apportioned from Milestone ranges.
+                duration_issues.push_back({{"code", "overlapping-milestone-events"},
+                                           {"milestoneId", milestone["id"]},
+                                           {"otherMilestoneIds", earlier_milestones},
+                                           {"eventIds", overlap}});
                 narrative = nullptr;
                 exploration = nullptr;
             } else if (!shared) {
                 narrative = range_sum(narrative, minutes(duration, "narrative"));
                 exploration = range_sum(exploration, minutes(duration, "exploration"));
             }
+            if (!shared)
+                for (const auto* category : {"narrative", "exploration"})
+                    if (minutes(duration, category).is_null())
+                        duration_issues.push_back({{"code", "missing-duration-estimate"},
+                                                   {"milestoneId", milestone["id"]},
+                                                   {"category", category}});
             for (const auto& id : selected_events)
-                accounted_events.insert(id.get<std::string>());
+                accounted_events[id.get<std::string>()].insert(milestone["id"].get<std::string>());
             accounted_selectors.try_emplace(selector, duration);
             selections.push_back({{"milestoneId", milestone["id"]},
                                   {"alternative", matched.front()},
@@ -177,22 +198,34 @@ Json route_metrics(const Catalog& catalog, const Json& coverage)
             selected_alternatives.push_back({selection["milestoneId"], selection["alternative"]});
         // Duration estimates and editorial difference prose can change at a
         // new source revision without changing which causal route was chosen.
-        const auto signature = Json::array({history["events"], history["branches"],
-                                            history["state"], selected_alternatives})
-                                   .dump();
+        auto sorted_events = history["events"];
+        auto sorted_branches = history["branches"];
+        std::sort(sorted_events.begin(), sorted_events.end());
+        std::sort(sorted_branches.begin(), sorted_branches.end());
+        const auto signature =
+            Json::array({sorted_events, sorted_branches, history["state"], selected_alternatives})
+                .dump();
         if (!signatures.insert(signature).second)
             continue;
-        Json content_ids = Json::array();
+        // Sort only presentation; the original accounting and signature remain unchanged.
+        std::sort(selections.begin(), selections.end(), [&](const Json& a, const Json& b) {
+            return std::tuple{earliest_position(positions, a["events"]), a["milestoneId"]} <
+                   std::tuple{earliest_position(positions, b["events"]), b["milestoneId"]};
+        });
+        std::vector<std::pair<std::size_t, std::string>> ordered_content;
         std::size_t route_words = 0;
         for (const auto& [record, words] : content) {
             const auto& linked = record->metadata["events"];
-            if (std::any_of(linked.begin(), linked.end(), [&](const Json& id) {
-                    return completed.contains(id.get<std::string>());
-                })) {
-                content_ids.push_back(record->metadata["id"]);
+            const auto position = earliest_position(positions, linked);
+            if (position != kUnplacedChronology) {
+                ordered_content.emplace_back(position, record->metadata["id"].get<std::string>());
                 route_words += words;
             }
         }
+        std::sort(ordered_content.begin(), ordered_content.end());
+        Json content_ids = Json::array();
+        for (const auto& [position, id] : ordered_content)
+            content_ids.push_back(id);
         routes.push_back({{"id", core::xxh3_128_revision(signature)},
                           {"status", "structurally-reachable"},
                           {"completedEvents", history["events"]},
@@ -203,7 +236,8 @@ Json route_metrics(const Catalog& catalog, const Json& coverage)
                           {"wordCount", route_words},
                           {"narrativeMinutes", narrative},
                           {"explorationMinutes", exploration},
-                          {"totalMinutes", range_sum(narrative, exploration)}});
+                          {"totalMinutes", range_sum(narrative, exploration)},
+                          {"durationIssues", duration_issues}});
     }
     std::sort(routes.begin(), routes.end(), [](const Json& a, const Json& b) {
         return a["id"].get<std::string>() < b["id"].get<std::string>();
@@ -228,10 +262,19 @@ Json route_metrics(const Catalog& catalog, const Json& coverage)
     std::size_t min_words = routes.empty() ? 0 : routes.front()["wordCount"].get<std::size_t>();
     std::size_t max_words = min_words;
     bool all_measured = !routes.empty();
+    std::map<std::string, std::size_t> duration_issue_counts;
+    std::set<std::string> distinct_duration_issues;
+    Json duration_issue_sample = Json::array();
     for (const auto& route : routes) {
         const auto words = route["wordCount"].get<std::size_t>();
         min_words = std::min(min_words, words);
         max_words = std::max(max_words, words);
+        for (const auto& issue : route["durationIssues"]) {
+            ++duration_issue_counts[issue["code"].get<std::string>()];
+            if (distinct_duration_issues.insert(issue.dump()).second &&
+                duration_issue_sample.size() < 8)
+                duration_issue_sample.push_back(issue);
+        }
         const auto& duration = route["totalMinutes"];
         if (duration.is_null()) {
             all_measured = false;
@@ -263,6 +306,8 @@ Json route_metrics(const Catalog& catalog, const Json& coverage)
                                     : present == 0             ? "unassigned"
                                                                : "route-exclusive";
         content_records.push_back({{"id", id},
+                                   {"chronologyLayer", chronology_json(earliest_position(
+                                                           layers, record->metadata["events"]))},
                                    {"path", record->path},
                                    {"events", record->metadata["events"]},
                                    {"witnessedRoutes", present},
@@ -280,6 +325,8 @@ Json route_metrics(const Catalog& catalog, const Json& coverage)
             }
         }
     }
+
+    std::sort(content_records.begin(), content_records.end(), chronology_less);
 
     const auto concepts = planning.value("illustration_concepts", Json(nullptr));
     Json illustrations = Json::array();
@@ -371,7 +418,8 @@ Json route_metrics(const Catalog& catalog, const Json& coverage)
                                               : status == "within-target" ? "info"
                                                                           : "warning"},
                                  {"targetMinutes", target},
-                                 {"estimatedMinutes", duration}}));
+                                 {"estimatedMinutes", duration},
+                                 {"durationIssues", route["durationIssues"]}}));
         }
     }
 
@@ -395,6 +443,11 @@ Json route_metrics(const Catalog& catalog, const Json& coverage)
         {"routeBounds",
          {{"status", !complete_search || !all_measured ? "unverified" : "declared-exhaustive"},
           {"observedMinutes", observed_bounds},
+          {"durationIssues",
+           {{"byCode", duration_issue_counts},
+            {"distinctCount", distinct_duration_issues.size()},
+            {"sample", duration_issue_sample},
+            {"truncated", distinct_duration_issues.size() > duration_issue_sample.size()}}},
           {"observedWordCount",
            routes.empty() ? Json(nullptr) : Json{{"min", min_words}, {"max", max_words}}},
           {"guaranteedMinutes",

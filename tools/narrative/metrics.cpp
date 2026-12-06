@@ -74,6 +74,9 @@ Json metrics_report(const std::filesystem::path& root)
         {"productionBudget", planning.value("production", Json(nullptr))},
         {"illustrationConcepts", planning.value("illustration_concepts", Json::array())}};
 
+    const auto layers = event_layers(evidence);
+    constexpr auto unplaced = kUnplacedChronology;
+    std::map<std::string, std::pair<std::size_t, std::size_t>> milestone_positions;
     Json milestones = Json::array();
     unsigned unknown_narrative = 0, unknown_exploration = 0, unresolved_routes = 0;
     for (const auto& record : catalog.records) {
@@ -110,7 +113,20 @@ Json metrics_report(const std::filesystem::path& root)
             ++unknown_narrative;
         if (exploration.is_null())
             ++unknown_exploration;
+        std::pair position{unplaced, unplaced};
+        for (const auto& alternative : alternatives) {
+            std::size_t first = unplaced, last = 0;
+            for (const auto& event : alternative) {
+                const auto layer = layers.at(event.get<std::string>());
+                first = std::min(first, layer);
+                last = std::max(last, layer);
+            }
+            if (first != unplaced)
+                position = std::min(position, std::pair{first, last});
+        }
+        milestone_positions.emplace(metadata["id"].get<std::string>(), position);
         milestones.push_back({{"id", metadata["id"]},
+                              {"chronologyLayer", chronology_json(position.first)},
                               {"path", record.path},
                               {"status", metadata["status"]},
                               {"alternatives", alternatives.size()},
@@ -119,6 +135,12 @@ Json metrics_report(const std::filesystem::path& root)
                               {"explorationMinutes", exploration},
                               {"totalMinutes", summed_duration(narrative, exploration)}});
     }
+    std::sort(milestones.begin(), milestones.end(), [&](const Json& a, const Json& b) {
+        const auto& aid = a["id"].get_ref<const std::string&>();
+        const auto& bid = b["id"].get_ref<const std::string&>();
+        return std::tie(milestone_positions.at(aid), aid) <
+               std::tie(milestone_positions.at(bid), bid);
+    });
     // A Milestone's alternatives are not independent playthroughs; do not
     // combine mutually exclusive alternatives into a falsely precise total.
     const bool simple = !milestones.empty() && unresolved_routes == 0;
@@ -139,7 +161,7 @@ Json metrics_report(const std::filesystem::path& root)
                           {"unresolvedAlternatives", unresolved_routes},
                           {"searchTruncated", evidence["search"]["truncated"]},
                           {"approvedTargetAvailable", !target.is_null()}};
-    const auto route_details = route_metrics(catalog, evidence);
+    const auto route_details = route_metrics(catalog, evidence, layers);
     for (const auto& [name, value] : route_details.items())
         result[name] = value;
     // Derive the legacy single-alternative summary exclusively from the same

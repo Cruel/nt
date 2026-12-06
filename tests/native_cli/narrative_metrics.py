@@ -53,6 +53,12 @@ with tempfile.TemporaryDirectory(prefix='nt-narrative-metrics-') as temporary:
         assert 'milestones' not in actual['metrics']
         compact = metrics(1, compact=True)
         assert compact['diagnostics'] == actual['diagnostics']
+        if pointer == '/planning/first_playthrough/max_minutes':
+            detail = metrics(1, '--detail', 'route-index', compact=True)
+            assert detail['detail']['selection']['status'] == 'unavailable'
+            assert detail['detail']['items'] == []
+            assert detail['detail']['catalogSourceRevision'] == actual['metrics']['catalogSourceRevision']
+            assert [d for d in detail['diagnostics'] if d['code'] != 'invalid-detail-selection'] == actual['diagnostics']
         assert set(compact['metrics']) == {
             'metricsVersion', 'contractRevision', 'catalogSourceRevision', 'fullDetail',
         }

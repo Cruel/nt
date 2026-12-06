@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <optional>
 #include <set>
@@ -88,6 +89,17 @@ struct Bitset {
     }
 
     void clear_all() noexcept { std::fill_n(data(), words, std::uint64_t{0}); }
+
+    template<typename Visitor> void for_each_set(Visitor visit) const
+    {
+        for (std::uint32_t i = 0; i < words; ++i) {
+            auto word = data()[i];
+            while (word) {
+                visit(std::size_t{i} * 64 + std::countr_zero(word));
+                word &= word - 1;
+            }
+        }
+    }
 
     bool any() const noexcept
     {
@@ -607,6 +619,7 @@ struct StepBranchKeyHash {
 
 struct Observation {
     std::uint32_t node_idx = 0;
+    std::size_t prerequisite = 0;
     std::vector<std::uint32_t> completed_order;
     std::vector<std::uint32_t> branches;
 };
@@ -617,6 +630,7 @@ struct Search {
     std::vector<Observation> observations;
     std::vector<std::vector<std::uint32_t>> entry_obs;
     std::vector<std::vector<std::uint32_t>> exit_obs;
+    std::vector<bool> can_finish_event;
     std::unordered_map<StepKey, std::vector<std::uint32_t>, StepKeyHash> step_obs;
     std::unordered_map<StepBranchKey, std::vector<std::uint32_t>, StepBranchKeyHash>
         step_branch_obs;
@@ -649,6 +663,7 @@ Search explore(const PreparedModel& model, bool allow_unknown, bool allow_incomp
     if (record_observations) {
         result.entry_obs.resize(num_event_ids);
         result.exit_obs.resize(num_event_ids);
+        result.can_finish_event.resize(limit);
     }
 
     CompactNode root;
@@ -675,8 +690,10 @@ Search explore(const PreparedModel& model, bool allow_unknown, bool allow_incomp
     seen.reserve(512);
     seen.emplace(make_key(result.nodes.front()), 0);
 
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> event_continuations;
+    std::uint32_t current = 0;
     auto enqueue = [&](CompactNode node, std::uint32_t event_id, At at, std::uint32_t step_name = 0,
-                       std::uint32_t branch_name = 0) {
+                       std::uint32_t branch_name = 0, std::size_t prerequisite = 0) {
         auto identity = make_key(node);
         const auto it = seen.find(identity);
         std::uint32_t node_idx = 0;
@@ -694,9 +711,16 @@ Search explore(const PreparedModel& model, bool allow_unknown, bool allow_incomp
         } else {
             node_idx = it->second;
         }
+        if (record_observations && result.nodes[current].active >= 0) {
+            if (at == At::Exit)
+                result.can_finish_event[current] = true;
+            else
+                event_continuations.emplace_back(current, node_idx);
+        }
         if (record_observations && at != At::None) {
             Observation obs;
             obs.node_idx = node_idx;
+            obs.prerequisite = prerequisite;
             if (capture_witness) {
                 obs.completed_order = std::move(node.completed_order);
                 obs.branches = std::move(node.branches);
@@ -728,6 +752,7 @@ Search explore(const PreparedModel& model, bool allow_unknown, bool allow_incomp
 
     for (std::size_t cursor = 0; cursor < result.nodes.size(); ++cursor) {
         // Enqueue may reallocate result.nodes; this copy is the current transition source.
+        current = static_cast<std::uint32_t>(cursor);
         const CompactNode n = result.nodes[cursor];
         if (n.active < 0) {
             result.histories.push_back(static_cast<std::uint32_t>(cursor));
@@ -742,7 +767,8 @@ Search explore(const PreparedModel& model, bool allow_unknown, bool allow_incomp
                     enqueue(std::move(next), ev.event_id, At::Entry);
                     continue;
                 }
-                for (const auto& route : ev.prerequisites) {
+                for (std::size_t route_idx = 0; route_idx < ev.prerequisites.size(); ++route_idx) {
+                    const auto& route = ev.prerequisites[route_idx];
                     if (route.impossible || (!allow_unknown && route.unverified) ||
                         !n.completed_mask.contains_all(route.req_completed) ||
                         n.completed_mask.intersects(route.forbid_completed))
@@ -752,7 +778,7 @@ Search explore(const PreparedModel& model, bool allow_unknown, bool allow_incomp
                         continue;
                     next.active = static_cast<std::int32_t>(ev.event_id);
                     next.step = 0;
-                    enqueue(std::move(next), ev.event_id, At::Entry);
+                    enqueue(std::move(next), ev.event_id, At::Entry, 0, 0, route_idx);
                 }
             }
             continue;
@@ -809,7 +835,124 @@ Search explore(const PreparedModel& model, bool allow_unknown, bool allow_incomp
             enqueue(std::move(next), active_id, At::Step, step.step_name, branch.branch_name);
         }
     }
+    // Within an Event every transition advances one step. BFS visits these
+    // sources in step order even when equivalent histories merge, so a reverse
+    // pass distinguishes successful entry alternatives from dead ends.
+    for (auto it = event_continuations.rbegin(); it != event_continuations.rend(); ++it)
+        if (result.can_finish_event[it->second])
+            result.can_finish_event[it->first] = true;
     return result;
+}
+
+// The outline combines optional chronology edges with disjunctive enabling
+// prerequisites. A least finite solution avoids inventing positions in cycles.
+std::vector<std::size_t> chronology_layers(const PreparedModel& model, const Search& definite,
+                                           const Search& possible, const Search& optimistic,
+                                           bool invalid)
+{
+    constexpr auto unplaced = kUnplacedChronology;
+    const auto count = model.event_ids.texts.size();
+    std::vector<std::size_t> layers(count, unplaced);
+    if (invalid)
+        return layers;
+
+    // For state-free alternatives, only declared completions contribute to
+    // depth. State-dependent alternatives inherit prior layers from complete
+    // explorer witnesses, not the arbitrary order of the first observed path.
+    const Bitset no_requirements(count);
+    struct Alternative {
+        std::uint32_t event;
+        std::size_t remaining;
+    };
+    std::vector<Alternative> alternatives;
+    std::vector<std::vector<std::size_t>> dependents(count);
+    std::set<std::pair<std::size_t, std::uint32_t>> ready;
+
+    for (const auto& ev : model.events) {
+        if (ev.in_chronology_cycle)
+            continue;
+        std::vector<std::uint32_t> after;
+        for (const auto& predecessor : ev.record->metadata["after"]) {
+            const auto id = model.event_ids.find(predecessor.get_ref<const std::string&>());
+            if (id >= 0)
+                after.push_back(static_cast<std::uint32_t>(id));
+        }
+        if (after.size() != ev.record->metadata["after"].size())
+            continue;
+        const bool state_in_steps =
+            std::any_of(ev.steps.begin(), ev.steps.end(), [](const CompiledStep& step) {
+                return std::any_of(step.branches.begin(), step.branches.end(),
+                                   [](const CompiledBranch& b) { return !b.conditions.empty(); });
+            });
+        std::set<const Bitset*> unique;
+        const auto add_alternative = [&](const Bitset& requirements) {
+            if (!unique.insert(&requirements).second)
+                return;
+
+            // Each alternative is a conjunction of its required completions
+            // and all declared (possibly optional) after edges.
+            const auto index = alternatives.size();
+            std::size_t remaining = 0;
+            const auto dependency = [&](std::size_t id) {
+                dependents[id].push_back(index);
+                ++remaining;
+            };
+            requirements.for_each_set(dependency);
+            for (const auto id : after)
+                if (!requirements.test(id))
+                    dependency(id);
+            alternatives.push_back({ev.event_id, remaining});
+            if (remaining == 0)
+                ready.emplace(0, ev.event_id);
+        };
+
+        const std::array searches{&definite, &possible, &optimistic};
+        for (std::size_t i = 0; i < searches.size(); ++i) {
+            const auto* search = searches[i];
+            if (std::find(searches.begin(), searches.begin() + i, search) != searches.begin() + i)
+                continue;
+            for (const auto obs_idx : search->entry_obs[ev.event_id]) {
+                const auto& obs = search->observations[obs_idx];
+                if (!search->can_finish_event[obs.node_idx])
+                    continue;
+                const auto* route =
+                    ev.prerequisites.empty() ? nullptr : &ev.prerequisites[obs.prerequisite];
+                if (state_in_steps || (route && !route->conditions.empty()))
+                    add_alternative(search->nodes[obs.node_idx].completed_mask);
+                else
+                    add_alternative(route ? route->req_completed : no_requirements);
+            }
+        }
+
+        // A bounded search is not an impossibility proof. Preserve declared
+        // state-free outline edges even where their witness was not enumerated.
+        if (!state_in_steps && (definite.truncated || possible.truncated || optimistic.truncated)) {
+            if (ev.is_partial && ev.prerequisites.empty())
+                add_alternative(no_requirements);
+            for (const auto& route : ev.prerequisites)
+                if (!route.impossible && route.conditions.empty() &&
+                    !route.req_completed.intersects(route.forbid_completed) &&
+                    !route.req_completed.intersects(model.blocked_by_completed[ev.event_id]))
+                    add_alternative(route.req_completed);
+        }
+    }
+
+    // Process layers in ascending order. The last predecessor to resolve a
+    // conjunction fixes its maximum depth; the first ready alternative for
+    // an Event fixes the minimum across alternatives. Cycles stay unplaced.
+    while (!ready.empty()) {
+        const auto [layer, id] = *ready.begin();
+        ready.erase(ready.begin());
+        if (layers[id] != unplaced)
+            continue;
+        layers[id] = layer;
+        for (const auto index : dependents[id]) {
+            auto& alternative = alternatives[index];
+            if (--alternative.remaining == 0 && layers[alternative.event] == unplaced)
+                ready.emplace(layer + 1, alternative.event);
+        }
+    }
+    return layers;
 }
 
 const CompactNode* witness(const Search& search, const PreparedModel& model, const Json& ids)
@@ -1015,13 +1158,11 @@ Json trace_story_routes(const Catalog& catalog)
         completed.reserve(history.completed_order.size());
         for (const auto eid : history.completed_order)
             completed.push_back(model.event_ids.texts[eid]);
-        std::sort(completed.begin(), completed.end());
 
         std::vector<std::string> branches;
         branches.reserve(history.branches.size());
         for (const auto bid : history.branches)
             branches.push_back(model.full_branch_names.texts[bid]);
-        std::sort(branches.begin(), branches.end());
 
         Json state = Json::array();
         for (const auto s : sorted_slots)
@@ -1086,6 +1227,8 @@ Json analyze(Catalog& catalog, bool include_narrative_state)
         optimistic_storage = explore(model, true, true, false, false, true);
     const Search& optimistic = optimistic_storage ? *optimistic_storage : possible;
     const bool truncated = definite.truncated || possible.truncated || optimistic.truncated;
+    const auto layers =
+        chronology_layers(model, definite, possible, optimistic, !catalog.diagnostics.empty());
 
     auto find_record = [&](const Json& id_json) -> const Record* {
         if (!id_json.is_string())
@@ -1176,6 +1319,7 @@ Json analyze(Catalog& catalog, bool include_narrative_state)
         const auto& e = r->metadata;
         auto event = assess(Json::array({e["id"]}));
         event["id"] = e["id"];
+        event["chronologyLayer"] = chronology_json(layers[ce.event_id]);
         result["eventProgress"].push_back(
             publish(*r, "/prerequisites", event, "impossible-prerequisite"));
         auto unknown = [&](const Json& branch, const std::string& path) {
@@ -1393,6 +1537,12 @@ Json analyze(Catalog& catalog, bool include_narrative_state)
                 catalog.located(r, "/at", {{"id", m["id"]}, {"status", status}, {"state", state}}));
         }
     }
+
+    if (!catalog.diagnostics.empty())
+        for (auto& event : result["eventProgress"])
+            event["chronologyLayer"] = nullptr;
+    std::stable_sort(result["eventProgress"].begin(), result["eventProgress"].end(),
+                     chronology_less);
 
     bool minimum = !result["milestoneRoutes"].empty();
     for (const auto& milestone : result["milestoneRoutes"])

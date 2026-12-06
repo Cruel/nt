@@ -3230,25 +3230,43 @@ int run(const std::vector<std::string>& argv)
                               : "Narrative coverage has invalid source or report input.");
         }
         if (family == "narrative" && operation == "metrics") {
-            const bool full = args.command.size() == 4 && args.command[3] == "--full";
-            const bool summary = !full;
-            if (!args.project.empty() || (args.command.size() != 3 && !full) ||
-                args.command[2].empty() || args.command[2].starts_with("--"))
-                return usage(args.json, "Expected narrative metrics <catalog-root> [--full]; "
-                                        "--project is not supported.");
+            if (!args.project.empty() || args.command.size() < 3 || args.command[2].empty() ||
+                args.command[2].starts_with("--"))
+                return usage(args.json,
+                             "Expected narrative metrics <catalog-root> [--full] "
+                             "[--detail <kind> [--id <id>]]; --project is not supported.");
+            bool summary = true;
+            NarrativeDetailRequest detail;
+            for (std::size_t i = 3; i < args.command.size();) {
+                const auto& option = args.command[i++];
+                if (option == "--full" && summary) {
+                    summary = false;
+                    continue;
+                }
+                if (i == args.command.size() || args.command[i].starts_with("--") ||
+                    !detail.consume(option, args.command[i++]))
+                    return usage(args.json,
+                                 "Unknown or repeated narrative metrics option '" + option + "'.");
+            }
+            if (!detail.valid(operation, args.json, summary))
+                return usage(
+                    args.json,
+                    "Invalid narrative metrics detail selection; see narrative metrics --help.");
             auto metrics = narrative::metrics_report(native_path_from_utf8(args.command[2]));
             auto diagnostics = metrics.at("diagnostics");
             for (auto& item : diagnostics)
                 item["sourceUrl"] = item.at("path");
             metrics.erase("diagnostics");
-            if (summary)
+            if (summary && detail.kind.empty())
                 compact_narrative_metrics(metrics);
             const bool valid = diagnostics.empty();
-            return emit({{"success", valid},
-                         {"exitCode", valid ? 0 : 1},
-                         {"diagnostics", diagnostics},
-                         {"metrics", metrics}},
-                        args.json,
+            Json result = {{"success", valid},
+                           {"exitCode", valid ? 0 : 1},
+                           {"diagnostics", diagnostics},
+                           {"metrics", std::move(metrics)}};
+            if (!detail.kind.empty())
+                select_narrative_detail(result, detail);
+            return emit(std::move(result), args.json,
                         valid ? "Read-only Narrative planning estimates inspected; "
                                 "route totals are provisional, not measured playtime."
                               : "Narrative metrics has invalid Story metadata or references.");
@@ -3264,6 +3282,7 @@ int run(const std::vector<std::string>& argv)
             bool summary = true;
             bool selected_stage = false, selected_view = false;
             std::vector<std::string> milestones;
+            NarrativeDetailRequest detail;
             for (std::size_t i = 3; i < args.command.size();) {
                 const auto& option = args.command[i++];
                 if (option == "--full" && summary) {
@@ -3284,7 +3303,7 @@ int run(const std::vector<std::string>& argv)
                            std::find(milestones.begin(), milestones.end(), value) ==
                                milestones.end())
                     milestones.push_back(value);
-                else
+                else if (!detail.consume(option, value))
                     return usage(args.json, "Unknown or repeated narrative readiness option '" +
                                                 option + "'.");
             }
@@ -3292,6 +3311,9 @@ int run(const std::vector<std::string>& argv)
                  stage != "composition" && stage != "review") ||
                 (view != "design" && view != "approved"))
                 return usage(args.json, "Unknown narrative readiness stage or status view.");
+            if (!detail.valid(operation, args.json, summary, false, false, milestones.size()))
+                return usage(args.json, "Invalid narrative readiness detail selection; see "
+                                        "narrative readiness --help.");
             auto report = narrative::readiness_report(native_path_from_utf8(args.command[2]), stage,
                                                       view, milestones);
             auto diagnostics = report.at("diagnostics");
@@ -3305,11 +3327,15 @@ int run(const std::vector<std::string>& argv)
                     item["sourceUrl"] = item.at("path");
             report.erase("diagnostics");
             const bool valid = diagnostics.empty();
-            return emit_narrative({{"success", valid},
-                                   {"exitCode", valid ? 0 : 1},
-                                   {"diagnostics", diagnostics},
-                                   {"readiness", std::move(report)}},
-                                  args.json, summary);
+            Json result = {{"success", valid},
+                           {"exitCode", valid ? 0 : 1},
+                           {"diagnostics", diagnostics},
+                           {"readiness", std::move(report)}};
+            if (!detail.kind.empty()) {
+                select_narrative_detail(result, detail);
+                return emit(std::move(result), args.json);
+            }
+            return emit_narrative(std::move(result), args.json, summary);
         }
         if (family == "narrative" && operation == "context") {
             if (!args.project.empty() || args.command.size() < 5 || args.command[2].empty() ||
@@ -3390,6 +3416,7 @@ int run(const std::vector<std::string>& argv)
             bool selected_stage = false, selected_view = false;
             narrative::ReadinessRequest options;
             std::vector<std::string> position_ids;
+            NarrativeDetailRequest detail;
             for (std::size_t i = 3; i < args.command.size();) {
                 const auto option = args.command[i++];
                 if (option == "--full" && summary) {
@@ -3421,7 +3448,7 @@ int run(const std::vector<std::string>& argv)
                            std::find(position_ids.begin(), position_ids.end(), value) ==
                                position_ids.end()) {
                     position_ids.push_back(value);
-                } else {
+                } else if (!detail.consume(option, value)) {
                     return usage(args.json,
                                  "Unknown or repeated narrative validate option '" + option + "'.");
                 }
@@ -3437,6 +3464,12 @@ int run(const std::vector<std::string>& argv)
             if (!summary && !position_ids.empty())
                 return usage(args.json,
                              "Narrative validate --position is incompatible with --full.");
+            if (!detail.valid(operation, args.json, summary, with_readiness, !base.empty(),
+                              options.milestones.size()) ||
+                (!detail.kind.empty() && !position_ids.empty()))
+                return usage(
+                    args.json,
+                    "Invalid narrative validate detail selection; see narrative validate --help.");
             auto catalog = narrative::validate(native_path_from_utf8(args.command[2]), base,
                                                with_readiness ? &options : nullptr);
             auto diagnostics = catalog.at("diagnostics");
@@ -3485,6 +3518,10 @@ int run(const std::vector<std::string>& argv)
                            {"catalog", std::move(catalog)}};
             if (with_readiness)
                 result["readiness"] = std::move(combined_readiness);
+            if (!detail.kind.empty()) {
+                select_narrative_detail(result, detail);
+                return emit(std::move(result), args.json);
+            }
             return emit_narrative(std::move(result), args.json, summary, std::move(positions));
         }
         if (family == "media-tool" && operation == "check") {

@@ -104,7 +104,7 @@ function(noveltea_configure_embedded_shaderc)
         set(BGFX_CUSTOM_TARGETS OFF CACHE BOOL "" FORCE)
         set(BGFX_CONFIG_MULTITHREADED OFF CACHE BOOL "" FORCE)
 
-        FetchContent_Declare(
+        noveltea_fetchcontent_declare(
             noveltea_bgfx_shaderc_source
             URL "${NOVELTEA_BGFX_SHADERC_ARCHIVE_URL}"
             URL_HASH "SHA256=${NOVELTEA_BGFX_SHADERC_ARCHIVE_SHA256}"
