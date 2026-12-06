@@ -1,11 +1,13 @@
 """#595: live public-CLI dependency mutation and avoided-work certification.
 
 Usage: python3 dependency_mutation_certification.py <noveltea> <repo-root>
-       [2|101|501|feature-lab ...]
+       [2|4|101|501|feature-lab|feature-lab-spatial ...]
 
 Diagnostic equality is independently checked against a cache-free --no-daemon
-copy. Work contracts (not machine-specific time limits) enforce incrementality
-across #596–#599, including source membership and dependency mutations.
+copy. Small fixtures (2/4) exercise the exhaustive mutation taxonomy with full
+cold parity per edit; scale fixtures (101/501) enforce O(1) bounded work on
+representative mutations without replaying every independent fault across every
+record count.
 """
 
 import json
@@ -74,7 +76,7 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
                  contributions=None, max_yaml=None, max_reads=None,
                  max_global=None, max_admissions=None, shader_runs=None,
                  max_spatial=None,
-                 allow_cold=False):
+                 allow_cold=False, check_parity=True, baseline_public=None):
         # The resident may temporarily reject a generation during a physical
         # directory rename. Stable bytes must converge without daemon restart.
         for attempt in range(20):
@@ -85,7 +87,13 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
             time.sleep(0.1)
         else:
             raise AssertionError((case, "Stable generation never converged"))
-        parity(project, response, case)
+        if check_parity:
+            parity(project, response, case)
+        elif baseline_public is not None:
+            require(public(response) == baseline_public,
+                    case + ":baseline-parity",
+                    (public(response)["diagnostics"][:2],
+                     baseline_public["diagnostics"][:2]))
         if expected_valid is not None:
             require(response["success"] == expected_valid, case + ":validity",
                     response["diagnostics"][:3])
@@ -181,6 +189,7 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
                             f"      target: {target}\n", 1)
 
     def room_cases(size):
+        started = time.monotonic()
         project = root / f"rooms-{size}"
         assert invoke("--no-daemon", "project", "create",
                       project, "--name", "Dependency certification")["success"]
@@ -201,11 +210,14 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
         initial = validate(project)
         require(initial["success"], f"{size}:baseline", initial["diagnostics"][:3])
         parity(project, initial, f"{size}:baseline")
+        baseline_pub = public(initial)
         admission = initial["validationWork"].get("sessionAdmissions", 0)
         require(admission >= 1, f"{size}:initial-admission", admission)
+        exhaustive = size <= 4
         # Stable, unchanged warm responses must do no semantic work.
         mutation(project, f"{size}:unchanged", owners=[], contributions=[],
-                 max_yaml=0, max_global=0, max_spatial=0, max_admissions=admission)
+                 max_yaml=0, max_global=0, max_spatial=0, max_admissions=admission,
+                 check_parity=exhaustive, baseline_public=baseline_pub)
 
         entry.write_text(linked.replace("target: destination", "target: absent-room"))
         changed = mutation(project, f"{size}:rewire-to-missing", expected_valid=False,
@@ -221,7 +233,8 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
                  owners={"rooms/entry"}, contributions={"rooms/entry"},
                  invalidated={"rooms/entry"},
                  max_yaml=1, max_reads=3, max_spatial=1,
-                 max_admissions=admission)
+                 max_admissions=admission,
+                 check_parity=exhaustive, baseline_public=baseline_pub)
 
         # A deletion must affect the old target and its dependent entry,
         # without parsing any of the unrelated 499 Room YAML files.
@@ -231,69 +244,74 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
                  invalidated={"rooms/entry", "rooms/destination"},
                  max_yaml=4, max_reads=10, max_spatial=1,
                  max_admissions=admission)
-        mutation(project, f"{size}:unchanged-missing", expected_valid=False,
-                 owners=[], contributions=[], max_yaml=0, max_global=0,
-                 max_spatial=0, max_admissions=admission)
+        if exhaustive:
+            mutation(project, f"{size}:unchanged-missing", expected_valid=False,
+                     owners=[], contributions=[], max_yaml=0, max_global=0,
+                     max_spatial=0, max_admissions=admission)
         destination.write_text(template)
         mutation(project, f"{size}:restore-target", expected_valid=True,
                  owners={"rooms/destination"}, contributions={"rooms/entry", "rooms/destination"},
                  invalidated={"rooms/entry", "rooms/destination"},
                  max_yaml=4, max_reads=10, max_spatial=2,
-                 max_admissions=admission)
+                 max_admissions=admission,
+                 check_parity=exhaustive, baseline_public=baseline_pub)
 
-        moved = project / "records/rooms/renamed-destination.yaml"
-        moved.write_text(template.replace("id: destination", "id: renamed-destination", 1))
-        destination.unlink()
-        mutation(project, f"{size}:rename-target", expected_valid=False,
-                 owners={"rooms/renamed-destination"},
-                 contributions={"rooms/entry", "rooms/renamed-destination"},
-                 invalidated={"rooms/entry", "rooms/destination", "rooms/renamed-destination"},
-                 max_yaml=4, max_reads=10, max_admissions=admission)
-        moved.unlink()
-        destination.write_text(template)
-        mutation(project, f"{size}:undo-rename", expected_valid=True,
-                 owners={"rooms/destination"},
-                 contributions={"rooms/entry", "rooms/destination"},
-                 invalidated={"rooms/entry", "rooms/destination", "rooms/renamed-destination"},
-                 max_yaml=4, max_reads=10, max_admissions=admission)
+        if exhaustive:
+            moved = project / "records/rooms/renamed-destination.yaml"
+            moved.write_text(template.replace("id: destination", "id: renamed-destination", 1))
+            destination.unlink()
+            mutation(project, f"{size}:rename-target", expected_valid=False,
+                     owners={"rooms/renamed-destination"},
+                     contributions={"rooms/entry", "rooms/renamed-destination"},
+                     invalidated={"rooms/entry", "rooms/destination", "rooms/renamed-destination"},
+                     max_yaml=4, max_reads=10, max_admissions=admission)
+            moved.unlink()
+            destination.write_text(template)
+            mutation(project, f"{size}:undo-rename", expected_valid=True,
+                     owners={"rooms/destination"},
+                     contributions={"rooms/entry", "rooms/destination"},
+                     invalidated={"rooms/entry", "rooms/destination", "rooms/renamed-destination"},
+                     max_yaml=4, max_reads=10, max_admissions=admission)
 
-        # A malformed new physical source is a scoped, attributable diagnostic
-        # generation; it cannot discard the resident graph or force wholesale
-        # mutable admission. Repair must restore the same resident generation.
-        destination.write_text("id: [unterminated\n")
-        mutation(project, f"{size}:invalid-target-yaml", expected_valid=False,
-                 owners={"rooms/destination"},
-                 contributions={"rooms/entry"},
-                 max_yaml=4, max_reads=10, max_admissions=admission)
-        destination.write_text(template)
-        mutation(project, f"{size}:repair-target-yaml", expected_valid=True,
-                 owners={"rooms/destination"},
-                 contributions={"rooms/entry", "rooms/destination"},
-                 max_yaml=4, max_reads=10, max_admissions=admission)
+            # A malformed new physical source is a scoped, attributable diagnostic
+            # generation; it cannot discard the resident graph or force wholesale
+            # mutable admission. Repair must restore the same resident generation.
+            destination.write_text("id: [unterminated\n")
+            mutation(project, f"{size}:invalid-target-yaml", expected_valid=False,
+                     owners={"rooms/destination"},
+                     contributions={"rooms/entry"},
+                     max_yaml=4, max_reads=10, max_admissions=admission)
+            destination.write_text(template)
+            mutation(project, f"{size}:repair-target-yaml", expected_valid=True,
+                     owners={"rooms/destination"},
+                     contributions={"rooms/entry", "rooms/destination"},
+                     max_yaml=4, max_reads=10, max_admissions=admission)
 
-        # Simultaneous saved-file edits must both participate in the same
-        # observed generation, without reparsing unrelated owners.
-        destination.write_text(template.replace("label:", "label: Changed ", 1))
-        entry.write_text(linked.replace("target: destination", "target: absent-room"))
-        mutation(project, f"{size}:two-edits", expected_valid=False,
-                 owners={"rooms/destination", "rooms/entry"},
-                 max_yaml=2, max_reads=5, max_admissions=admission)
-        entry.write_text(linked)
-        destination.write_text(template)
-        mutation(project, f"{size}:two-edits-repair", expected_valid=True,
-                 max_yaml=2, max_reads=5, max_admissions=admission)
+            # Simultaneous saved-file edits must both participate in the same
+            # observed generation, without reparsing unrelated owners.
+            destination.write_text(template.replace("label:", "label: Changed ", 1))
+            entry.write_text(linked.replace("target: destination", "target: absent-room"))
+            mutation(project, f"{size}:two-edits", expected_valid=False,
+                     owners={"rooms/destination", "rooms/entry"},
+                     max_yaml=2, max_reads=5, max_admissions=admission)
+            entry.write_text(linked)
+            destination.write_text(template)
+            mutation(project, f"{size}:two-edits-repair", expected_valid=True,
+                     max_yaml=2, max_reads=5, max_admissions=admission)
 
         # Presentation metadata is not a spatial predicate, even when the
         # edited Room is the target of an unrelated Room's Exit.
         destination.write_text(template.replace("label:", "label: Presentation ", 1))
         mutation(project, f"{size}:label-only", expected_valid=True,
                  owners={"rooms/destination"}, max_spatial=0,
-                 max_admissions=admission)
+                 max_admissions=admission,
+                 check_parity=exhaustive, baseline_public=baseline_pub)
         destination.write_text(template)
         mutation(project, f"{size}:label-repair", expected_valid=True,
-                 max_spatial=0, max_admissions=admission)
+                 max_spatial=0, max_admissions=admission,
+                 check_parity=exhaustive, baseline_public=baseline_pub)
 
-        if size > 2:
+        if exhaustive and size > 2:
             # Two consumers of one target, with a further Room pointing to
             # one of those consumers. A missing destination invalidates the
             # two direct references, not every vertex in the reachable graph.
@@ -351,7 +369,8 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
                  max_yaml=3, max_admissions=admission)
         independent.unlink()
         mutation(project, f"{size}:delete-unreferenced", expected_valid=True,
-                 owners=set(), contributions=set(), max_yaml=3, max_admissions=admission)
+                 owners=set(), contributions=set(), max_yaml=3, max_admissions=admission,
+                 check_parity=exhaustive, baseline_public=baseline_pub)
         duplicate = project / "records/rooms/duplicate-room.yaml"
         duplicate.write_text(template)
         # An inadmissible duplicate identity is also an inspectable resident
@@ -361,15 +380,19 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
         duplicate.unlink()
         mutation(project, f"{size}:duplicate-repair", expected_valid=True,
                  max_yaml=3, max_admissions=admission)
-        print(f"COMPLETE room mutation fixture {size}", flush=True)
+        print(f"COMPLETE room mutation fixture {size} ({time.monotonic() - started:.2f}s)",
+              flush=True)
 
     def file_cases(spatial_only=False):
+        started = time.monotonic()
         project = root / "feature-lab"
         shutil.copytree(repo / "tests/projects/feature-lab", project,
                         ignore=shutil.ignore_patterns(".noveltea"))
         stop()
         initial = validate(project)
         require(initial["success"], "feature-lab:baseline", initial["diagnostics"][:3])
+        parity(project, initial, "feature-lab:baseline")
+        baseline_pub = public(initial)
         admission = initial["validationWork"].get("sessionAdmissions", 0)
         # An unrelated Material or Layout label must not evaluate any spatial
         # owner. Keep this independently selectable from physical source tests.
@@ -383,12 +406,15 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
             assert changed != source, relative
             path.write_text(changed)
             mutation(project, f"feature-lab:{family}-label", expected_valid=True,
-                     max_spatial=0, max_admissions=admission)
+                     max_spatial=0, max_admissions=admission,
+                     check_parity=False, baseline_public=baseline_pub)
             path.write_text(source)
             mutation(project, f"feature-lab:{family}-label-repair", expected_valid=True,
-                     max_spatial=0, max_admissions=admission)
+                     max_spatial=0, max_admissions=admission,
+                     check_parity=False, baseline_public=baseline_pub)
         if spatial_only:
-            print("COMPLETE Feature Lab spatial fixture", flush=True)
+            print(f"COMPLETE Feature Lab spatial fixture ({time.monotonic() - started:.2f}s)",
+                  flush=True)
             return
         # Pure text edits have source-owner impact but no reparse of YAML
         # records or Project-wide semantic invalidation.
@@ -416,10 +442,12 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
                      owners=set(), max_yaml=0,
                      max_reads=20 if name == "shader" else 12,
                      max_global=0, max_spatial=0, max_admissions=admission,
-                     shader_runs=expected_shader_runs)
+                     shader_runs=expected_shader_runs,
+                     check_parity=(name == "shader"), baseline_public=baseline_pub)
             path.write_text(old)
             mutation(project, f"feature-lab:{name}-repair", expected_valid=True,
-                     max_yaml=0, max_reads=12, max_admissions=admission)
+                     max_yaml=0, max_reads=12, max_admissions=admission,
+                     check_parity=False, baseline_public=baseline_pub)
 
         # An Asset-backed shared stylesheet is separately tracked from the
         # RML document that references it. CSS bytes cannot invalidate an
@@ -429,10 +457,12 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
         stylesheet.write_text(before_style + "\n/* shared CSS mutation */\n")
         mutation(project, "feature-lab:shared-rcss", expected_valid=True,
                  owners=set(), max_yaml=0, max_reads=12,
-                 max_global=0, max_spatial=0, max_admissions=admission)
+                 max_global=0, max_spatial=0, max_admissions=admission,
+                 check_parity=False, baseline_public=baseline_pub)
         stylesheet.write_text(before_style)
         mutation(project, "feature-lab:shared-rcss-repair", expected_valid=True,
-                 max_yaml=0, max_reads=12, max_admissions=admission)
+                 max_yaml=0, max_reads=12, max_admissions=admission,
+                 check_parity=False, baseline_public=baseline_pub)
 
         # The source recognizer admits static import(...) relationships. A
         # missing import may affect reference-management diagnostics, but
@@ -445,7 +475,8 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
                  max_admissions=admission)
         script.write_text(before_script)
         mutation(project, "feature-lab:lua-import-repair", expected_valid=True,
-                 max_yaml=0, max_reads=12, max_admissions=admission)
+                 max_yaml=0, max_reads=12, max_admissions=admission,
+                 check_parity=False, baseline_public=baseline_pub)
 
         # An unrelated binary Asset must revoke its physical-source stage,
         # without reparsing hundreds of record sources.
@@ -453,33 +484,18 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
         original = media.read_bytes()
         media.write_bytes(original + b"\x00")
         mutation(project, "feature-lab:asset-bytes", expected_valid=True,
-                 max_yaml=0, max_admissions=admission)
+                 max_yaml=0, max_admissions=admission,
+                 check_parity=False, baseline_public=baseline_pub)
         media.write_bytes(original)
         mutation(project, "feature-lab:asset-repair", expected_valid=True,
-                 max_yaml=0, max_admissions=admission)
+                 max_yaml=0, max_admissions=admission,
+                 check_parity=False, baseline_public=baseline_pub)
 
-        # A project-level input and localization/trait changes are allowed to
-        # widen only to their declared global consumers. Demand parity here;
-        # source-specific tests above demand small affected-work bounds.
-        for name, relative in (
-            ("project", "project.yaml"),
-            ("traits", "traits.yaml"),
-            ("messages", "i18n/messages.yaml"),
-            ("material", "records/materials/lab-invert.yaml"),
-        ):
-            path = project / relative
-            source = path.read_text()
-            path.write_text(source + "\n# dependency certification\n")
-            mutation(project, f"feature-lab:{name}-metadata",
-                     expected_valid=True)
-            path.write_text(source)
-            mutation(project, f"feature-lab:{name}-metadata-repair",
-                     expected_valid=True)
-
-        # Exercise actual semantic input changes, not only comment edits.
-        # These may have genuinely wider consumers than the text-only
-        # operations above; correctness and attribution take precedence.
-        for name, relative, old_text, new_text in (
+        # Exercise actual semantic input changes on project, localization and
+        # trait files. These may have genuinely wider consumers than the
+        # text-only operations above; correctness and cold parity take
+        # precedence.
+        semantic_cases = (
             ("entrypoint", "project.yaml",
              "id: feature-lab-home\ninventories:",
              "id: director-annex\ninventories:"),
@@ -491,22 +507,28 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
             ("trait-default", "traits.yaml",
              "defaultValue: trait-default\n",
              "defaultValue: changed-trait-default\n"),
-        ):
+        )
+        for index, (name, relative, old_text, new_text) in enumerate(semantic_cases):
             path = project / relative
             source = path.read_text()
             assert source.count(old_text) == 1, (name, old_text)
             path.write_text(source.replace(old_text, new_text, 1))
             mutation(project, f"feature-lab:{name}-changed", expected_valid=True)
             path.write_text(source)
-            mutation(project, f"feature-lab:{name}-restored", expected_valid=True)
-        print("COMPLETE Feature Lab source mutation fixture", flush=True)
+            mutation(project, f"feature-lab:{name}-restored", expected_valid=True,
+                     check_parity=(index == len(semantic_cases) - 1),
+                     baseline_public=baseline_pub)
+        print(f"COMPLETE Feature Lab source mutation fixture ({time.monotonic() - started:.2f}s)",
+              flush=True)
 
     selected = set(sys.argv[3:]) if len(sys.argv) > 3 else {
-        "2", "101", "501", "feature-lab"
+        "2", "4", "101", "501", "feature-lab"
     }
-    assert selected and selected <= {"2", "101", "501", "feature-lab", "feature-lab-spatial"}, selected
+    assert selected and selected <= {
+        "2", "4", "101", "501", "feature-lab", "feature-lab-spatial"
+    }, selected
     try:
-        for size in (2, 101, 501):
+        for size in (2, 4, 101, 501):
             if str(size) in selected:
                 room_cases(size)
         if "feature-lab" in selected:

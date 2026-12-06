@@ -223,8 +223,14 @@ with tempfile.TemporaryDirectory(prefix='nt-549-') as temporary:
         feature_local = invoke('--no-daemon', '--project', feature, *args)
         assert invoke('--project', feature, *args) == feature_local
         assert daemon_status()['projectSessions'] == 2
-        feature_copy = root / 'feature-lab'
-        shutil.copytree(feature, feature_copy, ignore=shutil.ignore_patterns('.noveltea'))
+        feature_copy = root / 'shader-project'
+        shutil.copytree(project, feature_copy, ignore=shutil.ignore_patterns('.noveltea'))
+        (feature_copy / 'records/materials').mkdir(parents=True, exist_ok=True)
+        (feature_copy / 'shaders').mkdir(parents=True, exist_ok=True)
+        shutil.copy2(feature / 'records/materials/lab-invert.yaml',
+                     feature_copy / 'records/materials/lab-invert.yaml')
+        shutil.copy2(feature / 'shaders/lab-invert.fs.sc',
+                     feature_copy / 'shaders/lab-invert.fs.sc')
         feature_shaders = invoke('--project', feature_copy, *shader_args, timeout=180)
         feature_local_shaders = invoke('--no-daemon', '--project', feature_copy,
                                        *shader_args, timeout=180)

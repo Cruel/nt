@@ -961,7 +961,16 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     # strict JSON response with the exact production diagnostics, and shared
     # shader requests must be compiled only once.
     shader_root = root / 'shader-invalid'
-    shutil.copytree(feature_lab, shader_root, ignore=shutil.ignore_patterns('.noveltea'))
+    shutil.copytree(created, shader_root, ignore=shutil.ignore_patterns('.noveltea'))
+    with (shader_root / 'project.yaml').open('a', encoding='utf-8') as manifest:
+        manifest.write('\nentrypoint:\n  kind: room\n  id: witness-room\n')
+    (shader_root / 'records/materials').mkdir(parents=True, exist_ok=True)
+    (shader_root / 'shaders').mkdir(parents=True, exist_ok=True)
+    for material_name in ('engine2d-draw-contract.yaml', 'lab-inherited.yaml', 'lab-strong.yaml'):
+        shutil.copy2(feature_lab / 'records/materials' / material_name,
+                     shader_root / 'records/materials' / material_name)
+    shutil.copy2(feature_lab / 'shaders/engine2d-draw-contract.fs.sc',
+                 shader_root / 'shaders/engine2d-draw-contract.fs.sc')
     shader_file = shader_root / 'shaders/engine2d-draw-contract.fs.sc'
     source_text = shader_file.read_text()
     assert 'uniform vec4 u_strength;' in source_text

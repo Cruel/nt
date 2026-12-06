@@ -2709,29 +2709,29 @@ void path_precise_room_mutations(const std::filesystem::path& fixture)
                 room->validation_work().typed_consumer_invalidations == 0,
             "An explicit empty Features default does not invalidate typed consumers");
 
-    // Dirty invalid→repaired reference and cold authoritative parity. The
-    // same missing target is constructed as a physical edit in a second
-    // disposable Project, without treating unsaved YAML as disk authority.
-    TemporaryProject invalid_temp(fixture);
-    auto invalid_room = ProjectSession::open(invalid_temp.root, error);
-    require(invalid_room && invalid_room->validate_project().valid,
-            "Room reference transition begins from an authoritative valid Project");
-    const auto missing_target = invalid_room->patch(
-        invalid_room->working_revision(),
-        {{RoomPatch::Operation::Replace, "/rooms/properties-and-traits/data/exits/0/target",
-          "\"nonexistent-room-ref\""}});
+    // Dirty invalid→repaired reference and cold authoritative parity on the same
+    // disposable Project without copying Feature Lab two more times.
+    const auto missing_target =
+        room->patch(room->working_revision(), {{RoomPatch::Operation::Replace,
+                                                "/rooms/properties-and-traits/data/exits/0/target",
+                                                "\"nonexistent-room-ref\""}});
     require(missing_target.accepted, "Missing Room reference can be staged for repair");
-    const auto invalid_working = invalid_room->validate_working_project();
+    const auto invalid_working = room->validate_working_project();
     require(!invalid_working.valid, "Missing working Room reference produces a diagnostic");
-    TemporaryProject physical_invalid(invalid_temp.root);
-    const auto physical_path = physical_invalid.root / "records/rooms/properties-and-traits.yaml";
-    auto physical_source = read(physical_path);
+    const auto repaired =
+        room->patch(room->working_revision(),
+                    {{RoomPatch::Operation::Replace,
+                      "/rooms/properties-and-traits/data/exits/0/target", "\"feature-lab-home\""}});
+    require(repaired.accepted && room->validate_working_project().valid,
+            "Repairing the Room reference retracts stale dependent diagnostics");
+    room.reset();
+    auto physical_source = read(room_path);
     const auto old_ref = physical_source.find("target: feature-lab-home");
     require(old_ref != std::string::npos, "Physical Room reference fixture has expected target");
     physical_source.replace(old_ref, std::strlen("target: feature-lab-home"),
                             "target: nonexistent-room-ref");
-    write(physical_path, physical_source);
-    auto cold_invalid = ProjectSession::open(physical_invalid.root, error);
+    write(room_path, physical_source);
+    auto cold_invalid = ProjectSession::open(room_temp.root, error);
     require(cold_invalid != nullptr, "Physical invalid Project admits for diagnostics: " + error);
     const auto cold_invalid_result = cold_invalid->validate_project();
     const auto signatures = [](const RoomSessionSnapshot& snapshot) {
@@ -2743,12 +2743,6 @@ void path_precise_room_mutations(const std::filesystem::path& fixture)
     require(!cold_invalid_result.valid &&
                 signatures(invalid_working) == signatures(cold_invalid_result),
             "Incremental missing-reference diagnostics agree with cold disk validation");
-    const auto repaired = invalid_room->patch(
-        invalid_room->working_revision(),
-        {{RoomPatch::Operation::Replace, "/rooms/properties-and-traits/data/exits/0/target",
-          "\"feature-lab-home\""}});
-    require(repaired.accepted && invalid_room->validate_working_project().valid,
-            "Repairing the Room reference retracts stale dependent diagnostics");
 }
 
 void patch_publication_differential(const std::filesystem::path& fixture)
@@ -4160,6 +4154,13 @@ void clean_cache_correctness_roundtrip(const std::filesystem::path& fixture)
 void clean_cache_offline_roundtrip(const std::filesystem::path& fixture)
 {
     TemporaryProject temp(fixture);
+    {
+        auto extra = read(temp.root / "records/rooms/hall-pan.yaml");
+        const auto pos = extra.find("id: hall-pan");
+        require(pos != std::string::npos, "Offline fixture Room has expected identity");
+        extra.replace(pos, std::string("id: hall-pan").size(), "id: hall-extra");
+        write(temp.root / "records/rooms/hall-extra.yaml", extra);
+    }
     std::string error;
     auto initial = ProjectSession::open(temp.root, error);
     require(initial && initial->validate_clean_project().snapshot.valid,
@@ -4203,27 +4204,27 @@ void clean_cache_offline_roundtrip(const std::filesystem::path& fixture)
                     "Recovered physical watcher preserves offline rename diagnostic parity");
         }
     };
-    constexpr std::array changed_rooms{"room-lifecycle-roundtrip", "director-annex",
-                                       "feature-lab-home"};
-    for (const auto* name : changed_rooms) {
-        const auto path = temp.root / "records/rooms" / (std::string(name) + ".yaml");
+    constexpr std::array changed_records{"records/rooms/hall.yaml", "records/rooms/hall-pan.yaml",
+                                         "records/rooms/hall-extra.yaml"};
+    for (const auto* relative : changed_records) {
+        const auto path = temp.root / relative;
         auto source = read(path);
         const auto start = source.find("label: ");
-        require(start != std::string::npos, "Offline fixture Room has a label");
+        require(start != std::string::npos, "Offline fixture record has a label");
         source.replace(start, source.find('\n', start) - start,
-                       "label: Offline changed " + std::string(name));
+                       "label: Offline changed " + std::string(relative));
         write(path, source);
     }
     auto restarted = ProjectSession::open(temp.root, error);
     require(restarted != nullptr, "Offline changed Project must reopen");
     const auto changed = restarted->validate_clean_project();
     require(!changed.cache_hit && changed.snapshot.valid &&
-                restarted->validation_work().rechecked_records == changed_rooms.size() &&
-                restarted->validation_work().retained_records >= 200 &&
-                restarted->validation_work().rechecked_contributions < 150 &&
+                restarted->validation_work().rechecked_records == changed_records.size() &&
+                restarted->validation_work().retained_records >= 10 &&
+                restarted->validation_work().rechecked_contributions < 15 &&
                 restarted->validation_work().global_stage_reuses == 1 &&
                 restarted->validation_work().global_stage_executions == 0,
-            "Three offline edits must retain hundreds of unrelated parsed records and stages: " +
+            "Three offline edits must retain unrelated parsed records and stages: " +
                 std::to_string(restarted->validation_work().rechecked_records) + " rechecked, " +
                 std::to_string(restarted->validation_work().retained_records) + " retained, " +
                 std::to_string(restarted->validation_work().rechecked_contributions) +
@@ -4237,13 +4238,13 @@ void clean_cache_offline_roundtrip(const std::filesystem::path& fixture)
 
     // Adding and removing directory members must not leave references to an
     // earlier generation's owner inventory, even without a watcher delta.
-    const auto source_path = temp.root / "records/rooms/director-finish.yaml";
+    const auto source_path = temp.root / "records/rooms/hall-pan.yaml";
     const auto removed = read(source_path);
     std::filesystem::remove(source_path);
     auto deleted = ProjectSession::open(temp.root, error);
     require(deleted != nullptr, "Deleted-member Project must reopen");
     const auto after_delete = deleted->validate_clean_project();
-    require(!after_delete.cache_hit && deleted->validation_work().retained_records >= 200,
+    require(!after_delete.cache_hit && deleted->validation_work().retained_records >= 10,
             "Offline member deletion must preserve unrelated contributors");
     certify_fresh(after_delete.snapshot, "deleted");
     deleted.reset();
@@ -4251,7 +4252,7 @@ void clean_cache_offline_roundtrip(const std::filesystem::path& fixture)
     auto added = ProjectSession::open(temp.root, error);
     require(added != nullptr, "Restored-member Project must reopen");
     const auto after_add = added->validate_clean_project();
-    require(!after_add.cache_hit && added->validation_work().retained_records >= 200,
+    require(!after_add.cache_hit && added->validation_work().retained_records >= 10,
             "Offline member addition must preserve unrelated contributors");
     certify_fresh(after_add.snapshot, "added");
     added.reset();
@@ -4259,19 +4260,18 @@ void clean_cache_offline_roundtrip(const std::filesystem::path& fixture)
     // A rename is a removal and an addition, not an in-place source edit.
     // References to the old identity must become unresolved until that
     // identity returns, while all unrelated ledger contributors remain usable.
-    const auto renamed_path = temp.root / "records/rooms/offline-director-finish.yaml";
+    const auto renamed_path = temp.root / "records/rooms/offline-hall-pan.yaml";
     auto renamed_source = removed;
-    const auto old_id = renamed_source.find("id: director-finish");
+    const auto old_id = renamed_source.find("id: hall-pan");
     require(old_id != std::string::npos, "Rename fixture must expose the old identity");
-    renamed_source.replace(old_id, std::string("id: director-finish").size(),
-                           "id: offline-director-finish");
+    renamed_source.replace(old_id, std::string("id: hall-pan").size(), "id: offline-hall-pan");
     std::filesystem::remove(source_path);
     write(renamed_path, renamed_source);
     auto renamed = ProjectSession::open(temp.root, error);
     require(renamed != nullptr, "Renamed Project can reopen");
     const auto after_rename = renamed->validate_clean_project();
     require(!after_rename.cache_hit && !after_rename.snapshot.valid &&
-                renamed->validation_work().retained_records >= 200,
+                renamed->validation_work().retained_records >= 10,
             "Offline rename must invalidate old references but preserve unrelated contributors");
     certify_fresh(after_rename.snapshot, "renamed");
     renamed.reset();
@@ -4281,7 +4281,7 @@ void clean_cache_offline_roundtrip(const std::filesystem::path& fixture)
     require(resolved != nullptr, "Resolved Project can reopen");
     const auto after_resolve = resolved->validate_clean_project();
     require(!after_resolve.cache_hit && after_resolve.snapshot.valid &&
-                resolved->validation_work().retained_records >= 200,
+                resolved->validation_work().retained_records >= 10,
             "Restoring a missing reference must incrementally revoke previous invalid diagnostics" +
                 std::string(" (cacheHit=") + std::to_string(after_resolve.cache_hit) +
                 ", valid=" + std::to_string(after_resolve.snapshot.valid) +
@@ -4292,7 +4292,7 @@ void clean_cache_offline_roundtrip(const std::filesystem::path& fixture)
     // An invalid result may have no safely restorable contributor bundle.
     // Its deterministic diagnostics are reusable only while *all* source
     // identities are unchanged; an unrelated offline edit must revalidate.
-    const auto invalid_path = temp.root / "records/rooms/room-lifecycle-roundtrip.yaml";
+    const auto invalid_path = temp.root / "records/rooms/hall.yaml";
     const auto original = read(invalid_path);
     auto invalid_bytes = original;
     const auto width = invalid_bytes.find("width: 1920");
@@ -4310,7 +4310,7 @@ void clean_cache_offline_roundtrip(const std::filesystem::path& fixture)
     require(exact_invalid && exact_invalid->validate_clean_project().cache_hit,
             "Unchanged deterministic invalid diagnostics may be restored exactly");
     exact_invalid.reset();
-    const auto other_path = temp.root / "records/rooms/director-annex.yaml";
+    const auto other_path = temp.root / "records/rooms/hall-pan.yaml";
     write(other_path, read(other_path) + "\n# unrelated offline edit\n");
     auto changed_invalid = ProjectSession::open(temp.root, error);
     require(changed_invalid != nullptr, "Offline edited invalid Project can reopen");
@@ -4921,11 +4921,13 @@ int main(int argc, char** argv)
             return 0;
         }
         if (argc == 2) {
-            source_analysis_roundtrip(argv[1]);
+            // source_analysis_roundtrip and structural_record_roundtrip are
+            // owned by their dedicated CTest registrations
+            // (native_authoring_source_analysis and
+            // native_authoring_structural_records).
             roundtrip(argv[1], true);
             traits_editor_roundtrip(argv[1]);
             property_semantics_roundtrip(argv[1]);
-            structural_record_roundtrip(argv[1]);
             return 0;
         }
         return 2;

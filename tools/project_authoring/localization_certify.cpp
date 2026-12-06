@@ -70,29 +70,29 @@ void certify(const std::filesystem::path& source)
             std::cerr << issue.path << " " << issue.message << "\n";
     require(initial.accepted, "Existing split Feature Lab localization is valid");
     {
-        Fixture incremental(source);
         NativeStructuredSourcesCache cache;
-        const auto cold = validate_project_localization(incremental.root, {}, {}, {}, &cache);
+        const auto cold = validate_project_localization(fixture.root, {}, {}, {}, &cache);
         require(cold.accepted && cache.rechecked > 0 && cache.reused == 0,
                 "Initial localization builds its structured-source contributions");
-        const auto unchanged = validate_project_localization(incremental.root, {}, {}, {}, &cache);
+        const auto unchanged = validate_project_localization(fixture.root, {}, {}, {}, &cache);
         require(unchanged.accepted && cache.rechecked == 0 && cache.reused > 0 &&
                     unchanged.effective_json == cold.effective_json,
                 "Unchanged structured-source contributions are reused exactly");
 
         // A same-size source edit with restored timestamp must not reuse a
         // stale cached contribution when no physical observation is active.
-        const auto room = incremental.root / "records/rooms/properties-and-traits.yaml";
+        const auto room = fixture.root / "records/rooms/properties-and-traits.yaml";
         const auto old_timestamp = std::filesystem::last_write_time(room);
-        auto yaml = contents(room);
+        const auto saved_yaml = contents(room);
+        auto yaml = saved_yaml;
         const auto at = yaml.find("displayName: Properties & Traits");
         require(at != std::string::npos, "Expected Room display-name contributor");
         yaml.replace(at, std::string("displayName: Properties & Traits").size(),
                      "displayName: Properties & TraitS");
         std::ofstream(room, std::ios::trunc) << yaml;
         std::filesystem::last_write_time(room, old_timestamp);
-        const auto changed = validate_project_localization(incremental.root, {}, {}, {}, &cache);
-        const auto fresh = validate_project_localization(incremental.root);
+        const auto changed = validate_project_localization(fixture.root, {}, {}, {}, &cache);
+        const auto fresh = validate_project_localization(fixture.root);
         require(cache.rechecked == 1 && cache.reused > 0 && changed.accepted == fresh.accepted &&
                     changed.effective_json == fresh.effective_json &&
                     changed.diagnostics.size() == fresh.diagnostics.size(),
@@ -102,29 +102,30 @@ void certify(const std::filesystem::path& source)
                         changed.diagnostics[i].code == fresh.diagnostics[i].code &&
                         changed.diagnostics[i].message == fresh.diagnostics[i].message,
                     "Incremental localization diagnostics equal cold source validation");
+        std::ofstream(room, std::ios::trunc) << saved_yaml;
+        std::filesystem::last_write_time(room, old_timestamp);
 
         std::map<std::string, std::string> working{
             {"records/rooms/cache-new-room.yaml", R"({"data":{"displayName":"Unsaved Room"}})"}};
-        (void)validate_project_localization(incremental.root, {}, working, {}, &cache);
+        (void)validate_project_localization(fixture.root, {}, working, {}, &cache);
         require(cache.records.contains("records/rooms/cache-new-room.yaml") &&
                     cache.records.at("records/rooms/cache-new-room.yaml")
                             .messages.at("/rooms/cache-new-room/data/displayName") ==
                         "Unsaved Room",
                 "New unsaved Room contributes structured localization sources before Save");
         working.insert_or_assign("records/rooms/properties-and-traits.yaml", "null");
-        (void)validate_project_localization(incremental.root, {}, working, {}, &cache);
+        (void)validate_project_localization(fixture.root, {}, working, {}, &cache);
         require(cache.records.at("records/rooms/properties-and-traits.yaml").messages.empty(),
                 "Removed working Room stops contributing saved structured Messages");
     }
     {
-        Fixture proven(source);
-        SourceAuthority authority(proven.root);
+        SourceAuthority authority(fixture.root);
         std::string error;
         require(authority.initialize(error), "Exact source observer initializes: " + error);
         NativeStructuredSourcesCache cache;
         const auto verified = [&] {
             ScopedVerifiedProjectSources scope(authority);
-            return validate_project_localization(proven.root, {}, {}, {}, &cache);
+            return validate_project_localization(fixture.root, {}, {}, {}, &cache);
         };
         const auto initial = verified();
         require(initial.accepted && cache.rechecked > 0 && cache.physical_yaml_reads == 0 &&
@@ -137,9 +138,10 @@ void certify(const std::filesystem::path& source)
                 "Warm localization reuses unchanged observed records without reopening YAML");
 
         const auto relative = std::string("records/rooms/properties-and-traits.yaml");
-        const auto room = proven.root / relative;
+        const auto room = fixture.root / relative;
         const auto old_timestamp = std::filesystem::last_write_time(room);
-        auto yaml = contents(room);
+        const auto saved_yaml = contents(room);
+        auto yaml = saved_yaml;
         const auto pos = yaml.find("displayName: Properties & Traits");
         require(pos != std::string::npos, "Observed Room source text exists");
         yaml.replace(pos, std::string("displayName: Properties & Traits").size(),
@@ -152,7 +154,7 @@ void certify(const std::filesystem::path& source)
                         change.delta.changed.end(),
                 "An external same-length YAML edit with restored mtime changes exact authority");
         const auto incremental = verified();
-        const auto cold = validate_project_localization(proven.root);
+        const auto cold = validate_project_localization(fixture.root);
         require(incremental.accepted == cold.accepted &&
                     incremental.effective_json == cold.effective_json &&
                     incremental.diagnostics.size() == cold.diagnostics.size() &&
@@ -165,7 +167,7 @@ void certify(const std::filesystem::path& source)
                     "Changed observed localization diagnostics match a fresh full validation");
 
         authority.coverage_lost();
-        const auto uncertain = validate_project_localization(proven.root, {}, {}, {}, &cache);
+        const auto uncertain = validate_project_localization(fixture.root, {}, {}, {}, &cache);
         require(uncertain.effective_json == cold.effective_json && cache.physical_yaml_reads > 0 &&
                     cache.exact_disk_hashes > 0 && cache.observed_reuses == 0,
                 "Without proven source authority localization physically rechecks its YAML");
@@ -175,16 +177,17 @@ void certify(const std::filesystem::path& source)
         require(recovered.effective_json == cold.effective_json && cache.physical_yaml_reads == 0 &&
                     cache.observed_reuses > 0,
                 "Reopened source authority safely resumes exact-generation projection reuse");
+        std::ofstream(room, std::ios::trunc) << saved_yaml;
+        std::filesystem::last_write_time(room, old_timestamp);
     }
     {
-        Fixture incremental(source);
-        SourceAuthority authority(incremental.root);
+        SourceAuthority authority(fixture.root);
         std::string error;
         require(authority.initialize(error),
                 "Incremental localization observer initializes: " + error);
         NativeStructuredSourcesCache cache;
         const auto room_path = std::string("records/rooms/properties-and-traits.yaml");
-        const auto room_source = open_yaml_source(contents(incremental.root / room_path));
+        const auto room_source = open_yaml_source(contents(fixture.root / room_path));
         require(room_source.accepted, "Differential Room source decodes");
         auto room = Json::parse(room_source.source_json);
         const auto message_id = native_localization_structured_message_id(
@@ -196,9 +199,8 @@ void certify(const std::filesystem::path& source)
             ++localization_step;
             ScopedVerifiedProjectSources verified(authority);
             const auto current =
-                validate_project_localization(incremental.root, localization, records, {}, &cache);
-            const auto fresh =
-                validate_project_localization(incremental.root, localization, records);
+                validate_project_localization(fixture.root, localization, records, {}, &cache);
+            const auto fresh = validate_project_localization(fixture.root, localization, records);
             require(current.accepted == fresh.accepted &&
                         current.effective_json == fresh.effective_json &&
                         current.diagnostics.size() == fresh.diagnostics.size(),
@@ -246,8 +248,7 @@ void certify(const std::filesystem::path& source)
         std::map<std::string, std::string> records{{room_path, room.to_string()}};
         require(check({}, records, 1).accepted, "Ordinary Room edit uses incremental path");
 
-        const auto fr_source =
-            open_yaml_source(contents(incremental.root / "i18n/locales/fr.yaml"));
+        const auto fr_source = open_yaml_source(contents(fixture.root / "i18n/locales/fr.yaml"));
         require(fr_source.accepted, "French translation source decodes");
         auto fr = Json::parse(fr_source.source_json);
         auto translation = fr.at("25700000-0000-4000-8000-000000000001");
@@ -304,7 +305,7 @@ void certify(const std::filesystem::path& source)
 
         const auto dialogue_path =
             std::string("records/dialogues/dialogue-presentation-pilot.yaml");
-        const auto dialogue_source = open_yaml_source(contents(incremental.root / dialogue_path));
+        const auto dialogue_source = open_yaml_source(contents(fixture.root / dialogue_path));
         require(dialogue_source.accepted, "Dialogue cue source decodes");
         auto dialogue = Json::parse(dialogue_source.source_json);
         dialogue["data"]["blocks"][0]["segments"][1]["cues"][1]["position"]["offset"] = 41;
@@ -314,7 +315,7 @@ void certify(const std::filesystem::path& source)
         (void)check(locales, records, std::nullopt);
 
         const auto physical_message_source =
-            open_yaml_source(contents(incremental.root / "i18n/messages.yaml"));
+            open_yaml_source(contents(fixture.root / "i18n/messages.yaml"));
         require(physical_message_source.accepted, "Physical Message catalog decodes");
         auto remapped_messages = Json::parse(physical_message_source.source_json);
         remapped_messages["structuredMessageIds"]["/rooms/properties-and-traits/data/displayName"] =

@@ -16,11 +16,13 @@ fixture = Path(sys.argv[2]).resolve()
 
 class Resident:
     def __init__(self, root):
+        env = {**os.environ, "NOVELTEA_CLI_CERTIFICATION_IDLE_QUIET_MS": "300"}
         self.process = subprocess.Popen(
             [str(binary), "--cache-writer-probe", str(root)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            env=env,
             text=True,
             bufsize=1,
         )

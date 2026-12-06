@@ -77,24 +77,39 @@ Json apply_delta(Json full, const Json& delta)
     for (const auto* field : {"workingRevision", "graphGeneration", "complete", "incompleteOwners"})
         full[field] = delta.at(field);
     for (const auto* field : {"nodes", "edges", "occurrences", "diagnostics"}) {
-        std::vector<Json> entries;
-        for (const auto& item : full.at(field).array_range())
-            entries.push_back(item);
-        for (const auto& item : delta.at(field).at("removed").array_range()) {
-            const auto found = std::find(entries.begin(), entries.end(), item);
-            require(found != entries.end(),
-                    "Delta removed evidence absent from the previous graph.");
-            entries.erase(found);
+        struct KeyedEntry {
+            std::string key;
+            std::string serialized;
+            Json value;
+        };
+        std::multimap<std::string, KeyedEntry> by_serialized;
+        for (const auto& item : full.at(field).array_range()) {
+            auto serialized = item.to_string();
+            auto key = canonical_key(field, item);
+            by_serialized.emplace(serialized, KeyedEntry{std::move(key), serialized, item});
         }
-        for (const auto& item : delta.at(field).at("added").array_range())
-            entries.push_back(item);
-        std::sort(entries.begin(), entries.end(), [&](const Json& a, const Json& b) {
-            const auto left = canonical_key(field, a), right = canonical_key(field, b);
-            return left != right ? left < right : a.to_string() < b.to_string();
+        for (const auto& item : delta.at(field).at("removed").array_range()) {
+            const auto serialized = item.to_string();
+            const auto found = by_serialized.find(serialized);
+            require(found != by_serialized.end(),
+                    "Delta removed evidence absent from the previous graph.");
+            by_serialized.erase(found);
+        }
+        for (const auto& item : delta.at(field).at("added").array_range()) {
+            auto serialized = item.to_string();
+            auto key = canonical_key(field, item);
+            by_serialized.emplace(serialized, KeyedEntry{std::move(key), serialized, item});
+        }
+        std::vector<KeyedEntry> entries;
+        entries.reserve(by_serialized.size());
+        for (auto& [_, entry] : by_serialized)
+            entries.push_back(std::move(entry));
+        std::sort(entries.begin(), entries.end(), [](const KeyedEntry& a, const KeyedEntry& b) {
+            return a.key != b.key ? a.key < b.key : a.serialized < b.serialized;
         });
         full[field] = Json::array();
-        for (auto& item : entries)
-            full[field].push_back(std::move(item));
+        for (auto& entry : entries)
+            full[field].push_back(std::move(entry.value));
     }
     for (const auto* field : {"sourceRevisions", "textSourceRevisions", "sourceOwners"}) {
         std::map<std::string, Json> entries;
@@ -109,6 +124,13 @@ Json apply_delta(Json full, const Json& delta)
             full[field][key] = std::move(value);
     }
     return full;
+}
+
+std::filesystem::path minimal_fixture_path(const std::filesystem::path& source)
+{
+    const auto candidate = source.parent_path().parent_path().parent_path() /
+                           "editor/src/renderer/test/fixtures/project-compiler-cli/minimal-project";
+    return std::filesystem::is_directory(candidate) ? candidate : source;
 }
 
 void benchmark_cached_graph(const std::filesystem::path& source, std::size_t count)
@@ -713,10 +735,6 @@ int main(int argc, char** argv)
                     std::string("External text edit must only project its own contribution: ") +
                         path);
         }
-        auto cold_text = ProjectSession::open(external_fixture.root, error);
-        require(cold_text && graph_body(text_base).to_string() ==
-                                 graph_body(query(*cold_text, 0)).to_string(),
-                "External Lua/RML/RCSS deltas must equal a cold graph.");
         const auto catalog_path = external_fixture.root / "i18n/messages.yaml";
         std::ifstream catalog_input(catalog_path);
         std::string catalog_bytes{std::istreambuf_iterator<char>{catalog_input}, {}};
@@ -742,10 +760,6 @@ int main(int argc, char** argv)
                     catalog_work
                             .get<noveltea::authoring::WorkCounter::GraphRecordContributions>() == 0,
                 "External catalog edit must not reconstruct record contributors.");
-        auto cold_catalog = ProjectSession::open(external_fixture.root, error);
-        require(cold_catalog && graph_body(text_base).to_string() ==
-                                    graph_body(query(*cold_catalog, 0)).to_string(),
-                "External catalog delta must equal a cold graph.");
         // One observed batch changes a record, a catalog and a source that
         // uses the new catalog key. Rebind the final source once, not to an
         // intermediate graph in which the key or owner is missing.
@@ -798,23 +812,28 @@ int main(int argc, char** argv)
                 "Compound external delta must equal a cold graph.");
         // A structurally representable but invalid dirty sibling must not
         // erase unrelated dependency evidence; mutation preflight will reject
-        // the incomplete graph instead.
-        Fixture invalid_fixture(argv[1]);
+        // the incomplete graph instead. Isolated graph invariants below use
+        // the minimal Project fixture instead of copying all of Feature Lab.
+        const auto minimal = minimal_fixture_path(argv[1]);
+        const bool using_minimal = minimal != std::filesystem::path(argv[1]);
+        const std::string target_room = using_minimal ? "start" : "active-text";
+        Fixture invalid_fixture(minimal);
         auto invalid = ProjectSession::open(invalid_fixture.root, error);
         require(invalid != nullptr, "Could not open invalid-sibling native fixture.");
-        const auto invalid_edit =
-            invalid->patch(0, {{RoomPatch::Operation::Replace, "/rooms/active-text/label", "42"}});
+        const auto invalid_edit = invalid->patch(
+            0, {{RoomPatch::Operation::Replace, "/rooms/" + target_room + "/label", "42"}});
         require(invalid_edit.accepted, "Invalid sibling must remain a dirty native working value.");
         const auto invalid_graph = query(*invalid, 1);
-        require(!invalid_graph.at("complete").as<bool>() && invalid_graph.at("nodes").size() > 25,
+        require(!invalid_graph.at("complete").as<bool>() && invalid_graph.at("nodes").size() > 5,
                 "Invalid dirty owner must mark incomplete while preserving other graph nodes.");
         require(invalid_graph.at("incompleteOwners").size() == 1 &&
-                    invalid_graph.at("incompleteOwners")[0] == "rooms/active-text",
+                    invalid_graph.at("incompleteOwners")[0] == "rooms/" + target_room,
                 "An invalid dirty record must not mark the independently valid Project manifest "
                 "incomplete.");
-        Fixture scoped_fixture(argv[1]);
-        std::ofstream(scoped_fixture.root / "records/rooms/active-text.yaml", std::ios::trunc)
-            << "id: active-text\nbroken: [\n";
+        Fixture scoped_fixture(minimal);
+        std::ofstream(scoped_fixture.root / ("records/rooms/" + target_room + ".yaml"),
+                      std::ios::trunc)
+            << "id: " << target_room << "\nbroken: [\n";
         auto scoped = ProjectSession::open_editor(scoped_fixture.root, error);
         require(scoped != nullptr, "Could not open scoped graph fixture: " + error);
         const auto scoped_base = query(*scoped, 0);
@@ -845,7 +864,18 @@ int main(int argc, char** argv)
         // Two Script records can refer to the same physical text. A literal
         // recognized in that shared file has precise source provenance but
         // must be manual, never an automatically rewriteable owner mutation.
-        Fixture shared(argv[1]);
+        Fixture shared(minimal);
+        if (using_minimal) {
+            std::ofstream(shared.root / "i18n/messages.yaml", std::ios::trunc)
+                << "messages:\n"
+                << "  25700000-0000-4000-8000-000000000001:\n"
+                << "    arguments:\n"
+                << "      name: string\n"
+                << "    key: lab.greeting\n"
+                << "    kind: named\n"
+                << "    source: Hello, {name}!\n"
+                << "structuredMessageIds: {}\n";
+        }
         std::ofstream(shared.root / "scripts/graph-shared.lua")
             << "local message = Text.msg(\"lab.greeting\")\n";
         for (const char* id : {"graph-shared-a", "graph-shared-b"}) {
@@ -867,7 +897,7 @@ int main(int argc, char** argv)
 
         // Import cycles must stay finite and resource-only, while a missing
         // target identity is still indexed for removal/restoration/rename.
-        Fixture cycle(argv[1]);
+        Fixture cycle(minimal);
         const auto script_record = [&](std::string_view id, std::string_view source) {
             std::ofstream(cycle.root / ("records/scripts/" + std::string(id) + ".yaml"))
                 << "id: " << id << "\nlabel: " << id

@@ -77,13 +77,13 @@ def run_local(build, tier, parallel, list_only=False, junit=None):
           f"additional regression={counts['regression']}, "
           f"optimized certification={counts['certification']}. "
           f"Selected {len(indices)} for {tier}.", flush=True)
-    # Preserve the exact CTest registration selection and its fixtures,
-    # resource locks and RUN_SERIAL properties. CI sharding is unchanged.
-    # Public CLI integration tests have the existing CI one-worker contract.
-    # Keep their process/global-state interactions separate from the native
-    # component pool; do not infer safe concurrency from the CPU count.
-    native = [i for i in indices if not re.search(CLI, tests[i - 1]["name"])]
-    cli = [i for i in indices if re.search(CLI, tests[i - 1]["name"])]
+    # Stateless --no-daemon CLI tests isolate their own temp dirs and config roots,
+    # while daemon/broker CLI tests remain serial (jobs=1). CI sharding is unchanged.
+    local_serial_cli = lambda name: re.search(CLI, name) and not re.fullmatch(
+        r"native_cli_(narrative(_git)?|comfyui(_run)?|cold_runtime|repair_project)", name
+    )
+    native = [i for i in indices if not local_serial_cli(tests[i - 1]["name"])]
+    cli = [i for i in indices if local_serial_cli(tests[i - 1]["name"])]
     groups = [(label, group, jobs) for label, group, jobs in
               (("native", native, parallel), ("cli", cli, 1)) if group]
     for label, group, jobs in groups:

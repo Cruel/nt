@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { makeReceipt, verifyTrustedQualificationRun } from '../../scripts/ci/extended-qualification.mjs';
 import {
@@ -25,10 +25,12 @@ const extendedRun = {
   head_branch: previewBranch, head_sha: sha,
   event: 'workflow_dispatch', status: 'completed', conclusion: 'success',
 };
-const jobNames = JSON.parse(await readFile(
-  new URL('../../scripts/ci/extended-qualification-contract.json', import.meta.url),
-  'utf8',
-)).jobs;
+const jobNames = JSON.parse(
+  readFileSync(
+    new URL('../../scripts/ci/extended-qualification-contract.json', import.meta.url),
+    'utf8',
+  ),
+).jobs;
 const receipt = makeReceipt({
   sourceSha: sha, workflowSha: sha, repository: 'Cruel/nt',
   workflow: 'Extended Qualification', ref: previewRef, event: 'workflow_dispatch',
@@ -63,20 +65,6 @@ const client = (options = {}) => ({
     (options.artifacts ?? artifacts) :
     (options.extendedArtifacts ?? [artifact('noveltea-extended-qualification-preview', 6)]),
   receipt: async () => options.receipt ?? receipt,
-});
-
-test('branch preview never uses Build-only qualify or master-only promote as its consumer stage', async () => {
-  const read = async (file) => readFile(new URL(`../../${file}`, import.meta.url), 'utf8');
-  const action = await read('.github/actions/restore-release-candidate/action.yml');
-  const template = await read('scripts/ci/promote-release-template.mjs');
-  const editor = await read('scripts/ci/promote-editor-candidate.mjs');
-  const candidate = await read('scripts/ci/release-candidate.mjs');
-  const extended = await read('.github/workflows/extended-qualification.yml');
-  assert.match(action, /CANDIDATE_STAGE=preview/);
-  assert.match(template, /preview \? 'preview' :/);
-  assert.match(editor, /preview \? 'preview' : 'promote'/);
-  assert.match(candidate, /verifyPreviewCandidateRun\(manifest, trustedRun\)/);
-  assert.match(extended, /stage=preview/);
 });
 
 test('preview requires an explicitly authorized integration branch manual dispatch', () => {

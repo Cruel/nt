@@ -18,29 +18,31 @@ if(NOT cache_text MATCHES
 endif()
 
 file(READ "${BINARY_DIR}/compile_commands.json" compile_commands_json)
-string(JSON command_count LENGTH "${compile_commands_json}")
-math(EXPR last_command "${command_count} - 1")
+
+string(REGEX MATCHALL "\"file\": \"[^\"]*/engine/src/core/editor_asset_profiler_service\\.cpp\""
+    profiler_source_matches "${compile_commands_json}")
+list(LENGTH profiler_source_matches profiler_source_count)
+
+string(REGEX MATCHALL "\"file\": \"[^\"]*/engine/src/core/editor_asset_profiler_json\\.cpp\""
+    profiler_json_matches "${compile_commands_json}")
+list(LENGTH profiler_json_matches profiler_json_source_count)
+
+string(REGEX MATCHALL
+    "\"file\": \"[^\"]*/engine/src/render/bgfx/editor_asset_profiler_renderer_memory\\.cpp\""
+    renderer_adapter_matches "${compile_commands_json}")
+list(LENGTH renderer_adapter_matches renderer_adapter_source_count)
 
 set(engine_definition_verified FALSE)
-set(profiler_source_count 0)
-set(profiler_json_source_count 0)
-set(renderer_adapter_source_count 0)
-
-foreach(index RANGE 0 ${last_command})
-    string(JSON source_file GET "${compile_commands_json}" ${index} file)
-    string(JSON command GET "${compile_commands_json}" ${index} command)
-
-    if(source_file MATCHES "/engine/src/core/editor_asset_profiler_service\\.cpp$")
-        math(EXPR profiler_source_count "${profiler_source_count} + 1")
-    endif()
-    if(source_file MATCHES "/engine/src/core/editor_asset_profiler_json\\.cpp$")
-        math(EXPR profiler_json_source_count "${profiler_json_source_count} + 1")
-    endif()
-    if(source_file MATCHES
-            "/engine/src/render/bgfx/editor_asset_profiler_renderer_memory\\.cpp$")
-        math(EXPR renderer_adapter_source_count "${renderer_adapter_source_count} + 1")
-    endif()
-
+string(FIND "${compile_commands_json}" "/engine/src/engine.cpp\"" engine_file_pos)
+if(NOT engine_file_pos EQUAL -1)
+    string(SUBSTRING "${compile_commands_json}" 0 ${engine_file_pos} prefix_text)
+    string(FIND "${prefix_text}" "{" entry_start REVERSE)
+    string(SUBSTRING "${compile_commands_json}" ${entry_start} -1 tail_text)
+    string(FIND "${tail_text}" "}" entry_end)
+    math(EXPR entry_len "${entry_end} + 1")
+    string(SUBSTRING "${tail_text}" 0 ${entry_len} engine_entry_json)
+    string(JSON source_file GET "${engine_entry_json}" file)
+    string(JSON command GET "${engine_entry_json}" command)
     if(source_file MATCHES "/engine/src/engine\\.cpp$")
         if(NOT command MATCHES
                 "NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER=${expected_numeric}([ \"]|$)")
@@ -49,8 +51,7 @@ foreach(index RANGE 0 ${last_command})
         endif()
         set(engine_definition_verified TRUE)
     endif()
-
-endforeach()
+endif()
 
 if(NOT engine_definition_verified)
     message(FATAL_ERROR "Could not find engine/src/engine.cpp in compile_commands.json")

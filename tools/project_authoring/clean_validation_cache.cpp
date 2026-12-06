@@ -79,6 +79,17 @@ void trace_clean_cache_read(const char* checkpoint) noexcept
         std::fprintf(stderr, "[native-clean-cache] %s\n", checkpoint);
 }
 
+std::chrono::steady_clock::duration cache_quiet_window() noexcept
+{
+    if (const char* override_ms = std::getenv("NOVELTEA_CLI_CERTIFICATION_IDLE_QUIET_MS")) {
+        char* end = nullptr;
+        const auto parsed = std::strtoull(override_ms, &end, 10);
+        if (end != override_ms && *end == '\0' && parsed >= 50 && parsed <= 5000)
+            return std::chrono::milliseconds(parsed);
+    }
+    return std::chrono::seconds(5);
+}
+
 std::string cache_project_root(const fs::path& root)
 {
     const auto canonical = fs::canonical(root);
@@ -631,7 +642,7 @@ bool ProjectSession::acquire_cache_lease_if_due()
     const auto now = std::chrono::steady_clock::now();
     if (now < cache_next_lease_attempt_)
         return false;
-    cache_next_lease_attempt_ = now + std::chrono::seconds(5);
+    cache_next_lease_attempt_ = now + cache_quiet_window();
     auto candidate = std::make_unique<CacheLease>();
     if (!candidate->acquire(root_))
         return false;
@@ -650,7 +661,7 @@ void ProjectSession::initialize_cache_lease()
 void ProjectSession::note_disk_cache_change()
 {
     cache_maintenance_pending_ = true;
-    cache_quiet_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    cache_quiet_until_ = std::chrono::steady_clock::now() + cache_quiet_window();
     cache_next_maintenance_attempt_ = {};
     cache_stage_revisions_.reset();
     cache_stage_json_.clear();
@@ -662,7 +673,8 @@ void ProjectSession::enable_resident_cache_maintenance()
     resident_cache_maintenance_ = true;
     cache_maintenance_pending_ = true;
     const auto now = std::chrono::steady_clock::now();
-    // An owner taking over a quiet Project need not wait a second five-second
+    const auto quiet_window = cache_quiet_window();
+    // An owner taking over a quiet Project need not wait a second quiet
     // window. Any untrusted clock or more recent source conservatively delays.
     cache_quiet_until_ = now;
     if (!owns_clean_cache_lease())
@@ -674,8 +686,8 @@ void ProjectSession::enable_resident_cache_maintenance()
                 (void)revision;
                 const auto modified = fs::last_write_time(root_ / path);
                 const auto age = file_now - modified;
-                if (age < std::chrono::seconds(5)) {
-                    const auto remaining = std::chrono::seconds(5) - age;
+                if (age < quiet_window) {
+                    const auto remaining = quiet_window - age;
                     cache_quiet_until_ = std::max(
                         cache_quiet_until_,
                         now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
@@ -683,7 +695,7 @@ void ProjectSession::enable_resident_cache_maintenance()
                 }
             }
         } catch (...) {
-            cache_quiet_until_ = now + std::chrono::seconds(5);
+            cache_quiet_until_ = now + quiet_window;
         }
     }
 }
@@ -717,15 +729,13 @@ bool ProjectSession::maintain_clean_cache(bool shutdown, bool already_observed)
     } catch (...) {
         cache_maintenance_active_ = false;
         cache_maintenance_shutdown_ = false;
-        cache_next_maintenance_attempt_ =
-            std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        cache_next_maintenance_attempt_ = std::chrono::steady_clock::now() + cache_quiet_window();
         return false; // Cached results are optional; retry on a later idle tick.
     }
     cache_maintenance_active_ = false;
     cache_maintenance_shutdown_ = false;
     if (cache_maintenance_pending_)
-        cache_next_maintenance_attempt_ =
-            std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        cache_next_maintenance_attempt_ = std::chrono::steady_clock::now() + cache_quiet_window();
     return !shutdown && !cache_maintenance_pending_;
 }
 

@@ -362,7 +362,7 @@ if(BUILD_TESTING)
     add_test(NAME native_authoring_clean_cache_correctness COMMAND noveltea-project-session-certify
         --clean-cache-correctness "${NOVELTEA_AUTHORING_SMALL_PROJECT}")
     add_test(NAME native_authoring_clean_cache_offline COMMAND noveltea-project-session-certify
-        --clean-cache-offline "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
+        --clean-cache-offline "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/spatial-reference-a")
     add_test(NAME native_authoring_cache_writer_processes
         COMMAND "${NOVELTEA_AUTHORING_TEST_PYTHON}"
             "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/native_cli/cache_writer_processes.py"

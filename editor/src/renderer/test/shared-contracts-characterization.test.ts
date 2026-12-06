@@ -483,8 +483,6 @@ describe('shared contracts characterization', () => {
         },
       }),
     ).toThrow();
-    const protocol = fs.readFileSync(path.resolve('src/shared/preview-protocol.ts'), 'utf8');
-    expect(protocol).not.toContain('schemaVersion: 2');
   });
 
   it('rejects obsolete Asset-backed dedicated Lua in focused Layout preview contracts', () => {

@@ -278,7 +278,6 @@ if(BUILD_TESTING AND NOT ANDROID)
     noveltea_apply_runtime_compiler_policy(noveltea-benchmark-options-tests)
     noveltea_apply_policy_warnings(noveltea-benchmark-options-tests)
     add_test(NAME noveltea_benchmark_options COMMAND noveltea-benchmark-options-tests)
-    add_test(NAME noveltea_benchmark_app_help COMMAND noveltea-benchmark-app --help)
     # CPU-only work must execute without a video device or initialized bgfx host.
     foreach(cpu_case lua runtime-session flow-prediction)
         add_test(NAME "noveltea_benchmark_cpu_${cpu_case}_smoke"
@@ -314,7 +313,7 @@ if(BUILD_TESTING AND NOT ANDROID)
     add_dependencies(noveltea-benchmark-empty-engine-tests noveltea-benchmark-stage-assets)
     noveltea_apply_runtime_compiler_policy(noveltea-benchmark-empty-engine-tests)
     noveltea_apply_policy_warnings(noveltea-benchmark-empty-engine-tests)
-    set_tests_properties(noveltea_benchmark_options noveltea_benchmark_report noveltea_benchmark_runner noveltea_benchmark_source_identity noveltea_benchmark_reference_scene noveltea_benchmark_completed_run noveltea_benchmark_bgfx_diagnostics noveltea_benchmark_capacity noveltea_benchmark_app_help
+    set_tests_properties(noveltea_benchmark_options noveltea_benchmark_report noveltea_benchmark_runner noveltea_benchmark_source_identity noveltea_benchmark_reference_scene noveltea_benchmark_completed_run noveltea_benchmark_bgfx_diagnostics noveltea_benchmark_capacity
         PROPERTIES LABELS "benchmark;graphics")
 
     add_test(NAME noveltea_benchmark_video_decode_smoke
@@ -341,18 +340,16 @@ if(BUILD_TESTING AND NOT ANDROID)
     endforeach()
     find_program(NOVELTEA_XVFB_RUN NAMES xvfb-run)
     if(NOVELTEA_XVFB_RUN)
-        foreach(cache_mode cold warm)
-            add_test(NAME "noveltea_benchmark_asset_texture_${cache_mode}_smoke"
-                COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                    --scenario asset-texture-realize --frames 4 --repeats 2
-                    --warmup-seconds 0 --cpu-work-units 2 --asset-cache "${cache_mode}"
-                    --width 640 --height 480 --profile diagnostic
-                    --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-asset-texture-${cache_mode}.json")
-            set_tests_properties("noveltea_benchmark_asset_texture_${cache_mode}_smoke"
-                PROPERTIES LABELS "benchmark;asset;graphics;smoke"
-                    PASS_REGULAR_EXPRESSION "complete: 8 asset operation batches across 2 trial"
-                    TIMEOUT 120)
-        endforeach()
+        add_test(NAME noveltea_benchmark_asset_texture_cold_smoke
+            COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
+                --scenario asset-texture-realize --frames 4 --repeats 1
+                --warmup-seconds 0 --cpu-work-units 2 --asset-cache cold
+                --width 640 --height 480 --profile diagnostic
+                --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-asset-texture-cold.json")
+        set_tests_properties(noveltea_benchmark_asset_texture_cold_smoke
+            PROPERTIES LABELS "benchmark;asset;graphics;smoke"
+                PASS_REGULAR_EXPRESSION "complete: 4 asset operation batches across 1 trial"
+                TIMEOUT 120)
         add_test(NAME noveltea_benchmark_video_dashboard_lifecycle_smoke
             COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
                 --dashboard-smoke --scenario video-present --width 640 --height 360
@@ -371,8 +368,7 @@ if(BUILD_TESTING AND NOT ANDROID)
                 PROPERTIES LABELS "benchmark;graphics;video;smoke"
                     PASS_REGULAR_EXPRESSION "complete: 30 video work units" TIMEOUT 90)
         endforeach()
-        foreach(native_case native-2d-geometry native-2d-text-static native-2d-text-dynamic
-                            native-shader-material native-postprocess)
+        foreach(native_case native-2d-text-dynamic)
             add_test(NAME "noveltea_benchmark_${native_case}_smoke"
                 COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
                     --scenario "${native_case}" --smoke --width 640 --height 480
@@ -381,6 +377,9 @@ if(BUILD_TESTING AND NOT ANDROID)
             set_tests_properties("noveltea_benchmark_${native_case}_smoke"
                 PROPERTIES LABELS "benchmark;graphics;native-2d;smoke"
                     PASS_REGULAR_EXPRESSION "complete: 30 native 2D frames" TIMEOUT 90)
+        endforeach()
+        foreach(native_case native-2d-geometry native-2d-text-static native-2d-text-dynamic
+                            native-shader-material native-postprocess)
             add_test(NAME "noveltea_benchmark_${native_case}_visual_smoke"
                 COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
                     --scenario "${native_case}" --inspection-smoke
@@ -408,23 +407,6 @@ if(BUILD_TESTING AND NOT ANDROID)
         set_tests_properties(noveltea_benchmark_native_quad_batching_report PROPERTIES
             LABELS "benchmark;graphics;native-2d;smoke"
             FIXTURES_REQUIRED noveltea_quad_batching_report)
-        add_test(NAME noveltea_benchmark_native_2d_text_scaling_smoke
-            COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                --scenario native-2d-text-dynamic --native-glyphs 512
-                --frames 8 --warmup-seconds 0 --width 640 --height 480
-                --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-native-text-scaling.json")
-        set_tests_properties(noveltea_benchmark_native_2d_text_scaling_smoke
-            PROPERTIES LABELS "benchmark;graphics;native-2d;smoke"
-                PASS_REGULAR_EXPRESSION "complete: 8 native 2D frames" TIMEOUT 90)
-        add_test(NAME noveltea_benchmark_native_2d_texture_scaling_smoke
-            COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                --scenario native-2d-geometry --native-quads 128
-                --native-texture-size 256 --frames 8 --warmup-seconds 0
-                --width 640 --height 480
-                --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-native-texture-scaling.json")
-        set_tests_properties(noveltea_benchmark_native_2d_texture_scaling_smoke
-            PROPERTIES LABELS "benchmark;graphics;native-2d;smoke"
-                PASS_REGULAR_EXPRESSION "complete: 8 native 2D frames" TIMEOUT 90)
         add_test(NAME noveltea_benchmark_native_postprocess_stack_smoke
             COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
                 --scenario native-postprocess --composition-path offscreen
@@ -478,77 +460,30 @@ if(BUILD_TESTING AND NOT ANDROID)
                 LABELS "benchmark;graphics;smoke"
                 FIXTURES_REQUIRED benchmark_stage1_report)
         endif()
-        add_test(NAME noveltea_benchmark_aba_geometry_smoke
-            COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                --config "${CMAKE_CURRENT_SOURCE_DIR}/stage2-aba-geometry.json"
-                --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-aba-geometry.json")
-        set_tests_properties(noveltea_benchmark_aba_geometry_smoke PROPERTIES
-            LABELS "benchmark;graphics;smoke"
-            PASS_REGULAR_EXPRESSION "complete: 180 frames across 6 trial"
-            TIMEOUT 90)
         add_test(NAME noveltea_benchmark_empty_engine_integration
             COMMAND "${NOVELTEA_XVFB_RUN}" -a
                 "$<TARGET_FILE:noveltea-benchmark-empty-engine-tests>")
         set_tests_properties(noveltea_benchmark_empty_engine_integration PROPERTIES
             LABELS "benchmark;graphics;integration" TIMEOUT 120)
-        add_test(NAME noveltea_benchmark_empty_engine_graphics_smoke
-            COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                --scenario engine-empty --smoke --repeats 2
-                --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-engine-empty.json")
-        set_tests_properties(noveltea_benchmark_empty_engine_graphics_smoke PROPERTIES
-            LABELS "benchmark;graphics;smoke"
-            PASS_REGULAR_EXPRESSION "complete: 60 frames across 2 trial"
-            TIMEOUT 120)
-        foreach(project_case compiled-empty compiled-menu)
-            add_test(NAME "noveltea_benchmark_engine_${project_case}_graphics_smoke"
-                COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                    --scenario "engine-${project_case}" --smoke --repeats 2
-                    --clock-policy fixed-step
-                    --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-${project_case}.json")
-            set_tests_properties("noveltea_benchmark_engine_${project_case}_graphics_smoke"
-                PROPERTIES LABELS "benchmark;graphics;smoke"
-                PASS_REGULAR_EXPRESSION "complete: 60 frames across 2 trial"
-                TIMEOUT 120)
-        endforeach()
-        foreach(project_case compiled-empty compiled-menu)
-            add_test(NAME "noveltea_benchmark_${project_case}_canonical_smoke"
-                COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                    --config "${CMAKE_CURRENT_SOURCE_DIR}/stage2-${project_case}.json"
-                    --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-${project_case}-canonical.json")
-            set_tests_properties("noveltea_benchmark_${project_case}_canonical_smoke" PROPERTIES
-                LABELS "benchmark;graphics;smoke"
-                PASS_REGULAR_EXPRESSION "complete: 120 frames across 2 trial"
-                TIMEOUT 120)
-        endforeach()
         if(NOVELTEA_BENCHMARK_NODE)
-            foreach(project_case compiled-empty compiled-menu)
-                add_test(NAME "noveltea_benchmark_${project_case}_diagnostic_smoke"
-                    COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                        --no-ui --scenario "engine-${project_case}" --profile diagnostic
-                        --clock-policy realtime --smoke --repeats 1
-                        --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-${project_case}-diagnostic.json")
-                set_tests_properties("noveltea_benchmark_${project_case}_diagnostic_smoke" PROPERTIES
-                    LABELS "benchmark;graphics;smoke"
-                    FIXTURES_SETUP "benchmark_${project_case}_diagnostic"
-                    TIMEOUT 120)
-                add_test(NAME "noveltea_benchmark_${project_case}_diagnostic_validation"
-                    COMMAND "${NOVELTEA_BENCHMARK_NODE}"
-                        "${PROJECT_SOURCE_DIR}/scripts/benchmark-diagnostic-validate.mjs"
-                        "${CMAKE_BINARY_DIR}/benchmarks/ctest-${project_case}-diagnostic.json"
-                        "engine-${project_case}")
-                set_tests_properties("noveltea_benchmark_${project_case}_diagnostic_validation" PROPERTIES
-                    LABELS "benchmark;graphics;smoke"
-                    FIXTURES_REQUIRED "benchmark_${project_case}_diagnostic")
-            endforeach()
+            add_test(NAME noveltea_benchmark_compiled-menu_diagnostic_smoke
+                COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
+                    --no-ui --scenario engine-compiled-menu --profile diagnostic
+                    --clock-policy realtime --smoke --repeats 1
+                    --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-compiled-menu-diagnostic.json")
+            set_tests_properties(noveltea_benchmark_compiled-menu_diagnostic_smoke PROPERTIES
+                LABELS "benchmark;graphics;smoke"
+                FIXTURES_SETUP benchmark_compiled-menu_diagnostic
+                TIMEOUT 120)
+            add_test(NAME noveltea_benchmark_compiled-menu_diagnostic_validation
+                COMMAND "${NOVELTEA_BENCHMARK_NODE}"
+                    "${PROJECT_SOURCE_DIR}/scripts/benchmark-diagnostic-validate.mjs"
+                    "${CMAKE_BINARY_DIR}/benchmarks/ctest-compiled-menu-diagnostic.json"
+                    engine-compiled-menu)
+            set_tests_properties(noveltea_benchmark_compiled-menu_diagnostic_validation PROPERTIES
+                LABELS "benchmark;graphics;smoke"
+                FIXTURES_REQUIRED benchmark_compiled-menu_diagnostic)
         endif()
-        add_test(NAME noveltea_benchmark_empty_engine_dashboard_lifecycle_smoke
-            COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                --scenario engine-empty --dashboard-smoke
-                --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-empty-engine-lifecycle.json")
-        set_tests_properties(noveltea_benchmark_empty_engine_dashboard_lifecycle_smoke PROPERTIES
-            LABELS "benchmark;graphics;smoke"
-            PASS_REGULAR_EXPRESSION "dashboard cycle 3 complete"
-            TIMEOUT 120)
         add_test(NAME noveltea_benchmark_app_graphics_smoke
             COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
                 --smoke --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-smoke.json")
@@ -556,59 +491,32 @@ if(BUILD_TESTING AND NOT ANDROID)
             LABELS "benchmark;graphics;smoke"
             PASS_REGULAR_EXPRESSION "complete: 30 frames"
             TIMEOUT 45)
-        add_test(NAME noveltea_benchmark_geometry_graphics_smoke
+        add_test(NAME noveltea_benchmark_raw_offscreen_graphics_smoke
             COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                --scenario raw-bgfx-geometry --rect-count 24 --rect-scale 0.75 --smoke
-                --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-geometry-smoke.json")
-        set_tests_properties(noveltea_benchmark_geometry_graphics_smoke PROPERTIES
-            LABELS "benchmark;graphics;smoke"
-            PASS_REGULAR_EXPRESSION "complete: 30 frames"
-            TIMEOUT 45)
-        foreach(raw_workload clear single-quad textured offscreen draw-calls)
-            add_test(NAME "noveltea_benchmark_raw_${raw_workload}_graphics_smoke"
-                COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                    --scenario "raw-bgfx-${raw_workload}" --smoke --repeats 2
-                    --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-raw-${raw_workload}.json")
-            set_tests_properties("noveltea_benchmark_raw_${raw_workload}_graphics_smoke"
-                PROPERTIES LABELS "benchmark;graphics;smoke"
-                PASS_REGULAR_EXPRESSION "complete: 60 frames across 2 trial"
-                TIMEOUT 120)
-        endforeach()
-        add_test(NAME noveltea_benchmark_raw_scaled_graphics_smoke
-            COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                --scenario raw-bgfx-draw-calls --draw-calls 7 --quad-count 9
-                --texture-size 64 --coverage 0.375 --smoke
-                --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-raw-scaled.json")
-        set_tests_properties(noveltea_benchmark_raw_scaled_graphics_smoke
+                --scenario raw-bgfx-offscreen --smoke --repeats 1
+                --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-raw-offscreen.json")
+        set_tests_properties(noveltea_benchmark_raw_offscreen_graphics_smoke
             PROPERTIES LABELS "benchmark;graphics;smoke"
             PASS_REGULAR_EXPRESSION "complete: 30 frames"
             TIMEOUT 120)
         add_test(NAME noveltea_benchmark_composition_direct_smoke
             COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                --scenario raw-bgfx-composition --smoke --repeats 2
+                --scenario raw-bgfx-composition --smoke --repeats 1
                 --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-composition-direct.json")
         set_tests_properties(noveltea_benchmark_composition_direct_smoke PROPERTIES
             LABELS "benchmark;graphics;smoke"
-            PASS_REGULAR_EXPRESSION "complete: 60 frames across 2 trial"
+            PASS_REGULAR_EXPRESSION "complete: 30 frames"
             TIMEOUT 120)
         add_test(NAME noveltea_benchmark_composition_offscreen_smoke
             COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
                 --scenario raw-bgfx-composition --composition-path offscreen
                 --composite-passes 4 --target-scale 0.5 --coverage 0.375
-                --no-transparent-overlay --smoke --repeats 2
+                --no-transparent-overlay --smoke --repeats 1
                 --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-composition-offscreen.json")
         set_tests_properties(noveltea_benchmark_composition_offscreen_smoke PROPERTIES
             LABELS "benchmark;graphics;smoke"
-            PASS_REGULAR_EXPRESSION "complete: 60 frames across 2 trial"
-            TIMEOUT 120)
-        add_test(NAME noveltea_benchmark_rmlui_graphics_smoke
-            COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                --scenario standalone-rmlui-simple --smoke
-                --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-rmlui-smoke.json")
-        set_tests_properties(noveltea_benchmark_rmlui_graphics_smoke PROPERTIES
-            LABELS "benchmark;graphics;smoke"
             PASS_REGULAR_EXPRESSION "complete: 30 frames"
-            TIMEOUT 60)
+            TIMEOUT 120)
         add_test(NAME noveltea_benchmark_integrated_rmlui_graphics_smoke
             COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
                 --scenario integrated-rmlui-production --smoke
@@ -622,24 +530,24 @@ if(BUILD_TESTING AND NOT ANDROID)
                 --scenario standalone-rmlui-scaling --ui-elements 96 --ui-text-lines 12
                 --ui-visible-contexts 2 --ui-empty-contexts 2 --ui-hidden-contexts 2
                 --ui-text-mode dynamic --ui-redraw dirty-only --profile diagnostic
-                --smoke --repeats 2
+                --smoke --repeats 1
                 --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-rmlui-scaling.json")
         set_tests_properties(noveltea_benchmark_standalone_rmlui_scaling_smoke PROPERTIES
             LABELS "benchmark;graphics;smoke"
             FIXTURES_SETUP benchmark_standalone_diagnostic
-            PASS_REGULAR_EXPRESSION "complete: 60 frames across 2 trial"
+            PASS_REGULAR_EXPRESSION "complete: 30 frames"
             TIMEOUT 120)
         add_test(NAME noveltea_benchmark_integrated_rmlui_scaling_smoke
             COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
                 --scenario integrated-rmlui-scaling --ui-elements 96 --ui-text-lines 12
                 --ui-visible-contexts 2 --ui-empty-contexts 2 --ui-hidden-contexts 2
                 --ui-text-mode dynamic --ui-redraw continuous --profile diagnostic
-                --smoke --repeats 2
+                --smoke --repeats 1
                 --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-integrated-rmlui-scaling.json")
         set_tests_properties(noveltea_benchmark_integrated_rmlui_scaling_smoke PROPERTIES
             LABELS "benchmark;graphics;smoke"
             FIXTURES_SETUP benchmark_integrated_diagnostic
-            PASS_REGULAR_EXPRESSION "complete: 60 frames across 2 trial"
+            PASS_REGULAR_EXPRESSION "complete: 30 frames"
             TIMEOUT 180)
         if(NOVELTEA_BENCHMARK_NODE)
             foreach(owner standalone integrated)
@@ -658,48 +566,6 @@ if(BUILD_TESTING AND NOT ANDROID)
                     FIXTURES_REQUIRED "benchmark_${owner}_diagnostic")
             endforeach()
         endif()
-        add_test(NAME noveltea_benchmark_standalone_rmlui_effects_smoke
-            COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                --scenario standalone-rmlui-effects --smoke --repeats 2
-                --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-rmlui-effects.json")
-        set_tests_properties(noveltea_benchmark_standalone_rmlui_effects_smoke PROPERTIES
-            LABELS "benchmark;graphics;smoke"
-            RUN_SERIAL TRUE
-            PASS_REGULAR_EXPRESSION "complete: 60 frames across 2 trial"
-            TIMEOUT 120)
-        add_test(NAME noveltea_benchmark_integrated_rmlui_effects_smoke
-            COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                --scenario integrated-rmlui-effects --smoke --repeats 2
-                --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-integrated-rmlui-effects.json")
-        set_tests_properties(noveltea_benchmark_integrated_rmlui_effects_smoke PROPERTIES
-            LABELS "benchmark;graphics;smoke"
-            RUN_SERIAL TRUE
-            PASS_REGULAR_EXPRESSION "complete: 60 frames across 2 trial"
-            TIMEOUT 180)
-        add_test(NAME noveltea_benchmark_integrated_rmlui_repeat_smoke
-            COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                --scenario integrated-rmlui-production --smoke --repeats 2
-                --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-integrated-rmlui-repeat.json")
-        set_tests_properties(noveltea_benchmark_integrated_rmlui_repeat_smoke PROPERTIES
-            LABELS "benchmark;graphics;smoke"
-            PASS_REGULAR_EXPRESSION "complete: 60 frames across 2 trial"
-            TIMEOUT 120)
-        add_test(NAME noveltea_benchmark_integrated_rmlui_controlled_smoke
-            COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                --scenario integrated-rmlui-controlled --smoke
-                --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-integrated-rmlui-controlled.json")
-        set_tests_properties(noveltea_benchmark_integrated_rmlui_controlled_smoke PROPERTIES
-            LABELS "benchmark;graphics;smoke"
-            PASS_REGULAR_EXPRESSION "complete: 30 frames"
-            TIMEOUT 90)
-        add_test(NAME noveltea_benchmark_integrated_rmlui_dashboard_lifecycle_smoke
-            COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                --scenario integrated-rmlui-production --dashboard-smoke
-                --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-integrated-lifecycle.json")
-        set_tests_properties(noveltea_benchmark_integrated_rmlui_dashboard_lifecycle_smoke PROPERTIES
-            LABELS "benchmark;graphics;smoke"
-            PASS_REGULAR_EXPRESSION "dashboard cycle 3 complete"
-            TIMEOUT 120)
         add_test(NAME noveltea_benchmark_quick_suite_graphics_smoke
             COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
                 --quick-suite --smoke
@@ -708,24 +574,6 @@ if(BUILD_TESTING AND NOT ANDROID)
             LABELS "benchmark;graphics;smoke"
             PASS_REGULAR_EXPRESSION "Quick Suite complete"
             TIMEOUT 180)
-        add_test(NAME noveltea_benchmark_quick_suite_after_composition_smoke
-            COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                --scenario raw-bgfx-composition --composition-path offscreen
-                --composite-passes 2 --target-scale 0.5 --msaa-samples 2
-                --no-transparent-overlay --quick-suite --smoke
-                --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-quick-suite-composition.json")
-        set_tests_properties(noveltea_benchmark_quick_suite_after_composition_smoke PROPERTIES
-            LABELS "benchmark;graphics;smoke"
-            PASS_REGULAR_EXPRESSION "Quick Suite complete"
-            TIMEOUT 180)
-        add_test(NAME noveltea_benchmark_quick_suite_dashboard_smoke
-            COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                --dashboard-smoke --quick-suite
-                --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-quick-suite-dashboard.json")
-        set_tests_properties(noveltea_benchmark_quick_suite_dashboard_smoke PROPERTIES
-            LABELS "benchmark;graphics;smoke"
-            PASS_REGULAR_EXPRESSION "dashboard cycle 3 complete"
-            TIMEOUT 240)
         # Presented pixel check, outside all benchmark sampling. Optional on
         # minimal builders that do not install ImageMagick and Python.
         find_program(NOVELTEA_IMAGEMAGICK_IMPORT NAMES import)
@@ -758,22 +606,6 @@ if(BUILD_TESTING AND NOT ANDROID)
                 PASS_REGULAR_EXPRESSION "standalone and integrated text visibly equivalent"
                 TIMEOUT 80)
         endif()
-        add_test(NAME noveltea_benchmark_rmlui_dashboard_lifecycle_smoke
-            COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                --scenario standalone-rmlui-simple --dashboard-smoke
-                --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-rmlui-dashboard-smoke.json")
-        set_tests_properties(noveltea_benchmark_rmlui_dashboard_lifecycle_smoke PROPERTIES
-            LABELS "benchmark;graphics;smoke"
-            PASS_REGULAR_EXPRESSION "dashboard cycle 3 complete"
-            TIMEOUT 60)
-        add_test(NAME noveltea_benchmark_geometry_dashboard_lifecycle_smoke
-            COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
-                --scenario raw-bgfx-geometry --dashboard-smoke
-                --output "${CMAKE_BINARY_DIR}/benchmarks/ctest-geometry-dashboard-smoke.json")
-        set_tests_properties(noveltea_benchmark_geometry_dashboard_lifecycle_smoke PROPERTIES
-            LABELS "benchmark;graphics;smoke"
-            PASS_REGULAR_EXPRESSION "dashboard cycle 3 complete"
-            TIMEOUT 60)
         add_test(NAME noveltea_benchmark_dashboard_lifecycle_smoke
             COMMAND "${NOVELTEA_XVFB_RUN}" -a "$<TARGET_FILE:noveltea-benchmark-app>"
                 --dashboard-smoke

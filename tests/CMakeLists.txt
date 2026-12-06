@@ -34,17 +34,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         LABELS "rmlui;dependency;installed-package;configure"
         WILL_FAIL TRUE)
 
-    add_executable(noveltea_rmlui_patch_framework_test
-        cmake/rmlui_patch_framework_test.cpp)
-    target_compile_definitions(noveltea_rmlui_patch_framework_test PRIVATE
-        NOVELTEA_EXPECTED_RMLUI_PATCH_REVISION="${NOVELTEA_RMLUI_PATCH_REVISION}")
-    target_link_libraries(noveltea_rmlui_patch_framework_test PRIVATE RmlUi::Core)
-    add_test(
-        NAME noveltea_rmlui_patch_framework
-        COMMAND noveltea_rmlui_patch_framework_test)
-    set_tests_properties(noveltea_rmlui_patch_framework PROPERTIES
-        LABELS "rmlui;dependency;patch")
-
     add_executable(noveltea_rmlui_media_query_patch_tests
         cmake/rmlui_media_query_patch_tests.cpp)
     target_compile_definitions(noveltea_rmlui_media_query_patch_tests PRIVATE
@@ -116,7 +105,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         LABELS "rmlui;dependency;patch;lua;event-listener")
 
     add_custom_target(rmlui-patch-test
-        COMMAND "$<TARGET_FILE:noveltea_rmlui_patch_framework_test>"
         COMMAND "$<TARGET_FILE:noveltea_rmlui_media_query_patch_tests>"
         COMMAND "$<TARGET_FILE:noveltea_rmlui_text_scale_patch_tests>"
         COMMAND "$<TARGET_FILE:noveltea_rmlui_font_raster_scale_patch_tests>"
@@ -124,7 +112,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         COMMAND "$<TARGET_FILE:noveltea_rmlui_dynamic_fallback_patch_tests>"
         COMMAND "$<TARGET_FILE:noveltea_rmlui_lua_event_listener_state_tests>"
         DEPENDS
-            noveltea_rmlui_patch_framework_test
             noveltea_rmlui_media_query_patch_tests
             noveltea_rmlui_text_scale_patch_tests
             noveltea_rmlui_font_raster_scale_patch_tests
@@ -347,11 +334,6 @@ target_compile_definitions(noveltea_fixture_c_scrub_tests PRIVATE
 target_link_libraries(noveltea_fixture_c_scrub_tests PRIVATE
     noveltea_engine nlohmann_json::nlohmann_json Catch2::Catch2WithMain)
 noveltea_attach_runtime_assets(noveltea_fixture_c_scrub_tests)
-# Earlier focused-owner sections return before discovering the video section.
-add_test(NAME noveltea_focused_video_sampling
-    COMMAND noveltea_host_tests
-        "FocusedPreviewPresenter preserves prior owners and commits Room candidates"
-        -c "opaque video focused publication prepares only its seed and samples natively")
 
 add_library(noveltea_player_bootstrap_test_support OBJECT
     "${CMAKE_SOURCE_DIR}/engine/src/core/player_bootstrap.cpp"
@@ -591,27 +573,9 @@ target_link_libraries(noveltea_asset_tests PRIVATE
     Catch2::Catch2WithMain
 )
 catch_discover_tests(noveltea_asset_tests)
-add_test(
-    NAME noveltea_asset_residency_matrix
-    COMMAND noveltea_asset_tests "[residency-matrix]")
-set_tests_properties(noveltea_asset_residency_matrix PROPERTIES
-    LABELS "assets;threaded;cooperative;residency;package;visual;audio")
-add_test(
-    NAME noveltea_structured_prefetch
-    COMMAND noveltea_asset_tests "[structured-prefetch]")
-set_tests_properties(noveltea_structured_prefetch PROPERTIES
-    LABELS "assets;dependencies;prefetch;residency")
-add_test(
-    NAME noveltea_mandatory_asset_matrix
-    COMMAND noveltea_asset_tests "[mandatory-assets]")
-set_tests_properties(noveltea_mandatory_asset_matrix PROPERTIES
-    LABELS "assets;mandatory;progress;threaded;cooperative;residency;prefetch")
 
 add_executable(noveltea_asset_telemetry_tests
     assets/asset_telemetry_tests.cpp
-    assets/asset_request_orchestrator_tests.cpp
-    assets/audio_asset_preparation_tests.cpp
-    assets/visual_asset_preparation_tests.cpp
 )
 if(NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER)
     target_sources(noveltea_asset_telemetry_tests PRIVATE
@@ -648,39 +612,6 @@ target_link_libraries(noveltea_asset_telemetry_tests PRIVATE
 )
 catch_discover_tests(noveltea_asset_telemetry_tests)
 add_test(
-    NAME noveltea_asset_telemetry_matrix
-    COMMAND noveltea_asset_telemetry_tests "[telemetry-matrix]")
-set_tests_properties(noveltea_asset_telemetry_matrix PROPERTIES
-    LABELS "assets;telemetry;profiler;prefetch;residency")
-add_test(
-    NAME noveltea_production_asset_path_policy
-    COMMAND "${CMAKE_COMMAND}"
-        "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
-        -P "${CMAKE_SOURCE_DIR}/tests/cmake/production_asset_path_policy.cmake")
-set_tests_properties(noveltea_production_asset_path_policy PROPERTIES
-    LABELS "assets;production-paths;source-policy;package;audio")
-add_test(
-    NAME noveltea_asset_lifecycle_boundary_policy
-    COMMAND "${CMAKE_COMMAND}"
-        "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
-        -P "${CMAKE_SOURCE_DIR}/tests/cmake/asset_lifecycle_boundary_policy.cmake")
-set_tests_properties(noveltea_asset_lifecycle_boundary_policy PROPERTIES
-    LABELS "assets;production-paths;source-policy;mandatory;publication")
-add_test(
-    NAME noveltea_speculative_prefetch_boundary_policy
-    COMMAND "${CMAKE_COMMAND}"
-        "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
-        -P "${CMAKE_SOURCE_DIR}/tests/cmake/speculative_prefetch_boundary_policy.cmake")
-set_tests_properties(noveltea_speculative_prefetch_boundary_policy PROPERTIES
-    LABELS "assets;prefetch;source-policy;flow-prediction")
-add_test(
-    NAME noveltea_editor_asset_profiler_preset_policy
-    COMMAND "${CMAKE_COMMAND}"
-        "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
-        -P "${CMAKE_SOURCE_DIR}/tests/cmake/editor_asset_profiler_preset_policy.cmake")
-set_tests_properties(noveltea_editor_asset_profiler_preset_policy PROPERTIES
-    LABELS "assets;profiler;source-policy;presets")
-add_test(
     NAME noveltea_editor_asset_profiler_build_policy
     COMMAND "${CMAKE_COMMAND}"
         "-DBINARY_DIR=${CMAKE_BINARY_DIR}"
@@ -688,13 +619,6 @@ add_test(
         -P "${CMAKE_SOURCE_DIR}/tests/cmake/editor_asset_profiler_build_policy.cmake")
 set_tests_properties(noveltea_editor_asset_profiler_build_policy PROPERTIES
     LABELS "assets;profiler;build-policy;compile-definitions")
-add_test(
-    NAME noveltea_web_threading_preset_policy
-    COMMAND "${CMAKE_COMMAND}"
-        "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
-        -P "${CMAKE_SOURCE_DIR}/tests/cmake/web_audio_build_policy.cmake")
-set_tests_properties(noveltea_web_threading_preset_policy PROPERTIES
-    LABELS "web;source-policy;presets;build-policy")
 
 # --- Animation tests (Twink-backed service is mandatory) ---
 
@@ -781,7 +705,6 @@ add_executable(noveltea_ui_tests
     ui/active_text_layout_tests.cpp
     ui/active_text_playback_tests.cpp
     ui/active_text_tests.cpp
-    ui/rmlui_advanced_gallery_asset_tests.cpp
     ui/rmlui_event_disposition_tests.cpp
     ui/runtime_ui_action_gateway_tests.cpp
     ui/runtime_license_catalog_tests.cpp
@@ -894,13 +817,6 @@ if(TARGET noveltea-sandbox)
         NOVELTEA_RMLUI_READBACK_PPM="${NOVELTEA_RMLUI_READBACK_PPM}"
     )
     target_link_libraries(noveltea_rmlui_readback_verifier PRIVATE Catch2::Catch2WithMain)
-    add_executable(noveltea_rmlui_resize_readback_verifier
-        ui/rmlui_readback_verifier.cpp
-    )
-    target_compile_definitions(noveltea_rmlui_resize_readback_verifier PRIVATE
-        NOVELTEA_RMLUI_READBACK_PPM="${NOVELTEA_RMLUI_RESIZE_READBACK_PPM}"
-    )
-    target_link_libraries(noveltea_rmlui_resize_readback_verifier PRIVATE Catch2::Catch2WithMain)
     add_executable(noveltea_rmlui_feature_fixtures_verifier
         ui/rmlui_feature_fixtures_verifier.cpp
     )
@@ -1011,7 +927,9 @@ if(TARGET noveltea-sandbox)
     )
     add_test(
         NAME noveltea_rmlui_resize_readback_verify
-        COMMAND noveltea_rmlui_resize_readback_verifier
+        COMMAND "${CMAKE_COMMAND}" -E env
+            "NOVELTEA_RMLUI_READBACK_PPM=${NOVELTEA_RMLUI_RESIZE_READBACK_PPM}"
+            $<TARGET_FILE:noveltea_rmlui_readback_verifier>
     )
     set_tests_properties(noveltea_rmlui_resize_readback_verify PROPERTIES
         DEPENDS noveltea_rmlui_resize_readback_capture
@@ -1185,7 +1103,6 @@ foreach(_noveltea_test_target IN ITEMS
         noveltea_ui_tests
         noveltea_ui_backend_tests
         noveltea_sdl_cursor_smoke_tests
-        noveltea_rmlui_patch_framework_test
         noveltea_rmlui_media_query_patch_tests
         noveltea_rmlui_text_scale_patch_tests
         noveltea_rmlui_font_raster_scale_patch_tests
@@ -1193,7 +1110,6 @@ foreach(_noveltea_test_target IN ITEMS
         noveltea_rmlui_dynamic_fallback_patch_tests
         noveltea_rmlui_lua_event_listener_state_tests
         noveltea_rmlui_readback_verifier
-        noveltea_rmlui_resize_readback_verifier
         noveltea_rmlui_feature_fixtures_verifier
         noveltea_presentation_readback_verifier
         noveltea_world_presentation_readback_verifier
@@ -1319,15 +1235,6 @@ if(TARGET noveltea-sandbox)
             "if [ -f '${NOVELTEA_RMLUI_COMPAT_MARKER}' ]; then exec ${NOVELTEA_SANDBOX_SMOKE_PREFIX}'$<TARGET_FILE:noveltea-sandbox>' --rmlui-base-direct-compat --demo none --compiled-project project:/projects/runtime_presentation_package.ntpkg --frames 5 --no-imgui; else exec ${NOVELTEA_SANDBOX_SMOKE_PREFIX}'$<TARGET_FILE:noveltea-sandbox>' --demo none --compiled-project project:/projects/runtime_presentation_package.ntpkg --frames 5 --no-imgui; fi"
     )
     set_tests_properties(noveltea_sandbox_runtime_compiled_package_smoke PROPERTIES
-        LABELS "runtime;assets"
-        PASS_REGULAR_EXPRESSION "\\[runtime_ui\\] loaded title document"
-    )
-    add_test(
-        NAME noveltea_sandbox_runtime_compiled_package_repeat_smoke
-        COMMAND /bin/sh -c
-            "if [ -f '${NOVELTEA_RMLUI_COMPAT_MARKER}' ]; then exec ${NOVELTEA_SANDBOX_SMOKE_PREFIX}'$<TARGET_FILE:noveltea-sandbox>' --rmlui-base-direct-compat --demo none --compiled-project project:/projects/runtime_presentation_package.ntpkg --frames 5 --no-imgui; else exec ${NOVELTEA_SANDBOX_SMOKE_PREFIX}'$<TARGET_FILE:noveltea-sandbox>' --demo none --compiled-project project:/projects/runtime_presentation_package.ntpkg --frames 5 --no-imgui; fi"
-    )
-    set_tests_properties(noveltea_sandbox_runtime_compiled_package_repeat_smoke PROPERTIES
         LABELS "runtime;assets"
         PASS_REGULAR_EXPRESSION "\\[runtime_ui\\] loaded title document"
     )

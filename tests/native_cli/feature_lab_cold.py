@@ -117,6 +117,7 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-feature-lab-cold-") as 
 
     # Cold compile + all authored semantic and UI Tests, not a warm-cache-only
     # sample or an empty generated Test. One JSON envelope and no debug traces.
+    phase_start = time.monotonic()
     suite = run("test", "run", timeout=330)
     assert suite["runtimeCache"]["status"] == "miss", suite["runtimeCache"]
     assert suite["runtimeCache"]["published"] is True
@@ -124,12 +125,14 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-feature-lab-cold-") as 
     assert counts == {"total": 43, "passed": 43, "failed": 0, "blocked": 0, "error": 0}, (
         counts, [(entry["id"], entry["status"]) for entry in
                  suite["native"]["report"]["entries"] if entry["status"] != "passed"])
-    print("Cold Feature Lab authored suite: 43/43 passed.", flush=True)
+    print(f"Cold Feature Lab authored suite: 43/43 passed ({time.monotonic() - phase_start:.2f}s).",
+          flush=True)
     first = current()
     entries = {entry["id"]: entry for entry in catalog()["entries"]}
     assert len(entries) == 43 and all(entry["status"] == "runnable" for entry in entries.values())
     # A package command must independently bootstrap cold authoring and
     # physical Shader/Media preparation; a prior Test run must not be required.
+    phase_start = time.monotonic()
     package_cold_project = root / "package-cold-project"
     shutil.copytree(fixture, package_cold_project,
                     ignore=shutil.ignore_patterns(".noveltea"))
@@ -140,7 +143,9 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-feature-lab-cold-") as 
     assert cold_export["success"] and cold_export["runtimeCache"]["status"] == "miss"
     assert cold_export["runtimeCache"]["published"]
     assert_package(cold_package)
-    print("Independent cold Runtime Package export and ZIP readback passed.", flush=True)
+    print(f"Independent cold Runtime Package export and ZIP readback passed "
+          f"({time.monotonic() - phase_start:.2f}s).", flush=True)
+    phase_start = time.monotonic()
     # Exact physical byte revisions, not merely authored record revisions,
     # must invalidate warm packages and their prepared video representations.
     video = package_cold_project / "assets/video/opaque-colors.mp4"
@@ -268,8 +273,9 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-feature-lab-cold-") as 
                           project_override=package_cold_project)
     assert not failed_physical["success"] and failed_physical["exitCode"] != 0
     assert hashlib.sha256(cold_package.read_bytes()).hexdigest() == incumbent
-    print("Warm physical source drift, prepared-media repair and incumbent ZIP preservation passed.",
-          flush=True)
+    print(f"Warm physical source drift, prepared-media repair and incumbent ZIP preservation passed "
+          f"({time.monotonic() - phase_start:.2f}s).", flush=True)
+    phase_start = time.monotonic()
     selected = run("test", "run", "sound-desk-flow")
     assert selected["runtimeCache"]["status"] == "hit"
     assert selected["native"]["report"]["passed"]
@@ -292,14 +298,18 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-feature-lab-cold-") as 
     assert failed["native"]["report"]["passed"] is False, failed["native"]["report"]
     assert any(d["code"] == "native.test.failed" for d in failed["diagnostics"])
     assert failed["runtimeCache"]["status"] == "hit"
-    print("Authored named, UI, stdin and human Test entrypoints passed.", flush=True)
+    print(f"Authored named, UI, stdin and human Test entrypoints passed "
+          f"({time.monotonic() - phase_start:.2f}s).", flush=True)
+    phase_start = time.monotonic()
 
     package = root / "game.ntpkg"
     default = run("package", "export", "--output", str(package),
                   "--allow-localization-warnings", timeout=240)
     assert default["success"] and current() == first
     assert_package(package)
-    print("Cold runtime package ZIP readback passed.", flush=True)
+    print(f"Cold runtime package ZIP readback passed ({time.monotonic() - phase_start:.2f}s).",
+          flush=True)
+    phase_start = time.monotonic()
     old_hash = hashlib.sha256(package.read_bytes()).hexdigest()
     staged_system = player.parents[2] / "runtime-assets/system" if player else None
     player_ready = bool(
@@ -352,7 +362,8 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-feature-lab-cold-") as 
     assert custom_result["runtimeCache"]["published"] is False
     assert current() == first
     assert_package(custom, include_unused=True, shader_sources=True)
-    print("Profile overrides and failure-preserving outputs passed.", flush=True)
+    print(f"Profile overrides and failure-preserving outputs passed "
+          f"({time.monotonic() - phase_start:.2f}s).", flush=True)
 
     # Missing physical source cannot silently reuse the previously prepared
     # Asset or truncate an already successful output package.

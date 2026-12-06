@@ -897,8 +897,61 @@ else:
     # The native profile projection must only report host compatibility when
     # a verified installed template satisfies the chosen target's shader and
     # threading requirements, rather than matching target/arch alone.
-    feature_lab = source / 'tests/projects/feature-lab'
-    before = run('--project', feature_lab, 'platform', 'profiles')['profiles']
+    profile_project = root / 'profile-check-project'
+    shutil.copytree(platform_project, profile_project)
+    profile_manifest = profile_project / 'project.yaml'
+    extra_profiles = (
+        '  profiles:\n'
+        '    - format: noveltea.platform-export-profile\n'
+        '      id: web-threaded\n'
+        '      label: Web Threaded\n'
+        '      buildFlavor: release\n'
+        '      compression: default\n'
+        '      includeDebugSymbols: false\n'
+        '      excludeUnusedAssets: true\n'
+        '      includeShaderSources: false\n'
+        '      assetMemory:\n'
+        '        kind: builtin\n'
+        '        preset: balanced\n'
+        '      localization:\n'
+        '        locales: [en, fr]\n'
+        '        defaultLocale: en\n'
+        '        quality: development\n'
+        '      target: web\n'
+        '      architecture: wasm32\n'
+        '      packageAccess: web-fetch\n'
+        '      web:\n'
+        '        artifact: directory-zip\n'
+        '        threaded: true\n'
+        '        pwa: true\n'
+        '        display: standalone\n'
+        '        basePath: /\n'
+        '        serviceWorker: disabled\n'
+        '    - format: noveltea.platform-export-profile\n'
+        '      id: android\n'
+        '      label: Android ARM64 Release\n'
+        '      buildFlavor: release\n'
+        '      compression: default\n'
+        '      includeDebugSymbols: false\n'
+        '      excludeUnusedAssets: true\n'
+        '      includeShaderSources: false\n'
+        '      assetMemory:\n'
+        '        kind: builtin\n'
+        '        preset: balanced\n'
+        '      localization:\n'
+        '        locales: [en, fr]\n'
+        '        defaultLocale: en\n'
+        '        quality: development\n'
+        '      target: android\n'
+        '      architecture: arm64\n'
+        '      packageAccess: android-private-copy\n'
+        '      android:\n'
+        '        artifact: apk\n'
+        '        abi: arm64-v8a\n'
+        '        minSdk: 24\n'
+    )
+    profile_manifest.write_text(profile_manifest.read_text().replace('  profiles:\n', extra_profiles, 1))
+    before = run('--project', profile_project, 'platform', 'profiles')['profiles']
     assert not next(row for row in before if row['id'] == 'web-threaded')['hostCompatible']
     descriptor.update(templateId='feature-web', buildId='cert', buildFlavor='release',
                       compiledFeatures=['web-threads'])
@@ -908,7 +961,7 @@ else:
         for file in staging.rglob('*'):
             writer.add(file, arcname=file.relative_to(staging), recursive=False)
     assert run('platform', 'template', 'install', compatible_archive)['success']
-    after = run('--project', feature_lab, 'platform', 'profiles')['profiles']
+    after = run('--project', profile_project, 'platform', 'profiles')['profiles']
     assert next(row for row in after if row['id'] == 'web-threaded')['hostCompatible']
 
     # A template that requires Java/SDK/bundletool cannot be advertised as
@@ -933,11 +986,11 @@ else:
         for file in staging.rglob('*'):
             writer.add(file, arcname=file.relative_to(staging), recursive=False)
     assert run('platform', 'template', 'install', android_archive)['success']
-    android_profiles = run('--project', feature_lab, 'platform', 'profiles')['profiles']
+    android_profiles = run('--project', profile_project, 'platform', 'profiles')['profiles']
     assert not next(row for row in android_profiles if row['id'] == 'android')['hostCompatible']
     # Intentionally pass an absent config: reaching config validation proves
     # that native export accepted this template despite its tool requirements.
-    android_export = run('--project', feature_lab, 'platform', 'export',
+    android_export = run('--project', profile_project, 'platform', 'export',
                          '--profile', 'android', '--template', 'android-with-tools@cert',
                          '--output', root / 'not-exported', '--allow-untrusted-template',
                          '--config', root / 'absent-android-config.json', code=4)

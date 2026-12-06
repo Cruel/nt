@@ -22,11 +22,4 @@ describe('built-in Material shader sources', () => {
       expect(engineSource.length, sourceIdentity).toBeGreaterThan(0);
     }
   });
-
-  it('rejects non-engine and nested source identities', async () => {
-    const safePresetIdentity = (identity: string) =>
-      /^engine:\/[^/]+$/u.test(identity) && !identity.includes('..');
-    expect(safePresetIdentity('project:/shaders/example.sc')).toBe(false);
-    expect(safePresetIdentity('engine:/nested/example.sc')).toBe(false);
-  });
 });

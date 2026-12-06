@@ -385,7 +385,7 @@ jobs:
             noveltea_fuzz_rich_text noveltea_fuzz_runtime_user_settings \
             noveltea_fuzz_compiled_project_decoder \
             noveltea-sandbox noveltea_native_video_texture_smoke \
-            noveltea_rmlui_readback_verifier noveltea_rmlui_resize_readback_verifier \
+            noveltea_rmlui_readback_verifier \
             noveltea_rmlui_feature_fixtures_verifier noveltea_presentation_readback_verifier \
             noveltea_world_presentation_readback_verifier noveltea_layout_scale_readback_verifier \
             noveltea_world_transition_readback_verifier noveltea_postprocess_scope_readback_verifier \

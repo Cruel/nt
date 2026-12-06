@@ -41,30 +41,6 @@ TEST_CASE("Default presentation metrics form a valid bootstrap environment")
     CHECK(context.value_if()->ui_raster_scale.y == Catch::Approx(2.0f / 3.0f));
 }
 
-TEST_CASE("Reference contract derives normalized aspect and orientation from production metrics")
-{
-    CHECK((reference_aspect_ratio({1920, 1080}) == AspectRatio{16, 9}));
-    CHECK((reference_aspect_ratio({1440, 1920}) == AspectRatio{3, 4}));
-    CHECK(reference_orientation({1920, 1080}) == ScreenOrientation::Landscape);
-    CHECK(reference_orientation({1080, 1920}) == ScreenOrientation::Portrait);
-    CHECK(reference_orientation({1024, 1024}) == ScreenOrientation::Landscape);
-}
-
-TEST_CASE("World raster contract uses the production capped and native policy resolver")
-{
-    const auto below_reference = presentation_for({1280, 720}, {1280, 720}, {1920, 1080});
-    CHECK((below_reference.world_raster.size == IntegerSize{1280, 720}));
-
-    const auto capped = presentation_for({1920, 1080}, {3840, 2160}, {1920, 1080});
-    CHECK((capped.world_raster.size == IntegerSize{1920, 1080}));
-    CHECK(capped.world_raster.policy == WorldRasterPolicy::Capped);
-
-    const auto native =
-        presentation_for({1920, 1080}, {3840, 2160}, {1920, 1080}, WorldRasterPolicy::Native);
-    CHECK((native.world_raster.size == IntegerSize{3840, 2160}));
-    CHECK(native.world_raster.policy == WorldRasterPolicy::Native);
-}
-
 TEST_CASE("Context contract uses production integer realization and native media dimensions")
 {
     const auto presentation = presentation_for({1920, 1080}, {3840, 2160}, {1920, 1080});

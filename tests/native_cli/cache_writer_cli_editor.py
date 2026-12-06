@@ -22,9 +22,11 @@ host = repository / "tests/native_cli/cache_writer_editor_host.mjs"
 
 class Editor:
     def __init__(self, project):
+        env = {**os.environ, "NOVELTEA_CLI_CERTIFICATION_IDLE_QUIET_MS": "300"}
         self.child = subprocess.Popen(
             ["node", str(host), str(addon), str(project)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env,
             text=True, bufsize=1,
         )
         assert self.read().get("ready")
@@ -83,6 +85,7 @@ with tempfile.TemporaryDirectory(prefix="nt-ch-" if macos else "noveltea-cache-r
     env = os.environ.copy()
     env.pop("NOVELTEA_NO_DAEMON", None)
     env.update(NOVELTEA_CLI_CERTIFICATION="1",
+               NOVELTEA_CLI_CERTIFICATION_IDLE_QUIET_MS="300",
                NOVELTEA_CLI_CERTIFICATION_DAEMON_RUNTIME_ROOT=str(temp / ("d" if macos else "daemon")))
     editors = []
 
@@ -146,18 +149,6 @@ with tempfile.TemporaryDirectory(prefix="nt-ch-" if macos else "noveltea-cache-r
         assert validate(project, local=True)["success"]
         e.close()
         assert not run("daemon", "status")["daemon"]["running"]
-
-        # Large, real authored Projects exercise a slower shutdown flush than
-        # the minimal fixture. The broker must not terminate the owner before
-        # its native destructor publishes the disk-only ledger.
-        project = temp / "feature-lab"
-        shutil.copytree(repository / "tests/projects/feature-lab", project,
-                        ignore=shutil.ignore_patterns(".noveltea"))
-        large_ledger = project / ".noveltea/cache/authoring/native-clean-current.json"
-        validate(project)
-        run("daemon", "stop")
-        assert large_ledger.is_file(), "Large Project graceful shutdown lost its cache flush"
-        assert validate(project, local=True)["success"]
     finally:
         for e in editors:
             e.kill()

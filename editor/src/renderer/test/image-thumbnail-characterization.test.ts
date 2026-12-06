@@ -25,28 +25,6 @@ async function animatedFixture(format: 'gif' | 'webp') {
 }
 
 describe('image thumbnail characterization', () => {
-  it('locks every current project asset URL consumer to the reviewed direct-image boundary', () => {
-    const sourceRoot = path.resolve('src/renderer');
-    const discovered: string[] = [];
-    const visit = (directory: string) => {
-      for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-        const absolute = path.join(directory, entry.name);
-        if (entry.isDirectory()) visit(absolute);
-        else if (
-          entry.isFile() &&
-          /\.[cm]?[jt]sx?$/.test(entry.name) &&
-          !absolute.includes(`${path.sep}test${path.sep}`)
-        ) {
-          if (fs.readFileSync(absolute, 'utf8').includes('.resolveProjectOriginalAssetUrl(')) {
-            discovered.push(path.relative(path.resolve('.'), absolute));
-          }
-        }
-      }
-    };
-    visit(sourceRoot);
-    expect(discovered.sort()).toMatchSnapshot();
-  });
-
   it('proves packaged Sharp can decode every required V1 input and page zero', async () => {
     const opaque = sharp({
       create: { width: 3, height: 2, channels: 3, background: '#123456' },

@@ -508,54 +508,46 @@ int main(int argc, char** argv)
                 std::filesystem::remove_all(path, ignored);
             }
         } cleanup{root};
-        write(root / "project.yaml", "schemaVersion: 1\n");
+        const auto small_source =
+            std::filesystem::is_directory(fixture.parent_path() / "spatial-reference-a")
+                ? (fixture.parent_path() / "spatial-reference-a")
+                : fixture;
+        std::filesystem::copy(small_source, root, std::filesystem::copy_options::recursive);
+        std::filesystem::remove_all(root / ".noveltea");
+        const auto baseline_project_yaml = read(root / "project.yaml");
+        const auto source = invoke(
+            noveltea_tooling_native_project_commands_json,
+            Json{{"action", "runtime-package-preparation"}, {"projectRoot", root.string()}});
+        require(source.value("ok", false),
+                "Small cache-publish fixture runtime-package-preparation failed.");
+        const auto compiled = noveltea::cli::compile_native_compiled_project(source.at("project"));
+        auto prepared = noveltea::cli::prepare_native_runtime_artifact(
+            source.at("project"), compiled, source.at("referencedAssetIds"), source.at("profile"),
+            source.at("materialEffectiveInputs"), root.string());
+        require(prepared.value("status", "") == "prepared",
+                "Small cache-publish fixture artifact preparation failed.");
+        prepared = noveltea::cli::prepare_native_runtime_physical(prepared.at("artifact"), source,
+                                                                 root.string());
+        require(prepared.value("status", "") == "prepared",
+                "Small cache-publish fixture physical preparation failed.");
         write(root / "records/scenes/example.yaml", "id: example\n");
         write(root / "records/tests/example.yaml", "id: example\n");
-        const auto cache = fixture / ".noveltea/cache/runtime";
-        if (!std::filesystem::is_regular_file(cache / "current")) {
-            std::cout << "SKIP: no Feature Lab compiled-runtime fixture.\n";
-            return 77;
-        }
-        const auto generation = read(cache / "current");
-        const auto name = generation.substr(0, generation.find_first_of("\r\n"));
-        const auto original = cache / "generations" / name;
-        Json artifact = Json::parse(read(original / "artifact.json"));
-        Json catalog = Json::parse(read(original / "tests.json"));
-        const auto rebase_path = [&](const std::string& original_path) {
-            const auto physical = std::filesystem::path(original_path);
-            const auto relative = std::filesystem::relative(physical, fixture);
-            require(!relative.empty() && !relative.is_absolute() &&
-                        !relative.string().starts_with(".."),
-                    "Fixture physical file must belong to fixture Project.");
-            const auto destination = root / relative;
-            if (std::filesystem::is_regular_file(physical)) {
-                std::filesystem::create_directories(destination.parent_path());
-                std::filesystem::copy_file(physical, destination,
-                                           std::filesystem::copy_options::overwrite_existing);
-            }
-            return destination.string();
-        };
-        const auto rebase_entries = [&](Json& entries) {
+        Json artifact = prepared.at("artifact");
+        artifact["schema"] = "noveltea.prepared-runtime-artifact";
+        if (!artifact.contains("sourceFingerprint") || !artifact["sourceFingerprint"].is_string())
+            artifact["sourceFingerprint"] =
+                "sha256:0000000000000000000000000000000000000000000000000000000000000000";
+        Json catalog{{"schema", "noveltea.runtime-test-catalog"}, {"entries", Json::array()}};
+        auto& package_options = artifact["packageOptions"];
+        const auto pin_entries = [&](Json& entries) {
             for (auto& entry : entries) {
-                entry["source"] = rebase_path(entry.at("source").get<std::string>());
                 const auto bytes = read(entry.at("source").get<std::string>());
                 entry["expectedSha256"] = "sha256:" + noveltea::core::sha256_hex(std::as_bytes(
                                                           std::span(bytes.data(), bytes.size())));
             }
         };
-        rebase_entries(artifact["fileEntries"]);
-        auto& package_options = artifact["packageOptions"];
-        rebase_entries(package_options["fileEntries"]);
-        if (package_options.contains("shaderAssetRoot"))
-            package_options["shaderAssetRoot"] =
-                rebase_path(package_options["shaderAssetRoot"].get<std::string>());
-        if (package_options.contains("shaderAssetRoot")) {
-            const auto source_root = fixture / ".noveltea/build";
-            for (const auto& path : package_options.at("requiredShaderBinaryPaths"))
-                (void)rebase_path((source_root / path.get<std::string>()).string());
-        }
-        for (auto& entry : package_options.value("assetRoots", Json::array()))
-            entry["root"] = rebase_path(entry.at("root").get<std::string>());
+        pin_entries(artifact["fileEntries"]);
+        pin_entries(package_options["fileEntries"]);
         std::set<std::string> runtime_path_names{"project.yaml"};
         for (const auto& entry : artifact.at("fileEntries")) {
             const auto source = std::filesystem::path(entry.at("source").get<std::string>());
@@ -668,7 +660,10 @@ int main(int argc, char** argv)
         // new metadata captured only after a source changed.
         const auto old_scene = read(root / "records/scenes/example.yaml");
         write(root / "records/scenes/example.yaml", "id: newer\n");
-        require(publish(request).at("reason") == "prepared-inputs-changed",
+        const auto changed_scene_res = publish(request);
+        if (changed_scene_res.value("reason", "") != "prepared-inputs-changed")
+            std::cerr << "Changed scene publish response: " << changed_scene_res.dump() << '\n';
+        require(changed_scene_res.at("reason") == "prepared-inputs-changed",
                 "Changed existing runtime source must reject stale artifact publication.");
         write(root / "records/scenes/example.yaml", old_scene);
         request["expectedRuntimeInputs"] = snapshot(request["runtimeInputPaths"]);
@@ -745,7 +740,7 @@ int main(int argc, char** argv)
         }
         if (std::filesystem::is_symlink(std::filesystem::symlink_status(pointer))) {
             require(publish(request).at("published") == false, "Symlink pointer must be refused.");
-            require(read(root / "project.yaml") == "schemaVersion: 1\n",
+            require(read(root / "project.yaml") == baseline_project_yaml,
                     "Pointer must not overwrite symlink target.");
         }
         std::cout << "Native runtime-cache publication, drift, and rejection PASSED\n";

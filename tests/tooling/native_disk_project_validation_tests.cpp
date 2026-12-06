@@ -55,14 +55,13 @@ void write(const std::filesystem::path& path, std::string_view data)
 
 struct Copy {
     std::filesystem::path root;
-    Copy()
+    explicit Copy(std::string_view relative = "tests/projects/feature-lab")
     {
         root = std::filesystem::temp_directory_path() /
                ("noveltea-native-disk-validation-" +
                 std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-        std::filesystem::copy(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
-                                  "tests/projects/feature-lab",
-                              root, std::filesystem::copy_options::recursive);
+        std::filesystem::copy(std::filesystem::path(NOVELTEA_SOURCE_DIR) / relative, root,
+                              std::filesystem::copy_options::recursive);
     }
     ~Copy()
     {
@@ -75,6 +74,9 @@ struct Copy {
         std::filesystem::remove_all(root, ignored);
     }
 };
+
+constexpr std::string_view kMinimalProject =
+    "editor/src/renderer/test/fixtures/project-compiler-cli/minimal-project";
 } // namespace
 
 TEST_CASE("native disk validation stays resident and proves edits without mutating YAML",
@@ -272,9 +274,54 @@ TEST_CASE("validation final proof reuses admission and rejects intervening disk 
     REQUIRE(current["ok"] == true);
     REQUIRE(current["sessionAdmissions"] == cold["work"]["sessionAdmissions"]);
 
+    // Rich Feature Lab integration witness: warm admission reuse across font
+    // and material stages, plus non-presentation Room edit localization rebuild.
+    // Individual intervening-change rejection cases run on the minimal fixture
+    // below so each mutation gets a fresh baseline without replaying nine full
+    // Feature Lab cold copies.
+    auto contents = read(room);
+    const auto display_name = contents.find("displayName: Feature Lab");
+    REQUIRE(display_name != std::string::npos);
+    contents.replace(display_name, std::string("displayName: Feature Lab").size(),
+                     "displayName: Changed Feature Lab");
+    write(room, contents);
+    const auto semantic =
+        disk_validate(project.root, "project-validate", {{"includeFontCoverageInputs", true}});
+    REQUIRE(semantic["valid"] == true);
+    REQUIRE(semantic["work"]["localizationRebuilds"] == 1);
+    REQUIRE(proof()["ok"] == false);
+    REQUIRE(disk_validate(project.root, "release")["ok"] == true);
+}
+
+TEST_CASE("validation final proof rejects intervening disk changes on a minimal fixture",
+          "[native-disk-validation]")
+{
+    Copy project(kMinimalProject);
+    const auto room = project.root / "records/rooms/start.yaml";
+    const auto original = read(room);
+    const auto cold = disk_validate(project.root, "project-validate");
+    REQUIRE(cold["valid"] == true);
+    auto edited = original;
+    const auto label = edited.find("label: ");
+    REQUIRE(label != std::string::npos);
+    const auto line_end = edited.find('\n', label);
+    edited.replace(label, line_end - label, "label: Edited Start");
+    write(room, edited);
+    const auto changed = disk_validate(project.root, "project-validate");
+    REQUIRE(changed["valid"] == true);
+    REQUIRE(changed["warm"] == true);
+    REQUIRE(changed["work"]["sessionAdmissions"] == cold["work"]["sessionAdmissions"]);
+    const auto proof = [&]() {
+        return disk_validate(project.root, "validation-source-generation-proof",
+                             {{"expectedSourceGeneration", changed.at("sourceGeneration")}});
+    };
+    const auto current = proof();
+    REQUIRE(current["ok"] == true);
+    REQUIRE(current["sessionAdmissions"] == cold["work"]["sessionAdmissions"]);
+
     SECTION("same size Asset edit with restored timestamp")
     {
-        const auto asset = project.root / "assets/images/ui-pattern.png";
+        const auto asset = project.root / "assets/data/probe.txt";
         auto bytes = read(asset);
         REQUIRE(!bytes.empty());
         const auto time = std::filesystem::last_write_time(asset);
@@ -283,19 +330,6 @@ TEST_CASE("validation final proof reuses admission and rejects intervening disk 
         std::filesystem::last_write_time(asset, time);
     }
     SECTION("changed valid record") { write(room, original); }
-    SECTION("non-presentation Room edit invalidates the localization generation")
-    {
-        auto contents = read(room);
-        const auto display_name = contents.find("displayName: Feature Lab");
-        REQUIRE(display_name != std::string::npos);
-        contents.replace(display_name, std::string("displayName: Feature Lab").size(),
-                         "displayName: Changed Feature Lab");
-        write(room, contents);
-        const auto semantic =
-            disk_validate(project.root, "project-validate", {{"includeFontCoverageInputs", true}});
-        REQUIRE(semantic["valid"] == true);
-        REQUIRE(semantic["work"]["localizationRebuilds"] == 1);
-    }
     SECTION("invalid record") { write(room, "not: [valid\n"); }
     SECTION("removed record") { REQUIRE(std::filesystem::remove(room)); }
     SECTION("added record")
@@ -308,18 +342,17 @@ TEST_CASE("validation final proof reuses admission and rejects intervening disk 
     }
     SECTION("external Asset directory symlink with identical bytes")
     {
-        std::filesystem::remove_all(project.root / "assets/images");
+        std::filesystem::remove_all(project.root / "assets/data");
         std::filesystem::create_directory_symlink(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
-                                                      "tests/projects/feature-lab/assets/images",
-                                                  project.root / "assets/images");
+                                                      kMinimalProject / "assets/data",
+                                                  project.root / "assets/data");
     }
     SECTION("external symlink")
     {
         REQUIRE(std::filesystem::remove(room));
-        std::filesystem::create_symlink(
-            std::filesystem::path(NOVELTEA_SOURCE_DIR) /
-                "tests/projects/feature-lab/records/rooms/feature-lab-home.yaml",
-            room);
+        std::filesystem::create_symlink(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                                            kMinimalProject / "records/rooms/start.yaml",
+                                        room);
     }
     REQUIRE(proof()["ok"] == false);
     REQUIRE(disk_validate(project.root, "release")["ok"] == true);
@@ -389,13 +422,13 @@ TEST_CASE("warm font coverage matches cold recomputation after a translation edi
 TEST_CASE("same-size binary Asset edits cannot reuse exact generation evidence",
           "[native-disk-validation]")
 {
-    Copy project;
+    Copy project(kMinimalProject);
     const auto first = disk_validate(project.root, "project-validate");
     REQUIRE(first["ok"] == true);
     REQUIRE(first["valid"] == true);
     const auto generation = first.at("sourceGeneration");
 
-    const auto asset = project.root / "assets/images/ui-pattern.png";
+    const auto asset = project.root / "assets/data/probe.txt";
     const auto modified = std::filesystem::last_write_time(asset);
     auto contents = read(asset);
     REQUIRE(!contents.empty());
@@ -414,7 +447,7 @@ TEST_CASE("same-size binary Asset edits cannot reuse exact generation evidence",
 TEST_CASE("portable validation checks source paths without exporting unused revision maps",
           "[native-disk-validation]")
 {
-    Copy project;
+    Copy project(kMinimalProject);
     std::string error;
     auto session = noveltea::authoring::ProjectSession::open(project.root, error);
     REQUIRE(session != nullptr);

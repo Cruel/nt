@@ -482,11 +482,6 @@ if(BUILD_TESTING)
     add_test(NAME native_cli_comfyui_run
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/comfyui_run.py"
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}")
-    add_test(NAME native_cli_runtime_cache
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/runtime_cache.py"
-            "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}"
-            "--compiler-identity=${NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY}")
-    set_tests_properties(native_cli_runtime_cache PROPERTIES SKIP_RETURN_CODE 77)
     add_test(NAME native_cli_cold_runtime
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/cold_runtime.py"
             "$<TARGET_FILE:noveltea-native-cli>"
