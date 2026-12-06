@@ -1626,6 +1626,11 @@ Json effective_room_authoring_data(const Json& project, const std::string& id, b
 }
 
 Json lower_subject_selector(const Json& source) { return selector(source); }
+Json lower_focused_layout_resources(const Json& project)
+{
+    return layouts(project, NativeMessageProjection{});
+}
+
 Json lower_spatial_authoring_project(const Json& project)
 {
     const auto lower_composition_value = [](Json& value) {

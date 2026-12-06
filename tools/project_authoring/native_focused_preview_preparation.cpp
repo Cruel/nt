@@ -1,0 +1,552 @@
+#include "native_focused_preview_preparation.hpp"
+
+#include "material_semantics.hpp"
+#include "native_authoring_resources.hpp"
+#include "native_authoring_shared.hpp"
+#include "native_runtime_materials.hpp"
+#include "native_runtime_physical.hpp"
+#include "source_authority.hpp"
+
+#include <noveltea/core/editor_runtime_protocol.hpp>
+#include <noveltea/core/feature_contract_graph.hpp>
+#include <noveltea/core/player_bootstrap.hpp>
+
+#include <algorithm>
+#include <array>
+#include <fstream>
+#include <span>
+#include <stdexcept>
+
+namespace noveltea::cli {
+namespace {
+using Json = nlohmann::json;
+namespace fs = std::filesystem;
+using Limits = core::editor::FocusedEditorDocumentLimits;
+
+struct Failure : std::runtime_error {
+    int code;
+    Failure(int exit_code, std::string message)
+        : std::runtime_error(std::move(message)), code(exit_code)
+    {
+    }
+};
+
+void check_cancelled(const std::function<bool()>& cancelled)
+{
+    if (cancelled && cancelled())
+        throw Failure(6, "Focused preparation cancelled.");
+}
+
+fs::path checked_path(const fs::path& root, std::string_view relative)
+{
+    if (relative.empty() || relative.find_first_of("\\:") != relative.npos ||
+        relative.find('\0') != relative.npos || fs::path(relative).is_absolute())
+        throw Failure(4, "Invalid focused resource path: " + std::string(relative));
+    auto path = root;
+    for (const auto& component : fs::path(relative)) {
+        if (component.empty() || component == "." || component == "..")
+            throw Failure(4, "Invalid focused resource path: " + std::string(relative));
+        path /= component;
+        if (fs::is_symlink(fs::symlink_status(path)))
+            throw Failure(5, "Focused resource has a symlink component: " + path.string());
+    }
+    return path;
+}
+
+std::string read_bounded(const fs::path& path, std::size_t limit, int code)
+{
+    if (!fs::is_regular_file(path))
+        throw Failure(code, "Missing focused resource: " + path.string());
+    const auto size = fs::file_size(path);
+    if (size > limit)
+        throw Failure(4, "Focused resource exceeds byte limit: " + path.string());
+    std::ifstream input(path, std::ios::binary);
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    if (!input || !input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
+        input.peek() != std::char_traits<char>::eof() || input.bad())
+        throw Failure(code, "Focused resource changed while reading: " + path.string());
+    return bytes;
+}
+
+std::string digest(std::string_view bytes)
+{
+    return "sha256:" + core::sha256_hex(std::as_bytes(std::span(bytes.data(), bytes.size())));
+}
+
+std::string read_pinned(const fs::path& root, const std::string& path, const std::string& revision)
+{
+    const auto file = checked_path(root, path);
+    if (revision == "absent") {
+        if (fs::exists(file))
+            throw Failure(5, "Previously absent source appeared: " + path);
+        return {};
+    }
+    auto bytes = read_bounded(file, Limits{}.max_resource_bytes, 5);
+    if (!authoring::source_revision_matches(bytes, revision))
+        throw Failure(5, "Focused source revision changed: " + path);
+    return bytes;
+}
+
+void write_bytes(const fs::path& root, const std::string& path, std::string_view bytes)
+{
+    const auto output = checked_path(root, path);
+    if (fs::exists(output))
+        throw Failure(4, "Conflicting focused resource path: " + path);
+    fs::create_directories(output.parent_path());
+    std::ofstream stream(output, std::ios::binary | std::ios::trunc);
+    stream.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    stream.close();
+    if (!stream)
+        throw Failure(6, "Cannot write private focused resource: " + path);
+}
+
+std::pair<std::uint32_t, std::uint32_t> output_extent(const Json& reference,
+                                                      const FocusedStageOptions& options)
+{
+    const auto rw = reference.at("width").get<std::uint64_t>();
+    const auto rh = reference.at("height").get<std::uint64_t>();
+    if (!rw || !rh || rw > 8192 || rh > 8192 ||
+        (options.width && (!*options.width || *options.width > 8192)) ||
+        (options.height && (!*options.height || *options.height > 8192)))
+        throw Failure(4, "Invalid focused output extent.");
+    const auto round_ratio = [](std::uint64_t numerator, std::uint64_t denominator) {
+        return std::max<std::uint64_t>(1, (numerator + denominator / 2) / denominator);
+    };
+    std::uint64_t width = options.width.value_or(static_cast<std::uint32_t>(rw));
+    std::uint64_t height = options.height.value_or(static_cast<std::uint32_t>(rh));
+    if (options.width && (!options.height || width * rh <= height * rw))
+        height = round_ratio(width * rh, rw);
+    else if (options.height)
+        width = round_ratio(height * rw, rh);
+    if (width > 8192 || height > 8192 || width * height > 16'777'216)
+        throw Failure(4, "Focused output exceeds extent or pixel limit.");
+    return {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)};
+}
+
+template<typename Id> Id checked_id(const std::string& value)
+{
+    const auto id = Id::create(value);
+    if (!id)
+        throw Failure(4, "Invalid focused resource identity: " + value);
+    return id.value();
+}
+
+std::string diagnostic_message(const core::Diagnostics& diagnostics)
+{
+    std::string result;
+    for (const auto& diagnostic : diagnostics)
+        result += diagnostic.code + " " + diagnostic.source_path + diagnostic.json_pointer + ": " +
+                  diagnostic.message + "\n";
+    return result;
+}
+
+struct Staging {
+    fs::path sources;
+    fs::path resources;
+    Json revisions = Json::object();
+    Json source_digests = Json::object();
+    Json manifest = Json::array();
+    std::size_t source_bytes = 0;
+    std::size_t resource_bytes = 0;
+    std::map<std::string, std::string> resource_paths;
+
+    void stage_source(const std::string& path, std::string_view bytes)
+    {
+        if (bytes.size() > Limits{}.max_resource_bytes ||
+            bytes.size() > Limits{}.max_total_resource_bytes - source_bytes)
+            throw Failure(4, "Focused source snapshot exceeds byte limit.");
+        write_bytes(sources, path, bytes);
+        source_bytes += bytes.size();
+        revisions[path] = authoring::exact_source_revision(bytes);
+        source_digests[path] = digest(bytes);
+    }
+
+    void stage_resource(const std::string& path, std::string_view bytes, Json entry)
+    {
+        if (bytes.size() > Limits{}.max_resource_bytes ||
+            bytes.size() > Limits{}.max_total_resource_bytes - resource_bytes ||
+            manifest.size() >= Limits{}.max_resources)
+            throw Failure(4, "Focused resource manifest exceeds size limit.");
+        const auto hash = digest(bytes);
+        const auto identity = entry.at("resourceId").get<std::string>();
+        if (!resource_paths.emplace(path, identity).second)
+            throw Failure(4, "Conflicting focused logical resource path: " + path);
+        write_bytes(resources, path, bytes);
+        resource_bytes += bytes.size();
+        entry["logicalPath"] = "project:/" + path;
+        entry["contentHash"] = hash;
+        entry["byteSize"] = bytes.size();
+        manifest.push_back(std::move(entry));
+    }
+};
+} // namespace
+
+bool verify_focused_source_revisions(
+    const authoring::ProjectSession::FocusedWorkingPreparation& snapshot,
+    const fs::path& project_root, const std::function<bool()>& cancelled)
+{
+    try {
+        if (!snapshot.accepted || !snapshot.graph_generation)
+            return false;
+        const auto root = fs::canonical(project_root);
+        for (const auto& [path, revision] : snapshot.source_revisions) {
+            check_cancelled(cancelled);
+            (void)read_pinned(root, path, revision);
+        }
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+FocusedPreparationResult
+prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation& snapshot,
+                      const fs::path& project_root, const fs::path& private_root,
+                      const FocusedStageOptions& options, const std::function<bool()>& cancelled)
+{
+    FocusedPreparationResult result;
+    bool owns_sources = false;
+    bool owns_resources = false;
+    Staging staging;
+    try {
+        if (!snapshot.accepted || !snapshot.graph_generation)
+            throw Failure(4, "Focused source snapshot was not admitted.");
+        if (options.id.empty() || options.request_id.empty() || options.time_ms > 86'400'000)
+            throw Failure(4, "Invalid focused Stage options.");
+        if (fs::is_symlink(fs::symlink_status(private_root)) || !fs::is_directory(private_root) ||
+            !fs::is_empty(private_root))
+            throw Failure(6, "Focused preparation requires an empty private directory.");
+        const auto root = fs::canonical(project_root);
+        const auto private_dir = fs::canonical(private_root);
+        staging.sources = private_dir / "sources";
+        staging.resources = private_dir / "resources";
+        owns_sources = fs::create_directory(staging.sources);
+        owns_resources = fs::create_directory(staging.resources);
+        if (!owns_sources || !owns_resources)
+            throw Failure(6, "Cannot establish private focused resource directories.");
+        auto project = Json::parse(snapshot.project_json);
+        if (!project.contains("stages") || project.at("stages").size() != 1 ||
+            !project.at("stages").contains(options.id))
+            throw Failure(4, "Focused source snapshot does not match the requested Stage.");
+        const auto& localization = project.at("localization");
+        const auto locale = options.locale.empty()
+                                ? localization.at("defaultLocale").get<std::string>()
+                                : options.locale;
+        if (!localization.at("locales").contains(locale))
+            throw Failure(4, "Unknown focused locale: " + locale);
+
+        for (const auto& [path, revision] : snapshot.source_revisions) {
+            check_cancelled(cancelled);
+            const auto bytes = read_pinned(root, path, revision);
+            if (const auto text = snapshot.text_overlays.find(path);
+                text != snapshot.text_overlays.end())
+                staging.stage_source(path, text->second);
+            else if (const auto shader = snapshot.shader_overlays.find(path);
+                     shader != snapshot.shader_overlays.end())
+                staging.stage_source(path, shader->second);
+            else if (revision != "absent")
+                staging.stage_source(path, bytes);
+            else
+                staging.source_digests[path] = "absent";
+        }
+        for (const auto& [path, _] : snapshot.text_overlays)
+            if (!staging.revisions.contains(path))
+                throw Failure(4, "Unpinned focused text overlay: " + path);
+        for (const auto& [path, _] : snapshot.shader_overlays)
+            if (!staging.revisions.contains(path))
+                throw Failure(4, "Unpinned focused shader overlay: " + path);
+
+        const auto source_revision =
+            digest(Json{{"project", project}, {"sources", staging.source_digests}}.dump());
+        const auto& settings = project.at("settings");
+        const auto& display = settings.at("display");
+        const auto& reference = display.at("referenceResolution");
+        const auto [width, height] = output_extent(reference, options);
+        const auto resources = lower_static_authoring_resources(project);
+        const auto layouts = lower_focused_layout_resources(project);
+        const auto typed_catalog = core::editor::decode_focused_resource_catalog_text(
+            Json{{"assets", resources.at("assets")}, {"layouts", layouts}}.dump());
+        if (!typed_catalog)
+            throw Failure(4, diagnostic_message(typed_catalog.error()));
+        const auto spatial = lower_spatial_authoring_project(project);
+        Json effective_materials = Json::object();
+        const authoring::AuthoringRecordResolver resolve =
+            [&](std::string_view family, std::string_view id) -> std::optional<std::string> {
+            const auto found = project.find(std::string(family));
+            if (found == project.end() || !found->contains(std::string(id)))
+                return std::nullopt;
+            return found->at(std::string(id)).dump();
+        };
+        const auto authored_materials = project.value("materials", Json::object());
+        for (const auto& [id, record] : authored_materials.items()) {
+            const auto material =
+                authoring::resolve_material(id, record.dump(), resolve, staging.sources);
+            if (!material.accepted)
+                throw Failure(4, "Cannot resolve focused Material: " + id);
+            effective_materials[id] = Json::parse(material.effective_json);
+        }
+        auto materials = native_runtime_material_metadata(project, effective_materials);
+        check_cancelled(cancelled);
+        try {
+            // Reuse the established content-addressed shader cache. Its
+            // project:/ inputs are exclusively read from the pinned copy.
+            const auto cache = checked_path(root, ".noveltea/cache");
+            const auto output = checked_path(root, ".noveltea/build");
+            prepare_native_shader_metadata(materials, project, effective_materials,
+                                           staging.revisions, staging.sources, cache, output,
+                                           {options.shader_variant}, cancelled);
+        } catch (const std::exception& error) {
+            throw Failure(6, error.what());
+        }
+        for (auto& [id, shader] : materials.at("shaders").items())
+            for (auto& [stage, value] : shader.at("stages").items()) {
+                auto& binary = value.at("compiled").at(options.shader_variant);
+                const auto logical = binary.at("runtimePath").get<std::string>();
+                if (logical.starts_with("system:/"))
+                    continue;
+                if (!logical.starts_with("project:/"))
+                    throw Failure(4, "Unexpected focused Shader binary path.");
+                const auto relative = logical.substr(9);
+                const auto bytes = read_bounded(checked_path(root, ".noveltea/build/" + relative),
+                                                Limits{}.max_resource_bytes, 6);
+                if (digest(bytes) != binary.at("byteHash") || bytes.size() != binary.at("byteSize"))
+                    throw Failure(6, "Focused Shader binary digest mismatch.");
+                // Different authored Material interfaces may share identical
+                // compiler binaries. The preview manifest requires distinct
+                // logical paths for distinct shader identities.
+                const auto staged_path = staging.resource_paths.contains(relative)
+                                             ? "shaders/focused/" + digest(id).substr(7) + "/" +
+                                                   fs::path(relative).filename().generic_string()
+                                             : relative;
+                binary["runtimePath"] = "project:/" + staged_path;
+                staging.stage_resource(
+                    staged_path, bytes,
+                    {{"resourceId", "shader:" + id + ":" + stage + ":" + options.shader_variant},
+                     {"sourceKind", "shader-compiled-output"},
+                     {"kind", "shader-binary"},
+                     {"shaderId", id},
+                     {"shaderStage", stage},
+                     {"shaderVariant", options.shader_variant}});
+            }
+        const Json environment{{"profile",
+                                {{"name", "CLI static preview"},
+                                 {"nativeResolution", {{"width", width}, {"height", height}}},
+                                 {"scalePolicy", {{"ui", "inherit"}, {"text", "inherit"}}}}},
+                               {"project",
+                                {{"referenceResolution", reference},
+                                 {"worldRasterPolicy", display.at("worldRasterPolicy")},
+                                 {"barColor", display.at("barColor")},
+                                 {"accessibility", settings.at("accessibility")}}}};
+        std::map<std::string, std::string> asset_paths;
+        std::map<std::string, core::AssetId> image_paths;
+        core::CompositionAssetKinds kinds;
+        for (const auto& asset : typed_catalog.value().assets) {
+            const auto& id = asset.id;
+            const auto& path = asset.path;
+            if (!asset.localized.empty())
+                throw Failure(4, "Focused localized Asset realization is not yet supported.");
+            asset_paths.emplace(id.text(), path);
+            kinds.emplace(id, asset.kind);
+            if (asset.kind == core::compiled::AssetKind::Image) {
+                image_paths.emplace("project:/" + path, id);
+                for (const auto& alias : asset.aliases)
+                    image_paths.emplace("alias:" + alias, id);
+            }
+        }
+        for (auto& [_, material] : materials.at("materials").items())
+            for (auto& [texture_name, texture] : material.at("textures").items()) {
+                (void)texture_name;
+                if (!texture.contains("source"))
+                    continue;
+                const auto source = texture.at("source").get<std::string>();
+                const auto image = image_paths.find(source);
+                if (image == image_paths.end())
+                    throw Failure(4, "Unadmitted focused Material texture: " + source);
+                texture["source"] = "project:/" + asset_paths.at(image->second.text());
+            }
+        Json layout_documents = Json::array();
+        const auto source_component = [&](const Json& source) -> Json {
+            if (source.at("kind") == "inline")
+                return source;
+            const auto id = source.at("asset").at("id").get<std::string>();
+            return {{"kind", "asset"}, {"logicalPath", "project:/" + asset_paths.at(id)}};
+        };
+        std::set<std::string> script_paths;
+        for (const auto& layout : layouts) {
+            const auto id = layout.at("id").get<std::string>();
+            auto rml = source_component(layout.at("rml"));
+            std::string inline_id = id;
+            for (auto& character : inline_id)
+                if (!((character >= 'a' && character <= 'z') ||
+                      (character >= 'A' && character <= 'Z') ||
+                      (character >= '0' && character <= '9') || character == '_' ||
+                      character == '-'))
+                    character = '_';
+            const auto source_url =
+                rml.value("logicalPath", "project:/__noveltea_inline_layout_" + inline_id + ".rml");
+            auto layout_environment = environment;
+            layout_environment["profile"]["scalePolicy"] = layout.at("scalePolicy");
+            const auto& mount = layout.at("mount");
+            const auto fragment = layout.at("kind") == "fragment";
+            layout_documents.push_back(
+                {{"schema", "noveltea.layout-preview"},
+                 {"contentMode", "layout"},
+                 {"layoutId", id},
+                 {"layoutKind", layout.at("kind")},
+                 {"templateId", fragment ? Json("layout-fragment-host-v1") : Json(nullptr)},
+                 {"sourceUrl", source_url},
+                 {"defaultParent", mount.at("defaultParent")},
+                 {"scopedStyles", mount.at("scopedStyles")},
+                 {"script", layout.at("script")},
+                 {"rml", std::move(rml)},
+                 {"rcss", source_component(layout.at("rcss"))},
+                 {"lua", source_component(layout.at("lua"))},
+                 {"scalePolicy", layout.at("scalePolicy")},
+                 {"contract", layout.value("contract", Json{{"inputs", Json::array()},
+                                                            {"signals", Json::array()},
+                                                            {"state", nullptr}})},
+                 {"sampleState", Json::object()},
+                 {"environment", std::move(layout_environment)},
+                 {"cursors",
+                  {{"defaultCursor", "none"},
+                   {"pointerCursor", "none"},
+                   {"hotspotCursor", "none"},
+                   {"named", Json::array()}}},
+                 {"shaderMaterials", materials}});
+            for (const auto& script : layout.at("dependencies").at("scripts")) {
+                const auto logical = script.get<std::string>();
+                if (!logical.starts_with("project:/"))
+                    throw Failure(4, "Invalid focused Layout script path.");
+                script_paths.insert(logical.substr(9));
+            }
+        }
+        for (const auto& script : resources.at("scripts")) {
+            const auto& source = script.at("source");
+            if (source.at("kind") == "project-file") {
+                const auto logical = source.at("path").get<std::string>();
+                if (!logical.starts_with("project:/"))
+                    throw Failure(4, "Invalid focused Script path.");
+                script_paths.insert(logical.substr(9));
+            }
+        }
+        for (const auto& path : script_paths) {
+            if (!staging.revisions.contains(path))
+                throw Failure(4, "Unpinned focused Layout script: " + path);
+            const auto bytes =
+                read_bounded(checked_path(staging.sources, path), Limits{}.max_source_bytes, 4);
+            staging.stage_resource(path, bytes,
+                                   {{"resourceId", "source:" + path},
+                                    {"sourceKind", "project-source"},
+                                    {"kind", "lua"}});
+        }
+        Json data{{"schema", "noveltea.stage-preview"},
+                  {"environment", environment},
+                  {"stages", spatial.at("stages")},
+                  {"compositions", spatial.value("compositions", Json::array())},
+                  {"motionTracks", spatial.value("motionTracks", Json::array())},
+                  {"mounts", Json::array({{{"slotId", options.id}, {"stageId", options.id}}})},
+                  {"animations", resources.at("animations")},
+                  {"layouts", std::move(layout_documents)},
+                  {"shaderMaterials", materials},
+                  {"sampleTimeMs", options.time_ms}};
+        const auto typed = core::editor::decode_editor_stage_preview_document_text(data.dump());
+        if (!typed)
+            throw Failure(4, diagnostic_message(typed.error()));
+        auto catalog =
+            core::compiled_feature_resources(typed_catalog.value().assets, typed.value().animations,
+                                             typed_catalog.value().layouts, {});
+        for (const auto& asset : resources.at("assets")) {
+            check_cancelled(cancelled);
+            const auto id = checked_id<core::AssetId>(asset.at("id").get<std::string>());
+            const auto kind = kinds.at(id);
+            const auto path = asset.at("path").get<std::string>();
+            if (!staging.revisions.contains(path))
+                throw Failure(4, "Unpinned focused Asset: " + id.text());
+            Json entry{{"resourceId", "asset:" + id.text()},
+                       {"sourceKind", "authoring-asset"},
+                       {"assetId", id.text()},
+                       {"kind", asset.at("kind")}};
+            if (kind == core::compiled::AssetKind::Image) {
+                entry["sampling"] = asset.at("sampling");
+                entry["retainAlphaCoverage"] = true;
+            }
+            const auto bytes =
+                read_bounded(checked_path(staging.sources, path), Limits{}.max_resource_bytes, 4);
+            staging.stage_resource(path, bytes, std::move(entry));
+        }
+        for (const auto& animation : typed.value().animations)
+            for (const auto& motion : animation.motions)
+                if (motion.video)
+                    throw Failure(4, "Focused video Animation preparation is not yet supported.");
+        for (const auto& [id, material] : materials.at("materials").items()) {
+            auto& dependencies = catalog[checked_id<core::MaterialId>(id)];
+            for (const auto& [_, texture] : material.at("textures").items()) {
+                if (!texture.contains("source"))
+                    continue;
+                const auto source = texture.at("source").get<std::string>();
+                const auto image = image_paths.find(source);
+                if (image == image_paths.end())
+                    throw Failure(4, "Unadmitted focused Material texture: " + source);
+                dependencies.emplace_back(image->second);
+            }
+        }
+        const auto graph = core::FeatureContractGraph::compile(*typed.value().definitions, catalog,
+                                                               {}, {}, &kinds);
+        if (!graph)
+            throw Failure(4, diagnostic_message(graph.error()));
+        const std::array<core::FeatureDependency, 1> roots{checked_id<core::StageId>(options.id)};
+        const auto closure = graph.value().runtime_demand(roots);
+        if (!closure)
+            throw Failure(4, diagnostic_message(closure.error()));
+
+        const auto resource_revision = digest(staging.manifest.dump());
+        const auto document_revision = digest(Json{
+            {"sourceRevision", source_revision},
+            {"resourceRevision", resource_revision},
+            {"data", data}}.dump());
+        Json wire{{"protocol", "noveltea.focused-editor-document"},
+                  {"protocolVersion", core::editor::editor_runtime_protocol_version},
+                  {"requestId", options.request_id},
+                  {"applySequence", 1},
+                  {"projectInstanceId", source_revision},
+                  {"resourceStageGeneration", 1},
+                  {"kind", "stage-preview"},
+                  {"recordId", options.id},
+                  {"revision", document_revision},
+                  {"resourceRevision", resource_revision},
+                  {"resources", staging.manifest},
+                  {"data", std::move(data)}};
+        auto admitted = core::editor::decode_focused_editor_document_request_text(wire.dump());
+        if (!admitted)
+            throw Failure(4, diagnostic_message(admitted.error()));
+        check_cancelled(cancelled);
+        const auto current = verify_focused_source_revisions(snapshot, root, cancelled);
+        check_cancelled(cancelled);
+        if (!current)
+            throw Failure(5, "Focused source revision changed during physical preparation.");
+        check_cancelled(cancelled);
+        fs::remove_all(staging.sources);
+        owns_sources = false;
+        result.prepared = PreparedFocusedStage{std::move(admitted).value(),
+                                               std::move(wire),
+                                               staging.resources,
+                                               source_revision,
+                                               locale,
+                                               width,
+                                               height};
+        result.exit_code = 0;
+        return result;
+    } catch (const Failure& failure) {
+        result.exit_code = failure.code;
+        result.diagnostics.push_back({"focused.preparation.failed", failure.what()});
+    } catch (const std::exception& error) {
+        result.diagnostics.push_back({"focused.preparation.failed", error.what()});
+    }
+    std::error_code ignored;
+    if (owns_sources)
+        fs::remove_all(staging.sources, ignored);
+    if (owns_resources)
+        fs::remove_all(staging.resources, ignored);
+    return result;
+}
+} // namespace noveltea::cli

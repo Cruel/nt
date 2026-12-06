@@ -124,6 +124,16 @@ decode_editor_stage_preview_document_text(std::string_view data_text,
                                           bool composition_preview = false,
                                           bool room_stack = false);
 
+// Host focused preparation uses the same typed Asset/Layout resource codec
+// as compiled Projects, without synthesizing gameplay programs or entrypoints.
+struct FocusedResourceCatalog {
+    std::vector<compiled::AssetResource> assets;
+    std::vector<compiled::LayoutResource> layouts;
+};
+[[nodiscard]] Result<FocusedResourceCatalog, Diagnostics>
+decode_focused_resource_catalog_text(std::string_view data_text,
+                                     const FocusedEditorDocumentLimits& limits = {});
+
 [[nodiscard]] Result<TypedPlaybackSpec, Diagnostics>
 decode_editor_playback(const nlohmann::json& document,
                        const EditorRuntimeProtocolLimits& limits = {});

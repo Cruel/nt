@@ -315,7 +315,22 @@ target_include_directories(noveltea-native-cli PRIVATE "${CMAKE_CURRENT_SOURCE_D
 target_include_directories(noveltea-native-cli PRIVATE "${CMAKE_SOURCE_DIR}/tools/project_authoring")
 target_include_directories(noveltea-native-cli PRIVATE "${CMAKE_BINARY_DIR}/tools/project_authoring")
 target_link_libraries(noveltea-native-cli PRIVATE noveltea_tooling_native noveltea_native_project_compiler
+    noveltea_focused_preview_preparation
     nlohmann_json::nlohmann_json miniz::miniz noveltea_cli_windows_pe noveltea_narrative)
+add_executable(noveltea-focused-preparation-certify EXCLUDE_FROM_ALL
+    "${CMAKE_SOURCE_DIR}/tests/tooling/focused_preview_preparation_tests.cpp")
+target_link_libraries(noveltea-focused-preparation-certify PRIVATE
+    noveltea_focused_preview_preparation nlohmann_json::nlohmann_json)
+target_compile_definitions(noveltea-focused-preparation-certify PRIVATE
+    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
+noveltea_apply_policy_warnings(noveltea-focused-preparation-certify)
+if(BUILD_TESTING)
+    set_target_properties(noveltea-focused-preparation-certify PROPERTIES EXCLUDE_FROM_ALL FALSE)
+    add_test(NAME native_focused_preview_preparation
+        COMMAND noveltea-focused-preparation-certify
+            "${CMAKE_SOURCE_DIR}/tests/projects/spatial-reference-a"
+            "${CMAKE_SOURCE_DIR}/tests/projects/spatial-reference-b")
+endif()
 # Follow the linker graph, including PRIVATE dependencies of static archives.
 # Host shader and texture compilers are valid, while player realizers are not.
 function(noveltea_check_cli_link_closure)

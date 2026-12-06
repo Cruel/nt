@@ -428,24 +428,19 @@ void reconcile_shader_reflections(Json& metadata, const Json& project,
     }
 }
 
-void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
-                     const std::function<bool()>& cancelled)
+void compile_shader_metadata(Json& metadata, const Json& admitted, const fs::path& root,
+                             const fs::path& cache_root, const fs::path& output_root,
+                             const std::vector<std::string>& variants,
+                             const std::function<bool()>& cancelled,
+                             const std::function<void(const std::string&)>& dependency)
 {
-    if (!artifact.contains("shaderMaterialMetadata"))
-        return;
-    auto& metadata = artifact["shaderMaterialMetadata"];
-    const auto& profile = artifact.at("profile");
-    const auto variants = profile.at("shaderVariants").get<std::vector<std::string>>();
     const auto& effective = admitted.at("materialEffectiveInputs");
-    std::set<std::string> packaged_sources;
-    for (const auto& entry : artifact.at("fileEntries"))
-        packaged_sources.insert(entry.at("packagePath").get<std::string>());
-    if (profile.value("compileShadersBeforeExport", true)) {
+    {
         std::vector<ShaderCompileDiagnostic> variant_errors;
         ShaderCompileOptions options;
         options.project_root = root;
-        options.output_root = root / ".noveltea/build";
-        options.cache_root = root / ".noveltea/cache";
+        options.output_root = output_root;
+        options.cache_root = cache_root;
         options.variants = shader_compile_variants_from_names(variants, &variant_errors);
         if (!variant_errors.empty() || options.variants.size() != variants.size())
             throw PreparationError("runtime-artifact.shader-compiler.failed", "/shaders",
@@ -497,20 +492,8 @@ void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
                         throw PreparationError("runtime-artifact.shader-source-revision-stale",
                                                "/materials",
                                                "Shader source changed while compiling.");
-                    if (!profile.value("stripShaderSources", true) &&
-                        packaged_sources.insert(relative).second) {
-                        const auto source = checked_source(root, relative).generic_string();
-                        artifact["fileEntries"].push_back({{"source", source},
-                                                           {"packagePath", relative},
-                                                           {"storage", "auto"},
-                                                           {"assetId", "source:" + relative},
-                                                           {"kind", "shader-source"}});
-                        artifact["packageOptions"]["fileEntries"].push_back(
-                            {{"source", source}, {"packagePath", relative}, {"storage", "auto"}});
-                        artifact["manifestPreview"]["entryCount"] =
-                            artifact["manifestPreview"]["entryCount"].get<std::size_t>() + 1;
-                        artifact["manifestPreview"]["assetCount"] = artifact["fileEntries"].size();
-                    }
+                    if (dependency)
+                        dependency(relative);
                 }
                 if (!fs::is_regular_file(output.output_path) ||
                     sha256(read_bytes(output.output_path, 64 * 1024 * 1024)) != output.byte_hash)
@@ -530,6 +513,38 @@ void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
                                                "Native shader compilation is incomplete.");
         }
     }
+}
+
+void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
+                     const std::function<bool()>& cancelled)
+{
+    if (!artifact.contains("shaderMaterialMetadata"))
+        return;
+    auto& metadata = artifact["shaderMaterialMetadata"];
+    const auto& profile = artifact.at("profile");
+    const auto variants = profile.at("shaderVariants").get<std::vector<std::string>>();
+    std::set<std::string> packaged_sources;
+    for (const auto& entry : artifact.at("fileEntries"))
+        packaged_sources.insert(entry.at("packagePath").get<std::string>());
+    if (profile.value("compileShadersBeforeExport", true))
+        compile_shader_metadata(
+            metadata, admitted, root, root / ".noveltea/cache", root / ".noveltea/build", variants,
+            cancelled, [&](const std::string& relative) {
+                if (profile.value("stripShaderSources", true) ||
+                    !packaged_sources.insert(relative).second)
+                    return;
+                const auto source = checked_source(root, relative).generic_string();
+                artifact["fileEntries"].push_back({{"source", source},
+                                                   {"packagePath", relative},
+                                                   {"storage", "auto"},
+                                                   {"assetId", "source:" + relative},
+                                                   {"kind", "shader-source"}});
+                artifact["packageOptions"]["fileEntries"].push_back(
+                    {{"source", source}, {"packagePath", relative}, {"storage", "auto"}});
+                artifact["manifestPreview"]["entryCount"] =
+                    artifact["manifestPreview"]["entryCount"].get<std::size_t>() + 1;
+                artifact["manifestPreview"]["assetCount"] = artifact["fileEntries"].size();
+            });
     std::set<std::string> required;
     for (const auto& [id, shader] : metadata.at("shaders").items()) {
         (void)id;
@@ -571,6 +586,20 @@ void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
         artifact["packageOptions"]["shaderAssetRoot"] = (root / ".noveltea/build").generic_string();
 }
 } // namespace
+
+void prepare_native_shader_metadata(Json& metadata, const Json& project,
+                                    const Json& effective_materials, const Json& revisions,
+                                    const fs::path& pinned_root, const fs::path& cache_root,
+                                    const fs::path& output_root,
+                                    const std::vector<std::string>& variants,
+                                    const std::function<bool()>& cancelled)
+{
+    const Json admitted{{"project", project},
+                        {"materialEffectiveInputs", effective_materials},
+                        {"sourceRevisions", revisions}};
+    compile_shader_metadata(metadata, admitted, pinned_root, cache_root, output_root, variants,
+                            cancelled, {});
+}
 
 Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted,
                                      const std::string& project_root,

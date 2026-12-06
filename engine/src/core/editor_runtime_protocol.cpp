@@ -2992,6 +2992,45 @@ decode_editor_stage_preview_document_text(std::string_view data_text,
                                                      room_stack);
 }
 
+Result<FocusedResourceCatalog, Diagnostics>
+decode_focused_resource_catalog_text(std::string_view data_text,
+                                     const FocusedEditorDocumentLimits& limits)
+{
+    using ResultType = Result<FocusedResourceCatalog, Diagnostics>;
+    if (data_text.size() > limits.max_request_bytes)
+        return ResultType::failure(
+            {error("editor_preview.size_limit", "Focused resource catalog exceeds size limit.")});
+    const auto document = nlohmann::json::parse(data_text, nullptr, false);
+    const auto* asset_entries = json_access::member(document, "assets");
+    const auto* layout_entries = json_access::member(document, "layouts");
+    if (document.is_discarded() || !document.is_object() || document.size() != 2 ||
+        !asset_entries || !asset_entries->is_array() ||
+        !layout_entries || !layout_entries->is_array() ||
+        asset_entries->size() > limits.max_resources ||
+        layout_entries->size() > limits.max_layouts)
+        return ResultType::failure({error("editor_preview.invalid_resource_catalog",
+                                          "Invalid focused resource catalog.")});
+    namespace wire = compiled::wire::detail;
+    wire::Decoder decoder("focused-resource-catalog");
+    FocusedResourceCatalog result;
+    if (auto assets = decoder.array<compiled::AssetResource>(
+            *asset_entries, "/assets", [&](const auto& value, const auto& path) {
+                return wire::decode_asset(decoder, value, path);
+            }))
+        result.assets = std::move(*assets);
+    if (auto layouts = decoder.array<compiled::LayoutResource>(
+            *layout_entries, "/layouts", [&](const auto& value, const auto& path) {
+                return wire::decode_layout(decoder, value, path);
+            }))
+        result.layouts = std::move(*layouts);
+    decoder.duplicate_ids(result.assets, "/assets", [](const auto& value) { return value.id; });
+    decoder.duplicate_ids(result.layouts, "/layouts", [](const auto& value) { return value.id; });
+    auto diagnostics = decoder.take_diagnostics();
+    if (!diagnostics.empty())
+        return ResultType::failure(std::move(diagnostics));
+    return ResultType::success(std::move(result));
+}
+
 Result<TypedEditorRoomPreviewDocument, Diagnostics>
 decode_editor_room_preview_document_text(std::string_view data_text,
                                          const FocusedEditorDocumentLimits& limits)
