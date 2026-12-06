@@ -538,7 +538,7 @@ describe('Stage viewport widget gesture transport', () => {
       h.ccall.mock.calls
         .filter(([name]) => name.endsWith('_camera'))
         .map((call) => (call[3] as unknown[])[0]),
-    ).toEqual(['orbit', 'look', 'fly']);
+    ).toEqual(['stop-zoom', 'stop-zoom', 'orbit', 'stop-zoom', 'look', 'fly']);
     expect(h.capture.size).toBe(0);
     expect(h.send.mock.calls.map(([event]) => event.phase)).toEqual(['begin', 'update', 'release']);
   });
@@ -703,6 +703,37 @@ describe('Stage viewport widget gesture transport', () => {
     h.api.stagePointerUp(h.event());
     expect(h.send.mock.calls.map(([event]) => event.phase)).toEqual(['begin', 'cancel']);
     expect(h.ccall.mock.calls.filter(([name]) => name.endsWith('_release'))).toHaveLength(0);
+  });
+
+  it('accumulates wheel input natively and interrupts zoom before a captured camera gesture', () => {
+    const h = harness();
+    h.configure(true);
+    const wheel = (delta: number) =>
+      h.api.applyStageHostInput({
+        version: 1,
+        type: 'stage-viewport-input',
+        configurationId: 'config',
+        routeId: 'lease',
+        kind: 'wheel',
+        point: [0.5, 0.5],
+        delta,
+      });
+    h.ccall.mockClear();
+    for (const delta of [-4, -6, 2]) expect(wheel(delta)).toBe(true);
+    const actions = () =>
+      h.ccall.mock.calls.filter(([name]) => name.endsWith('_camera')).map((call) => call[3]);
+    expect(actions()).toEqual([
+      ['zoom', 0.5, 0.5, 0, 0, 0.008],
+      ['zoom', 0.5, 0.5, 0, 0, 0.012],
+      ['zoom', 0.5, 0.5, 0, 0, -0.004],
+    ]);
+    h.api.stagePointerDown({ ...h.event(), button: 1 });
+    expect((actions().at(-1) as unknown[])[0]).toBe('stop-zoom');
+    const count = actions().length;
+    expect(wheel(-120)).toBe(true);
+    expect(actions()).toHaveLength(count);
+    h.api.stagePointerUp({ ...h.event(), button: 1 });
+    expect(h.send).not.toHaveBeenCalled();
   });
 
   it('navigates the workspace locally without creating a transform transaction', () => {

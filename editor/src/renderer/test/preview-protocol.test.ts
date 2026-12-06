@@ -24,14 +24,28 @@ describe('preview protocol validation', () => {
       showHitRegions: false,
     };
     expect(isWorldViewportStyle(style)).toBe(true);
+    expect(isEditorToPreviewMessage({ ...message, canvasStyle: { ...style, gizmoSize: 60 } })).toBe(
+      true,
+    );
+    expect(
+      isEditorToPreviewMessage({ ...message, canvasStyle: { ...style, gizmoSize: 201 } }),
+    ).toBe(false);
+    expect(
+      isEditorToPreviewMessage({
+        ...message,
+        style: { ...style, gizmoSize: 200, gizmoThickness: 0.25, outlineWidth: 10 },
+      }),
+    ).toBe(true);
     expect(isEditorToPreviewMessage(message)).toBe(true);
     for (const invalid of [
       { gizmoSize: 35 },
+      { gizmoSize: 201 },
       { gizmoSize: Infinity },
       { gizmoThickness: 2.51 },
+      { gizmoThickness: 0.24 },
       { gizmoOpacity: NaN },
       { pickTolerance: -0.01 },
-      { outlineWidth: 5 },
+      { outlineWidth: 10.1 },
       { selectionStyle: 'unknown' },
       { editableColor: '#ff9d32ff' },
       { readOnlyColor: 'orange' },

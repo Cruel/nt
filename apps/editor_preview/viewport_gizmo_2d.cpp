@@ -20,6 +20,112 @@ const char* resize_cursor(Vec2 a, Vec2 b)
 }
 } // namespace
 
+std::vector<CanvasOutline> canvas_centered_outline(const CanvasOutline& outline, float width,
+                                                   Rect clip)
+{
+    if (!std::isfinite(width) || width <= 0 || clip.width <= 0 || clip.height <= 0)
+        return {};
+    const float half = width * .5f;
+    // Work in projected coordinates, including mirrored, rotated and sheared
+    // rectangles. Winding determines which side of each edge is exterior.
+    const auto cross = [](Vec2 a, Vec2 b, Vec2 c) {
+        return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    };
+    const float area =
+        cross(outline[0], outline[1], outline[2]) + cross(outline[0], outline[2], outline[3]);
+    if (!std::isfinite(area) || std::abs(area) < 1e-6f)
+        return {};
+    const float winding = area > 0 ? 1.f : -1.f;
+    std::array<Vec2, 4> normals{};
+    for (std::size_t i = 0; i < 4; ++i) {
+        const auto a = outline[i], b = outline[(i + 1) % 4];
+        const float dx = b.x - a.x, dy = b.y - a.y;
+        const float length = std::hypot(dx, dy);
+        if (!std::isfinite(length) || length < 1e-6f)
+            return {};
+        normals[i] = {winding * dy / length, -winding * dx / length};
+    }
+
+    std::vector<CanvasOutline> result;
+    // Clip a convex polygon against a half-plane. The same operation also
+    // partitions the interior stroke without overlapping translucent strips.
+    const auto clip_polygon = [](const std::vector<Vec2>& polygon, const auto& distance) {
+        std::vector<Vec2> next;
+        if (polygon.empty())
+            return next;
+        auto previous = polygon.back();
+        float previous_distance = distance(previous);
+        for (const auto point : polygon) {
+            const float d = distance(point);
+            if ((d >= 0) != (previous_distance >= 0)) {
+                const float t = previous_distance / (previous_distance - d);
+                next.push_back({previous.x + (point.x - previous.x) * t,
+                                previous.y + (point.y - previous.y) * t});
+            }
+            if (d >= 0)
+                next.push_back(point);
+            previous = point;
+            previous_distance = d;
+        }
+        return next;
+    };
+    // Clip the actual filled stroke, not its centerline, to the output.
+    const auto emit = [&](std::vector<Vec2> polygon) {
+        for (int side = 0; side < 4 && !polygon.empty(); ++side) {
+            polygon = clip_polygon(polygon, [&](Vec2 p) {
+                switch (side) {
+                case 0:
+                    return p.x - clip.x;
+                case 1:
+                    return clip.x + clip.width - p.x;
+                case 2:
+                    return p.y - clip.y;
+                default:
+                    return clip.y + clip.height - p.y;
+                }
+            });
+        }
+        if (polygon.size() == 4)
+            result.push_back({polygon[0], polygon[1], polygon[2], polygon[3]});
+        else
+            for (std::size_t i = 1; i + 1 < polygon.size(); ++i)
+                result.push_back({polygon[0], polygon[i], polygon[i + 1], polygon[i + 1]});
+    };
+    std::array<Vec2, 4> incoming{}, outgoing{};
+    for (std::size_t i = 0; i < 4; ++i) {
+        const auto p = outline[i], a = normals[(i + 3) % 4], b = normals[i];
+        const float denom = 1 + a.x * b.x + a.y * b.y;
+        if (denom >= .125f) {
+            // Mitered corner, bounded to four half-widths.
+            incoming[i] =
+                outgoing[i] = {p.x + half * (a.x + b.x) / denom, p.y + half * (a.y + b.y) / denom};
+        } else {
+            // Bevel nearly singular corners instead of creating huge spikes.
+            incoming[i] = {p.x + half * a.x, p.y + half * a.y};
+            outgoing[i] = {p.x + half * b.x, p.y + half * b.y};
+            emit({p, incoming[i], outgoing[i], outgoing[i]});
+        }
+    }
+    for (std::size_t i = 0; i < 4; ++i) {
+        const auto j = (i + 1) % 4;
+        emit({outline[i], outline[j], incoming[j], outgoing[i]});
+    }
+    // Erode the original quad by half the stroke width. Emit the portion
+    // removed at each edge before continuing with the remaining polygon.
+    // Even if a tiny or highly sheared rectangle has no surviving interior,
+    // this fills it exactly once instead of crossing or inverting a miter.
+    std::vector<Vec2> interior(outline.begin(), outline.end());
+    for (std::size_t i = 0; i < 4 && !interior.empty(); ++i) {
+        const auto p = outline[i], n = normals[i];
+        const auto distance = [&](Vec2 q) {
+            return -half - ((q.x - p.x) * n.x + (q.y - p.y) * n.y);
+        };
+        emit(clip_polygon(interior, [&](Vec2 q) { return -distance(q); }));
+        interior = clip_polygon(interior, distance);
+    }
+    return result;
+}
+
 std::array<CanvasHandle, 8> canvas_resize_handles(const CanvasOutline& outline)
 {
     const auto direction = [](Vec2 a, Vec2 b) {

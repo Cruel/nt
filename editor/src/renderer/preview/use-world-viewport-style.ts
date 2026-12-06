@@ -9,6 +9,7 @@ export function useWorldViewportStyle(
         style: WorldViewportStyle,
         showHitRegions: boolean,
         fadeHitRegions?: boolean,
+        canvasStyle?: WorldViewportStyle,
       ) => Promise<unknown>)
     | null,
   showHitRegions = false,
@@ -28,13 +29,18 @@ export function useWorldViewportStyle(
         usePreferencesStore.getState().worldViewportStyle,
         showHitRegions,
         fadeHitRegions,
+        usePreferencesStore.getState().canvasViewportStyle,
       ).catch((error) => {
         if (!disposed && current === sequence)
           onError?.(error instanceof Error ? error.message : String(error));
       });
     };
     const unsubscribe = usePreferencesStore.subscribe((state, previous) => {
-      if (state.worldViewportStyle === previous.worldViewportStyle) return;
+      if (
+        state.worldViewportStyle === previous.worldViewportStyle &&
+        state.canvasViewportStyle === previous.canvasViewportStyle
+      )
+        return;
       ++sequence;
       if (frame === undefined) frame = requestAnimationFrame(publish);
     });

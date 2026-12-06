@@ -601,10 +601,12 @@ export function usePreviewTransport({
         style: WorldViewportStyle,
         showHitRegions = false,
         fadeHitRegions = false,
+        canvasStyle?: WorldViewportStyle,
       ) =>
         send({
           type: 'set-stage-viewport-style',
           style,
+          ...(canvasStyle ? { canvasStyle } : {}),
           showHitRegions,
           ...(fadeHitRegions ? { fadeHitRegions } : {}),
         }),

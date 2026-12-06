@@ -170,21 +170,29 @@ TEST_CASE("World editor depth replay retains visible and hidden coverage and rel
               .editor_occurrence = foreground}}}};
     const auto neutral = fixture.draw(pass, {}, false);
     const auto outline = fixture.draw(pass, {{selected, true, false, false}}, true);
-    unsigned visible = 0, hidden = 0, hidden_solid = 0;
+    unsigned visible = 0, inner = 0, outer = 0, hidden = 0, hidden_solid = 0;
     for (unsigned y = 48; y < 80; ++y)
         for (unsigned x = 28; x < 100; ++x) {
             const auto& p = outline[y * size + x];
             if (p == neutral[y * size + x])
                 continue;
             const int difference = int(p[0]) - p[2];
-            if (x < 36 && difference > 95)
+            if (x < 36 && difference > 95) {
                 ++visible;
+                const auto& base = neutral[y * size + x];
+                if (base[0] > 200 && base[1] > 200 && base[2] > 200)
+                    ++inner;
+                else
+                    ++outer;
+            }
             if (x > 92 && difference > 12 && difference < 95)
                 ++hidden;
             if (x > 92 && difference > 95)
                 ++hidden_solid;
         }
     CHECK(visible > 20);
+    CHECK(inner == 0);
+    CHECK(outer > 20);
     CHECK(hidden > 10);
     CHECK(hidden_solid == 0);
     const auto violet = fixture.draw(pass, {{selected, true, false, true}}, true);

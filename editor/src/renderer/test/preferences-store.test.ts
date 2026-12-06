@@ -48,14 +48,16 @@ describe('preferences-store', () => {
     state.setTheme('dark');
     state.setWorldViewportStyle({ gizmoSize: 999, pickTolerance: -1, editableColor: 'invalid' });
     expect(usePreferencesStore.getState().worldViewportStyle).toMatchObject({
-      gizmoSize: 120,
+      gizmoSize: 200,
       pickTolerance: 0,
       editableColor: '#ff9d32',
     });
     expect(
       JSON.parse(localStorage.getItem('noveltea-preferences')!).state.worldViewportStyle,
     ).toBeUndefined();
+    state.setCanvasViewportStyle({ gizmoSize: 60 });
     state.resetWorldViewportStyle();
+    expect(usePreferencesStore.getState().canvasViewportStyle.gizmoSize).toBe(60);
     expect(usePreferencesStore.getState().worldViewportStyle.gizmoSize).toBe(80);
     expect(usePreferencesStore.getState().theme).toBe('dark');
   });
@@ -74,17 +76,24 @@ describe('preferences-store', () => {
     save.mockClear();
     expect(usePreferencesStore.getState().worldViewportStyle).toMatchObject({
       gizmoOpacity: 0.5,
-      outlineWidth: 4,
+      outlineWidth: 10,
       readOnlyColor: '#abcdef',
     });
+    expect(usePreferencesStore.getState().canvasViewportStyle).toEqual(
+      usePreferencesStore.getState().worldViewportStyle,
+    );
     expect(usePreferencesStore.getState().worldViewportStyle).not.toHaveProperty('showHitRegions');
     for (const gizmoSize of [85, 90, 100])
       usePreferencesStore.getState().setWorldViewportStyle({ gizmoSize });
+    usePreferencesStore.getState().setCanvasViewportStyle({ gizmoSize: 60 });
     expect(save).not.toHaveBeenCalled();
     dispose();
     expect(save).toHaveBeenCalledTimes(1);
     expect(save).toHaveBeenCalledWith(
-      expect.objectContaining({ worldViewportStyle: expect.objectContaining({ gizmoSize: 100 }) }),
+      expect.objectContaining({
+        worldViewportStyle: expect.objectContaining({ gizmoSize: 100 }),
+        canvasViewportStyle: expect.objectContaining({ gizmoSize: 60 }),
+      }),
     );
   });
 

@@ -244,6 +244,7 @@ add_executable(noveltea_presentation_tests
     ui/runtime_system_layouts_tests.cpp
 )
 if(NOVELTEA_ENABLE_EDITOR_VIEWPORT)
+    target_link_libraries(noveltea_presentation_tests PRIVATE twink::math)
     target_sources(noveltea_presentation_tests PRIVATE
         core/viewport_edit_overlay_tests.cpp
         "${CMAKE_SOURCE_DIR}/apps/editor_preview/viewport_edit_overlay.cpp"
@@ -251,9 +252,6 @@ if(NOVELTEA_ENABLE_EDITOR_VIEWPORT)
         "${CMAKE_SOURCE_DIR}/apps/editor_preview/viewport_gizmo_2d.cpp")
     target_include_directories(noveltea_presentation_tests PRIVATE
         "${CMAKE_SOURCE_DIR}/apps/editor_preview")
-    # The editor-only visibility controller uses the engine's Twink-backed
-    # scalar tween service, not a separate interpolation implementation.
-    target_link_libraries(noveltea_presentation_tests PRIVATE noveltea_engine)
 endif()
 target_include_directories(noveltea_presentation_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(noveltea_presentation_tests PRIVATE

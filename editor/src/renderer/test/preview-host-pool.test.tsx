@@ -217,6 +217,7 @@ beforeEach(() => {
   previewControllerMocks.setEngineSettings.mockClear();
   previewControllerMocks.setStageViewportStyle.mockClear();
   usePreferencesStore.getState().resetWorldViewportStyle();
+  usePreferencesStore.getState().resetCanvasViewportStyle();
   previewControllerMocks.setPreviewWheelRouting.mockClear();
   previewControllerMocks.requestPreviewState.mockClear();
   previewControllerMocks.onMessages = [];
@@ -266,11 +267,14 @@ describe('PreviewHostPool', () => {
     act(() => {
       usePreferencesStore.getState().setWorldViewportStyle({ gizmoSize: 90 });
       usePreferencesStore.getState().setWorldViewportStyle({ gizmoSize: 110 });
+      usePreferencesStore.getState().setCanvasViewportStyle({ gizmoSize: 60 });
     });
     await waitFor(() =>
       expect(previewControllerMocks.setStageViewportStyle).toHaveBeenCalledTimes(2),
     );
-    for (const [style, diagnostic] of previewControllerMocks.setStageViewportStyle.mock.calls) {
+    for (const [style, diagnostic, , canvasStyle] of previewControllerMocks.setStageViewportStyle
+      .mock.calls) {
+      expect(canvasStyle.gizmoSize).toBe(60);
       expect(style.gizmoSize).toBe(110);
       expect(diagnostic).toBe(false);
     }

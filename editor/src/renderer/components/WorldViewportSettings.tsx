@@ -15,11 +15,17 @@ type NumericStyle = keyof typeof WORLD_VIEWPORT_STYLE_RANGES;
 
 export function WorldViewportSettings({ visible = true }: { visible?: boolean }) {
   const { t, i18n } = useTranslation('settings');
-  const [space, setSpace] = useState<'canvas-2d' | 'world-3d' | 'both'>('world-3d');
+  const [space, setSpace] = useState<'canvas-2d' | 'world-3d'>('world-3d');
   const location = useOptionalWorkbenchEditorLocation();
-  const style = usePreferencesStore((s) => s.worldViewportStyle);
-  const setStyle = usePreferencesStore((s) => s.setWorldViewportStyle);
-  const reset = usePreferencesStore((s) => s.resetWorldViewportStyle);
+  const style = usePreferencesStore((s) =>
+    space === 'canvas-2d' ? s.canvasViewportStyle : s.worldViewportStyle,
+  );
+  const setStyle = usePreferencesStore((s) =>
+    space === 'canvas-2d' ? s.setCanvasViewportStyle : s.setWorldViewportStyle,
+  );
+  const reset = usePreferencesStore((s) =>
+    space === 'canvas-2d' ? s.resetCanvasViewportStyle : s.resetWorldViewportStyle,
+  );
   const [showHitRegions, setShowHitRegions] = useState(false);
   const [previewTolerance, setPreviewTolerance] = useState<'hidden' | 'shown' | 'fading'>('hidden');
   const toleranceTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -121,44 +127,34 @@ export function WorldViewportSettings({ visible = true }: { visible?: boolean })
       <div className="grid items-start gap-4 @min-[780px]:grid-cols-[minmax(0,1fr)_minmax(260px,320px)]">
         <div className="grid min-w-0 gap-2 @min-[780px]:sticky @min-[780px]:top-0">
           <div className="flex gap-1 text-xs" role="group" aria-label={t('viewport.previewSpace')}>
-            {(['canvas-2d', 'world-3d', 'both'] as const).map((value) => (
+            {(['canvas-2d', 'world-3d'] as const).map((value) => (
               <Button
                 key={value}
                 size="sm"
                 variant={space === value ? 'secondary' : 'ghost'}
                 aria-pressed={space === value}
-                onClick={() => setSpace(value)}
+                onClick={() => {
+                  clearTimeout(toleranceTimeout.current);
+                  tolerancePointer.current = null;
+                  setPreviewTolerance('hidden');
+                  setSpace(value);
+                }}
               >
-                {t(
-                  value === 'canvas-2d'
-                    ? 'viewport.canvas2d'
-                    : value === 'world-3d'
-                      ? 'viewport.world3d'
-                      : 'viewport.both',
-                )}
+                {t(value === 'canvas-2d' ? 'viewport.canvas2d' : 'viewport.world3d')}
               </Button>
             ))}
           </div>
-          {(['world-3d', 'canvas-2d'] as const)
-            .filter((value) => space === 'both' || space === value)
-            .map((value) => (
-              <div key={value} className="grid min-w-0 gap-1">
-                {space === 'both' && (
-                  <p className="text-xs font-medium">
-                    {t(value === 'canvas-2d' ? 'viewport.canvas2d' : 'viewport.world3d')}
-                  </p>
-                )}
-                <BuiltinViewportPreview
-                  space={value}
-                  visible={visible && (location?.isVisible ?? true)}
-                  showHitRegions={showHitRegions || previewTolerance === 'shown'}
-                  fadeHitRegions={!showHitRegions && previewTolerance === 'fading'}
-                />
-                <p className="text-xs text-muted-foreground">
-                  {t(value === 'canvas-2d' ? 'viewport.canvasHint' : 'viewport.cameraHint')}
-                </p>
-              </div>
-            ))}
+          <div key={space} className="grid min-w-0 gap-1">
+            <BuiltinViewportPreview
+              space={space}
+              visible={visible && (location?.isVisible ?? true)}
+              showHitRegions={showHitRegions || previewTolerance === 'shown'}
+              fadeHitRegions={!showHitRegions && previewTolerance === 'fading'}
+            />
+            <p className="text-xs text-muted-foreground">
+              {t(space === 'canvas-2d' ? 'viewport.canvasHint' : 'viewport.cameraHint')}
+            </p>
+          </div>
           <label className="flex items-center gap-2 text-xs">
             <input
               type="checkbox"
@@ -181,32 +177,28 @@ export function WorldViewportSettings({ visible = true }: { visible?: boolean })
               {t('viewport.padding', {
                 pixels: format(space === 'canvas-2d' ? canvasPadding : padding),
               })}
-              {space === 'both' && (
-                <>
-                  {' '}
-                  · {t('viewport.canvas2d')}: {format(canvasPadding)} px
-                </>
-              )}
             </p>
             <p className="text-xs text-muted-foreground">{t('viewport.toleranceDescription')}</p>
           </div>
           <div className="grid content-start gap-3">
-            <fieldset className="grid gap-1 text-xs">
-              <legend className="mb-1">{t('viewport.selectionStyle')}</legend>
-              <div className="flex flex-wrap gap-3">
-                {modes.map((mode) => (
-                  <label key={mode} className="flex items-center gap-1">
-                    <input
-                      type="radio"
-                      name="viewport-selection-style"
-                      checked={style.selectionStyle === mode}
-                      onChange={() => setStyle({ selectionStyle: mode })}
-                    />
-                    {t(`viewport.${mode}`)}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
+            {space === 'world-3d' && (
+              <fieldset className="grid gap-1 text-xs">
+                <legend className="mb-1">{t('viewport.selectionStyle')}</legend>
+                <div className="flex flex-wrap gap-3">
+                  {modes.map((mode) => (
+                    <label key={mode} className="flex items-center gap-1">
+                      <input
+                        type="radio"
+                        name="viewport-selection-style"
+                        checked={style.selectionStyle === mode}
+                        onChange={() => setStyle({ selectionStyle: mode })}
+                      />
+                      {t(`viewport.${mode}`)}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            )}
             {slider('outlineWidth', 0.25, 1, ' px')}
             <div className="grid gap-1 text-xs">
               <span>{t('viewport.editableColor')}</span>
@@ -224,15 +216,17 @@ export function WorldViewportSettings({ visible = true }: { visible?: boolean })
                 onValueChange={(color) => setStyle({ readOnlyColor: color ?? '' })}
               />
             </div>
-            <label className="flex items-center gap-2 text-xs">
-              <input
-                type="checkbox"
-                disabled={style.selectionStyle === 'silhouette'}
-                checked={style.occludedBounds}
-                onChange={(event) => setStyle({ occludedBounds: event.target.checked })}
-              />
-              {t('viewport.occludedBounds')}
-            </label>
+            {space === 'world-3d' && (
+              <label className="flex items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  disabled={style.selectionStyle === 'silhouette'}
+                  checked={style.occludedBounds}
+                  onChange={(event) => setStyle({ occludedBounds: event.target.checked })}
+                />
+                {t('viewport.occludedBounds')}
+              </label>
+            )}
           </div>
         </div>
       </div>

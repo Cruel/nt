@@ -280,6 +280,7 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       stageLastPointer=stagePointer(event);
+      if (!stageDrag && !stageNavigation && event.isPrimary) navigateStageCamera('stop-zoom',stageLastPointer);
       const spacePan=stageEditConfiguration.space!=='world-3d' && event.button===0 && (event.spaceKey || stageSpaceDown);
       if (!stageDrag && !stageNavigation && event.isPrimary && (event.button===1||event.button===2||spacePan)) {
         stageNavigation={pointerId:event.pointerId,point:stageLastPointer,
@@ -559,7 +560,7 @@
         return true;
       }
       if (message.kind === 'wheel') {
-        if (Number.isFinite(message.delta)) navigateStageCamera('zoom',point,0,0,-Math.max(-300,Math.min(300,message.delta))*.002);
+        if (!stageDrag && !stageNavigation && Number.isFinite(message.delta)) navigateStageCamera('zoom',point,0,0,-Math.max(-300,Math.min(300,message.delta))*.002);
         return true;
       }
       if (!['down','move','up'].includes(message.kind) || !Number.isSafeInteger(message.pointerId) ||
@@ -2395,22 +2396,25 @@ thead, tbody, tfoot {
           setStageEditConfiguration(message.configuration);
           send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
         } else if (message.type === 'set-stage-viewport-style') {
-          const style=message.style;
-          const within=(key,min,max)=>typeof style?.[key]==='number' &&
-            Number.isFinite(style[key]) && style[key]>=min && style[key]<=max;
-          const color=key=>typeof style?.[key]==='string' && /^#[0-9a-f]{6}$/i.test(style[key]);
-          if (!style || Object.keys(style).length!==9 ||
-              !within('gizmoSize',36,120) || !within('gizmoThickness',.75,2.5) ||
-              !within('gizmoOpacity',.25,1) || !within('pickTolerance',0,.25) ||
-              !within('outlineWidth',1,4) ||
-              !['silhouette','bounds','both'].includes(style.selectionStyle) ||
-              !color('editableColor') || !color('readOnlyColor') ||
-              typeof style.occludedBounds!=='boolean' || typeof message.showHitRegions!=='boolean' ||
+          const validStyle=style=>{
+            const within=(key,min,max)=>typeof style?.[key]==='number' &&
+              Number.isFinite(style[key]) && style[key]>=min && style[key]<=max;
+            const color=key=>typeof style?.[key]==='string' && /^#[0-9a-f]{6}$/i.test(style[key]);
+            return !!style && Object.keys(style).length===9 &&
+              within('gizmoSize',36,200) && within('gizmoThickness',.25,2.5) &&
+              within('gizmoOpacity',.25,1) && within('pickTolerance',0,.25) &&
+              within('outlineWidth',1,10) &&
+              ['silhouette','bounds','both'].includes(style.selectionStyle) &&
+              color('editableColor') && color('readOnlyColor') &&
+              typeof style.occludedBounds==='boolean';
+          };
+          const world=message.style, canvas=message.canvasStyle===undefined ? world : message.canvasStyle;
+          if (!validStyle(world) || !validStyle(canvas) || typeof message.showHitRegions!=='boolean' ||
               (message.fadeHitRegions!==undefined && typeof message.fadeHitRegions!=='boolean') ||
               (message.fadeHitRegions && (message.showHitRegions || !builtinViewportDemo)))
-            throw new Error('Invalid World3D viewport style.');
+            throw new Error('Invalid viewport style.');
           completeNativeCommand(message, 'noveltea_viewport_edit_style', 'number', ['string','number'],
-            [JSON.stringify(style),message.fadeHitRegions ? 2 : Number(message.showHitRegions)], 'World3D viewport style rejected.');
+            [JSON.stringify({world,canvas}),message.fadeHitRegions ? 2 : Number(message.showHitRegions)], 'Viewport style rejected.');
         } else if (message.type === 'reset-stage-workspace-camera') {
           const ok=navigateStageCamera('reset',stageLastPointer);
           send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok });
@@ -2542,7 +2546,9 @@ thead, tbody, tfoot {
       if (!stageEditConfiguration) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      navigateStageCamera('zoom',stagePointer(event),0,0,-Math.max(-300,Math.min(300,event.deltaY))*.002);
+      if (stageDrag || stageNavigation) return;
+      const unit=event.deltaMode===1?16:event.deltaMode===2?window.innerHeight:1;
+      navigateStageCamera('zoom',stagePointer(event),0,0,-Math.max(-300,Math.min(300,event.deltaY*unit))*.002);
     },{capture:true,passive:false});
     window.addEventListener('contextmenu',(event)=>{
       if (stageEditConfiguration) event.preventDefault();

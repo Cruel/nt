@@ -98,6 +98,69 @@ Vec3 authored_euler(core::Quaternion rotation)
     return {x * degrees, std::atan2(-m[2], m[0]) * degrees, 0};
 }
 
+std::optional<Vec3> world_translation_delta(const core::WorldStageOutputFrame& scene, Vec3 pivot,
+                                            const WorldGestureFrame& constraint, Vec2 screen_delta)
+{
+    // For the perspective transform P, a world displacement u projects to
+    // a pixel displacement J*u / (1 + dW(u)/W), where J is the projection
+    // derivative at the original pivot. First invert J in the permitted
+    // subspace, then invert the homogeneous depth factor exactly.
+    // For an orthographic camera dW is zero, reducing to the affine solve.
+    const auto clip = core::multiply(scene.matrices.projection, scene.matrices.view);
+    const auto component = [&](Vec3 p, int row, bool point) {
+        return static_cast<double>(clip[row]) * p.x + static_cast<double>(clip[4 + row]) * p.y +
+               static_cast<double>(clip[8 + row]) * p.z + (point ? clip[12 + row] : 0.);
+    };
+    const double w = component(pivot, 3, true);
+    if (!std::isfinite(w) || w <= 1e-6 || scene.viewport.width <= 0 || scene.viewport.height <= 0 ||
+        !std::isfinite(screen_delta.x) || !std::isfinite(screen_delta.y) ||
+        !project_world_point(scene, pivot))
+        return std::nullopt;
+    const double x = component(pivot, 0, true) / w, y = component(pivot, 1, true) / w;
+    const double pixels_per_unit =
+        scene.viewport.height * std::abs(scene.matrices.projection[5]) / (2 * w);
+    if (!std::isfinite(pixels_per_unit) || pixels_per_unit <= 0)
+        return std::nullopt;
+    struct AxisProjection {
+        double x, y, depth;
+    };
+    const auto project = [&](Vec3 axis) {
+        const double dw = component(axis, 3, false);
+        return AxisProjection{
+            (component(axis, 0, false) - x * dw) * scene.viewport.width / (2 * w),
+            -(component(axis, 1, false) - y * dw) * scene.viewport.height / (2 * w), dw / w};
+    };
+    const auto a = project(constraint.world_axis);
+    double u = 0, v = 0, relative_depth = 0;
+    if (planar(constraint.operation.axis)) {
+        const auto b = project(constraint.second_world_axis);
+        const double determinant = a.x * b.y - a.y * b.x;
+        // A perspective plane can be nearly edge-on to the pivot ray even
+        // when the screen-space gizmo itself looks well conditioned.
+        if (!std::isfinite(determinant) ||
+            std::abs(determinant) <= .015 * pixels_per_unit * pixels_per_unit)
+            return std::nullopt;
+        u = (screen_delta.x * b.y - screen_delta.y * b.x) / determinant;
+        v = (a.x * screen_delta.y - a.y * screen_delta.x) / determinant;
+        relative_depth = u * a.depth + v * b.depth;
+    } else {
+        const double length = a.x * a.x + a.y * a.y;
+        if (!std::isfinite(length) || length <= .0004 * pixels_per_unit * pixels_per_unit)
+            return std::nullopt;
+        // For an axis, use the nearest point on its actual projected line.
+        u = (screen_delta.x * a.x + screen_delta.y * a.y) / length;
+        relative_depth = u * a.depth;
+    }
+    const double denominator = 1 - relative_depth;
+    if (!std::isfinite(denominator) || denominator <= .001)
+        return std::nullopt; // At or beyond the constraint's vanishing line.
+    const auto delta = add(mul(constraint.world_axis, static_cast<float>(u / denominator)),
+                           mul(constraint.second_world_axis, static_cast<float>(v / denominator)));
+    if (!finite(delta) || !project_world_point(scene, add(pivot, delta)))
+        return std::nullopt;
+    return delta;
+}
+
 std::optional<Vec2> project_world_point(const core::WorldStageOutputFrame& output, Vec3 world)
 {
     const auto clip = core::multiply(output.matrices.projection, output.matrices.view);
@@ -1179,6 +1242,19 @@ bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
     const auto anchor = operation.tool == EditTool::Pivot
                             ? core::transform_point(pose->transform.world, {})
                             : shared_anchor.value_or(core::transform_point(parent, local.position));
+    // Rotation/scale retain the admitted gizmo's pivot-depth projection.
+    // Translation instead tracks the projected pivot in the real scene:
+    // the weak-perspective gizmo's screen offset remains constant as it moves.
+    const bool screen_translation =
+        operation.geometric && operation.tool == EditTool::Move && operation.axis != EditAxis::Free;
+    if (screen_translation && !world_translation_delta(output, anchor, *gesture_frame, {}))
+        return false;
+    auto gizmo_frame = operation.geometric && !screen_translation
+                           ? world_gizmo_projection(output, anchor)
+                           : std::nullopt;
+    if (operation.geometric && !screen_translation && !gizmo_frame)
+        return false;
+    const auto& input_frame = gizmo_frame ? *gizmo_frame : output;
     auto normal = view_normal;
     bool grazing_rotation = false;
     if (planar(operation.axis)) {
@@ -1197,15 +1273,16 @@ bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
         normal = *n;
     } else if (operation.geometric && operation.tool == EditTool::Rotate) {
         normal = gesture_frame->world_axis;
-        const auto ray =
-            core::camera_ray(output.projection, output.camera_world, output.viewport, pointer);
+        const auto ray = core::camera_ray(input_frame.projection, input_frame.camera_world,
+                                          input_frame.viewport, pointer);
         if (!ray)
             return false;
         grazing_rotation = std::abs(dot(ray->direction, normal)) < .05f;
         if (grazing_rotation)
             normal = view_normal;
     }
-    const auto hit = plane_hit(output, pointer, anchor, normal);
+    const auto hit = screen_translation ? std::optional{anchor}
+                                        : plane_hit(input_frame, pointer, anchor, normal);
     if (!hit && (operation.tool == EditTool::Move || operation.tool == EditTool::Pivot ||
                  operation.geometric))
         return false;
@@ -1221,9 +1298,9 @@ bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
                                                        output.camera,
                                                        output.viewport,
                                                        output.admits_input,
-                                                       output.projection,
-                                                       output.camera_world,
-                                                       output.matrices,
+                                                       input_frame.projection,
+                                                       input_frame.camera_world,
+                                                       input_frame.matrices,
                                                        {},
                                                        {},
                                                        {}},
@@ -1535,7 +1612,17 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer, CanvasModifiers mod
         return true;
     }
     Vec3 delta;
-    if (d.world) {
+    if (d.world && d.world_frame && d.operation.geometric && d.operation.tool == EditTool::Move &&
+        d.operation.axis != EditAxis::Free) {
+        const auto world_delta =
+            world_translation_delta(*d.world, d.world_anchor, *d.world_frame, {dx, dy});
+        // A cursor can cross the vanishing line or clip depth of the
+        // constraint. Keep the last finite sample and let it recover when
+        // the pointer returns; do not cancel the captured gesture.
+        if (!world_delta)
+            return true;
+        delta = core::transform_vector(d.reference_to_parent, *world_delta);
+    } else if (d.world) {
         const auto hit = plane_hit(*d.world, pointer, d.world_anchor, d.world_normal);
         if (!hit)
             return false;

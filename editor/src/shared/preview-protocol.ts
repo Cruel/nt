@@ -76,11 +76,11 @@ export function defaultWorldViewportStyle(): WorldViewportStyle {
 }
 
 export const WORLD_VIEWPORT_STYLE_RANGES = {
-  gizmoSize: [36, 120],
-  gizmoThickness: [0.75, 2.5],
+  gizmoSize: [36, 200],
+  gizmoThickness: [0.25, 2.5],
   gizmoOpacity: [0.25, 1],
   pickTolerance: [0, 0.25],
-  outlineWidth: [1, 4],
+  outlineWidth: [1, 10],
 } as const;
 
 export function normalizeWorldViewportStyle(value: unknown): WorldViewportStyle {
@@ -1374,6 +1374,7 @@ export type EditorToPreviewMessage =
       type: 'set-stage-viewport-style';
       requestId: string;
       style: WorldViewportStyle;
+      canvasStyle?: WorldViewportStyle;
       showHitRegions: boolean;
       fadeHitRegions?: boolean;
     }
@@ -3030,6 +3031,7 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
     case 'set-stage-viewport-style':
       return (
         isWorldViewportStyle(value.style) &&
+        (value.canvasStyle === undefined || isWorldViewportStyle(value.canvasStyle)) &&
         typeof value.showHitRegions === 'boolean' &&
         (value.fadeHitRegions === undefined || typeof value.fadeHitRegions === 'boolean') &&
         !(value.showHitRegions && value.fadeHitRegions)

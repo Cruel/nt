@@ -10,6 +10,18 @@ namespace noveltea::editor_preview {
 namespace {
 
 constexpr float tolerance = 1e-5f;
+// Proportions relative to the nominal axis-arrow radius. Keep rendering,
+// hit geometry and the rotation sweep on the same dimensions.
+constexpr float axis_ring_radius = .72f;
+constexpr float view_ring_radius = .85f;
+constexpr float axis_ring_thickness = .025f;
+constexpr float view_ring_thickness = .0125f;
+constexpr float plane_near = .16f;
+constexpr float plane_far = .29f;
+constexpr float arrow_shaft_start = .03f;
+constexpr float arrow_head_base = .94f;
+constexpr float arrow_tip = 1.10f;
+constexpr float arrow_head_radius = .075f;
 float dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 Vec3 cross(Vec3 a, Vec3 b)
 {
@@ -255,18 +267,18 @@ void cylinder(EditorGizmoMesh& mesh, Vec3 start, Vec3 end, float r0, float r1, C
 }
 
 void ring(EditorGizmoMesh& mesh, Vec3 pivot, Vec3 normal, Vec3 view, float radius, float thickness,
-          bool full, Color color, std::vector<GizmoHandle::Capsule>* capsules = nullptr,
-          bool rear = false)
+          bool full, Color color, std::vector<GizmoHandle::Capsule>* capsules = nullptr)
 {
     auto [u, v] = perpendiculars(normal);
     if (!full) {
-        if (const auto front = unit(sub(view, scaled(normal, dot(view, normal))))) {
-            u = *front;
+        const auto projected = sub(view, scaled(normal, dot(view, normal)));
+        if (dot(projected, projected) > 1e-8f) {
+            u = *unit(projected);
             v = cross(normal, u);
         }
     }
     constexpr int segments = 48, sides = 8;
-    const float start = full ? 0 : (rear ? pi / 2 : -pi / 2), sweep = full ? 2 * pi : pi;
+    const float start = full ? 0 : -pi / 2, sweep = full ? 2 * pi : pi;
     const auto base = static_cast<std::uint16_t>(mesh.vertices.size());
     const int rows = full ? segments : segments + 1;
     for (int i = 0; i < rows; ++i) {
@@ -462,7 +474,7 @@ bool valid_world_gizmo_style(const WorldGizmoStyle& style)
     const auto within = [](float value, float low, float high) {
         return std::isfinite(value) && value >= low && value <= high;
     };
-    return within(style.radius, 36, 120) && within(style.thickness, .75f, 2.5f) &&
+    return within(style.radius, 36, 200) && within(style.thickness, .25f, 2.5f) &&
            within(style.opacity, .25f, 1) && within(style.pick_tolerance, 0, .25f);
 }
 
@@ -479,7 +491,7 @@ bool valid_world_viewport_style(const WorldViewportStyle& style)
             selection.mode == EditorSelectionStyle::Bounds ||
             selection.mode == EditorSelectionStyle::Both) &&
            std::isfinite(selection.outline_width) && selection.outline_width >= 1 &&
-           selection.outline_width <= 4 && color(selection.editable) && color(selection.read_only);
+           selection.outline_width <= 10 && color(selection.editable) && color(selection.read_only);
 }
 
 float world_gizmo_reference_radius(Rect viewport, float reference_per_logical,
@@ -488,58 +500,51 @@ float world_gizmo_reference_radius(Rect viewport, float reference_per_logical,
     if (!valid_world_gizmo_style(style) || !std::isfinite(reference_per_logical) ||
         reference_per_logical <= 0)
         return 0;
-    // Leave room for the outer roll ring even in a small fitted output.
-    return std::min(style.radius * reference_per_logical,
-                    .38f * std::min(viewport.width, viewport.height));
+    // The user's nominal radius is authoritative. Small outputs clip the
+    // gizmo instead of silently reducing its configured size.
+    if (!std::isfinite(viewport.width) || !std::isfinite(viewport.height) || viewport.width <= 0 ||
+        viewport.height <= 0)
+        return 0;
+    const auto radius = style.radius * reference_per_logical;
+    return std::isfinite(radius) ? radius : 0;
 }
 
-void GizmoVisibility::advance(std::chrono::microseconds elapsed)
+std::optional<core::WorldStageOutputFrame>
+world_gizmo_projection(const core::WorldStageOutputFrame& output, Vec3 pivot)
 {
-    tweens.advance(elapsed);
-    for (auto& channel : channels) {
-        if (!channel.tween)
-            continue;
-        if (const auto sample = tweens.sample(channel.tween)) {
-            channel.value = sample->value;
-            if (!sample->completed)
-                continue;
-        }
-        (void)tweens.release(channel.tween);
-        channel.tween = {};
-        channel.value = channel.target ? 1.f : 0.f;
+    core::WorldStageOutputFrame frame{output.stage,
+                                      output.camera,
+                                      output.viewport,
+                                      output.admits_input,
+                                      output.projection,
+                                      output.camera_world,
+                                      output.matrices,
+                                      {},
+                                      {},
+                                      {}};
+    if (const auto* perspective = std::get_if<core::Perspective3D>(&output.projection)) {
+        const auto camera_point = core::transform_point(output.matrices.view, pivot);
+        const float depth = -camera_point.z;
+        if (!std::isfinite(depth) || depth < perspective->near_clip ||
+            depth > perspective->far_clip || output.matrices.projection[5] <= tolerance)
+            return std::nullopt;
+        // At the pivot depth, symmetric perspective and orthographic cameras
+        // have identical projected coordinates and world units per pixel.
+        frame.projection = core::Orthographic3D{2 * depth / output.matrices.projection[5],
+                                                perspective->near_clip, perspective->far_clip};
+        const auto matrices =
+            core::camera_matrices(frame.projection, frame.camera_world, frame.viewport);
+        if (!matrices)
+            return std::nullopt;
+        frame.matrices = *matrices;
     }
-}
-
-float GizmoVisibility::opacity(EditTool tool, EditAxis axis, bool visible)
-{
-    auto& channel = channels[static_cast<std::size_t>(tool) * 8 + static_cast<std::size_t>(axis)];
-    if (!channel.initialized) {
-        channel.initialized = true;
-        channel.target = visible;
-        channel.value = visible ? 1.f : 0.f;
-    } else if (channel.target != visible) {
-        if (channel.tween) {
-            (void)tweens.cancel(channel.tween);
-            channel.tween = {};
-        }
-        channel.target = visible;
-        const float target = visible ? 1.f : 0.f;
-        const auto started = tweens.start_scalar({.from = channel.value,
-                                                  .to = target,
-                                                  .duration = std::chrono::milliseconds{120},
-                                                  .easing = animation::TweenEasing::SineInOut});
-        if (started)
-            channel.tween = started.value();
-        else
-            channel.value = target;
-    }
-    return channel.value;
+    return frame;
 }
 
 std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, Vec3 pivot,
                                      const core::Mat4& parent, const core::Transform& local,
                                      EditOperation operation, const WorldGizmoStyle& style,
-                                     float reference_per_logical, GizmoVisibility* visibility)
+                                     float reference_per_logical)
 {
     operation.reference_radius =
         world_gizmo_reference_radius(output.viewport, reference_per_logical, style);
@@ -556,13 +561,10 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
                        (output.viewport.height * std::abs(output.matrices.projection[5]));
     if (!std::isfinite(size) || size <= 0)
         return {};
-    const auto camera = core::transform_point(output.camera_world, {});
     const auto normal = unit(core::transform_vector(output.camera_world, {0, 0, 1}));
     if (!normal)
         return {};
-    const auto view = std::holds_alternative<core::Perspective3D>(output.projection)
-                          ? unit(sub(camera, pivot)).value_or(*normal)
-                          : *normal;
+    const auto view = *normal;
     std::vector<GizmoHandle> result;
     const std::array<Color, 3> colors{{{1, .25f, .25f, 1}, {.25f, 1, .35f, 1}, {.3f, .55f, 1, 1}}};
     const auto add_handle = [&](EditTool tool, EditAxis axis, int priority,
@@ -571,6 +573,7 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
                           {},
                           priority,
                           enabled});
+        result.back().projection_pivot = pivot;
         result.back().pick_padding =
             style.pick_tolerance == 0 ? 0
                                       : std::max(3 * reference_per_logical,
@@ -588,19 +591,15 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
             directions[i] = direction;
             if (operation.axis != EditAxis::Free && operation.axis != axes[i])
                 continue;
-            const float grazing = 1 - std::abs(dot(direction, view));
-            const bool visible = grazing > .02f;
-            const float alpha =
-                visibility ? visibility->opacity(tool, axes[i], visible) : (visible ? 1.f : 0.f);
-            if (alpha <= 0)
-                continue;
+            // Draw the positive axis at every angle. Only picking is gated
+            // when its projection is too short for a reliable gesture.
+            const bool enabled = 1 - std::abs(dot(direction, view)) > .00973193f;
             auto color = colors[i];
-            color.a = alpha;
-            auto& handle =
-                add_handle(tool, axes[i], 4 + static_cast<int>(i), visible && alpha >= .5f);
+            auto& handle = add_handle(tool, axes[i], 4 + static_cast<int>(i), enabled);
             const auto at = [&](float t) { return add(pivot, scaled(direction, t * size)); };
-            cylinder(handle.mesh, at(.14f), at(.79f), .025f * size * style.thickness,
-                     .025f * size * style.thickness, color);
+            cylinder(handle.mesh, at(arrow_shaft_start),
+                     at(tool == EditTool::Scale ? .81f : arrow_head_base + .005f),
+                     .025f * size * style.thickness, .025f * size * style.thickness, color);
             handle.first_pick_index = handle.mesh.indices.size();
             if (tool == EditTool::Scale) {
                 const auto [u, v] = perpendiculars(direction);
@@ -610,9 +609,11 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
                 handle.hit_shapes.emplace_back(
                     GizmoHandle::Sphere{at(.9f), size * std::hypot(.10f, .107f * style.thickness)});
             } else {
-                cylinder(handle.mesh, at(.76f), at(1), .085f * size * style.thickness, 0, color);
+                cylinder(handle.mesh, at(arrow_head_base), at(arrow_tip),
+                         arrow_head_radius * size * style.thickness, 0, color);
                 handle.hit_shapes.emplace_back(
-                    GizmoHandle::Cone{at(.76f), at(1), .085f * size * style.thickness});
+                    GizmoHandle::Cone{at(arrow_head_base), at(arrow_tip),
+                                      arrow_head_radius * size * style.thickness});
             }
         }
         if (operation.axis == EditAxis::Free) {
@@ -622,41 +623,34 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
                     const auto n = unit(cross(directions[a], directions[b]));
                     if (!n)
                         continue;
-                    const bool visible = std::abs(dot(*n, view)) > .20f;
+                    const bool enabled = std::abs(dot(*n, view)) > .15f;
                     const auto axis = plane_axis(a, b);
-                    const float alpha = visibility ? visibility->opacity(tool, axis, visible)
-                                                   : (visible ? 1.f : 0.f);
-                    if (alpha <= 0)
-                        continue;
-                    Color color{(colors[a].r + colors[b].r) / 2, (colors[a].g + colors[b].g) / 2,
-                                (colors[a].b + colors[b].b) / 2, .75f * alpha};
+                    // The plane is perpendicular to the omitted axis.
+                    // Use that axis's hue, not a blend of the other two.
+                    const Color color = colors[3 - a - b];
                     const auto corner = [&](float x, float y) {
                         return add(pivot, add(scaled(directions[a], x * size),
                                               scaled(directions[b], y * size)));
                     };
                     auto& handle =
-                        add_handle(tool, axis, 1 + (a == 0 ? static_cast<int>(b) - 1 : 2),
-                                   visible && alpha >= .5f);
-                    face(handle.mesh, corner(.22f, .22f), corner(.45f, .22f), corner(.45f, .45f),
-                         corner(.22f, .45f), color);
-                    handle.hit_shapes.emplace_back(
-                        GizmoHandle::Quad{{corner(.22f, .22f), corner(.45f, .22f),
-                                           corner(.45f, .45f), corner(.22f, .45f)}});
+                        add_handle(tool, axis, 1 + (a == 0 ? static_cast<int>(b) - 1 : 2), enabled);
+                    face(handle.mesh, corner(plane_near, plane_near), corner(plane_far, plane_near),
+                         corner(plane_far, plane_far), corner(plane_near, plane_far), color);
+                    // A zero normal is the editor shader's flat/unlit material.
+                    for (auto& vertex : handle.mesh.vertices)
+                        vertex.normal = {};
+                    handle.hit_shapes.emplace_back(GizmoHandle::Quad{
+                        {corner(plane_near, plane_near), corner(plane_far, plane_near),
+                         corner(plane_far, plane_far), corner(plane_near, plane_far)}});
                 }
-            if (operation.tool != EditTool::Select) {
+            // Pivot mode retains its explicit pivot handle. Move and Scale
+            // use direct object manipulation for unconstrained gestures.
+            if (tool == EditTool::Pivot) {
                 auto& center = add_handle(tool, EditAxis::Free, 0);
                 center.mesh.foremost = true;
-                const auto [u, v] = perpendiculars(*normal);
-                if (tool == EditTool::Scale) {
-                    const float extent = .09f * size * style.thickness;
-                    box(center.mesh, pivot, scaled(u, extent), scaled(v, extent),
-                        scaled(*normal, extent), {1, 1, 1, 1});
-                    center.hit_shapes.emplace_back(GizmoHandle::Sphere{pivot, 1.733f * extent});
-                } else {
-                    const float radius = .10f * size * style.thickness;
-                    sphere(center.mesh, pivot, radius, {1, 1, 1, 1});
-                    center.hit_shapes.emplace_back(GizmoHandle::Sphere{pivot, radius});
-                }
+                const float radius = .10f * size * style.thickness;
+                sphere(center.mesh, pivot, radius, {1, 1, 1, 1});
+                center.hit_shapes.emplace_back(GizmoHandle::Sphere{pivot, radius});
             }
         }
     };
@@ -676,36 +670,27 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
                 continue;
             auto& handle = add_handle(EditTool::Rotate, axes[i], 4 + static_cast<int>(i));
             const float facing = std::abs(dot(frame->world_axis, view));
-            const float thickness = size * .025f * style.thickness;
-            const bool full = facing > .995f;
-            const float rear_alpha = visibility
-                                         ? visibility->opacity(EditTool::Rotate, axes[i], full)
-                                         : (full ? 1.f : 0.f);
-            // Use the same front half throughout the transition. The additional
-            // half is independently visible and never admits an unsafe pick.
-            ring(handle.mesh, pivot, frame->world_axis, view, size * .72f, thickness,
-                 !visibility && full, colors[i],
-                 facing < .05f ? &handle.grazing_capsules : nullptr);
-            handle.hit_shapes.emplace_back(
-                GizmoHandle::RingBand{pivot, frame->world_axis, size * .72f, thickness});
-            if (visibility && rear_alpha > 0) {
-                auto& rear = add_handle(EditTool::Rotate, axes[i], 4 + static_cast<int>(i),
-                                        full && rear_alpha >= .5f);
-                auto color = colors[i];
-                color.a = rear_alpha;
-                ring(rear.mesh, pivot, frame->world_axis, view, size * .72f, thickness, false,
-                     color, nullptr, true);
-                rear.hit_shapes.emplace_back(
-                    GizmoHandle::RingBand{pivot, frame->world_axis, size * .72f, thickness});
-            }
+            const float thickness = size * axis_ring_thickness * style.thickness;
+            // Every axis ring is a single camera-facing semicircle, even
+            // at face-on alignment. Only the view-axis roll ring is full.
+            ring(handle.mesh, pivot, frame->world_axis, *normal, size * axis_ring_radius, thickness,
+                 false, colors[i], facing < .05f ? &handle.grazing_capsules : nullptr);
+            handle.hit_shapes.emplace_back(GizmoHandle::RingBand{
+                pivot, frame->world_axis, size * axis_ring_radius, thickness});
         }
         if (operation.axis == EditAxis::Free) {
+            // The view ring is a camera-parallel circle at the pivot depth.
+            // Its nominal screen radius is independent of camera angle and
+            // off-axis position; never fit it to the perspective axis arcs.
             auto& handle = add_handle(EditTool::Rotate, EditAxis::View, 7);
-            const float thickness = size * .025f * style.thickness;
-            ring(handle.mesh, pivot, *normal, view, size * 1.15f, thickness, true,
-                 {.9f, .9f, .9f, 1});
+            const float radius = size * view_ring_radius;
+            const float thickness = size * view_ring_thickness * style.thickness;
+            ring(handle.mesh, pivot, *normal, *normal, radius, thickness, true,
+                 {.75f, .75f, .75f, .45f});
+            for (auto& vertex : handle.mesh.vertices)
+                vertex.normal = {};
             handle.hit_shapes.emplace_back(
-                GizmoHandle::RingBand{pivot, *normal, size * 1.15f, thickness});
+                GizmoHandle::RingBand{pivot, *normal, radius, thickness});
         }
     }
     for (auto& handle : result)
@@ -715,8 +700,14 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
 }
 
 std::vector<GizmoPickEdge> world_gizmo_pick_edges(const GizmoHandle& handle,
-                                                  const core::WorldStageOutputFrame& output)
+                                                  const core::WorldStageOutputFrame& scene_output)
 {
+    const auto projection = handle.projection_pivot
+                                ? world_gizmo_projection(scene_output, *handle.projection_pivot)
+                                : std::nullopt;
+    if (handle.projection_pivot && !projection)
+        return {};
+    const auto& output = projection ? *projection : scene_output;
     const auto& mesh = handle.mesh;
     std::vector<std::optional<Vec2>> projected;
     projected.reserve(mesh.vertices.size());
@@ -756,9 +747,16 @@ std::vector<GizmoPickEdge> world_gizmo_pick_edges(const GizmoHandle& handle,
 }
 
 std::optional<EditOperation> pick_world_gizmo(std::span<const GizmoHandle> handles,
-                                              const core::WorldStageOutputFrame& output,
+                                              const core::WorldStageOutputFrame& scene_output,
                                               Vec2 pointer)
 {
+    if (handles.empty())
+        return std::nullopt;
+    const auto& pivot = handles.front().projection_pivot;
+    const auto projection = pivot ? world_gizmo_projection(scene_output, *pivot) : std::nullopt;
+    if (pivot && !projection)
+        return std::nullopt;
+    const auto& output = projection ? *projection : scene_output;
     const auto admitted_ray =
         core::camera_ray(output.projection, output.camera_world, output.viewport, pointer);
     if (!admitted_ray)
@@ -855,9 +853,15 @@ std::optional<EditOperation> pick_world_gizmo(std::span<const GizmoHandle> handl
 }
 
 std::vector<Rect> world_gizmo_hit_regions(const GizmoHandle& handle,
-                                          const core::WorldStageOutputFrame& output,
+                                          const core::WorldStageOutputFrame& scene_output,
                                           float reference_per_logical)
 {
+    const auto projection = handle.projection_pivot
+                                ? world_gizmo_projection(scene_output, *handle.projection_pivot)
+                                : std::nullopt;
+    if (handle.projection_pivot && !projection)
+        return {};
+    const auto& output = projection ? *projection : scene_output;
     const auto viewport = output.viewport;
     if (!std::isfinite(reference_per_logical) || reference_per_logical <= 0 ||
         viewport.width <= 0 || viewport.height <= 0)
@@ -1060,7 +1064,7 @@ EditorGizmoMesh world_rotation_sweep(const core::WorldStageOutputFrame& output, 
     const auto angle = std::fmod(angle_degrees, 360.f) * pi / 180;
     if (angle == 0)
         return mesh;
-    const auto radius = (view_ring ? 1.15f : .72f) * size;
+    const auto radius = (view_ring ? view_ring_radius : axis_ring_radius) * size;
     constexpr int segments = 64;
     const auto point = [&](int i, float r) {
         const float a = angle * i / segments;

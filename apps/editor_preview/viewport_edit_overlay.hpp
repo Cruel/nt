@@ -8,6 +8,13 @@ namespace noveltea::editor_preview {
 // Canonical authored YXZ angles for a native quaternion. Rotation gestures
 // compose in node-local space, never decompose a sheared world matrix.
 [[nodiscard]] Vec3 authored_euler(core::Quaternion rotation);
+// Invert the actual scene projection on the admitted translation subspace.
+// The displacement is relative to the mouse-down point, retaining the
+// constant screen-space offset of the weak-perspective gizmo handle.
+[[nodiscard]] std::optional<Vec3> world_translation_delta(const core::WorldStageOutputFrame& scene,
+                                                          Vec3 pivot,
+                                                          const WorldGestureFrame& constraint,
+                                                          Vec2 screen_delta);
 [[nodiscard]] std::optional<Vec2> project_world_point(const core::WorldStageOutputFrame& output,
                                                       Vec3 world);
 [[nodiscard]] std::optional<std::array<Vec2, 2>>

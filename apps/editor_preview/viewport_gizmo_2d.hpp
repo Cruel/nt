@@ -6,6 +6,11 @@ namespace noveltea::editor_preview {
 
 using CanvasOutline = std::array<Vec2, 4>;
 
+// Centered stroke (total width) in projected screen/reference coordinates. The
+// returned quads (or degenerate quads for triangles) are clipped to the output.
+[[nodiscard]] std::vector<CanvasOutline> canvas_centered_outline(const CanvasOutline& outline,
+                                                                 float width, Rect clip);
+
 enum class BoundsCorner {
     NorthWest,
     NorthEast,

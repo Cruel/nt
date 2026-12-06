@@ -72,8 +72,6 @@ describe('editor registry', () => {
       'layout-detail',
       'character-detail',
       'room-detail',
-      'stage-detail',
-      'composition-detail',
       'dialogue-detail',
       'scene-detail',
     ];
@@ -87,6 +85,19 @@ describe('editor registry', () => {
         previewPersistence: 'derived',
       });
     }
+  });
+
+  it('retains spatial editors and the Settings demo while their tabs are open', () => {
+    for (const type of ['stage-detail', 'composition-detail']) {
+      expect(resolveEditorPolicies(defaultEditorRegistry.resolve(type)!)).toEqual({
+        mountPolicy: 'keep-mounted-while-open',
+        previewHostPolicy: 'dedicated-while-open',
+        previewPersistence: 'derived',
+      });
+    }
+    expect(resolveEditorPolicies(defaultEditorRegistry.resolve('settings')!).mountPolicy).toBe(
+      'keep-mounted-while-open',
+    );
   });
 
   it('builds a stable full-game preview tab descriptor', () => {

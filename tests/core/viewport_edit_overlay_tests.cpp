@@ -1,4 +1,5 @@
 #include "viewport_edit_overlay.hpp"
+#include "viewport_zoom_motion.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -353,6 +354,62 @@ TEST_CASE("Canvas edge handles and symmetric aspect resizing preserve anchors", 
                                                {1, 1}, true, {true, true});
     REQUIRE(normalized);
     CHECK(*normalized == Rect{0, .25f, 1, .5f});
+}
+
+TEST_CASE("Canvas selection stroke is centered on projected bounds and clipped to the output",
+          "[viewport-edit]")
+{
+    using namespace noveltea::editor_preview;
+    const CanvasOutline rect{{{10, 10}, {110, 10}, {110, 60}, {10, 60}}};
+    const auto strips = canvas_centered_outline(rect, 4, {0, 0, 200, 100});
+    REQUIRE(strips.size() == 8);
+    CHECK(strips[0] == CanvasOutline{{{10, 10}, {110, 10}, {112, 8}, {8, 8}}});
+    const CanvasOutline shear{{{20, 20}, {100, 40}, {120, 90}, {40, 70}}};
+    for (auto outline : {rect, shear}) {
+        for (bool mirrored : {false, true}) {
+            if (mirrored)
+                std::ranges::reverse(outline);
+            const auto quads = canvas_centered_outline(outline, 4, {0, 0, 200, 200});
+            REQUIRE(quads.size() == 8);
+            for (std::size_t i = 0; i < 4; ++i) {
+                const auto a = outline[i], b = outline[(i + 1) % 4];
+                const float dx = b.x - a.x, dy = b.y - a.y;
+                for (auto j : {2, 3}) {
+                    const auto p = quads[i][j];
+                    const auto signed_distance =
+                        (dx * (p.y - a.y) - dy * (p.x - a.x)) / std::hypot(dx, dy);
+                    CHECK(signed_distance == Approx(mirrored ? 2.f : -2.f));
+                }
+            }
+        }
+    }
+    const auto polygon_area = [](const CanvasOutline& quad) {
+        float area = 0;
+        for (std::size_t i = 0; i < 4; ++i) {
+            const auto a = quad[i], b = quad[(i + 1) % 4];
+            area += a.x * b.y - a.y * b.x;
+        }
+        return std::abs(area) * .5f;
+    };
+    float area = 0;
+    for (const auto& strip : strips)
+        area += polygon_area(strip);
+    CHECK(area == Approx(104 * 54 - 96 * 46));
+    const CanvasOutline tiny{{{20, 20}, {21, 20}, {21, 21}, {20, 21}}};
+    area = 0;
+    for (const auto& strip : canvas_centered_outline(tiny, 4, {0, 0, 200, 100}))
+        area += polygon_area(strip);
+    CHECK(area == Approx(25));
+    const auto clipped = canvas_centered_outline(rect, 4, {8, 8, 104, 54});
+    REQUIRE_FALSE(clipped.empty());
+    for (const auto& quad : clipped)
+        for (const auto& p : quad) {
+            CHECK(p.x >= 8);
+            CHECK(p.x <= 112);
+            CHECK(p.y >= 8);
+            CHECK(p.y <= 62);
+        }
+    CHECK(canvas_centered_outline(rect, 0, {0, 0, 200, 100}).empty());
 }
 
 TEST_CASE("Canvas resize handles follow authored axes rather than rectangle aspect ratio",
@@ -1342,33 +1399,6 @@ TEST_CASE("World selection bounds aggregate visible descendants in root coordina
     CHECK(world_selection_bounds(stage, frame, selection).empty());
 }
 
-TEST_CASE("Gizmo visibility settles at binary targets and retargets without jumps",
-          "[viewport-edit]")
-{
-    using namespace noveltea::editor_preview;
-    using namespace std::chrono_literals;
-    GizmoVisibility visibility;
-    CHECK(visibility.opacity(EditTool::Move, EditAxis::X, true) == 1);
-    CHECK(visibility.opacity(EditTool::Rotate, EditAxis::Y, false) == 0);
-    CHECK(visibility.opacity(EditTool::Move, EditAxis::X, false) == 1);
-    CHECK(visibility.opacity(EditTool::Rotate, EditAxis::Y, true) == 0);
-    visibility.advance(60ms);
-    const float halfway = visibility.opacity(EditTool::Move, EditAxis::X, false);
-    CHECK(halfway == Approx(.5f));
-    CHECK(visibility.opacity(EditTool::Rotate, EditAxis::Y, true) == Approx(.5f));
-    // Repeated sampling of the same target must not restart the tween.
-    visibility.advance(60ms);
-    CHECK(visibility.opacity(EditTool::Move, EditAxis::X, false) == 0);
-    CHECK(visibility.opacity(EditTool::Rotate, EditAxis::Y, true) == 1);
-    CHECK(visibility.opacity(EditTool::Move, EditAxis::X, true) == 0);
-    visibility.advance(30ms);
-    const auto appearing = visibility.opacity(EditTool::Move, EditAxis::X, true);
-    REQUIRE(appearing > 0);
-    CHECK(visibility.opacity(EditTool::Move, EditAxis::X, false) == appearing);
-    visibility.advance(120ms);
-    CHECK(visibility.opacity(EditTool::Move, EditAxis::X, false) == 0);
-}
-
 TEST_CASE("World gizmo geometry and picking share camera depth and screen size", "[viewport-edit]")
 {
     using namespace noveltea::editor_preview;
@@ -1405,22 +1435,31 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
         const auto handles = world_gizmo(frame, {}, identity_matrix, {}, {EditTool::Move});
         const auto x = handle_at(handles, EditTool::Move, EditAxis::X);
         REQUIRE(x != handles.end());
-        CHECK(handle_at(handles, EditTool::Move, EditAxis::Z) == handles.end());
-        CHECK(handle_at(handles, EditTool::Move, EditAxis::XZ) == handles.end());
+        const auto z = handle_at(handles, EditTool::Move, EditAxis::Z);
+        const auto xz = handle_at(handles, EditTool::Move, EditAxis::XZ);
+        REQUIRE(z != handles.end());
+        REQUIRE(xz != handles.end());
+        CHECK_FALSE(z->enabled);
+        CHECK_FALSE(xz->enabled);
+        CHECK(z->mesh.vertices.front().color.a == 1);
+        const auto gizmo = world_gizmo_projection(frame, {});
+        REQUIRE(gizmo);
         float right = 0;
         for (const auto& vertex : x->mesh.vertices) {
-            const auto p = project_world_point(frame, vertex.position);
+            const auto p = project_world_point(*gizmo, vertex.position);
             REQUIRE(p);
             right = std::max(right, p->x);
         }
-        CHECK(right == Approx(230).margin(2));
-        const auto axis = pick(handles, {220, 150});
+        CHECK(right == Approx(238).margin(2));
+        const auto axis = pick(handles, {230, 150});
         REQUIRE(axis);
         CHECK(axis->axis == EditAxis::X);
-        const auto center = pick(handles, {150, 150});
-        REQUIRE(center);
-        CHECK(center->axis == EditAxis::Free);
-        const auto plane = pick(handles, {174, 126});
+        CHECK(handle_at(handles, EditTool::Move, EditAxis::Free) == handles.end());
+        CHECK_FALSE(pick(handles, {150, 150}));
+        const auto scale = world_gizmo(frame, {}, identity_matrix, {}, {EditTool::Scale});
+        CHECK(handle_at(scale, EditTool::Scale, EditAxis::Free) == scale.end());
+        CHECK_FALSE(pick(scale, {150, 150}));
+        const auto plane = pick(handles, {168, 132});
         REQUIRE(plane);
         CHECK(plane->axis == EditAxis::XY);
     };
@@ -1430,6 +1469,115 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
     REQUIRE(matrices);
     frame.matrices = *matrices;
     check_size();
+    // Recover known world displacements through the true scene projection,
+    // rather than treating the camera as frozen orthographic during a Move.
+    {
+        auto perspective = frame;
+        perspective.projection = Perspective3D{100, .1f, 100};
+        perspective.matrices = *camera_matrices(perspective.projection, perspective.camera_world,
+                                                perspective.viewport);
+        const Vec3 pivot{7, 3, 12};
+        const Transform local{.rotation = euler_yxz_degrees({-20, 35, 10})};
+        const auto center = project_world_point(perspective, pivot);
+        REQUIRE(center);
+        for (const auto axis : {EditAxis::X, EditAxis::XY, EditAxis::XZ, EditAxis::YZ}) {
+            const auto constraint = world_gesture_frame(
+                identity_matrix, local, {EditTool::Move, axis, EditOrientation::Local, true});
+            REQUIRE(constraint);
+            const auto a = constraint->world_axis;
+            const auto b = constraint->second_world_axis;
+            const Vec3 expected{a.x * 2 + b.x, a.y * 2 + b.y, a.z * 2 + b.z};
+            const auto end = project_world_point(
+                perspective, {pivot.x + expected.x, pivot.y + expected.y, pivot.z + expected.z});
+            REQUIRE(end);
+            const auto delta = world_translation_delta(perspective, pivot, *constraint,
+                                                       {end->x - center->x, end->y - center->y});
+            REQUIRE(delta);
+            CHECK(delta->x == Approx(expected.x).margin(.0001f));
+            CHECK(delta->y == Approx(expected.y).margin(.0001f));
+            CHECK(delta->z == Approx(expected.z).margin(.0001f));
+        }
+    }
+    // Under perspective, every handle uses the same pivot-depth projection
+    // as picking. Vary field of view, pivot position/depth and local axes.
+    for (const float fov : {35.f, 60.f, 100.f}) {
+        auto perspective = frame;
+        perspective.projection = Perspective3D{fov, .1f, 100};
+        const auto camera =
+            camera_matrices(perspective.projection, perspective.camera_world, perspective.viewport);
+        REQUIRE(camera);
+        perspective.matrices = *camera;
+        for (const Vec3 pivot :
+             std::array<Vec3, 5>{{{0, 0, 0}, {7, 0, 0}, {-7, 3, 0}, {2, -3, 12}, {-2, 1, -12}}}) {
+            const auto center = project_world_point(perspective, pivot);
+            REQUIRE(center);
+            const auto gizmo = world_gizmo_projection(perspective, pivot);
+            REQUIRE(gizmo);
+            REQUIRE(std::holds_alternative<Orthographic3D>(gizmo->projection));
+            CHECK(gizmo->draws.empty());
+            CHECK(gizmo->evaluated_nodes.empty());
+            const auto projected_center = project_world_point(*gizmo, pivot);
+            REQUIRE(projected_center);
+            CHECK(projected_center->x == Approx(center->x).margin(.001f));
+            CHECK(projected_center->y == Approx(center->y).margin(.001f));
+            const Transform local{.rotation = euler_yxz_degrees({-25, 45, 15})};
+            const auto handles =
+                world_gizmo(perspective, pivot, identity_matrix, local,
+                            {EditTool::Select, EditAxis::Free, EditOrientation::Local},
+                            {.radius = 120, .thickness = 2.5f});
+            const auto roll = handle_at(handles, EditTool::Rotate, EditAxis::View);
+            REQUIRE(roll != handles.end());
+            const auto* band = std::get_if<GizmoHandle::RingBand>(&roll->hit_shapes.front());
+            REQUIRE(band);
+            CHECK(roll->operation.reference_radius == Approx(120));
+            for (const auto direction :
+                 std::array<Vec3, 4>{{{1, 0, 0}, {0, 1, 0}, {-1, 0, 0}, {0, -1, 0}}}) {
+                const auto edge =
+                    project_world_point(*gizmo, {pivot.x + direction.x * band->radius,
+                                                 pivot.y + direction.y * band->radius,
+                                                 pivot.z + direction.z * band->radius});
+                REQUIRE(edge);
+                CHECK(std::hypot(edge->x - center->x, edge->y - center->y) ==
+                      Approx(102.f).margin(.01f));
+            }
+            for (const auto& handle : handles) {
+                for (const auto& vertex : handle.mesh.vertices) {
+                    if (const auto point = project_world_point(*gizmo, vertex.position)) {
+                        const float reach = std::hypot(point->x - center->x, point->y - center->y);
+                        if (handle.operation.tool == EditTool::Rotate &&
+                            handle.operation.axis != EditAxis::View)
+                            CHECK(reach <
+                                  102.f); // All colored ring geometry is inside the roll ring.
+                        if (handle.operation.tool == EditTool::Move)
+                            CHECK(reach <= 134.f); // No perspective-magnified arrows.
+                    }
+                }
+            }
+            // Picking and diagnostic edges must agree with the new frame.
+            const auto x = handle_at(handles, EditTool::Move, EditAxis::X);
+            REQUIRE(x != handles.end());
+            REQUIRE(x->enabled);
+            const auto edges = world_gizmo_pick_edges(*x, perspective);
+            const auto expected = world_gizmo_pick_edges(*x, *gizmo);
+            REQUIRE_FALSE(edges.empty());
+            REQUIRE(edges.size() == expected.size());
+            for (std::size_t i = 0; i < edges.size(); ++i) {
+                CHECK(edges[i].screen == expected[i].screen);
+                CHECK(edges[i].clip_w == expected[i].clip_w);
+            }
+            // An offscreen arrow remains clipped, not pickable outside the
+            // output. Check admission for a visible projected edge.
+            const auto visible = std::ranges::find_if(edges, [&](const auto& edge) {
+                return perspective.viewport.contains(edge.screen[0]);
+            });
+            if (visible != edges.end()) {
+                const auto picked =
+                    pick_world_gizmo(std::span{&*x, 1}, perspective, visible->screen[0]);
+                REQUIRE(picked);
+                CHECK(picked->axis == EditAxis::X);
+            }
+        }
+    }
     frame.projection = Orthographic3D{10, .1f, 100};
     matrices = camera_matrices(frame.projection, frame.camera_world, frame.viewport);
     REQUIRE(matrices);
@@ -1452,25 +1600,87 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
     CHECK(handle_at(select, EditTool::Rotate, EditAxis::X) != select.end());
     CHECK(handle_at(select, EditTool::Rotate, EditAxis::View) != select.end());
     CHECK(handle_at(select, EditTool::Move, EditAxis::Free) == select.end());
-    const auto roll = pick(select, {150, 150 - 92});
+    const auto roll = pick(select, {150 + 68 / std::sqrt(2.f), 150 - 68 / std::sqrt(2.f)});
     REQUIRE(roll);
     CHECK(roll->tool == EditTool::Rotate);
     CHECK(roll->axis == EditAxis::View);
+    // The reduced outer ring shares its visible dimensions with the picker.
+    for (auto [plane, perpendicular] :
+         std::array{std::pair{EditAxis::XY, EditAxis::Z}, std::pair{EditAxis::XZ, EditAxis::Y},
+                    std::pair{EditAxis::YZ, EditAxis::X}}) {
+        const auto handle = handle_at(select, EditTool::Move, plane);
+        const auto arrow = handle_at(select, EditTool::Move, perpendicular);
+        REQUIRE(handle != select.end());
+        REQUIRE(arrow != select.end());
+        for (const auto& vertex : handle->mesh.vertices) {
+            CHECK(vertex.color == arrow->mesh.vertices.front().color);
+            CHECK(vertex.normal == Vec3{});
+        }
+    }
+    const auto view_handle = handle_at(select, EditTool::Rotate, EditAxis::View);
+    REQUIRE(view_handle != select.end());
+    const auto* band = std::get_if<GizmoHandle::RingBand>(&view_handle->hit_shapes.front());
+    REQUIRE(band);
+    CHECK(band->radius == Approx(10.f * 68.f / 300.f));
+    CHECK(band->thickness == Approx(10.f * 80.f / 300.f * .0125f * 1.5f));
+
+    // Camera alignment changes picking eligibility, not visible geometry.
+    // All three axis rings remain single semicircles (49 rows of 8 vertices)
+    // and only the view roll ring is a full circle.
+    for (float degrees : {-20.f, -12.f, -8.f, -1.f, 0.f, 1.f, 8.f, 12.f, 20.f}) {
+        auto camera_frame = frame;
+        const auto rotation =
+            local_matrix(Transform{.rotation = euler_yxz_degrees({0, degrees, 0})});
+        REQUIRE(rotation);
+        camera_frame.camera_world = *rotation;
+        const auto position = transform_vector(*rotation, {0, 0, 24});
+        camera_frame.camera_world[12] = position.x;
+        camera_frame.camera_world[13] = position.y;
+        camera_frame.camera_world[14] = position.z;
+        const auto camera = camera_matrices(camera_frame.projection, camera_frame.camera_world,
+                                            camera_frame.viewport);
+        REQUIRE(camera);
+        camera_frame.matrices = *camera;
+        const auto combined =
+            world_gizmo(camera_frame, {}, identity_matrix, {}, {EditTool::Select});
+        for (auto axis : {EditAxis::X, EditAxis::Y, EditAxis::Z}) {
+            const auto arrow = handle_at(combined, EditTool::Move, axis);
+            REQUIRE(arrow != combined.end());
+            CHECK(std::ranges::all_of(arrow->mesh.vertices,
+                                      [](const auto& v) { return v.color.a == 1; }));
+            const auto ring = handle_at(combined, EditTool::Rotate, axis);
+            REQUIRE(ring != combined.end());
+            CHECK(ring->mesh.vertices.size() == 49 * 8);
+            CHECK(std::ranges::all_of(ring->mesh.vertices,
+                                      [](const auto& v) { return v.color.a == 1; }));
+            CHECK(std::ranges::count_if(combined, [&](const auto& h) {
+                      return h.operation.tool == EditTool::Rotate && h.operation.axis == axis;
+                  }) == 1);
+        }
+        const auto roll = handle_at(combined, EditTool::Rotate, EditAxis::View);
+        REQUIRE(roll != combined.end());
+        CHECK(roll->mesh.vertices.size() == 48 * 8);
+        const auto z = handle_at(combined, EditTool::Move, EditAxis::Z);
+        if (std::abs(degrees) < 8)
+            CHECK_FALSE(z->enabled);
+        if (std::abs(degrees) > 8)
+            CHECK(z->enabled);
+    }
     const auto move = world_gizmo(frame, {}, identity_matrix, {}, {EditTool::Move});
     CHECK_FALSE(pick(move, {190, 150})); // Shaft only.
-    const auto forgiving = pick(move, {235, 150});
+    const auto forgiving = pick(move, {243, 150});
     REQUIRE(forgiving);
     CHECK(forgiving->axis == EditAxis::X);
-    CHECK_FALSE(pick(move, {240, 150}));
+    CHECK_FALSE(pick(move, {248, 150}));
     const auto x_handle = handle_at(move, EditTool::Move, EditAxis::X);
     REQUIRE(x_handle != move.end());
     const auto regions = world_gizmo_hit_regions(*x_handle, frame, 1);
     const auto covers = [](const auto& spans, Vec2 point) {
         return std::ranges::any_of(spans, [&](const auto& span) { return span.contains(point); });
     };
-    CHECK(covers(regions, {220, 150}));
-    CHECK(covers(regions, {235, 150}));
-    CHECK_FALSE(covers(regions, {240, 150}));
+    CHECK(covers(regions, {230, 150}));
+    CHECK(covers(regions, {243, 150}));
+    CHECK_FALSE(covers(regions, {248, 150}));
     CHECK_FALSE(covers(regions, {190, 150}));
     for (const auto& span : regions) {
         CHECK(span.x >= frame.viewport.x);
@@ -1482,14 +1692,14 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
     precise_style.pick_tolerance = 0;
     const auto precise =
         world_gizmo(frame, {}, identity_matrix, {}, {EditTool::Move}, precise_style);
-    CHECK_FALSE(pick(precise, {235, 150}));
-    REQUIRE(pick(precise, {220, 150}));
-    CHECK(pick(precise, {220, 150})->axis == EditAxis::X);
+    CHECK_FALSE(pick(precise, {243, 150}));
+    REQUIRE(pick(precise, {230, 150}));
+    CHECK(pick(precise, {230, 150})->axis == EditAxis::X);
     const auto precise_x = handle_at(precise, EditTool::Move, EditAxis::X);
     REQUIRE(precise_x != precise.end());
     const auto precise_regions = world_gizmo_hit_regions(*precise_x, frame, 1);
-    CHECK(covers(precise_regions, {220, 150}));
-    CHECK_FALSE(covers(precise_regions, {235, 150}));
+    CHECK(covers(precise_regions, {230, 150}));
+    CHECK_FALSE(covers(precise_regions, {243, 150}));
     // A padded region with a stronger priority cannot steal a direct hit.
     auto proximity = *x_handle;
     proximity.operation.axis = EditAxis::Y;
@@ -1498,10 +1708,10 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
     for (auto& vertex : proximity.mesh.vertices)
         vertex.position.x -= 15.f / 30;
     const std::array proximity_only{proximity};
-    REQUIRE(pick(proximity_only, {220, 150}));
+    REQUIRE(pick(proximity_only, {230, 150}));
     const std::array overlap{proximity, *x_handle};
-    REQUIRE(pick(overlap, {220, 150}));
-    CHECK(pick(overlap, {220, 150})->axis == EditAxis::X);
+    REQUIRE(pick(overlap, {230, 150}));
+    CHECK(pick(overlap, {230, 150})->axis == EditAxis::X);
     // Among direct hits the foremost handle wins, then depth, then priority.
     auto nearer = *x_handle;
     nearer.operation.axis = EditAxis::Y;
@@ -1510,24 +1720,32 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
     for (auto& vertex : nearer.mesh.vertices)
         vertex.position.z += .5f;
     std::array depth_overlap{*x_handle, nearer};
-    REQUIRE(pick(depth_overlap, {220, 150}));
-    CHECK(pick(depth_overlap, {220, 150})->axis == EditAxis::Y);
+    REQUIRE(pick(depth_overlap, {230, 150}));
+    CHECK(pick(depth_overlap, {230, 150})->axis == EditAxis::Y);
     depth_overlap[0].mesh.foremost = true;
-    CHECK(pick(depth_overlap, {220, 150})->axis == EditAxis::X);
+    CHECK(pick(depth_overlap, {230, 150})->axis == EditAxis::X);
     depth_overlap[0].mesh.foremost = false;
     depth_overlap[1] = *x_handle;
     depth_overlap[1].operation.axis = EditAxis::Y;
     depth_overlap[1].priority = x_handle->priority - 1;
-    CHECK(pick(depth_overlap, {220, 150})->axis == EditAxis::Y);
+    CHECK(pick(depth_overlap, {230, 150})->axis == EditAxis::Y);
     CHECK(world_gizmo_reference_radius({0, 0, 300, 300}, 1, {}) == Approx(80));
     CHECK(world_gizmo_reference_radius({0, 0, 600, 600}, 2, {}) == Approx(160));
-    CHECK(world_gizmo_reference_radius({0, 0, 100, 100}, 1, {}) == Approx(38));
-    CHECK_FALSE(valid_world_gizmo_style({.radius = 121}));
+    CHECK(world_gizmo_reference_radius({0, 0, 100, 100}, 1, {}) == Approx(80));
+    CHECK(world_gizmo_reference_radius({0, 0, 300, 300}, 1, {.radius = 200}) == Approx(200));
+    CHECK(world_gizmo_reference_radius({0, 0, 600, 600}, 2, {.radius = 200}) == Approx(400));
+    CHECK(world_gizmo_reference_radius({0, 0, 0, 300}, 1, {}) == 0);
+    CHECK(valid_world_gizmo_style({.radius = 200, .thickness = .25f}));
+    CHECK_FALSE(valid_world_gizmo_style({.radius = 201}));
+    CHECK_FALSE(valid_world_gizmo_style({.thickness = .24f}));
+    CHECK(world_gizmo_reference_radius({0, 0, 1000, 1000}, 1, {.radius = 200}) == Approx(200));
     CHECK_FALSE(valid_world_gizmo_style({.pick_tolerance = -.01f}));
     CHECK_FALSE(valid_world_gizmo_style({.opacity = std::numeric_limits<float>::quiet_NaN()}));
     CHECK(valid_world_viewport_style({}));
     WorldViewportStyle invalid;
-    invalid.selection.outline_width = 4.1f;
+    invalid.selection.outline_width = 10.f;
+    CHECK(valid_world_viewport_style(invalid));
+    invalid.selection.outline_width = 10.1f;
     CHECK_FALSE(valid_world_viewport_style(invalid));
     WorldGizmoStyle translucent_style;
     translucent_style.opacity = .25f;
@@ -1635,7 +1853,7 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
     const auto* node = occurrences.resolve(StageNodeKey{mount.key, {{}, {mesh.id}}});
     REQUIRE(node);
     ViewportEditOverlay overlay;
-    REQUIRE(overlay.begin_world_move(stage, frame, node->occurrence, {174, 126}, 1,
+    REQUIRE(overlay.begin_world_move(stage, frame, node->occurrence, {168, 132}, 1,
                                      {EditTool::Move, EditAxis::XY, EditOrientation::World, true}));
     REQUIRE(overlay.update({204, 96}, 1));
     const auto moved = overlay.samples(1).at(node->occurrence).position;
@@ -1934,4 +2152,56 @@ TEST_CASE("An authored Camera can move without moving its workspace lens", "[vie
     CHECK(edited.value().camera_world == geometry.camera_world);
     CHECK(edited.value().sprites.front().corners == geometry.sprites.front().corners);
     REQUIRE(overlay.release(1));
+}
+
+TEST_CASE("Workspace wheel zoom accumulates input and preserves velocity when retargeted",
+          "[viewport-edit][workspace-zoom]")
+{
+    using namespace std::chrono_literals;
+    using noveltea::editor_preview::WorkspaceZoomMotion;
+    auto motion = WorkspaceZoomMotion::create();
+    REQUIRE(motion);
+    REQUIRE(motion->add(.2));
+    const auto first = motion->advance(16ms);
+    REQUIRE(first);
+    CHECK(*first > 0);
+    CHECK(*first < .2);
+    const auto before = motion->value();
+    const auto velocity = motion->velocity();
+    // A high-resolution wheel can send many events between rendered frames.
+    for (int i = 0; i < 100; ++i)
+        REQUIRE(motion->add(.002));
+    CHECK(motion->value() == before);
+    CHECK(motion->velocity() == velocity);
+    CHECK(motion->target() == Approx(.4));
+    REQUIRE(motion->advance(16ms));
+    REQUIRE(motion->add(-.6));
+    CHECK(motion->target() == Approx(-.2));
+    double total = motion->value();
+    for (int i = 0; i < 120 && !motion->settled(); ++i) {
+        const auto step = motion->advance(8ms);
+        REQUIRE(step);
+        total += *step;
+    }
+    REQUIRE(motion->settled());
+    CHECK(total == Approx(-.2));
+    CHECK(motion->velocity() == 0);
+    CHECK_FALSE(motion->add(std::numeric_limits<double>::infinity()));
+
+    // The logarithmic endpoint is independent of frame cadence.
+    for (const auto cadence : {8ms, 16ms, 33ms}) {
+        auto zoom = WorkspaceZoomMotion::create();
+        REQUIRE(zoom);
+        REQUIRE(zoom->add(std::log(2.)));
+        StageViewOverride camera{Canvas2D{{100, 100}}, identity_matrix};
+        const Rect viewport{0, 0, 100, 100};
+        for (int i = 0; i < 200 && !zoom->settled(); ++i) {
+            const auto step = zoom->advance(cadence);
+            REQUIRE(step);
+            REQUIRE(navigate_workspace(camera, viewport, WorkspaceCameraAction::Zoom,
+                                       {0, 0, static_cast<float>(*step)}, {}, Vec2{25, 35}));
+        }
+        REQUIRE(zoom->settled());
+        CHECK(std::get<Canvas2D>(camera.projection).zoom == Approx(2).margin(.0001));
+    }
 }

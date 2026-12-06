@@ -420,6 +420,212 @@ async function main() {
   };
   await wait((m) => m.type === 'ready', 'ready');
   await send({ type: 'set-preview-mode', mode: 'stage' });
+  if (process.argv.includes('--translation-tracking-only')) {
+    const doc = makeDocument('world-3d');
+    const original = [1.2, 0.4, -4];
+    const yaw = (35 * Math.PI) / 180;
+    const xAxis = [Math.cos(yaw), 0, -Math.sin(yaw)];
+    const focal = 270 / Math.tan((100 * Math.PI) / 360);
+    const project = ([x, y, z]) => [480 + (focal * x) / -z, 270 - (focal * y) / -z];
+    const pivot = project(original);
+    doc.data.stages[0].nodes[0].camera.fovDeg = 100;
+    doc.data.stages[0].nodes[1].transform = { position: original, rotationDeg: [0, 35, 0] };
+    doc.revision = sha(JSON.stringify(doc.data));
+    const ack = await send({ type: 'apply-focused-editor-document', document: doc });
+    await send({
+      type: 'set-stage-viewport-style',
+      style: {
+        gizmoSize: 80,
+        gizmoThickness: 1.5,
+        gizmoOpacity: 1,
+        pickTolerance: 0.1,
+        selectionStyle: 'silhouette',
+        outlineWidth: 2,
+        editableColor: '#ff9d32',
+        readOnlyColor: '#b38aff',
+        occludedBounds: true,
+      },
+      showHitRegions: false,
+    });
+    for (const axis of ['XY', 'X']) {
+      const config = {
+        configurationId: 'tracking-' + axis,
+        routeId: 'tracking-route',
+        projectInstanceId: doc.projectInstanceId,
+        recordId: doc.recordId,
+        revision: ack.revision,
+        space: 'world-3d',
+        nodePath: ['sprite'],
+        selectionPath: ['sprite'],
+        tool: 'move',
+        axis: 'free',
+        orientation: 'local',
+        hostInput: true,
+        showGrid: false,
+      };
+      await send({ type: 'set-stage-viewport-edit', configuration: config });
+      await send({ type: 'reset-stage-workspace-camera' });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const offset = axis === 'XY' ? [80 * 0.225 * xAxis[0], -80 * 0.225] : [80 * xAxis[0], 0];
+      const start = [pivot[0] + offset[0], pivot[1] + offset[1]];
+      const expectedAxisPosition = original.map((v, i) => v + 1.5 * xAxis[i]);
+      const axisPoint = project(expectedAxisPosition);
+      const displacement =
+        axis === 'XY' ? [95, -48] : [axisPoint[0] - pivot[0], axisPoint[1] - pivot[1]];
+      // Add perpendicular motion for the one-dimensional axis constraint.
+      const cursorDelta =
+        axis === 'XY'
+          ? displacement
+          : [displacement[0] - displacement[1] * 0.4, displacement[1] + displacement[0] * 0.4];
+      const end = start.map((v, i) => v + cursorDelta[i]);
+      const input = (kind, point, buttons) =>
+        evaluate(
+          'port.postMessage(' +
+            JSON.stringify({
+              version: 1,
+              type: 'stage-viewport-input',
+              kind,
+              point: [point[0] / 960, point[1] / 540],
+              buttons,
+              button: 0,
+              pointerId: 88,
+              configurationId: config.configurationId,
+              routeId: config.routeId,
+            }) +
+            ')',
+        );
+      await input('down', start, 1);
+      const began = await wait(
+        (m) =>
+          m.type === 'stage-viewport-drag' &&
+          m.configurationId === config.configurationId &&
+          m.phase === 'begin',
+        'translation ' + axis + ' admission',
+      );
+      assert.equal(began.handle, 'Move · ' + axis);
+      await input('move', end, 1);
+      await input('up', end, 0);
+      const released = await wait(
+        (m) =>
+          m.type === 'stage-viewport-drag' &&
+          m.configurationId === config.configurationId &&
+          m.dragId === began.dragId &&
+          m.phase === 'release',
+        'translation ' + axis + ' release',
+      );
+      const position = released.transform?.position ?? released.position;
+      const projected = project(position);
+      const error = Math.hypot(
+        projected[0] - pivot[0] - displacement[0],
+        projected[1] - pivot[1] - displacement[1],
+      );
+      const delta = position.map((v, i) => v - original[i]);
+      const planeError = Math.abs(delta[0] * Math.sin(yaw) + delta[2] * Math.cos(yaw));
+      console.log(
+        JSON.stringify({ phase: 'translation-tracking', axis, error, planeError, position }),
+      );
+      assert.ok(error < 0.1, 'projected grab offset follows cursor: ' + error);
+      assert.ok(planeError < 0.0001, 'local constraint is preserved');
+      if (axis === 'X') assert.ok(Math.abs(delta[1]) < 0.0001, 'axis does not move in Y');
+      await send({ type: 'set-stage-viewport-edit', configuration: null });
+    }
+    console.log('PASS: perspective plane and axis translation tracking');
+    win.destroy();
+    return;
+  }
+  if (process.argv.includes('--wheel-zoom-only')) {
+    const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const capture = async () => (await win.webContents.capturePage()).toBitmap();
+    for (const space of ['canvas-2d', 'world-3d']) {
+      const doc = makeDocument(space);
+      const ack = await send({ type: 'apply-focused-editor-document', document: doc });
+      const configuration = {
+        configurationId: 'wheel-zoom-' + space,
+        routeId: 'wheel-zoom-route',
+        projectInstanceId: doc.projectInstanceId,
+        recordId: doc.recordId,
+        revision: ack.revision,
+        space,
+        nodePath: ['sprite'],
+        selectionPath: ['sprite'],
+        tool: 'move',
+        axis: 'free',
+        hostInput: true,
+        showGrid: false,
+      };
+      await send({ type: 'set-stage-viewport-edit', configuration });
+      await send({ type: 'reset-stage-workspace-camera' });
+      await delay(300);
+      const before = await capture();
+      const wheel = async (deltas) => {
+        await evaluate(`(() => { for (const delta of ${JSON.stringify(deltas)}) {
+          port.postMessage({... ${JSON.stringify({
+            version: 1,
+            type: 'stage-viewport-input',
+            configurationId: configuration.configurationId,
+            routeId: configuration.routeId,
+            kind: 'wheel',
+            point: [0.5, 0.5],
+          })}, delta});
+        } })()`);
+      };
+      await wheel(Array(60).fill(-5));
+      const hashes = new Set();
+      for (let i = 0; i < 12; i++) {
+        await delay(35);
+        hashes.add(sha(await capture()));
+      }
+      await delay(650);
+      const zoomed = await capture();
+      assert.notEqual(sha(zoomed), sha(before), space + ' wheel changes camera');
+      assert.ok(hashes.size >= 2, space + ' renders intermediate zoom frames');
+      await delay(250);
+      assert.equal(sha(await capture()), sha(zoomed), space + ' settles exactly');
+      await wheel(Array(60).fill(5));
+      await delay(900);
+      // Compare geometry with one-pixel tolerance: subpixel rounding in the
+      // accumulated float camera transform may change boundary rasterization.
+      const reversed = await capture();
+      const difference = (a, b) => {
+        let count = 0;
+        for (let i = 0; i < a.length; i += 4)
+          if (
+            Math.max(
+              Math.abs(a[i] - b[i]),
+              Math.abs(a[i + 1] - b[i + 1]),
+              Math.abs(a[i + 2] - b[i + 2]),
+            ) > 24
+          )
+            count++;
+        return count;
+      };
+      const motionPixels = difference(before, zoomed);
+      const reversedPixels = difference(before, reversed);
+      assert.ok(
+        motionPixels > 100 && reversedPixels < Math.max(40, motionPixels * 0.025),
+        space +
+          ' reverses the accumulated zoom: ' +
+          JSON.stringify({ motionPixels, reversedPixels }),
+      );
+      await wheel([-300]);
+      await send({ type: 'reset-stage-workspace-camera' });
+      await delay(700);
+      assert.equal(sha(await capture()), sha(before), space + ' reset cancels pending zoom');
+      await send({ type: 'set-stage-viewport-edit', configuration: null });
+      console.log(
+        JSON.stringify({
+          phase: 'smooth-wheel-zoom',
+          space,
+          intermediateFrames: hashes.size,
+          motionPixels,
+          reversedPixels,
+        }),
+      );
+    }
+    console.log('PASS: smooth wheel zoom, reversal and reset cancellation');
+    win.destroy();
+    return;
+  }
   if (process.argv.includes('--motion-pose-only')) {
     assert.ok(fixtureRoot, 'Motion pose witness requires the compiled b-motion fixture');
     const game = JSON.parse(fs.readFileSync(path.join(fixtureRoot, 'game'), 'utf8'));
@@ -573,10 +779,11 @@ async function main() {
       readOnlyColor: '#b38aff',
       occludedBounds: true,
     };
-    const style = (overrides = {}, showHitRegions = false) =>
+    const style = (overrides = {}, showHitRegions = false, canvasOverrides) =>
       send({
         type: 'set-stage-viewport-style',
         style: { ...defaultStyle, ...overrides },
+        ...(canvasOverrides ? { canvasStyle: { ...defaultStyle, ...canvasOverrides } } : {}),
         showHitRegions,
       });
     // Isolate the silhouette classification from the independently tested
@@ -616,9 +823,9 @@ async function main() {
       for (let y = 0; y < opaqueRing.height; y++) {
         for (let x = 0; x < opaqueRing.width; x++) {
           const radius = Math.hypot(x / dpr - 480, y / dpr - 270);
-          if (radius < 89 || radius > 95) continue;
+          if (radius < 66 || radius > 70) continue;
           const i = (y * opaqueRing.width + x) * 4;
-          if (Math.abs(opaqueRing.bytes[i] - background.bytes[i]) < 40) continue;
+          if (Math.abs(opaqueRing.bytes[i] - background.bytes[i]) < 16) continue;
           ringSamples++;
           const expected = background.bytes[i] + 0.25 * (opaqueRing.bytes[i] - background.bytes[i]);
           if (Math.abs(translucentRing.bytes[i] - expected) > 5) {
@@ -642,6 +849,111 @@ async function main() {
       );
       await style({ selectionStyle: 'silhouette' });
     };
+    const verifyStableGizmoAndCamera = async () => {
+      // Rotate through the formerly animated angle range. A stationary
+      // camera must now render the same gizmo immediately and after settling.
+      const ortho = makeDocument('world-3d');
+      ortho.data.stages[0].nodes[0].camera = {
+        projection: 'orthographic-3d',
+        verticalSize: 4,
+        near: 1,
+        far: 20,
+      };
+      ortho.revision = sha(JSON.stringify(ortho.data));
+      const ack = await send({ type: 'apply-focused-editor-document', document: ortho });
+      await style({ selectionStyle: 'silhouette', gizmoSize: 120, gizmoThickness: 2.5 });
+      const stableConfig = {
+        ...config,
+        configurationId: 'stable-gizmo',
+        revision: ack.revision,
+        tool: 'select',
+      };
+      await send({ type: 'set-stage-viewport-edit', configuration: stableConfig });
+      await send({ type: 'reset-stage-workspace-camera' });
+      const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const orbit = async (degrees) => {
+        const input = (kind, point, buttons) => ({
+          version: 1,
+          type: 'stage-viewport-input',
+          kind,
+          point,
+          buttons,
+          button: 2,
+          pointerId: 81,
+          configurationId: stableConfig.configurationId,
+          routeId: stableConfig.routeId,
+        });
+        await evaluate('port.postMessage(' + JSON.stringify(input('down', [0.5, 0.5], 2)) + ')');
+        await evaluate(
+          'port.postMessage(' + JSON.stringify(input('move', [0.5 + degrees / 180, 0.5], 2)) + ')',
+        );
+        await evaluate(
+          'port.postMessage(' + JSON.stringify(input('up', [0.5 + degrees / 180, 0.5], 0)) + ')',
+        );
+      };
+      await settle();
+      await orbit(15);
+      await settle();
+      await orbit(-7.5);
+      await delay(55);
+      const immediate = await capture();
+      await delay(350);
+      const steady = await capture();
+      assert.equal(
+        immediate.bytes.compare(steady.bytes),
+        0,
+        'gizmo geometry does not animate after camera stops',
+      );
+      console.log(JSON.stringify({ phase: 'stable-gizmo', changed: 0 }));
+      // Tab reclaim creates a new route. Retain camera-only workspace
+      // state while revoking all old gesture/input authority.
+      const reclaimed = {
+        ...stableConfig,
+        configurationId: 'stable-reclaimed',
+        routeId: 'reclaimed-route',
+      };
+      await send({ type: 'set-preview-activity', active: false, visible: false });
+      await send({ type: 'set-preview-activity', active: true, visible: true });
+      await send({ type: 'set-stage-viewport-edit', configuration: reclaimed });
+      await settle();
+      assert.equal(
+        (await capture()).bytes.compare(steady.bytes),
+        0,
+        'camera survives a new viewport route',
+      );
+      await send({ type: 'set-stage-viewport-edit', configuration: null });
+      await settle();
+      assert.notEqual(
+        (await capture()).bytes.compare(steady.bytes),
+        0,
+        'Preview removes editor camera and overlay',
+      );
+      await send({
+        type: 'set-stage-viewport-edit',
+        configuration: {
+          ...reclaimed,
+          configurationId: 'stable-restored',
+          routeId: 'restored-route',
+        },
+      });
+      await settle();
+      assert.equal(
+        (await capture()).bytes.compare(steady.bytes),
+        0,
+        'camera survives viewport deconfiguration',
+      );
+      console.log(
+        JSON.stringify({ phase: 'workspace-camera-retention', reclaimed: true, restored: true }),
+      );
+      await send({ type: 'reset-stage-workspace-camera' });
+      await send({ type: 'set-stage-viewport-edit', configuration: null });
+      await style({ selectionStyle: 'silhouette' });
+    };
+    if (process.argv.includes('--gizmo-stable-only')) {
+      await verifyStableGizmoAndCamera();
+      win.destroy();
+      return;
+    }
     if (process.argv.includes('--gizmo-opacity-only')) {
       const ortho = makeDocument('world-3d');
       ortho.data.stages[0].nodes[0].camera = {
@@ -702,7 +1014,7 @@ async function main() {
     await send(
       {
         type: 'set-stage-viewport-style',
-        style: { ...defaultStyle, gizmoSize: 121 },
+        style: { ...defaultStyle, gizmoSize: 201 },
         showHitRegions: false,
       },
       false,
@@ -718,11 +1030,19 @@ async function main() {
       0,
       'rejected style does not change the admitted frame',
     );
+    await style({ gizmoSize: 200, gizmoThickness: 0.25, outlineWidth: 10 });
+    await settle();
+    assert.ok(
+      region(await capture(), 0, 1, selected, 0, 1).changed > 100,
+      'expanded viewport style limits reach the native renderer',
+    );
+    await style(defaultStyle);
+    await settle();
     const visible = region(selected, 0.365, 0.395);
     const hidden = region(selected, 0.605, 0.635);
     console.log(JSON.stringify({ phase: 'depth-feasibility', visible, hidden }));
     assert.ok(visible.strong > 80, 'visible silhouette must be solid orange');
-    // A 2-logical-pixel outline occupies four times the area at 2× DPR.
+    // The exterior-only silhouette must retain its logical width at any DPR.
     const logicalCoverage = visible.strong / (selected.width / 960) ** 2;
     assert.ok(
       logicalCoverage >= 250 && logicalCoverage <= 420,
@@ -730,6 +1050,50 @@ async function main() {
     );
     assert.ok(hidden.dim > 30, 'occluded silhouette must retain dim orange coverage');
     assert.ok(hidden.strong < visible.strong / 4, 'occluded outline must not be solid');
+    // Measure the actual colored stroke on both sides of the authored edge,
+    // without counting the exterior dark contrast border as outline width.
+    const dpr = selected.width / 960;
+    const row = Math.floor(selected.height * 0.4);
+    const rgbAt = (image, x) => {
+      const i = (row * image.width + x) * 4;
+      const [b, g, r] = image.bytes.subarray(i, i + 3);
+      return [r, g, b];
+    };
+    const edge = Array.from(
+      { length: Math.floor(selected.width * 0.045) },
+      (_, i) => Math.floor(selected.width * 0.35) + i,
+    ).find((x) => rgbAt(baseline, x).every((v) => v > 240));
+    assert.ok(edge, 'authored left silhouette edge');
+    for (const width of [2, 4, 10]) {
+      await style({ selectionStyle: 'silhouette', outlineWidth: width, gizmoSize: 36 }, false, {
+        outlineWidth: width === 2 ? 10 : 2,
+        gizmoSize: 150,
+      });
+      await settle();
+      const image = await capture();
+      const counts = [0, 0];
+      for (
+        let x = edge - Math.ceil((width + 2) * dpr);
+        x < edge + Math.ceil((width + 2) * dpr);
+        x++
+      ) {
+        const [r, g, b] = rgbAt(image, x);
+        if (r - b > 95 && g > b) counts[x < edge ? 0 : 1]++;
+      }
+      console.log(
+        JSON.stringify({
+          phase: 'world-exterior-outline-width',
+          width,
+          dpr,
+          exterior: counts[0] / dpr,
+          interior: counts[1] / dpr,
+        }),
+      );
+      assert.ok(Math.abs(counts[0] / dpr - width) <= 1, 'exterior stroke width');
+      assert.equal(counts[1], 0, 'no interior silhouette stroke');
+    }
+    await style(defaultStyle);
+    await settle();
     // Apply appearance without changing the focused document or edit configuration.
     await style({ selectionStyle: 'bounds', gizmoSize: 36 });
     await settle();
@@ -838,7 +1202,7 @@ async function main() {
     await send({ type: 'set-stage-viewport-edit', configuration: overlapConfig });
     await settle();
     const overlapSelected = await capture();
-    await hoverAt(overlapConfig, [0.5 + 60 / 1920, 0.5], 1);
+    assert.equal((await hoverAt(overlapConfig, [0.5 + 72 / 1920, 0.5], 1)).cursor, 'move');
     const overlapHovered = await capture();
     const handleRegion = region(overlapHovered, 0.52, 0.55, overlapSelected, 0.47, 0.53);
     assert.ok(handleRegion.changed > 5, 'hover must change the gizmo handle pixels');
@@ -948,7 +1312,7 @@ async function main() {
       configurationId: 'stacked-outline',
       revision: stackAck.revision,
     };
-    const handlePoint = [0.5 + 60 / 1920, 0.5];
+    const handlePoint = [0.5 + 72 / 1920, 0.5];
     const earlierHandle = (image, base) => region(image, 0.52, 0.55, base, 0.47, 0.53);
     const rightEdge = (image, base) => region(image, 0.605, 0.635, base, 0.42, 0.58);
     assert.ok(earlierHandle(selected, baseline).changed > 5, 'unstacked X handle control');
@@ -1279,6 +1643,68 @@ async function main() {
       assert.ok(result.changed > count, node + ' helper coverage: ' + JSON.stringify(result));
     }
     await send({ type: 'set-stage-viewport-edit', configuration: null });
+    // A wide-FOV perspective camera and an off-axis pivot previously
+    // stretched the colored arcs past the fixed view ring. The scene stays
+    // perspective, but the gizmo must have the same screen-space radius.
+    const perspectiveGizmo = makeDocument('world-3d');
+    const perspectiveCamera = perspectiveGizmo.data.stages[0].nodes[0];
+    perspectiveCamera.camera.fovDeg = 100;
+    perspectiveGizmo.data.stages[0].nodes[1].transform.position = [1.2, 0.4, -4];
+    perspectiveGizmo.data.stages[0].nodes[1].transform.rotationDeg = [0, 35, 20];
+    perspectiveGizmo.revision = sha(JSON.stringify(perspectiveGizmo.data));
+    const perspectiveAck = await send({
+      type: 'apply-focused-editor-document',
+      document: perspectiveGizmo,
+    });
+    await send({
+      type: 'set-stage-viewport-edit',
+      configuration: {
+        ...config,
+        configurationId: 'perspective-gizmo-proportions',
+        revision: perspectiveAck.revision,
+        tool: 'rotate',
+        orientation: 'local',
+      },
+    });
+    await send({ type: 'reset-stage-workspace-camera' });
+    await style({ selectionStyle: 'silhouette', gizmoSize: 120, gizmoThickness: 2.5 });
+    await settle();
+    const perspectiveFrame = await capture();
+    const perspectiveDpr = perspectiveFrame.width / 960;
+    const focal = 270 / Math.tan((100 * Math.PI) / 360);
+    const center = [480 + (focal * 1.2) / 4, 270 - (focal * 0.4) / 4];
+    let maxArcRadius = 0,
+      arcPixels = 0;
+    for (
+      let y = Math.floor((center[1] - 108) * perspectiveDpr);
+      y <= Math.ceil((center[1] + 108) * perspectiveDpr);
+      ++y
+    ) {
+      for (
+        let x = Math.floor((center[0] - 108) * perspectiveDpr);
+        x <= Math.ceil((center[0] + 108) * perspectiveDpr);
+        ++x
+      ) {
+        const i = (y * perspectiveFrame.width + x) * 4;
+        const [b, g, r] = perspectiveFrame.bytes.subarray(i, i + 3);
+        // Saturated blue arc, excluding the neutral ring and orange outline.
+        if (!(b > 130 && b > r + 50 && b > g + 35)) continue;
+        maxArcRadius = Math.max(
+          maxArcRadius,
+          Math.hypot(x / perspectiveDpr - center[0], y / perspectiveDpr - center[1]),
+        );
+        arcPixels++;
+      }
+    }
+    console.log(
+      JSON.stringify({ phase: 'perspective-gizmo-proportions', arcPixels, maxArcRadius }),
+    );
+    assert.ok(
+      arcPixels > 100 && maxArcRadius <= 96,
+      'colored arc stays within fixed 102px roll radius under wide-FOV perspective',
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    await style({ selectionStyle: 'silhouette', gizmoSize: 36 });
     // The indexed Move mesh must retain its screen-space handle size under
     // orthographic projection, rather than falling back to a 2D line.
     const ortho = makeDocument('world-3d');
@@ -1310,7 +1736,9 @@ async function main() {
     const rollConfig = { ...orthoConfig, configurationId: 'transform-roll', tool: 'select' };
     await send({ type: 'set-stage-viewport-edit', configuration: rollConfig });
     await verifyRingOpacity(orthoBase);
-    const startRoll = [0.5, 0.5 - 92 / 540];
+    // Sample away from the projected axes, which now extend past the roll ring.
+    const rollDiagonal = 68 / Math.sqrt(2);
+    const startRoll = [0.5 + rollDiagonal / 960, 0.5 - rollDiagonal / 540];
     assert.equal((await hoverAt(rollConfig, startRoll, 9)).cursor, 'grab');
     const rollInput = async (kind, point, buttons) =>
       evaluate(
@@ -1349,7 +1777,7 @@ async function main() {
       0,
       'active roll retains admitted appearance',
     );
-    const endRoll = [0.5 + 92 / 960, 0.5];
+    const endRoll = [0.5 + rollDiagonal / 960, 0.5 + rollDiagonal / 540];
     await rollInput('move', endRoll, 1);
     await rollInput('up', endRoll, 0);
     const rollRelease = await wait(
@@ -1373,6 +1801,113 @@ async function main() {
     await settle();
     assert.equal(region(await capture(), 0, 1, orthoBase, 0, 1).changed, 0);
     console.log(JSON.stringify({ phase: 'orthographic-gizmo', changed: orthoHandle.changed }));
+    await verifyStableGizmoAndCamera();
+
+    // Canvas bounds fixture has a 200-reference-pixel square, or 100
+    // logical pixels. Sample away from the resize/pivot handles.
+    const canvasOutlineDoc = makeDocument('canvas-2d');
+    const canvasOutlineAck = await send({
+      type: 'apply-focused-editor-document',
+      document: canvasOutlineDoc,
+    });
+    await send({
+      type: 'set-stage-viewport-edit',
+      configuration: {
+        ...config,
+        space: 'canvas-2d',
+        tool: 'rotate',
+        configurationId: 'canvas-outline-width',
+        revision: canvasOutlineAck.revision,
+      },
+    });
+    for (const width of [2, 4, 10]) {
+      await style({ outlineWidth: width === 2 ? 10 : 2, gizmoSize: 150 }, false, {
+        outlineWidth: width,
+        gizmoSize: 36,
+      });
+      await settle();
+      const image = await capture();
+      const dpr = image.width / 960;
+      const row = Math.floor(image.height / 2 - 20 * dpr);
+      const boundary = Math.round(430 * dpr);
+      const counts = [0, 0];
+      for (
+        let x = boundary - Math.ceil((width + 2) * dpr);
+        x < boundary + Math.ceil((width + 2) * dpr);
+        ++x
+      ) {
+        const [b, g, r] = image.bytes.subarray(
+          (row * image.width + x) * 4,
+          (row * image.width + x) * 4 + 3,
+        );
+        if (r - b > 95 && g > b) counts[x < boundary ? 0 : 1]++;
+      }
+      console.log(
+        JSON.stringify({
+          phase: 'canvas-centered-outline-width',
+          width,
+          dpr,
+          exterior: counts[0] / dpr,
+          interior: counts[1] / dpr,
+        }),
+      );
+      for (const count of counts)
+        assert.ok(Math.abs(count / dpr - width / 2) <= 0.5, 'Canvas half stroke width');
+      assert.equal((counts[0] + counts[1]) / dpr, width, 'Canvas total stroke width');
+    }
+    await send({
+      type: 'set-stage-viewport-edit',
+      configuration: {
+        ...config,
+        space: 'canvas-2d',
+        tool: 'move',
+        configurationId: 'canvas-resize-marker-contrast',
+        revision: canvasOutlineAck.revision,
+      },
+    });
+    // The lowest thickness/size and widest outline used to swallow the markers.
+    await style({ outlineWidth: 2, gizmoSize: 150, gizmoThickness: 2.5 }, false, {
+      outlineWidth: 10,
+      gizmoSize: 36,
+      gizmoThickness: 0.25,
+    });
+    await settle();
+    const resizeImage = await capture();
+    const markerDpr = resizeImage.width / 960;
+    const pixel = (x, y) => {
+      const i = (Math.floor(y * markerDpr) * resizeImage.width + Math.floor(x * markerDpr)) * 4;
+      return resizeImage.bytes.subarray(i, i + 3);
+    };
+    const corners = [
+      [430, 220],
+      [480, 220],
+      [530, 220],
+      [530, 270],
+      [530, 320],
+      [480, 320],
+      [430, 320],
+      [430, 270],
+    ];
+    for (const [x, y] of corners) {
+      assert.ok(
+        pixel(x, y).every((c) => c >= 225),
+        'resize handle has bright center at ' + [x, y],
+      );
+      assert.ok(
+        pixel(x - 3.5, y).every((c) => c < 45),
+        'resize handle has dark contrast border at ' + [x, y],
+      );
+    }
+    console.log(
+      JSON.stringify({
+        phase: 'canvas-resize-marker-contrast',
+        count: corners.length,
+        dpr: markerDpr,
+      }),
+    );
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    await style(defaultStyle);
+    await settle();
 
     // Exercise an actual image under a nontrivial parallax zoom, with a
     // camera whose rotation is frozen for the pivot gesture.

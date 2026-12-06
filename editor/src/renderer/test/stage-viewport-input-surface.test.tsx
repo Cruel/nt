@@ -119,12 +119,27 @@ describe('top-level Stage viewport input capture', () => {
       configurationId: 'edit-1',
       routeId: 'lease-1',
     });
+    Object.defineProperty(element, 'clientHeight', { value: 200 });
+    for (const [deltaMode, deltaY, expected] of [
+      [0, 12, 12],
+      [1, 3, 48],
+      [2, -1, -200],
+    ]) {
+      fireEvent.wheel(element, { clientX: 300, clientY: 300, deltaMode, deltaY });
+      expect(send).toHaveBeenLastCalledWith({
+        kind: 'wheel',
+        configurationId: 'edit-1',
+        routeId: 'lease-1',
+        point: [0.5, 0.5],
+        delta: expected,
+      });
+    }
     act(() => {
       config = null;
       listener?.();
     });
     expect(capture).not.toHaveBeenCalled();
     expect(screen.queryByLabelText('Stage viewport controls')).toBeNull();
-    expect(activate).toHaveBeenCalledTimes(4);
+    expect(activate).toHaveBeenCalledTimes(7);
   });
 });

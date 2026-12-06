@@ -305,7 +305,7 @@ try {
   const stage = await openRecord('stages', 'world');
   console.log('Stage ready', stage);
   await evaluate(
-    "Array.from(document.querySelectorAll('aside button')).find(b=>b.textContent.trim()==='box')?.click(); true",
+    "Array.from(document.querySelectorAll('[data-workbench-editor-pane]:not([data-hidden]) aside button')).find(b=>b.textContent.trim()==='box')?.click(); true",
   );
   await pause(400);
   const composition = await openRecord('compositions', 'settings-witness');
@@ -315,7 +315,7 @@ try {
     'World Composition',
   );
   await evaluate(
-    "Array.from(document.querySelectorAll('aside button')).find(b=>b.textContent.trim()==='box')?.click(); true",
+    "Array.from(document.querySelectorAll('[data-workbench-editor-pane]:not([data-hidden]) aside button')).find(b=>b.textContent.trim()==='box')?.click(); true",
   );
   await pause(800);
   assert.notEqual(stage, composition);
@@ -361,7 +361,7 @@ try {
   await changeRange('Gizmo size', 'End');
   await changeRange('Handle pick tolerance', 'End');
   console.log('Style changed');
-  const ready = `window.viewportWitness.filter(p=>!p.closed&&(p.kind==='stage-preview'||p.kind==='composition-preview')).filter(p=>p.events.some(e=>e.type==='set-stage-viewport-style'&&e.style.gizmoSize===120&&e.style.pickTolerance===.25&&p.replies.some(r=>r.requestId===e.requestId&&r.ok===true))).length>=3`;
+  const ready = `window.viewportWitness.filter(p=>!p.closed&&(p.kind==='stage-preview'||p.kind==='composition-preview')).filter(p=>p.events.some(e=>e.type==='set-stage-viewport-style'&&e.style.gizmoSize===200&&e.style.pickTolerance===.25&&p.replies.some(r=>r.requestId===e.requestId&&r.ok===true))).length>=3`;
   await wait(ready, 'all three native style acknowledgments');
   console.log('Three native acknowledgments');
   await wait(
@@ -387,7 +387,7 @@ try {
       .slice(p.events.length)
       .filter((e) => e.type === 'set-stage-viewport-style');
     assert.ok(
-      changes.some((e) => e.style.gizmoSize === 120 && e.style.pickTolerance === 0.25),
+      changes.some((e) => e.style.gizmoSize === 200 && e.style.pickTolerance === 0.25),
       'resident project port gets latest style',
     );
     assert.ok(
@@ -400,24 +400,46 @@ try {
     hosts.filter((h) => [stage, composition].includes(h.owner)),
     'same resident project hosts',
   );
+  const demoRevision = await evaluate(
+    'document.querySelector("[data-builtin-viewport-ready=true]")?.dataset.builtinViewportRevision',
+  );
   await tab(stage);
+  await wait(
+    `!!document.querySelector('[data-workbench-editor-pane="${stage}"]:not([data-hidden]) aside button[aria-pressed=true]')`,
+    'Stage selection retained',
+  );
   await wait(
     '!document.querySelector("[data-builtin-viewport] [data-stage-viewport-input]")',
     'hidden demo input removed',
   );
   await wait(
-    `window.viewportWitness[${demoIndex}].closed || window.viewportWitness[${demoIndex}].events.some(e=>e.type==='set-preview-activity'&&e.active===false&&window.viewportWitness[${demoIndex}].replies.some(r=>r.requestId===e.requestId&&r.ok===true))`,
-    'demo suspended or released when hidden',
+    `!window.viewportWitness[${demoIndex}].closed && window.viewportWitness[${demoIndex}].events.some(e=>e.type==='set-preview-activity'&&e.active===false&&window.viewportWitness[${demoIndex}].replies.some(r=>r.requestId===e.requestId&&r.ok===true))`,
+    'demo suspended and retained when hidden',
   );
   await tab(composition);
+  await wait(
+    `!!document.querySelector('[data-workbench-editor-pane="${composition}"]:not([data-hidden]) aside button[aria-pressed=true]')`,
+    'Composition selection retained',
+  );
   await settings();
+  await wait(
+    '!!document.querySelector("[data-builtin-viewport] [data-stage-viewport-input]")',
+    'retained Settings input resumed',
+  );
+  assert.equal(
+    await evaluate(
+      'document.querySelector("[data-builtin-viewport-ready=true]")?.dataset.builtinViewportRevision',
+    ),
+    demoRevision,
+  );
+  assert.equal((await snapshot())[demoIndex].closed, undefined, 'same Settings demo transport');
   await click('[data-workbench-tab-id="tab:settings"] button[aria-label="Close Settings"]');
   await wait(
     '!document.querySelector("[data-builtin-viewport] iframe")',
     'Settings preview disposed',
   );
   await wait(
-    'window.noveltea.loadUserPreferences().then(p=>p?.worldViewportStyle?.gizmoSize===120&&p?.worldViewportStyle?.pickTolerance===.25)',
+    'window.noveltea.loadUserPreferences().then(p=>p?.worldViewportStyle?.gizmoSize===200&&p?.worldViewportStyle?.pickTolerance===.25)',
     'preferences saved through real preload',
   );
   assert.deepEqual(

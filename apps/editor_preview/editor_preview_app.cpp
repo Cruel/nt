@@ -24,6 +24,10 @@
 
 namespace noveltea::editor_preview {
 Engine* g_engine = nullptr;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+void advance_workspace_zoom();
+void stop_workspace_zoom();
+#endif
 
 namespace {
 
@@ -74,6 +78,9 @@ void set_host_active(bool active)
         emscripten_set_main_loop_timing(EM_TIMING_RAF, 1);
         emscripten_resume_main_loop();
     } else {
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+        stop_workspace_zoom();
+#endif
         emscripten_pause_main_loop();
     }
 }
@@ -124,6 +131,9 @@ bool App::tick_engine()
 {
     if (!g_host_active)
         return true;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    advance_workspace_zoom();
+#endif
     return m_engine.tick();
 }
 

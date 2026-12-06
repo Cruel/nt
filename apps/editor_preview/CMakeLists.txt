@@ -15,6 +15,7 @@ target_link_libraries(noveltea-editor-preview PRIVATE
 )
 
 if(NOVELTEA_ENABLE_EDITOR_VIEWPORT)
+    target_link_libraries(noveltea-editor-preview PRIVATE twink::math)
     target_sources(noveltea-editor-preview PRIVATE viewport_edit_overlay.cpp viewport_edit_bridge.cpp viewport_gizmo_3d.cpp viewport_gizmo_2d.cpp)
     target_compile_definitions(noveltea-editor-preview PRIVATE NOVELTEA_ENABLE_EDITOR_VIEWPORT=1)
     add_dependencies(noveltea-editor-preview noveltea-editor-shaders)

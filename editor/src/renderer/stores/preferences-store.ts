@@ -133,6 +133,7 @@ function sharedPreferencesSnapshot(state: ResettableEditorPreferences): NovelTea
     previewFpsCap: state.previewFpsCap,
     previewRmlUiRasterSnap: state.previewRmlUiRasterSnap,
     worldViewportStyle: state.worldViewportStyle,
+    canvasViewportStyle: state.canvasViewportStyle,
     defaultProjectDirectory: state.defaultProjectDirectory,
     comfyUi: editorLocalComfyUiPreferences(state.comfyUiConfig),
     previewDisplay: state.previewDisplay,
@@ -179,6 +180,9 @@ function sharedPreferencesState(
       candidate.previewRmlUiRasterSnap ?? current.previewRmlUiRasterSnap,
     ),
     worldViewportStyle: normalizeWorldViewportStyle(candidate.worldViewportStyle),
+    canvasViewportStyle: normalizeWorldViewportStyle(
+      candidate.canvasViewportStyle ?? candidate.worldViewportStyle,
+    ),
     ...(candidate.defaultProjectDirectory === null ||
     typeof candidate.defaultProjectDirectory === 'string'
       ? { defaultProjectDirectory: candidate.defaultProjectDirectory }
@@ -221,6 +225,7 @@ export interface ResettableEditorPreferences {
   previewFpsCap: number;
   previewRmlUiRasterSnap: RmlUiRasterSnapMode;
   worldViewportStyle: WorldViewportStyle;
+  canvasViewportStyle: WorldViewportStyle;
   defaultProjectDirectory: string | null;
   comfyUiConfig: ComfyUiConfig;
   previewDisplay: PreviewDisplayPreference;
@@ -247,6 +252,8 @@ interface PreferencesState extends ResettableEditorPreferences {
   setPreviewRmlUiRasterSnap: (mode: RmlUiRasterSnapMode) => void;
   setWorldViewportStyle: (patch: Partial<WorldViewportStyle>) => void;
   resetWorldViewportStyle: () => void;
+  setCanvasViewportStyle: (patch: Partial<WorldViewportStyle>) => void;
+  resetCanvasViewportStyle: () => void;
   setLastProjectPath: (projectPath: string | null) => void;
   setCategorizedEditorSidebarCollapsed: (collapsed: boolean) => void;
   setDefaultProjectDirectory: (projectDirectory: string | null) => void;
@@ -278,6 +285,7 @@ export function createDefaultEditorPreferences(): ResettableEditorPreferences {
     previewFpsCap: 0,
     previewRmlUiRasterSnap: 'all',
     worldViewportStyle: defaultWorldViewportStyle(),
+    canvasViewportStyle: defaultWorldViewportStyle(),
     defaultProjectDirectory: null,
     comfyUiConfig: defaultComfyUiConfig(),
     previewDisplay: { ...DEFAULT_PREVIEW_DISPLAY_PREFERENCE },
@@ -304,6 +312,7 @@ export function selectEditorPreferencesAreDefaults(state: ResettableEditorPrefer
     state.previewFpsCap === defaults.previewFpsCap &&
     state.previewRmlUiRasterSnap === defaults.previewRmlUiRasterSnap &&
     JSON.stringify(state.worldViewportStyle) === JSON.stringify(defaults.worldViewportStyle) &&
+    JSON.stringify(state.canvasViewportStyle) === JSON.stringify(defaults.canvasViewportStyle) &&
     state.defaultProjectDirectory === defaults.defaultProjectDirectory &&
     state.editorPreviewLayout === defaults.editorPreviewLayout &&
     state.showCategorizedEditorHeaders === defaults.showCategorizedEditorHeaders &&
@@ -343,6 +352,14 @@ export const usePreferencesStore = create<PreferencesState>()(
           }),
         })),
       resetWorldViewportStyle: () => set({ worldViewportStyle: defaultWorldViewportStyle() }),
+      setCanvasViewportStyle: (patch) =>
+        set((state) => ({
+          canvasViewportStyle: normalizeWorldViewportStyle({
+            ...state.canvasViewportStyle,
+            ...patch,
+          }),
+        })),
+      resetCanvasViewportStyle: () => set({ canvasViewportStyle: defaultWorldViewportStyle() }),
       setLastProjectPath: (lastProjectPath) => set({ lastProjectPath }),
       setCategorizedEditorSidebarCollapsed: (categorizedEditorSidebarCollapsed) =>
         set({ categorizedEditorSidebarCollapsed }),
@@ -450,9 +467,18 @@ export async function initializeSharedPreferencesPersistence(): Promise<() => vo
     serialized = next;
     pending = snapshot;
     if (
-      state.worldViewportStyle !== previous.worldViewportStyle &&
-      JSON.stringify({ ...snapshot, worldViewportStyle: undefined }) ===
-        JSON.stringify({ ...sharedPreferencesSnapshot(previous), worldViewportStyle: undefined })
+      (state.worldViewportStyle !== previous.worldViewportStyle ||
+        state.canvasViewportStyle !== previous.canvasViewportStyle) &&
+      JSON.stringify({
+        ...snapshot,
+        worldViewportStyle: undefined,
+        canvasViewportStyle: undefined,
+      }) ===
+        JSON.stringify({
+          ...sharedPreferencesSnapshot(previous),
+          worldViewportStyle: undefined,
+          canvasViewportStyle: undefined,
+        })
     ) {
       clearTimeout(timer);
       timer = setTimeout(flush, 150);

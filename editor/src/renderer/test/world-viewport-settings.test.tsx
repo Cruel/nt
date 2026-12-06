@@ -25,6 +25,7 @@ vi.mock('@/preview/BuiltinViewportPreview', () => ({
 afterEach(() => {
   vi.useRealTimers();
   usePreferencesStore.getState().resetWorldViewportStyle();
+  usePreferencesStore.getState().resetCanvasViewportStyle();
 });
 
 it('temporarily reveals the actual hit-region overlay on tolerance changes without toggling the persistent diagnostic', async () => {
@@ -95,16 +96,31 @@ it('keeps tolerance visible through a stationary pointer hold and starts the fad
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it('offers independent Canvas2D and World3D examples with a simultaneous mode', () => {
+it('edits and resets independent profiles with just one preview', () => {
   render(<WorldViewportSettings />);
+  const size = () => screen.getByRole('slider', { name: 'Gizmo size' });
   expect(screen.getByTestId('preview')).toHaveAttribute('data-space', 'world-3d');
+  fireEvent.change(size(), { target: { value: '120' } });
   fireEvent.click(screen.getByRole('button', { name: 'Canvas2D' }));
   expect(screen.getByTestId('preview')).toHaveAttribute('data-space', 'canvas-2d');
-  fireEvent.click(screen.getByRole('button', { name: 'Both' }));
-  expect(
-    screen.getAllByTestId('preview').map((element) => element.getAttribute('data-space')),
-  ).toEqual(['world-3d', 'canvas-2d']);
+  expect(size()).toHaveValue('80');
+  expect(screen.queryByRole('button', { name: 'Both' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('radio', { name: 'Silhouette' })).not.toBeInTheDocument();
+  fireEvent.change(size(), { target: { value: '60' } });
+  fireEvent.change(screen.getByRole('slider', { name: 'Gizmo thickness' }), {
+    target: { value: '2.5' },
+  });
+  expect(usePreferencesStore.getState().worldViewportStyle.gizmoSize).toBe(120);
+  expect(usePreferencesStore.getState().canvasViewportStyle).toMatchObject({
+    gizmoSize: 60,
+    gizmoThickness: 2.5,
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'World3D' }));
+  expect(size()).toHaveValue('120');
+  fireEvent.click(screen.getByRole('button', { name: 'Restore defaults' }));
+  expect(size()).toHaveValue('80');
+  fireEvent.click(screen.getByRole('button', { name: 'Canvas2D' }));
+  expect(size()).toHaveValue('60');
   fireEvent.click(screen.getByRole('checkbox', { name: 'Show hit regions' }));
-  for (const preview of screen.getAllByTestId('preview'))
-    expect(preview).toHaveAttribute('data-hit-regions', 'true');
+  expect(screen.getByTestId('preview')).toHaveAttribute('data-hit-regions', 'true');
 });

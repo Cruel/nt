@@ -660,9 +660,8 @@ World orientation, initial selection and camera without resetting preferences.
 The Canvas2D fixture uses only local rectangular bounds and a Canvas camera.
 Bounds releases publish a new local focused document with the retired overlay ID;
 transforms use the same delta path as World3D. The Settings space selector
-can show either native host or both together; each host owns an independent
-local identity, transport, camera, revisions and context. Both is opt-in to
-avoid unnecessary WASM/GPU allocation. Hiding the category suspends retained
+shows one native host at a time and binds its controls to that space's
+independent saved profile. Switching spaces disposes the previous demo. Hiding the category suspends retained
 hosts; unmounting a host disposes its context. The built-in widget ingress
 admits resource-free Canvas2D bounds and the local `readonly-box` Composition
 with primitive-only geometry and the validated viewport style command;
@@ -671,16 +670,19 @@ and runtime commands. The ingress regression uses the actual demo document
 producer to catch drift between the fixture and its allowlist.
 
 Editor Settings → Viewport owns the demos and the application-wide
-`worldViewportStyle` preference. The existing user-config service normalizes
-and saves it in `config.json`; style-only writes coalesce over 150 ms, while
+`worldViewportStyle` and `canvasViewportStyle` preferences. The existing
+user-config service normalizes and saves them in `config.json`; a legacy
+shared style seeds both profiles when the Canvas profile is absent. style-only writes coalesce over 150 ms, while
 native delivery coalesces at animation-frame boundaries. Both the demo and
-resident Stage/Composition preview hosts consume the same style over
+resident Stage/Composition preview hosts consume both profiles atomically over
 `set-stage-viewport-style`, independently of focused-document publication,
-leases and camera state. The native bridge defers style admission during a
+leases and camera state. Each output uses the profile matching its space;
+legacy single-style commands apply the supplied value to both. The native
+bridge defers style admission during a
 gesture. Hit-region visibility is local to the Settings component and never
 sent as true to a project host or serialized. The tolerance label reports
-nominal logical-pixel padding; the native effective radius can be reduced in
-constrained outputs and is not currently exposed as renderer telemetry.
+logical-pixel padding derived from the configured radius. Small outputs
+clip oversized handles instead of reducing the radius.
 Pressing the tolerance slider temporarily enables the same native hit-region
 diagnostic throughout the pointer gesture, including stationary holds. After
 release (or the last non-pointer value change), it holds for 2 seconds, then
@@ -821,7 +823,8 @@ Rotate, and Scale tools expose native indexed arrow, planar, ring, and cube
 handles. The editor derives size from the evaluated camera's clip-space
 depth and logical screen size, independent of perspective/orthographic
 zoom, viewport resizing and the framebuffer's device-pixel ratio. The nominal
-radius is 80 logical pixels and is capped to fit small outputs. Axes point
+radius is 80 logical pixels by default, with no viewport-size cap. Oversized
+handles are clipped to the output. Axes point
 in the positive effective manipulation frame rather than flipping toward the camera. Native
 ray-sphere, ray-capsule, finite cone, quad and ray-plane ring-band tests
 identify candidate handles; indexed triangle intersections refine the
@@ -829,17 +832,54 @@ actual visible depth. Shafts are guides only. If no visible interactive
 triangle is hit, the picker ranks eligible projected handle edges by screen
 distance, depth and stable priority, using the same effective radius and
 padding for hover and admission. A capsule chain handles grazing rotation
-rings. Foremost center handles take precedence within direct hits.
-Grazing-axis/plane visibility has binary angular targets (axes use
-`1 - abs(dot(axis, view)) > .02`, planes use `abs(dot(normal, view)) > .20`).
-The additional half of an axis rotation ring targets full visibility when
-`abs(dot(axis, view)) > .995`; the front half remains visible. A preview-local
-Twink-backed scalar tween retargets from its sampled value only on threshold
-crossings, using 120 ms SineInOut transitions. Settled visible arrows and
-rings have their configured opacity, not an angle-dependent partial opacity.
-Unsafe fading-out handles are immediately ineligible for picking; appearing
-handles admit only once sufficiently visible. The transition does not change
-the mathematical gesture basis or the user opacity preference. Rotation
+rings. Move and Scale have no center handle or hidden center pick region;
+direct object manipulation supplies free translation and uniform scale.
+The dedicated Pivot tool retains its explicit pivot handle. Axis arrows,
+scale cubes and planar handles remain visible at all camera angles, with
+constant configured opacity.
+Axis and plane picks are disabled when alignment makes their gestures
+unsafe (axis within 8 degrees of the view, plane normal dot <= .15).
+Axis rotation rings always draw a single camera-facing semicircle; the
+outer view-axis roll ring remains full, with 85% of the nominal gizmo
+radius and half the axis-ring thickness. Arrow shafts extend from 3% to
+94% of the nominal radius, with short heads extending to 110%. Planar
+squares span 16–29% of each axis, with unchanged independent pick padding.
+Plane selectors use the flat color of the perpendicular axis. The unlit,
+subdued camera-parallel roll ring has a fixed screen-space radius, independent
+of camera angle or pivot position. Its nominal radius also drives picking
+and the rotation sweep. World gizmos use a pivot-depth orthographic
+projection: the scene camera supplies orientation and world units per pixel
+at the pivot, so all vertices share the same scale. The pivot projects to
+its original scene position, while arrows naturally foreshorten and colored
+arcs fit inside the roll ring. Drawing, picking, hit diagnostics and
+rotation/scale drag admission use that projection. Constrained Move
+gestures instead invert the original scene projection on the frozen
+world/local axis or plane, preserving the grab offset from the projected
+pivot. Axis drags follow the nearest point on the projected constraint
+line; plane drags follow the pointer in both dimensions. Singular or
+depth-clipped updates retain the last finite sample until the cursor
+returns to a valid region. Scene picking and direct object dragging keep
+the original scene camera. No extra render target or camera instance is needed.
+There are no angle-driven tweens,
+hysteresis or rear-half transitions. The existing uniform style-opacity
+depth prepass remains in use.
+Wheel input is normalized to CSS pixels (16 pixels per line, viewport height
+per page). The native workspace camera accumulates logarithmic wheel deltas
+in one Twink SmoothDamp controller (40 ms critical response time constant,
+maximum speed of 12 log units/s, absolute settling tolerances of 0.0001
+position and 0.001 velocity).
+The controller advances before each engine tick, retains velocity across
+retargets, and uses the existing camera navigation solver. Canvas zoom stays
+pointer-anchored; World zoom retains its burst orbit target. Gesture starts,
+camera resets/framing, deconfiguration, generation changes, and output
+viewport changes discard pending zoom while keeping the already applied
+camera pose. This does not publish authored camera edits.
+Workspace cameras are scoped to the focused semantic root, not the input
+lease. Reclaiming the same root preserves camera-only overrides while clearing
+old gesture authority. Deconfiguration restores the authored Preview camera;
+a dormant camera snapshot can be restored on re-entry to the same document
+generation, but not for another root or unproven camera occurrence identities.
+Rotation
 sweeps wrap per complete signed revolution, while accumulated rotation and
 numeric readout remain unwrapped. RMB during a left-button gesture cancels
 through the existing Escape path; the remaining button chord is swallowed
@@ -854,18 +894,26 @@ TRS layers reconstruct the parent hierarchy before camera-facing billboard
 transforms, including when an ancestor is billboarded.
 
 `set-stage-viewport-style` independently updates editor-only viewport appearance:
-logical gizmo radius (36–120), thickness multiplier (0.75–2.5), opacity
+logical gizmo radius (36–200), thickness multiplier (0.25–2.5), opacity
 (0.25–1), additional hit tolerance (0–0.25 of effective radius, minimum
 three logical pixels when nonzero), selection mode (silhouette, bounds, both),
-logical outline width (1–4), editable/read-only RGB hex colors and occluded
+logical outline width (1–10), editable/read-only RGB hex colors and occluded
 bounds visibility. The initial style uses 80, 1.5, 1, 0.1, both, 2,
-`#ff9d32`, `#b38aff`, and visible occluded bounds. Canvas2D uses the same style value: its default 42-logical-pixel axis/ring
-radius is scaled by the shared nominal radius relative to 80, and handle
+`#ff9d32`, `#b38aff`, and visible occluded bounds. Canvas2D uses its independent profile: its default 42-logical-pixel axis/ring
+radius is scaled by its configured nominal radius relative to 80, and handle
 sizes, stroke thickness and hit padding use the same derived metrics for
 drawing, hover and admission. Selection colors/width apply to Canvas bounds
-and sprite edges, while depth-aware silhouette/bounds mode and occluded
+and sprite edges. Canvas bounds use a centered stroke with half the
+configured logical width on either side of the authored boundary; resize
+markers remain centered on that boundary. Winding-aware joins and clipping
+also support mirrored and sheared bounds. World silhouette strokes extend
+the configured width outward only and retain their depth classification
+and dark exterior contrast border. Depth-aware silhouette/bounds mode and occluded
 bounds controls remain World3D-specific. Size changes do not resize authored
-bounds. Canvas hit diagnostics show the native circular and annular admission
+bounds. The eight Canvas resize markers use a light fill and dark frame,
+painted above the outlines, with an eight-logical-pixel minimum size.
+The resize pick radius covers the visible square plus the configured
+padding; hovering uses the editable selection hue. Canvas hit diagnostics show the native circular and annular admission
 regions. The transient
 `showHitRegions` flag belongs to the preview, not the authored document.
 Style updates do not reconfigure the edit lease; active gestures defer style

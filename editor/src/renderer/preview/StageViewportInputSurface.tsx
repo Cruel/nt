@@ -326,7 +326,10 @@ export function StageViewportInputSurface({
       stop(event);
       if (pointer) return;
       activateRef.current();
-      send({ kind: 'wheel', point: point(event), delta: event.deltaY });
+      // DOM wheel units may be pixels, lines or pages. The port carries
+      // CSS-pixel deltas regardless of the device's deltaMode.
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientHeight : 1;
+      send({ kind: 'wheel', point: point(event), delta: event.deltaY * unit });
     };
     const key = (event: KeyboardEvent) => {
       const key = event.key.toLowerCase();

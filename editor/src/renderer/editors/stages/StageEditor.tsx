@@ -169,6 +169,11 @@ export function StageEditor({
     visit(stage?.data.nodes ?? [], [], 0, []);
     return result;
   }, [project, stage]);
+  // Resident editors may observe edits to their hierarchy from another tab.
+  // Never re-admit a selection whose path no longer exists.
+  useEffect(() => {
+    selectNodes(selectedKeysRef.current.filter((key) => layers.some((layer) => layer.key === key)));
+  }, [layers, selectNodes]);
   const selection = layers.find((layer) => layer.key === selectedKey);
   const mountedComposition =
     !composition &&

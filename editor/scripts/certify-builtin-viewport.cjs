@@ -175,7 +175,7 @@ async function run() {
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'End' });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'End' });
     await wait(
-      styleMessages + '.at(-1)?.style.gizmoSize === 120',
+      styleMessages + '.at(-1)?.style.gizmoSize === 200',
       'slider publishes live native size',
     );
     await wait(styleAcknowledged, 'native size acknowledged');
@@ -216,7 +216,14 @@ async function run() {
       'tolerance adjustment reveals native diagnostic',
     );
     await wait(styleAcknowledged, 'temporary tolerance diagnostic acknowledged');
-    const toleranceChangedPixels = changedPixels(await pixels(), beforeTolerance);
+    const toleranceFrame = await pixels();
+    const toleranceChangedPixels = changedPixels(toleranceFrame, beforeTolerance);
+    let fullToleranceEnergy = 0;
+    for (let i = 0; i < toleranceFrame.length; i += 4)
+      fullToleranceEnergy +=
+        Math.abs(toleranceFrame[i] - beforeTolerance[i]) +
+        Math.abs(toleranceFrame[i + 1] - beforeTolerance[i + 1]) +
+        Math.abs(toleranceFrame[i + 2] - beforeTolerance[i + 2]);
     assert.ok(toleranceChangedPixels > 100, 'temporary tolerance diagnostic changes native pixels');
     await wait(
       styleMessages +
@@ -228,10 +235,36 @@ async function run() {
       'tolerance diagnostic begins native fade',
     );
     await wait(styleAcknowledged, 'tolerance fade acknowledged');
-    const fadingPixels = changedPixels(await pixels(), beforeTolerance);
+    // Sample several presented frames instead of assuming that the first
+    // screenshot after the acknowledgment lands in the middle of the fade.
+    // Measure total color difference, not just pixels above a fixed threshold.
+    const fadeEnergy = (image) => {
+      let total = 0;
+      for (let i = 0; i < image.length; i += 4)
+        total +=
+          Math.abs(image[i] - beforeTolerance[i]) +
+          Math.abs(image[i + 1] - beforeTolerance[i + 1]) +
+          Math.abs(image[i + 2] - beforeTolerance[i + 2]);
+      return total;
+    };
+    const energies = [];
+    const fadeEnd = Date.now() + 550;
+    do {
+      const image = (
+        await win.webContents.capturePage({
+          x: Math.round(bounds.x),
+          y: Math.round(bounds.y),
+          width: Math.round(bounds.w),
+          height: Math.round(bounds.h),
+        })
+      ).toBitmap();
+      energies.push(fadeEnergy(image));
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    } while (Date.now() < fadeEnd);
     assert.ok(
-      fadingPixels > 100 && fadingPixels < toleranceChangedPixels,
-      'diagnostic must be partially visible during fade',
+      energies.some((energy) => energy > 0 && energy < fullToleranceEnergy * 0.95),
+      'diagnostic must be partially visible during fade: ' +
+        JSON.stringify({ fullToleranceEnergy, energies }),
     );
     await new Promise((resolve) => setTimeout(resolve, 500));
     assert.ok(
@@ -432,6 +465,14 @@ async function run() {
       ).status,
       403,
     );
+    // Leave the viewport before capturing so transient hover cannot affect
+    // the before/after comparison. Wait for the native fade to settle.
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: 5, y: 5 });
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const retainedFrame = await pixels();
+    const activityCount = await evaluate(
+      'builtinWitness.outgoing.filter(m=>m.type==="set-preview-activity").length',
+    );
     await evaluate('document.querySelector("#visibility").click()');
     await wait('!document.querySelector("[data-stage-viewport-input]")', 'hidden input surface');
     await wait(
@@ -441,6 +482,31 @@ async function run() {
     await evaluate('document.querySelector("#visibility").click()');
     await wait('!!document.querySelector("[data-stage-viewport-input]")', 'retained input surface');
     assert.equal(await revision(), transformedRevision);
+    await wait(
+      `builtinWitness.outgoing.filter(m=>m.type==="set-preview-activity").slice(${activityCount}).some(m=>m.active===true&&m.visible===true&&builtinWitness.incoming.some(r=>r.requestId===m.requestId&&r.ok===true))`,
+      'native activity resumed',
+    );
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const resumedFrame = await pixels();
+    // Changing tabs legitimately moves keyboard focus and removes the
+    // viewport's border. Compare the actual rendered interior, excluding
+    // that two-pixel UI decoration.
+    const interior = (bytes) => {
+      const width = Math.round(bounds.w);
+      const height = Math.round(bounds.h);
+      return Buffer.concat(
+        Array.from({ length: height - 4 }, (_, row) =>
+          bytes.subarray(((row + 2) * width + 2) * 4, ((row + 3) * width - 2) * 4),
+        ),
+      );
+    };
+    const retainedDifference = changedPixels(interior(retainedFrame), interior(resumedFrame));
+    console.log(JSON.stringify({ phase: 'retained-demo-pixels', changed: retainedDifference }));
+    assert.equal(
+      retainedDifference,
+      0,
+      'same camera, selection and temporary scene after hide/resume',
+    );
     preview.setProjectFilePath(null);
     assert.equal(
       (
@@ -479,47 +545,45 @@ async function run() {
     assert.equal(await evaluate('builtinWitness.storesUnchanged()'), true);
     assert.equal(await evaluate('window.projectReady'), true);
     const remountReadyMs = Date.now() - remountStart;
-    const worldRevision = await revision();
+    const worldSize = await evaluate(
+      `Number(document.querySelector('input[aria-label="Gizmo size"]').value)`,
+    );
     const canvasReady = '[data-viewport-space="canvas-2d"] [data-builtin-viewport-ready="true"]';
     await evaluate(
-      'Array.from(document.querySelectorAll("button")).find(b => b.textContent === "Both").click()',
+      'Array.from(document.querySelectorAll("button")).find(b => b.textContent === "Canvas2D").click()',
     );
     await wait(
       `!!document.querySelector(${JSON.stringify(canvasReady)})`,
-      'concurrent Canvas2D demo admission',
+      'Canvas2D demo admission',
     );
-    assert.equal(await revision(), worldRevision, 'World preview remains admitted');
     assert.equal(
       await evaluate('document.querySelectorAll("[data-builtin-viewport] iframe").length'),
-      2,
+      1,
     );
-    const dualMetrics = metrics();
-    const canvasRevision = await evaluate(
-      `document.querySelector(${JSON.stringify(canvasReady)}).dataset.builtinViewportRevision`,
-    );
+    const canvasRevision = await revision();
     await evaluate(`document.querySelector('input[aria-label="Gizmo size"]').focus()`);
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'End' });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'End' });
     await wait(
-      `builtinWitness.outgoing.filter(m=>m.type==="set-stage-viewport-style"&&m.style.gizmoSize===120&&builtinWitness.incoming.some(r=>r.requestId===m.requestId&&r.ok===true)).length>=2`,
-      'dual native style acknowledgments',
+      `builtinWitness.outgoing.some(m=>m.type==="set-stage-viewport-style"&&m.style.gizmoSize===${worldSize}&&m.canvasStyle?.gizmoSize===200&&builtinWitness.incoming.some(r=>r.requestId===m.requestId&&r.ok===true))`,
+      'independent Canvas native style acknowledgment',
     );
-    assert.equal(await revision(), worldRevision);
-    assert.equal(
-      await evaluate(
-        `document.querySelector(${JSON.stringify(canvasReady)}).dataset.builtinViewportRevision`,
-      ),
-      canvasRevision,
-    );
-    assert.equal(await evaluate('builtinWitness.storesUnchanged()'), true);
+    assert.equal(await revision(), canvasRevision);
     await evaluate(
       'Array.from(document.querySelectorAll("button")).find(b => b.textContent === "World3D").click()',
     );
     await wait(
-      'document.querySelectorAll("[data-builtin-viewport] iframe").length === 1',
-      'Canvas demo disposed',
+      `!!document.querySelector('[data-viewport-space="world-3d"] [data-builtin-viewport-ready="true"]')`,
+      'World3D demo readmission',
     );
-    assert.equal(await revision(), worldRevision);
+    assert.equal(
+      await evaluate(`Number(document.querySelector('input[aria-label="Gizmo size"]').value)`),
+      worldSize,
+    );
+    assert.equal(
+      await evaluate('document.querySelectorAll("[data-builtin-viewport] iframe").length'),
+      1,
+    );
     console.log(
       JSON.stringify({
         firstReadyMs,
@@ -536,9 +600,8 @@ async function run() {
         toleranceChangedPixels,
         admittedMetrics,
         concurrentMetrics,
-        dualMetrics,
         disposedMetrics,
-        dualNativePreviews: true,
+        independentViewportProfiles: true,
         retainedRevision: true,
         concurrentProjectHost: true,
         projectRevocation: true,

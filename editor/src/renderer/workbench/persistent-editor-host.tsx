@@ -329,8 +329,8 @@ function applyPlacementToElement(
     element.style.pointerEvents = 'none';
     element.style.left = '0px';
     element.style.top = '0px';
-    element.style.width = '0px';
-    element.style.height = '0px';
+    // Hidden hosts keep their last layout size; collapsing an embedded
+    // native preview to 1x1 needlessly destroys its presentation targets.
     return;
   }
   element.style.visibility = '';
@@ -359,10 +359,12 @@ function PersistentEditorHost({ tab }: { tab: WorkbenchTab }) {
   const panelResizeActive = layout.isInteractionActive('panel-resize');
   const [placement, setPlacement] = useState<PersistentEditorPlacement | null>(null);
   const placementRef = useRef<PersistentEditorPlacement | null>(null);
+  const lastSizeRef = useRef({ width: 0, height: 0 });
   const paneElementRef = useRef<HTMLDivElement | null>(null);
   const scheduledMeasurementFrameRef = useRef(0);
   const resolved = resolveWorkbenchEditor(defaultEditorRegistry, tab);
-  const hasIframeBackedPreview = resolved.policies.previewHostPolicy !== 'none';
+  const hasIframeBackedPreview =
+    resolved.policies.previewHostPolicy !== 'none' || tab.editorType === 'settings';
 
   const measurePlacement = useCallback(
     (commitState = true) => {
@@ -408,6 +410,7 @@ function PersistentEditorHost({ tab }: { tab: WorkbenchTab }) {
         width: slotRect.width,
         height: slotRect.height,
       };
+      lastSizeRef.current = { width: nextPlacement.width, height: nextPlacement.height };
       applyPlacementToElement(paneElementRef.current, nextPlacement);
       if (commitState && !samePlacement(placementRef.current, nextPlacement)) {
         placementRef.current = nextPlacement;
@@ -511,8 +514,8 @@ function PersistentEditorHost({ tab }: { tab: WorkbenchTab }) {
           : {
               left: 0,
               top: 0,
-              width: 0,
-              height: 0,
+              width: lastSizeRef.current.width,
+              height: lastSizeRef.current.height,
               pointerEvents: 'none',
             }
       }
@@ -531,7 +534,10 @@ function PersistentEditorHost({ tab }: { tab: WorkbenchTab }) {
     </WorkbenchGroupAuthoringWebGlRendererBridge>
   );
 
-  if (resolved.policies.previewHostPolicy !== 'pooled-per-tab-group') {
+  if (
+    resolved.policies.previewHostPolicy !== 'pooled-per-tab-group' &&
+    resolved.policies.previewPersistence !== 'derived'
+  ) {
     return authoringBridgedEditorPane;
   }
 

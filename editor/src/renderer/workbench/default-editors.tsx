@@ -145,6 +145,7 @@ export const defaultEditorRegistrations: WorkbenchEditorRegistration[] = [
     label: 'Stage',
     icon: Layers,
     component: StageEditor,
+    mountPolicy: 'keep-mounted-while-open',
     previewHostPolicy: 'dedicated-while-open',
     previewPersistence: 'derived',
   },
@@ -153,6 +154,7 @@ export const defaultEditorRegistrations: WorkbenchEditorRegistration[] = [
     label: 'Composition',
     icon: Layers,
     component: CompositionEditor,
+    mountPolicy: 'keep-mounted-while-open',
     previewHostPolicy: 'dedicated-while-open',
     previewPersistence: 'derived',
   },
@@ -274,6 +276,7 @@ export const defaultEditorRegistrations: WorkbenchEditorRegistration[] = [
     label: 'Settings',
     icon: Settings,
     component: SettingsTabEditor,
+    mountPolicy: 'keep-mounted-while-open',
   },
   {
     type: 'project-settings',
