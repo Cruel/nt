@@ -32,6 +32,7 @@ struct RendererConfig {
     bool vsync = true;
     const char* title = "NovelTea";
     const assets::AssetManager* assets = nullptr;
+    bool windowless = false;
 };
 
 enum class RendererScreenshotPixelFormat : std::uint8_t {

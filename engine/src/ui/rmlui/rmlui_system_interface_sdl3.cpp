@@ -56,11 +56,16 @@ void SdlSystemInterface::SetMouseCursor(const Rml::String& cursor_name)
 
 void SdlSystemInterface::SetClipboardText(const Rml::String& text)
 {
-    SDL_SetClipboardText(text.c_str());
+    if (m_window)
+        SDL_SetClipboardText(text.c_str());
 }
 
 void SdlSystemInterface::GetClipboardText(Rml::String& text)
 {
+    if (!m_window) {
+        text.clear();
+        return;
+    }
     char* clipboard = SDL_GetClipboardText();
     text = clipboard ? clipboard : "";
     SDL_free(clipboard);

@@ -215,6 +215,8 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     std::optional<core::editor::TypedEditorAuthoredPreviewEnvironment>
         m_authored_preview_environment;
     host::ScreenshotService m_screenshot_service;
+    std::optional<std::uint64_t> m_tooling_memory_capture;
+    bool m_tooling_memory_capture_canceled = false;
     host::CheckpointThumbnailCaptureCoordinator m_checkpoint_thumbnail_captures;
     script::ScriptRuntime m_scripts;
 #if NOVELTEA_ENABLE_DEVTOOLS

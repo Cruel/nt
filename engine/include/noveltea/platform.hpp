@@ -15,6 +15,7 @@ struct PlatformConfig {
     int height = 720;
     bool resizable = true;
     bool vsync = true;
+    bool windowless = false;
 };
 
 enum class NativeWindowHandleType : std::uint8_t {

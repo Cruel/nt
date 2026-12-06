@@ -116,6 +116,7 @@ public:
     RenderHost& operator=(const RenderHost&) = delete;
 
     bool initialize(const RendererConfig& config, IntegerSize backbuffer_size);
+    [[nodiscard]] bool windowless() const noexcept { return m_windowless; }
     void shutdown();
     void reset(bool vsync, IntegerSize size, void* native_window = nullptr);
 #if defined(NOVELTEA_PLATFORM_ANDROID)
@@ -132,16 +133,18 @@ public:
     [[nodiscard]] bool game_viewport_capture_pending() const noexcept;
     [[nodiscard]] bool screenshot_capture_frame_active() const noexcept
     {
-        return m_active_screenshot_capture.has_value();
+        return m_active_screenshot_capture.has_value() || m_windowless;
     }
     [[nodiscard]] std::uint16_t screenshot_output_framebuffer() const noexcept;
     [[nodiscard]] RenderSurface screenshot_scene_surface() const noexcept
     {
-        return m_screenshot_scene_target;
+        return m_active_screenshot_capture ? m_screenshot_scene_target : m_windowless_target;
     }
     [[nodiscard]] RenderSurfaceExtent screenshot_scene_extent() const noexcept
     {
-        return {m_screenshot_scene_width, m_screenshot_scene_height};
+        return m_active_screenshot_capture
+                   ? RenderSurfaceExtent{m_screenshot_scene_width, m_screenshot_scene_height}
+                   : m_windowless_extent;
     }
     std::optional<RendererScreenshotCapture> take_screenshot_capture();
     void begin_screenshot(IntegerSize raster);
@@ -238,6 +241,9 @@ private:
                                                                std::optional<RenderSurface> target);
     std::array<std::optional<RenderSurface>, 1024> m_view_targets{};
     bool m_initialized = false;
+    bool m_windowless = false;
+    RenderSurface m_windowless_target{};
+    RenderSurfaceExtent m_windowless_extent{};
     bool prepare_screenshot_capture_surfaces(const RendererScreenshotRequest&, IntegerSize raster);
     void destroy_screenshot_capture_surfaces();
     bool allocate_screenshot_surface(RenderSurface&, std::uint16_t, std::uint16_t);

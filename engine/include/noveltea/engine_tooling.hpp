@@ -12,6 +12,7 @@
 #include "noveltea/engine.hpp"
 #include "noveltea/ui_render_configuration.hpp"
 #include "noveltea/render/material.hpp"
+#include "noveltea/render_diagnostics.hpp"
 #include "noveltea/render/quad_batch.hpp"
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
 #include "noveltea/render/stage_surface_pass.hpp"
@@ -93,6 +94,27 @@ struct ToolingScreenshotOptions {
     int png_compression_level = 6;
 };
 
+enum class ToolingCaptureState : std::uint8_t {
+    Pending,
+    Completed,
+    Failed,
+    Canceled,
+};
+
+struct ToolingCaptureResult {
+    std::uint64_t request_id = 0;
+    ToolingCaptureState state = ToolingCaptureState::Failed;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::string png_bytes;
+    core::Diagnostics diagnostics;
+};
+
+struct ToolingRendererIdentity {
+    std::string backend;
+    RendererDeviceDiagnostics device;
+};
+
 namespace assets {
 class AssetManager;
 }
@@ -131,6 +153,14 @@ public:
                                          const EngineToolingConfig& tooling_config = {});
     [[nodiscard]] static bool request_screenshot(Engine& engine, std::string path,
                                                  ToolingScreenshotOptions options = {});
+    // One owner-thread memory capture at a time. Terminal results are consumed
+    // by polling; no destination file is opened by the Engine.
+    [[nodiscard]] static std::optional<std::uint64_t>
+    request_memory_capture(Engine& engine, ToolingScreenshotOptions options = {});
+    [[nodiscard]] static ToolingCaptureResult poll_memory_capture(Engine& engine,
+                                                                  std::uint64_t request_id);
+    static void cancel_memory_capture(Engine& engine, std::uint64_t request_id);
+    [[nodiscard]] static ToolingRendererIdentity renderer_identity(const Engine& engine);
     static void set_preview_running(Engine& engine, bool running);
     static void set_show_fps_counter(Engine& engine, bool show);
     static void set_fps_cap(Engine& engine, uint32_t frames_per_second);

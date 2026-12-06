@@ -66,7 +66,6 @@ namespace {
 
 } // namespace
 
-#if NOVELTEA_ENABLE_DEVTOOLS
 namespace {
 RendererDeviceDiagnostics capture_device_diagnostics()
 {
@@ -79,8 +78,10 @@ RendererDeviceDiagnostics capture_device_diagnostics()
     };
     const auto renderer = bgfx::getRendererType();
     if (renderer == bgfx::RendererType::OpenGL || renderer == bgfx::RendererType::OpenGLES) {
-#if defined(__EMSCRIPTEN__)
+#if defined(__EMSCRIPTEN__) && NOVELTEA_ENABLE_DEVTOOLS
         capture(glGetString);
+#elif defined(__EMSCRIPTEN__)
+        (void)capture;
 #else
         // Query only bgfx's current context; never create a second context to infer its device.
 #if defined(_WIN32)
@@ -133,7 +134,6 @@ RendererDeviceDiagnostics capture_device_diagnostics()
     return result;
 }
 } // namespace
-#endif
 
 // ---------------------------------------------------------------------------
 // Renderer implementation
@@ -198,11 +198,10 @@ bool Renderer::initialize(const RendererConfig& config)
     m_vsync = config.vsync;
     m_assets = config.assets;
     m_initialized = true;
-#if NOVELTEA_ENABLE_DEVTOOLS
-    m_device_diagnostics = capture_device_diagnostics();
-#endif
+    if (config.windowless || NOVELTEA_ENABLE_DEVTOOLS)
+        m_device_diagnostics = capture_device_diagnostics();
 
-    bgfx::setDebug(BGFX_DEBUG_TEXT);
+    bgfx::setDebug(config.windowless ? BGFX_DEBUG_NONE : BGFX_DEBUG_TEXT);
     bgfx::setViewClear(ViewPresentationClear, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, m_bar_color_rgba,
                        1.0f, 0);
 
@@ -229,8 +228,10 @@ void Renderer::begin_frame()
     if (!m_world_composition->configure_frame(m_bar_color_rgba))
         return;
 
-    bgfx::setDebug(BGFX_DEBUG_TEXT);
-    bgfx::dbgTextClear();
+    if (!m_render_host->windowless()) {
+        bgfx::setDebug(BGFX_DEBUG_TEXT);
+        bgfx::dbgTextClear();
+    }
 
     // Reset scissor stack at the start of each frame.
     m_scissor_stack.clear();
@@ -385,7 +386,7 @@ const char* Renderer::active_shader_variant() const
 
 void Renderer::debug_printf(uint16_t x, uint16_t y, uint8_t color, const char* fmt, ...)
 {
-    if (!m_initialized)
+    if (!m_initialized || m_render_host->windowless())
         return;
     char buf[256];
     va_list args;

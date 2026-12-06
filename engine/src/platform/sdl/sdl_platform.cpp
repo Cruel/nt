@@ -71,6 +71,7 @@ struct WebPointerEventScale {
 
 struct PlatformState {
     SDL_Window* window = nullptr;
+    bool windowless = false;
     std::unordered_map<SDL_JoystickID, SDL_Gamepad*> gamepads;
 #if defined(__APPLE__)
     SDL_MetalView metal_view = nullptr;
@@ -196,14 +197,30 @@ Platform::~Platform() { shutdown(); }
 
 bool Platform::initialize(const PlatformConfig& config)
 {
-#if defined(SDL_PLATFORM_ANDROID)
-    sdl_platform::wait_for_android_player_graphics();
-#endif
-    if (m_state->window) {
+    if (m_state->window || m_state->windowless) {
         std::fprintf(stderr, "[platform] already initialized\n");
         return false;
     }
-
+    if (config.windowless) {
+#if defined(SDL_PLATFORM_LINUX) && !defined(__EMSCRIPTEN__)
+        if (!SDL_Init(0)) {
+            std::fprintf(stderr, "[platform] windowless SDL_Init failed: %s\n", SDL_GetError());
+            return false;
+        }
+        m_state->windowless = true;
+        m_surface =
+            make_host_surface_metrics(config.width, config.height, config.width, config.height);
+        m_last_tick = SDL_GetTicks();
+        m_quit = false;
+        return true;
+#else
+        std::fprintf(stderr, "[platform] windowless rendering is unsupported on this platform\n");
+        return false;
+#endif
+    }
+#if defined(SDL_PLATFORM_ANDROID)
+    sdl_platform::wait_for_android_player_graphics();
+#endif
 #if defined(SDL_PLATFORM_LINUX)
     if (!std::getenv("SDL_VIDEODRIVER")) {
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11");
@@ -337,12 +354,14 @@ bool Platform::initialize(const PlatformConfig& config)
 void Platform::poll_events()
 {
     m_state->events.clear();
-    if (!m_state->window)
+    if (!m_state->window && !m_state->windowless)
         return;
 
     uint64_t now = SDL_GetTicks();
     m_delta_time = (now - m_last_tick) / 1000.0f;
     m_last_tick = now;
+    if (m_state->windowless)
+        return;
 
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
@@ -498,6 +517,11 @@ NativeWindowHandles Platform::native_window_handles() const
 
 void Platform::shutdown()
 {
+    if (m_state->windowless) {
+        m_state->windowless = false;
+        SDL_Quit();
+        return;
+    }
     if (!m_state->window)
         return;
 

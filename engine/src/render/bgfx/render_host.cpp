@@ -226,7 +226,13 @@ bool RenderHost::initialize(const RendererConfig& config, IntegerSize backbuffer
     if (m_initialized)
         return true;
 
-    if (!config.native_window) {
+    if (config.windowless) {
+#if !defined(__linux__) || defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+        return false;
+#endif
+        if (config.native_window || config.native_display)
+            return false;
+    } else if (!config.native_window) {
         std::fprintf(stderr, "[renderer] no native window provided\n");
         return false;
     }
@@ -251,11 +257,11 @@ bool RenderHost::initialize(const RendererConfig& config, IntegerSize backbuffer
     init.callback = &s_renderer_callback;
     init.swapChain.nwh = config.native_window;
     init.swapChain.ndt = config.native_display;
-    init.swapChain.width = static_cast<uint32_t>(backbuffer_size.width);
-    init.swapChain.height = static_cast<uint32_t>(backbuffer_size.height);
+    init.swapChain.width = config.windowless ? 0 : static_cast<uint32_t>(backbuffer_size.width);
+    init.swapChain.height = config.windowless ? 0 : static_cast<uint32_t>(backbuffer_size.height);
     // Keep swapchain MSAA off. RmlUi resolves its own offscreen MSAA before final presentation,
     // matching the upstream GL3 renderer's normal-backbuffer final pass.
-    init.reset = (config.vsync ? BGFX_RESET_VSYNC : 0);
+    init.reset = (!config.windowless && config.vsync ? BGFX_RESET_VSYNC : 0);
 
     SDL_Log("[renderer] starting bgfx::init requested=%s window=%p display=%p", requested_renderer,
             config.native_window, config.native_display);
@@ -274,6 +280,11 @@ bool RenderHost::initialize(const RendererConfig& config, IntegerSize backbuffer
         return false;
     }
     m_initialized = true;
+    m_windowless = config.windowless;
+    if (m_windowless && bgfx::getRendererType() != bgfx::RendererType::OpenGL) {
+        shutdown();
+        return false;
+    }
     // Two orientations of a unit quad, with white tint. These never compete
     // with candidate mesh or RmlUi work for transient storage.
     bgfx::VertexLayout layout;
@@ -407,7 +418,8 @@ bool RenderHost::game_viewport_capture_pending() const noexcept
 
 std::uint16_t RenderHost::screenshot_output_framebuffer() const noexcept
 {
-    return m_active_screenshot_capture ? framebuffer_index(m_screenshot_scene_target) : UINT16_MAX;
+    return screenshot_capture_frame_active() ? framebuffer_index(screenshot_scene_surface())
+                                             : UINT16_MAX;
 }
 
 std::optional<RendererScreenshotCapture> RenderHost::take_screenshot_capture()
@@ -472,6 +484,24 @@ void RenderHost::begin_screenshot(IntegerSize raster)
          !declare_producer(m_screenshot_output_target, ViewScreenshotResize,
                            ViewScreenshotResize))) {
         m_active_screenshot_capture.reset();
+    }
+    if (m_windowless && !m_active_screenshot_capture) {
+        const auto width = static_cast<std::uint32_t>(raster.width);
+        const auto height = static_cast<std::uint32_t>(raster.height);
+        if (!screenshot_rgba8_byte_size(width, height))
+            return;
+        const RenderSurfaceExtent extent{static_cast<std::uint16_t>(width),
+                                         static_cast<std::uint16_t>(height)};
+        if (!m_surfaces.live(m_windowless_target) || m_windowless_extent != extent) {
+            (void)release_surface(m_windowless_target);
+            m_windowless_target = {};
+            m_windowless_extent = {};
+            if (!allocate_screenshot_surface(m_windowless_target, extent.width, extent.height))
+                return;
+            m_windowless_extent = extent;
+        }
+        (void)declare_producer(m_windowless_target, ViewPresentationClear,
+                               ViewFullGamePostprocessEnd);
     }
 }
 
@@ -563,35 +593,39 @@ void RenderHost::finalize_screenshot_capture(const PresentationMetrics& presenta
         return;
     }
 
-    const auto& host = presentation.host;
-    const auto& viewport = presentation.viewport.host_framebuffer_rect;
-    const auto present_view = static_cast<bgfx::ViewId>(ViewScreenshotPresent);
-    if (!pass(present_view).set_target(std::nullopt)) {
-        m_active_screenshot_capture.reset();
-        return;
-    }
-    bgfx::setViewMode(present_view, bgfx::ViewMode::Sequential);
-    bgfx::setViewRect(present_view, 0, 0, static_cast<std::uint16_t>(host.framebuffer_size.width),
-                      static_cast<std::uint16_t>(host.framebuffer_size.height));
-    bgfx::setViewClear(present_view, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, bar_color, 1.0f, 0);
-    float present_ortho[16];
-    make_pixel_ortho(present_ortho, static_cast<float>(host.framebuffer_size.width),
-                     static_cast<float>(host.framebuffer_size.height));
-    bgfx::setViewTransform(present_view, nullptr, present_ortho);
-    touch(present_view);
+    if (!m_windowless) {
+        const auto& host = presentation.host;
+        const auto& viewport = presentation.viewport.host_framebuffer_rect;
+        const auto present_view = static_cast<bgfx::ViewId>(ViewScreenshotPresent);
+        if (!pass(present_view).set_target(std::nullopt)) {
+            m_active_screenshot_capture.reset();
+            return;
+        }
+        bgfx::setViewMode(present_view, bgfx::ViewMode::Sequential);
+        bgfx::setViewRect(present_view, 0, 0,
+                          static_cast<std::uint16_t>(host.framebuffer_size.width),
+                          static_cast<std::uint16_t>(host.framebuffer_size.height));
+        bgfx::setViewClear(present_view, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, bar_color, 1.0f, 0);
+        float present_ortho[16];
+        make_pixel_ortho(present_ortho, static_cast<float>(host.framebuffer_size.width),
+                         static_cast<float>(host.framebuffer_size.height));
+        bgfx::setViewTransform(present_view, nullptr, present_ortho);
+        touch(present_view);
 
-    QuadCommand present;
-    present.rect = {static_cast<float>(viewport.x), static_cast<float>(viewport.y),
-                    static_cast<float>(viewport.width), static_cast<float>(viewport.height)};
-    present.texture = Texture{sample_screenshot_surface(m_screenshot_scene_target, present_view)};
-    if (!present.texture.valid()) {
-        m_active_screenshot_capture.reset();
-        return;
+        QuadCommand present;
+        present.rect = {static_cast<float>(viewport.x), static_cast<float>(viewport.y),
+                        static_cast<float>(viewport.width), static_cast<float>(viewport.height)};
+        present.texture =
+            Texture{sample_screenshot_surface(m_screenshot_scene_target, present_view)};
+        if (!present.texture.valid()) {
+            m_active_screenshot_capture.reset();
+            return;
+        }
+        present.texture_sampler = MaterialTextureSampler::ClampLinear;
+        present.uv = surface_uv();
+        present.color = {1.0f, 1.0f, 1.0f, 1.0f};
+        copy(present, present_view);
     }
-    present.texture_sampler = MaterialTextureSampler::ClampLinear;
-    present.uv = surface_uv();
-    present.color = {1.0f, 1.0f, 1.0f, 1.0f};
-    copy(present, present_view);
 
     const auto capture_view = static_cast<bgfx::ViewId>(ViewScreenshotResize);
     if (!pass(capture_view).set_target(m_screenshot_output_target)) {
@@ -826,6 +860,8 @@ RenderHost::sampler_texture(RenderSurface surface, bgfx::ViewId view,
 
 void RenderHost::reset(bool vsync, IntegerSize size, void* native_window)
 {
+    if (m_windowless)
+        return;
     bgfx::SwapChain swap_chain;
     swap_chain.nwh = native_window;
     swap_chain.width = static_cast<std::uint32_t>(size.width);
@@ -852,6 +888,9 @@ void RenderHost::shutdown()
             frame();
     }
     destroy_screenshot_capture_surfaces();
+    (void)release_surface(m_windowless_target);
+    m_windowless_target = {};
+    m_windowless_extent = {};
     m_pending_screenshot_capture.reset();
     m_active_screenshot_capture.reset();
     m_outstanding_screenshot_capture.reset();
@@ -879,6 +918,7 @@ void RenderHost::shutdown()
     m_surface_quad_indices = BGFX_INVALID_HANDLE;
     bgfx::shutdown();
     m_initialized = false;
+    m_windowless = false;
 #if defined(NOVELTEA_PLATFORM_ANDROID)
     if (m_android_native_window) {
         ANativeWindow_release(static_cast<ANativeWindow*>(m_android_native_window));

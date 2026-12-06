@@ -181,6 +181,14 @@ add_custom_command(TARGET noveltea-engine-worker POST_BUILD
     COMMENT "Staging private engine worker system assets")
 add_dependencies(noveltea_tooling_native noveltea-engine-worker)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(noveltea-windowless-capture-certify EXCLUDE_FROM_ALL
+        "${CMAKE_SOURCE_DIR}/tests/tooling/windowless_capture_tests.cpp")
+    target_link_libraries(noveltea-windowless-capture-certify PRIVATE
+        noveltea_engine PNG::PNG)
+    noveltea_apply_policy_warnings(noveltea-windowless-capture-certify)
+endif()
+
 add_executable(noveltea-tooling-bridge tooling_bridge.cpp)
 target_link_libraries(noveltea-tooling-bridge PRIVATE noveltea_tooling_native nlohmann_json::nlohmann_json)
 target_compile_definitions(noveltea-tooling-bridge PRIVATE
@@ -416,6 +424,17 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             -P "${CMAKE_SOURCE_DIR}/cmake/CompileNovelTeaShaders.cmake"
         DEPENDS noveltea-native-cli noveltea-engine-worker-shaders
         VERBATIM)
+    add_dependencies(noveltea-windowless-capture-certify noveltea-stage-engine-worker)
+    if(BUILD_TESTING)
+        set_target_properties(noveltea-windowless-capture-certify PROPERTIES EXCLUDE_FROM_ALL FALSE)
+        add_test(NAME native_windowless_capture
+            COMMAND "${CMAKE_COMMAND}" -E env
+                --unset=DISPLAY --unset=WAYLAND_DISPLAY
+                EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1
+                "$<TARGET_FILE:noveltea-windowless-capture-certify>"
+                "$<TARGET_FILE_DIR:noveltea-native-cli>/assets/system")
+        set_tests_properties(native_windowless_capture PROPERTIES TIMEOUT 60)
+    endif()
 endif()
 if(BUILD_TESTING)
     set_target_properties(noveltea-native-cli PROPERTIES EXCLUDE_FROM_ALL FALSE)

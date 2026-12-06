@@ -1838,15 +1838,16 @@ bool Engine::Impl::initialize(const PlatformConfig& config, const EngineConfig& 
     m_fixed_delta_seconds = tooling_config.fixed_delta_seconds;
     m_fps_cap = sanitize_fps_cap(tooling_config.fps_cap);
     m_next_frame_counter = 0;
-    m_audio_enabled = engine_config.enable_audio;
-    m_debug_ui_enabled = tooling_config.enable_debug_ui && NOVELTEA_ENABLE_DEVTOOLS;
+    m_audio_enabled = engine_config.enable_audio && !config.windowless;
+    m_debug_ui_enabled =
+        tooling_config.enable_debug_ui && NOVELTEA_ENABLE_DEVTOOLS && !config.windowless;
 #if !defined(NOVELTEA_HAS_IMGUI)
     m_debug_ui_enabled = false;
 #endif
     m_render_perf_logging = tooling_config.render_perf_logging;
     m_frame_perf_sample = {};
     m_preview_widget = tooling_config.preview_widget;
-    m_show_fps_counter = tooling_config.show_fps_counter;
+    m_show_fps_counter = tooling_config.show_fps_counter && !config.windowless;
     m_fps_sample_frames = 0;
     m_fps_sample_start_counter = 0;
     m_pending_debug_ui_commands.clear();
@@ -1991,6 +1992,7 @@ bool Engine::Impl::initialize(const PlatformConfig& config, const EngineConfig& 
     rcfg.bar_color_rgba = m_presentation_settings.bar_color_rgba;
     rcfg.vsync = config.vsync;
     rcfg.assets = &m_assets;
+    rcfg.windowless = config.windowless;
 
     if (!m_renderer.initialize(rcfg)) {
         std::fprintf(stderr, "[engine] renderer init failed\n");
@@ -2069,6 +2071,10 @@ bool Engine::Impl::initialize(const PlatformConfig& config, const EngineConfig& 
             },
             false)) {
         std::fprintf(stderr, "[engine] runtime UI init failed; continuing without runtime UI\n");
+        if (config.windowless) {
+            rollback();
+            return false;
+        }
     } else {
 #if NOVELTEA_ENABLE_DEVTOOLS
         m_runtime_ui.bind_devtools_console_sink(
@@ -5043,6 +5049,79 @@ bool EngineTooling::request_screenshot(Engine& engine, std::string path,
                              .sizing = {sizing_mode, options.width, options.height},
                              .png_compression_level = options.png_compression_level,
                          });
+}
+
+std::optional<std::uint64_t> EngineTooling::request_memory_capture(Engine& engine,
+                                                                   ToolingScreenshotOptions options)
+{
+    auto& impl = *engine.m_impl;
+    if (!impl.m_renderer.is_initialized() || !engine.is_running() || impl.m_tooling_memory_capture)
+        return std::nullopt;
+    host::ScreenshotSizingMode mode = host::ScreenshotSizingMode::Native;
+    switch (options.sizing_mode) {
+    case ToolingScreenshotSizingMode::Native:
+        break;
+    case ToolingScreenshotSizingMode::Fit:
+        mode = host::ScreenshotSizingMode::Fit;
+        break;
+    case ToolingScreenshotSizingMode::Fill:
+        mode = host::ScreenshotSizingMode::Fill;
+        break;
+    case ToolingScreenshotSizingMode::Exact:
+        mode = host::ScreenshotSizingMode::Exact;
+        break;
+    }
+    impl.m_tooling_memory_capture = impl.m_screenshot_service.request_capture(
+        {.sizing = {mode, options.width, options.height},
+         .png_compression_level = options.png_compression_level,
+         .require_next_frame = true});
+    impl.m_tooling_memory_capture_canceled = false;
+    return impl.m_tooling_memory_capture;
+}
+
+ToolingCaptureResult EngineTooling::poll_memory_capture(Engine& engine, std::uint64_t request_id)
+{
+    auto& impl = *engine.m_impl;
+    ToolingCaptureResult result{};
+    result.request_id = request_id;
+    if (impl.m_tooling_memory_capture != request_id) {
+        result.diagnostics.push_back(
+            {"capture.unknown_request", "Unknown memory capture request."});
+        return result;
+    }
+    if (impl.m_tooling_memory_capture_canceled) {
+        result.state = ToolingCaptureState::Canceled;
+    } else if (auto capture = impl.m_screenshot_service.take_capture(request_id)) {
+        result.state = ToolingCaptureState::Completed;
+        result.width = capture->width;
+        result.height = capture->height;
+        result.png_bytes = std::move(capture->png_bytes);
+    } else if (impl.m_screenshot_service.capture_pending(request_id)) {
+        result.state = ToolingCaptureState::Pending;
+        return result;
+    } else {
+        result.diagnostics.push_back({"capture.failed", "Memory readback or PNG encoding failed."});
+    }
+    impl.m_tooling_memory_capture.reset();
+    impl.m_tooling_memory_capture_canceled = false;
+    return result;
+}
+
+void EngineTooling::cancel_memory_capture(Engine& engine, std::uint64_t request_id)
+{
+    auto& impl = *engine.m_impl;
+    if (impl.m_tooling_memory_capture != request_id)
+        return;
+    impl.m_screenshot_service.cancel_capture(request_id);
+    impl.m_tooling_memory_capture_canceled = true;
+}
+
+ToolingRendererIdentity EngineTooling::renderer_identity(const Engine& engine)
+{
+    const auto& renderer = engine.m_impl->m_renderer;
+    const std::string_view name = renderer.renderer_name();
+    return {name.starts_with("OpenGL ") ? "opengl" : std::string(name),
+            renderer.device_diagnostics()};
 }
 
 void EngineTooling::set_preview_running(Engine& engine, bool running)
