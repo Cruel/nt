@@ -1,7 +1,9 @@
 # Make native FocusedPreviewPresenter with an opt-in C++ edit overlay the sole Stage rendering authority
 
-Status: accepted (Phase 1 spatial foundation; 2026-12-02, #664; full Room Edit cutover specified for Phase 2).
+Status: accepted (Phase 1 spatial foundation; 2026-12-02, #664; native Room Edit cutover specified for Phase 2).
 Amended: 2026-12-03 (#669 — ordered local speculative overlay queue, FIFO command chaining, lifecycle flush barriers, and certified incremental transform preview deltas; Phase 2 grilling — Room Edit WebGL2 Adapter retirement, shared marquee/2D resize on `ViewportEditOverlay`, and scrubbable `CompositionEditor`; #688 — first-party editor-only 3D mesh gizmos, depth-aware selection outlines gated by an Electron WebGL2 feasibility witness, 8-handle Canvas2D manipulation with atomic visual-preserving pivot edit, coalesced hover forwarding, and updated Edit-only controls).
+
+Amended: 2026-12-06 (#684 — accept native Room cutover without comprehensive legacy viewport parity; defer Room–Stage authoring and lifetime design until a separate grilling session, before the public StageController contract. Runtime correctness and record ownership remain mandatory).
 
 ## Decision
 
@@ -93,23 +95,23 @@ of Project source or a second undo stack:
 Phase 1 introduces `ViewportEditOverlay` for all new spatial/3D Stages while freezing
 `AUTHORING_WEBGL_RENDERER`'s Room adapter (zero new features added). Phase 2 completes the cutover:
 
-- **Unified Room / Stage native viewport & Room WebGL2 deletion:** Port full legacy flat-2D Room
-  Edit parity onto `ViewportEditOverlay` — click, Shift-additive, and **marquee multi-select**,
-  direct move (atomic parent-space group moves rejecting all-or-nothing on non-invertible parents
-  or read-only nodes), **4-corner 2D bounds resize** (clamped to valid local/normalized rects),
-  Room Anchors, visual-alpha and animated Hotspots, inert `none` draft Hotspots, empty-placement
-  outlines and placement-attached Layout placeholders, workspace zoom/pan/Fit, and Canvas2D
-  drag-drop point projection (3D `.glb` drop remains in the 3D Track; sharing marquee multi-select
-  and 2D bounds resize across both `RoomEditor` and `StageEditor`). Certify full Room Edit parity
-  before deleting the browser Room Edit adapter (`RoomEditSurface.tsx`, `room-edit-projection.ts`,
+- **Unified Room / Stage native viewport & Room WebGL2 deletion:** Phase 2 retains native
+  Room Edit/Preview, basic usable implicit Canvas editing through the Room CommandBus, and
+  explicit ordered Stage stack preview, semantic selection and navigation. Delete the browser
+  Room Edit adapter (`RoomEditSurface.tsx`, `room-edit-projection.ts`,
   `room-edit-animation.ts`, `room-edit-presentation.ts`, `room-edit-visibility.ts`,
-  `room-edit-selection.ts`, `room-edit-navigation.ts`) and all legacy `roomResolution` preview
-  bridge consumers in the same slice. Retain lightweight browser WebGL2 strictly for shared
-  Material preview swatches, `MaterialSelector` thumbnails, and Shader Source previews
-  (`editor/src/renderer/material-preview/` and its shared group WebGL2 authority).
+  `room-edit-selection.ts`, `room-edit-navigation.ts`) and all production `roomResolution`
+  preview acknowledgment consumers. Retain browser WebGL2 for shared Material preview swatches,
+  `MaterialSelector` thumbnails, and Shader Source previews.
+  Comprehensive legacy Room visual/manipulation parity is no longer a Phase 2 gate: do not
+  expand the temporary implicit Canvas editor pending the Room–Stage authoring redesign.
+  Preserve existing schemas, runtime behavior, revision-fenced atomic Room mutations,
+  Save/Undo ownership and Preview input isolation. This does not relax Stage/Composition
+  viewport requirements or authorize a second renderer.
 - **Per-record Save Unit / Undo ownership across Room, Stage, and Composition editors:**
   - Implicit legacy-Canvas Rooms (`stages` unset) edit Room-owned placements, anchors,
-    interactables, props, environments, overlays, and hotspots directly in the native Room viewport
+    interactables, props, environments, overlays, and hotspots through Room-owned authoring
+    controls; the interim native viewport supports applicable direct geometry edits
     (committing to Room YAML via `CommandBus`).
   - Explicit Stage-mounted Rooms (`stages:` set) preview the complete stacked multi-Stage output in
     the native Room viewport; single-click selects a mounted Stage slot (distinguishing repeated

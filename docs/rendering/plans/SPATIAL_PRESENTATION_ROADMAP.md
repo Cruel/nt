@@ -1,7 +1,7 @@
 # Spatial Presentation Runtime & Authoring Roadmap (Phases 1–5 + 3D Track)
 
 **Status:** Active — Phase 1 (`Cruel/nt#652`, `#653`–`#664`) accepted and closed on `refactor/spatial-presentation` at implementation revision `4d2d4596f`. The [certification ledger](../../architecture/certifications/spatial-final-certification.md) retains exact test revisions, conditional exclusions and the maintainer acceptance decision. Required post-Phase-1 cleanup `#665`–`#666` precedes Phase 2 implementation. Shared authoring performance follow-up `#669` is separate from Phase 1 acceptance; address before substantial Phase 2 authoring work.
-**Last updated:** 2026-12-02 (Phase 1 acceptance at `4d2d4596f`; historical certification revisions retained in the ledger).
+**Last updated:** 2026-12-06 (#684 scope amendment and deferred Room–Stage design; Phase 1 acceptance remains at `4d2d4596f`).
 
 **Integration branch:** `refactor/spatial-presentation` is the long-lived base for the entire roadmap, including subsequent phases and the 3D track. Base implementation work on it and integrate independently green slices back into it. Phase acceptance closes the corresponding tracker issues and records the certified revision on this branch; it does not automatically merge the refactor into `master`. Keep `master` stable; promotion of the refactor to `master` requires a separate explicit decision.
 
@@ -165,7 +165,7 @@ flowchart LR
   - Focused, scrubbable `Composition` preview in `FocusedPreviewPresenter` and dedicated Composition authoring/timeline inspection UI in the Electron editor.
   - Define how authors expose typed inputs and signals, bind them, inspect instances and edit permitted overrides in the Stage hierarchy; preserve the distinction between editing a shared Composition definition and one mounted instance. Basic record creation, direct Stage Node editing and Room Stage mount-list management are Phase 1 authoring usability prerequisites, not substitutes for the richer Phase 2 workflow.
 - **Complete Legacy Room Edit Cutover & WebGL2 Deletion (ADR `0004` Completion):**
-  - Port remaining legacy flat-2D Room placement, anchor, hotspot, and marquee/selection gestures onto `ViewportEditOverlay` + `CommandBus`.
+  - Retain native implicit Room preview and basic editing via `ViewportEditOverlay` + `CommandBus`. Comprehensive legacy per-target visual/manipulation parity is deferred; see the separate Room–Stage design frontier below.
   - Specify the unified Room authoring experience for implicit legacy Canvas presentation and explicit ordered Stage mounts: how the Room viewport previews the complete stack, selects a mounted Stage or semantic Room target, and navigates to the owning Stage or Composition for edits. Preserve Room gameplay ownership, independent Stage coordinate spaces, mount identity and list-order stacking; avoid duplicating the native renderer or creating a second transform authority.
   - Delete `AUTHORING_WEBGL_RENDERER`'s Room presentation mirror (retaining minimal WebGL2 only for isolated Material preview swatches if still justified) and remove legacy `roomResolution` bridge metadata once no consumer depends on it.
 
@@ -182,7 +182,7 @@ flowchart LR
 5. **`ReactiveDriver` vocabulary & replay guardrails:** Exact v1 driver set (e.g., `pointer-parallax`, `spring`, `smooth-damp`) and strict static check preventing reactive drivers from directly gating gameplay state without semantic replay decoupling.
 6. **`Composition` `inputs`/`signals` type system & instance overrides:** Reuse NovelTea's `State Shape` / `PersistableValue` types? Can a Stage mount override arbitrary child paths or only declared `inputs` + explicit instance transform?
 7. **`Twink` / `TweenService` upgrade boundary:** Does `MotionTrack` evaluate pure `f(t)` directly using Twink's easing curves (making scrubbing trivial), or does it need the Twink handle improvements noted in `docs/rendering/ANIMATION_AND_TWEENING.md`?
-8. **Legacy Room Edit parity bar:** Exact checklist of flat-2D Room editing tools (placement bounds, anchor handles, hotspot rect/alpha preview, marquee select) required before deleting `AUTHORING_WEBGL_RENDERER`'s Room adapter.
+8. **Legacy Room Edit parity bar (revised 2026-12-06):** Native cutover, basic edit safety and explicit mount selection/navigation remain required; comprehensive legacy viewport parity is deferred to the Room–Stage design frontier.
 9. **Unified Room/Stage/Composition authoring boundaries:** What belongs in the Room's complete-stack viewport versus the dedicated Stage or Composition editor? How do selection, navigation, mount identity, shared-definition edits and per-instance overrides behave across these surfaces? Which legacy Room fields remain convenience authoring paths? Keep basic Phase 1 creation and ordered mount management separate from this design question.
 10. **Timeline and rich Composition UX:** Which motion and binding operations require first-class editor controls, how do users target tracks and expose inputs/signals, and what is the minimum usable native scrubbing/inspection workflow? Agree on the scope during grilling before specifying the Phase 2 implementation.
 
@@ -218,6 +218,43 @@ flowchart LR
 3. **`TextStyle` authoring & localization interaction:** Top-level `records/text-styles/` collection vs. settings-owned styles, and how locale-specific font stacks and script-specific line heights override a `TextStyle`.
 4. **BBCode contract & `SCHEMA_VERSION_POLICY.md`:** Exact tag set, nesting/escaping rules, unknown-tag diagnostic policy, and atomic migration of existing `feature-lab` / rich-text fixtures.
 5. **`TextNode` vs. RmlUi `LayoutSurface` boundary:** Clear authoring guidance on when to use `TextNode` (diegetic labels, kinetic titles, world signs, floating callouts) vs. `LayoutSurface` (interactive menus, forms, complex CSS boxes), plus `TextNode` typewriter reveal interaction with Skip, Rollback, and `MotionTrack` scrubbing.
+
+---
+
+### Deferred Room–Stage Ownership & Authoring Design (grill during #707; before Phase 4)
+
+Maintainer direction (2026-12-06): Rooms remain semantic gameplay locations; Stages should
+be the canonical spatial authoring surface. A Room can declare an ordered stack of Stages,
+and transitions between Rooms should be able to retain explicitly shared mounted Stage
+instances while removing or adding other instances. Different Rooms may use different
+cameras or entry points within the same continuous spatial environment. This is design
+direction, not an implemented lifecycle contract or ratified schema.
+
+Resume a separate grilling session during #707 implementation. Do not block Phase 2
+closure, #707 or #718 on that design or its implementation; target resolution before
+the public Phase 4 StageController API. #707 static focused Room rendering continues
+using canonical shared native preparation and initial Room Resolution, without simulating
+Room transitions. No legacy schema or runtime correctness requirements are removed now.
+
+Open decisions:
+- Identity and lifetime authority for shared mounted instances vs. independent uses of a
+  Stage definition; ordered-stack reconciliation, repeated mounts, atomic admission,
+  camera changes, asset retention, and controller/animation continuity.
+- Current Room changes through scripted exits or spatial boundaries; semantic gameplay
+  bindings, anchors/entry points, Interactables, Cast, Hotspots and Composition signals.
+- Save/Load, Rollback, Replay, Scene ownership and checkpoint semantics for retained Stages.
+- Retire or retain legacy Room spatial fields as authoring shorthand; simplify the Room
+  editor to gameplay, mount management, camera/entry selection, bindings and preview
+  rather than duplicating Stage/Composition spatial editors.
+- Decide the fate of interim #684 tools and outstanding legacy selection visualization:
+  full per-target visual parity, explicit mount and Overlay bounds highlighting, hover,
+  selection labels, marquee breadth and full pixel certification. The actual-editor
+  missing-outline report remains unverified; do not claim visual parity.
+
+Starting context: `CONTEXT.md`, ADRs 0003/0004, current Room/Stage schemas and
+`RoomStageProjection`, native preview/CommandBus seams, and #684 review/closure evidence.
+Update the roadmap and publish a focused spec after grilling; no new lifecycle schema is
+introduced by this deferral.
 
 ---
 
@@ -299,14 +336,14 @@ Complete the end-to-end commercial visual-novel player experience and smooth out
   - Authorable, owner-scoped audio filters (low-pass muffled behind-a-door effect, simple reverb/room send, dialogue ducking) whose desired filter parameters live in authoritative desired audio state while DSP filter delay lines remain strictly `Disposable` and reconstruct cleanly on Load/Rollback.
 - **Ergonomic Dialogue/Scene YAML Shorthands & Optional Legacy Cleanup:**
   - High-leverage YAML shorthands discovered from real AI-agent and human authoring across Phases 1–4 (reducing verbosity in Dialogue/Scene cues and common Stage moves without breaking canonical lowering).
-  - Evaluate whether legacy Room `props` / `environments` YAML collections should be retired cleanly (per `SCHEMA_VERSION_POLICY.md`) or kept as permanent convenience lowering into `Stage Node`s.
+  - Legacy Room spatial YAML disposition is moved to the separate Room–Stage design frontier before Phase 4.
 
 **Pre-Grilling Decision Frontier for Phase 5:**
 1. **`PlayerProfileState` storage & persistence boundaries:** File format, save-slot isolation, corruption recovery, and Web (`IndexedDB`/OPFS) + Android storage semantics.
 2. **Seen-dialogue identity stability:** How seen-line hashes/IDs survive minor typo/localization edits without falsely invalidating a player's read history.
 3. **Rollback ring-buffer policy:** Buffer capacity, memory ceiling, whether rolling back across a choice or minigame boundary is allowed or gated by project settings, and interaction with Rollback-unsafe Lua side effects.
 4. **Audio DSP scope:** Exact filter primitives supported across Desktop, Web, and Android without heavy CPU overhead or extra third-party DSP libraries.
-5. **Legacy Room YAML disposition:** Retire legacy Room `props`/`environments` YAML collections vs. retain them permanently as ergonomic sugar lowering into `Stage Node`s.
+5. **Legacy Room YAML disposition:** Resolve in the separate Room–Stage design frontier before Phase 4, rather than waiting for Phase 5.
 
 ---
 

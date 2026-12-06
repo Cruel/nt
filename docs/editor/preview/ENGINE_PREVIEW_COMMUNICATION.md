@@ -1242,6 +1242,18 @@ with the admitted Project and native working revisions; each nonempty release
 submits one atomic Room command, and Save/Undo flush all released commands and
 cancel active gestures. No-op releases do not enter the FIFO or undo history.
 
+**Interim Room editor limitation (#684, 2026-12-06):** The native cutover is not a
+claim of comprehensive legacy viewport parity. Explicit mount/semantic selections
+are Inspector/navigation-only; native Room Overlay Layout selections lack rendered
+bounds. Implicit Room marquee currently selects placements, anchors and environments,
+and the native overlay does not reproduce all legacy hover, labels or resize cursor
+affordances. The maintainer reported missing selection boxes in the actual editor;
+an isolated implicit-anchor pixel witness works, but the reported host symptom was
+not reproduced. Further legacy manipulation and visual parity work is deferred to the
+Room–Stage ownership/authoring design in the spatial roadmap. Existing Room schema,
+runtime behavior, atomic CommandBus edits and cross-record authority restrictions remain
+in force.
+
 For an already resident authored Stage, `set-focused-preview-sample-time` carries
 the acknowledged native `applySequence` as `generation`, a strictly increasing
 `requestSeq`, and a nullable `sampleTimeMs`. This command is independent of
