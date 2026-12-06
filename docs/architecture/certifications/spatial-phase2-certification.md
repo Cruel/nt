@@ -173,24 +173,111 @@ The reusable `issue-694-linux` directory subsequently built the Debug
 player, host/asset test binaries and benchmark. No complete exact-revision
 Debug/Release/Web qualification is claimed.
 
+## Expanded live and static reference evidence — 2026-12-06
+
+The clean source revision `2a3c8900e9f5710a3935220f51b3b02dad7aeda6`
+includes the authored motion, signal, clock and reactive witnesses and the
+focused GPU scrub test. Production CLI SHA-256:
+`002e42519411995f38aeefcc77f8e3bc9e427138c1bd3e3d167d00499c7b8676`.
+Debug player SHA-256:
+`5b18cb1f1ba48ef2adc2ff24b7c3e07d45f1121c873853d26ee63b74f78764cb`.
+All 28 A/B/C variants packaged, passed archive readback, ran through the
+real Debug player, and passed the verifier (139 reported pixel checks).
+Artifacts: `build/reports/spatial-687-all-2a3c`; logs:
+`/tmp/nt687-{package-all,readback-all,capture-all,verify-all,scrub-exact}.log`.
+The CLI dynamic dependency list contains only the Linux loader, libc,
+libm, libgcc_s and libstdc++; no player/renderer shared libraries.
+
+### Additional pixel witnesses
+
+Every center in the following tables denotes the inclusive 5×5 rectangle
+`[x-2,x+2] × [y-2,y+2]`, with per-channel tolerance ±12. Coordinates
+are pixels of the 1280×720 capture. Color aliases are white (240,240,240),
+red (224,32,32), green (32,224,32), blue (32,32,224), and clear (32,36,44).
+
+| Variant | Frame | Center(s) and expected RGB |
+|---|---:|---|
+| C-scene-restore | 120 | (240,360) (29,32,169); (733,120) (151,86,90); (390,360) clear; (640,480) red |
+| C-additive-move | 20 | (225,160) white; (200,320) red; (225,480) green |
+| C-additive-move | 60 | (278,160) white; (290,320) red; (369,480) green |
+| C-additive-move | 120 | (201,160) white; (400,320) red; (401,480) green |
+| C-skip (commit) | 80 | (255,160) white; (400,320) red; (455,480) green |
+| C-skip-transient | 80 | (255,160) white; (200,320) red; (255,480) green |
+| C-reactive | 120 | (445,120) (11,191,32); (390,120) clear |
+| C-reactive-click, C-reactive-neutral, C-signals-left | 120 | (640,300) green |
+| C-signals-right | 120 | (640,300) blue |
+| C-signals, C-signals-skip | 120 | (390,360) (11,191,32); (390,120) clear; (800,120) (143,96,103); (640,480) red |
+| C-signals-restore | 150 | (390,360) (16,193,32); (390,120) clear; (800,120) (147,93,101); (640,480) red |
+| C-clocks | 29 | (262,120) red; (262,260) red; (200,400) green; (200,540) green |
+| C-clocks | 89 | (262,120) red; (396,260) red; (200,400) green; (277,540) green |
+| C-clocks | 91 | (267,120) red; (400,260) red; (210,400) green; (277,540) green |
+| C-clocks | 120 | (331,120) red; (464,260) red; (269,400) green; (279,540) green |
+
+The motion witnesses additionally check contiguous 40-pixel-wide sprites
+and actual combined-minus-finite displacement equal to the independent
+ambient displacement within one pixel, at every captured time. Clocks
+check frozen gameplay positions, advancing unscaled positions, and bounded
+resume deltas. Scene restore checks an explicit successful load, the V1
+save envelope and matching `sc2:` package contract, and exactly the seven
+canonical Stage Node fields with the Scene owner, foreground slot, left
+address, blue resource input and committed [0,360,0] transform.
+
+Signal routing checks both mounted instances, Scene-wait precedence over
+Exploration, and no progression from ambient looping markers. The manual
+save at frame 35 retains the pre-operation `click-left` wait and has no
+Stage Node mutation; the deferred autosave settles at `click-right` with
+the committed transform. Skip crosses both finite markers; restoring the
+retained checkpoint at frame 50 and executing again crosses the two waits
+once each. This is a checkpoint re-execution witness, not a claim that
+the generic runtime recording controls implement semantic replay. A live
+replacement-cancellation witness and reactive rollback/replay are still
+required.
+
+### Focused GPU scrub
+
+`tests/host/fixture_c_scrub_tests.cpp` loads the CLI-compiled Project and
+uses the actual FocusedPreviewPresenter GPU path. The exact-revision run
+passed 1,037 assertions. At 1250, 250, 750, 250 ms respectively:
+
+| Tile | Center x (y=120) | Expected RGB |
+|---|---|---|
+| Left | 310, 190, 250, 190 | (22,181,34), (32,143,37), (28,163,35), (32,143,37) |
+| Right | 768, 708, 738, 708 | (151,90,96), (143,81,85), (151,86,90), (143,81,85) |
+
+The backdrop at (640,480) is red for every capture. Both 250 ms readbacks
+are byte-identical. All four readbacks also equal those from an otherwise
+identical driver-free control despite the non-neutral pointer, and no
+preview events or reactive-visual-only markers are produced.
+
+### Build and policy evidence
+
+- Electron check passed; Vitest: 338 files passed, 15 skipped;
+  2,686 tests passed, 223 skipped (`/tmp/nt687-editor-test.log`).
+- C++ dependency, module-boundary and schema-version checks (including
+  checker self-tests) passed; pinned clang-format 18.1.8 passed 806 files
+  (`/tmp/nt687-policy.log`).
+- Linux Release player built successfully (`/tmp/nt687-release.log`),
+  SHA-256 `4094ffd3736454440f70caf61110a73490355313f870d7de413c8f50915293d3`.
+  Cache records `NOVELTEA_ENABLE_EDITOR_VIEWPORT:BOOL=OFF`; independent
+  demangled symbol scans found neither viewport-edit overlay symbols nor
+  Debug fixture action/position/pointer driver symbols. The native devtools
+  off symbol check passed. This is the player build, not a claim of a full
+  Release test matrix.
+- Full Linux Debug build initially exposed an unqualified `ImageVisual`
+  in the Room viewport test. Its namespace correction is being qualified
+  separately. Some native builds overlapped before the local build policy
+  was consulted; no performance parity measurements were taken during
+  those builds.
+
 ## Outstanding acceptance gates
 
-- Complete C-additive-move, C-skip, C-signals, C-reactive and C-clocks,
-  including authored marker/signal delivery and reactive input witnesses.
-- Verify C-scene-override Save/Load and the canonical Save Contract round trip.
-- Real FocusedPreviewPresenter random-access pixel captures at
-  1250 → 250 → 750 → 250 ms, with repeated-time equality and no
-  reactive/signal side effects.
-- Execute the Save/Load, Rollback, Scrub, Skip, Replay and Pause matrix,
-  including finite-operation barriers, signal/cancellation precedence and
-  reactive picking.
-- Run exact-revision Linux Debug/Release and Web Debug/package smoke,
-  editor tests and packaged UI smoke, policy/format gates and Release
-  editor-symbol/cache exclusion checks.
-- Re-run the unchanged Feature Lab and all A/B witnesses. No Feature Lab
-  source changes were made by this initial fixture implementation.
-- Match the #653 timing/counter baseline; repeat the 64-node workload
-  with the exact-revision compiler as part of final certification.
-- Complete the revised native Room cutover certification under #684.
+- Complete the live finite-operation replacement cancellation, additive
+  rollback, and reactive Save/Load, rollback and semantic replay witnesses.
+- Complete the full Linux Debug/Release and Web Debug/package smoke
+  qualification, including unchanged Feature Lab cold CLI and authored
+  flow/UI tests and packaged Electron smoke.
+- Match the #653 timing/counter baseline and repeat the 64-node workload
+  with an exact-revision compiler and no concurrent builds/tests.
+- Rerun the revised native Room cutover certification under #684.
   Deferred comprehensive legacy Room parity is not reintroduced as a gate.
 - Record the final evidence and acceptance decision before closing Phase 2.
