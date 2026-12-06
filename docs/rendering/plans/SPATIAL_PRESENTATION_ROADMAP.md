@@ -61,7 +61,7 @@ These constraints are non-negotiable across Phases 1–5 and the 3D Track (unles
 - **Single pose ownership for `Camera`:** `Camera` is a `Stage Node` attachment whose pose comes solely from its owning node's `Transform` (no duplicate camera position/orientation store), paired with `Canvas2D`, `Orthographic3D`, or `Perspective3D` projection. For `Canvas2D` cameras, `transform.position: [0, 0, 0]` centers the reference canvas (XY is pan offset from center).
 - **Atomic all-or-nothing publication & `AssetLease<T>` safety:** Every `Stage` and Feature Module honors `MandatoryAssetGate`, atomic candidate-to-published swaps, and candidate/current/predecessor `AssetLease<T>` retention. Early or late resource failure leaves previously committed pixels, interaction state, and leases intact.
 - **Bounded `Render Surface` DAG:** `RenderHost` owns a bounded generational `RenderSurfacePool` (color-only for `2D Canvas`; opt-in color+depth for `3D World`), one logical producer per surface per frame, validated acyclic producer-before-consumer pass scheduling, premultiplied-alpha compositing, and centralized `RenderHost::surface_uv` / `RenderPassContext::set_camera` backend adaptation.
-- **Unbroken regression baseline:** `tests/projects/feature-lab` remains 100% green unchanged throughout the transition, and ordinary 2D projects must maintain parity against the pinned pre-refactor 2D baseline in `docs/architecture/certifications/spatial-2d-baseline.md`.
+- **Unbroken regression baseline:** `tests/projects/feature-lab` remains 100% green throughout the transition (unchanged in Phases 1–2; in Phase 3, each Feature Lab contract changes atomically in its owning ticket under `SCHEMA_VERSION_POLICY.md`, with typography in #720, the text Material ABI in #721, and BBCode v1 in #722. The fixture retains its behavioral coverage), and ordinary 2D projects must maintain parity against the pinned pre-refactor 2D baseline in `docs/architecture/certifications/spatial-2d-baseline.md`.
 
 ---
 
@@ -79,7 +79,7 @@ flowchart LR
 
     P2["<b>Phase 2 — NEXT</b><br/>MotionTrack (ATL/Timelines) · ReactiveDrivers<br/>Rich Composition Contracts & Editor UI<br/>Full Legacy Room WebGL2 Deletion"]:::active
 
-    P3["<b>Phase 3 — PLANNED</b><br/>TextEngine SDF Outlines/Shadows/Glows<br/>Per-Glyph Shaders · Modern BBCode<br/>TextNode & TextStyle"]:::next
+    P3["<b>Phase 3 — SPECIFIED (#718)</b><br/>Hybrid R8 SDF/Grayscale · typography.yaml<br/>Per-Glyph Shaders · Modern BBCode v1<br/>Stage Text Attachment & Text Style"]:::next
 
     P4["<b>Phase 4 — PLANNED</b><br/>Public Lua StageController API<br/>Minigame Contracts<br/>Headless Mock-Outcome Tests"]:::next
 
@@ -97,7 +97,7 @@ flowchart LR
 | **Phase 1** | `Cruel/nt#652` (`#653`–`#664`) | None *(accepted)* | Unified `Stage`/`Stage Node` runtime, `RenderHost`, `2D Canvas` (`zpos`/`zzoom`/`flatten`), `3D World` tracer bullet + diegetic `LayoutSurface`, `sc2:` save cutover, `ViewportEditOverlay`, internal Lua probe, zero legacy 5-family runtime. | Unchanged `feature-lab` 100% green, YAML-authored Fixtures A & B with rendered-pixel assertions, 2D perf parity vs. `#653` baseline (`docs/architecture/certifications/spatial-reference-fixtures.md`), legacy 5-family runtime deleted; final review fixes and certification complete. |
 | **Post-Phase-1 cleanup** | `#665` → `#666` | Phase 1 certified on the integration branch and closed (`#652`) | Deepen bgfx geometry submission/surface execution/composition, then Stage feature realization with one publication authority. | Reduced coupling, preserved ownership and interfaces, pixel/performance parity and six-library policy. |
 | **Phase 2** | TBD *(design may overlap cleanup)* | Phase 1 (`#652`); implementation after `#665`–`#666` | Seekable `MotionTrack` (ATL/timelines/stagger/presets), non-seekable `ReactiveDriver`s, rich `Composition` contracts (`inputs`/`signals`/bindings/overrides/scrubbable preview/editor UI), port legacy Room Edit onto `ViewportEditOverlay` & delete Room WebGL2 mirror. | Scrubbable multi-layer animated Composition & Room fixtures, zero Room WebGL2 renderer code, deterministic save/rollback/scrub/replay across motion & drivers. |
-| **Phase 3** | TBD *(grill after Phase 2)* | Phase 1 (recommended after Phase 2) | `TextEngine` real font families, physical-DPI subpixel X, FreeType SDF outlines/shadows/glows, per-glyph shader attributes, modernized BBCode `ActiveText`, `TextNode` & `TextStyle`. | Rendered-pixel typography & per-glyph shader fixtures across Latin/CJK/RTL/emoji, `TextNode` in `2D Canvas` and `3D World`, zero regression on font-coverage CLI validation. |
+| **Phase 3** | `Cruel/nt#718` (`#719`–`#725`) | Phase 2 (`#687`) & Linux CLI rendering (`#716`); `#724` also gated by `#715` | Single-file `typography.yaml` (`Font Family` & `Text Style`), hybrid `R8` subpixel-X grayscale + FreeType SDF atlas, 5-attribute per-glyph `active-text` shaders, atomic BBCode v1, Stage `Text` attachment. | Rendered-pixel Reference Fixture D across Latin/CJK/RTL, Stage `Text` in `2D Canvas` and `3D World`, migrated `feature-lab` 100% green, font-coverage CLI validation & `noveltea render text-style`. |
 | **Phase 4** | TBD *(grill after Phase 2/3)* | Phase 1 (recommended after Phase 2) | Public mount-owned Lua `StageController` authoring API, typed minigame contracts with `CheckpointBoundary` rules, headless mock-outcome injection for `noveltea test`. | Authored interactive minigame fixture running in player + passing headless `noveltea test` via mock-outcome injection + Save/Rollback/stale-handle safety. |
 | **3D & Rich-Media Track** | TBD *(focused specs)* | Phase 1 (`#652`); implementation after `#665`–`#666` | `.glb`/`.gltf` model importer & `Model` module, `model-3d`/Spine/Live2D `CharacterPresentationProfile`s, 2.5D/3D `Light` attachments & shadow passes, bgfx particles, 3D group `flatten` & richer 3D editor tooling. | Modular Feature Modules plugging into `RenderHost` + `FeatureContractGraph` with zero core runtime rewrites and zero impact on 2D-only packages. |
 | **Phase 5** | TBD *(grill after Phases 2–4)* | Phases 2–4 | Cross-save `PlayerProfileState`, Rollback ring-buffer UI, Auto-Advance / Skip Seen / Hide UI, `miniaudio` DSP filters, ergonomic Dialogue/Scene YAML shorthands, optional retirement of legacy Room `props`/`environments` YAML. | Full VN player loop fixture covering Rollback UI, Skip Seen across saves, audio DSP load/rollback reconstruction, and shorthand YAML compilation. |
@@ -106,7 +106,7 @@ flowchart LR
 
 ## Detailed Phase Plans & Pre-Grilling Frontiers
 
-**Inter-phase CLI rendering initiative:** Complete [#707 and the Linux CLI rendering plan](CLI_RENDERING_PLAN.md) after Phase 2 certification and before Phase 3 implementation. Phase 3 grilling/specification may overlap. Linux CPU-only displayless rendering is the gate; #715 native editor preparation migration and #717 Windows/macOS discovery are independent follow-ups. New Feature Contracts and Feature Modules extend canonical focused preparation/realization and relevant focused-render witnesses, not CLI-specific traversal. Phase 4 defines static controller semantics. Preserve historical Phase 1/2 certification evidence.
+**Inter-phase CLI rendering initiative:** Complete [#707 and the Linux CLI rendering plan](CLI_RENDERING_PLAN.md) (`#716` Linux production qualification) after Phase 2 certification (`#687`) and before Phase 3 implementation (`#719`, `#720`). Phase 3 grilling/specification may overlap. `#715` (native editor focused-preparation migration, blocked by `#716`) gates Phase 3's Electron Typography & Stage Text editor ticket (`#724`), while `#717` (Windows/macOS rendering) remains an independent follow-up. New Feature Contracts and Feature Modules extend canonical focused preparation/realization and relevant focused-render witnesses, not CLI-specific traversal. Phase 4 defines static controller semantics. Preserve historical Phase 1/2 certification evidence.
 
 ### Phase 1 — Unified Spatial Stage Foundation & Native Editor Viewport (`Cruel/nt#652`)
 
@@ -188,36 +188,25 @@ flowchart LR
 
 ---
 
-### Phase 3 — Expressive Typography (`TextEngine` Upgrades), Per-Glyph Shaders, Modern BBCode & `TextNode`
+### Phase 3 — Expressive Typography (`TextEngine` Upgrades), Per-Glyph Shaders, Modern BBCode v1 & Stage `Text` Attachment (`Cruel/nt#718`)
+
+**Status:** Specified (`#718`, `#719`–`#725`) and documented in `docs/adr/0007-typography-sdf-and-text-shader-contract.md` (proposed). Implementation starts after `#687` (Phase 2 certification) and `#716` (Linux CLI qualification); `#724` (Electron editor workbench) additionally waits on `#715`.
 
 **Primary Goals:**
 1. Upgrade NovelTea's engine-owned `TextEngine` to crisp, publication-grade typography across DPI scales, scripts, and dialogue effects.
-2. Unify world/stage text (`TextNode`) and dialogue/UI rich text (`ActiveText`) over shared `TextStyle` definitions and per-glyph shader attributes.
+2. Unify Stage Node `Text` attachments (`2D Canvas` and `3D World`) and dialogue/UI rich text (`ActiveText`) over shared `Font Family` and `Text Style` definitions (`typography.yaml`) and 5-attribute per-glyph `active-text` shaders.
 
 **Planned Scope:**
-- **`TextEngine` Typography Upgrades:**
-  - Real font-family weight/italic face resolution (replacing synthetic offset bold / quad shear italic whenever real faces are supplied, keeping clean FreeType synthetic fallback when absent).
-  - Physical-DPI subpixel horizontal glyph positioning for crisp kerning and non-jittery scaling.
-  - FreeType SDF (or MSDF) glyph rasterization enabling resolution-independent outlines, soft drop shadows, and outer glows in the text shader without multi-pass CPU raster bloat.
-- **Per-Glyph Shader Attributes:**
-  - Expose per-glyph vertex/instance attributes (glyph index, visible/reveal progress `0..1`, line/cluster index, normalized glyph UV, baseline/line bounds) to text `Material` shaders.
-  - Powers Ren'Py-class kinetic text effects (wave, shake, jitter, fade-in typewriter, gradient, dissolve, glitch) with zero per-glyph `PresentationCoordinator` allocations.
-- **Modernized BBCode `ActiveText`:**
-  - Clean, deterministic BBCode tag grammar for inline `TextStyle` spans, font/color/size overrides, reveal speed/pause cues, and shader-effect spans mapped cleanly to per-glyph attributes (preserving UTF-8 byte-offset cluster/bidi/wrapping invariants and `noveltea validate` font-coverage checks).
-- **`TextNode` & `TextStyle`:**
-  - Reusable authored `TextStyle` definitions (font stack, size, color, outline, shadow, glow, default text shader/material).
-  - First-class `Text` attachment (`TextNode`) on `Stage Node` — rendering localized or dynamic text inside `2D Canvas` and `3D World` Stages (supporting parent transforms, `zpos`/`zzoom`, `flatten`, and `y_axis`/`full` billboards), wired into `FeatureContractGraph` so font/material assets participate in validation, packaging, mandatory readiness, and `StructuredPrefetch`.
-
-**Phase 1–2 Seams & Existing Docs to Read Before Grilling:**
-- `docs/rendering/TEXT_IMPLEMENTATION.md`, `docs/rendering/plans/ACTIVE_TEXT_FONT_RESOLVER_IMPLEMENTATION_PLAN.md`, `docs/rendering/plans/TEXT_FONT_STYLE_PLAN.md`, and `docs/rendering/plans/SHADER_MATERIAL_PLAN.md`.
-- `StageAttachment` union and `FeatureContractGraph` (`engine/include/noveltea/core/spatial_stage.hpp`, `feature_contract_graph.hpp`).
-
-**Pre-Grilling Decision Frontier for Phase 3:**
-1. **Atlas & rasterization strategy:** Pure FreeType SDF vs. MSDF vs. hybrid (grayscale for tiny UI sizes, SDF for styled/scaled/3D text), and atlas memory budget for large CJK / fallback glyph sets on Web and Android.
-2. **Per-glyph vertex format & shader contract:** Exact vertex attributes vs. packed uniforms so custom text `Material`s stay cross-platform (OpenGL, WebGL/GLES, Metal, D3D) and preserve text draw batching.
-3. **`TextStyle` authoring & localization interaction:** Top-level `records/text-styles/` collection vs. settings-owned styles, and how locale-specific font stacks and script-specific line heights override a `TextStyle`.
-4. **BBCode contract & `SCHEMA_VERSION_POLICY.md`:** Exact tag set, nesting/escaping rules, unknown-tag diagnostic policy, and atomic migration of existing `feature-lab` / rich-text fixtures.
-5. **`TextNode` vs. RmlUi `LayoutSurface` boundary:** Clear authoring guidance on when to use `TextNode` (diegetic labels, kinetic titles, world signs, floating callouts) vs. `LayoutSurface` (interactive menus, forms, complex CSS boxes), plus `TextNode` typewriter reveal interaction with Skip, Rollback, and `MotionTrack` scrubbing.
+- **`TextEngine` & Hybrid `R8` Atlas Upgrades (`#719`, `#721`):**
+  - Real `Font Family` weight/italic face resolution (replacing legacy double-pass bold, quad italic shear, and `_`/`-` decoration workarounds with FreeType synthetic embolden/oblique fallback and font-metric decoration quads).
+  - Hybrid `R8` atlas (8 MiB soft budget with frame-pinned LRU eviction): 4-phase quantized physical subpixel-X grayscale (`FT_RENDER_MODE_NORMAL`) for unstyled 2D text `<= 32px` + canonical 48px / 8px-spread FreeType SDF (`FT_RENDER_MODE_SDF`) for outlined, shadowed, glowing, scaled/rotated, `[fx]`-shaded, large, and `3D World` text, plus HarfBuzz OpenType feature tags.
+- **Native SDF Styling & Per-Glyph Shader Contract (`#721`):**
+  - Native SDF outline/glow within spread + dedicated offset shadow quad pass, shared SDF helpers in `noveltea_shader.sc`, upgraded 5-attribute `active-text` vertex ABI with normalized `0..1` per-cluster `glyph_reveal_progress`, and 10 built-in `active-text` Material presets.
+- **Single-File `typography.yaml` & Atomic Modernized BBCode v1 (`#720`, `#722`):**
+  - Consolidate `Font Family` and `Text Style` (acyclic `extends`, `localeOverrides`, `openTypeFeatures`, native styling, default Material) into optional root `typography.yaml`, atomically removing `project.yaml` `settings.text`.
+  - Atomically retire legacy `TextEffect` enum and legacy single-letter tags (`[a]`, `[bc]`, `[bs]`, `[c]`, `[d]`, `[f]`, `[mat]`, `[o]`, `[p]`, `[s=38]`, `[x]`, `[y]`) and the link semantics of `[[label|id]]` in favor of strict BBCode v1 (`[b]`, `[i]`, `[u]`, `[s]`, `[style=]`, `[font=]`, `[size=]`, `[color=]`, `[fx=]`, `[obj=]`, `[pause <dur> lock?]`, `[wait]`, `[page <dur>?]`, `[nw]`, `[fast]`, `[speed]`, `[[`/`]]`) with `Disposable` `ActiveTextPlayback` pacing and `feature-lab` migration.
+- **Stage `Text` Attachment, Editor Workbench & Certification (`#723`–`#725`):**
+  - First-class `Text` attachment on `Stage Node` across `2D Canvas` (`zpos`/`zzoom`/`flatten`) and `3D World` (`pixelsPerMeter`, planar and `y_axis`/`full` billboards), wired into `Motion Track` (`textReveal`), closed `Composition Contract` bindings (allowlisted `TextStyle` IDs + literal plain-text `String`), `FeatureContractGraph`, `noveltea render text-style <id>`, Electron **Typography** editor tab, and permanent **Reference Fixture D**.
 
 ---
 
@@ -330,7 +319,7 @@ Complete the end-to-end commercial visual-novel player experience and smooth out
 - **Cross-Save `PlayerProfileState`:**
   - Persistent per-player profile store separate from per-slot `SessionState` saves: seen-line/seen-choice tracking (enabling "Skip Seen Only"), unlocked CGs / music / endings / achievements, and persistent cross-playthrough flags.
 - **Player VN QoL Runtime & UI Primitives:**
-  - **Rollback ring-buffer UI:** Bounded in-memory checkpoint ring buffer allowing players to step backward smoothly through recent dialogue lines and presentation states (reconstructing all `Stage`, `MotionTrack`, `TextNode`, and audio state cleanly from desired state without mutating persistent `PlayerProfileState`).
+  - **Rollback ring-buffer UI:** Bounded in-memory checkpoint ring buffer allowing players to step backward smoothly through recent dialogue lines and presentation states (reconstructing all `Stage`, `MotionTrack`, Stage `Text`, and audio state cleanly from desired state without mutating persistent `PlayerProfileState`).
   - **Auto-Advance, Skip (Seen / All), and Hide UI** runtime controls integrated with `ActiveText` reveal, voice-over completion, finite presentation operations, and RmlUi overlays.
 - **Audio DSP Filters (`miniaudio`):**
   - Authorable, owner-scoped audio filters (low-pass muffled behind-a-door effect, simple reverb/room send, dialogue ducking) whose desired filter parameters live in authoritative desired audio state while DSP filter delay lines remain strictly `Disposable` and reconstruct cleanly on Load/Rollback.

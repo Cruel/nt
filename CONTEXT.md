@@ -285,8 +285,8 @@ Ordered finite or one-shot presentation or audio work with an explicit semantic 
 A spatially homogeneous presentation root owning one coordinate space (`2D Canvas` or `3D World`), a hierarchy of Stage Nodes, active camera-to-viewport outputs, and presentation ownership. Multiple Stage outputs may compose together into a final viewport across coordinate spaces (such as a `3D World` Stage layered beneath a `2D Canvas` foreground Stage and Screen UI).
 
 **Stage Node**:
-A hierarchical spatial node within a Stage carrying three distinct identity layers — authored record/node identity, durable restorable occurrence key (owner projected via `SavedPresentationOwner`, Stage mount slot, ordered Composition instance path, and terminal node ID/path), and live handle generation (preserved across recomposition, invalidated on unmount/remount) — plus a 2D/3D transform and optional typed attachments such as visuals, meshes, cameras, input regions, or world-projected layouts.
-_Avoid_: VisualNode
+A hierarchical spatial node within a Stage carrying three distinct identity layers — authored record/node identity, durable restorable occurrence key (owner projected via `SavedPresentationOwner`, Stage mount slot, ordered Composition instance path, and terminal node ID/path), and live handle generation (preserved across recomposition, invalidated on unmount/remount) — plus a 2D/3D transform and optional typed attachments such as visuals, meshes, text, cameras, input regions, or world-projected layouts.
+_Avoid_: VisualNode, TextNode
 
 **Composition**:
 An immutable reusable Stage Node subtree (stored under `records/compositions/`) that may be instantiated multiple times—including nested instances up to a bounded depth—with independent stage- and instance-qualified identities, static asset dependency closure, and an encapsulated Composition Contract.
@@ -298,7 +298,7 @@ The declared typed boundary of a Composition's mount inputs and optional Composi
 An optional named, typed semantic message emitted outward from a mounted Composition instance (from an internal Input Region or a finite coordinator-owned Motion Track marker) to its owning Room, Stage, or Scene. Internal pointer and visual mechanics remain private to the Composition; ambient looping tracks never emit gameplay signals.
 
 **Motion Track**:
-A pure, deterministic, seekable declarative property timeline ($f(t)$) targeting Stage Node transforms, visibility, opacity, or Material Parameters, authored inline on a Stage or Composition or as a reusable record under `records/motion-tracks/`. Distinct from a raster Animation clip (`records/animations/`), which defines timed image-frame sequences or video segments.
+A pure, deterministic, seekable declarative property timeline ($f(t)$) targeting Stage Node transforms, visibility, opacity, text reveal, or Material Parameters, authored inline on a Stage or Composition or as a reusable record under `records/motion-tracks/`. Distinct from a raster Animation clip (`records/animations/`), which defines timed image-frame sequences or video segments.
 _Avoid_: Stage Animation
 
 **Reactive Driver**:
@@ -327,6 +327,14 @@ A typed shader-uniform value exposed through a Material for one presentation occ
 
 **Material Clock Policy**:
 The declared gameplay or unscaled-presentation clock that drives an occurrence's continuous Material time input. Elapsed phase is disposable realization; semantically meaningful phase must be an explicit Material Parameter.
+
+**Font Family**:
+A named Project typography family mapping a required regular font Asset plus optional bold, italic, and bold-italic font Assets and a synthetic-style fallback policy. Logical font references across Text Styles, font stacks, and ActiveText markup address Font Families rather than individual font face files.
+_See_: `docs/rendering/TEXT_IMPLEMENTATION.md`
+
+**Text Style**:
+A reusable authored typographic preset defining a Font Family, size, color, spacing, OpenType features, native outline/shadow/glow styling, optional default text Material, and optional locale-specific overrides. Text Styles may inherit from another Text Style and are shared across ActiveText UI and Stage Node Text attachments.
+_See_: `docs/rendering/TEXT_IMPLEMENTATION.md`
 
 **Postprocess Effect**:
 An owner-scoped Desired Presentation State instance that applies a postprocess Material and Material Parameters at a closed world or full-game-viewport scope. Ordered instances form a bounded linear stack rather than an arbitrary render graph.
