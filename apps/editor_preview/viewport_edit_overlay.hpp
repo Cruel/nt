@@ -8,6 +8,22 @@ namespace noveltea::editor_preview {
 // Canonical authored YXZ angles for a native quaternion. Rotation gestures
 // compose in node-local space, never decompose a sheared world matrix.
 [[nodiscard]] Vec3 authored_euler(core::Quaternion rotation);
+
+// One admitted World3D group operation expressed in a shared orthonormal frame.
+// Rotation is a signed angle in degrees; Scale uses a strictly positive factor.
+// Eligibility is independent of the current delta (including identity).
+struct WorldGroupTransformBasis {
+    EditTool tool;
+    Vec3 axis;
+    std::optional<Vec3> second_axis;
+    bool uniform_scale = false;
+};
+[[nodiscard]] bool world_group_transform_eligible(const core::Mat4& parent,
+                                                  const core::Transform& local,
+                                                  const WorldGroupTransformBasis& basis);
+[[nodiscard]] std::optional<core::TransformOverride>
+world_group_transform(const core::Mat4& parent, const core::Transform& local, Vec3 centroid,
+                      const WorldGroupTransformBasis& basis, float delta);
 // Invert the actual scene projection on the admitted translation subspace.
 // The displacement is relative to the mouse-down point, retaining the
 // constant screen-space offset of the weak-perspective gizmo handle.

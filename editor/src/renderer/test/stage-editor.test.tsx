@@ -759,6 +759,119 @@ describe('Stage editor viewport command boundary', () => {
     ).toEqual(bounds);
   });
 
+  it('commits World3D group rotation and consecutive scaling as atomic sparse edits', async () => {
+    const project = createAuthoringProject();
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'world-3d',
+        nodes: [
+          { id: 'sprite', transform: { position: [-1, 0, 0], scale: [-1, 2, 1] } },
+          { id: 'other', transform: { position: [1, 0, 0], scale: [1, 1, 1] } },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    host.deferApply = true;
+    const patch = vi.mocked(window.noveltea.nativeProjectPatch);
+    const original = patch.getMockImplementation()!;
+    let acknowledge!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      acknowledge = resolve;
+    });
+    patch.mockImplementationOnce(async (...args) => {
+      await gate;
+      return original(...args);
+    });
+    const release = (
+      id: string,
+      transforms: Extract<ViewportGestureIntent, { kind: 'group' }>['transforms'],
+    ) => {
+      emit(config, id, {
+        phase: 'begin',
+        intentKind: 'group',
+        nodePaths: [['sprite'], ['other']],
+      });
+      emit(config, id, { phase: 'release', intent: { kind: 'group', transforms } });
+    };
+    act(() =>
+      release('group-rotate', [
+        { nodePath: ['sprite'], transform: { position: [0, -1, 0], rotationDeg: [0, 0, 90] } },
+        { nodePath: ['other'], transform: { position: [0, 1, 0], rotationDeg: [0, 0, 90] } },
+      ]),
+    );
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    act(() =>
+      release('group-scale', [
+        { nodePath: ['sprite'], transform: { position: [0, -2, 0], scale: [-2, 4, 2] } },
+        { nodePath: ['other'], transform: { position: [0, 2, 0], scale: [2, 2, 2] } },
+      ]),
+    );
+    expect(patch).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      acknowledge();
+      await flushSpeculativeGestures();
+    });
+    expect(patch.mock.calls.map((call) => call[1])).toEqual([0, 1]);
+    expect(patch.mock.calls.map((call) => call[2].length)).toEqual([2, 2]);
+    const transforms = () =>
+      useProjectStore
+        .getState()
+        .admittedProject?.stages.hall?.data.nodes.map((node) => node.transform);
+    expect(transforms()).toEqual([
+      { position: [0, -2, 0], rotationDeg: [0, 0, 90], scale: [-2, 4, 2] },
+      { position: [0, 2, 0], rotationDeg: [0, 0, 90], scale: [2, 2, 2] },
+    ]);
+    expect(useCommandStore.getState().history.entries).toHaveLength(2);
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(transforms()?.map((transform) => transform?.position)).toEqual([
+      [0, -1, 0],
+      [0, 1, 0],
+    ]);
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(transforms()).toEqual([
+      { position: [-1, 0, 0], scale: [-1, 2, 1] },
+      { position: [1, 0, 0], scale: [1, 1, 1] },
+    ]);
+  });
+
+  it('rejects a Canvas2D group rotation without a native patch', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    await act(async () => {
+      emit(config, 'group', {
+        phase: 'begin',
+        intentKind: 'group',
+        nodePaths: [['sprite'], ['other']],
+      });
+      emit(config, 'group', {
+        phase: 'release',
+        intent: {
+          kind: 'group',
+          transforms: [
+            { nodePath: ['sprite'], transform: { position: [0, 1, 0], rotationDeg: [0, 0, 90] } },
+            { nodePath: ['other'], transform: { position: [0, 2, 0], rotationDeg: [0, 0, 90] } },
+          ],
+        },
+      });
+      await flushSpeculativeGestures();
+    });
+    expect(window.noveltea.nativeProjectPatch).not.toHaveBeenCalled();
+    expect(useCommandStore.getState().history.entries).toHaveLength(0);
+  });
+
   it('rejects a group with a missing member without a partial native patch', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));

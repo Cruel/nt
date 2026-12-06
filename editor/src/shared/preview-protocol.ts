@@ -210,6 +210,19 @@ export type ViewportGestureIntent =
   | { kind: 'group'; transforms: { nodePath: string[]; transform: ViewportTransform }[] }
   | { kind: 'bounds'; bounds: ViewportBounds };
 
+// Group edits carry one common operation, expressed as local TRS fields.
+// Unlike single-node rotation and scale, they also move every root's pivot.
+export function viewportGroupTransformTool(value: unknown): 'move' | 'rotate' | 'scale' | null {
+  if (!isRecord(value) || !isFiniteVec3(value.position)) return null;
+  const keys = Object.keys(value);
+  if (keys.length === 1) return 'move';
+  if (keys.length !== 2) return null;
+  if (isFiniteVec3(value.rotationDeg)) return 'rotate';
+  if (isFiniteVec3(value.scale) && value.scale.every((component) => component !== 0))
+    return 'scale';
+  return null;
+}
+
 export type StageViewportDragEvent = {
   version: 1;
   type: 'stage-viewport-drag';
@@ -492,15 +505,15 @@ function isViewportGestureIntent(value: unknown): value is ViewportGestureIntent
     value.transforms.length > 8192
   )
     return false;
+  const tool = viewportGroupTransformTool(value.transforms[0]?.transform);
   return (
+    tool !== null &&
     value.transforms.every(
       (entry) =>
         isRecord(entry) &&
         Object.keys(entry).length === 2 &&
         isViewportPath(entry.nodePath) &&
-        isViewportTransform(entry.transform) &&
-        Object.keys(entry.transform).length === 1 &&
-        entry.transform.position !== undefined,
+        viewportGroupTransformTool(entry.transform) === tool,
     ) &&
     new Set(value.transforms.map((entry) => JSON.stringify(entry.nodePath))).size ===
       value.transforms.length

@@ -98,6 +98,171 @@ Vec3 authored_euler(core::Quaternion rotation)
     return {x * degrees, std::atan2(-m[2], m[0]) * degrees, 0};
 }
 
+namespace {
+constexpr float group_tolerance = 1e-5f;
+constexpr std::array<Vec3, 3> group_axes{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+
+struct GroupRootBasis {
+    core::Mat4 inverse;
+    Vec3 rotation_axis{};
+    std::array<bool, 3> scaled{};
+};
+
+std::optional<GroupRootBasis> group_root_basis(const core::Mat4& parent,
+                                               const core::Transform& local,
+                                               const WorldGroupTransformBasis& basis)
+{
+    const auto inverse = core::inverse_affine(parent);
+    const auto rotation = core::local_matrix(core::Transform{.rotation = local.rotation});
+    if (!inverse || !rotation || !core::local_matrix(local))
+        return std::nullopt;
+    GroupRootBasis result{*inverse};
+    if (basis.tool == EditTool::Scale && basis.uniform_scale) {
+        result.scaled.fill(true);
+        return result;
+    }
+    if (!finite(basis.axis) || std::abs(dot(basis.axis, basis.axis) - 1) > group_tolerance)
+        return std::nullopt;
+    if (basis.tool == EditTool::Rotate) {
+        if (basis.second_axis || basis.uniform_scale)
+            return std::nullopt;
+        // P^-1 [a]x P must be skew-symmetric for every angle to preserve
+        // the local rotation and signed scales, even under reflections.
+        std::array<Vec3, 3> columns;
+        for (std::size_t i = 0; i < columns.size(); ++i)
+            columns[i] = core::transform_vector(
+                *inverse, cross(basis.axis, core::transform_vector(parent, group_axes[i])));
+        result.rotation_axis = {columns[1].z, columns[2].x, columns[0].y};
+        if (!finite(result.rotation_axis) ||
+            std::abs(dot(result.rotation_axis, result.rotation_axis) - 1) > group_tolerance)
+            return std::nullopt;
+        for (std::size_t i = 0; i < columns.size(); ++i) {
+            const auto error = sub(columns[i], cross(result.rotation_axis, group_axes[i]));
+            if (!finite(error) || dot(error, error) > group_tolerance * group_tolerance)
+                return std::nullopt;
+        }
+        return result;
+    }
+    if (basis.tool != EditTool::Scale)
+        return std::nullopt;
+    if (basis.second_axis &&
+        (!finite(*basis.second_axis) ||
+         std::abs(dot(*basis.second_axis, *basis.second_axis) - 1) > group_tolerance ||
+         std::abs(dot(basis.axis, *basis.second_axis)) > group_tolerance))
+        return std::nullopt;
+    const auto world_rotation = core::multiply(parent, *rotation);
+    // Each authored local axis must lie entirely in one eigenspace of the
+    // shared scale projector. A mixed axis would acquire shear.
+    for (std::size_t i = 0; i < group_axes.size(); ++i) {
+        const auto direction = normalized(core::transform_vector(world_rotation, group_axes[i]));
+        if (!direction)
+            return std::nullopt;
+        auto projected = mul(basis.axis, dot(basis.axis, *direction));
+        if (basis.second_axis)
+            projected =
+                add(projected, mul(*basis.second_axis, dot(*basis.second_axis, *direction)));
+        const auto residual = sub(*direction, projected);
+        if (dot(residual, residual) <= group_tolerance * group_tolerance)
+            result.scaled[i] = true;
+        else if (dot(projected, projected) > group_tolerance * group_tolerance)
+            return std::nullopt;
+    }
+    return result;
+}
+
+Vec3 group_scaled_vector(Vec3 vector, const WorldGroupTransformBasis& basis, float factor)
+{
+    if (basis.uniform_scale)
+        return mul(vector, factor);
+    auto projected = mul(basis.axis, dot(basis.axis, vector));
+    if (basis.second_axis)
+        projected = add(projected, mul(*basis.second_axis, dot(*basis.second_axis, vector)));
+    return add(vector, mul(projected, factor - 1));
+}
+} // namespace
+
+bool world_group_transform_eligible(const core::Mat4& parent, const core::Transform& local,
+                                    const WorldGroupTransformBasis& basis)
+{
+    return group_root_basis(parent, local, basis).has_value();
+}
+
+std::optional<core::TransformOverride>
+world_group_transform(const core::Mat4& parent, const core::Transform& local, Vec3 centroid,
+                      const WorldGroupTransformBasis& basis, float delta)
+{
+    const auto admitted = group_root_basis(parent, local, basis);
+    if (!admitted || !finite(centroid) || !std::isfinite(delta))
+        return std::nullopt;
+    auto target = local;
+    core::TransformOverride sample;
+    auto world_delta = core::identity_matrix;
+    if (basis.tool == EditTool::Rotate) {
+        const auto half = delta / degrees / 2;
+        const auto q = [&](Vec3 axis) {
+            const auto v = mul(axis, std::sin(half));
+            return core::Quaternion{v.x, v.y, v.z, std::cos(half)};
+        };
+        target.rotation =
+            delta == 0 ? local.rotation : product(q(admitted->rotation_axis), local.rotation);
+        sample.rotation = target.rotation;
+        const auto matrix = core::local_matrix(core::Transform{.rotation = q(basis.axis)});
+        if (!matrix)
+            return std::nullopt;
+        world_delta = *matrix;
+    } else {
+        if (delta <= 0)
+            return std::nullopt;
+        if (admitted->scaled[0])
+            target.scale.x *= delta;
+        if (admitted->scaled[1])
+            target.scale.y *= delta;
+        if (admitted->scaled[2])
+            target.scale.z *= delta;
+        sample.scale = target.scale;
+        for (std::size_t i = 0; i < group_axes.size(); ++i) {
+            const auto column = group_scaled_vector(group_axes[i], basis, delta);
+            world_delta[i * 4] = column.x;
+            world_delta[i * 4 + 1] = column.y;
+            world_delta[i * 4 + 2] = column.z;
+        }
+    }
+    const auto world_pivot = core::transform_point(parent, local.position);
+    const bool identity = basis.tool == EditTool::Rotate ? delta == 0 : delta == 1;
+    target.position =
+        identity
+            ? local.position
+            : core::transform_point(
+                  admitted->inverse,
+                  add(centroid, core::transform_vector(world_delta, sub(world_pivot, centroid))));
+    sample.position = target.position;
+    const auto original = core::local_matrix(local);
+    const auto reconstructed = core::local_matrix(target);
+    if (!original || !reconstructed)
+        return std::nullopt;
+    // Check the actual resulting affine map, not just the eligibility proof.
+    // Compare basis vectors relatively, and the authored pivot separately.
+    const auto expected = core::multiply(world_delta, core::multiply(parent, *original));
+    const auto actual = core::multiply(parent, *reconstructed);
+    for (const auto axis : group_axes) {
+        const auto a = core::transform_vector(actual, axis);
+        const auto b = core::transform_vector(expected, axis);
+        const auto error = sub(a, b);
+        if (!finite(error) || !finite(b) ||
+            dot(error, error) > group_tolerance * group_tolerance * dot(b, b))
+            return std::nullopt;
+    }
+    const auto desired_pivot =
+        add(centroid, core::transform_vector(world_delta, sub(world_pivot, centroid)));
+    const auto actual_pivot = core::transform_point(parent, target.position);
+    const auto error = sub(actual_pivot, desired_pivot);
+    if (!finite(error) || !finite(desired_pivot) ||
+        dot(error, error) >
+            group_tolerance * group_tolerance * std::max(1.f, dot(desired_pivot, desired_pivot)))
+        return std::nullopt;
+    return sample;
+}
+
 std::optional<Vec3> world_translation_delta(const core::WorldStageOutputFrame& scene, Vec3 pivot,
                                             const WorldGestureFrame& constraint, Vec2 screen_delta)
 {

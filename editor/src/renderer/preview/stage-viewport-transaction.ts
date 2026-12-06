@@ -10,6 +10,7 @@ import { buildJsonPointer, hasJsonAtPointer } from '@/project/json-pointer';
 import type { JsonPatchOperation } from '@/project/json-patch';
 import {
   isViewportTransform,
+  viewportGroupTransformTool,
   type ViewportBounds,
   type ViewportGestureIntent,
 } from '../../shared/preview-protocol';
@@ -42,6 +43,7 @@ function parseEdits(
   gesture: Gesture,
   kind: GestureKind,
   paths: readonly (readonly string[])[],
+  space: 'canvas-2d' | 'world-3d',
 ): NodeEdit[] | null {
   if (kind === 'bounds') {
     if (!('kind' in gesture) || gesture.kind !== 'bounds') return null;
@@ -58,12 +60,13 @@ function parseEdits(
     if (!('kind' in gesture) || gesture.kind !== 'group') return null;
     const roots = new Set(selectedRoots(paths).map((path) => JSON.stringify(path)));
     if (gesture.transforms.length !== roots.size) return null;
+    const tool = viewportGroupTransformTool(gesture.transforms[0]?.transform);
+    if (!tool || (space !== 'world-3d' && tool !== 'move')) return null;
     const edits: NodeEdit[] = [];
     for (const entry of gesture.transforms) {
       if (!roots.delete(JSON.stringify(entry.nodePath))) return null;
       const parsed = spatialTransformSchema.safeParse(entry.transform);
-      if (!parsed.success || !parsed.data.position || Object.keys(parsed.data).length !== 1)
-        return null;
+      if (!parsed.success || viewportGroupTransformTool(entry.transform) !== tool) return null;
       edits.push({ nodePath: [...entry.nodePath], transform: parsed.data });
     }
     return edits;
@@ -273,7 +276,12 @@ export class StageViewportTransactionQueue {
           cancel();
           return Promise.resolve(rejected('Stage viewport drag was canceled or superseded.'));
         }
-        const edits = parseEdits(gesture, kind, paths);
+        const edits = parseEdits(
+          gesture,
+          kind,
+          paths,
+          stage.data.kind === 'stage' ? stage.data.space : this.previewSpace,
+        );
         if (
           !edits ||
           (handle &&

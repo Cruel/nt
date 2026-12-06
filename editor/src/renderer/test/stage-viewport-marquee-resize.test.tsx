@@ -39,7 +39,7 @@ describe('Canvas viewport marquee and resize wire boundary', () => {
     expect(isPreviewToEditorMessage({ ...selection, selectionPath: ['sprite'] })).toBe(false);
   });
 
-  it('admits one group release with distinct direct position edits only', () => {
+  it('admits one group release with distinct direct edits of the same operation', () => {
     const first = { nodePath: ['parent', 'sprite'], transform: { position: [1, 2, 0] } };
     const second = { nodePath: ['other'], transform: { position: [5, 6, 0] } };
     expect(
@@ -56,6 +56,21 @@ describe('Canvas viewport marquee and resize wire boundary', () => {
       intent: { kind: 'group', transforms: [first, second] },
     };
     expect(isPreviewToEditorMessage(event)).toBe(true);
+    for (const channel of ['rotationDeg', 'scale'] as const) {
+      const transforms = [first, second].map((entry) => ({
+        ...entry,
+        transform: { ...entry.transform, [channel]: [1, 2, -3] },
+      }));
+      expect(isPreviewToEditorMessage({ ...event, intent: { kind: 'group', transforms } })).toBe(
+        true,
+      );
+      expect(
+        isPreviewToEditorMessage({
+          ...event,
+          intent: { kind: 'group', transforms: [first, transforms[1]] },
+        }),
+      ).toBe(false);
+    }
     for (const transforms of [
       [first, first],
       [first, { ...second, nodePath: ['instance', 'composition:', 'leaf'] }],

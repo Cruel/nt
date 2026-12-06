@@ -1797,6 +1797,93 @@ TEST_CASE("World TRS counterexamples latch Local and reflections preserve signed
     CHECK(child->authored_transform.rotation == mesh.transform.rotation);
 }
 
+TEST_CASE("World group transform uses one affine operation around a shared centroid",
+          "[viewport-edit][group-transform]")
+{
+    using namespace noveltea::editor_preview;
+    const Vec3 centroid{1, 2, -3};
+    Transform local{.position = {2, 1, 0},
+                    .rotation = euler_yxz_degrees({12, 25, 30}),
+                    .scale = {-1, 2, -3},
+                    .pivot = {.5f, 1, -1}};
+    auto parent = local_matrix(Transform{
+        .position = {4, 2, 1}, .rotation = euler_yxz_degrees({0, 30, 0}), .scale = {-2, 2, 2}});
+    REQUIRE(parent);
+    WorldGroupTransformBasis basis{EditTool::Rotate, {0, 0, 1}};
+    float delta = 45;
+    Mat4 world_delta = *local_matrix(Transform{.rotation = euler_yxz_degrees({0, 0, delta})});
+    SECTION("uniform scale also works with sheared ancestors")
+    {
+        basis = {EditTool::Scale, {}, {}, true};
+        delta = 2;
+        world_delta = *local_matrix(Transform{.scale = {2, 2, 2}});
+        (*parent)[4] += .6f;
+    }
+    SECTION("rotation through a full revolution")
+    {
+        delta = 360;
+        world_delta = identity_matrix;
+    }
+    REQUIRE(world_group_transform_eligible(*parent, local, basis));
+    const auto sample = world_group_transform(*parent, local, centroid, basis, delta);
+    REQUIRE(sample);
+    REQUIRE(sample->position);
+    CHECK_FALSE(sample->pivot);
+    if (basis.tool == EditTool::Rotate) {
+        REQUIRE(sample->rotation);
+        CHECK_FALSE(sample->scale);
+    } else {
+        REQUIRE(sample->scale);
+        CHECK(*sample->scale == Vec3{-2, 4, -6});
+        CHECK_FALSE(sample->rotation);
+    }
+    const auto original = evaluate_transform(local, {}, {}, {}, *parent);
+    const auto result = evaluate_transform(local, {}, {}, *sample, *parent);
+    REQUIRE(original);
+    REQUIRE(result);
+    for (const auto point : std::array<Vec3, 4>{{{}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}) {
+        const auto before = transform_point(original->world, point);
+        const auto relative =
+            Vec3{before.x - centroid.x, before.y - centroid.y, before.z - centroid.z};
+        const auto moved = transform_vector(world_delta, relative);
+        const auto actual = transform_point(result->world, point);
+        CHECK(actual.x == Approx(centroid.x + moved.x).margin(.0001));
+        CHECK(actual.y == Approx(centroid.y + moved.y).margin(.0001));
+        CHECK(actual.z == Approx(centroid.z + moved.z).margin(.0001));
+    }
+}
+
+TEST_CASE("World group handles require exact TRS for the whole gesture",
+          "[viewport-edit][group-transform]")
+{
+    using namespace noveltea::editor_preview;
+    const auto parent = *local_matrix(Transform{.scale = {2, 1, 1}});
+    Transform local{.position = {2, 3, 4}, .scale = {-1, 2, -3}};
+    const WorldGroupTransformBasis rotate_z{EditTool::Rotate, {0, 0, 1}};
+    const WorldGroupTransformBasis rotate_x{EditTool::Rotate, {1, 0, 0}};
+    const WorldGroupTransformBasis scale_x{EditTool::Scale, {1, 0, 0}};
+    const WorldGroupTransformBasis scale_xy{EditTool::Scale, {1, 0, 0}, Vec3{0, 1, 0}};
+    CHECK_FALSE(world_group_transform_eligible(parent, local, rotate_z));
+    CHECK_FALSE(world_group_transform(parent, local, {}, rotate_z, 0));
+    CHECK(world_group_transform_eligible(parent, local, rotate_x));
+    REQUIRE(world_group_transform(parent, local, {}, rotate_x, 45));
+    REQUIRE(world_group_transform(parent, local, {}, scale_x, 2));
+    local.rotation = euler_yxz_degrees({0, 0, 45});
+    CHECK_FALSE(world_group_transform_eligible(identity_matrix, local, scale_x));
+    REQUIRE(world_group_transform_eligible(parent, local, scale_xy));
+    const auto scaled = world_group_transform(parent, local, {}, scale_xy, 2);
+    REQUIRE(scaled);
+    REQUIRE(scaled->scale);
+    CHECK(*scaled->scale == Vec3{-2, 4, -3});
+    REQUIRE(scaled->position);
+    CHECK(*scaled->position == Vec3{4, 6, 4});
+    CHECK_FALSE(world_group_transform(parent, local, {}, scale_xy, 0));
+    CHECK_FALSE(world_group_transform(parent, local, {}, scale_xy, -1));
+    auto singular = parent;
+    singular[0] = 0;
+    CHECK_FALSE(world_group_transform_eligible(singular, local, scale_xy));
+}
+
 TEST_CASE("World selection bounds aggregate visible descendants in root coordinates",
           "[viewport-edit]")
 {
