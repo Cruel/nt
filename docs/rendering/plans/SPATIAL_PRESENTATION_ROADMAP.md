@@ -1,6 +1,6 @@
 # Spatial Presentation Runtime & Authoring Roadmap (Phases 1–5 + 3D Track)
 
-**Status:** Active — Phase 1 (`Cruel/nt#652`, `#653`–`#664`) accepted and closed on `refactor/spatial-presentation` at implementation revision `4d2d4596f`. The [certification ledger](../../architecture/certifications/spatial-final-certification.md) retains exact test revisions, conditional exclusions and the maintainer acceptance decision. Required post-Phase-1 cleanup `#665`–`#666` precedes Phase 2 implementation. Shared authoring performance follow-up `#669` is separate from Phase 1 acceptance; address before substantial Phase 2 authoring work.
+**Status:** Active — Phases 1 and 2 accepted on `refactor/spatial-presentation`. Phase 1 (`#652`, `#653`–`#664`) retains its [certification ledger](../../architecture/certifications/spatial-final-certification.md) and implementation revision `4d2d4596f`. Phase 2 (`#677`, `#678`–`#687`) passed its [final certification](../../architecture/certifications/spatial-phase2-certification.md) on 2026-12-06, with native/fixture revision `0facd771e` and Web/editor qualification revision `37ce91373`. ADR 0005 is accepted. Next complete the Linux CLI rendering initiative (#707/#716) before Phase 3 implementation; comprehensive legacy Room parity remains deferred under the revised Room authoring scope.
 **Last updated:** 2026-12-06 (#684 scope amendment and deferred Room–Stage design; Phase 1 acceptance remains at `4d2d4596f`).
 
 **Integration branch:** `refactor/spatial-presentation` is the long-lived base for the entire roadmap, including subsequent phases and the 3D track. Base implementation work on it and integrate independently green slices back into it. Phase acceptance closes the corresponding tracker issues and records the certified revision on this branch; it does not automatically merge the refactor into `master`. Keep `master` stable; promotion of the refactor to `master` requires a separate explicit decision.
@@ -77,7 +77,7 @@ flowchart LR
 
     CLEANUP["<b>Post-Phase-1 Cleanup (#665–#666)</b><br/>bgfx submission / surface execution<br/>Stage feature realization"]:::next
 
-    P2["<b>Phase 2 — NEXT</b><br/>MotionTrack (ATL/Timelines) · ReactiveDrivers<br/>Rich Composition Contracts & Editor UI<br/>Full Legacy Room WebGL2 Deletion"]:::active
+    P2["<b>Phase 2 — ACCEPTED (#677/#687)</b><br/>MotionTrack (ATL/Timelines) · ReactiveDrivers<br/>Rich Composition Contracts & Editor UI<br/>Native Room cutover / WebGL2 deletion"]:::done
 
     P3["<b>Phase 3 — SPECIFIED (#718)</b><br/>Hybrid R8 SDF/Grayscale · typography.yaml<br/>Per-Glyph Shaders · Modern BBCode v1<br/>Stage Text Attachment & Text Style"]:::next
 
@@ -96,7 +96,7 @@ flowchart LR
 |---|---|---|---|---|
 | **Phase 1** | `Cruel/nt#652` (`#653`–`#664`) | None *(accepted)* | Unified `Stage`/`Stage Node` runtime, `RenderHost`, `2D Canvas` (`zpos`/`zzoom`/`flatten`), `3D World` tracer bullet + diegetic `LayoutSurface`, `sc2:` save cutover, `ViewportEditOverlay`, internal Lua probe, zero legacy 5-family runtime. | Unchanged `feature-lab` 100% green, YAML-authored Fixtures A & B with rendered-pixel assertions, 2D perf parity vs. `#653` baseline (`docs/architecture/certifications/spatial-reference-fixtures.md`), legacy 5-family runtime deleted; final review fixes and certification complete. |
 | **Post-Phase-1 cleanup** | `#665` → `#666` | Phase 1 certified on the integration branch and closed (`#652`) | Deepen bgfx geometry submission/surface execution/composition, then Stage feature realization with one publication authority. | Reduced coupling, preserved ownership and interfaces, pixel/performance parity and six-library policy. |
-| **Phase 2** | TBD *(design may overlap cleanup)* | Phase 1 (`#652`); implementation after `#665`–`#666` | Seekable `MotionTrack` (ATL/timelines/stagger/presets), non-seekable `ReactiveDriver`s, rich `Composition` contracts (`inputs`/`signals`/bindings/overrides/scrubbable preview/editor UI), port legacy Room Edit onto `ViewportEditOverlay` & delete Room WebGL2 mirror. | Scrubbable multi-layer animated Composition & Room fixtures, zero Room WebGL2 renderer code, deterministic save/rollback/scrub/replay across motion & drivers. |
+| **Phase 2** | `#677` (`#678`–`#687`), accepted | Phase 1 (`#652`); cleanup `#665`–`#666` | Seekable `MotionTrack` (ATL/timelines/stagger/presets), non-seekable `ReactiveDriver`s, rich `Composition` contracts (`inputs`/`signals`/bindings/overrides/scrubbable preview/editor UI), native Room Edit cutover & deletion of Room WebGL2 mirror. | [Certification passed](../../architecture/certifications/spatial-phase2-certification.md): A/B/C fixtures, six-axis invariance, native Room cutover, matched-host performance and editor/platform regression. |
 | **Phase 3** | `Cruel/nt#718` (`#719`–`#725`) | Phase 2 (`#687`) & Linux CLI rendering (`#716`); `#724` also gated by `#715` | Single-file `typography.yaml` (`Font Family` & `Text Style`), hybrid `R8` subpixel-X grayscale + FreeType SDF atlas, 5-attribute per-glyph `active-text` shaders, atomic BBCode v1, Stage `Text` attachment. | Rendered-pixel Reference Fixture D across Latin/CJK/RTL, Stage `Text` in `2D Canvas` and `3D World`, migrated `feature-lab` 100% green, font-coverage CLI validation & `noveltea render text-style`. |
 | **Phase 4** | TBD *(grill after Phase 2/3)* | Phase 1 (recommended after Phase 2) | Public mount-owned Lua `StageController` authoring API, typed minigame contracts with `CheckpointBoundary` rules, headless mock-outcome injection for `noveltea test`. | Authored interactive minigame fixture running in player + passing headless `noveltea test` via mock-outcome injection + Save/Rollback/stale-handle safety. |
 | **3D & Rich-Media Track** | TBD *(focused specs)* | Phase 1 (`#652`); implementation after `#665`–`#666` | `.glb`/`.gltf` model importer & `Model` module, `model-3d`/Spine/Live2D `CharacterPresentationProfile`s, 2.5D/3D `Light` attachments & shadow passes, bgfx particles, 3D group `flatten` & richer 3D editor tooling. | Modular Feature Modules plugging into `RenderHost` + `FeatureContractGraph` with zero core runtime rewrites and zero impact on 2D-only packages. |
@@ -144,6 +144,8 @@ flowchart LR
 ---
 
 ### Phase 2 — Declarative Motion (`MotionTrack`), `ReactiveDriver`s, Rich `Composition`s & Full Room WebGL2 Deletion
+
+**Status:** Accepted on 2026-12-06 (#677/#687). The [certification ledger](../../architecture/certifications/spatial-phase2-certification.md) records the tested revisions, mandatory regression witnesses and performance evidence. The following design frontier is retained as historical context; comprehensive legacy Room parity was explicitly deferred.
 
 **Primary Goals:**
 1. Give authors and AI agents Ren'Py-ATL-class declarative animation and reusable animated spatial components without writing Lua for routine motion.

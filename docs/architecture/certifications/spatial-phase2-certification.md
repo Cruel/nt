@@ -1,9 +1,11 @@
 # Spatial Phase 2 certification (#687)
 
-**Status: implementation and targeted Fixture C witnesses complete; final
-certification pending.** This ledger records the evidence and the long-running
-qualification still required. It does not supersede the Phase 1 certification
-or change the ADR/roadmap acceptance state.
+**Status: accepted — 2026-12-06.** All required Phase 2 certification gates
+passed. Native and fixture evidence is from `0facd771e5a93387cb4cbd4769261f2b2454d983`;
+Web, editor and final performance-stage evidence is from
+`37ce913732321f4a6d6da3085143462ea5359cfd`, with the original qualified native
+binaries retained and hash-verified. See the final qualification record below.
+This ledger does not supersede the Phase 1 certification.
 
 ## Initial authored fixture and evidence — 2026-12-06
 
@@ -346,7 +348,7 @@ the long native CLI cases and is not a full-suite pass.
 | Replay (resolved semantic input or fresh finite crossing from checkpoint) | C-signals-restore, C-reactive-replay |
 | Pause | C-clocks |
 
-## Remaining execution and acceptance
+## Qualification procedure (retained for reproduction)
 
 Run the long-running final matrix on the original matched Linux host, from
 a clean committed checkout. The script uses the existing build directories
@@ -417,3 +419,68 @@ passes, append the final exact SHA and evidence to this ledger, mark ADR 0005
 accepted, update the Phase 2 roadmap status, and close #687 (and evaluate
 parent #677). Comprehensive legacy Room parity remains deferred under the
 2026-12-06 scope amendment; it is not a final gate.
+
+## Final qualification — 2026-12-06
+
+The maintainer ran the remaining stages on dev-lawdeep. Reviewed reports:
+
+- `build/reports/spatial-phase2-0facd771e5a93387cb4cbd4769261f2b2454d983/`:
+  native and fixtures, both stamped with their original revision.
+- `build/reports/spatial-phase2-37ce913732321f4a6d6da3085143462ea5359cfd/`:
+  Web, editor and performance, all three stamped with the Web-fix revision.
+  `native-fixture-provenance.txt` and `web-only-source-delta.patch` preserve
+  the cross-revision prerequisite identity. The intervening source change
+  is limited to the Web sandbox stack options, runner and this ledger.
+
+The original native binary SHA-256 checks passed again during review:
+
+| Binary | SHA-256 |
+|---|---|
+| Headless CLI | `a189d801b9c67ded8207497abaa8ac429768f8f10313938a05f6e49a70b076c5` |
+| Debug player | `f09e9dde8f0a3939dda38e70ff4dd84e14bc8aa4c53e0dfff7a6c599cae3422b` |
+| Release player | `4094ffd3736454440f70caf61110a73490355313f870d7de413c8f50915293d3` |
+
+| Required gate | Final result / evidence |
+|---|---|
+| Native regression and optimized certification | 1,677 + 16 CTests passed, zero failed; incremental validation, dependency mutation (756 assertions), shader and portable validation caches, CLI command certification, cold Feature Lab 43/43, Linux Debug/Release builds and policy/format checks passed. `debug-ctest.log`, separate certification logs, `policies.log` and `release-build.log`. |
+| Permanent A/B/C fixtures and six-axis witness matrix | 31 ordinary variants plus B-motion and C-motion-perf (33 packages); 157 passing pixel-region entries in `fixture-verify.log`; separate B-motion and 64-cell checks passed. C-base static GPU scrub passed 1,038 assertions, including repeated identical readbacks. `fixture-{format,validation,package,readback,capture,verify,scrub}.log`, `b-motion-*.log`, `c-motion-perf-*.log`. |
+| Release/CLI closure | Headless dynamic-link closure, viewport OFF cache, independent viewport and Debug-driver symbol scans, release devtools exclusion passed. |
+| Web | Debug build and policy, gallery and compiled world readback `(32,64,96,255)`, actual Fixture B package startup and optimized editor preview build passed. |
+| Electron | Check tasks succeeded (cached by the task runner); Vitest 344 files passed, 2,875 tests passed, 18 skipped; real Room viewport, optimized Stage transform delta, Stage and Composition Motion Track pixel scrubs, packaged application and smoke passed. Shared Material and Shader preview suites passed; retired Room modules/protocol scan passed. |
+| Matched-host performance | All three workloads completed three 300-frame trials per profile; all timing/counter gates and both independent quad batching tests passed. `performance/phase2-gates.json`, six raw reports, `quad-batching.log`. |
+
+The 18 editor skips are conditional platform-template, candidate CLI opt-in,
+graph benchmark, recovery-project, encoder/FFmpeg and media/thumbnail stress
+or qualification cases, not required Phase 2 spatial witnesses. The runner
+did not set the distinct `NOVELTEA_CLI` opt-in for one candidate-revalidation
+case; actual native CLI, authoring reconciliation, package candidate repair
+and offline recovery passed at their separate seams. No skipped test is
+counted as a pass. The original Room parity deferral remains in force.
+
+### Final matched-host comparison
+
+Native benchmark build identity is the original `0facd771e` revision (not
+relabelled as the Web fix). Debug GNU 12.2.0, Linux X11/Xvfb, OpenGL 4.3,
+zero PCI IDs and null driver field; AMD Ryzen 7 5700G, 16 logical CPUs.
+Mesa DRI/GLX `22.3.6-1+deb12u2` and Xvfb `2:21.1.7-3+deb12u12` match the
+recorded baseline host. `glxinfo` was unavailable for this run; no new
+independent GLX driver string is claimed. The benchmark's own metadata and
+host package versions match the baseline; this is not hardware GPU evidence.
+
+| Clean workload | Baseline p50 / p95 (ms) | Final p50 / p95 (ms) | Allowed p50 / p95 (ms) |
+|---|---:|---:|---:|
+| Static | 59.14 / 92.25 | 56.18 / 88.84 | 62.097 / 101.475 |
+| Active | 59.03 / 92.25 | 56.35 / 89.14 | 61.9815 / 101.475 |
+| 64-node motion | n/a | 19.49 / 20.84 | record enabled-feature cost |
+
+All diagnostic workloads used four spatial passes, one color allocation
+and zero depth allocations. Static unchanged structure/batch rebuilds were
+zero; the motion workload had zero unchanged structure rebuilds and at
+least 63 merged quads. Independent quad batching passed both tests.
+`phase2-gates.json` reports `passed: true` and an empty failure list.
+
+The ten regression outcomes and six axes mapped above are qualified at
+their named seams. ADR 0005 is accepted and Phase 2 is complete on
+`refactor/spatial-presentation`; no merge into `master` is implied. The
+separate #689 measurement-attribution follow-up is not a failed performance
+gate. Feature Lab is already covered, unchanged, and passed cold 43/43.

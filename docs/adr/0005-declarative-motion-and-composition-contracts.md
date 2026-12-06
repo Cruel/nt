@@ -1,6 +1,8 @@
 # Declarative Motion Tracks, Disposable Reactive Drivers, and Contract-First Composition Encapsulation
 
-Status: proposed (Phase 2 spatial presentation).
+Status: accepted (2026-12-06, Phase 2 spatial presentation; #687).
+
+Qualification: [Phase 2 certification ledger](../architecture/certifications/spatial-phase2-certification.md).
 
 ## Decision
 
