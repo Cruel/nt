@@ -793,15 +793,26 @@ projected bounds. World3D projects bounds clipped to the camera depth range,
 uses projected pivots for non-renderable nodes, and admits partial overlap
 without a visibility-depth test. Selection events carry ordered occurrence paths; the last
 path identifies the Inspector selection. A group begin binds the full selection,
-and its tagged group release carries one position edit per selected hierarchy
-root. The native overlay validates every selected member before moving anything,
+and its tagged group release carries one sparse transform per selected hierarchy
+root: position for Move, position and rotation for Rotate, or position and
+scale for Scale. Canvas2D permits group Move only. The native overlay validates
+every selected member before moving anything,
 including members whose ancestors are also selected. CommandBus submits the
 root edits as one atomic patch. World3D group translation uses a shared
 camera-facing plane through the selection centroid. World3D manipulation
 orientation is independent of Stage space; World rotation and axis scaling
-that cannot preserve authored TRS latch Local orientation at gesture admission,
-reported as `localFallback: true` on the begin event. The group centroid offers only Move, even when
-another manipulation tool is selected. A writable bounded direct node with an
+that cannot preserve authored TRS latch Local orientation at single-node gesture admission,
+reported as `localFallback: true` on the begin event. World3D groups instead
+share one frozen orthonormal World or Local frame and do not fall back to
+individual local axes. Handles requiring shear on any selected root are omitted.
+Group Local uses the active (last-selected) node's authored world X direction
+and orthogonalized Y direction; their cross product gives a right-handed Z.
+The centroid averages every selected member's authored world pivot, but a
+selected descendant of a selected ancestor receives no separate authored edit.
+Group scale uses one positive multiplicative factor, including for snapping;
+it scales both relative positions and affected authored scale components,
+preserving signs and pivot values. Pivot editing remains single-node only.
+A writable bounded direct node with an
 invertible projected transform can instead emit a tagged bounds intent from
 one of eight projected corner and edge handles. The native manipulator uses
 logical-pixel-sized handles and directional cursors; crossed edges clamp to a
@@ -885,8 +896,14 @@ numeric readout remain unwrapped. RMB during a left-button gesture cancels
 through the existing Escape path; the remaining button chord is swallowed
 until release, preventing an accidental commit or Fly start. Idle RMB Fly
 is unchanged.
-The selected hierarchy's centroid is the group Move anchor; Rotate and
-Scale handles are not emitted for multiple selected nodes. The disposable
+The selected hierarchy's centroid is the group Move, Rotate and Scale anchor.
+Rotation eligibility requires that conjugating the world rotation generator
+by each selected root's parent basis yields a skew-symmetric unit generator;
+axis/planar scale requires each authored world axis to lie in one eigenspace
+of the shared scale projector. Uniform scale needs only an invertible parent.
+Each sampled root transform is checked against the desired world affine map
+within the native numerical tolerance before the complete group sample is
+published. A failed sample rejects the gesture atomically. The disposable
 gesture retains the camera and admitted authored TRS frame, not a copy of
 the output's draw list, and planar moves, axis scale, and rotation-ring
 samples remain in that frame until release or cancellation. Authored local

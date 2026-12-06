@@ -544,7 +544,7 @@ world_gizmo_projection(const core::WorldStageOutputFrame& output, Vec3 pivot)
 std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, Vec3 pivot,
                                      const core::Mat4& parent, const core::Transform& local,
                                      EditOperation operation, const WorldGizmoStyle& style,
-                                     float reference_per_logical)
+                                     float reference_per_logical, bool group)
 {
     operation.reference_radius =
         world_gizmo_reference_radius(output.viewport, reference_per_logical, style);
@@ -651,6 +651,14 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
                 const float radius = .10f * size * style.thickness;
                 sphere(center.mesh, pivot, radius, {1, 1, 1, 1});
                 center.hit_shapes.emplace_back(GizmoHandle::Sphere{pivot, radius});
+            }
+            if (group && tool == EditTool::Scale) {
+                auto& center = add_handle(tool, EditAxis::Free, 0);
+                center.mesh.foremost = true;
+                const float radius = .075f * size * style.thickness;
+                box(center.mesh, pivot, {radius, 0, 0}, {0, radius, 0}, {0, 0, radius},
+                    {1, 1, 1, 1});
+                center.hit_shapes.emplace_back(GizmoHandle::Sphere{pivot, radius * std::sqrt(3.f)});
             }
         }
     };

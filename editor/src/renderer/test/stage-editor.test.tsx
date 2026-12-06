@@ -1376,7 +1376,7 @@ describe('Stage editor viewport command boundary', () => {
   });
 
   it.each(['canvas-2d', 'world-3d'] as const)(
-    'restores Rotate, Scale and Pivot after a multi-selection in %s',
+    'preserves the appropriate group tool and restores Pivot in %s',
     async (space) => {
       const project = createAuthoringProject();
       project.stages.hall = {
@@ -1399,10 +1399,20 @@ describe('Stage editor viewport command boundary', () => {
           'true',
         );
         fireEvent.click(screen.getByRole('button', { name: 'other' }), { shiftKey: true });
-        expect(screen.getByRole('button', { name: 'move' }).getAttribute('aria-pressed')).toBe(
-          'true',
-        );
-        expect(screen.getByRole('button', { name: tool })).toBeDisabled();
+        if (space === 'world-3d' && tool !== 'pivot') {
+          expect(screen.getByRole('button', { name: tool })).toHaveAttribute(
+            'aria-pressed',
+            'true',
+          );
+          expect(screen.getByRole('button', { name: tool })).toBeEnabled();
+          expect(screen.getByLabelText('Manipulation orientation')).toBeEnabled();
+        } else {
+          expect(screen.getByRole('button', { name: 'move' })).toHaveAttribute(
+            'aria-pressed',
+            'true',
+          );
+          expect(screen.getByRole('button', { name: tool })).toBeDisabled();
+        }
         fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
         expect(screen.getByRole('button', { name: tool }).getAttribute('aria-pressed')).toBe(
           'true',

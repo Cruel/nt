@@ -1,7 +1,9 @@
 {
   "worldViewport": {
     "transform": "Transformar",
-    "groupMoveOnly": "Seleção múltipla: apenas movimento global; a ferramenta e a orientação anteriores retornam ao selecionar um único nó."
+    "groupMoveOnly": "Seleção múltipla Canvas2D: apenas movimento; a ferramenta e a orientação anteriores retornam ao selecionar um único nó.",
+    "groupTransformHint": "Grupo: centroide compartilhado; apenas controles que preservam as transformações locais exatas estão disponíveis.",
+    "groupPivotUnavailable": "A edição do pivô requer uma seleção individual."
   },
   "diagnostics": {
     "observedWorking": "Estado de trabalho",

@@ -208,8 +208,10 @@ Status: accepted design, pending implementation and renewed #695 certification.
   diagnostic hit-region display transient and preview-local. Exact defaults, ranges and
   testable interaction contracts live in #696–#698; current behavior documentation is
   updated on implementation.
-- Group rotation and scale remain deferred (#699); multi-selection stays atomic centroid
-  World Move. No new runtime/player capabilities or schema changes to authored content.
+- At the #695 gate, group rotation and scale were deferred to #699. The latter
+  extends World3D multi-selection with one shared centroid and exact-TRS
+  Rotate/Scale admission (see the current preview communication contract).
+  No new runtime/player capabilities or schema changes to authored content.
   #695 must be recertified after #696–#698 and maintainer Linux + WSLg sign-off before #684.
 
 ## Considered Options

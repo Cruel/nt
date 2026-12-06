@@ -198,6 +198,7 @@ world_group_transform(const core::Mat4& parent, const core::Transform& local, Ve
     core::TransformOverride sample;
     auto world_delta = core::identity_matrix;
     if (basis.tool == EditTool::Rotate) {
+        delta = std::remainder(delta, 360.f);
         const auto half = delta / degrees / 2;
         const auto q = [&](Vec3 axis) {
             const auto v = mul(axis, std::sin(half));
@@ -1911,30 +1912,46 @@ bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
     if (!authored_parent)
         return false;
     const auto parent = *authored_parent;
+    const auto local = pose->transform.local;
+    const auto anchor = operation.tool == EditTool::Pivot
+                            ? core::transform_point(pose->transform.world, {})
+                            : shared_anchor.value_or(core::transform_point(parent, local.position));
+    auto drag = make_world_drag({node->authored, occurrence, local.position}, local, parent, output,
+                                pointer, generation, operation, anchor);
+    if (!drag)
+        return false;
+    if (const auto* binding = input_handle(stage, *node, operation))
+        drag->planar_handle = binding->kind == core::CompositionInputKind::Vec2;
+    m_drags.push_back(std::move(*drag));
+    return true;
+}
+
+std::optional<ViewportEditOverlay::Drag>
+ViewportEditOverlay::make_world_drag(Move move, const core::Transform& local,
+                                     const core::Mat4& parent,
+                                     const core::WorldStageOutputFrame& output, Vec2 pointer,
+                                     std::uint64_t generation, EditOperation operation, Vec3 anchor)
+{
     const auto inverse = core::inverse_affine(parent);
     if (!inverse)
-        return false;
-    const auto local = pose->transform.local;
+        return std::nullopt;
     const auto view_normal =
         Vec3{output.matrices.view[2], output.matrices.view[6], output.matrices.view[10]};
     const auto gesture_frame = world_gesture_frame(parent, local, operation, view_normal);
     if (!gesture_frame)
-        return false;
-    const auto anchor = operation.tool == EditTool::Pivot
-                            ? core::transform_point(pose->transform.world, {})
-                            : shared_anchor.value_or(core::transform_point(parent, local.position));
+        return std::nullopt;
     // Rotation/scale retain the admitted gizmo's pivot-depth projection.
     // Translation instead tracks the projected pivot in the real scene:
     // the weak-perspective gizmo's screen offset remains constant as it moves.
     const bool screen_translation =
         operation.geometric && operation.tool == EditTool::Move && operation.axis != EditAxis::Free;
     if (screen_translation && !world_translation_delta(output, anchor, *gesture_frame, {}))
-        return false;
+        return std::nullopt;
     auto gizmo_frame = operation.geometric && !screen_translation
                            ? world_gizmo_projection(output, anchor)
                            : std::nullopt;
     if (operation.geometric && !screen_translation && !gizmo_frame)
-        return false;
+        return std::nullopt;
     const auto& input_frame = gizmo_frame ? *gizmo_frame : output;
     auto normal = view_normal;
     bool grazing_rotation = false;
@@ -1942,7 +1959,7 @@ bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
         const auto n =
             normalized(cross(gesture_frame->world_axis, gesture_frame->second_world_axis));
         if (!n)
-            return false;
+            return std::nullopt;
         normal = *n;
     } else if (operation.geometric && operation.tool == EditTool::Move &&
                operation.axis != EditAxis::Free) {
@@ -1950,14 +1967,14 @@ bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
             normalized(sub(view_normal, mul(gesture_frame->world_axis,
                                             dot(view_normal, gesture_frame->world_axis))));
         if (!n)
-            return false;
+            return std::nullopt;
         normal = *n;
     } else if (operation.geometric && operation.tool == EditTool::Rotate) {
         normal = gesture_frame->world_axis;
         const auto ray = core::camera_ray(input_frame.projection, input_frame.camera_world,
                                           input_frame.viewport, pointer);
         if (!ray)
-            return false;
+            return std::nullopt;
         grazing_rotation = std::abs(dot(ray->direction, normal)) < .05f;
         if (grazing_rotation)
             normal = view_normal;
@@ -1966,34 +1983,32 @@ bool ViewportEditOverlay::begin_world_move(const core::MountedStage& stage,
                                         : plane_hit(input_frame, pointer, anchor, normal);
     if (!hit && (operation.tool == EditTool::Move || operation.tool == EditTool::Pivot ||
                  operation.geometric))
-        return false;
-    m_drags.push_back(Drag{{node->authored, occurrence, local.position},
-                           local.position,
-                           local,
-                           pointer,
-                           *inverse,
-                           generation,
-                           operation,
-                           output.viewport.height,
-                           core::WorldStageOutputFrame{output.stage,
-                                                       output.camera,
-                                                       output.viewport,
-                                                       output.admits_input,
-                                                       input_frame.projection,
-                                                       input_frame.camera_world,
-                                                       input_frame.matrices,
-                                                       {},
-                                                       {},
-                                                       {}},
-                           anchor,
-                           normal,
-                           hit.value_or(anchor),
-                           parent});
-    if (const auto* binding = input_handle(stage, *node, operation))
-        m_drags.back().planar_handle = binding->kind == core::CompositionInputKind::Vec2;
-    m_drags.back().world_frame = gesture_frame;
-    m_drags.back().grazing_rotation = grazing_rotation;
-    return true;
+        return std::nullopt;
+    Drag drag{std::move(move),
+              local.position,
+              local,
+              pointer,
+              *inverse,
+              generation,
+              operation,
+              output.viewport.height,
+              core::WorldStageOutputFrame{output.stage,
+                                          output.camera,
+                                          output.viewport,
+                                          output.admits_input,
+                                          input_frame.projection,
+                                          input_frame.camera_world,
+                                          input_frame.matrices,
+                                          {},
+                                          {},
+                                          {}},
+              anchor,
+              normal,
+              hit.value_or(anchor),
+              parent};
+    drag.world_frame = gesture_frame;
+    drag.grazing_rotation = grazing_rotation;
+    return drag;
 }
 
 bool ViewportEditOverlay::begin_world_group_move(
@@ -2001,10 +2016,18 @@ bool ViewportEditOverlay::begin_world_group_move(
     std::span<const core::StageOccurrenceId> occurrences, Vec2 pointer, std::uint64_t generation,
     EditAxis axis, bool geometric)
 {
-    if (dragging() || occurrences.empty())
-        return false;
-    std::vector<Drag> candidates;
-    Vec3 centroid{};
+    return begin_world_group_transform(stage, output, occurrences, pointer, generation,
+                                       {EditTool::Move, axis, EditOrientation::World, geometric});
+}
+
+std::optional<ViewportEditOverlay::WorldGroupSelection> ViewportEditOverlay::world_group_selection(
+    const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
+    std::span<const core::StageOccurrenceId> occurrences, EditOrientation orientation) const
+{
+    if (stage.space != core::StageSpace::World3D || stage.key != output.stage ||
+        occurrences.empty())
+        return std::nullopt;
+    WorldGroupSelection selection{{}, core::identity_matrix, {}};
     std::vector<core::StageOccurrenceId> unique;
     for (const auto occurrence : occurrences) {
         if (std::ranges::find(unique, occurrence) != unique.end())
@@ -2012,28 +2035,137 @@ bool ViewportEditOverlay::begin_world_group_move(
         const auto pose = std::ranges::find(output.evaluated_nodes, occurrence,
                                             &core::EvaluatedStageNode::occurrence);
         if (pose == output.evaluated_nodes.end())
-            return false;
+            return std::nullopt;
         const auto node =
             std::ranges::find(stage.nodes, occurrence, &core::MountedStageNode::occurrence);
-        if (node == stage.nodes.end() || !writable(stage, *node))
-            return false;
+        if (node == stage.nodes.end() || !writable(stage, *node) ||
+            !can_transform(stage, *node, {EditTool::Move}) ||
+            !core::stage_node_visible(stage, *node))
+            return std::nullopt;
         const auto parent = authored_parent_world(stage, output, *node);
-        if (!parent)
-            return false;
-        centroid = add(centroid, core::transform_point(*parent, pose->transform.local.position));
+        if (!parent || !core::inverse_affine(*parent))
+            return std::nullopt;
+        const auto& local = pose->transform.local;
+        selection.centroid =
+            add(selection.centroid, core::transform_point(*parent, local.position));
+        selection.rotate_writable &= can_transform(stage, *node, {EditTool::Rotate});
+        selection.scale_writable &= can_transform(stage, *node, {EditTool::Scale});
+        selection.roots.push_back({node->authored, occurrence, *parent, local});
         unique.push_back(occurrence);
     }
-    centroid = mul(centroid, 1.f / static_cast<float>(unique.size()));
-    for (const auto occurrence : unique) {
-        ViewportEditOverlay candidate(m_composition_owner);
-        if (!candidate.begin_world_move(stage, output, occurrence, pointer, generation,
-                                        {EditTool::Move, axis, EditOrientation::World, geometric},
-                                        centroid))
-            return false;
-        candidates.push_back(std::move(candidate.m_drags.front()));
+    selection.centroid = mul(selection.centroid, 1.f / static_cast<float>(unique.size()));
+    if (!finite(selection.centroid))
+        return std::nullopt;
+    if (m_group_driver && m_group_driver->world && m_group_driver->world->stage == output.stage &&
+        m_group_driver->world->camera == output.camera &&
+        m_group_driver->operation.orientation == orientation) {
+        selection.frame = m_group_driver->parent_world;
+    } else if (orientation == EditOrientation::Local) {
+        // The last selected node supplies one right-handed frame. Under
+        // shear use its authored X and orthogonalized Y, never per-root axes.
+        const auto& active = selection.roots.back();
+        const auto rotation =
+            core::local_matrix(core::Transform{.rotation = active.local.rotation});
+        if (!rotation)
+            return std::nullopt;
+        const auto world = core::multiply(active.parent, *rotation);
+        const auto x = normalized(core::transform_vector(world, {1, 0, 0}));
+        if (!x)
+            return std::nullopt;
+        const auto y_axis = core::transform_vector(world, {0, 1, 0});
+        const auto y = normalized(sub(y_axis, mul(*x, dot(*x, y_axis))));
+        if (!y)
+            return std::nullopt;
+        const auto z = cross(*x, *y);
+        selection.frame = {x->x, x->y, x->z, 0, y->x, y->y, y->z, 0, z.x, z.y, z.z, 0, 0, 0, 0, 1};
     }
-    m_drags = group_roots(stage, occurrences, std::move(candidates));
-    return dragging();
+    // Validate every member first; only then remove roots covered by a
+    // selected ancestor. Descendant pivots still contribute to the centroid.
+    std::erase_if(selection.roots, [&](const auto& root) {
+        auto node =
+            std::ranges::find(stage.nodes, root.occurrence, &core::MountedStageNode::occurrence);
+        while (node != stage.nodes.end() && node->parent) {
+            if (std::ranges::find(unique, *node->parent) != unique.end())
+                return true;
+            node =
+                std::ranges::find(stage.nodes, *node->parent, &core::MountedStageNode::occurrence);
+        }
+        return false;
+    });
+    return selection;
+}
+
+namespace {
+WorldGroupTransformBasis group_basis(const WorldGestureFrame& frame)
+{
+    return {frame.operation.tool, frame.world_axis,
+            planar(frame.operation.axis) ? std::optional{frame.second_world_axis} : std::nullopt,
+            frame.operation.tool == EditTool::Scale && frame.operation.axis == EditAxis::Free};
+}
+} // namespace
+
+bool ViewportEditOverlay::world_group_operation_eligible(const WorldGroupSelection& selection,
+                                                         const core::WorldStageOutputFrame& output,
+                                                         EditOperation operation)
+{
+    if (selection.roots.empty())
+        return false;
+    if (operation.tool == EditTool::Move)
+        return true;
+    if ((operation.tool == EditTool::Rotate && !selection.rotate_writable) ||
+        (operation.tool == EditTool::Scale && !selection.scale_writable) ||
+        (operation.tool != EditTool::Rotate && operation.tool != EditTool::Scale))
+        return false;
+    const auto view = normalized(
+        Vec3{output.matrices.view[2], output.matrices.view[6], output.matrices.view[10]});
+    const auto frame = world_gesture_frame(selection.frame, {}, operation, view);
+    if (!frame || frame->local_fallback)
+        return false;
+    const auto basis = group_basis(*frame);
+    return std::ranges::all_of(selection.roots, [&](const auto& root) {
+        return world_group_transform_eligible(root.parent, root.local, basis);
+    });
+}
+
+bool ViewportEditOverlay::begin_world_group_transform(
+    const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
+    std::span<const core::StageOccurrenceId> occurrences, Vec2 pointer, std::uint64_t generation,
+    EditOperation operation)
+{
+    if (dragging() || !output.viewport.contains(pointer))
+        return false;
+    const auto selection = world_group_selection(stage, output, occurrences, operation.orientation);
+    if (!selection || !world_group_operation_eligible(*selection, output, operation))
+        return false;
+    const auto& first = selection->roots.front();
+    auto driver = make_world_drag({first.source, first.occurrence, {}}, {}, selection->frame,
+                                  output, pointer, generation, operation, selection->centroid);
+    if (!driver || !driver->world_frame || driver->world_frame->local_fallback)
+        return false;
+    std::vector<Drag> roots;
+    for (const auto& root : selection->roots) {
+        const auto inverse = core::inverse_affine(root.parent);
+        if (!inverse)
+            return false;
+        Drag drag{{root.source, root.occurrence, root.local.position},
+                  root.local.position,
+                  root.local,
+                  pointer,
+                  *inverse,
+                  generation,
+                  operation,
+                  output.viewport.height};
+        drag.parent_world = root.parent;
+        drag.group_transform = true;
+        if (operation.tool == EditTool::Rotate)
+            drag.rotation = root.local.rotation;
+        if (operation.tool == EditTool::Scale)
+            drag.move.scale = root.local.scale;
+        roots.push_back(std::move(drag));
+    }
+    m_group_driver = std::move(driver);
+    m_drags = std::move(roots);
+    return true;
 }
 
 std::optional<ViewportEditOverlay::Readout> ViewportEditOverlay::readout() const
@@ -2048,7 +2180,7 @@ std::optional<ViewportEditOverlay::Readout> ViewportEditOverlay::readout() const
     }
     if (m_drags.empty())
         return std::nullopt;
-    const auto& d = m_drags.front();
+    const auto& d = m_group_driver ? *m_group_driver : m_drags.front();
     const auto operation = d.world_frame ? d.world_frame->operation : d.operation;
     constexpr std::array axes{"Free", "X", "Y", "Z", "XY", "XZ", "YZ", "View"};
     constexpr std::array tools{"Select", "Move", "Rotate", "Scale", "Pivot"};
@@ -2058,7 +2190,14 @@ std::optional<ViewportEditOverlay::Readout> ViewportEditOverlay::readout() const
         std::snprintf(summary, sizeof(summary), "%+.2f°", d.angle_degrees);
     else if (operation.tool == EditTool::Scale) {
         const auto s = d.move.scale.value_or(d.original_transform.scale);
-        std::snprintf(summary, sizeof(summary), "%.3f / %.3f / %.3f", s.x, s.y, s.z);
+        if (m_group_driver) {
+            const auto factor = operation.axis == EditAxis::Z ? s.z
+                                : operation.axis == EditAxis::Y || operation.axis == EditAxis::YZ
+                                    ? s.y
+                                    : s.x;
+            std::snprintf(summary, sizeof(summary), "×%.3f", factor);
+        } else
+            std::snprintf(summary, sizeof(summary), "%.3f / %.3f / %.3f", s.x, s.y, s.z);
     } else {
         const auto v =
             operation.tool == EditTool::Pivot
@@ -2102,6 +2241,8 @@ bool ViewportEditOverlay::update(Vec2 pointer, std::uint64_t generation, CanvasM
         cancel();
         return false;
     }
+    if (m_group_driver)
+        return update_world_group(pointer, modifiers);
     if (m_drags.size() == 1)
         return update_drag(m_drags.front(), pointer, modifiers);
     auto candidate = m_drags;
@@ -2112,12 +2253,50 @@ bool ViewportEditOverlay::update(Vec2 pointer, std::uint64_t generation, CanvasM
     return true;
 }
 
+bool ViewportEditOverlay::update_world_group(Vec2 pointer, CanvasModifiers modifiers)
+{
+    auto driver = *m_group_driver;
+    if (!update_drag(driver, pointer, modifiers))
+        return false;
+    const auto basis = group_basis(*driver.world_frame);
+    auto candidates = m_drags;
+    for (auto& root : candidates) {
+        if (driver.operation.tool == EditTool::Move) {
+            const auto world_delta = core::transform_vector(
+                driver.parent_world, sub(driver.move.position, driver.original));
+            root.move.position =
+                add(root.original, core::transform_vector(root.reference_to_parent, world_delta));
+            if (!finite(root.move.position))
+                return false;
+            continue;
+        }
+        const auto s = driver.move.scale.value_or(Vec3{1, 1, 1});
+        const auto axis = driver.world_frame->local_scale_axis;
+        const float factor = axis == EditAxis::Z                           ? s.z
+                             : axis == EditAxis::Y || axis == EditAxis::YZ ? s.y
+                                                                           : s.x;
+        const auto sample = world_group_transform(
+            root.parent_world, root.original_transform, driver.world_anchor, basis,
+            driver.operation.tool == EditTool::Rotate ? driver.angle_degrees : factor);
+        if (!sample)
+            return false;
+        root.move.position = *sample->position;
+        root.rotation = sample->rotation;
+        root.move.rotation_degrees =
+            sample->rotation ? std::optional{authored_euler(*sample->rotation)} : std::nullopt;
+        root.move.scale = sample->scale;
+    }
+    m_drags = std::move(candidates);
+    m_group_driver = std::move(driver);
+    return true;
+}
+
 std::optional<EditorGizmoMesh>
 ViewportEditOverlay::rotation_sweep(const core::WorldStageOutputFrame& output) const
 {
     if (m_drags.empty())
         return std::nullopt;
-    const auto& d = m_drags.front();
+    const auto& d = m_group_driver ? *m_group_driver : m_drags.front();
     if (!d.world || !d.world_frame || !d.operation.geometric ||
         d.operation.tool != EditTool::Rotate || d.world->stage != output.stage ||
         d.world->camera != output.camera)
@@ -2409,6 +2588,8 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer, CanvasModifiers mod
 core::TransformOverride ViewportEditOverlay::sample_drag(const Drag& drag)
 {
     core::TransformOverride transform;
+    if (drag.group_transform)
+        transform.position = drag.move.position;
     switch (drag.operation.tool) {
     case EditTool::Select:
     case EditTool::Move:
@@ -2464,6 +2645,7 @@ bool ViewportEditOverlay::changed(const Drag& drag)
 
 std::optional<ViewportEditOverlay::Move> ViewportEditOverlay::release(std::uint64_t generation)
 {
+    m_group_driver.reset();
     auto drags = std::exchange(m_drags, {});
     if (drags.size() != 1 || drags.front().generation != generation || !changed(drags.front()))
         return std::nullopt;
@@ -2490,6 +2672,7 @@ ViewportEditOverlay::promote_group(std::string id, std::uint64_t generation)
         cancel();
         return {};
     }
+    m_group_driver.reset();
     auto drags = std::exchange(m_drags, {});
     std::vector<GroupSample> result;
     bool any_changed = false;
@@ -2572,13 +2755,15 @@ bool ViewportEditOverlay::rebind(const core::StageSnapshot& snapshot, std::uint6
     auto drags = m_drags;
     auto resize = m_resize;
     const auto resolve = [&](const core::AuthoredStageNodeId& source, core::StageOccurrenceId prior,
-                             std::optional<EditOperation> operation =
-                                 std::nullopt) -> std::optional<core::StageOccurrenceId> {
+                             std::optional<EditOperation> operation = std::nullopt,
+                             bool group = false) -> std::optional<core::StageOccurrenceId> {
         std::optional<core::StageOccurrenceId> occurrence;
         for (const auto& stage : snapshot.stages)
             for (const auto& node : stage.nodes)
                 if (node.authored == source &&
                     (operation ? can_transform(stage, node, *operation) : writable(stage, node)) &&
+                    (!group ||
+                     (writable(stage, node) && can_transform(stage, node, {EditTool::Move}))) &&
                     (writable(stage, node) || node.occurrence == prior)) {
                     if (occurrence)
                         return std::nullopt;
@@ -2588,15 +2773,17 @@ bool ViewportEditOverlay::rebind(const core::StageSnapshot& snapshot, std::uint6
     };
     for (auto& entry : released) {
         for (auto& sample : entry.samples) {
-            const auto tool = sample.transform.position   ? EditTool::Move
-                              : sample.transform.rotation ? EditTool::Rotate
+            const auto tool = sample.transform.rotation   ? EditTool::Rotate
                               : sample.transform.scale    ? EditTool::Scale
+                              : sample.transform.position ? EditTool::Move
                                                           : EditTool::Pivot;
             const auto operation =
                 sample.transform.position && sample.transform.pivot
                     ? EditOperation{.tool = EditTool::Pivot, .compensated_pivot = true}
                     : EditOperation{tool, EditAxis::Free};
-            auto occurrence = resolve(sample.source, sample.occurrence, operation);
+            auto occurrence = resolve(sample.source, sample.occurrence, operation,
+                                      sample.transform.position &&
+                                          (sample.transform.rotation || sample.transform.scale));
             if (!occurrence)
                 return false;
             sample.occurrence = *occurrence;
@@ -2610,7 +2797,8 @@ bool ViewportEditOverlay::rebind(const core::StageSnapshot& snapshot, std::uint6
         entry.generation = next;
     }
     for (auto& drag : drags) {
-        auto occurrence = resolve(drag.move.source, drag.move.occurrence, drag.operation);
+        auto occurrence =
+            resolve(drag.move.source, drag.move.occurrence, drag.operation, drag.group_transform);
         if (!occurrence || drag.generation != previous)
             return false;
         drag.move.occurrence = *occurrence;
@@ -2643,6 +2831,8 @@ bool ViewportEditOverlay::rebind(const core::StageSnapshot& snapshot, std::uint6
     m_released = std::move(released);
     m_drags = std::move(drags);
     m_resize = std::move(resize);
+    if (m_group_driver)
+        m_group_driver->generation = next;
     return true;
 }
 

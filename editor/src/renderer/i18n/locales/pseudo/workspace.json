@@ -1,7 +1,9 @@
 {
   "worldViewport": {
     "transform": "⟦Transform⟧",
-    "groupMoveOnly": "⟦Multiple selection: World Move only; previous tool and orientation restore on single selection.⟧"
+    "groupMoveOnly": "⟦Canvas2D multiple selection: Move only; previous tool and orientation restore on single selection.⟧",
+    "groupTransformHint": "⟦Group: shared centroid; only handles preserving exact local transforms are available.⟧",
+    "groupPivotUnavailable": "⟦Pivot editing requires a single selection.⟧"
   },
   "diagnostics": {
     "observedWorking": "⟦Working state⟧",

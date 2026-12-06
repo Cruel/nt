@@ -242,6 +242,14 @@ EditOperation effective_operation()
         return {.tool = EditTool::Move, .orientation = EditOrientation::World};
     return selected_operation;
 }
+EditOperation world_group_operation()
+{
+    auto operation = selected_operation;
+    if (operation.tool == EditTool::Pivot)
+        operation.tool = EditTool::Move;
+    operation.axis = EditAxis::Free;
+    return operation;
+}
 bool effective_pivot_edit() { return pivot_edit && selected_addresses.size() == 1; }
 struct GizmoHover {
     core::StageMountKey stage;
@@ -867,6 +875,29 @@ std::vector<GizmoHandle> selected_world_gizmo(const core::MountedStage& stage,
     if (!output.world || selected_addresses.empty())
         return {};
     const auto& geometry = output.world->geometry;
+    if (selected_addresses.size() > 1) {
+        std::vector<core::StageOccurrenceId> occurrences;
+        for (const auto& address : selected_addresses) {
+            const auto node = std::ranges::find_if(
+                stage.nodes, [&](const auto& item) { return item.key.address == address; });
+            if (node == stage.nodes.end())
+                return {};
+            occurrences.push_back(node->occurrence);
+        }
+        const auto operation = world_group_operation();
+        const auto selection =
+            overlay.world_group_selection(stage, geometry, occurrences, operation.orientation);
+        if (!selection)
+            return {};
+        auto handles =
+            world_gizmo(geometry, selection->centroid, selection->frame, {}, operation,
+                        current_viewport_style().gizmo,
+                        EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine), true);
+        std::erase_if(handles, [&](const auto& handle) {
+            return !overlay.world_group_operation_eligible(*selection, geometry, handle.operation);
+        });
+        return handles;
+    }
     const auto evaluated = [&](core::StageOccurrenceId id) {
         return std::ranges::find(geometry.evaluated_nodes, id,
                                  &core::EvaluatedStageNode::occurrence);
@@ -878,11 +909,7 @@ std::vector<GizmoHandle> selected_world_gizmo(const core::MountedStage& stage,
     for (const auto& address : selected_addresses) {
         const auto node = std::ranges::find_if(
             stage.nodes, [&](const auto& n) { return n.key.address == address; });
-        if (node == stage.nodes.end() ||
-            (selected_addresses.size() > 1 &&
-             (!overlay.writable(stage, *node) ||
-              !overlay.can_transform(stage, *node, {EditTool::Move}, &samples))) ||
-            !core::stage_node_visible(stage, *node))
+        if (node == stage.nodes.end() || !core::stage_node_visible(stage, *node))
             return {};
         single_node = &*node;
         const auto pose = evaluated(node->occurrence);
@@ -907,12 +934,6 @@ std::vector<GizmoHandle> selected_world_gizmo(const core::MountedStage& stage,
     const auto& style = current_viewport_style().gizmo;
     const auto reference_per_logical =
         EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
-    if (selected_addresses.size() > 1) {
-        operation.tool = EditTool::Move;
-        operation.orientation = EditOrientation::World;
-        return world_gizmo(geometry, centroid, core::identity_matrix, {}, operation, style,
-                           reference_per_logical);
-    }
     if (operation.tool == EditTool::Pivot)
         operation.orientation = EditOrientation::Local;
     auto handles =
@@ -2601,8 +2622,10 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
             return (selected_addresses.size() <= 1 ||
                     (selected(*hit) &&
                      (output->world
-                          ? !selected_world_gizmo(*stage, *output, frame->ambient_samples.eval)
-                                 .empty()
+                          ? (world_group_operation().tool == EditTool::Move ||
+                             world_group_operation().tool == EditTool::Select) &&
+                                !selected_world_gizmo(*stage, *output, frame->ambient_samples.eval)
+                                     .empty()
                           : group_center(*stage, *output).has_value()))) &&
                            overlay.can_transform(*stage, *hit, effective_operation(),
                                                  &frame->ambient_samples.eval) &&
@@ -3070,13 +3093,20 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin_group(float x, float y, co
             continue;
         if (!gizmo && !handle_hit && (handles_only || !selected(*hit)))
             return 0;
-        const bool started =
-            output->world ? overlay.begin_world_group_move(*stage, output->world->geometry,
-                                                           occurrences, *point, view->generation,
-                                                           gizmo ? gizmo->axis : operation->axis,
-                                                           gizmo.has_value())
-                          : overlay.begin_canvas_group_move(*stage, output->geometry, occurrences,
-                                                            *point, view->generation, axis);
+        bool started = false;
+        if (output->world) {
+            auto world_operation = gizmo.value_or(world_group_operation());
+            if (!gizmo && world_operation.tool == EditTool::Select)
+                world_operation.tool = EditTool::Move;
+            if (!gizmo && world_operation.tool != EditTool::Move)
+                return 0;
+            started =
+                overlay.begin_world_group_transform(*stage, output->world->geometry, occurrences,
+                                                    *point, view->generation, world_operation);
+        } else {
+            started = overlay.begin_canvas_group_move(*stage, output->geometry, occurrences, *point,
+                                                      view->generation, axis);
+        }
         if (!started)
             return 0;
         preserve_workspace_views(*frame);

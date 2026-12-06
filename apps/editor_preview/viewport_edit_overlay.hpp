@@ -265,6 +265,31 @@ public:
                                               Vec2 pointer, std::uint64_t generation,
                                               EditAxis axis = EditAxis::Free,
                                               bool geometric = false);
+    struct WorldGroupRoot {
+        core::AuthoredStageNodeId source;
+        core::StageOccurrenceId occurrence;
+        core::Mat4 parent;
+        core::Transform local;
+    };
+    struct WorldGroupSelection {
+        Vec3 centroid;
+        core::Mat4 frame;
+        std::vector<WorldGroupRoot> roots;
+        bool rotate_writable = true;
+        bool scale_writable = true;
+    };
+    [[nodiscard]] std::optional<WorldGroupSelection> world_group_selection(
+        const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
+        std::span<const core::StageOccurrenceId> occurrences, EditOrientation orientation) const;
+    [[nodiscard]] static bool
+    world_group_operation_eligible(const WorldGroupSelection& selection,
+                                   const core::WorldStageOutputFrame& output,
+                                   EditOperation operation);
+    [[nodiscard]] bool
+    begin_world_group_transform(const core::MountedStage& stage,
+                                const core::WorldStageOutputFrame& output,
+                                std::span<const core::StageOccurrenceId> occurrences, Vec2 pointer,
+                                std::uint64_t generation, EditOperation operation);
     [[nodiscard]] bool update(Vec2 pointer, std::uint64_t generation,
                               CanvasModifiers modifiers = {});
     [[nodiscard]] core::StageTransformSamples samples(std::uint64_t generation) const;
@@ -294,6 +319,7 @@ public:
     {
         m_drags.clear();
         m_resize.reset();
+        m_group_driver.reset();
     }
     [[nodiscard]] bool dragging() const noexcept { return !m_drags.empty() || resizing(); }
     struct Readout {
@@ -356,7 +382,14 @@ private:
         float previous_canvas_angle = 0;
         std::optional<Vec2> canvas_scale_direction;
         std::optional<EditAxis> readout_axis;
+        bool group_transform = false;
     };
+    [[nodiscard]] static std::optional<Drag>
+    make_world_drag(Move move, const core::Transform& local, const core::Mat4& parent,
+                    const core::WorldStageOutputFrame& output, Vec2 pointer,
+                    std::uint64_t generation, EditOperation operation, Vec3 anchor);
+    [[nodiscard]] bool update_world_group(Vec2 pointer, CanvasModifiers modifiers);
+    std::optional<Drag> m_group_driver;
     [[nodiscard]] bool update_drag(Drag& drag, Vec2 pointer, CanvasModifiers modifiers);
     [[nodiscard]] static core::TransformOverride sample_drag(const Drag& drag);
     [[nodiscard]] static bool changed(const Drag& drag);

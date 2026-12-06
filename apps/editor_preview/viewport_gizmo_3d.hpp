@@ -109,7 +109,8 @@ struct GizmoHandle {
 [[nodiscard]] std::vector<GizmoHandle>
 world_gizmo(const core::WorldStageOutputFrame& output, Vec3 pivot, const core::Mat4& parent,
             const core::Transform& local, EditOperation operation,
-            const WorldGizmoStyle& style = {}, float reference_per_logical = 1.f);
+            const WorldGizmoStyle& style = {}, float reference_per_logical = 1.f,
+            bool group = false);
 [[nodiscard]] std::optional<EditOperation>
 pick_world_gizmo(std::span<const GizmoHandle> handles, const core::WorldStageOutputFrame& output,
                  Vec2 pointer);

@@ -1884,6 +1884,101 @@ TEST_CASE("World group handles require exact TRS for the whole gesture",
     CHECK_FALSE(world_group_transform_eligible(singular, local, scale_xy));
 }
 
+TEST_CASE("World group gestures share a frozen centroid and retire exact sparse root edits",
+          "[viewport-edit][group-transform]")
+{
+    using namespace noveltea::editor_preview;
+    const auto stage_id = id<StageId>("group-world");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.transform.position = {0, 0, 12};
+    camera.attachments.emplace_back(Camera{Orthographic3D{10, .1f, 100}});
+    StageNode parent{.id = id<StageNodeId>("parent")};
+    parent.transform.position = {-2, 0, 0};
+    parent.transform.scale = {-2, 2, 2};
+    StageNode child{.id = id<StageNodeId>("child")};
+    child.transform.position = {1, 0, 0};
+    parent.children.push_back(child);
+    StageNode other{.id = id<StageNodeId>("other")};
+    other.transform.position = {3, 1, 0};
+    SpatialDefinitions source;
+    source.stages.emplace(stage_id, Stage{stage_id,
+                                          StageSpace::World3D,
+                                          {camera, parent, other},
+                                          {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                      id<StageMountSlotId>("main")},
+                     stage_id};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mount}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto& stage = snapshot.stages.front();
+    const auto* a = occurrences.resolve(StageNodeKey{mount.key, {{}, {parent.id}}});
+    const auto* b = occurrences.resolve(StageNodeKey{mount.key, {{}, {parent.id, child.id}}});
+    const auto* c = occurrences.resolve(StageNodeKey{mount.key, {{}, {other.id}}});
+    REQUIRE(a);
+    REQUIRE(b);
+    REQUIRE(c);
+    const std::array selected{a->occurrence, b->occurrence, c->occurrence};
+    const auto output =
+        evaluate_world_output(stage, snapshot.outputs.front(), {0, 0, 200, 200}, {});
+    REQUIRE(output);
+    ViewportEditOverlay overlay;
+    const auto group =
+        overlay.world_group_selection(stage, output.value(), selected, EditOrientation::World);
+    REQUIRE(group);
+    REQUIRE(group->roots.size() == 2);
+    CHECK(group->centroid.x == Approx(-1));
+    CHECK(group->centroid.y == Approx(1.f / 3));
+    const EditOperation rotate{EditTool::Rotate, EditAxis::Z};
+    REQUIRE(overlay.begin_world_group_transform(stage, output.value(), selected, {100, 100}, 1,
+                                                rotate));
+    REQUIRE(overlay.update({100, 100}, 1));
+    CHECK(overlay.promote_group("identity", 1).empty());
+    REQUIRE(overlay.begin_world_group_transform(stage, output.value(), selected, {100, 100}, 1,
+                                                rotate));
+    REQUIRE(overlay.update({200, 100}, 1));
+    const auto rotation = overlay.promote_group("rotate", 1);
+    REQUIRE(rotation.size() == 2);
+    for (const auto& sample : rotation) {
+        CHECK(sample.occurrence != b->occurrence);
+        REQUIRE(sample.transform.position);
+        REQUIRE(sample.transform.rotation);
+        CHECK_FALSE(sample.transform.scale);
+    }
+    auto rotated = evaluate_world_output(stage, snapshot.outputs.front(), {0, 0, 200, 200}, {}, {},
+                                         overlay.displayed_samples(1));
+    REQUIRE(rotated);
+    const auto pose = [](const auto& output, auto occurrence) {
+        return std::ranges::find(output.evaluated_nodes, occurrence,
+                                 &EvaluatedStageNode::occurrence);
+    };
+    for (const auto occurrence : selected) {
+        const auto original = pose(output.value(), occurrence)->transform;
+        const auto current = pose(rotated.value(), occurrence)->transform;
+        const auto before = transform_point(original.world, original.local.pivot);
+        const auto after = transform_point(current.world, current.local.pivot);
+        CHECK(after.x == Approx(group->centroid.x - (before.y - group->centroid.y)).margin(.001));
+        CHECK(after.y == Approx(group->centroid.y + (before.x - group->centroid.x)).margin(.001));
+    }
+    REQUIRE(overlay.begin_world_group_transform(stage, rotated.value(), selected, {100, 100}, 1,
+                                                {EditTool::Scale, EditAxis::Free}));
+    REQUIRE(overlay.update({150, 100}, 1));
+    REQUIRE(overlay.rebind(snapshot, 1, 2, {"rotate"}));
+    REQUIRE(overlay.update({150, 100}, 2));
+    const auto scale = overlay.promote_group("scale", 2);
+    REQUIRE(scale.size() == 2);
+    for (const auto& sample : scale) {
+        REQUIRE(sample.transform.position);
+        REQUIRE(sample.transform.scale);
+        CHECK_FALSE(sample.transform.rotation);
+        const auto original = pose(rotated.value(), sample.occurrence)->transform.local.scale;
+        CHECK(sample.transform.scale->x == Approx(original.x * std::exp(.5f)));
+        CHECK(sample.transform.scale->y == Approx(original.y * std::exp(.5f)));
+    }
+    REQUIRE(overlay.samples_after_retirement(2, {"scale"}));
+    CHECK(overlay.samples_after_retirement(2, {"scale"})->empty());
+}
+
 TEST_CASE("World selection bounds aggregate visible descendants in root coordinates",
           "[viewport-edit]")
 {

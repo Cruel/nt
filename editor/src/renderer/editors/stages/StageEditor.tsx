@@ -226,20 +226,23 @@ export function StageEditor({
       !!selection?.compositionId &&
       !!resolveMountedInputHandle(project, stageId, JSON.parse(selection.key), 'pivot'));
   const multiple = selectedKeys.length > 1;
+  const canvasGroup = multiple && space === 'canvas-2d';
   const singleTool = tool === 'pivot' && !rawPivotEligible ? 'select' : tool;
-  const viewportTool = multiple ? 'move' : singleTool;
+  const viewportTool = canvasGroup || (multiple && singleTool === 'pivot') ? 'move' : singleTool;
   useEffect(() => {
     if (!edit) return;
     const handle = (event: Event) => {
       const { tabId, tool: requested } = (event as CustomEvent<{ tabId: string; tool: unknown }>)
         .detail;
       if (tabId !== tab.id) return;
-      if (selectedKeysRef.current.length > 1) return;
+      const group = selectedKeysRef.current.length > 1;
+      if (group && space === 'canvas-2d') return;
       if (requested === 'orientation') {
         setOrientation((value) => (value === 'world' ? 'local' : 'world'));
         return;
       }
       if (requested === 'pivot') {
+        if (group) return;
         if (pivotEligible) {
           setPivotEdit((value) => !value);
           setAxis('free');
@@ -263,7 +266,7 @@ export function StageEditor({
     };
     window.addEventListener('noveltea:stage-tool', handle);
     return () => window.removeEventListener('noveltea:stage-tool', handle);
-  }, [edit, tab.id, pivotEligible, rawPivotEligible]);
+  }, [edit, tab.id, pivotEligible, rawPivotEligible, space]);
   const layersRef = useRef(layers);
   layersRef.current = layers;
   const readout = selectedKey
@@ -631,15 +634,17 @@ export function StageEditor({
                   <button
                     key={value}
                     type="button"
-                    disabled={multiple && value !== 'move'}
+                    disabled={(canvasGroup && value !== 'move') || (multiple && value === 'pivot')}
                     title={
-                      multiple && value !== 'move' && space === 'world-3d'
+                      canvasGroup && value !== 'move'
                         ? t('worldViewport.groupMoveOnly')
-                        : undefined
+                        : multiple && value === 'pivot'
+                          ? t('worldViewport.groupPivotUnavailable')
+                          : undefined
                     }
                     aria-pressed={!pivotEnabled && viewportTool === value}
                     onClick={() => {
-                      if (multiple) return;
+                      if (canvasGroup || (multiple && value === 'pivot')) return;
                       setTool(value);
                       setAxis('free');
                       setPivotEdit(false);
@@ -653,8 +658,8 @@ export function StageEditor({
                 ))}
               <select
                 aria-label="Manipulation orientation"
-                disabled={multiple}
-                value={multiple ? 'world' : orientation}
+                disabled={canvasGroup}
+                value={canvasGroup ? 'world' : orientation}
                 onChange={(event) => setOrientation(event.target.value as typeof orientation)}
                 className="rounded bg-background px-1 py-1"
               >
@@ -869,7 +874,14 @@ export function StageEditor({
               {space === 'world-3d'
                 ? ' · V: Pivot · Right-drag: orbit · Shift+right-drag: look · Hold right mouse + WASD/QE: fly'
                 : ''}
-              {multiple && space === 'world-3d' ? ' · ' + t('worldViewport.groupMoveOnly') : ''}
+              {multiple
+                ? ' · ' +
+                  t(
+                    canvasGroup
+                      ? 'worldViewport.groupMoveOnly'
+                      : 'worldViewport.groupTransformHint',
+                  )
+                : ''}
             </div>
           )}
         </main>
