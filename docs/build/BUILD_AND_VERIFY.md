@@ -71,12 +71,31 @@ pnpm -C editor run noveltea:build
 For the local Ninja/debug artifact defaults and optional shared dependency
 packages, see [Local build cache](LOCAL_BUILD_CACHE.md).
 
+For normal development, use the quick component tier instead of invoking all
+native CTests. With an already built tree, these commands do not rebuild:
+
+```sh
+xvfb-run -a python3 scripts/ci/linux-native-shards.py local quick
+xvfb-run -a python3 scripts/ci/linux-native-shards.py local regression
+# Alternate existing build tree:
+xvfb-run -a python3 scripts/ci/linux-native-shards.py --build build/issue-694-linux local quick
+```
+
+The existing `scripts/run-tests.sh` build-and-test helper defaults to quick;
+use `--regression`, `--all` (exhaustive Debug), or explicit CTest arguments
+for a targeted test. The local selector honors `CTEST_PARALLEL_LEVEL`
+for native tests (default two), keeps public CLI integration serial, and
+can report exact registration counts with `--list-only`. Explicit
+certification against optimized artifacts is separate from regression.
+See [Native test consolidation](NATIVE_TEST_CONSOLIDATION.md) for the
+timing baseline, ownership decisions and remaining reduction work.
+
 ```sh
 cmake --preset linux-debug
 cmake --build --preset linux-debug
 cmake --build --preset linux-debug --target cxx-policy
 cmake --build --preset linux-debug --target public-header-probes module-dependency-inventory
-ctest --test-dir build/linux-debug --output-on-failure
+xvfb-run -a python3 scripts/ci/linux-native-shards.py local quick
 ctest --test-dir build/linux-debug \
   -R noveltea_production_asset_path_policy --output-on-failure
 cmake --preset linux-debug-no-threads

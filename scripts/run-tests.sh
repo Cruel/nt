@@ -7,6 +7,7 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 RELEASE=0
 COMPAT=0
 REFERENCE=0
+TIER=
 CTEST_ARGS=()
 
 for arg in "$@"; do
@@ -20,11 +21,28 @@ for arg in "$@"; do
         --reference)
             REFERENCE=1
             ;;
+        --quick)
+            TIER=quick
+            ;;
+        --regression)
+            TIER=regression
+            ;;
+        --all)
+            TIER=all
+            ;;
         *)
             CTEST_ARGS+=("$arg")
             ;;
     esac
 done
+
+if [ -n "$TIER" ] && [ "${#CTEST_ARGS[@]}" -ne 0 ]; then
+    echo "[test] use a tier or explicit CTest arguments, not both" >&2
+    exit 2
+fi
+if [ -z "$TIER" ] && [ "${#CTEST_ARGS[@]}" -eq 0 ]; then
+    TIER=quick
+fi
 
 if [ -n "${PRESET:-}" ]; then
     PRESET="$PRESET"
@@ -76,17 +94,20 @@ echo "[test] configuring $PRESET..."
 cmake --preset "$PRESET" "${CMAKE_CONFIGURE_ARGS[@]}"
 
 echo "[test] building $PRESET..."
-PARALLEL_JOBS="${CMAKE_BUILD_PARALLEL_LEVEL:-}"
-if [ -n "$PARALLEL_JOBS" ]; then
-    cmake --build --preset "$PRESET" --parallel "$PARALLEL_JOBS"
-else
-    cmake --build --preset "$PRESET" --parallel
+export CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-8}"
+cmake --build --preset "$PRESET"
+if [[ "$TIER" == regression || "$TIER" == all ]] &&
+   grep -q 'noveltea-cli-native-certify' "$BUILD_DIR/tools/editor_tool/CTestTestfile.cmake" 2>/dev/null; then
+    cmake --build "$BUILD_DIR" --target noveltea-cli-native-certify
 fi
 
 echo "[test] running CTest in $BUILD_DIR..."
 if [ "$REFERENCE" = "1" ]; then
     echo "[test] using RMLUI_BGFX_RENDER_PATH=reference"
-    RMLUI_BGFX_RENDER_PATH=reference ctest --test-dir "$BUILD_DIR" --output-on-failure "${CTEST_ARGS[@]}"
+    export RMLUI_BGFX_RENDER_PATH=reference
+fi
+if [ -n "$TIER" ]; then
+    python3 scripts/ci/linux-native-shards.py --build "$BUILD_DIR" local "$TIER"
 else
     ctest --test-dir "$BUILD_DIR" --output-on-failure "${CTEST_ARGS[@]}"
 fi

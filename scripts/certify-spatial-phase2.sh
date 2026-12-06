@@ -57,15 +57,24 @@ native() {
             -DNOVELTEA_NATIVE_CLI_CERTIFY_FFMPEG="$ffmpeg"
     fi
     log debug-build cmake --build "$debug"
+    log debug-cli-certify-build cmake --build "$debug" --target noveltea-cli-native-certify
     log policies cmake --build "$debug" --target cxx-policy module-boundary-policy \
         noveltea-schema-version-policy format-check
-    # CTest skips are recorded in the log; the required cold public CLI
-    # acceptance below is run directly so a skip cannot be mistaken for pass.
-    log debug-ctest xvfb-run -a ctest --test-dir "$debug" --output-on-failure --no-tests=error
+    # Preserve the representative Debug witnesses, but run the six expensive
+    # certification entries exactly once against optimized artifacts.
+    log debug-ctest xvfb-run -a python3 scripts/ci/linux-native-shards.py \
+        --build "$debug" local regression
+    log incremental-validation xvfb-run -a python3 tests/native_cli/incremental_validation_certification.py "$cli" "$root"
+    log dependency-mutation xvfb-run -a python3 tests/native_cli/dependency_mutation_certification.py "$cli" "$root"
+    log shader-validation-cache xvfb-run -a python3 tests/native_cli/shader_validation_cache.py "$cli" "$root/tests/projects/feature-lab"
+    log portable-validation-cache xvfb-run -a python3 tests/native_cli/portable_validation_cache.py "$cli" "$root/tests/projects/feature-lab"
+    log release-cli-certify-build cmake --build --preset linux-authoring-release --target noveltea-cli-native-certify
+    log cli-command-certification build/linux-authoring-release/tools/editor_tool/noveltea-cli-native-certify "$root/tests/projects/feature-lab"
     log feature-lab-cold xvfb-run -a python3 tests/native_cli/feature_lab_cold.py \
         "$cli" "$root" "1.0.0:git:$revision" "$ffmpeg" "$player"
-    log feature-lab-flow-ui xvfb-run -a "$cli" --no-daemon \
-        --project tests/projects/feature-lab --json test run
+    if grep -F 'SKIP cold Feature Lab player smoke' "$report/feature-lab-cold.log"; then
+        echo "Required cold Feature Lab player smoke was skipped" >&2; return 1
+    fi
     log cli-closure ldd "$cli"
     if grep -Ei 'lib(SDL|GL|EGL|bgfx|RmlUi|vulkan|X11|wayland)' "$report/cli-closure.log"; then
         echo "Unexpected player-rendering dependency in CLI" >&2; return 1

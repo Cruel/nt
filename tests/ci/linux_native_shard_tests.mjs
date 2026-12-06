@@ -13,6 +13,43 @@ const closure = ['build/linux-debug', 'build/prebuilt-shader-assets',
   'build/prebuilt-shaderc-toolchain', 'editor/dist-electron'];
 const planPath = 'build/linux-debug/ci-native-shards.json';
 
+test('local tiers execute only selected registrations, preserve duplicates and reject missing dependencies', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'nt-local-tiers-'));
+  try {
+    const component = path.join(root, 'noveltea_domain_tests');
+    symlinkSync('/bin/true', component);
+    const metadata = path.join(root, 'CTestTestfile.cmake');
+    const tests = [
+      `add_test("component" "${component}")`,
+      `add_test("component" "${component}")`,
+      'add_test("native_cli_public_contract" "/bin/true")',
+      'add_test("native_cli_incremental_validation_coverage" "/bin/true")',
+      'add_test("native_cli_incremental_validation_certification" "/bin/false")',
+      'add_test("native_cli_feature_lab_cold" "/bin/false")',
+    ].join('\n') + '\n';
+    writeFileSync(metadata, tests);
+    const run = (...args) => spawnSync('python3',
+      [sharder, '--build', root, 'local', ...args], { encoding: 'utf8' });
+    const quick = run('quick', '--parallel', '2');
+    assert.equal(quick.status, 0, quick.stdout + quick.stderr);
+    assert.match(quick.stdout, /Selected 2 for quick/);
+    assert.match(quick.stdout, /0 tests failed out of 2/);
+    const regression = run('regression');
+    assert.equal(regression.status, 0, regression.stdout + regression.stderr);
+    assert.match(regression.stdout, /Selected 4 for regression/);
+    assert.doesNotMatch(regression.stdout, /Start\s+\d+: native_cli_feature_lab_cold/);
+    assert.doesNotMatch(regression.stdout, /Start\s+\d+: native_cli_incremental_validation_certification/);
+    assert.match(run('all', '--list-only').stdout, /Selected 6 for all/);
+    assert.notEqual(run('all').status, 0, 'Exhaustive opt-in must execute failures');
+    writeFileSync(metadata, tests +
+      'set_tests_properties("component" PROPERTIES DEPENDS "native_cli_public_contract")\n');
+    assert.notEqual(run('quick', '--list-only').status, 0,
+      'A lower tier cannot silently omit a CTest dependency');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 function fixture(root) {
   const execute = (command, args, overrides = {}, cwd = root) =>
     spawnSync(command, args, { encoding: 'utf8', cwd, env: { ...env, ...overrides } });

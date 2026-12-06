@@ -21,6 +21,10 @@ or conflicts with a documented repository rule; do not fork upstream skills to e
   checks when the behavior can be exercised through a semantic seam.
 - Keep ordinary implementation work focused on directly affected tests. Unrelated test cleanup
   belongs in a separately scoped audit or follow-up.
+- Use targeted CTest selections or the quick native tier for ordinary development. Do not
+  repeat an exhaustive certification matrix on every implementation slice; run the regression
+  and optimized certification tiers at their owning integration boundary, according to
+  [Native test consolidation](../build/NATIVE_TEST_CONSOLIDATION.md).
 
 ## Feature Lab applicability
 
