@@ -645,3 +645,17 @@ environment. The dev-nt build host is WSL2; Xvfb/SwiftShader results do not
 constitute physical-display testing. All affected automated gates are now
 complete. The physical checklist remains the only outstanding #695 gate;
 do not mark it passed or close the issue on inferred platform evidence.
+
+### Maintainer acceptance and closure
+
+Following the final automated recertification and iterative visual approval,
+the maintainer explicitly directed closure of #695 as complete and closure
+of #688 if its implementation was complete. This supersedes the pending
+physical gate disposition above: the remaining platform-specific manual
+checklist is waived for these issues, not represented as executed or passed.
+Native Linux and WSLg physical results are not independently certified.
+All required implementation slices (#690–#694 and #696–#698) are closed;
+#699 remains an explicitly deferred enhancement. #695 and #688 may close,
+and #684 may proceed, retaining its documented Room ownership limitations
+and its own cutover and certification requirements. The final automated
+production revision is unchanged (`a8c265fb5`, evidence commit `39a53827b`).
