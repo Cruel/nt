@@ -383,7 +383,33 @@ per trial, enforces the documented baseline thresholds and counter gates,
 and writes `performance/phase2-gates.json`. Historical report inputs were
 used to verify the checker itself; they do not certify the current revision.
 
-All five `.passed` stamps must match the same clean revision. Inspect the
+Normally all five `.passed` stamps must match the same clean revision.
+For the Web sandbox-only stack fix, the completed native and fixture stages
+at `0facd771e5a93387cb4cbd4769261f2b2454d983` can be reused without
+relabelling their stamps or rebuilding their binaries. The Web sandbox had
+Emscripten's default 64 KiB stack and did not honor the configured Debug
+stack-overflow check, unlike the player and editor preview. The gallery
+passed but the compiled world page consistently crashed with SIGSEGV.
+Matching the player/preview's 128 KiB stack and stack check resolved the
+crash; the existing world readback returned `(32,64,96,255)` and the
+separate Fixture B Web player package smoke passed. No threshold changed.
+To resume after this exact Web-only change, use:
+
+```sh
+export NOVELTEA_PHASE2_WEB_FIX_BASE_REPORT="$PWD/build/reports/spatial-phase2-0facd771e5a93387cb4cbd4769261f2b2454d983"
+bash scripts/certify-spatial-phase2.sh web
+bash scripts/certify-spatial-phase2.sh editor
+bash scripts/certify-spatial-phase2.sh performance
+```
+
+The runner rejects unrelated source changes, checks the exact sandbox
+link-option delta, verifies both prior stamps and native binary hashes,
+and records the prerequisite report and revision in the new report.
+Performance continues to measure the original qualified native build, not
+a falsely relabelled build. The remaining stages must produce their own
+successful evidence; this is not a waiver of any gate.
+
+Inspect the
 CTest skips (the required cold CLI acceptance is also invoked directly),
 native-artifact-enabled Vitest results, Room cutover and packaged smoke logs,
 and the matched-host performance metadata. Only after every required gate

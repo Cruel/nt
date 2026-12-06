@@ -25,6 +25,50 @@ if [[ -f "$report/revision.txt" && "$(cat "$report/revision.txt")" != "$revision
     echo "Report directory belongs to another revision" >&2; exit 1
 fi
 printf '%s\n' "$revision" > "$report/revision.txt"
+native_report="$report"
+native_revision="$revision"
+# The Web sandbox stack fix does not change any of the previously qualified
+# native binaries or fixtures. Keep their original revision and stamps intact.
+if [[ -n "${NOVELTEA_PHASE2_WEB_FIX_BASE_REPORT:-}" ]]; then
+    [[ "$stage" == web || "$stage" == editor || "$stage" == performance ]] || {
+        echo "Web-only resume requires web, editor or performance stage" >&2; exit 1;
+    }
+    native_report="$(realpath "$NOVELTEA_PHASE2_WEB_FIX_BASE_REPORT")"
+    native_revision="$(cat "$native_report/revision.txt")"
+    [[ "$native_revision" != "$revision" ]] && git merge-base --is-ancestor "$native_revision" "$revision"
+    git diff --quiet "$native_revision" "$revision" -- . \
+        ':!apps/sandbox/CMakeLists.txt' ':!scripts/certify-spatial-phase2.sh' \
+        ':!docs/architecture/certifications/spatial-phase2-certification.md' || {
+        echo "Web-only resume rejected: other source changes" >&2; exit 1;
+    }
+    python3 - "$native_revision" <<'PY'
+import pathlib, subprocess, sys
+path = 'apps/sandbox/CMakeLists.txt'
+old = subprocess.check_output(['git', 'show', f'{sys.argv[1]}:{path}'], text=True)
+expected = old.replace('        -sALLOW_MEMORY_GROWTH=1\n',
+    '        -sALLOW_MEMORY_GROWTH=1\n'
+    '        # Match the player and editor preview\'s runtime initialization stack headroom.\n'
+    '        -sSTACK_SIZE=131072\n', 1).replace(
+    '    if(NOVELTEA_ENABLE_THREADS)\n',
+    '    if(NOVELTEA_ENABLE_WEB_STACK_OVERFLOW_CHECK)\n'
+    '        target_link_options(noveltea-sandbox PRIVATE -sSTACK_OVERFLOW_CHECK=2)\n'
+    '    endif()\n'
+    '    if(NOVELTEA_ENABLE_THREADS)\n', 1)
+if old == expected or pathlib.Path(path).read_text() != expected:
+    sys.exit('Web-only resume rejected: sandbox changes differ from the stack fix')
+PY
+    for prerequisite in native fixtures; do
+        [[ "$(cat "$native_report/$prerequisite.passed")" == "$native_revision" ]]
+    done
+    sha256sum -c "$native_report/binaries.sha256"
+    printf 'revision=%s\nreport=%s\n' "$native_revision" "$native_report" > "$report/native-fixture-provenance.txt"
+    git diff "$native_revision" "$revision" -- apps/sandbox/CMakeLists.txt > "$report/web-only-source-delta.patch"
+    if [[ -d "$report/fixtures" ]]; then
+        echo "Resume report must not contain independent fixtures" >&2; exit 1
+    fi
+elif [[ -f "$report/native-fixture-provenance.txt" ]]; then
+    echo "Set NOVELTEA_PHASE2_WEB_FIX_BASE_REPORT to resume this report" >&2; exit 1
+fi
 log() {
     local name="$1"; shift
     printf '\n=== %s ===\n' "$name"
@@ -40,7 +84,12 @@ run_stage() {
     fi
 }
 require_stage() {
-    [[ -f "$report/$1.passed" && "$(cat "$report/$1.passed")" == "$revision" ]] || {
+    local prerequisite_report="$report" prerequisite_revision="$revision"
+    if [[ "$1" == native || "$1" == fixtures ]]; then
+        prerequisite_report="$native_report"
+        prerequisite_revision="$native_revision"
+    fi
+    [[ -f "$prerequisite_report/$1.passed" && "$(cat "$prerequisite_report/$1.passed")" == "$prerequisite_revision" ]] || {
         echo "Run the $1 stage for this revision/report first" >&2; exit 1;
     }
 }
@@ -126,7 +175,7 @@ web() {
     log web-policy cmake --build --preset web-debug --target cxx-policy
     log web-smoke xvfb-run -a pnpm run web:smoke:debug
     log web-package xvfb-run -a node scripts/web-player-package-smoke.mjs \
-        --build-dir build/web-debug --package "$report/fixtures/b/fixture.ntpkg"
+        --build-dir build/web-debug --package "$native_report/fixtures/b/fixture.ntpkg"
     log preview-configure cmake --preset web-editor-preview -DNOVELTEA_USE_LOCAL_RMLUI_BGFX=OFF
     log preview-build cmake --build --preset web-editor-preview --target noveltea-editor-preview
 }
@@ -149,13 +198,13 @@ editor() {
     fi
     log room-cutover xvfb-run -a editor/node_modules/.bin/electron \
         editor/scripts/certify-stage-transform-delta.cjs --no-sandbox --room-viewport-only
-    log reference-b-extract python3 -m zipfile -e "$report/fixtures/b/fixture.ntpkg" "$report/fixtures/b/compiled"
+    log reference-b-extract python3 -m zipfile -e "$native_report/fixtures/b/fixture.ntpkg" "$report/editor-reference-b"
     log stage-cutover xvfb-run -a editor/node_modules/.bin/electron \
         editor/scripts/certify-stage-transform-delta.cjs --no-sandbox \
-        build/web-editor-preview/apps/editor_preview "$report/fixtures/b/compiled"
+        build/web-editor-preview/apps/editor_preview "$report/editor-reference-b"
     log motion-pose xvfb-run -a editor/node_modules/.bin/electron \
         editor/scripts/certify-stage-transform-delta.cjs --no-sandbox --motion-pose-only \
-        build/web-editor-preview/apps/editor_preview "$report/fixtures/b-motion/compiled"
+        build/web-editor-preview/apps/editor_preview "$native_report/fixtures/b-motion/compiled"
     log editor-package pnpm -C editor run package
     log editor-package-smoke pnpm -C editor run package:smoke
 }
@@ -174,7 +223,7 @@ performance() {
     log performance xvfb-run -a python3 scripts/spatial-2d-baseline.py \
         --output "$report/performance" --cli "$cli" \
         --benchmark "$debug/apps/benchmark/noveltea-benchmark-app" \
-        --revision "$revision" --workload all --frames 300 --repeats 3 \
+        --revision "$native_revision" --workload all --frames 300 --repeats 3 \
         --require-clean --check-phase2-gates
 }
 run_stage native
