@@ -131,6 +131,36 @@ if(APPLE)
 endif()
 target_compile_definitions(noveltea_project_authoring_session PUBLIC
     NOVELTEA_ENABLE_VALIDATION_COUNTERS=${NOVELTEA_VALIDATION_COUNTERS_VALUE})
+# Host-only compiler codec shared by the native CLI and certification tools.
+# The standalone Node authoring addon does not compile or link this target.
+if(TARGET noveltea_content AND TARGET noveltea_runtime)
+    find_package(nlohmann_json CONFIG REQUIRED)
+    add_library(noveltea_native_project_compiler STATIC
+        native_compiled_project_save_contract.cpp
+        native_compiled_project.cpp
+        native_runtime_artifact.cpp
+        native_runtime_physical.cpp
+        native_runtime_media.cpp
+        native_runtime_materials.cpp
+        native_flow_prediction.cpp
+        native_authoring_resources.cpp
+        native_authoring_messages.cpp
+        native_authoring_shared.cpp
+        native_authoring_programs.cpp
+        native_authoring_dialogue_interaction.cpp)
+    target_compile_features(noveltea_native_project_compiler PUBLIC cxx_std_20)
+    target_include_directories(noveltea_native_project_compiler PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE
+        "${CMAKE_CURRENT_BINARY_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../editor_tool")
+    target_compile_definitions(noveltea_native_project_compiler PRIVATE
+        ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
+    target_link_libraries(noveltea_native_project_compiler
+        PUBLIC nlohmann_json::nlohmann_json
+        PRIVATE noveltea_tooling_native noveltea_project_authoring_session
+                noveltea_content noveltea_runtime noveltea_script_lua noveltea_presentation)
+    noveltea_apply_policy_warnings(noveltea_native_project_compiler)
+endif()
 # One deterministic semantic fingerprint for all host binaries, irrespective
 # of whether the session is linked into the daemon or the Node-API addon.
 # Tracked content changes force reconfiguration; old exact-result caches miss.
