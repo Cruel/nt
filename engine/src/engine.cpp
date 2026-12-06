@@ -5083,12 +5083,18 @@ std::optional<FocusedStageToolingView> EngineTooling::focused_room_view(const En
     if (!impl.m_preview_widget || owner.kind != host::FocusedContentKind::Stage ||
         !owner.room_adapter || !impl.m_focused_stage.frame())
         return std::nullopt;
-    return FocusedStageToolingView{impl.m_focused_stage.frame(),
+    return FocusedStageToolingView{impl.m_focused_stage.input_resource_frame(),
                                    impl.m_focused_stage.generation(),
                                    owner.project_instance_id,
                                    owner.record_id,
                                    owner.revision,
                                    std::nullopt};
+}
+
+std::span<const RealizedStageOutput> EngineTooling::focused_room_pick_outputs(const Engine& engine)
+{
+    return focused_room_view(engine) ? engine.m_impl->m_focused_stage.input_outputs()
+                                     : std::span<const RealizedStageOutput>{};
 }
 
 bool EngineTooling::apply_stage_transform_delta(

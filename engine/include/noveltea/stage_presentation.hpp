@@ -203,6 +203,13 @@ struct RealizedStageFrame {
     std::map<std::uint16_t, std::shared_ptr<const SpriteVideoAlphaSample>> replay_video_alpha = {};
 };
 
+// Source-image coverage of an actual realized draw. Includes current
+// animation/video sample and evaluated opacity. Unknown shader/surface
+// coverage remains unknown, never an invented opaque or transparent pixel.
+[[nodiscard]] std::optional<float> sample_stage_draw_alpha(const RealizedStageFrame& frame,
+                                                           const RealizedStageOutput& output,
+                                                           StageSpriteKey key, Vec2 uv);
+
 // Direct Canvas uses ordinary quads, not a separately promoted render surface.
 [[nodiscard]] inline bool direct_canvas_output(const RealizedStageOutput& output) noexcept
 {
@@ -334,6 +341,7 @@ public:
     void set_input_sample(std::vector<RealizedStageOutput> outputs,
                           std::shared_ptr<const RealizedStageFrame> resources = {});
     [[nodiscard]] std::span<const RealizedStageOutput> input_outputs() const noexcept;
+    [[nodiscard]] const RealizedStageFrame* input_resource_frame() const noexcept;
 
     [[nodiscard]] std::optional<CanvasHighlight>
     highlight(core::PresentationSnapshotRevision revision, const RealizedStageOutput& output,

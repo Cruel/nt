@@ -599,6 +599,20 @@ TEST_CASE("Native viewport World selection favors the later exact depth tie", "[
         ViewportPickOutput{canvas, &world.value()},
         ViewportPickOutput{canvas, &opaque_foreground, false, false, false}};
     CHECK(pick_viewport_node(snapshot, transparent_stack, viewport, {50, 50}) == selected);
+    // A zero-alpha opaque draw still replaces earlier color/depth in its
+    // World target; a zero-alpha blended draw does not.
+    auto covered = outputs;
+    covered[0].alpha = [&](auto occurrence, auto, Vec2) {
+        return std::optional{occurrence == selected->occurrence ? 0.f : 1.f};
+    };
+    covered[0].world_miss_occludes = false;
+    CHECK_FALSE(pick_viewport_node(snapshot, covered, viewport, {50, 50}));
+    covered[0].world_transparent = [&](auto occurrence, auto) {
+        return occurrence == selected->occurrence;
+    };
+    const auto* behind_alpha = pick_viewport_node(snapshot, covered, viewport, {50, 50});
+    REQUIRE(behind_alpha);
+    CHECK(behind_alpha->key.address.terminal == StageNodePath{first.id});
     const auto marquee = noveltea::editor_preview::marquee_world_nodes(
         snapshot.stages.front(), world.value(), {50, 50}, {51, 51});
     CHECK(marquee.size() == 3); // Both overlapping planes and the occluded plane.
@@ -699,6 +713,20 @@ TEST_CASE("Room viewport selects exact repeated mount and nested Composition wit
     hit = pick_room_mount(snapshot, outputs, viewport, point, room);
     REQUIRE(hit);
     CHECK(hit->slot == back.key.slot);
+    // Raster holes in the front occurrence must not hide the rear slot.
+    top.value().sprites =
+        evaluate_canvas_output(snapshot.stages[1], snapshot.outputs[1], viewport, {})
+            .value()
+            .sprites;
+    auto alpha_outputs = outputs;
+    alpha_outputs[1].alpha = [](auto, auto, Vec2) { return std::optional{0.f}; };
+    hit = pick_room_mount(snapshot, alpha_outputs, viewport, point, room);
+    REQUIRE(hit);
+    CHECK(hit->slot == back.key.slot);
+    alpha_outputs[1].alpha = [](auto, auto, Vec2) { return std::optional<float>{}; };
+    hit = pick_room_mount(snapshot, alpha_outputs, viewport, point, room);
+    REQUIRE(hit);
+    CHECK(hit->slot == front.key.slot);
 }
 
 TEST_CASE("Room authored target identity resolves through its projected child", "[viewport-edit]")
@@ -725,6 +753,84 @@ TEST_CASE("Room authored target identity resolves through its projected child", 
           id<RoomCastEntryId>("cast-entry"));
     ViewportEditOverlay overlay;
     CHECK_FALSE(overlay.writable(stage, *selected));
+}
+
+TEST_CASE("Native Room semantic selection uses typed placements, anchors and inert hotspots",
+          "[viewport-edit]")
+{
+    const auto stage_id = id<StageId>("synthetic-room");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    StageNode background{.id = id<StageNodeId>("background")};
+    InputRegion hotspot{id<InputRegionId>("draft"), Rect{10, 10, 20, 20}};
+    hotspot.admits_input = false;
+    hotspot.room_authoring_hotspot = id<HotspotId>("draft");
+    background.attachments.emplace_back(hotspot);
+    StageNode placement{.id = id<StageNodeId>("marker")};
+    placement.canvas_bounds = Rect{10, 10, 20, 20};
+    placement.authoring_layout_placeholder = true;
+    placement.room_authoring_target = id<RoomPlacementId>("seat");
+    StageNode cast{.id = id<StageNodeId>("cast")};
+    cast.room_authoring_target = id<RoomCastEntryId>("hero");
+    cast.room_authoring_placement = id<RoomPlacementId>("seat");
+    StageNode layer{.id = id<StageNodeId>("layer")};
+    layer.attachments.emplace_back(Visual{.color = Color{}, .bounds = {20, 10, 30, 30}});
+    cast.children.push_back(layer);
+    StageNode anchor{.id = id<StageNodeId>("anchor-marker")};
+    anchor.room_authoring_target = id<RoomAnchorId>("focus");
+    anchor.canvas_bounds = Rect{60, 50, 20, 20};
+    SpatialDefinitions source;
+    source.stages.emplace(stage_id,
+                          Stage{stage_id,
+                                StageSpace::Canvas2D,
+                                {camera, background, placement, cast, anchor},
+                                {{{{}, {camera.id}}, ViewportOutput{.admits_input = false}}}});
+    const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("default")},
+                           stage_id};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mount}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto& stage = snapshot.stages.front();
+    auto canvas = evaluate_canvas_output(stage, snapshot.outputs.front(), {0, 0, 100, 100}, {});
+    REQUIRE(canvas);
+    const ViewportPickOutput output{canvas.value()};
+    using noveltea::editor_preview::default_room_semantic_pick;
+    using noveltea::editor_preview::pick_room_semantics;
+    auto hits = pick_room_semantics(stage, output, {25, 20, 0, 0});
+    REQUIRE(hits.size() == 4);
+    REQUIRE(default_room_semantic_pick(hits, true));
+    CHECK(default_room_semantic_pick(hits, true)->target ==
+          RoomAuthoringTarget{id<HotspotId>("draft")});
+    REQUIRE(default_room_semantic_pick(hits, false));
+    CHECK(default_room_semantic_pick(hits, false)->target ==
+          RoomAuthoringTarget{id<RoomPlacementId>("seat")});
+    CHECK(std::ranges::any_of(hits, [](const auto& hit) { return hit.layout_placeholder; }));
+    // A cast layer extends beyond its placement but still resolves to that placement.
+    hits = pick_room_semantics(stage, output, {45, 20, 0, 0});
+    REQUIRE(hits.size() == 2);
+    CHECK(default_room_semantic_pick(hits, true)->target ==
+          RoomAuthoringTarget{id<RoomCastEntryId>("hero")});
+    CHECK(default_room_semantic_pick(hits, false)->target ==
+          RoomAuthoringTarget{id<RoomPlacementId>("seat")});
+    hits = pick_room_semantics(stage, output, {65, 55, 0, 0});
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].target == RoomAuthoringTarget{id<RoomAnchorId>("focus")});
+    CHECK(pick_room_semantics(stage, output, {101, 20, 0, 0}).empty());
+    hits = pick_room_semantics(stage, output, {0, 0, 100, 100});
+    CHECK(hits.size() == 5);
+    auto transparent = output;
+    transparent.alpha = [](auto, auto, Vec2) { return std::optional{0.f}; };
+    CHECK(pick_room_semantics(stage, transparent, {45, 20, 0, 0}).empty());
+    using noveltea::editor_preview::project_room_normalized_point;
+    const auto point = project_room_normalized_point(canvas.value(), {25, 20});
+    REQUIRE(point);
+    CHECK(point->x == Approx(.25));
+    CHECK(point->y == Approx(.2));
+    CHECK_FALSE(project_room_normalized_point(canvas.value(), {125, 20}));
+    const auto captured = project_room_normalized_point(canvas.value(), {125, 20}, true);
+    REQUIRE(captured);
+    CHECK(captured->x == Approx(1.25));
 }
 
 TEST_CASE("Native viewport move is a disposable parent-local transform", "[viewport-edit]")

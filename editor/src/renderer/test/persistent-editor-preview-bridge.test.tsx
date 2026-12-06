@@ -64,6 +64,8 @@ vi.mock('@/hooks/use-engine-preview', () => ({
       requestPreviewState: previewControllerMocks.requestPreviewState,
       reset: previewControllerMocks.reset,
       setEngineSettings: previewControllerMocks.setEngineSettings,
+      stageInputConfiguration: () => null,
+      subscribeStageInputConfiguration: () => () => {},
       setPreviewActivity: previewControllerMocks.setPreviewActivity,
       setPreviewMode: previewControllerMocks.setPreviewMode,
       setPreviewWheelRouting: previewControllerMocks.setPreviewWheelRouting,

@@ -34,6 +34,7 @@ struct FocusedPreviewSampleTimeRequest;
 class RuntimePreviewController;
 class Renderer;
 struct RealizedStageFrame;
+struct RealizedStageOutput;
 
 // Borrowed owner-thread view. The frame must not be retained across ticks or
 // focused document replacement.
@@ -145,6 +146,8 @@ public:
     // or overlay authority to the synthetic Room or its external mounts.
     [[nodiscard]] static std::optional<FocusedStageToolingView>
     focused_room_view(const Engine& engine);
+    [[nodiscard]] static std::span<const RealizedStageOutput>
+    focused_room_pick_outputs(const Engine& engine);
     // The viewport bridge validates overlay IDs and supplies the remaining
     // disposable transform layer when retiring a released gesture.
     [[nodiscard]] static bool apply_stage_transform_delta(

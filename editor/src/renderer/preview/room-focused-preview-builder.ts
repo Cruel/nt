@@ -860,41 +860,45 @@ function structuredConditionVariableIds(room: RoomData): string[] {
 
 function collectVisualIds(data: RoomPreviewDocument) {
   const assets = new Set<string>();
+  const rasters = new Set<string>();
   const materials = new Set<string>();
   const addAsset = (id: string | null) => id && !id.startsWith('prepared-video-') && assets.add(id);
+  const addRaster = (id: string | null) => {
+    if (addAsset(id) && id) rasters.add(id);
+  };
   const addMaterial = (id: string | null) => id && materials.add(id);
   const addApplicationTextures = (
     textures: readonly RoomPreviewDocument['world']['background']['materialTextures'][number][],
   ) => textures.forEach((texture) => addAsset(texture.source.id));
-  addAsset(data.world.background.assetId);
+  addRaster(data.world.background.assetId);
   addMaterial(data.world.background.materialId);
   addApplicationTextures(data.world.background.materialTextures);
   for (const item of [...data.world.persistentCharacters, ...data.world.cast]) {
     for (const layer of item.visual.layers) {
-      if (layer.visual?.kind === 'image') addAsset(layer.visual.assetId);
+      if (layer.visual?.kind === 'image') addRaster(layer.visual.assetId);
       addMaterial(layer.materialId);
       addApplicationTextures(layer.materialTextures);
     }
   }
   for (const item of data.world.interactables) {
-    if (item.visual?.kind === 'image') addAsset(item.visual.assetId);
+    if (item.visual?.kind === 'image') addRaster(item.visual.assetId);
     addMaterial(item.materialId);
     addApplicationTextures(item.materialTextures);
   }
   for (const item of data.world.props) {
-    addAsset(item.assetId);
+    addRaster(item.assetId);
     addMaterial(item.materialId);
     addApplicationTextures(item.materialTextures);
   }
   for (const item of data.world.environments) {
-    if (item.visual?.kind === 'image') addAsset(item.visual.assetId);
+    if (item.visual?.kind === 'image') addRaster(item.visual.assetId);
     addMaterial(item.materialId);
     addApplicationTextures(item.materialTextures);
   }
   for (const animation of data.world.animations)
     for (const motion of animation.motions)
-      for (const frame of motion.frames) addAsset(frame.assetId);
-  return { assets, materials };
+      for (const frame of motion.frames) addRaster(frame.assetId);
+  return { assets, materials, rasters };
 }
 
 function completeMaterialClosure(project: AuthoringProject, materialIds: Set<string>) {
@@ -1642,28 +1646,7 @@ export async function buildFocusedRoomPreview(
     project,
     projectSessionId,
     visual.assets,
-    new Set(
-      interactables.flatMap((interactable) => {
-        const instance = project.interactableInstances[interactable.interactableId];
-        const source = instance
-          ? parseInteractableData(
-              recordForOwner(project, 'interactable', instance.definition.$ref.id)?.data,
-            )
-          : null;
-        if (source?.presentation.hotspots.kind !== 'visual-alpha') return [];
-        if (interactable.visual?.kind === 'image') return [interactable.visual.assetId];
-        if (interactable.visual?.kind !== 'animation') return [];
-        const selection = interactable.visual;
-        const animation = data.world.animations.find(
-          (animation) => animation.id === selection.animationId,
-        );
-        return (
-          animation?.motions
-            .find((motion) => motion.id === (selection.motionId ?? animation.defaultMotionId))
-            ?.frames.map((frame) => frame.assetId) ?? []
-        );
-      }),
-    ),
+    visual.rasters,
     layoutIds.scripts,
     activeShaderVariant,
     diagnostics,

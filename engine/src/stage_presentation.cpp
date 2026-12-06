@@ -1745,6 +1745,107 @@ StagePresentationBackend::direct_canvas_binding_samples(const DirectCanvasDemand
     return Result::success(std::move(samples));
 }
 
+std::optional<float> sample_stage_draw_alpha(const RealizedStageFrame& frame,
+                                             const RealizedStageOutput& output, StageSpriteKey key,
+                                             Vec2 uv)
+{
+    const auto found = frame.sprites.find(key);
+    if (found == frame.sprites.end())
+        return std::nullopt;
+    const auto& sprite = found->second;
+    float opacity = 1.f;
+    bool texture_bound = false;
+    std::uint16_t texture_handle = UINT16_MAX;
+    MaterialTextureSampler sampler = MaterialTextureSampler::ClampLinear;
+    std::optional<Texture> video_mask;
+    const auto remap_uv = [&](Rect source, Rect sampled) {
+        if (source.width == 0 || source.height == 0)
+            return false;
+        uv = {sampled.x + (uv.x - source.x) / source.width * sampled.width,
+              sampled.y + (uv.y - source.y) / source.height * sampled.height};
+        return std::isfinite(uv.x) && std::isfinite(uv.y);
+    };
+    if (output.world) {
+        const auto& world = *output.world;
+        const auto draw = std::ranges::find_if(world.geometry.draws, [&](const auto& item) {
+            return item.node == key.node && item.attachment_index == key.attachment;
+        });
+        const auto& commands = std::get<WorldMeshBatch>(world.pass.content).commands;
+        const auto index = static_cast<std::size_t>(draw - world.geometry.draws.begin());
+        if (draw == world.geometry.draws.end() || index >= commands.size() ||
+            commands[index].surface_source)
+            return std::nullopt;
+        opacity = commands[index].color.a;
+        texture_bound = commands[index].texture.valid();
+        texture_handle = commands[index].texture.handle;
+        sampler = commands[index].texture_sampler;
+        const auto* visual = std::get_if<core::Visual>(&draw->attachment);
+        if (!remap_uv(visual ? visual->source_uv : Rect{0, 0, 1, 1}, commands[index].uv))
+            return std::nullopt;
+    } else {
+        const auto draw = std::ranges::find_if(output.geometry.sprites, [&](const auto& item) {
+            return item.node == key.node && item.attachment_index == key.attachment;
+        });
+        const auto& commands = output.batch.commands();
+        const auto index = static_cast<std::size_t>(draw - output.geometry.sprites.begin());
+        if (draw == output.geometry.sprites.end() || index >= commands.size() ||
+            commands[index].surface_source || output.sprite_groups.contains(key.node))
+            return std::nullopt;
+        const auto& command = commands[index];
+        opacity = command.color.a;
+        texture_bound = command.texture.valid();
+        texture_handle = command.texture.handle;
+        sampler = command.texture_sampler;
+        video_mask = command.video_alpha_mask;
+        if (!remap_uv(draw->visual.source_uv, command.uv))
+            return std::nullopt;
+    }
+    // A custom material may replace the raster's alpha entirely.
+    if (sprite.visual.material)
+        return std::nullopt;
+    if (opacity <= 0)
+        return 0.f;
+    if (sampler == MaterialTextureSampler::RepeatNearest ||
+        sampler == MaterialTextureSampler::RepeatLinear)
+        uv = {uv.x - std::floor(uv.x), uv.y - std::floor(uv.y)};
+    if (video_mask) {
+        if (const auto page = frame.replay_video_alpha.find(video_mask->handle);
+            page != frame.replay_video_alpha.end()) {
+            const auto alpha = page->second->alpha_at(uv.x, uv.y);
+            return alpha ? std::optional{opacity * *alpha} : std::nullopt;
+        }
+    }
+    if (const auto motion = output.motion_samples.find(key);
+        motion != output.motion_samples.end()) {
+        if (motion->second.stream && motion->second.stream->has_alpha_mask() &&
+            (!video_mask || (motion->second.stream->alpha_mask() &&
+                             motion->second.stream->alpha_mask()->handle == video_mask->handle))) {
+            const auto alpha = motion->second.stream->alpha_at(uv.x, uv.y);
+            return alpha ? std::optional{opacity * *alpha} : std::nullopt;
+        }
+        if (motion->second.texture && motion->second.texture->asset().handle == texture_handle) {
+            const auto alpha = coverage_alpha(&motion->second.texture->asset(), uv);
+            return alpha ? std::optional{opacity * *alpha} : std::nullopt;
+        }
+    }
+    if (const auto& video = sprite.resource.video_stream;
+        video && video->has_alpha_mask() &&
+        (!video_mask ||
+         (video->alpha_mask() && video->alpha_mask()->handle == video_mask->handle))) {
+        const auto alpha = video->alpha_at(uv.x, uv.y);
+        return alpha ? std::optional{opacity * *alpha} : std::nullopt;
+    }
+    if (video_mask)
+        return std::nullopt;
+    if (!texture_bound)
+        return opacity;
+    const auto* texture = displayed_texture(sprite);
+    if (!texture || texture->handle != texture_handle)
+        return std::nullopt;
+    const auto alpha = coverage_alpha(texture, uv);
+    return alpha ? std::optional{opacity * *alpha} : std::nullopt;
+}
+
 void StagePresentationBackend::set_input_sample(std::vector<RealizedStageOutput> outputs,
                                                 std::shared_ptr<const RealizedStageFrame> resources)
 {
@@ -1765,15 +1866,20 @@ std::span<const RealizedStageOutput> StagePresentationBackend::input_outputs() c
     return {};
 }
 
+const RealizedStageFrame* StagePresentationBackend::input_resource_frame() const noexcept
+{
+    const auto* live = frame();
+    return m_input_sample_generation == m_generation && m_input_sample_resources
+               ? m_input_sample_resources.get()
+           : live && live->direct_input_sample ? live->direct_input_sample.get()
+                                               : live;
+}
+
 std::optional<core::SpatialHitResult>
 StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
                                bool screen_consumed) const
 {
-    const auto* live = frame();
-    const auto* current = m_input_sample_generation == m_generation && m_input_sample_resources
-                              ? m_input_sample_resources.get()
-                          : live && live->direct_input_sample ? live->direct_input_sample.get()
-                                                              : live;
+    const auto* current = input_resource_frame();
     if (!current || screen_ui == core::LayoutInputMode::BlockGameplay ||
         screen_ui == core::LayoutInputMode::Modal ||
         (screen_ui == core::LayoutInputMode::Normal && screen_consumed))

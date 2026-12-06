@@ -40,6 +40,42 @@ using presentation::RuntimeLayoutMemorySource;
 using presentation::RuntimeLayoutProjectSource;
 using presentation::RuntimeMountedLayout;
 
+TEST_CASE("Room viewport raster coverage follows the admitted texture and draw opacity")
+{
+    RealizedStageFrame frame{};
+    const auto node = core::StageOccurrenceId::from_number(1);
+    const StageSpriteKey key{node, 0};
+    const core::StageMountKey mount{
+        core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+        core::StageMountSlotId::create("slot").value()};
+    const core::Visual visual{};
+    const core::CanvasSpriteDraw draw{node, 0, visual, {}, {}};
+    RealizedStageOutput output{
+        core::CanvasStageOutputFrame{mount, node, {0, 0, 100, 100}, false, {draw}, {}}};
+    QuadCommand command;
+    command.texture = Texture{42};
+    command.color.a = .5f;
+    output.batch.draw(command);
+    StageSpriteResource sprite{visual, {}};
+    assets::TextureAsset texture;
+    texture.handle = 42;
+    texture.alpha_coverage = assets::TextureAlphaCoverage{2, 1, 1, {}, {0, 255}};
+    sprite.displayed_texture = texture;
+    frame.sprites.emplace(key, std::move(sprite));
+    CHECK(sample_stage_draw_alpha(frame, output, key, {.25f, .5f}) == 0.f);
+    CHECK(sample_stage_draw_alpha(frame, output, key, {.75f, .5f}) == .5f);
+    // A sampled crop/scroll changes the visible source coordinate.
+    output.batch.clear();
+    command.uv = {.5f, 0, .5f, 1};
+    output.batch.draw(command);
+    CHECK(sample_stage_draw_alpha(frame, output, key, {.25f, .5f}) == .5f);
+    // Never apply old CPU coverage to a newly substituted texture.
+    output.batch.clear();
+    command.texture = Texture{43};
+    output.batch.draw(command);
+    CHECK_FALSE(sample_stage_draw_alpha(frame, output, key, {.25f, .5f}));
+}
+
 static_assert(!std::is_copy_constructible_v<LayoutRealizer>);
 static_assert(!std::is_copy_assignable_v<LayoutRealizer>);
 static_assert(!std::is_move_constructible_v<LayoutRealizer>);

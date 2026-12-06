@@ -20,6 +20,62 @@ import {
 } from '../../shared/project-schema/room-presentation-order';
 
 describe('Room placement commands', () => {
+  it('moves anchors and placements as one clamped undoable Room transaction', () => {
+    const project = createAuthoringProject();
+    const room = defaultRoomData('Foyer');
+    room.anchors = [{ id: 'focus', bounds: { x: 0.75, y: 0.25, width: 0.25, height: 0.25 } }];
+    room.placements = [
+      {
+        id: 'seat',
+        bounds: { x: 0.25, y: 0.25, width: 0.25, height: 0.25 },
+        presentation: { label: null, layout: null },
+      },
+    ];
+    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };
+    const state = createInitialCommandBusState(toJsonValue(project));
+    const move = {
+      type: 'room.translateSelection',
+      payload: {
+        roomId: 'foyer',
+        selection: [
+          { kind: 'anchor', id: 'focus' },
+          { kind: 'placement', id: 'seat' },
+        ],
+        delta: { x: 0.5, y: 0.25 },
+      },
+    };
+    const moved = executeCommand(state, move);
+    expect(moved.ok, JSON.stringify(moved.diagnostics)).toBe(true);
+    const result = (moved.document as typeof project).rooms.foyer!.data;
+    expect(result.anchors[0]?.bounds).toEqual({ x: 0.75, y: 0.5, width: 0.25, height: 0.25 });
+    expect(result.placements[0]?.bounds).toEqual({ x: 0.25, y: 0.5, width: 0.25, height: 0.25 });
+    expect(undoCommand(moved.state).document).toEqual(state.document);
+    const stale = executeCommand(state, {
+      ...move,
+      payload: {
+        ...move.payload,
+        selection: [...move.payload.selection, { kind: 'anchor', id: 'missing' }],
+      },
+    });
+    expect(stale.ok).toBe(false);
+    expect(stale.document).toBeUndefined();
+    const resized = executeCommand(moved.state, {
+      type: 'room.resizeSelection',
+      payload: {
+        roomId: 'foyer',
+        selection: { kind: 'anchor', id: 'focus' },
+        bounds: { x: 0.5, y: 0.25, width: 0.25, height: 0.5 },
+      },
+    });
+    expect(resized.ok).toBe(true);
+    expect((resized.document as typeof project).rooms.foyer!.data.anchors[0]?.bounds).toEqual({
+      x: 0.5,
+      y: 0.25,
+      width: 0.25,
+      height: 0.5,
+    });
+    expect(undoCommand(resized.state).document).toEqual(moved.document);
+  });
   it('uses remaining int32 append slots before rebalancing presentation order', () => {
     const room = defaultRoomData('Foyer');
     room.props = [

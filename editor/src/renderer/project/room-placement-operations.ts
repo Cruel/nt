@@ -31,6 +31,7 @@ import {
 
 export type RoomManipulationSelectionKind =
   | 'placement'
+  | 'anchor'
   | 'placement-layout'
   | 'interactable'
   | 'prop'
@@ -251,7 +252,14 @@ function translatedRoomSelectionData(
   );
   const selectedOccurrencesByPlacement = new Map<string, RoomManipulationSelection[]>();
   const selectedEnvironments = new Set<string>();
+  const selectedAnchors = new Set<string>();
   for (const item of selection) {
+    if (item.kind === 'anchor') {
+      if (!room.anchors.some((anchor) => anchor.id === item.id))
+        return { error: 'Selected Room anchor does not exist.' };
+      selectedAnchors.add(item.id);
+      continue;
+    }
     if (item.kind === 'environment') {
       if (!room.environments.some((environment) => environment.id === item.id))
         return { error: 'Selected Room environment does not exist.' };
@@ -285,6 +293,7 @@ function translatedRoomSelectionData(
       ...room.environments
         .filter((item) => selectedEnvironments.has(item.id))
         .map((item) => item.bounds),
+      ...room.anchors.filter((item) => selectedAnchors.has(item.id)).map((item) => item.bounds),
     ],
     requestedDelta,
   );
@@ -353,6 +362,18 @@ function translatedRoomSelectionData(
             }
           : item,
       ),
+      anchors: nextRoom.anchors.map((item) =>
+        selectedAnchors.has(item.id)
+          ? {
+              ...item,
+              bounds: {
+                ...item.bounds,
+                x: item.bounds.x + effectiveDelta.x,
+                y: item.bounds.y + effectiveDelta.y,
+              },
+            }
+          : item,
+      ),
     },
   };
 }
@@ -400,6 +421,19 @@ function resizedRoomSelectionData(
 ): RoomManipulationDataResult {
   if (!validBounds(bounds)) return { error: 'Room resize bounds are invalid.' };
 
+  if (selection.kind === 'anchor') {
+    const anchor = room.anchors.find((item) => item.id === selection.id);
+    if (!anchor) return { error: 'Selected Room anchor does not exist.' };
+    if (sameBounds(anchor.bounds, bounds)) return { room };
+    return {
+      room: {
+        ...room,
+        anchors: room.anchors.map((item) =>
+          item.id === selection.id ? { ...item, bounds } : item,
+        ),
+      },
+    };
+  }
   if (selection.kind === 'environment') {
     const environment = room.environments.find((item) => item.id === selection.id);
     if (!environment) return { error: 'Selected Room environment does not exist.' };
@@ -506,6 +540,7 @@ export function deleteRoomSelectionPatches(
   const deletedByPlacement = (placementId: string) => placementIds.has(placementId);
   const room: RoomData = {
     ...loaded.room,
+    anchors: loaded.room.anchors.filter((item) => !has('anchor', item.id)),
     placements: loaded.room.placements
       .filter((item) => !placementIds.has(item.id))
       .map((item) =>

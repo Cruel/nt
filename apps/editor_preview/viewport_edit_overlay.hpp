@@ -41,6 +41,11 @@ struct ViewportPickOutput {
     // Stage editing policy until its gizmo clipping is migrated together.
     bool world_miss_occludes = true;
     bool include_markers = true;
+    // Source UV; missing coverage is not known transparency.
+    std::function<std::optional<float>(core::StageOccurrenceId, std::size_t, Vec2)> alpha = {};
+    // Effective depth-write policy of the admitted World draw, including
+    // evaluated opacity changes. Absent means use its structural policy.
+    std::function<bool(core::StageOccurrenceId, std::size_t)> world_transparent = {};
 };
 
 [[nodiscard]] const core::MountedStageNode*
@@ -51,6 +56,24 @@ pick_viewport_node(const core::StageSnapshot& snapshot, std::span<const Viewport
 // node or a mounted external Stage is not a Room mutation target.
 [[nodiscard]] const core::MountedStageNode* room_authoring_node(const core::MountedStage& stage,
                                                                 core::StageOccurrenceId occurrence);
+
+struct RoomSemanticPick {
+    core::RoomAuthoringTarget target;
+    std::optional<core::RoomPlacementId> placement;
+    bool layout_placeholder = false;
+    bool operator==(const RoomSemanticPick&) const = default;
+};
+// Front-to-back semantic candidates. A zero-size rectangle represents a point.
+[[nodiscard]] std::vector<RoomSemanticPick> pick_room_semantics(const core::MountedStage& stage,
+                                                                const ViewportPickOutput& output,
+                                                                Rect selection);
+[[nodiscard]] std::optional<RoomSemanticPick>
+default_room_semantic_pick(std::span<const RoomSemanticPick> hits, bool exact);
+// Camera-projected pointer in normalized Room coordinates. Captured motion
+// may extend outside the viewport; clamping belongs to the Room transaction.
+[[nodiscard]] std::optional<Vec2>
+project_room_normalized_point(const core::CanvasStageOutputFrame& output, Vec2 point,
+                              bool captured = false);
 
 struct RoomMountPick {
     core::StageMountSlotId slot;

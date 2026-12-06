@@ -1597,16 +1597,120 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_room_viewport_pick(const char* project
     nlohmann::json result = nullptr;
     if (const auto point = EngineTooling::focused_stage_reference_point(*g_engine, {x, y})) {
         std::vector<ViewportPickOutput> outputs;
-        outputs.reserve(frame.outputs.size());
-        for (const auto& output : frame.outputs)
-            outputs.push_back({output.geometry, output.world ? &output.world->geometry : nullptr,
-                               static_cast<bool>(output.surface), false, false});
+        const auto realized_outputs = EngineTooling::focused_room_pick_outputs(*g_engine);
+        outputs.reserve(realized_outputs.size());
+        for (const auto& output : realized_outputs)
+            outputs.push_back(
+                {output.geometry, output.world ? &output.world->geometry : nullptr,
+                 static_cast<bool>(output.surface), false, false,
+                 [&frame, &output](auto node, auto attachment, Vec2 uv) {
+                     return sample_stage_draw_alpha(frame, output, {node, attachment}, uv);
+                 },
+                 [&output](auto node, auto attachment) {
+                     if (!output.world)
+                         return false;
+                     const auto& draws = output.world->geometry.draws;
+                     const auto draw = std::ranges::find_if(draws, [&](const auto& item) {
+                         return item.node == node && item.attachment_index == attachment;
+                     });
+                     const auto& commands =
+                         std::get<WorldMeshBatch>(output.world->pass.content).commands;
+                     const auto i = static_cast<std::size_t>(draw - draws.begin());
+                     return i < commands.size() && commands[i].transparent;
+                 }});
         if (const auto hit = pick_room_mount(*frame.snapshot, outputs,
                                              {0, 0, frame.viewport.width, frame.viewport.height},
                                              *point, room.value())) {
             result = {{"slotId", hit->slot.text()}, {"stageId", hit->stage.text()}};
             if (hit->composition)
                 result["compositionId"] = hit->composition->text();
+        }
+    }
+    result_json = result.dump();
+    return result_json.c_str();
+}
+
+EMSCRIPTEN_KEEPALIVE const char* noveltea_room_viewport_semantics(const char* project,
+                                                                  const char* record,
+                                                                  const char* revision, float x0,
+                                                                  float y0, float x1, float y1)
+{
+    if (!g_engine || !project || !record || !revision || !std::isfinite(x0) || !std::isfinite(y0) ||
+        !std::isfinite(x1) || !std::isfinite(y1))
+        return "";
+    const auto view = EngineTooling::focused_room_view(*g_engine);
+    if (!view || view->project_instance_id != project || view->record_id != record ||
+        view->revision != revision || !view->frame->snapshot)
+        return "";
+    const auto& frame = *view->frame;
+    if (frame.snapshot->stages.size() != 1 || !std::holds_alternative<core::ShellPresentationOwner>(
+                                                  frame.snapshot->stages.front().key.owner))
+        return "";
+    const auto& stage = frame.snapshot->stages.front();
+    const auto outputs = EngineTooling::focused_room_pick_outputs(*g_engine);
+    const auto output = std::ranges::find_if(outputs, [&](const auto& value) {
+        return !value.surface && !value.world && value.geometry.stage == stage.key;
+    });
+    if (output == outputs.end())
+        return "";
+    const auto start = EngineTooling::focused_stage_reference_point(*g_engine, {x0, y0});
+    const auto end = EngineTooling::focused_stage_reference_point(*g_engine, {x1, y1}, true);
+    nlohmann::json result = {{"candidates", nlohmann::json::array()},
+                             {"point", nullptr},
+                             {"delta", nullptr},
+                             {"defaultIndex", nullptr}};
+    if (start && end) {
+        const ViewportPickOutput pick{output->geometry,
+                                      nullptr,
+                                      false,
+                                      false,
+                                      true,
+                                      [&](auto node, auto attachment, Vec2 uv) {
+                                          return sample_stage_draw_alpha(frame, *output,
+                                                                         {node, attachment}, uv);
+                                      }};
+        const Rect selection{std::min(start->x, end->x), std::min(start->y, end->y),
+                             std::abs(start->x - end->x), std::abs(start->y - end->y)};
+        const auto hits = pick_room_semantics(stage, pick, selection);
+        if (const auto primary = default_room_semantic_pick(hits, false)) {
+            const auto index = std::ranges::find(hits, *primary);
+            if (index != hits.end())
+                result["defaultIndex"] = index - hits.begin();
+        }
+        for (const auto& hit : hits) {
+            const auto kind = std::visit(
+                [&](const auto& id) -> const char* {
+                    using T = std::decay_t<decltype(id)>;
+                    if constexpr (std::is_same_v<T, core::RoomPlacementId>)
+                        return hit.layout_placeholder ? "placement-layout" : "placement";
+                    else if constexpr (std::is_same_v<T, core::RoomAnchorId>)
+                        return "anchor";
+                    else if constexpr (std::is_same_v<T, core::RoomInteractableEntryId>)
+                        return "interactable";
+                    else if constexpr (std::is_same_v<T, core::RoomPropId>)
+                        return "prop";
+                    else if constexpr (std::is_same_v<T, core::RoomCastEntryId>)
+                        return "cast";
+                    else if constexpr (std::is_same_v<T, core::RoomEnvironmentId>)
+                        return "environment";
+                    else if constexpr (std::is_same_v<T, core::RoomOverlayId>)
+                        return "overlay";
+                    else
+                        return "hotspot";
+                },
+                hit.target);
+            nlohmann::json entry = {
+                {"kind", kind},
+                {"id", std::visit([](const auto& id) { return id.text(); }, hit.target)}};
+            if (hit.placement)
+                entry["placementId"] = hit.placement->text();
+            result["candidates"].push_back(std::move(entry));
+        }
+        const auto a = project_room_normalized_point(output->geometry, *start);
+        const auto b = project_room_normalized_point(output->geometry, *end, true);
+        if (a && b) {
+            result["point"] = {a->x, a->y};
+            result["delta"] = {b->x - a->x, b->y - a->y};
         }
     }
     result_json = result.dump();

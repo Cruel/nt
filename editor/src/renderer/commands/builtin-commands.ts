@@ -772,6 +772,7 @@ const roomSetPlacementBoundsSchema = z.object({
 const roomManipulationSelectionSchema = z.object({
   kind: z.enum([
     'placement',
+    'anchor',
     'placement-layout',
     'interactable',
     'prop',

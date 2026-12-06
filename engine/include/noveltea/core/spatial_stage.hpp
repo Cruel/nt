@@ -192,6 +192,7 @@ struct StageNode {
     // It is never an attachment or a gameplay draw.
     bool authoring_layout_placeholder = false;
     std::optional<RoomAuthoringTarget> room_authoring_target = std::nullopt;
+    std::optional<RoomPlacementId> room_authoring_placement = std::nullopt;
 };
 
 struct ViewportOutput {
@@ -272,6 +273,7 @@ struct MountedStageNode {
     bool authoring_layout_placeholder = false;
     std::map<std::string, CompositionTransformBinding> transform_bindings = {};
     std::optional<RoomAuthoringTarget> room_authoring_target = std::nullopt;
+    std::optional<RoomPlacementId> room_authoring_placement = std::nullopt;
     bool operator==(const MountedStageNode&) const = default;
 };
 

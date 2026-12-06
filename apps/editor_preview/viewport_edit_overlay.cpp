@@ -474,8 +474,33 @@ const core::MountedStageNode* pick_viewport_node(const core::StageSnapshot& snap
                     }
                     // Match LEQUAL and sequential draw order: the later draw wins exact ties.
                     if (intersection && intersection->distance <= nearest) {
-                        nearest = intersection->distance;
-                        hit = draw.node;
+                        bool visible = true;
+                        if (output->alpha && intersection->uv) {
+                            auto uv = *intersection->uv;
+                            if (const auto* visual = std::get_if<core::Visual>(&draw.attachment))
+                                uv = {visual->source_uv.x + uv.x * visual->source_uv.width,
+                                      visual->source_uv.y + uv.y * visual->source_uv.height};
+                            const auto alpha = output->alpha(draw.node, draw.attachment_index, uv);
+                            visible = !alpha || *alpha >= 1.f / 255.f;
+                        }
+                        if (output->alpha) {
+                            const bool transparent =
+                                output->world_transparent
+                                    ? output->world_transparent(draw.node, draw.attachment_index)
+                                    : draw.transparent;
+                            // Opaque geometry replaces both color and depth,
+                            // including zero-alpha fragments. Transparent
+                            // geometry blends in render order without depth writes.
+                            if (!transparent) {
+                                nearest = intersection->distance;
+                                hit.reset();
+                            }
+                            if (visible)
+                                hit = draw.node;
+                        } else {
+                            nearest = intersection->distance;
+                            hit = draw.node;
+                        }
                     }
                 }
         } else {
@@ -488,6 +513,16 @@ const core::MountedStageNode* pick_viewport_node(const core::StageSnapshot& snap
                     continue;
                 const auto p = core::transform_point(*inverse, {point.x, point.y, 0});
                 if (draw->visual.bounds.contains({p.x, p.y})) {
+                    const auto& bounds = draw->visual.bounds;
+                    const auto& uv = draw->visual.source_uv;
+                    if (output->alpha && bounds.width > 0 && bounds.height > 0) {
+                        const auto alpha =
+                            output->alpha(draw->node, draw->attachment_index,
+                                          {uv.x + (p.x - bounds.x) / bounds.width * uv.width,
+                                           uv.y + (p.y - bounds.y) / bounds.height * uv.height});
+                        if (alpha && *alpha < 1.f / 255.f)
+                            continue;
+                    }
                     hit = draw->node;
                     break;
                 }
@@ -556,6 +591,180 @@ std::optional<RoomMountPick> pick_room_mount(const core::StageSnapshot& snapshot
     if (const auto* source = std::get_if<core::CompositionId>(&node->authored.record))
         composition = *source;
     return RoomMountPick{stage->key.slot, stage->stage, std::move(composition)};
+}
+
+std::vector<RoomSemanticPick> pick_room_semantics(const core::MountedStage& stage,
+                                                  const ViewportPickOutput& output, Rect selection)
+{
+    if (output.surface || output.world || stage.key != output.canvas.stage ||
+        !std::holds_alternative<core::ShellPresentationOwner>(stage.key.owner) ||
+        !std::isfinite(selection.x) || !std::isfinite(selection.y) ||
+        !std::isfinite(selection.width) || !std::isfinite(selection.height) ||
+        selection.width < 0 || selection.height < 0)
+        return {};
+    const auto& canvas = output.canvas;
+    const auto left = std::max(selection.x, canvas.viewport.x);
+    const auto top = std::max(selection.y, canvas.viewport.y);
+    const auto right =
+        std::min(selection.x + selection.width, canvas.viewport.x + canvas.viewport.width);
+    const auto bottom =
+        std::min(selection.y + selection.height, canvas.viewport.y + canvas.viewport.height);
+    if (right < left || bottom < top)
+        return {};
+    const Rect clipped{left, top, right - left, bottom - top};
+    const bool point = selection.width == 0 && selection.height == 0;
+    std::vector<RoomSemanticPick> result;
+    const auto add = [&](RoomSemanticPick value) {
+        if (std::ranges::find(result, value) == result.end())
+            result.push_back(std::move(value));
+    };
+    const auto add_node = [&](const core::MountedStageNode& node, bool placeholder = false) {
+        if (node.room_authoring_target)
+            add({*node.room_authoring_target, node.room_authoring_placement, placeholder});
+    };
+    // Regions carry authored identity independently of gameplay eligibility.
+    // Inert Room Hotspots remain selectable even with admits_input=false.
+    std::vector<core::CanvasInputTarget> authoring_regions;
+    for (const auto& node : stage.nodes) {
+        const auto pose = std::ranges::find(canvas.evaluated_nodes, node.occurrence,
+                                            &core::EvaluatedStageNode::occurrence);
+        if (pose == canvas.evaluated_nodes.end() || !core::stage_node_visible(stage, node))
+            continue;
+        const auto view =
+            core::canvas_view_matrix(canvas.projection, canvas.camera_world, canvas.viewport,
+                                     node.canvas.zpos, node.canvas.zzoom);
+        if (!view)
+            continue;
+        for (const auto& attachment : node.attachments) {
+            const auto* region = std::get_if<core::InputRegion>(&attachment);
+            if (region && (region->room_authoring_hotspot ||
+                           (node.room_authoring_target &&
+                            std::holds_alternative<core::RoomInteractableEntryId>(
+                                *node.room_authoring_target))))
+                authoring_regions.push_back(
+                    {node.occurrence, *region, pose->transform.world, *view});
+        }
+    }
+    std::stable_sort(
+        authoring_regions.begin(), authoring_regions.end(),
+        [](const auto& a, const auto& b) { return a.region.input_order > b.region.input_order; });
+    for (const auto& target : authoring_regions) {
+        const auto* rect = std::get_if<Rect>(&target.region.shape);
+        if (!rect)
+            continue;
+        const auto matrix = core::multiply(target.view, target.world);
+        const auto outline = projected_rectangle(matrix, *rect);
+        if (!outline || !overlaps(*outline, clipped))
+            continue;
+        if (target.region.room_authoring_hotspot) {
+            add({*target.region.room_authoring_hotspot, std::nullopt, false});
+            continue;
+        }
+        const auto* owner = room_authoring_node(stage, target.node);
+        if (!owner ||
+            !std::holds_alternative<core::RoomInteractableEntryId>(*owner->room_authoring_target))
+            continue;
+        if (point && target.region.sample_visual_alpha) {
+            const auto inverse = core::inverse_affine(matrix);
+            if (!inverse || rect->width <= 0 || rect->height <= 0)
+                continue;
+            const auto p = core::transform_point(*inverse, {left, top, 0});
+            const auto& uv = target.region.source_uv;
+            const auto visual = std::ranges::find_if(
+                canvas.sprites.rbegin(), canvas.sprites.rend(),
+                [&](const auto& draw) { return draw.node == target.node && draw.visual.source; });
+            if (visual == canvas.sprites.rend())
+                continue;
+            const auto alpha =
+                output.alpha ? output.alpha(target.node, visual->attachment_index,
+                                            {uv.x + (p.x - rect->x) / rect->width * uv.width,
+                                             uv.y + (p.y - rect->y) / rect->height * uv.height})
+                             : std::nullopt;
+            if (!alpha || *alpha < target.region.alpha_threshold)
+                continue;
+        }
+        add_node(*owner);
+    }
+    for (auto draw = canvas.sprites.rbegin(); draw != canvas.sprites.rend(); ++draw) {
+        if (!draw->visual.base_visible || !overlaps(draw->corners, clipped))
+            continue;
+        const auto* owner = room_authoring_node(stage, draw->node);
+        if (!owner)
+            continue;
+        if (point && output.alpha) {
+            const auto inverse = core::inverse_affine(draw->projected);
+            const auto& bounds = draw->visual.bounds;
+            if (!inverse || bounds.width <= 0 || bounds.height <= 0)
+                continue;
+            const auto p = core::transform_point(*inverse, {left, top, 0});
+            const auto& uv = draw->visual.source_uv;
+            const auto alpha = output.alpha(draw->node, draw->attachment_index,
+                                            {uv.x + (p.x - bounds.x) / bounds.width * uv.width,
+                                             uv.y + (p.y - bounds.y) / bounds.height * uv.height});
+            if (alpha && *alpha < 1.f / 255.f)
+                continue;
+        }
+        add_node(*owner);
+    }
+    // Authoring markers are not gameplay draws. Include only the Room
+    // marker types, not arbitrary camera, mesh, or invisible sprite bounds.
+    for (auto node = stage.nodes.rbegin(); node != stage.nodes.rend(); ++node) {
+        if (!node->room_authoring_target || !node->canvas_bounds ||
+            !core::stage_node_visible(stage, *node))
+            continue;
+        const auto& target = *node->room_authoring_target;
+        if (!std::holds_alternative<core::RoomPlacementId>(target) &&
+            !std::holds_alternative<core::RoomAnchorId>(target))
+            continue;
+        const auto outline = project_canvas_bounds(canvas, *node, *node->canvas_bounds);
+        if (!outline || !overlaps(*outline, clipped))
+            continue;
+        if (node->authoring_layout_placeholder)
+            add({target, std::get<core::RoomPlacementId>(target), true});
+        add_node(*node);
+    }
+    // The ordinary Room selection targets the shared placement before its
+    // individual occupants, including a cast layer extending beyond it.
+    const auto direct = result;
+    for (const auto& hit : direct)
+        if (hit.placement)
+            add({*hit.placement, std::nullopt, false});
+    return result;
+}
+
+std::optional<RoomSemanticPick> default_room_semantic_pick(std::span<const RoomSemanticPick> hits,
+                                                           bool exact)
+{
+    if (hits.empty())
+        return std::nullopt;
+    if (exact)
+        return hits.front();
+    const auto first = std::ranges::find_if(
+        hits, [](const auto& hit) { return !std::holds_alternative<core::HotspotId>(hit.target); });
+    if (first == hits.end())
+        return hits.front();
+    if (first->placement)
+        return RoomSemanticPick{*first->placement, std::nullopt, false};
+    return *first;
+}
+
+std::optional<Vec2> project_room_normalized_point(const core::CanvasStageOutputFrame& output,
+                                                  Vec2 point, bool captured)
+{
+    if ((!captured && !output.viewport.contains(point)) || !std::isfinite(point.x) ||
+        !std::isfinite(point.y) || output.projection.reference_size.width <= 0 ||
+        output.projection.reference_size.height <= 0)
+        return std::nullopt;
+    const auto view =
+        core::canvas_view_matrix(output.projection, output.camera_world, output.viewport, 0, true);
+    const auto inverse = view ? core::inverse_affine(*view) : std::nullopt;
+    if (!inverse)
+        return std::nullopt;
+    const auto local = core::transform_point(*inverse, {point.x, point.y, 0});
+    if (!finite(local))
+        return std::nullopt;
+    return Vec2{local.x / output.projection.reference_size.width,
+                local.y / output.projection.reference_size.height};
 }
 
 core::StageViewOverride fit_canvas_workspace(core::Canvas2D projection)

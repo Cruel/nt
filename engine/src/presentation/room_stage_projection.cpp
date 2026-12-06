@@ -346,8 +346,11 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
             prop.plane, prop.order, prop.visible);
         node.canvas_bounds = canvas_rect(prop.bounds, size);
         if (room.bounded_geometry)
-            if (const auto* key = std::get_if<RoomPropPresentationKey>(&prop.key))
+            if (const auto* key = std::get_if<RoomPropPresentationKey>(&prop.key)) {
                 node.room_authoring_target = key->prop;
+                if (prop.placement)
+                    node.room_authoring_placement = prop.placement->placement_id;
+            }
         visual(node, image(prop.asset),
                material(catalog, prop.material, prop.material_parameters,
                         prop.material_texture_overrides),
@@ -361,8 +364,10 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
         const Rect bounds = canvas_rect(entry.bounds, size);
         node.canvas_bounds = bounds;
         if (room.bounded_geometry && entry.occurrence)
-            if (const auto* id = std::get_if<RoomInteractableEntryId>(&*entry.occurrence))
+            if (const auto* id = std::get_if<RoomInteractableEntryId>(&*entry.occurrence)) {
                 node.room_authoring_target = *id;
+                node.room_authoring_placement = entry.placement.placement_id;
+            }
         const auto* definition = catalog.interactable_presentation
                                      ? catalog.interactable_presentation(entry.interactable)
                                      : nullptr;
@@ -408,8 +413,11 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
             actor_id(authored_key(actor.key, room.origins ? &room.origins->actors : nullptr)),
             actor.plane, actor.order, actor.visible && actor.enabled);
         if (room.bounded_geometry)
-            if (const auto* key = std::get_if<RoomCastActorKey>(&actor.key))
+            if (const auto* key = std::get_if<RoomCastActorKey>(&actor.key)) {
                 node.room_authoring_target = key->entry;
+                if (actor.room_placement)
+                    node.room_authoring_placement = actor.room_placement->placement_id;
+            }
         float x = size.width * 0.5f, y = size.height;
         if (actor.room_bounds) {
             const auto bounds = canvas_rect(*actor.room_bounds, size);

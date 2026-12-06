@@ -1180,14 +1180,31 @@ optional Composition ID; a single click selects the mount, and double-click
 opens the owning record. A replacement publication revokes the lease until the
 renderer admits the new proof. Room picking never grants Stage transform or
 camera mutation authority. Empty transparent World outputs allow picking the
-earlier rendered geometry; textured alpha, animated coverage, Room-owned
-semantic hit priority, and composition-aware gizmo clipping remain pending.
+earlier rendered geometry. Room-owned semantic hit priority across explicit
+mounts and composition-aware gizmo clipping remain pending.
+
+Room slot picking now samples known raster coverage and evaluated draw
+opacity from the last admitted native input frame, including repeated mount
+occurrences. The Room manifest retains coverage for drawable raster images
+and animation frames; custom shader output, flattened surfaces, and arbitrary
+World mesh UV coverage are not inferred from source-image alpha. Unknown
+coverage remains conservative. This does not yet certify shared gizmo
+occlusion or GPU-exact shader alpha.
 
 Implicit Room lowering now carries typed Room authoring targets on projected
 placement, anchor, prop, cast, interactable, environment and overlay nodes, and
 passive Room Hotspot IDs on Regions (including inert drafts). The native
 authoring resolver walks projected child ancestry, not synthetic node names.
 These IDs are not gameplay input admission or an authored Stage transform grant.
+The native implicit Room semantic query returns ordered typed candidates for
+a point or marquee, the ordinary placement-first candidate, and normalized
+world pointer/delta via the evaluated Canvas lens. Projected cast layers retain
+the owning placement association even outside its rectangle. Passive inert
+Room Hotspots, anchors and placement Layout placeholders are candidates
+without admitting gameplay input. Anchor translation and resize use the Room
+CommandBus geometry operations (including the same clamped atomic group move
+as placements). The new query is not yet the active implicit Room gesture
+transport.
 The legacy Room Edit adapter remains until native semantic gestures and
 publication parity are certified.
 
