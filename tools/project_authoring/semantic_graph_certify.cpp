@@ -185,6 +185,78 @@ void benchmark_cached_graph(const std::filesystem::path& source, std::size_t cou
 int main(int argc, char** argv)
 {
     try {
+        if (argc == 3 && std::string_view(argv[1]) == "--focused-stage") {
+            Fixture fixture(argv[2]);
+            std::string error;
+            auto session = ProjectSession::open_editor(fixture.root, error);
+            require(session != nullptr, "Cannot open focused fixture: " + error);
+            const auto prepare = [&] {
+                return session->prepare_focused_working(session->working_revision(), "stage",
+                                                        "layered");
+            };
+            auto focused = prepare();
+            require(focused.accepted, "Focused Stage rejected: " + focused.error);
+            const auto project = Json::parse(focused.project_json);
+            std::string admitted_owners;
+            for (const auto& owner : focused.owners)
+                admitted_owners += " " + owner;
+            require(focused.graph_generation.has_value() &&
+                        focused.owners.contains("stages/layered") &&
+                        focused.owners.contains("compositions/layers") &&
+                        focused.owners.contains("compositions/tile") &&
+                        focused.owners.contains("materials/tint") &&
+                        focused.owners.contains("assets/red") &&
+                        !focused.owners.contains("stages/layered-pan") &&
+                        !focused.owners.contains("rooms/hall"),
+                    "Focused closure omitted a dependency or included an unrelated owner:" +
+                        admitted_owners);
+            std::ifstream image(fixture.root / "assets/images/red.png", std::ios::binary);
+            const std::string image_bytes{std::istreambuf_iterator<char>(image),
+                                          std::istreambuf_iterator<char>()};
+            require(project.at("stages").size() == 1 && project.at("compositions").size() == 2 &&
+                        focused.source_revisions.at("assets/images/red.png") ==
+                            noveltea::authoring::exact_source_revision(image_bytes) &&
+                        focused.source_revisions.contains("shaders/tint.fs.sc") &&
+                        focused.source_revisions.contains("records/rooms/hall.yaml") &&
+                        !focused.source_revisions.contains("records/stages/layered-pan.yaml"),
+                    "Focused closure did not pin exact physical sources.");
+            const auto revision = session->working_revision();
+            require(session
+                        ->patch(revision, {{RoomPatch::Operation::Replace, "/stages/layered/label",
+                                            R"("Working Stage")"}})
+                        .accepted,
+                    "Cannot edit focused Stage.");
+            require(!session->prepare_focused_working(revision, "stage", "layered").accepted,
+                    "Stale focused preparation must fail.");
+            focused = prepare();
+            require(focused.accepted &&
+                        Json::parse(focused.project_json).at("stages").at("layered").at("label") ==
+                            "Working Stage",
+                    "Focused preparation lost working edits: " + focused.error);
+            session.reset();
+            std::ofstream(fixture.root / "records/stages/layered-pan.yaml", std::ios::trunc)
+                << "broken: [\n";
+            session = ProjectSession::open_editor(fixture.root, error);
+            require(session != nullptr, "Cannot open scoped-invalid fixture: " + error);
+            focused = prepare();
+            require(focused.accepted,
+                    "Unrelated malformed Stage blocked focused root: " + focused.error);
+            session.reset();
+            std::filesystem::remove(fixture.root / "assets/images/red.png");
+            session = ProjectSession::open_editor(fixture.root, error);
+            require(session != nullptr, "Cannot open missing Asset fixture: " + error);
+            require(!prepare().accepted, "Missing mandatory image must fail focused admission.");
+            std::filesystem::copy_file(std::filesystem::path(argv[2]) / "assets/images/red.png",
+                                       fixture.root / "assets/images/red.png");
+            session.reset();
+            std::ofstream(fixture.root / "records/compositions/tile.yaml", std::ios::trunc)
+                << "broken: [\n";
+            session = ProjectSession::open_editor(fixture.root, error);
+            require(session != nullptr, "Cannot open invalid dependency fixture: " + error);
+            require(!prepare().accepted, "Malformed mandatory Composition must fail admission.");
+            std::cout << "Focused Stage source closure certification passed.\n";
+            return 0;
+        }
         if (argc == 4 && std::string_view(argv[1]) == "--benchmark") {
             benchmark_cached_graph(argv[2], std::stoull(argv[3]));
             return 0;

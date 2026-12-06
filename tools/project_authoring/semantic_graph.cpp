@@ -2535,6 +2535,281 @@ ProjectSession::GraphProof ProjectSession::semantic_graph_proof(std::uint64_t ex
     }
 }
 
+ProjectSession::FocusedWorkingPreparation
+ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::string_view subject,
+                                        std::string_view id)
+{
+    FocusedWorkingPreparation result;
+    result.working_revision = working_revision_;
+    try {
+        // Slice 1 admits Stage roots only. Other subjects must choose their own
+        // root policy, rather than silently borrowing Stage semantics.
+        if (subject != "stage" || id.empty())
+            throw std::runtime_error("Unsupported focused Project subject or empty ID.");
+        const auto proof = semantic_graph_proof(expected_revision);
+        if (!proof.generation)
+            throw std::runtime_error("Cannot establish focused Project graph generation.");
+        result.graph_generation = proof.generation;
+        const auto& graph = *semantic_graph_;
+        const auto physical = source_authority_->scoped_revisions();
+        if (!physical)
+            throw std::runtime_error("Cannot establish focused Project source authority.");
+        const auto owner_of = [](const Json& key) -> std::string {
+            const auto kind = member_string(key, "kind");
+            if (kind == "record")
+                return member_string(key, "collection") + "/" + member_string(key, "id");
+            if (kind == "nested")
+                return member_string(key, "ownerCollection") + "/" + member_string(key, "ownerId");
+            if (kind == "trait-definition")
+                return "traits";
+            return {};
+        };
+        const auto record_pointer = [](const std::string& owner) {
+            const auto split = owner.find('/');
+            return split == owner.npos ? "/" + owner
+                                       : "/" + owner.substr(0, split) + "/" +
+                                             escape_pointer(owner.substr(split + 1));
+        };
+        const auto within = [](std::string_view path, std::string_view prefix) {
+            return path == prefix || (path.starts_with(prefix) && path.size() > prefix.size() &&
+                                      path[prefix.size()] == '/');
+        };
+        const auto root_key = record_key("stages", id).to_string();
+        if (!graph.nodes.contains(root_key))
+            throw std::runtime_error("Focused Stage does not exist: " + std::string(id));
+        // Traverse existing semantic edges by owner, including nested nodes.
+        // Project text settings are an explicit static presentation root;
+        // entrypoint, gameplay bootstrap and unrelated shell Layouts are not.
+        result.owners.insert("stages/" + std::string(id));
+        std::map<std::string, std::vector<const Json*>> outgoing;
+        std::vector<const Json*> settings_edges;
+        for (const auto& [_, edge] : graph.edges) {
+            const auto owner = owner_of(edge.at("source"));
+            if (!owner.empty())
+                outgoing[owner].push_back(&edge);
+            else if (within(member_string(edge, "sourcePath"), "/settings/text"))
+                settings_edges.push_back(&edge);
+        }
+        std::vector<std::string> pending(result.owners.begin(), result.owners.end());
+        std::set<std::string> identity_owners;
+        const auto admit_edge = [&](const Json& edge) {
+            const auto& target = edge.at("target");
+            if (!graph.nodes.contains(target.to_string()))
+                throw std::runtime_error("Missing focused dependency: " +
+                                         member_string(edge, "targetPath"));
+            const auto owner = owner_of(target);
+            // Static Stage previews never dispatch Input Regions. The target
+            // identity must exist, but its Room's exits, mounts, and gameplay
+            // references do not become part of the presentation closure.
+            if (owner.starts_with("rooms/") &&
+                member_string(edge, "sourcePath").find("/inputRegion/target") !=
+                    std::string::npos) {
+                identity_owners.insert(owner);
+                return;
+            }
+            if (!owner.empty() && result.owners.insert(owner).second)
+                pending.push_back(owner);
+        };
+        for (const auto* edge : settings_edges)
+            admit_edge(*edge);
+        for (std::size_t i = 0; i < pending.size(); ++i) {
+            if (const auto found = outgoing.find(pending[i]); found != outgoing.end())
+                for (const auto* edge : found->second)
+                    admit_edge(*edge);
+        }
+
+        std::set<std::string> paths{"project.yaml"};
+        const auto manifest = source_->snapshot();
+        if (!manifest.valid || manifest.normalized_json.empty())
+            throw std::runtime_error("Focused Project manifest is invalid.");
+        auto project = Json::parse(manifest.normalized_json);
+        project.erase("schemaVersion");
+        project.insert_or_assign("schema", "noveltea.authoring.project");
+        if (!project.contains("prefetchHints"))
+            project.insert_or_assign("prefetchHints", Json::object());
+        // Whole-Project validation can stop at an unrelated malformed owner
+        // before constructing its localization cache. Obtain the effective
+        // catalog independently under the same observed source generation.
+        std::optional<ValidationResult> focused_localization;
+        if (!localization_cache_ || localization_cache_->effective_json.empty()) {
+            ScopedVerifiedProjectSources observed(*source_authority_);
+            focused_localization = validate_working_localization();
+        }
+        const auto& localization =
+            focused_localization ? *focused_localization : *localization_cache_;
+        if (localization.effective_json.empty())
+            throw std::runtime_error("Focused Project localization is unavailable.");
+        project.insert_or_assign("localization", Json::parse(localization.effective_json));
+        const auto pin_record = [&](const std::string& owner) -> RoomSessionSnapshot {
+            if (deleted_records_.contains(owner))
+                throw std::runtime_error("Focused dependency was deleted: " + owner);
+            if (const auto working = records_.find(owner); working != records_.end())
+                return working->second->snapshot();
+            if (const auto saved = validation_records_.find(owner);
+                saved != validation_records_.end())
+                return saved->second->snapshot();
+            throw std::runtime_error("Focused dependency has no admitted source: " + owner);
+        };
+        for (const auto& owner : identity_owners) {
+            if (result.owners.contains(owner))
+                continue;
+            const auto state = pin_record(owner);
+            if (!state.valid || state.normalized_json.empty() || !state.conflicting_paths.empty())
+                throw std::runtime_error("Invalid focused target identity: " + owner);
+            paths.insert("records/" + owner + ".yaml");
+        }
+        for (const auto& owner : result.owners) {
+            const auto state = pin_record(owner);
+            if (!state.valid || state.normalized_json.empty() || !state.conflicting_paths.empty())
+                throw std::runtime_error("Invalid focused dependency: " + owner);
+            if (owner == "traits") {
+                project.insert_or_assign("traits", Json::parse(state.normalized_json));
+                paths.insert("traits.yaml");
+                continue;
+            }
+            const auto split = owner.find('/');
+            const auto family = owner.substr(0, split);
+            const auto record_id = owner.substr(split + 1);
+            auto record = Json::parse(state.normalized_json);
+            if (family == "layouts") {
+                const auto prefix = "records/layouts/" + record_id + "/layout.";
+                paths.insert(prefix + "yaml");
+                for (const auto* channel : {"rml", "rcss", "lua"}) {
+                    const auto path = prefix + channel;
+                    if (const auto overlay = text_source_overlays_.find(path);
+                        overlay != text_source_overlays_.end()) {
+                        auto& selector = record["data"][channel];
+                        if (selector.at("sourceMode") == "inline")
+                            selector.insert_or_assign("sourceText", overlay->second);
+                        paths.insert(path);
+                    }
+                }
+            } else {
+                paths.insert("records/" + owner + ".yaml");
+            }
+            if (!project.contains(family))
+                project.insert_or_assign(family, Json::object());
+            project[family].insert_or_assign(record_id, std::move(record));
+        }
+        // Physical dependencies are already attributed by the graph's source
+        // ownership table. Include localization inputs and the shader include
+        // inventory when Materials are admitted (the shader compiler owns
+        // further include resolution).
+        const bool uses_materials =
+            std::any_of(result.owners.begin(), result.owners.end(),
+                        [](const auto& owner) { return owner.starts_with("materials/"); });
+        for (const auto& [path, _] : *physical)
+            if (path.starts_with("i18n/") || (uses_materials && path.starts_with("shaders/")))
+                paths.insert(path);
+        std::set<std::string> required_paths;
+        // materialize_body refreshes only the serialized index, not the graph
+        // generation. Its source ownership table includes file-backed Assets.
+        semantic_graph_->materialize_body();
+        for (const auto& entry : graph.body.at("sourceOwners").object_range()) {
+            if (std::string_view(entry.key()).starts_with("inline/"))
+                continue;
+            for (const auto& owner_path : entry.value().array_range())
+                for (const auto& owner : result.owners)
+                    if (owner_path.as<std::string>() == record_pointer(owner)) {
+                        paths.insert(entry.key());
+                        if (owner.starts_with("assets/") || owner.starts_with("scripts/"))
+                            required_paths.insert(entry.key());
+                    }
+        }
+        for (const auto& [path, owners] : text_source_owners_)
+            for (const auto& owner : owners)
+                if (result.owners.contains(owner) && !path.starts_with("inline/"))
+                    paths.insert(path);
+        for (const auto& incomplete : proof.incomplete_owners) {
+            if (incomplete == "project" || result.owners.contains(incomplete) ||
+                identity_owners.contains(incomplete) || paths.contains(incomplete))
+                throw std::runtime_error("Incomplete focused dependency: " + incomplete);
+            if (const auto found = text_source_owners_.find(incomplete);
+                found != text_source_owners_.end())
+                for (const auto& owner : found->second)
+                    if (result.owners.contains(owner))
+                        throw std::runtime_error("Incomplete focused text source: " + incomplete);
+        }
+        const auto in_scope = [&](const Diagnostic& diagnostic) {
+            if (paths.contains(diagnostic.source_path) || paths.contains(diagnostic.path) ||
+                within(diagnostic.path, "/settings/text") ||
+                within(diagnostic.path, "/settings/display") ||
+                within(diagnostic.path, "/settings/accessibility"))
+                return true;
+            for (const auto& owner : result.owners)
+                if (within(diagnostic.path, record_pointer(owner)))
+                    return true;
+            return false;
+        };
+        if (validation_snapshot_)
+            for (const auto& diagnostic : validation_snapshot_->diagnostics)
+                if (in_scope(diagnostic))
+                    result.diagnostics.push_back(diagnostic);
+        if (focused_localization)
+            for (const auto& diagnostic : focused_localization->diagnostics)
+                if (in_scope(diagnostic))
+                    result.diagnostics.push_back(diagnostic);
+        for (const auto& [encoded, _] : graph.diagnostic_counts) {
+            const auto issue = Json::parse(encoded);
+            Diagnostic diagnostic{.path = member_string(issue, "path"),
+                                  .code = member_string(issue, "code"),
+                                  .message = member_string(issue, "message"),
+                                  .severity = member_string(issue, "severity")};
+            if (in_scope(diagnostic))
+                result.diagnostics.push_back(std::move(diagnostic));
+        }
+        if (std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
+                        [](const auto& d) { return d.severity == "error"; }))
+            throw std::runtime_error("Focused Project closure has validation errors.");
+
+        for (const auto& path : paths) {
+            if (const auto overlay = text_source_overlays_.find(path);
+                overlay != text_source_overlays_.end())
+                result.text_overlays.emplace(*overlay);
+            if (const auto overlay = shader_overlays_.find(path); overlay != shader_overlays_.end())
+                result.shader_overlays.emplace(*overlay);
+            const auto found = physical->find(path);
+            const auto& graph_revisions = graph.body.at("sourceRevisions");
+            const auto revision = found != physical->end() ? found->second
+                                  : graph_revisions.contains(path)
+                                      ? graph_revisions.at(path).as<std::string>()
+                                      : std::string("absent");
+            if (revision == "absent") {
+                // A new unsaved record or companion may have no saved bytes.
+                // Missing file-backed Assets and Scripts are never optional.
+                if (required_paths.contains(path) && !result.text_overlays.contains(path))
+                    throw std::runtime_error("Missing focused physical dependency: " + path);
+                if (std::filesystem::exists(root_ / path) ||
+                    std::filesystem::is_symlink(root_ / path))
+                    throw std::runtime_error("Unproven focused physical source: " + path);
+                result.source_revisions.emplace(path, "absent");
+                continue;
+            }
+            if (revision.starts_with("physical:")) {
+                const auto file = root_ / path;
+                if (std::filesystem::file_size(file) > 128U * 1024U * 1024U)
+                    throw std::runtime_error("Focused source exceeds resource limit: " + path);
+                result.source_revisions.emplace(
+                    path, exact_source_revision(read_contained_source(root_, path)));
+            } else {
+                result.source_revisions.emplace(path, revision);
+            }
+        }
+        const auto observed = observe_sources();
+        if (observed.full_rescan || (!observed.authoritative && !observed.scoped_authority) ||
+            !observed.delta_revisions.empty() || working_revision_ != expected_revision ||
+            source_authority_->scoped_revisions() != physical ||
+            semantic_graph_proof(expected_revision).generation != proof.generation)
+            throw std::runtime_error("Focused Project source revision changed during preparation.");
+        result.project_json = project.to_string();
+        result.accepted = true;
+    } catch (const std::exception& error) {
+        result.error = error.what();
+        result.project_json.clear();
+    }
+    return result;
+}
+
 bool ProjectSession::advance_semantic_graph_records(const std::set<std::string>& affected,
                                                     bool external)
 {

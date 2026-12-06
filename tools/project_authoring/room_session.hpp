@@ -417,6 +417,25 @@ public:
         std::vector<std::string> incomplete_owners;
     };
     GraphProof semantic_graph_proof(std::uint64_t expected_revision);
+    // Detached, scoped source projection for host focused preparation. Unlike
+    // complete working admission, unrelated invalid owners are not a gate.
+    // The host must re-prove this generation and exact physical revisions
+    // before publishing a render derived from it.
+    struct FocusedWorkingPreparation {
+        bool accepted = false;
+        std::string error;
+        std::uint64_t working_revision = 0;
+        std::optional<std::uint64_t> graph_generation;
+        std::set<std::string> owners;
+        std::string project_json;
+        std::map<std::string, std::string> source_revisions;
+        std::map<std::string, std::string> text_overlays;
+        std::map<std::string, std::string> shader_overlays;
+        std::vector<Diagnostic> diagnostics;
+    };
+    FocusedWorkingPreparation prepare_focused_working(std::uint64_t expected_revision,
+                                                      std::string_view subject,
+                                                      std::string_view id);
     RoomSessionResult publish_material_compiler_result(std::uint64_t revision,
                                                        std::string_view material_id,
                                                        std::string_view native_tool_result_json);
