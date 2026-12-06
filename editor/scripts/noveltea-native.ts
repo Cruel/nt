@@ -16,10 +16,19 @@ function requireInstalledNativeCli(): string {
   ) as Record<string, unknown>;
   const sha256 = (file: string) =>
     `sha256:${createHash('sha256').update(readFileSync(file)).digest('hex')}`;
+  const worker = path.join(
+    path.dirname(executable),
+    path.extname(executable).toLowerCase() === '.exe'
+      ? 'noveltea-engine-worker.exe'
+      : 'noveltea-engine-worker',
+  );
   if (
-    proof.contract !== 'noveltea.native-cli-production-build.v2' ||
+    proof.contract !== 'noveltea.native-cli-production-build.v3' ||
     proof.runtime !== 'direct-cxx' ||
-    proof.executableSha256 !== sha256(executable)
+    Object.keys(proof).sort().join(',') !==
+      'contract,engineWorkerSha256,executableSha256,runtime' ||
+    proof.executableSha256 !== sha256(executable) ||
+    proof.engineWorkerSha256 !== sha256(worker)
   )
     throw new Error('Native CLI does not match its installed C++ binary provenance.');
   return executable;

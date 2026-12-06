@@ -190,7 +190,7 @@ jobs:
       - name: Recheck PE imports and static-runtime distribution contract
         shell: pwsh
         run: |
-          foreach ($exe in @("build/cli/windows/noveltea.exe", "build/cli/windows/noveltea-ui-test-runner.exe")) {
+          foreach ($exe in @("build/cli/windows/noveltea.exe", "build/cli/windows/noveltea-engine-worker.exe")) {
             $imports = & objdump -p $exe
             if ($LASTEXITCODE -ne 0) { throw "Cannot inspect Windows PE imports: $exe" }
             $unsafe = @($imports | Select-String -Pattern 'DLL Name: (libgcc_s_.*|libstdc\+\+-6|libwinpthread-1)\.dll' -CaseSensitive:$false)
@@ -424,7 +424,7 @@ jobs:
       - name: Export and launch real Linux portable and AppImage players with native C++ CLI
         if: matrix.platform == 'linux'
         env:
-          NOVELTEA_LICENSE_VIEWER_RUNNER: ${{ github.workspace }}/build/cli/linux/noveltea-ui-test-runner
+          NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}/build/cli/linux/noveltea-engine-worker
           NOVELTEA_LINUX_APPIMAGE_TOOL: ${{ runner.temp }}/appimagetool.AppImage
           APPIMAGE_EXTRACT_AND_RUN: '1'
           NOVELTEA_PLAYER_HEADLESS_ERRORS: '1'
@@ -451,7 +451,7 @@ jobs:
           NOVELTEA_NATIVE_SMOKE_EVIDENCE_OUTPUT: ${{ github.workspace }}\dist\noveltea-native-smoke-windows-x64-${{ matrix.variant }}.json
           NOVELTEA_PLAYER_HEADLESS_ERRORS: "1"
           NOVELTEA_NATIVE_TOOL_BRIDGE: ${{ github.workspace }}\build\${{ matrix.preset }}\tools\editor_tool\noveltea-tooling-bridge.exe
-          NOVELTEA_LICENSE_VIEWER_RUNNER: ${{ github.workspace }}\build\cli\windows\noveltea-ui-test-runner.exe
+          NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}\build\cli\windows\noveltea-engine-worker.exe
         run: pnpm exec vp test run src/renderer/test/platform-staging-service.test.ts src/renderer/test/platform-export-acceptance-fixture.test.ts
 
       - name: Install pinned software OpenGL for Windows player launch
@@ -463,7 +463,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         env:
-          NOVELTEA_LICENSE_VIEWER_RUNNER: ${{ github.workspace }}/build/cli/windows/noveltea-ui-test-runner.exe
+          NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}/build/cli/windows/noveltea-engine-worker.exe
           NOVELTEA_CANONICAL_EVIDENCE_OUTPUT: ${{ github.workspace }}/dist/canonical-windows-${{ matrix.variant }}-fixture-evidence.json
         run: |
           python tests/native_cli/windows_release_smoke.py `
@@ -477,7 +477,7 @@ jobs:
         if: matrix.platform == 'linux'
         working-directory: editor
         env:
-          NOVELTEA_LICENSE_VIEWER_RUNNER: ${{ github.workspace }}/build/cli/linux/noveltea-ui-test-runner
+          NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}/build/cli/linux/noveltea-engine-worker
           APPIMAGE_EXTRACT_AND_RUN: 1
           NOVELTEA_LINUX_TEMPLATE_ARCHIVE: ${{ github.workspace }}/dist/noveltea-player-template-${{ env.RELEASE_TAG }}-linux-x64-${{ matrix.variant }}.tar.gz
           NOVELTEA_LINUX_RUNTIME_PACKAGE: ${{ github.workspace }}/build/${{ matrix.preset }}/runtime-assets/project/projects/runtime_presentation_package.ntpkg
@@ -619,14 +619,14 @@ jobs:
           test -f dist/noveltea-dependency-audit-macos-arm64-${{ matrix.variant }}.json
           test -f build/cli/macos/noveltea
           test -f build/cli/macos-native/noveltea
-          test -f build/cli/macos-native/noveltea-ui-test-runner
+          test -f build/cli/macos-native/noveltea-engine-worker
           test -f build/cli/macos-native/assets/system/fonts/LiberationSans.ttf
-          chmod +x build/cli/macos/noveltea build/cli/macos/noveltea-ui-test-runner
-          chmod +x build/cli/macos-native/noveltea build/cli/macos-native/noveltea-ui-test-runner
+          chmod +x build/cli/macos/noveltea build/cli/macos/noveltea-engine-worker
+          chmod +x build/cli/macos-native/noveltea build/cli/macos-native/noveltea-engine-worker
       - name: Finalize and launch macOS app bundle export
         working-directory: editor
         env:
-          NOVELTEA_LICENSE_VIEWER_RUNNER: ${{ github.workspace }}/build/cli/macos-native/noveltea-ui-test-runner
+          NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}/build/cli/macos-native/noveltea-engine-worker
           NOVELTEA_MACOS_TEMPLATE_ARCHIVE: ${{ github.workspace }}/dist/noveltea-player-template-${{ env.RELEASE_TAG }}-macos-arm64-${{ matrix.variant }}.tar.gz
           NOVELTEA_MACOS_RUNTIME_PACKAGE: ${{ github.workspace }}/build/${{ matrix.preset }}/runtime-assets/project/projects/runtime_presentation_package.ntpkg
           NOVELTEA_CANONICAL_EXPORT_TARGET: macos
@@ -640,7 +640,7 @@ jobs:
       - name: Certify native C++ macOS exporter with release template and actual app launch
         shell: bash
         env:
-          NOVELTEA_LICENSE_VIEWER_RUNNER: ${{ github.workspace }}/build/cli/macos-native/noveltea-ui-test-runner
+          NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}/build/cli/macos-native/noveltea-engine-worker
           NOVELTEA_CANONICAL_EVIDENCE_OUTPUT: ${{ github.workspace }}/dist/canonical-macos-fixture-evidence.json
         run: |
           set -euo pipefail
@@ -775,7 +775,7 @@ jobs:
           path: build/cli/linux
 
       - name: Make NovelTea host CLI executable
-        run: chmod +x build/cli/linux/noveltea build/cli/linux/noveltea-ui-test-runner
+        run: chmod +x build/cli/linux/noveltea build/cli/linux/noveltea-engine-worker
 
       - name: Download direct native C++ platform export CLI
         uses: actions/download-artifact@v7
@@ -791,7 +791,7 @@ jobs:
 
       - name: Certify native CLI Web publication with real release templates
         env:
-          NOVELTEA_LICENSE_VIEWER_RUNNER: ${{ github.workspace }}/build/cli/linux/noveltea-ui-test-runner
+          NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}/build/cli/linux/noveltea-engine-worker
         run: |
           threads_archive=$(find dist -maxdepth 1 -name 'noveltea-player-template-*-web-wasm32-threads-release.zip' -print -quit)
           single_archive=$(find dist -maxdepth 1 -name 'noveltea-player-template-*-web-wasm32-release.zip' -print -quit)
@@ -856,7 +856,7 @@ jobs:
 
       - name: Canonical Web developer-template export coverage
         env:
-          NOVELTEA_LICENSE_VIEWER_RUNNER: ${{ github.workspace }}/build/cli/linux/noveltea-ui-test-runner
+          NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}/build/cli/linux/noveltea-engine-worker
           NOVELTEA_CANONICAL_BUILD_FLAVOR: release
           NOVELTEA_CANONICAL_PLAYER_VARIANT: devtools
           NOVELTEA_CANONICAL_EXPORT_TARGET: web
@@ -999,7 +999,7 @@ jobs:
         run: |
           chmod +x \
             build/release-examples-toolchain/noveltea \
-            build/release-examples-toolchain/noveltea-ui-test-runner \
+            build/release-examples-toolchain/noveltea-engine-worker \
             build/release-examples-toolchain/tools/ffmpeg/bin/ffmpeg
           player_template="build/release-examples-toolchain/player/noveltea-player-template-${RELEASE_TAG}-web-wasm32-threads-release.zip"
           player_descriptor="build/release-examples-toolchain/player/web-wasm32-threads-release.template.json"
@@ -1153,7 +1153,7 @@ jobs:
           path: build/cli/linux
 
       - name: Make NovelTea host CLI executable
-        run: chmod +x build/cli/linux/noveltea build/cli/linux/noveltea-ui-test-runner
+        run: chmod +x build/cli/linux/noveltea build/cli/linux/noveltea-engine-worker
 
       - name: Download direct native C++ Android export CLI
         uses: actions/download-artifact@v7

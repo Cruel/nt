@@ -1062,28 +1062,23 @@ std::optional<std::filesystem::path> current_executable_directory()
 #endif
 }
 
-std::optional<std::filesystem::path> ui_test_runner_path()
+std::optional<std::filesystem::path> engine_worker_path()
 {
-    if (const char* override_path = std::getenv("NOVELTEA_UI_TEST_RUNNER");
+    if (const char* override_path = std::getenv("NOVELTEA_ENGINE_WORKER");
         override_path != nullptr && *override_path != '\0') {
         const std::filesystem::path candidate(override_path);
-        if (std::filesystem::exists(candidate))
-            return candidate;
+        return std::filesystem::is_regular_file(candidate) ? std::optional{candidate}
+                                                           : std::nullopt;
     }
     if (const auto directory = current_executable_directory()) {
 #if defined(_WIN32)
-        const auto candidate = *directory / "noveltea-ui-test-runner.exe";
+        const auto candidate = *directory / "noveltea-engine-worker.exe";
 #else
-        const auto candidate = *directory / "noveltea-ui-test-runner";
+        const auto candidate = *directory / "noveltea-engine-worker";
 #endif
-        if (std::filesystem::exists(candidate))
+        if (std::filesystem::is_regular_file(candidate))
             return candidate;
     }
-#ifdef NOVELTEA_UI_TEST_RUNNER_PATH
-    const std::filesystem::path configured(NOVELTEA_UI_TEST_RUNNER_PATH);
-    if (std::filesystem::exists(configured))
-        return configured;
-#endif
     return std::nullopt;
 }
 
@@ -1223,7 +1218,7 @@ UiTestRunnerProcessResult run_ui_test_runner_process(const std::filesystem::path
 
 nlohmann::json run_external_ui_playback(const nlohmann::json& request)
 {
-    const auto runner = ui_test_runner_path();
+    const auto runner = engine_worker_path();
     if (!runner)
         return fail("Runtime UI Test runner is unavailable.");
 

@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 using System.Collections.Generic;
 using System.Web.Script.Serialization;
 
-// A diagnostic-only executable adapter for NOVELTEA_UI_TEST_RUNNER. Never packaged.
+// A diagnostic-only executable adapter for NOVELTEA_ENGINE_WORKER. Never packaged.
 internal static class WindowsUiRunnerProxy
 {
     private static string Required(string name)

@@ -142,14 +142,14 @@ jobs:
           Write-Output 'Building the release GNU CLI; detailed build output goes to the artifact.'
           pnpm -C editor run noveltea:build *> "$env:NT_DIAGNOSTIC_ROOT/setup/build.log"
           if ($LASTEXITCODE -ne 0) { throw 'CLI build failed; see artifact.' }
-          $runner = 'build/windows-cli-gnu/tools/editor_tool/noveltea-ui-test-runner.exe'
+          $runner = 'build/windows-cli-gnu/tools/editor_tool/noveltea-engine-worker.exe'
           objdump -h $runner | Set-Content "$env:NT_DIAGNOSTIC_ROOT/setup/runner-sections.txt"
           if ($LASTEXITCODE -ne 0 -or !(Select-String -Path "$env:NT_DIAGNOSTIC_ROOT/setup/runner-sections.txt" -SimpleMatch '.debug_info')) {
             throw 'The unstripped runner is missing DWARF debug information.'
           }
           objdump -p $runner | Set-Content "$env:NT_DIAGNOSTIC_ROOT/setup/runner-pe.txt"
           # Execute the debug-info copy so debugger stacks resolve; the artifact keeps this exact binary.
-          Copy-Item $runner 'build/cli/windows/noveltea-ui-test-runner.exe' -Force
+          Copy-Item $runner 'build/cli/windows/noveltea-engine-worker.exe' -Force
           ccache --show-stats | Set-Content "$env:NT_DIAGNOSTIC_ROOT/setup/ccache-stats.txt"
 
       # Diagnostic reproduction is expected to fail. Save build acceleration now instead of
@@ -189,7 +189,7 @@ jobs:
         run: |
           $gflags = "${env:ProgramFiles(x86)}/Windows Kits/10/Debuggers/x64/gflags.exe"
           if (Test-Path $gflags) {
-            & $gflags /p /disable noveltea-ui-test-runner.exe *> "$env:NT_DIAGNOSTIC_ROOT/setup/pageheap-cleanup.log"
+            & $gflags /p /disable noveltea-engine-worker.exe *> "$env:NT_DIAGNOSTIC_ROOT/setup/pageheap-cleanup.log"
             & $gflags /p /disable nt-debugger-probe.exe >> "$env:NT_DIAGNOSTIC_ROOT/setup/pageheap-cleanup.log"
           }
 
@@ -199,8 +199,8 @@ jobs:
           $root = $env:NT_DIAGNOSTIC_ROOT
           New-Item -ItemType Directory -Force "$root/symbols", "$root/build-metadata" | Out-Null
           if (Test-Path 'build/cli/windows') { Copy-Item 'build/cli/windows' "$root/bundle" -Recurse -Force }
-          $runner = 'build/windows-cli-gnu/tools/editor_tool/noveltea-ui-test-runner.exe'
-          if (Test-Path $runner) { Copy-Item $runner "$root/symbols/noveltea-ui-test-runner.exe" }
+          $runner = 'build/windows-cli-gnu/tools/editor_tool/noveltea-engine-worker.exe'
+          if (Test-Path $runner) { Copy-Item $runner "$root/symbols/noveltea-engine-worker.exe" }
           foreach ($name in @('CMakeCache.txt', 'compile_commands.json', 'build.ninja')) {
             if (Test-Path "build/windows-cli-gnu/$name") { Copy-Item "build/windows-cli-gnu/$name" "$root/build-metadata/" }
           }

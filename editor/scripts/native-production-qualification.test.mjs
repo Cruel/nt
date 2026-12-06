@@ -52,10 +52,10 @@ void test('native source revision verification respects container ownership and 
   );
 });
 
-void test('installed native CLI build proof binds the executable and UI Test runner without a JS island', async () => {
+void test('installed native CLI build proof binds the executable and engine worker without a JS island', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'noveltea-native-cli-proof-'));
   const cli = path.join(directory, 'noveltea');
-  const runner = path.join(directory, 'noveltea-ui-test-runner');
+  const runner = path.join(directory, 'noveltea-engine-worker');
   const sha = (bytes) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
   try {
     const executable = Buffer.concat([
@@ -68,19 +68,40 @@ void test('installed native CLI build proof binds the executable and UI Test run
     await writeFile(
       path.join(directory, 'native-production-build.json'),
       JSON.stringify({
-        contract: 'noveltea.native-cli-production-build.v2',
+        contract: 'noveltea.native-cli-production-build.v3',
         runtime: 'direct-cxx',
         executableSha256: sha(executable),
-        uiTestRunnerSha256: sha(runnerBytes),
+        engineWorkerSha256: sha(runnerBytes),
       }),
     );
     await assertInstalledNativeCliBuild(cli);
     await writeFile(cli, Buffer.from('modified-native-binary'));
     await assert.rejects(assertInstalledNativeCliBuild(cli), /executable differs/i);
     await writeFile(cli, executable);
-    await writeFile(runner, Buffer.from('tampered UI Test runner'));
-    await assert.rejects(assertInstalledNativeCliBuild(cli), /Test runner differs/i);
+    await writeFile(runner, Buffer.from('tampered engine worker'));
+    await assert.rejects(assertInstalledNativeCliBuild(cli), /engine worker differs/i);
     await writeFile(runner, runnerBytes);
+    for (const legacyProof of [
+      {
+        contract: 'noveltea.native-cli-production-build.v2',
+        runtime: 'direct-cxx',
+        executableSha256: sha(executable),
+        uiTestRunnerSha256: sha(runnerBytes),
+      },
+      {
+        contract: 'noveltea.native-cli-production-build.v3',
+        runtime: 'direct-cxx',
+        executableSha256: sha(executable),
+        engineWorkerSha256: sha(runnerBytes),
+        uiTestRunnerSha256: sha(runnerBytes),
+      },
+    ]) {
+      await writeFile(
+        path.join(directory, 'native-production-build.json'),
+        JSON.stringify(legacyProof),
+      );
+      await assert.rejects(assertInstalledNativeCliBuild(cli), /provenance/i);
+    }
     for (const badExecutable of [
       Buffer.from('#!/usr/bin/env node\n'),
       Buffer.concat([executable, Buffer.from('noveltea_tooling_scriptc_')]),
@@ -90,10 +111,10 @@ void test('installed native CLI build proof binds the executable and UI Test run
       await writeFile(
         path.join(directory, 'native-production-build.json'),
         JSON.stringify({
-          contract: 'noveltea.native-cli-production-build.v2',
+          contract: 'noveltea.native-cli-production-build.v3',
           runtime: 'direct-cxx',
           executableSha256: sha(badExecutable),
-          uiTestRunnerSha256: sha(runnerBytes),
+          engineWorkerSha256: sha(runnerBytes),
         }),
       );
       await assert.rejects(

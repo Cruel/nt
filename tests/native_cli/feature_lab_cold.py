@@ -33,8 +33,8 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-feature-lab-cold-") as 
     install.mkdir()
     binary = install / candidate.name
     shutil.copy2(candidate, binary)
-    ui_runner = candidate.parent / ("noveltea-ui-test-runner.exe" if os.name == "nt"
-                                    else "noveltea-ui-test-runner")
+    ui_runner = candidate.parent / ("noveltea-engine-worker.exe" if os.name == "nt"
+                                    else "noveltea-engine-worker")
     assert ui_runner.is_file(), "Relocated CLI must ship its native UI runner."
     shutil.copy2(ui_runner, install / ui_runner.name)
     shutil.copytree(candidate.parent / "assets/system", install / "assets/system")

@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     installed = root / binary.name
     shutil.copy2(binary, installed)
     shutil.copytree(binary.parent / 'assets/system', root / 'assets/system')
-    runner_name = 'noveltea-ui-test-runner.exe' if os.name == 'nt' else 'noveltea-ui-test-runner'
+    runner_name = 'noveltea-engine-worker.exe' if os.name == 'nt' else 'noveltea-engine-worker'
     shutil.copy2(binary.parent / runner_name, root / runner_name)
     environment = {**os.environ, 'PATH': str(root), 'NOVELTEA_NO_DAEMON': '1'}
 

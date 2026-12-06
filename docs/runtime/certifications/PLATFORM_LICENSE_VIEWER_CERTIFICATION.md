@@ -9,8 +9,8 @@ that #418 or parent #410 has achieved full cross-platform acceptance.
 
 `scripts/native-canonical-export-evidence.mjs` runs as part of the existing
 canonical native CLI export smokes. For non-Android final exports it requires
-`NOVELTEA_LICENSE_VIEWER_RUNNER` to point to the corresponding installed
-`noveltea-ui-test-runner` executable. That existing runner accepts
+`NOVELTEA_ENGINE_WORKER` to point to the corresponding installed
+`noveltea-engine-worker` executable. That existing runner accepts
 `license-export-acceptance` with the **final exported** `assets/system`
 directory and **final shipped** `game.ntpkg`. It mounts the physical resources
 in the production AssetManager, loads the production RuntimeLicenseCatalog,
@@ -88,7 +88,7 @@ clicks were performed.
 Package a Linux release template using `cmake/PackageNovelTeaPlayerTemplate.cmake`,
 then use the existing `tests/native_cli/linux_release_smoke.py` under Xvfb with
 `NOVELTEA_CANONICAL_EVIDENCE_OUTPUT` set and
-`NOVELTEA_LICENSE_VIEWER_RUNNER` pointing to a rebuilt native UI Test runner.
+`NOVELTEA_ENGINE_WORKER` pointing to a rebuilt native UI Test runner.
 The collector emits separate `licenseCatalog` inventory and `licenseViewer`
 native RmlUi witness fields in its canonical JSON. The smoke must fail if
 either cannot be reconciled. On a headless machine, omitting Xvfb can cause

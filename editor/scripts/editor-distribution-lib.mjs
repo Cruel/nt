@@ -380,7 +380,7 @@ function expectedNovelTeaCliName(platform = process.platform) {
 }
 
 function expectedUiTestRunnerName(platform = process.platform) {
-  return platform === 'win32' ? 'noveltea-ui-test-runner.exe' : 'noveltea-ui-test-runner';
+  return platform === 'win32' ? 'noveltea-engine-worker.exe' : 'noveltea-engine-worker';
 }
 
 export function resolveNovelTeaCliSource() {

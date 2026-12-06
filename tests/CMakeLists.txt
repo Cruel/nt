@@ -488,6 +488,7 @@ if(TARGET noveltea_tooling_native)
     )
     target_compile_definitions(noveltea_tooling_tests PRIVATE
         NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+        NOVELTEA_TEST_ENGINE_WORKER="$<TARGET_FILE:noveltea-engine-worker>"
         ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS}
     )
     target_link_libraries(noveltea_tooling_tests PRIVATE

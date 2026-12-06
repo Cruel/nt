@@ -59,7 +59,7 @@ export function readProductionSourceRevision(repositoryRoot, env = process.env) 
   return sha;
 }
 
-/** Require the installed direct-C++ executable and its companion Test runner.
+/** Require the installed direct-C++ executable and its private engine worker.
  * Electron's JS module inventory is certified separately; no JS island belongs
  * to the CLI release artifact. */
 export async function assertInstalledNativeCliBuild(cli) {
@@ -69,10 +69,15 @@ export async function assertInstalledNativeCliBuild(cli) {
   const hash = (bytes) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
   assert.equal(
     binding.contract,
-    'noveltea.native-cli-production-build.v2',
+    'noveltea.native-cli-production-build.v3',
     'Incorrect installed CLI build provenance.',
   );
   assert.equal(binding.runtime, 'direct-cxx', 'Installed CLI must use the native C++ runtime.');
+  assert.deepEqual(
+    Object.keys(binding).sort(),
+    ['contract', 'engineWorkerSha256', 'executableSha256', 'runtime'],
+    'Incorrect installed CLI build provenance fields.',
+  );
   const bytes = await readFile(cli);
   assert.equal(
     binding.executableSha256,
@@ -117,13 +122,13 @@ export async function assertInstalledNativeCliBuild(cli) {
   const runner = path.join(
     path.dirname(cli),
     path.extname(cli).toLowerCase() === '.exe'
-      ? 'noveltea-ui-test-runner.exe'
-      : 'noveltea-ui-test-runner',
+      ? 'noveltea-engine-worker.exe'
+      : 'noveltea-engine-worker',
   );
   assert.equal(
-    binding.uiTestRunnerSha256,
+    binding.engineWorkerSha256,
     hash(await readFile(runner)),
-    'Installed CLI Test runner differs from the built executable.',
+    'Installed CLI engine worker differs from the built executable.',
   );
 }
 

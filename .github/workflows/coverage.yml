@@ -419,7 +419,7 @@ jobs:
         env:
           NOVELTEA_FFMPEG: ${{ github.workspace }}/build/coverage-media/tools/ffmpeg/bin/ffmpeg
           NOVELTEA_NATIVE_TOOL_BRIDGE: ${{ github.workspace }}/build/linux-debug/tools/editor_tool/noveltea-tooling-bridge
-          NOVELTEA_UI_TEST_RUNNER: ${{ github.workspace }}/build/linux-debug/tools/editor_tool/noveltea-ui-test-runner
+          NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}/build/linux-debug/tools/editor_tool/noveltea-engine-worker
         run: |
           mkdir -p build/reports/coverage/cpp/feature-lab
           # Run the authored test without a detached validation daemon. An

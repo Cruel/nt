@@ -108,8 +108,8 @@ add_subdirectory(two)
   run('cmake', ['--build', 'build/linux-debug']);
   const build = path.join(root, closure[0]);
   const cli = path.join(build, 'tools/editor_tool/native-cli');
-  copyFileSync(path.join(cli, 'noveltea'), path.join(build, 'tools/editor_tool/noveltea-ui-test-runner'));
-  copyFileSync(path.join(cli, 'noveltea'), path.join(cli, 'noveltea-ui-test-runner'));
+  copyFileSync(path.join(cli, 'noveltea'), path.join(build, 'tools/editor_tool/noveltea-engine-worker'));
+  copyFileSync(path.join(cli, 'noveltea'), path.join(cli, 'noveltea-engine-worker'));
   mkdirSync(path.join(cli, 'assets/system'), { recursive: true });
   mkdirSync(path.join(build, 'runtime-assets/system'), { recursive: true });
   return { execute, run };
@@ -169,8 +169,8 @@ test('exact Debug test artifact carries a dependency-safe and complete runnable 
     writeFileSync(archive, bytes);
     run('bash', [transport, 'restore', artifact], { GITHUB_RUN_ATTEMPT: '3' });
     assert.deepEqual(readFileSync(binary), original);
-    assert.deepEqual(readFileSync(path.join(build, 'tools/editor_tool/noveltea-ui-test-runner')), original);
-    assert.deepEqual(readFileSync(path.join(path.dirname(binary), 'noveltea-ui-test-runner')), original);
+    assert.deepEqual(readFileSync(path.join(build, 'tools/editor_tool/noveltea-engine-worker')), original);
+    assert.deepEqual(readFileSync(path.join(path.dirname(binary), 'noveltea-engine-worker')), original);
     assert.equal(readlinkSync(path.join(path.dirname(binary), 'alias')), 'noveltea');
     assert.ok(!existsSync(path.join(build, 'libmodel.a')));
     assert.ok(!existsSync(path.join(build, 'CMakeFiles/model.dir/model.cpp.o')));
@@ -222,12 +222,12 @@ test('Feature Lab receives exact runtime bytes without the full CTest closure', 
     assert.notEqual(execute('bash', [transport, 'restore', artifact]).status, 0, 'No profile substitution');
     run('bash', [transport, 'restore', artifact, 'feature-lab']);
     assert.deepEqual(readFileSync(path.join(cli, 'noveltea')), bytes);
-    assert.deepEqual(readFileSync(path.join(cli, 'noveltea-ui-test-runner')), bytes);
+    assert.deepEqual(readFileSync(path.join(cli, 'noveltea-engine-worker')), bytes);
     assert.ok(existsSync(path.join(root, closure[0], 'runtime-assets/system')));
     assert.ok(!existsSync(path.join(root, planPath)));
     assert.ok(!existsSync(path.join(root, closure[3])));
     run(path.join(cli, 'noveltea'), []);
-    run(path.join(cli, 'noveltea-ui-test-runner'), []);
+    run(path.join(cli, 'noveltea-engine-worker'), []);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

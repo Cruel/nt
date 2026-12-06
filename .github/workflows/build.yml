@@ -484,7 +484,7 @@ jobs:
       - name: Feature Lab authored Tests
         env:
           NOVELTEA_FFMPEG: ${{ github.workspace }}/build/coverage-media/tools/ffmpeg/bin/ffmpeg
-          NOVELTEA_UI_TEST_RUNNER: ${{ github.workspace }}/build/linux-debug/tools/editor_tool/native-cli/noveltea-ui-test-runner
+          NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}/build/linux-debug/tools/editor_tool/native-cli/noveltea-engine-worker
         run: |
           xvfb-run -a build/linux-debug/tools/editor_tool/native-cli/noveltea \
             --no-daemon --project tests/projects/feature-lab --json test run \
@@ -757,7 +757,7 @@ jobs:
           path: build/cli/linux
 
       - name: Restore executable bits for artifact verification
-        run: chmod +x build/cli/linux/noveltea build/cli/linux/noveltea-ui-test-runner build/cli/linux/tools/ffmpeg/bin/ffmpeg
+        run: chmod +x build/cli/linux/noveltea build/cli/linux/noveltea-engine-worker build/cli/linux/tools/ffmpeg/bin/ffmpeg
 
       - name: Verify exact Build-produced Linux CLI candidate
         run: node scripts/ci/release-candidate.mjs verify --candidate linux-host-cli-x64 --stage qualify
@@ -1620,7 +1620,7 @@ jobs:
           path: build/cli/linux
 
       - name: Make NovelTea host CLI executables executable
-        run: chmod +x build/cli/linux/noveltea build/cli/linux/noveltea-ui-test-runner build/cli/linux/tools/ffmpeg/bin/ffmpeg
+        run: chmod +x build/cli/linux/noveltea build/cli/linux/noveltea-engine-worker build/cli/linux/tools/ffmpeg/bin/ffmpeg
 
       - name: Restore exact diagnostic candidate
         uses: actions/download-artifact@v7
@@ -1853,7 +1853,7 @@ jobs:
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
-          foreach ($exe in @('build/cli/windows/noveltea.exe', 'build/cli/windows/noveltea-ui-test-runner.exe')) {
+          foreach ($exe in @('build/cli/windows/noveltea.exe', 'build/cli/windows/noveltea-engine-worker.exe')) {
             $imports = & objdump -p $exe
             if ($LASTEXITCODE -ne 0) { throw "Cannot inspect Windows PE imports: $exe" }
             $unsafe = @($imports | Select-String -Pattern 'DLL Name: (libgcc_s_.*|libstdc\+\+-6|libwinpthread-1)\.dll')
@@ -1953,7 +1953,7 @@ jobs:
       - name: Restore macOS CLI executable modes
         if: runner.os == 'macOS'
         shell: bash
-        run: chmod +x "$CLI_ROOT/noveltea" "$CLI_ROOT/noveltea-ui-test-runner" "$CLI_ROOT/tools/ffmpeg/bin/ffmpeg"
+        run: chmod +x "$CLI_ROOT/noveltea" "$CLI_ROOT/noveltea-engine-worker" "$CLI_ROOT/tools/ffmpeg/bin/ffmpeg"
       - name: Verify exact host CLI candidate before certification
         shell: bash
         run: node scripts/ci/release-candidate.mjs verify --candidate "$CLI_CANDIDATE" --stage qualify
@@ -2470,7 +2470,7 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          chmod +x "${{ matrix.cli_path }}/noveltea" "${{ matrix.cli_path }}/noveltea-ui-test-runner"
+          chmod +x "${{ matrix.cli_path }}/noveltea" "${{ matrix.cli_path }}/noveltea-engine-worker"
           chmod +x "${{ matrix.cli_path }}/tools/ffmpeg/bin/ffmpeg"
           chmod +x "build/package/noveltea-player-${{ matrix.platform }}-${{ matrix.arch }}-${{ matrix.variant }}/bin/noveltea-player"
       - name: Rebuild test archive from the manifest-verified, byte-identical candidate tree
@@ -2486,7 +2486,7 @@ jobs:
       - name: Export and launch actual Linux production player
         if: matrix.platform == 'linux'
         env:
-          NOVELTEA_LICENSE_VIEWER_RUNNER: ${{ github.workspace }}/build/cli/linux/noveltea-ui-test-runner
+          NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}/build/cli/linux/noveltea-engine-worker
           NOVELTEA_PLAYER_HEADLESS_ERRORS: '1'
           APPIMAGE_EXTRACT_AND_RUN: '1'
         run: |
@@ -2498,7 +2498,7 @@ jobs:
         if: matrix.platform == 'windows'
         shell: pwsh
         env:
-          NOVELTEA_LICENSE_VIEWER_RUNNER: ${{ github.workspace }}/build/cli/windows/noveltea-ui-test-runner.exe
+          NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}/build/cli/windows/noveltea-engine-worker.exe
           NOVELTEA_PLAYER_HEADLESS_ERRORS: '1'
         run: |
           python tests/native_cli/windows_release_smoke.py `
@@ -2510,7 +2510,7 @@ jobs:
         if: matrix.platform == 'macos'
         shell: bash
         env:
-          NOVELTEA_LICENSE_VIEWER_RUNNER: ${{ github.workspace }}/build/cli/macos/noveltea-ui-test-runner
+          NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}/build/cli/macos/noveltea-engine-worker
           NOVELTEA_PLAYER_HEADLESS_ERRORS: '1'
         run: |
           python3 tests/native_cli/macos_release_smoke.py \
@@ -2635,7 +2635,7 @@ jobs:
       - name: Restore Unix executable permissions
         if: runner.os != 'Windows'
         shell: bash
-        run: chmod +x "${{ matrix.cli_path }}/noveltea" "${{ matrix.cli_path }}/noveltea-ui-test-runner" "${{ matrix.cli_path }}/tools/ffmpeg/bin/ffmpeg"
+        run: chmod +x "${{ matrix.cli_path }}/noveltea" "${{ matrix.cli_path }}/noveltea-engine-worker" "${{ matrix.cli_path }}/tools/ffmpeg/bin/ffmpeg"
       - name: Certify consumed native CLI source, variant, schema and bytes
         run: node scripts/ci/release-candidate.mjs verify --candidate ${{ matrix.cli_candidate }} --stage qualify
       - name: Download exact Build-generated Web editor preview
@@ -2820,7 +2820,7 @@ jobs:
           path: build/cli/linux
 
       - name: Make NovelTea host CLI executables executable
-        run: chmod +x build/cli/linux/noveltea build/cli/linux/noveltea-ui-test-runner build/cli/linux/tools/ffmpeg/bin/ffmpeg
+        run: chmod +x build/cli/linux/noveltea build/cli/linux/noveltea-engine-worker build/cli/linux/tools/ffmpeg/bin/ffmpeg
 
       - name: Install pnpm
         uses: pnpm/action-setup@v6

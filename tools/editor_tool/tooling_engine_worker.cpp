@@ -661,20 +661,14 @@ Result<void, Diagnostics> prepare_layout_font_leases(const RuntimePresentationSn
 std::optional<std::filesystem::path>
 resolve_system_asset_root(const std::filesystem::path& executable_path)
 {
-    if (const char* configured = std::getenv("NOVELTEA_UI_TEST_SYSTEM_ASSET_ROOT");
+    if (const char* configured = std::getenv("NOVELTEA_ENGINE_WORKER_SYSTEM_ASSET_ROOT");
         configured != nullptr && *configured != '\0') {
         std::filesystem::path candidate(configured);
-        if (std::filesystem::is_directory(candidate))
-            return candidate;
+        return std::filesystem::is_directory(candidate) ? std::optional{candidate} : std::nullopt;
     }
     const auto sibling = executable_path.parent_path() / "assets" / "system";
     if (std::filesystem::is_directory(sibling))
         return sibling;
-#ifdef NOVELTEA_UI_TEST_SYSTEM_ASSET_ROOT
-    std::filesystem::path configured(NOVELTEA_UI_TEST_SYSTEM_ASSET_ROOT);
-    if (std::filesystem::is_directory(configured))
-        return configured;
-#endif
     return std::nullopt;
 }
 

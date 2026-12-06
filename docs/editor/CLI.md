@@ -34,7 +34,7 @@ project's required features.
 
 Use `pnpm -C editor run noveltea:build` to build the native CLI for the
 host, producing `build/cli/linux/noveltea`, `build/cli/windows/noveltea.exe`
-or `build/cli/macos/noveltea`. The binary includes its UI Test runner, assets,
+or `build/cli/macos/noveltea`. The distribution includes its private engine worker, assets,
 private FFmpeg tools and an SHA-256 build proof. Installed production checks
 run through `pnpm -C editor run noveltea:certify`, including relocation,
 CLI JSON/exit-code goldens, daemon/worker lifecycle, ComfyUI, platform,
@@ -417,7 +417,7 @@ The CLI does not require Electron or an open editor. If an editor is open, its w
 
 ## Build and release
 
-The native C++ build identity, executable hash, UI Test runner hash and resource
+The native C++ build identity, executable hash, engine worker hash and resource
 closure are checked against the actual installed binary, independent of the
 build-time JavaScript schema generator. Tagged releases publish `noveltea-<tag>-linux-x64.tar.gz` and
 `noveltea-<tag>-windows-x64.zip`, include both in `SHA256SUMS`, and attest their build provenance.

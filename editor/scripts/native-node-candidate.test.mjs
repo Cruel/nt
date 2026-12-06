@@ -15,19 +15,22 @@ assert.match(candidateSource, /Native CLI requires an absolute installed executa
 void test('development Node tools proxy only to the installed native executable', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'noveltea-native-node-tools-'));
   const cli = path.join(root, 'noveltea');
+  const worker = path.join(root, 'noveltea-engine-worker');
   const proof = path.join(root, 'native-production-build.json');
   const sha = (bytes) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
   const executable =
     '#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify(process.argv.slice(2)) + "\\n");\nprocess.exitCode=4;\n';
   try {
     await writeFile(cli, executable);
+    await writeFile(worker, 'engine worker');
     await chmod(cli, 0o755);
     await writeFile(
       proof,
       JSON.stringify({
-        contract: 'noveltea.native-cli-production-build.v2',
+        contract: 'noveltea.native-cli-production-build.v3',
         runtime: 'direct-cxx',
         executableSha256: sha(executable),
+        engineWorkerSha256: sha('engine worker'),
       }),
     );
     const invoke = (environment) =>
@@ -52,6 +55,10 @@ void test('development Node tools proxy only to the installed native executable'
     assert.equal(tamperedBinary.status, 70);
     assert.match(tamperedBinary.stderr, /provenance/u);
     await writeFile(cli, executable);
+    await writeFile(worker, 'changed engine worker');
+    const tamperedWorker = invoke(verified);
+    assert.equal(tamperedWorker.status, 70);
+    assert.match(tamperedWorker.stderr, /provenance/u);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

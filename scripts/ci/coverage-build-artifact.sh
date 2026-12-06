@@ -6,8 +6,8 @@ set -euo pipefail
 mode="${1:?pack or restore}"
 artifact="${2:?artifact directory}"
 build=build/linux-debug
-runner="$build/tools/editor_tool/noveltea-ui-test-runner"
-staged_runner="$build/tools/editor_tool/native-cli/noveltea-ui-test-runner"
+runner="$build/tools/editor_tool/noveltea-engine-worker"
+staged_runner="$build/tools/editor_tool/native-cli/noveltea-engine-worker"
 identity() {
   # A rerun of failed consumers may use a successful producer from an
   # earlier attempt of this same run. The caller selects its exact artifact ID.

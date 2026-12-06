@@ -154,26 +154,32 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
 endif()
 noveltea_apply_policy_warnings(noveltea_tooling_native)
 
-add_executable(noveltea-ui-test-runner tooling_ui_test_runner.cpp)
-target_include_directories(noveltea-ui-test-runner PRIVATE
+add_executable(noveltea-engine-worker tooling_engine_worker.cpp)
+target_include_directories(noveltea-engine-worker PRIVATE
     "${CMAKE_SOURCE_DIR}/engine/src")
-target_link_libraries(noveltea-ui-test-runner PRIVATE
+target_link_libraries(noveltea-engine-worker PRIVATE
     noveltea_engine
     RmlUi::Core
     nlohmann_json::nlohmann_json)
 if(MINGW)
-    target_link_options(noveltea-ui-test-runner PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(noveltea-engine-worker PRIVATE -static -static-libgcc -static-libstdc++)
 endif()
 if(MSVC)
-    target_compile_options(noveltea-ui-test-runner PRIVATE /bigobj)
+    target_compile_options(noveltea-engine-worker PRIVATE /bigobj)
 endif()
-target_compile_definitions(noveltea-ui-test-runner PRIVATE
-    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS}
-    NOVELTEA_UI_TEST_SYSTEM_ASSET_ROOT="${NOVELTEA_RUNTIME_ASSET_ROOT}/system")
-noveltea_apply_policy_warnings(noveltea-ui-test-runner)
-add_dependencies(noveltea_tooling_native noveltea-ui-test-runner)
-target_compile_definitions(noveltea_tooling_native PRIVATE
-    NOVELTEA_UI_TEST_RUNNER_PATH="$<TARGET_FILE:noveltea-ui-test-runner>")
+target_compile_definitions(noveltea-engine-worker PRIVATE
+    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
+noveltea_apply_policy_warnings(noveltea-engine-worker)
+add_custom_command(TARGET noveltea-engine-worker POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory
+        "${CMAKE_SOURCE_DIR}/engine/assets/system"
+        "$<TARGET_FILE_DIR:noveltea-engine-worker>/assets/system"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/native-cli"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "$<TARGET_FILE:noveltea-engine-worker>"
+        "${CMAKE_CURRENT_BINARY_DIR}/native-cli/$<TARGET_FILE_NAME:noveltea-engine-worker>"
+    COMMENT "Staging private engine worker system assets")
+add_dependencies(noveltea_tooling_native noveltea-engine-worker)
 
 add_executable(noveltea-tooling-bridge tooling_bridge.cpp)
 target_link_libraries(noveltea-tooling-bridge PRIVATE noveltea_tooling_native nlohmann_json::nlohmann_json)
@@ -376,9 +382,42 @@ add_custom_command(TARGET noveltea-native-cli POST_BUILD
         "${CMAKE_SOURCE_DIR}/engine/assets/system"
         "$<TARGET_FILE_DIR:noveltea-native-cli>/assets/system"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-        "$<TARGET_FILE:noveltea-ui-test-runner>"
-        "$<TARGET_FILE_DIR:noveltea-native-cli>/$<TARGET_FILE_NAME:noveltea-ui-test-runner>"
-    COMMENT "Staging native CLI system font assets")
+        "$<TARGET_FILE:noveltea-engine-worker>"
+        "$<TARGET_FILE_DIR:noveltea-native-cli>/$<TARGET_FILE_NAME:noveltea-engine-worker>"
+    COMMENT "Staging native CLI system assets and private engine worker")
+
+# Compile the worker's shader closure using the freshly linked CLI, never an
+# executable from PATH or a previously installed distribution.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    include(NovelTeaShaders)
+    if(NOVELTEA_PREBUILT_SHADERC_ROOT)
+        set(_worker_shader_include "${NOVELTEA_PREBUILT_SHADERC_ROOT}/resources")
+    else()
+        noveltea_find_shader_tools(OUT_BGFX_INCLUDE _worker_shader_include)
+    endif()
+    if(NOT EXISTS "${_worker_shader_include}/bgfx_shader.sh")
+        message(FATAL_ERROR "Cannot find the pinned engine worker shader includes")
+    endif()
+    set(_worker_shader_root "${CMAKE_CURRENT_BINARY_DIR}/engine-worker-shaders")
+    noveltea_add_shader_target(TARGET noveltea-engine-worker-shaders
+        NOVELTEA "$<TARGET_FILE:noveltea-native-cli>"
+        SOURCE_DIR "${CMAKE_SOURCE_DIR}/engine/shaders/bgfx"
+        OUTPUT_ROOT "${_worker_shader_root}"
+        VARIANTS glsl-330
+        BGFX_INCLUDE_DIR "${_worker_shader_include}")
+    add_custom_target(noveltea-stage-engine-worker
+        COMMAND "${CMAKE_COMMAND}"
+            "-DNOVELTEA_SHADER_VARIANTS=glsl-330"
+            "-DNOVELTEA_SHADER_ASSET_SOURCE=${_worker_shader_root}"
+            "-DNOVELTEA_SHADER_ASSET_DESTINATION=$<TARGET_FILE_DIR:noveltea-native-cli>/assets/system"
+            -P "${CMAKE_SOURCE_DIR}/cmake/StageNovelTeaShaders.cmake"
+        COMMAND "${CMAKE_COMMAND}"
+            -DNOVELTEA_VERIFY_ONLY=ON -DNOVELTEA_SHADER_VARIANTS=glsl-330
+            "-DNOVELTEA_SHADER_OUTPUT_ROOT=$<TARGET_FILE_DIR:noveltea-native-cli>/assets/system"
+            -P "${CMAKE_SOURCE_DIR}/cmake/CompileNovelTeaShaders.cmake"
+        DEPENDS noveltea-native-cli noveltea-engine-worker-shaders
+        VERBATIM)
+endif()
 if(BUILD_TESTING)
     set_target_properties(noveltea-native-cli PROPERTIES EXCLUDE_FROM_ALL FALSE)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)

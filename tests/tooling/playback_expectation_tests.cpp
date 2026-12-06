@@ -54,6 +54,12 @@ private:
     std::optional<std::string> m_previous;
 };
 
+std::string engine_worker_for_test()
+{
+    const auto* configured = std::getenv("NOVELTEA_ENGINE_WORKER");
+    return configured && *configured ? configured : NOVELTEA_TEST_ENGINE_WORKER;
+}
+
 class ProjectRootFixture final {
 public:
     ProjectRootFixture()
@@ -268,9 +274,9 @@ TEST_CASE("native test suite preserves external UI runner failures")
 #if defined(_WIN32)
     const char* command = std::getenv("COMSPEC");
     REQUIRE(command != nullptr);
-    ScopedEnvironmentVariable runner("NOVELTEA_UI_TEST_RUNNER", command);
+    ScopedEnvironmentVariable runner("NOVELTEA_ENGINE_WORKER", command);
 #else
-    ScopedEnvironmentVariable runner("NOVELTEA_UI_TEST_RUNNER", "/usr/bin/false");
+    ScopedEnvironmentVariable runner("NOVELTEA_ENGINE_WORKER", "/usr/bin/false");
 #endif
     const nlohmann::json request = {
         {"project", load_minimal_compiled_project()},
@@ -500,6 +506,7 @@ TEST_CASE("package export certifies prepared video through the normal media inve
 
 TEST_CASE("native UI playback marks compiled-project admission failures for cache recovery")
 {
+    ScopedEnvironmentVariable worker("NOVELTEA_ENGINE_WORKER", engine_worker_for_test());
     const nlohmann::json request = {
         {"project", nlohmann::json{{"schema", "noveltea.compiled.project"}}},
         {"spec",
@@ -520,6 +527,7 @@ TEST_CASE("native UI playback marks compiled-project admission failures for cach
 TEST_CASE(
     "native UI playback drives file-backed RmlUi selector input into authoritative gameplay state")
 {
+    ScopedEnvironmentVariable worker("NOVELTEA_ENGINE_WORKER", engine_worker_for_test());
     const auto path =
         std::filesystem::path(NOVELTEA_SOURCE_DIR) /
         "editor/src/renderer/test/fixtures/compiled-project-golden/canonical-layout-signal.json";

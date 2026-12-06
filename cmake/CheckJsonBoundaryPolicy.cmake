@@ -115,7 +115,7 @@ set(approved_source_paths
     "tools/editor_tool/tooling_native.cpp"
     "tools/editor_tool/tooling_native_dispatch.cpp"
     "tools/editor_tool/tooling_runtime_cache.cpp"
-    "tools/editor_tool/tooling_ui_test_runner.cpp"
+    "tools/editor_tool/tooling_engine_worker.cpp"
     "tools/project_authoring/contracts.cpp"
     "tools/project_authoring/yaml_codec.cpp"
     "tools/project_authoring/yaml_certify.cpp")
