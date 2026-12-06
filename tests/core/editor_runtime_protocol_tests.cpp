@@ -976,7 +976,7 @@ TEST_CASE("focused Layout Shader and Stage envelopes preserve kind-specific nati
          {{"schema", "noveltea.shader-materials"},
           {"shaders", nlohmann::json::object()},
           {"materials", nlohmann::json::object()}}},
-        {"mounts", nlohmann::json::array({"fixture-record"})},
+        {"mounts", nlohmann::json::array({{{"slotId", "first"}, {"stageId", "fixture-record"}}})},
         {"stages",
          nlohmann::json::array(
              {{{"id", "fixture-record"},
@@ -994,6 +994,20 @@ TEST_CASE("focused Layout Shader and Stage envelopes preserve kind-specific nati
     auto stage = decode_editor_stage_preview_document_text(stage_request.value().data_json);
     REQUIRE(stage);
     CHECK(stage.value().sample_time_ms == 75);
+    auto repeated = stage_data;
+    repeated["mounts"].push_back({{"slotId", "second"}, {"stageId", "fixture-record"}});
+    auto repeated_stage = decode_editor_stage_preview_document_text(repeated.dump());
+    REQUIRE(repeated_stage);
+    REQUIRE(repeated_stage.value().mounts.size() == 2);
+    CHECK(repeated_stage.value().mounts[0].slot.text() == "first");
+    CHECK(repeated_stage.value().mounts[1].slot.text() == "second");
+    CHECK(repeated_stage.value().mounts[0].stage == repeated_stage.value().mounts[1].stage);
+    auto legacy = stage_data;
+    legacy["mounts"] = nlohmann::json::array({"fixture-record"});
+    CHECK_FALSE(decode_editor_stage_preview_document_text(legacy.dump()));
+    auto missing_stage = stage_data;
+    missing_stage["mounts"][0]["stageId"] = "missing";
+    CHECK_FALSE(decode_editor_stage_preview_document_text(missing_stage.dump()));
     for (const auto& invalid_time : {nlohmann::json(-1), nlohmann::json(0.5),
                                      nlohmann::json(86400001), nlohmann::json("75")}) {
         auto invalid = stage_data;
@@ -1001,7 +1015,7 @@ TEST_CASE("focused Layout Shader and Stage envelopes preserve kind-specific nati
         CHECK_FALSE(decode_editor_stage_preview_document_text(invalid.dump()));
     }
     auto duplicate = stage_data;
-    duplicate["mounts"].push_back("fixture-record");
+    duplicate["mounts"].push_back(duplicate["mounts"].front());
     CHECK_FALSE(decode_editor_stage_preview_document_text(duplicate.dump()));
     auto duplicate_stage = stage_data;
     duplicate_stage["stages"].push_back(stage_data["stages"].front());
@@ -1028,7 +1042,7 @@ TEST_CASE("focused Layout Shader and Stage envelopes preserve kind-specific nati
     REQUIRE(composition);
     REQUIRE(composition.value().composition_context);
     CHECK(composition.value().definitions->stages.empty());
-    CHECK(composition.value().stages.empty());
+    CHECK(composition.value().mounts.empty());
     CHECK_FALSE(decode_editor_stage_preview_document_text(composition_data.dump()));
     composition_data["stages"] = stage_data["stages"];
     CHECK_FALSE(decode_editor_stage_preview_document_text(composition_data.dump(), {}, true));

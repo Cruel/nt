@@ -106,7 +106,7 @@ const makeDocument = (space) => {
         },
       ],
       compositions: [],
-      mounts: ['hall'],
+      mounts: [{ slotId: 'hall', stageId: 'hall' }],
       animations: [],
       layouts: [],
       shaderMaterials: { schema: 'noveltea.shader-materials', shaders: {}, materials: {} },
@@ -638,7 +638,7 @@ async function main() {
     const document = makeDocument('canvas-2d');
     document.recordId = stage.id;
     document.data.stages = [stage];
-    document.data.mounts = [stage.id];
+    document.data.mounts = [{ slotId: stage.id, stageId: stage.id }];
     document.data.compositions = [composition];
     document.data.motionTracks = [track];
     document.resources = [
@@ -2820,7 +2820,7 @@ async function main() {
     document.revision = sha('mounted-panel');
     delete document.data.compositionContext;
     document.data.schema = 'noveltea.stage-preview';
-    document.data.mounts = ['panel'];
+    document.data.mounts = [{ slotId: 'panel', stageId: 'panel' }];
     document.data.stages = [
       {
         id: 'panel',
@@ -2884,7 +2884,7 @@ async function main() {
     document.recordId = 'world';
     document.projectInstanceId = 'spatial-reference-b';
     document.data.stages = [stage];
-    document.data.mounts = ['world'];
+    document.data.mounts = [{ slotId: 'world', stageId: 'world' }];
     document.data.shaderMaterials = material;
     document.data.layouts = game.resources.layouts.map((layout) => ({
       schema: 'noveltea.layout-preview',

@@ -1190,7 +1190,8 @@ thead, tbody, tfoot {
               (!node.mesh || localMesh(node.mesh)) &&
               (!node.composition || (keysOnly(node.composition, ['kind', 'id']) &&
                 node.composition.kind === 'composition' && node.composition.id === localCompositionId))) &&
-            data.mounts?.length === 1 && data.mounts[0] === builtinStageId &&
+            data.mounts?.length === 1 && keysOnly(data.mounts[0], ['slotId', 'stageId']) &&
+            data.mounts[0].slotId === builtinStageId && data.mounts[0].stageId === builtinStageId &&
             (stage.space === 'canvas-2d'
               ? empty(data.compositions) && empty(data.motionTracks)
               : Array.isArray(data.compositions) && data.compositions.length === 1 &&

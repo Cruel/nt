@@ -530,7 +530,11 @@ struct TypedEditorShaderPreviewDocument {
 struct TypedEditorStagePreviewDocument {
     TypedEditorAuthoredPreviewEnvironment environment;
     std::shared_ptr<const SpatialDefinitions> definitions;
-    std::vector<StageId> stages;
+    struct Mount {
+        StageMountSlotId slot;
+        StageId stage;
+    };
+    std::vector<Mount> mounts;
     std::vector<compiled::AnimationResource> animations;
     std::vector<TypedEditorLayoutPreviewDocument> layouts;
     ShaderMaterialProject shader_materials;

@@ -1155,7 +1155,8 @@ host can correctly apply Room state while the previously loaded legacy RML docum
 the focused world and HUD, making the stale preview appear to persist.
 
 Authored `stage-preview` data uses schema `noveltea.stage-preview` and carries
-compiled Stage definitions, reachable Compositions, ordered Stage IDs in `mounts`,
+compiled Stage definitions, reachable Compositions, ordered `{slotId, stageId}` objects in `mounts`
+(unique slots; multiple slots may reference the same Stage definition),
 the preview environment, animation and Material catalogs, and referenced Layout
 preview definitions for LayoutSurface producers. The verified manifest is the
 resource admission authority. An optional integer `sampleTimeMs` (0–86400000)

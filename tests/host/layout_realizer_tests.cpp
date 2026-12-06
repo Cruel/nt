@@ -2223,7 +2223,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         // the shared Composition definition's default changes.
         document["schema"] = "noveltea.stage-preview";
         document.erase("compositionContext");
-        document["mounts"] = nlohmann::json::array({"record"});
+        document["mounts"] = nlohmann::json::array({{{"slotId", "record"}, {"stageId", "record"}}});
         document["stages"] = nlohmann::json::array(
             {{{"id", "record"},
               {"space", "world-3d"},
@@ -2253,6 +2253,18 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         document["compositions"][0]["inputs"]["offset"]["default"] = {7, 8};
         submit_stage(11);
         check_siblings({7, 8, 0});
+
+        document["mounts"] = nlohmann::json::array({{{"slotId", "first"}, {"stageId", "record"}},
+                                                    {{"slotId", "second"}, {"stageId", "record"}}});
+        submit_stage(12);
+        const auto& stages = world_backend.frame()->snapshot->stages;
+        REQUIRE(stages.size() == 2);
+        CHECK(stages[0].key.slot.text() == "first");
+        CHECK(stages[1].key.slot.text() == "second");
+        CHECK(stages[0].stage == stages[1].stage);
+        REQUIRE_FALSE(stages[0].nodes.empty());
+        REQUIRE_FALSE(stages[1].nodes.empty());
+        CHECK(stages[0].nodes.front().occurrence != stages[1].nodes.front().occurrence);
         return;
     }
 
@@ -2262,7 +2274,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
             {"schema", "noveltea.stage-preview"},
             {"environment", environment},
             {"shaderMaterials", shader["shaderMaterials"]},
-            {"mounts", nlohmann::json::array({"record"})},
+            {"mounts", nlohmann::json::array({{{"slotId", "record"}, {"stageId", "record"}}})},
             {"stages",
              nlohmann::json::array(
                  {{{"id", "record"},

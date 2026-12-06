@@ -130,7 +130,7 @@ describe('focused Stage preview', () => {
     expect(first.data).toMatchObject({
       schema: 'noveltea.stage-preview',
       sampleTimeMs: 75,
-      mounts: ['world'],
+      mounts: [{ slotId: 'world', stageId: 'world' }],
       stages: [
         {
           id: 'world',

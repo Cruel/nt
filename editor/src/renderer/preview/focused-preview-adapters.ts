@@ -703,7 +703,9 @@ async function buildSpatialPreview(
           accessibility: settings.accessibility,
         },
       },
-      ...(compositionContext ? { compositionContext } : { stages: [stage], mounts: [stage!.id] }),
+      ...(compositionContext
+        ? { compositionContext }
+        : { stages: [stage], mounts: [{ slotId: stage!.id, stageId: stage!.id }] }),
       compositions: [...included].sort().map((id) => compositions.get(id)),
       motionTracks: (spatial.motionTracks ?? []).filter((track) => motionTracks.has(track.id)),
       animations: animationDefinitions,

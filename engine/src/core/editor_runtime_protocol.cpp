@@ -2871,20 +2871,34 @@ Result<TypedEditorStagePreviewDocument, Diagnostics> decode_editor_stage_preview
         diagnostics.push_back(error("editor_preview.stage_missing",
                                     "Stage preview requires at least one Stage.", "/stages"));
     if (const auto* mounts = json_access::member(document, "mounts")) {
-        if (auto ids = decoder.array<StageId>(*mounts, "/mounts",
-                                              [&](const auto& value, const auto& path) {
-                                                  return decoder.id<StageId>(value, path);
-                                              }))
-            result.stages = std::move(*ids);
+        if (auto decoded = decoder.array<TypedEditorStagePreviewDocument::Mount>(
+                *mounts, "/mounts",
+                [&](const auto& value,
+                    const auto& path) -> std::optional<TypedEditorStagePreviewDocument::Mount> {
+                    if (!decoder.object(value, path, {"slotId", "stageId"}))
+                        return std::nullopt;
+                    const auto* slot_value = decoder.member(value, "slotId", path);
+                    const auto* stage_value = decoder.member(value, "stageId", path);
+                    const auto slot =
+                        slot_value ? decoder.id<StageMountSlotId>(*slot_value, path + "/slotId")
+                                   : std::nullopt;
+                    const auto stage = stage_value
+                                           ? decoder.id<StageId>(*stage_value, path + "/stageId")
+                                           : std::nullopt;
+                    if (!slot || !stage)
+                        return std::nullopt;
+                    return TypedEditorStagePreviewDocument::Mount{*slot, *stage};
+                }))
+            result.mounts = std::move(*decoded);
     }
-    std::set<StageId> mounted;
-    for (const auto& id : result.stages)
-        if (!mounted.insert(id).second || !result.definitions ||
-            !result.definitions->stages.contains(id))
-            diagnostics.push_back(error("editor_preview.stage_mount_invalid",
-                                        "Missing or duplicate mounted Stage: " + id.text(),
-                                        "/mounts"));
-    if (!composition_preview && result.stages.empty())
+    std::set<StageMountSlotId> mounted;
+    for (const auto& mount : result.mounts)
+        if (!mounted.insert(mount.slot).second || !result.definitions ||
+            !result.definitions->stages.contains(mount.stage))
+            diagnostics.push_back(
+                error("editor_preview.stage_mount_invalid",
+                      "Missing Stage or duplicate mount slot: " + mount.slot.text(), "/mounts"));
+    if (!composition_preview && result.mounts.empty())
         diagnostics.push_back(error("editor_preview.stage_mount_missing",
                                     "Stage preview requires a nonempty mounts array.", "/mounts"));
     if (const auto* animations = json_access::member(document, "animations"))

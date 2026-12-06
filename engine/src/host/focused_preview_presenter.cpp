@@ -2168,7 +2168,7 @@ FocusedPreviewPresenter::prepare_stage_state(
         }
         auto wrapped = document;
         wrapped.definitions = std::move(definitions);
-        wrapped.stages = {stage_id};
+        wrapped.mounts = {{decoded_id<core::StageMountSlotId>(stage_id.text()), stage_id}};
         wrapped.composition_context.reset();
         return prepare_stage_state(request, wrapped, mounted_layouts);
     }
@@ -2286,11 +2286,11 @@ FocusedPreviewPresenter::prepare_stage_state(
         }
     };
     std::vector<core::StageMount> mounts;
-    for (const auto& id : document.stages)
+    for (const auto& mount : document.mounts)
         mounts.push_back(
             {{core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
-              decoded_id<core::StageMountSlotId>(id.text())},
-             id});
+              mount.slot},
+             mount.stage});
     auto occurrences = m_committed.occurrences.prepare(*document.definitions, mounts);
     if (!occurrences)
         return Result::failure(std::move(occurrences).error());

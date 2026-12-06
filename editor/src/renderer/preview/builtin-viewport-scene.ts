@@ -111,7 +111,7 @@ async function makeDocument(
         nodes,
       },
     ],
-    mounts: [BUILTIN_VIEWPORT_STAGE],
+    mounts: [{ slotId: BUILTIN_VIEWPORT_STAGE, stageId: BUILTIN_VIEWPORT_STAGE }],
     compositions:
       space === 'canvas-2d'
         ? []
