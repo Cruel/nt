@@ -3009,9 +3009,8 @@ decode_focused_resource_catalog_text(std::string_view data_text,
     const auto* asset_entries = json_access::member(document, "assets");
     const auto* layout_entries = json_access::member(document, "layouts");
     if (document.is_discarded() || !document.is_object() || document.size() != 2 ||
-        !asset_entries || !asset_entries->is_array() ||
-        !layout_entries || !layout_entries->is_array() ||
-        asset_entries->size() > limits.max_resources ||
+        !asset_entries || !asset_entries->is_array() || !layout_entries ||
+        !layout_entries->is_array() || asset_entries->size() > limits.max_resources ||
         layout_entries->size() > limits.max_layouts)
         return ResultType::failure({error("editor_preview.invalid_resource_catalog",
                                           "Invalid focused resource catalog.")});

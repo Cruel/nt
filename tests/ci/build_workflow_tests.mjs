@@ -17,6 +17,33 @@ function extendedSourceJob() {
   return match[0];
 }
 
+test('viewport-enabled native CI builds receive the separate editor shader tree', () => {
+  const readWorkflow = (name) => readFileSync(
+    new URL(`../../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
+  const job = (workflow, name) => {
+    const match = workflow.match(new RegExp(`^  ${name}:\\n[\\s\\S]*?(?=^  [\\w-]+:|$(?![\\s\\S]))`, 'm'));
+    assert.ok(match, `Missing job ${name}`);
+    return match[0];
+  };
+  const consumers = {
+    build: ['linux-native-build', 'web-preview'],
+    coverage: ['native'],
+    'extended-qualification': ['linux-cooperative', 'linux-sanitize'],
+  };
+  for (const [workflow, names] of Object.entries(consumers)) {
+    const source = readWorkflow(workflow);
+    const producer = job(source, 'shader-assets');
+    assert.match(producer, /-DNOVELTEA_ENABLE_EDITOR_VIEWPORT=ON/);
+    assert.match(producer, /-DNOVELTEA_SHADER_SET=editor/);
+    assert.match(producer, /name: noveltea-editor-shader-assets\s+path: build\/generated-assets\/editor-viewport/);
+    for (const name of names) {
+      const consumer = job(source, name);
+      assert.match(consumer, /name: noveltea-editor-shader-assets\s+path: build\/prebuilt-shader-assets\/editor-viewport/,
+        `${workflow}/${name} must restore editor shaders before configure`);
+    }
+  }
+});
+
 test('Extended Build authorization polls only pending states and rejects all terminal failures', () => {
   const source = extendedSourceJob();
   const first = source.indexOf('for poll in $(seq 1 190); do');

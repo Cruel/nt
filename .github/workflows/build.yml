@@ -346,6 +346,12 @@ jobs:
           name: noveltea-shader-assets
           path: build/prebuilt-shader-assets
 
+      - name: Download editor viewport shader assets
+        uses: actions/download-artifact@v7
+        with:
+          name: noveltea-editor-shader-assets
+          path: build/prebuilt-shader-assets/editor-viewport
+
       - name: Download prebuilt embedded bgfx tool closure
         env:
           GH_TOKEN: ${{ github.token }}
