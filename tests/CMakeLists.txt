@@ -335,6 +335,18 @@ target_compile_definitions(noveltea_host_tests PRIVATE
     ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
 noveltea_attach_runtime_assets(noveltea_host_tests)
 catch_discover_tests(noveltea_host_tests)
+# This standalone witness requires a freshly exported Fixture C package.
+# Invoke through scripts/spatial-reference-fixtures.py scrub, which extracts
+# the package, projects the resource manifest and supplies its directory.
+add_executable(noveltea_fixture_c_scrub_tests host/fixture_c_scrub_tests.cpp)
+target_include_directories(noveltea_fixture_c_scrub_tests PRIVATE
+    "${CMAKE_SOURCE_DIR}/engine/src")
+target_compile_definitions(noveltea_fixture_c_scrub_tests PRIVATE
+    NOVELTEA_TEST_RUNTIME_ASSET_ROOT="${NOVELTEA_RUNTIME_ASSET_ROOT}"
+    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
+target_link_libraries(noveltea_fixture_c_scrub_tests PRIVATE
+    noveltea_engine nlohmann_json::nlohmann_json Catch2::Catch2WithMain)
+noveltea_attach_runtime_assets(noveltea_fixture_c_scrub_tests)
 # Earlier focused-owner sections return before discovering the video section.
 add_test(NAME noveltea_focused_video_sampling
     COMMAND noveltea_host_tests
@@ -1160,6 +1172,7 @@ foreach(_noveltea_test_target IN ITEMS
         noveltea_presentation_tests
         noveltea_script_lua_tests
         noveltea_host_tests
+        noveltea_fixture_c_scrub_tests
         noveltea_daemon_tests
         noveltea_runtime_cache_probe_tests
         noveltea_tooling_tests

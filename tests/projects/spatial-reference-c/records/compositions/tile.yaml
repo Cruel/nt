@@ -39,6 +39,36 @@ data:
       bindings: {
           transform.position: offset
         }
+      reactiveDrivers:
+        - {
+            type: pointer-parallax,
+            property: position,
+            axisScale: [
+              60,
+              30,
+              0
+            ],
+            maxOffset: 60,
+            smoothTimeMs: 50
+          }
+        - {
+            type: spring,
+            property: position,
+            stiffness: 100,
+            dampingRatio: 1,
+            maxDisplacement: 24
+          }
+        - {
+            type: noise-drift,
+            property: rotationDeg,
+            clock: unscaled,
+            frequencyHz: 2,
+            amplitude: [
+              0,
+              0,
+              1
+            ]
+          }
       children:
         - id: tile
           bounds: {

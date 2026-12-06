@@ -435,20 +435,70 @@ def verify(output, variant):
         print(f"{variant}: SDL cursor visibility: pass")
 
 
+def scrub(output, runner):
+    directory = output / "c-base"
+    readback(output, "c-base")
+    compiled = directory / "scrub-compiled"
+    compiled.mkdir(exist_ok=True)
+    with zipfile.ZipFile(directory / "fixture.ntpkg") as archive:
+        archive.extractall(compiled)
+        game = json.loads(archive.read("game"))
+        materials = json.loads(archive.read("shader-materials.json"))
+        resources = []
+        for asset in game["resources"]["assets"]:
+            if asset["kind"] != "image":
+                continue
+            data = archive.read(asset["path"])
+            resources.append({
+                "resourceId": "asset:" + asset["id"],
+                "sourceKind": "authoring-asset",
+                "logicalPath": "project:/" + asset["path"],
+                "contentHash": "sha256:" + hashlib.sha256(data).hexdigest(),
+                "byteSize": len(data), "kind": "image",
+                "assetId": asset["id"], "sampling": asset["sampling"],
+                "width": asset["width"], "height": asset["height"],
+            })
+        for shader_id, shader in materials["shaders"].items():
+            for shader_stage, stage in shader["stages"].items():
+                entry = stage["compiled"]["glsl-330"]
+                data = archive.read(entry["runtimePath"].removeprefix("project:/"))
+                if (len(data) != entry["byteSize"] or
+                        "sha256:" + hashlib.sha256(data).hexdigest() != entry["byteHash"]):
+                    raise RuntimeError("Fixture C shader output failed manifest verification")
+                resources.append({
+                    "resourceId": f"shader:{shader_id}:{shader_stage}:glsl-330",
+                    "sourceKind": "shader-compiled-output",
+                    "logicalPath": entry["runtimePath"],
+                    "contentHash": entry["byteHash"], "byteSize": len(data),
+                    "kind": "shader-binary", "shaderId": shader_id,
+                    "shaderStage": shader_stage,
+                })
+    (compiled / "focused-resources.json").write_text(json.dumps(resources, indent=2) + "\n")
+    subprocess.run([runner], env={**os.environ,
+                                   "NOVELTEA_FIXTURE_C_COMPILED": str(compiled)},
+                   check=True, timeout=90)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=["package", "readback", "capture", "verify"])
+    parser.add_argument("phase", choices=["package", "readback", "capture", "verify", "scrub"])
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--fixture", choices=[*VARIANTS, "both", "all", "c", "b-motion", "b-motion-perf",
                                                "c-motion-perf"],
                         default="both")
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--player", type=Path)
+    parser.add_argument("--scrub-runner", type=Path)
     args = parser.parse_args()
     if args.phase == "package" and args.cli is None:
         parser.error("--cli is required for package")
     if args.phase == "capture" and args.player is None:
         parser.error("--player is required for capture")
+    if args.phase == "scrub":
+        if args.scrub_runner is None or args.fixture != "c-base":
+            parser.error("scrub requires --fixture c-base and --scrub-runner")
+        scrub(args.output.resolve(), args.scrub_runner.resolve(strict=True))
+        return
     variants = (PHASE1_VARIANTS if args.fixture == "both" else
                 VARIANTS if args.fixture == "all" else
                 C_VARIANTS if args.fixture == "c" else (args.fixture,))

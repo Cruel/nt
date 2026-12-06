@@ -1,0 +1,237 @@
+#include "noveltea/core/editor_preview_contracts.hpp"
+#include "noveltea/engine_tooling.hpp"
+#include "noveltea/renderer.hpp"
+#include "noveltea/runtime_preview_controller.hpp"
+#include "noveltea/stage_presentation.hpp"
+
+#include <SDL3/SDL.h>
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include <array>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+
+namespace noveltea::host {
+namespace {
+using Json = nlohmann::json;
+
+Json load_json(const std::filesystem::path& path)
+{
+    std::ifstream input(path);
+    REQUIRE(input.good());
+    return Json::parse(input);
+}
+
+struct EngineShutdown {
+    Engine& engine;
+    ~EngineShutdown() { engine.shutdown(); }
+};
+
+RendererScreenshotCapture capture(Engine& engine, std::uint64_t id)
+{
+    auto& renderer = EngineTooling::renderer(engine);
+    REQUIRE(renderer.request_screenshot_capture({id, 1280, 720}));
+    for (int frame = 0; frame < 30; ++frame) {
+        REQUIRE(engine.tick());
+        if (auto pixels = renderer.take_screenshot_capture()) {
+            REQUIRE(pixels->request_id == id);
+            REQUIRE(pixels->width == 1280);
+            REQUIRE(pixels->height == 720);
+            REQUIRE(pixels->format == RendererScreenshotPixelFormat::Rgba8);
+            REQUIRE(pixels->pixels.size() == pixels->pitch * pixels->height);
+            return std::move(*pixels);
+        }
+    }
+    FAIL("Focused Stage pixel readback did not complete");
+    return {};
+}
+
+void check_region(const RendererScreenshotCapture& image, int x, int y, std::array<int, 3> expected)
+{
+    for (int row = y - 2; row <= y + 2; ++row)
+        for (int column = x - 2; column <= x + 2; ++column) {
+            const auto scanline = image.yflip ? image.height - 1 - row : row;
+            const auto offset = scanline * image.pitch + column * 4;
+            for (std::size_t channel = 0; channel < expected.size(); ++channel) {
+                INFO("Region (" << x << "," << y << "), pixel (" << column << "," << row
+                                << "), channel " << channel);
+                CHECK(std::abs(static_cast<int>(image.pixels[offset + channel]) -
+                               expected[channel]) <= 12);
+            }
+        }
+}
+
+TEST_CASE("Fixture C focused presenter random access pixel readback", "[fixture-c][gpu]")
+{
+    // The fixture harness extracts the compiled package and its manifest
+    // projection. Do not substitute synthetic Stage definitions or assets.
+    const auto* directory = std::getenv("NOVELTEA_FIXTURE_C_COMPILED");
+    REQUIRE(directory != nullptr);
+    const std::filesystem::path root(directory);
+    const auto game = load_json(root / "game");
+    const auto materials = load_json(root / "shader-materials.json");
+    const auto resources = load_json(root / "focused-resources.json");
+    const auto& settings = game.at("settings");
+    Json display = settings.at("display");
+    display["accessibility"] = settings.at("accessibility");
+    Json mounts = Json::array();
+    for (const auto& mount : game.at("roomStageMounts").at("hall"))
+        mounts.push_back({{"slotId", mount.at("slotId")}, {"stageId", mount.at("stage").at("id")}});
+    const Json document = {{"schema", "noveltea.stage-preview"},
+                           {"environment",
+                            {{"profile",
+                              {{"name", "project"},
+                               {"nativeResolution", {{"width", 1920}, {"height", 1080}}},
+                               {"scalePolicy", {{"ui", "inherit"}, {"text", "inherit"}}}}},
+                             {"project", display}}},
+                           {"stages", game.at("stages")},
+                           {"compositions", game.at("compositions")},
+                           {"mounts", mounts},
+                           {"motionTracks", game.at("motionTracks")},
+                           {"animations", game.at("resources").at("animations")},
+                           {"layouts", Json::array()},
+                           {"shaderMaterials", materials},
+                           {"sampleTimeMs", 0}};
+    core::editor::FocusedEditorDocumentRequest request{
+        .request_id = "fixture-c",
+        .apply_sequence = 1,
+        .project_instance_id = "fixture-c",
+        .resource_stage_generation = 1,
+        .kind = core::editor::FocusedEditorDocumentKind::Stage,
+        .record_id = "hall",
+        .revision = "sha256:" + std::string(64, 'a'),
+        .resource_revision = "sha256:" + std::string(64, 'b'),
+        .resources = {},
+        .data_json = document.dump(),
+        .room_adapter = false};
+    for (const auto& resource : resources) {
+        core::editor::FocusedEditorManifestProjection entry{
+            .resource_id = resource.at("resourceId"),
+            .source_kind = resource.at("sourceKind"),
+            .logical_path = resource.at("logicalPath"),
+            .content_hash = resource.at("contentHash"),
+            .byte_size = resource.at("byteSize"),
+            .kind = resource.at("kind")};
+        if (entry.source_kind == "authoring-asset") {
+            entry.asset_id = resource.at("assetId").get<std::string>();
+            entry.sampling = resource.at("sampling").get<std::string>();
+            entry.width = resource.at("width");
+            entry.height = resource.at("height");
+        } else {
+            entry.shader_id = resource.at("shaderId").get<std::string>();
+            entry.shader_stage = resource.at("shaderStage").get<std::string>();
+            entry.shader_variant = core::editor::EditorPreviewShaderVariant::Glsl330;
+        }
+        request.resources.push_back(std::move(entry));
+    }
+    Engine engine;
+    EngineShutdown shutdown{engine};
+    const std::filesystem::path runtime_assets{NOVELTEA_TEST_RUNTIME_ASSET_ROOT};
+    REQUIRE(EngineTooling::initialize(engine,
+                                      {.title = "Fixture C focused scrub",
+                                       .width = 1280,
+                                       .height = 720,
+                                       .resizable = false,
+                                       .vsync = false},
+                                      {.system_asset_root = runtime_assets / "system",
+                                       .project_asset_root = root,
+                                       .load_title_screen = false,
+                                       .enable_audio = false},
+                                      {.fixed_delta_seconds = 1.0 / 60.0, .preview_widget = true}));
+    auto& preview = EngineTooling::preview(engine);
+    auto neutral_request = request;
+    REQUIRE(preview.apply_focused_editor_document(std::move(request)));
+    for (int frame = 0; frame < 120 && !EngineTooling::focused_stage_view(engine); ++frame)
+        REQUIRE(engine.tick());
+    for (const auto& diagnostic : preview.preview_diagnostics())
+        INFO(diagnostic.code << ": " << diagnostic.message);
+    auto view = EngineTooling::focused_stage_view(engine);
+    REQUIRE(view);
+    REQUIRE(view->frame->snapshot->stages.size() == 2);
+    std::size_t drivers = 0;
+    for (const auto& stage : view->frame->snapshot->stages)
+        for (const auto& node : stage.nodes)
+            drivers += node.reactive_drivers.size();
+    REQUIRE(drivers == 6);
+    // Sample requests use the admitted document apply sequence, not the
+    // Stage backend's independent occurrence generation.
+    constexpr std::uint64_t generation = 1;
+    // A deliberately non-neutral pointer is held across the samples.
+    SDL_Event pointer{};
+    pointer.type = SDL_EVENT_MOUSE_MOTION;
+    pointer.motion.x = 1200;
+    pointer.motion.y = 80;
+    REQUIRE(SDL_PushEvent(&pointer));
+
+    std::optional<RendererScreenshotCapture> repeated;
+    const std::array<std::uint64_t, 4> times{1250, 250, 750, 250};
+    const std::array<int, 4> left_x{310, 190, 250, 190};
+    const std::array<int, 4> right_x{768, 708, 738, 708};
+    std::array<RendererScreenshotCapture, 4> driver_samples;
+    for (std::size_t i = 0; i < times.size(); ++i) {
+        INFO("Absolute sample " << times[i] << " ms");
+        REQUIRE(
+            EngineTooling::set_focused_preview_sample_time(engine, {generation, i + 1, times[i]}));
+        REQUIRE(engine.tick());
+        const auto image = capture(engine, i + 1);
+        check_region(image, 640, 480, {224, 32, 32});
+        // Mid-track RGB values are derived from the authored opacity and
+        // strength interpolation (not from a renderer-generated golden).
+        const std::array<std::array<int, 3>, 4> left_colors{
+            {{22, 181, 34}, {32, 143, 37}, {28, 163, 35}, {32, 143, 37}}};
+        check_region(image, left_x[i], 120, left_colors[i]);
+        // The right instance uses the half-rate and white/pink input.
+        const std::array<std::array<int, 3>, 4> right_colors{
+            {{151, 90, 96}, {143, 81, 85}, {151, 86, 90}, {143, 81, 85}}};
+        check_region(image, right_x[i], 120, right_colors[i]);
+        const auto* sample = EngineTooling::focused_stage_sampled_frame(engine);
+        REQUIRE(sample);
+        for (const auto& output : sample->outputs)
+            CHECK_FALSE(output.reactive_visual_only);
+        CHECK(preview.events().empty());
+        if (times[i] == 250) {
+            if (repeated)
+                CHECK(image.pixels == repeated->pixels);
+            else
+                repeated = image;
+        }
+        driver_samples[i] = image;
+    }
+
+    // Render a control with exactly the same authored track, attachments,
+    // resources and mount inputs, removing only the three driver definitions.
+    // Equality of every byte is stronger than the RGB-region tolerance.
+    auto neutral_document = document;
+    for (auto& composition : neutral_document["compositions"])
+        for (auto& node : composition["nodes"])
+            node.erase("reactiveDrivers");
+    neutral_request.request_id = "fixture-c-neutral-control";
+    neutral_request.apply_sequence = 2;
+    neutral_request.revision = "sha256:" + std::string(64, 'c');
+    neutral_request.data_json = neutral_document.dump();
+    REQUIRE(preview.apply_focused_editor_document(std::move(neutral_request)));
+    for (int frame = 0; frame < 120; ++frame) {
+        REQUIRE(engine.tick());
+        const auto current = EngineTooling::focused_stage_view(engine);
+        if (current && current->revision == "sha256:" + std::string(64, 'c'))
+            break;
+    }
+    const auto control = EngineTooling::focused_stage_view(engine);
+    REQUIRE(control);
+    REQUIRE(control->revision == "sha256:" + std::string(64, 'c'));
+    for (const auto& stage : control->frame->snapshot->stages)
+        for (const auto& node : stage.nodes)
+            CHECK(node.reactive_drivers.empty());
+    for (std::size_t i = 0; i < times.size(); ++i) {
+        REQUIRE(EngineTooling::set_focused_preview_sample_time(engine, {2, i + 1, times[i]}));
+        REQUIRE(engine.tick());
+        const auto image = capture(engine, i + 5);
+        CHECK(image.pixels == driver_samples[i].pixels);
+        CHECK(preview.events().empty());
+    }
+}
+} // namespace
+} // namespace noveltea::host
