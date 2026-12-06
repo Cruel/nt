@@ -1,0 +1,25 @@
+id: left-hit
+label: Left signal destination
+data:
+  displayName: Left signal destination
+  background: {
+      color: "#20e020"
+    }
+  description: {
+      source: {
+        kind: inline,
+        text: Left instance selected.
+      },
+      markup: plain
+    }
+  presentationSpace:
+    size: {
+        width: 1920,
+        height: 1080
+      }
+    defaultView: {
+        center: {
+          x: 960,
+          "y": 540
+        }
+      }

@@ -216,6 +216,7 @@ public:
     // No mutation of realized frames, renderer state, or public Lua API.
     [[nodiscard]] static bool queue_smoke_stage_position(Engine& engine, std::string_view stage,
                                                          std::string_view root_node, Vec3 position);
+    [[nodiscard]] static bool set_smoke_gameplay_paused(Engine& engine, bool paused);
 #endif
 #if NOVELTEA_ENABLE_DEVTOOLS
     [[nodiscard]] static std::span<const std::string_view> devtools_capabilities() noexcept;

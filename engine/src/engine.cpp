@@ -4958,6 +4958,12 @@ bool EngineTooling::queue_smoke_stage_position(Engine& engine, std::string_view 
     return static_cast<bool>(running->session().gateway().request_stage_node_transform(
         selected->occurrence, selected->key, transform));
 }
+
+bool EngineTooling::set_smoke_gameplay_paused(Engine& engine, bool paused)
+{
+    auto* running = engine.m_impl->m_game_host.running_game();
+    return running && static_cast<bool>(running->session().gateway().set_gameplay_paused(paused));
+}
 #endif
 
 bool EngineTooling::request_screenshot(Engine& engine, std::string path,

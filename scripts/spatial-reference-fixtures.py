@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import zipfile
 
@@ -27,6 +28,30 @@ POINTERS = {
                 (100, "move", 640, 600)],
     "b-front": [(80, "move", 840, 360), (81, "down", 840, 360), (82, "up", 840, 360)],
     "b-occluded": [(80, "move", 490, 360), (81, "down", 490, 360), (82, "up", 490, 360)],
+    "c-reactive": [(80, "move", 1270, 360)],
+    "c-reactive-click": [(80, "move", 1270, 360), (110, "down", 360, 120),
+                         (111, "up", 360, 120)],
+    "c-reactive-neutral": [(80, "move", 1270, 360), (110, "down", 360, 120),
+                           (111, "up", 360, 120)],
+    "c-signals-left": [(105, "move", 365, 120), (106, "down", 365, 120),
+                       (107, "up", 365, 120)],
+    "c-signals-right": [(105, "move", 795, 120), (106, "down", 795, 120),
+                        (107, "up", 795, 120)],
+    "c-skip": [(60, "down", 1000, 500), (61, "up", 1000, 500)],
+    "c-skip-transient": [(60, "down", 1000, 500), (61, "up", 1000, 500)],
+    "c-clocks": [(31, "move", 1270, 360)],
+    "c-signals": [(19, "move", 195, 120), (20, "down", 195, 120),
+                  (21, "up", 195, 120), (98, "move", 790, 120),
+                  (99, "down", 790, 120), (100, "up", 790, 120)],
+    "c-signals-skip": [(19, "move", 195, 120), (20, "down", 195, 120),
+                       (21, "up", 195, 120), (32, "down", 1000, 500),
+                       (33, "up", 1000, 500), (98, "move", 790, 120),
+                       (99, "down", 790, 120), (100, "up", 790, 120)],
+    "c-signals-restore": [(19, "move", 195, 120), (20, "down", 195, 120),
+                          (21, "up", 195, 120), (55, "move", 170, 120),
+                          (56, "down", 170, 120), (57, "up", 170, 120),
+                          (130, "move", 770, 120), (131, "down", 770, 120),
+                          (132, "up", 770, 120)],
 }
 # Debug-player input schedule: each position goes through the normal queued
 # Stage transform command, not a renderer-side override.
@@ -38,18 +63,46 @@ POSITIONS = {
 POSITIONS["b-cross-staged"] = POSITIONS["b-cross"]
 PHASE1_VARIANTS = ("a", "a-pan", "a-click", "a-dolly", "b", "b-staged", "b-hover",
             "b-click", "b-leave", "b-front", "b-occluded", "b-cross", "b-cross-staged")
-C_VARIANTS = ("c-base", "c-scene-override")
+C_VARIANTS = ("c-base", "c-scene-override", "c-scene-restore", "c-additive-move",
+              "c-skip", "c-reactive", "c-reactive-click", "c-reactive-neutral",
+              "c-signals-left", "c-signals-right", "c-skip-transient", "c-clocks", "c-signals",
+              "c-signals-skip", "c-signals-restore")
 VARIANTS = PHASE1_VARIANTS + C_VARIANTS
+ACTIONS = {
+    "c-scene-restore": [(65, "save"), (80, "load"), (81, "observe")],
+    "c-additive-move": [(10, "observe"), (35, "observe"), (50, "observe")],
+    "c-skip": [(50, "observe"), (65, "observe")],
+    "c-skip-transient": [(50, "observe"), (65, "observe")],
+    "c-clocks": [(30, "pause"), (90, "resume")],
+    "c-signals": [(18, "observe"), (25, "observe"), (35, "save"),
+                  (36, "autosave"), (45, "observe"), (75, "observe"), (101, "observe")],
+    "c-signals-skip": [(18, "observe"), (25, "observe"), (35, "observe"), (101, "observe")],
+    "c-signals-restore": [(18, "observe"), (35, "save"), (45, "observe"), (50, "load"),
+                          (51, "observe"), (65, "observe"), (85, "observe"), (112, "observe"),
+                          (133, "observe")],
+    "c-reactive-click": [(112, "observe")],
+    "c-reactive-neutral": [(112, "observe")],
+    "c-signals-left": [(108, "observe")],
+    "c-signals-right": [(108, "observe")],
+}
+CAPTURE_FRAMES = {
+    "c-additive-move": (20, 60, 120),
+    "c-skip": (80,),
+    "c-skip-transient": (80,),
+    "c-clocks": (29, 89, 91, 120),
+    "c-signals-restore": (150,),
+}
 
 
 def author_stagger_workload(source):
     """Derive a pure Canvas workload from Fixture C's Project scaffold."""
     records = source / "records"
     # No World3D, Scene, or Material overhead in this bounded motion workload.
-    for folder in ("stages", "compositions", "motion-tracks", "scenes", "materials"):
+    for folder in ("stages", "compositions", "motion-tracks", "scenes", "materials", "rooms"):
         shutil.rmtree(records / folder)
     (records / "stages").mkdir()
     (records / "motion-tracks").mkdir()
+    (records / "rooms").mkdir()
     (records / "rooms/hall.yaml").write_text(
         'id: hall\nlabel: Stagger workload\ndata:\n  displayName: Stagger workload\n'
         '  presentationSpace:\n    size: {width: 1920, height: 1080}\n'
@@ -92,6 +145,15 @@ def package(output, cli, variant):
                     ignore=shutil.ignore_patterns(".noveltea"))
     if variant == "c-motion-perf":
         author_stagger_workload(source)
+    if variant == "c-reactive-neutral":
+        tile = source / "records/compositions/tile.yaml"
+        original = tile.read_text()
+        start = original.index("      reactiveDrivers:")
+        end = original.index("      children:", start)
+        tile.write_text(original[:start] + original[end:])
+    if variant == "c-skip-transient":
+        scene = source / "records/scenes/additive.yaml"
+        scene.write_text(scene.read_text().replace("persistence: commit", "persistence: transient"))
     if variant in ("b-motion", "b-motion-perf"):
         # A certification-only derived Project: the exact same authored track
         # is used by a Stage node and a mounted Composition node. No synthetic
@@ -141,7 +203,9 @@ def package(output, cli, variant):
             drift.write_text(drift.read_text().replace('loop: once', 'loop: ping-pong')
                              .replace('[300, 200, 0]', '[40, 60, 0]')
                              .replace('[1500, 200, 0]', '[160, 60, 0]'))
-    if variant in ("a-pan", "b-staged", "b-cross-staged", "c-scene-override"):
+    if variant in ("a-pan", "b-staged", "b-cross-staged", "c-scene-override",
+                   "c-scene-restore", "c-additive-move", "c-skip", "c-skip-transient", "c-clocks",
+                   "c-signals", "c-signals-skip", "c-signals-restore"):
         manifest_path = source / "project.yaml"
         manifest = manifest_path.read_text()
         entrypoint = "entrypoint:\n  kind: room\n  id: hall\n"
@@ -150,7 +214,13 @@ def package(output, cli, variant):
         alternate = ("entrypoint:\n  kind: room\n  id: hall-pan\n"
                      if variant == "a-pan" else
                      "entrypoint:\n  kind: scene\n  id: override\n"
-                     if variant == "c-scene-override" else
+                     if variant in ("c-scene-override", "c-scene-restore") else
+                     "entrypoint:\n  kind: scene\n  id: additive\n"
+                     if variant in ("c-additive-move", "c-skip", "c-skip-transient") else
+                     "entrypoint:\n  kind: room\n  id: clock-hall\n"
+                     if variant == "c-clocks" else
+                     "entrypoint:\n  kind: room\n  id: signal-hall\n"
+                     if variant.startswith("c-signals") else
                      "entrypoint:\n  kind: scene\n  id: staged\n")
         manifest_path.write_text(manifest.replace(entrypoint, alternate))
     package_path = directory / "fixture.ntpkg"
@@ -253,15 +323,28 @@ def readback(output, variant):
 
 def capture(output, player, variant):
     directory = output / variant
-    screenshot = directory / "frame.ppm"
+    frames = CAPTURE_FRAMES.get(variant, (120,))
+    for frame_limit in frames:
+        capture_at(directory, player, variant, frame_limit,
+                   len(frames) > 1)
+
+
+def capture_at(directory, player, variant, frame_limit, multiple):
+    suffix = f"-{frame_limit}" if multiple else ""
+    screenshot = directory / f"frame{suffix}.ppm"
     screenshot.unlink(missing_ok=True)
-    env = {**os.environ, "XDG_DATA_HOME": str(directory / "data"),
-           "NOVELTEA_PLAYER_SMOKE_FRAMES": "120",
+    data_root = directory / f"data{suffix}"
+    # Save/replay witnesses must never accidentally load an earlier run.
+    if variant.startswith("c-") and data_root.exists():
+        shutil.rmtree(data_root)
+    env = {**os.environ, "XDG_DATA_HOME": str(data_root),
+           "NOVELTEA_PLAYER_SMOKE_FRAMES": str(frame_limit),
            "NOVELTEA_PLAYER_SMOKE_SCREENSHOT": str(screenshot)}
     env.pop("NOVELTEA_PLAYER_SMOKE_POINTERS", None)
     if variant in POINTERS:
         schedule = directory / "pointer-events.txt"
-        schedule.write_text("".join(" ".join(map(str, event)) + "\n" for event in POINTERS[variant]))
+        schedule.write_text("".join(" ".join(map(str, event)) + "\n"
+                                    for event in POINTERS[variant] if event[0] < frame_limit))
         env["NOVELTEA_PLAYER_SMOKE_POINTERS"] = str(schedule)
     env.pop("NOVELTEA_PLAYER_SMOKE_STAGE_POSITIONS", None)
     if variant in POSITIONS:
@@ -269,7 +352,13 @@ def capture(output, player, variant):
         schedule.write_text("".join(" ".join(map(str, event)) + "\n"
                                     for event in POSITIONS[variant]))
         env["NOVELTEA_PLAYER_SMOKE_STAGE_POSITIONS"] = str(schedule)
-    with (directory / "player-stderr.log").open("w") as log:
+    env.pop("NOVELTEA_PLAYER_SMOKE_ACTIONS", None)
+    if variant in ACTIONS:
+        schedule = directory / f"runtime-actions{suffix}.txt"
+        schedule.write_text("".join(" ".join(map(str, action)) + "\n"
+                                    for action in ACTIONS[variant] if action[0] < frame_limit))
+        env["NOVELTEA_PLAYER_SMOKE_ACTIONS"] = str(schedule)
+    with (directory / f"player-stderr{suffix}.log").open("w") as log:
         subprocess.run(
             [player, "--player-config", directory / "player.json", "--smoke-run-runtime"],
             env=env, stderr=log, check=True, timeout=90,
@@ -307,7 +396,182 @@ def verify_motion_performance_frame(path):
                 raise RuntimeError(f'{path}: missing or unexpected marker in cell ({row}, {col}): {bright} pixels')
 
 
+def verify_regions(path, samples):
+    width, pixels = read_ppm(path)
+    for label, x, y, expected in samples:
+        for row in range(y - 2, y + 3):
+            for column in range(x - 2, x + 3):
+                offset = (row * width + column) * 3
+                actual = tuple(pixels[offset:offset + 3])
+                if any(abs(a - e) > 12 for a, e in zip(actual, expected)):
+                    raise RuntimeError(f"{path}: {label}: ({column}, {row}): {actual} != {expected} ±12")
+        print(f"{path.parent.name}/{path.name}: {label}: pass")
+
+
+def sprite_center(path, y, color):
+    width, pixels = read_ppm(path)
+    xs = [x for x in range(width) if all(abs(a - e) <= 12 for a, e in zip(
+        pixels[(y * width + x) * 3:(y * width + x) * 3 + 3], color))]
+    if len(xs) != 40 or xs != list(range(xs[0], xs[0] + 40)):
+        raise RuntimeError(f"{path}: missing contiguous 40-pixel sprite at y={y}")
+    return (xs[0] + xs[-1]) / 2
+
+
+def verify_actions(directory, variant, frame):
+    multiple = len(CAPTURE_FRAMES.get(variant, (120,))) > 1
+    suffix = f"-{frame}" if multiple else ""
+    log = (directory / f"player-stderr{suffix}.log").read_text()
+    count = sum(when < frame for when, _ in ACTIONS[variant])
+    if f"NOVELTEA_SMOKE_ACTIONS_EXECUTED={count}\n" not in log:
+        raise RuntimeError(f"{variant}: incomplete action schedule")
+    return log
+
+
+def verify_fixture_c_motion(directory, variant):
+    samples = {
+        "c-additive-move": [(20, (225, 200, 225)), (60, (278, 290, 369)), (120, (201, 400, 401))],
+        "c-skip": [(80, (255, 400, 455))],
+        "c-skip-transient": [(80, (255, 200, 255))],
+    }[variant]
+    rows = [(160, COLORS["white"]), (320, COLORS["red"]), (480, COLORS["green"])]
+    for frame, centers in samples:
+        path = directory / (f"frame-{frame}.ppm" if len(samples) > 1 else "frame.ppm")
+        verify_regions(path, [(label, x, y, color) for label, x, (y, color) in
+                              zip(("ambient", "finite", "combined"), centers, rows)])
+        ambient, finite, combined = [sprite_center(path, y, color) for y, color in rows]
+        if abs((combined - finite) - (ambient - 199.5)) > 1:
+            raise RuntimeError(f"{variant}: additive displacement diverged at frame {frame}")
+        log = verify_actions(directory, variant, frame)
+        step = "delay" if frame == 20 else "combined" if frame == 60 else "hold"
+        if f"NOVELTEA_SMOKE_OBSERVE frame={frame} room=- scene=additive next={step}\n" not in log:
+            raise RuntimeError(f"{variant}: wrong finite-operation phase at frame {frame}")
+
+
+def verify_fixture_c_clocks(directory):
+    rows = [(120, COLORS["red"]), (260, COLORS["red"]),
+            (400, COLORS["green"]), (540, COLORS["green"])]
+    samples = [(29, (262, 262, 200, 200)), (89, (262, 396, 200, 277)),
+               (91, (267, 400, 210, 277)), (120, (331, 464, 269, 279))]
+    centers = []
+    for frame, expected in samples:
+        path = directory / f"frame-{frame}.ppm"
+        verify_regions(path, [(label, x, y, color) for label, x, (y, color) in
+                              zip(("gameplay track", "unscaled track", "gameplay driver", "unscaled driver"),
+                                  expected, rows)])
+        centers.append([sprite_center(path, y, color) for y, color in rows])
+        verify_actions(directory, "c-clocks", frame)
+    before, paused, resumed, later = centers
+    if (abs(paused[0] - before[0]) > 1 or abs(paused[2] - before[2]) > 1 or
+            paused[1] - before[1] < 120 or paused[3] - before[3] < 70 or
+            not 2 <= resumed[0] - paused[0] <= 7 or
+            not 1 <= resumed[2] - paused[2] <= 16 or
+            later[0] <= resumed[0] or later[2] <= resumed[2]):
+        raise RuntimeError("c-clocks: freeze, unscaled continuation or resume-delta failure")
+
+
+def read_fixture_c_save(directory, filename):
+    saves = list((directory / "data").rglob(filename))
+    if len(saves) != 1:
+        raise RuntimeError(f"{directory}: expected one newly written {filename}")
+    bundle = saves[0].read_bytes()
+    version, length = struct.unpack_from("<IQ", bundle, 6)
+    if bundle[:6] != b"NTSAVE" or version != 1 or 18 + length > len(bundle):
+        raise RuntimeError(f"{directory}: invalid V1 save envelope")
+    save = json.loads(bundle[18:18 + length])
+    with zipfile.ZipFile(directory / "fixture.ntpkg") as archive:
+        contract = json.loads(archive.read("game"))["saveContract"]
+    if save["metadata"]["saveContract"] != contract or not contract.startswith("sc2:"):
+        raise RuntimeError(f"{directory}: Save Contract mismatch")
+    return save
+
+
+def verify_fixture_c_save(directory):
+    log = verify_actions(directory, "c-scene-restore", 120)
+    for event in ("frame=65 status=0 autosave=0", "frame=80 status=1 autosave=0"):
+        if f"NOVELTEA_SMOKE_SAVE {event}\n" not in log:
+            raise RuntimeError("c-scene-restore: missing explicit save/load success")
+    save = read_fixture_c_save(directory, "slot-1.ntsav")
+    nodes = save["presentation"]["stageNodes"]
+    if (len(nodes) != 1 or set(nodes[0]) != {"address", "compositionInputs", "feature", "motion",
+                                               "owner", "slot", "transform"} or
+            nodes[0]["address"] != {"compositionInstances": [], "terminal": ["left"]} or
+            nodes[0]["owner"]["scene"] != "override" or nodes[0]["slot"] != "foreground" or
+            nodes[0]["compositionInputs"]["image"] != {"id": "blue", "kind": "resource", "type": "asset"} or
+            nodes[0]["transform"]["position"] != [0, 360, 0]):
+        raise RuntimeError("c-scene-restore: incorrect canonical Stage Node persistence")
+    verify_regions(directory / "frame.ppm", [
+        ("restored resource and reset ambient phase", 240, 360, (29, 32, 169)),
+        ("right instance reset phase", 733, 120, (151, 86, 90)),
+        ("vacated pre-load phase", 390, 360, (32, 36, 44)),
+        ("World backdrop", 640, 480, COLORS["red"]),
+    ])
+
+
+def verify_fixture_c_signals(directory, variant):
+    frame = 150 if variant == "c-signals-restore" else 120
+    log = verify_actions(directory, variant, frame)
+    observations = {
+        "c-signals": [(18, "click-left"), (25, "marker-one"), (35, "marker-one"),
+                      (45, "marker-two"), (75, "click-right"), (101, "hold"), (120, "hold")],
+        "c-signals-skip": [(18, "click-left"), (25, "marker-one"), (35, "click-right"),
+                           (101, "hold"), (120, "hold")],
+        "c-signals-restore": [(18, "click-left"), (35, "marker-one"), (45, "marker-two"),
+                              (50, "click-left"), (51, "click-left"), (65, "marker-one"),
+                              (85, "marker-two"), (112, "click-right"), (133, "hold"), (150, "hold")],
+    }[variant]
+    for when, step in observations:
+        if f"NOVELTEA_SMOKE_OBSERVE frame={when} room=signal-hall scene=signals next={step}\n" not in log:
+            raise RuntimeError(f"{variant}: unexpected signal routing at frame {when}")
+    if variant != "c-signals-skip":
+        retained = read_fixture_c_save(directory, "slot-1.ntsav")
+        if (retained["flowStack"][-1]["position"]["nextStep"] != "click-left" or
+                retained["presentation"]["stageNodes"]):
+            raise RuntimeError(f"{variant}: retained save crossed the causal barrier")
+    if variant == "c-signals":
+        deferred = read_fixture_c_save(directory, "autosave.ntsav")
+        nodes = deferred["presentation"]["stageNodes"]
+        if (deferred["flowStack"][-1]["position"]["nextStep"] != "click-right" or
+                len(nodes) != 1 or nodes[0]["address"]["terminal"] != ["left"] or
+                nodes[0]["transform"]["position"] != [0, 360, 0]):
+            raise RuntimeError(f"{variant}: deferred autosave did not settle after the barrier")
+    if variant == "c-signals-restore" and "NOVELTEA_SMOKE_SAVE frame=50 status=1 autosave=0\n" not in log:
+        raise RuntimeError(f"{variant}: no committed restore")
+    verify_regions(directory / "frame.ppm", [
+        ("committed left tile", 390, 360, (16, 193, 32) if frame == 150 else (11, 191, 32)),
+        ("vacated pre-cue position", 390, 120, (32, 36, 44)),
+        ("unmodified right tile", 800, 120, (147, 93, 101) if frame == 150 else (143, 96, 103)),
+        ("World backdrop", 640, 480, COLORS["red"]),
+    ])
+
+
 def verify(output, variant):
+    directory = output / variant
+    if variant in ("c-additive-move", "c-skip", "c-skip-transient"):
+        verify_fixture_c_motion(directory, variant)
+        return
+    if variant == "c-clocks":
+        verify_fixture_c_clocks(directory)
+        return
+    if variant == "c-scene-restore":
+        verify_fixture_c_save(directory)
+        return
+    if variant in ("c-signals", "c-signals-skip", "c-signals-restore"):
+        verify_fixture_c_signals(directory, variant)
+        return
+    if variant in ("c-reactive-click", "c-reactive-neutral", "c-signals-left", "c-signals-right"):
+        right = variant == "c-signals-right"
+        room = "right-hit" if right else "left-hit"
+        log = verify_actions(directory, variant, 120)
+        if f"NOVELTEA_SMOKE_OBSERVE frame=120 room={room} scene=- next=-\n" not in log:
+            raise RuntimeError(f"{variant}: incorrect semantic destination")
+        verify_regions(directory / "frame.ppm", [(room, 640, 300, COLORS["blue" if right else "green"])])
+        return
+    if variant == "c-reactive":
+        verify_regions(directory / "frame.ppm", [
+            ("displaced tile", 445, 120, (11, 191, 32)),
+            ("neutral center vacated", 390, 120, (32, 36, 44)),
+        ])
+        return
     if variant in ("b-motion-perf", "c-motion-perf"):
         path = output / variant / "frame.ppm"
         verify_motion_performance_frame(path)

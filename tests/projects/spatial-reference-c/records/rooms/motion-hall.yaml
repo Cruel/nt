@@ -1,0 +1,27 @@
+id: motion-hall
+label: Additive finite comparison
+data:
+  displayName: Additive finite comparison
+  description: {
+      source: {
+        kind: inline,
+        text: Three independent motion witnesses.
+      },
+      markup: plain
+    }
+  presentationSpace:
+    size: {
+        width: 1920,
+        height: 1080
+      }
+    defaultView: {
+        center: {
+          x: 960,
+          "y": 540
+        }
+      }
+  stages:
+    - {
+        slotId: motion,
+        stage: motion-witness
+      }

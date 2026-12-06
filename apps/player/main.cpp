@@ -7,8 +7,12 @@
 #include <noveltea/core/typed_save_slot_store.hpp>
 #include <noveltea/engine.hpp>
 #include <noveltea/engine_tooling.hpp>
+#if !defined(NDEBUG) && !defined(__EMSCRIPTEN__) && !defined(SDL_PLATFORM_ANDROID)
+#include <noveltea/runtime_preview_controller.hpp>
+#endif
 #include <noveltea/platform.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -57,6 +61,95 @@ struct SmokeStagePosition {
     std::string node;
     noveltea::Vec3 position;
 };
+
+struct SmokeRuntimeAction {
+    std::uint32_t frame;
+    std::string action;
+};
+
+std::optional<std::vector<SmokeRuntimeAction>> read_smoke_runtime_actions(const char* path,
+                                                                          std::uint32_t limit)
+{
+    std::vector<SmokeRuntimeAction> actions;
+    if (!path || !*path)
+        return actions;
+    std::ifstream stream(path);
+    if (!stream)
+        return std::nullopt;
+    std::string line;
+    while (std::getline(stream, line)) {
+        SmokeRuntimeAction action{};
+        std::istringstream row(line);
+        std::string extra;
+        if (!(row >> action.frame >> action.action) || row >> extra || action.frame == 0 ||
+            action.frame >= limit || (!actions.empty() && action.frame < actions.back().frame))
+            return std::nullopt;
+        if (action.action != "pause" && action.action != "resume" && action.action != "save" &&
+            action.action != "autosave" && action.action != "load" &&
+            action.action != "load-autosave" && action.action != "continue" &&
+            action.action != "observe")
+            return std::nullopt;
+        actions.push_back(std::move(action));
+    }
+    return stream.eof() ? std::optional{std::move(actions)} : std::nullopt;
+}
+
+void smoke_observe(noveltea::RuntimePreviewController& preview, std::uint32_t frame)
+{
+    using namespace noveltea;
+    const auto& publication = preview.publication();
+    if (publication) {
+        const auto& room = publication->presentation.current_room;
+        const auto& scene = publication->active_scene;
+        std::fprintf(stderr, "NOVELTEA_SMOKE_OBSERVE frame=%u room=%s scene=%s next=%s\n", frame,
+                     room ? room->text().c_str() : "-", scene ? scene->scene.text().c_str() : "-",
+                     scene && scene->position.next_step ? scene->position.next_step->text().c_str()
+                                                        : "-");
+    }
+    for (const auto& event : preview.events()) {
+        if (const auto* outcome = std::get_if<runtime::SaveOutcomeEvent>(&event))
+            std::fprintf(stderr, "NOVELTEA_SMOKE_SAVE frame=%u status=%u autosave=%d\n", frame,
+                         static_cast<unsigned>(outcome->outcome.status),
+                         outcome->outcome.autosave ? 1 : 0);
+        if (const auto* notice = std::get_if<runtime::NotificationEvent>(&event))
+            std::fprintf(stderr, "NOVELTEA_SMOKE_NOTICE frame=%u message=%s\n", frame,
+                         notice->message.c_str());
+    }
+}
+
+bool run_smoke_runtime_action(noveltea::Engine& engine, const SmokeRuntimeAction& action)
+{
+    using namespace noveltea;
+    auto& preview = EngineTooling::preview(engine);
+    const auto dispatch = [&](core::RuntimeInputMessage input) {
+        return preview.dispatch(preview.runtime_handle(), std::move(input));
+    };
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    bool ok = true;
+    if (action.action == "pause" || action.action == "resume")
+        ok = EngineTooling::set_smoke_gameplay_paused(engine, action.action == "pause");
+    else if (action.action == "save" || action.action == "autosave")
+        ok = dispatch(core::SaveRuntimeInput{
+            action.action == "save" ? slot : core::TypedSaveSlotId::autosave()});
+    else if (action.action == "load" || action.action == "load-autosave") {
+        const auto selected = action.action == "load" ? slot : core::TypedSaveSlotId::autosave();
+        const auto previous = preview.runtime_handle();
+        (void)dispatch(core::LoadRuntimeInput{selected});
+        // Replacement returns its own dispatch disposition. The committed
+        // generation and explicit Loaded outcome are the authoritative proof.
+        ok = preview.runtime_handle() != previous &&
+             std::ranges::any_of(preview.events(), [&](const auto& event) {
+                 const auto* saved = std::get_if<runtime::SaveOutcomeEvent>(&event);
+                 return saved && saved->outcome.slot == selected &&
+                        saved->outcome.status == core::SaveOutcomeStatus::Loaded;
+             });
+    } else if (action.action == "continue")
+        ok = preview.continue_dialogue();
+    smoke_observe(preview, action.frame);
+    std::fprintf(stderr, "NOVELTEA_SMOKE_ACTION frame=%u action=%s accepted=%d\n", action.frame,
+                 action.action.c_str(), ok ? 1 : 0);
+    return ok;
+}
 
 std::optional<std::vector<SmokeStagePosition>> read_smoke_stage_positions(const char* path,
                                                                           std::uint32_t limit)
@@ -624,12 +717,19 @@ int main(int argc, char** argv)
     const char* smoke_stage_path = std::getenv("NOVELTEA_PLAYER_SMOKE_STAGE_POSITIONS");
     const auto smoke_positions =
         read_smoke_stage_positions(smoke_stage_path, player_tooling.frame_limit);
+    const char* smoke_action_path = std::getenv("NOVELTEA_PLAYER_SMOKE_ACTIONS");
+    const auto smoke_actions =
+        read_smoke_runtime_actions(smoke_action_path, player_tooling.frame_limit);
     if (!smoke_pointers || (smoke_pointer_path && (!smoke_screenshot || !*smoke_screenshot))) {
         std::fprintf(stderr, "[player] invalid smoke pointer schedule\n");
         return 2;
     }
     if (!smoke_positions || (smoke_stage_path && (!smoke_screenshot || !*smoke_screenshot))) {
         std::fprintf(stderr, "[player] invalid smoke Stage position schedule\n");
+        return 2;
+    }
+    if (!smoke_actions || (smoke_action_path && (!smoke_screenshot || !*smoke_screenshot))) {
+        std::fprintf(stderr, "[player] invalid smoke runtime action schedule\n");
         return 2;
     }
     if (smoke_screenshot && *smoke_screenshot && player_tooling.frame_limit == 0) {
@@ -682,9 +782,17 @@ int main(int argc, char** argv)
         std::uint32_t frame = 0;
         std::size_t next_pointer = 0;
         std::size_t next_position = 0;
+        std::size_t next_action = 0;
         bool requested = false;
         while (engine->is_running()) {
             ++frame;
+            while (next_action < smoke_actions->size() &&
+                   (*smoke_actions)[next_action].frame == frame) {
+                if (!run_smoke_runtime_action(*engine, (*smoke_actions)[next_action++])) {
+                    engine->shutdown();
+                    return 4;
+                }
+            }
             while (next_position < smoke_positions->size() &&
                    (*smoke_positions)[next_position].frame == frame) {
                 const auto& sample = (*smoke_positions)[next_position++];
@@ -718,6 +826,10 @@ int main(int argc, char** argv)
                              SDL_CursorVisible() ? 1 : 0);
             if (smoke_stage_path && frame == player_tooling.frame_limit)
                 std::fprintf(stderr, "NOVELTEA_SMOKE_STAGE_POSITIONS_QUEUED=%zu\n", next_position);
+            if (smoke_action_path && frame == player_tooling.frame_limit) {
+                smoke_observe(noveltea::EngineTooling::preview(*engine), frame);
+                std::fprintf(stderr, "NOVELTEA_SMOKE_ACTIONS_EXECUTED=%zu\n", next_action);
+            }
         }
         engine->shutdown();
         if (!requested || !std::filesystem::is_regular_file(smoke_screenshot, error) || error) {

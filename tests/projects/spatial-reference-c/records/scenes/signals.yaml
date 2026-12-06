@@ -1,0 +1,166 @@
+id: signals
+label: Instance-attributed signal waits
+data:
+  displayName: Instance-attributed signal waits
+  stage: {
+      kind: inherited
+    }
+  events:
+    - id: click-left
+      label: Left click consumes Scene wait
+      enabled: true
+      timeline: {
+          trackId: main,
+          startMs: 0,
+          durationMs: 0
+        }
+      completionDependencies: []
+      type: wait
+      waitKind: composition-signal
+      owner: active-room
+      target: {
+          kind: instance,
+          slotId: foreground,
+          address: {
+            compositionInstances: [],
+            terminal: [
+              left
+            ]
+          }
+        }
+      signalId: selected
+      skippable: false
+    - id: cue
+      label: Start finite markers
+      enabled: true
+      timeline: {
+          trackId: main,
+          startMs: 0,
+          durationMs: 0
+        }
+      completionDependencies: [
+        click-left
+        ]
+      type: stage-motion
+      owner: active-room
+      target: {
+          slotId: foreground,
+          address: {
+            compositionInstances: [],
+            terminal: [
+              left
+            ]
+          }
+        }
+      mode: once
+      track: {
+          kind: record,
+          track: {
+            $ref: {
+              collection: motion-tracks,
+              id: signal-cue
+            }
+          }
+        }
+      persistence: commit
+      await: false
+      skippable: true
+      clock: gameplay
+      playbackRate: 1
+    - id: marker-one
+      label: First finite marker
+      enabled: true
+      timeline: {
+          trackId: main,
+          startMs: 0,
+          durationMs: 0
+        }
+      completionDependencies: [
+        click-left
+        ]
+      type: wait
+      waitKind: composition-signal
+      owner: active-room
+      target: {
+          kind: instance,
+          slotId: foreground,
+          address: {
+            compositionInstances: [],
+            terminal: [
+              left
+            ]
+          }
+        }
+      signalId: selected
+      skippable: false
+    - id: marker-two
+      label: Second finite marker
+      enabled: true
+      timeline: {
+          trackId: main,
+          startMs: 0,
+          durationMs: 0
+        }
+      completionDependencies: [
+        marker-one
+        ]
+      type: wait
+      waitKind: composition-signal
+      owner: active-room
+      target: {
+          kind: instance,
+          slotId: foreground,
+          address: {
+            compositionInstances: [],
+            terminal: [
+              left
+            ]
+          }
+        }
+      signalId: selected
+      skippable: false
+    - id: click-right
+      label: Right click consumes Scene wait
+      enabled: true
+      timeline: {
+          trackId: main,
+          startMs: 0,
+          durationMs: 0
+        }
+      completionDependencies: [
+        marker-two
+        ]
+      type: wait
+      waitKind: composition-signal
+      owner: active-room
+      target: {
+          kind: instance,
+          slotId: foreground,
+          address: {
+            compositionInstances: [],
+            terminal: [
+              right
+            ]
+          }
+        }
+      signalId: selected
+      skippable: false
+    - id: hold
+      label: All three distinct signal waits completed
+      enabled: true
+      timeline: {
+          trackId: main,
+          startMs: 0,
+          durationMs: 0
+        }
+      completionDependencies: [
+        click-right
+        ]
+      type: wait
+      waitKind: duration
+      durationMs: 30000
+      skippable: false
+  terminal: {
+      kind: return,
+      outcome: null
+    }

@@ -21,7 +21,41 @@ data:
         slotId: world,
         stage: world
       }
+    - slotId: foreground
+      stage: foreground
+      signalBindings:
+        - instance: {
+              compositionInstances: [],
+              terminal: [
+                left
+              ]
+            }
+          signalId: selected
+          target: {
+              kind: exit,
+              id: left
+            }
+        - instance: {
+              compositionInstances: [],
+              terminal: [
+                right
+              ]
+            }
+          signalId: selected
+          target: {
+              kind: exit,
+              id: right
+            }
+  exits:
     - {
-        slotId: foreground,
-        stage: foreground
+        id: left,
+        label: Left instance selected,
+        direction: west,
+        target: left-hit
+      }
+    - {
+        id: right,
+        label: Right instance selected,
+        direction: east,
+        target: right-hit
       }

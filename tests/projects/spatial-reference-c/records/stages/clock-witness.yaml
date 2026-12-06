@@ -1,0 +1,117 @@
+id: clock-witness
+label: Independent track and driver clocks
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {
+          projection: canvas-2d,
+          referenceSize: [
+            1920,
+            1080
+          ]
+        }
+    - id: gameplay-track
+      transform: {
+          position: [
+            300,
+            180,
+            0
+          ]
+        }
+      bounds: {
+          x: -30,
+          "y": -30,
+          width: 60,
+          height: 60
+        }
+      visual: {
+          kind: image,
+          image: red
+        }
+      motion: {
+          track: game-clock
+        }
+    - id: unscaled-track
+      transform: {
+          position: [
+            300,
+            390,
+            0
+          ]
+        }
+      bounds: {
+          x: -30,
+          "y": -30,
+          width: 60,
+          height: 60
+        }
+      visual: {
+          kind: image,
+          image: red
+        }
+      motion: {
+          track: unscaled-clock
+        }
+    - id: gameplay-driver
+      transform: {
+          position: [
+            300,
+            600,
+            0
+          ]
+        }
+      bounds: {
+          x: -30,
+          "y": -30,
+          width: 60,
+          height: 60
+        }
+      visual: {
+          kind: image,
+          image: green
+        }
+      reactiveDrivers:
+        - {
+            type: pointer-parallax,
+            property: position,
+            clock: gameplay,
+            axisScale: [
+              120,
+              0,
+              0
+            ],
+            maxOffset: 120,
+            smoothTimeMs: 250
+          }
+    - id: unscaled-driver
+      transform: {
+          position: [
+            300,
+            810,
+            0
+          ]
+        }
+      bounds: {
+          x: -30,
+          "y": -30,
+          width: 60,
+          height: 60
+        }
+      visual: {
+          kind: image,
+          image: green
+        }
+      reactiveDrivers:
+        - {
+            type: pointer-parallax,
+            property: position,
+            clock: unscaled,
+            axisScale: [
+              120,
+              0,
+              0
+            ],
+            maxOffset: 120,
+            smoothTimeMs: 250
+          }
