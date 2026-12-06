@@ -595,6 +595,13 @@ if(BUILD_TESTING)
             "${_native_cli_cold_player}")
     set_tests_properties(native_cli_feature_lab_cold PROPERTIES
         SKIP_RETURN_CODE 77 TIMEOUT 900)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME native_cli_focused_stage_video
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/focused_render.py"
+                --cli "$<TARGET_FILE:noveltea-native-cli>" --source-root "${CMAKE_SOURCE_DIR}"
+                --media-only --ffmpeg "${NOVELTEA_NATIVE_CLI_CERTIFY_FFMPEG}")
+        set_tests_properties(native_cli_focused_stage_video PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+    endif()
     add_executable(noveltea-runtime-cache-publish-certify
         tooling_runtime_cache_publish_certify.cpp)
     target_link_libraries(noveltea-runtime-cache-publish-certify PRIVATE

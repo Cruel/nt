@@ -319,7 +319,7 @@ def worker_witness(preparation, worker, source_root):
     print("Relocated private Stage worker witness passed.")
 
 
-def public_witness(cli, source_root):
+def public_witness(cli, source_root, media_only=False, ffmpeg=None):
     with tempfile.TemporaryDirectory(prefix="nt-public-render-") as temp:
         base = Path(temp)
         relocated = base / "relocated with spaces"
@@ -366,6 +366,93 @@ def public_witness(cli, source_root):
                     "--output", str(output), "--backend", "software",
                     "--width", "1280", "--height", "720", *extra]
 
+        if media_only:
+            # A real Stage containing the existing Feature Lab Animation.
+            # Its authored range is 500–2500 ms of red/lime/blue one-second
+            # source segments; sample in each interior, avoiding boundaries.
+            project = projects["a"]
+            feature = source_root / "tests/projects/feature-lab"
+            (project / "records/animations").mkdir(exist_ok=True)
+            shutil.copy2(feature / "records/animations/opaque-color-loop.yaml",
+                         project / "records/animations")
+            shutil.copy2(feature / "records/assets/opaque-colors.yaml",
+                         project / "records/assets")
+            shutil.copytree(feature / "assets/video", project / "assets/video")
+            (project / "records/stages/video-stage.yaml").write_text(
+                "id: video-stage\nlabel: Integral video witness\ndata:\n"
+                "  space: canvas-2d\n  nodes:\n"
+                "    - id: camera\n      camera: {projection: canvas-2d, referenceSize: [1920, 1080]}\n"
+                "    - id: panel\n      bounds: {x: 0, \"y\": 0, width: 1920, height: 1080}\n"
+                "      visual: {kind: animation, animation: opaque-color-loop, playback: null}\n")
+            output = base / "video.png"
+            sentinel = b"preserve output on media failure"
+            output.write_bytes(sentinel)
+            missing = {"NOVELTEA_FFMPEG": str(base / "absent-ffmpeg")}
+            args = frame_args("video-stage", output)
+            call(args, 6, missing)
+            require(output.read_bytes() == sentinel, "Cold media failure replaced output")
+            if not ffmpeg:
+                ffmpeg = cli.parent / "tools/ffmpeg/bin/ffmpeg"
+            if not Path(ffmpeg).is_file():
+                print("SKIP: pinned FFmpeg needed for the Stage video witness")
+                raise SystemExit(77)
+            shutil.copy2(ffmpeg, base / "pinned-ffmpeg")
+            tool = {"NOVELTEA_FFMPEG": str(base / "pinned-ffmpeg")}
+            def sample(t, overrides):
+                response = call([*args, "--time-ms", str(t)], overrides=overrides)
+                _, _, rgba = decode_png(output)
+                return response, rgba
+            first, red = sample(250, tool)
+            _, green = sample(1000, missing)
+            _, blue = sample(1750, missing)
+            _, again = sample(250, missing)
+            for pixels, channel in ((red, 0), (green, 1), (blue, 2)):
+                for y in range(358, 363):
+                    for x in range(638, 643):
+                        rgb = pixels[(y * 1280 + x) * 4:(y * 1280 + x) * 4 + 3]
+                        require(rgb[channel] > 220 and all(v < 35 for i, v in enumerate(rgb)
+                                                           if i != channel),
+                                f"Video sample did not match authored color: {tuple(rgb)}")
+            require(red == again, "Repeated prepared-video sample differed")
+            require(any(d["code"] == "animation.video.audio-ignored" and d["severity"] == "warning"
+                        for d in first["diagnostics"]), "Missing media preparation warning")
+            metadata = list((project / ".noveltea/build/prepared-media").glob("*/focused-cache.json"))
+            require(len(metadata) == 1, "Expected one canonical prepared stream cache")
+            opaque = metadata[0].parent / "opaque.webm"
+            opaque.write_bytes(b"corrupted cached stream")
+            previous = output.read_bytes()
+            call(args, 6, missing)
+            require(output.read_bytes() == previous, "Corrupt media cache replaced output")
+            _, repaired = sample(250, tool)
+            require(red == repaired, "Rebuilt prepared stream changed decoded pixels")
+
+            # Cancel during real media preparation, before a worker exists.
+            # The supervised group must include the media tool's descendants
+            # and the project-cache staging directory must not survive.
+            shutil.rmtree(metadata[0].parent)
+            slow = base / "slow-ffmpeg"
+            ready = base / "media-ready"
+            slow.write_text(r"""#!/usr/bin/env python3
+import os, pathlib, subprocess, time
+child = subprocess.Popen(["sleep", "60"])
+pathlib.Path(os.environ["NT_RENDER_MEDIA_READY"]).write_text(
+    str(os.getpid()) + " " + str(child.pid))
+while True:
+    time.sleep(1)
+""")
+            slow.chmod(0o700)
+            call([*args, "--timeout-ms", "3000"], 6,
+                 {"NOVELTEA_FFMPEG": str(slow), "NT_RENDER_MEDIA_READY": str(ready)})
+            require(ready.exists(), "Media timeout did not exercise a running FFmpeg process")
+            require(all(not Path(f"/proc/{pid}").exists()
+                        for pid in map(int, ready.read_text().split())),
+                    "Media timeout leaked a subprocess")
+            require(not list((project / ".noveltea/build/prepared-media").glob(".focused-*")),
+                    "Media timeout leaked Project cache staging")
+            require(output.read_bytes() == previous, "Media timeout replaced output")
+            print("Relocated Stage video and media cache witness passed.")
+            return
+
         status = call(["render", "status", "--backend", "software"])["renderStatus"]
         require(status["available"] and status["backend"] == "opengl" and
                 status["acceleration"] == "software" and status["requestedBackend"] == "software",
@@ -388,6 +475,44 @@ def public_witness(cli, source_root):
         output = base / "repeated.png"
         call(frame_args("layered", output, "a", "--camera", "/camera"))
         require(verify_pixels(output, "layered") == pixels["layered"], "Camera/repeat pixel mismatch")
+        # Locale fallback is resolved from authored Asset identity, not by
+        # changing Stage references or passing a second mutable asset root.
+        project = projects["a"]
+        policy = project / "i18n/project.yaml"
+        original_policy = policy.read_text()
+        policy.write_text(original_policy +
+                          "  fr: {supported: true, parentLocale: en, fontStack: null}\n"
+                          "  fr-CA: {supported: true, parentLocale: fr, fontStack: null}\n"
+                          "  fr-FR: {supported: true, parentLocale: fr, fontStack: null}\n")
+        variant = project / "records/assets/localized-red.yaml"
+        variant.write_text((project / "records/assets/green.yaml").read_text()
+                           .replace("id: green", "id: localized-red")
+                           .replace("assets/images/green.png", "assets/images/localized-red.png"))
+        variant_bytes = project / "assets/images/localized-red.png"
+        shutil.copy2(project / "assets/images/green.png", variant_bytes)
+        maps = project / "i18n/assets"
+        maps.mkdir(exist_ok=True)
+        (maps / "fr.yaml").write_text(
+            "red:\n  asset: {$ref: {collection: assets, id: localized-red}}\n"
+            "  origin: ai\n  review: needs-review\n"
+            "  sourceFingerprint: fnv1a:ecfefeb37b02a0df67014ef9f7e899c3\n")
+        (maps / "fr-CA.yaml").write_text("red:\n  useSource: true\n")
+        localized_pixels = []
+        for locale in ("fr", "fr-FR", "fr-CA", "en"):
+            response = call(frame_args("layered", output, "a", "--locale", locale))["render"]
+            require(response["locale"] == locale, "Localized Stage reported incorrect locale")
+            _, _, rgba = decode_png(output)
+            expected = GREEN if locale in ("fr", "fr-FR") else RED
+            require(tuple(rgba[(430 * 1280 + 210) * 4:(430 * 1280 + 210) * 4 + 3]) == expected,
+                    f"Incorrect localized Asset pixels for {locale}")
+            localized_pixels.append(rgba)
+        require(localized_pixels[0] == localized_pixels[1] and
+                localized_pixels[2] == localized_pixels[3] == pixels["layered"],
+                "Locale parent fallback or explicit source override changed pixels")
+        policy.write_text(original_policy)
+        variant.unlink()
+        variant_bytes.unlink()
+        shutil.rmtree(maps)
         # Saved Project upward discovery and caller-relative output; one
         # requested dimension preserves aspect.
         smaller = projects["a"] / "small.png"
@@ -564,10 +689,12 @@ if __name__ == "__main__":
     group.add_argument("--worker", type=Path)
     group.add_argument("--cli", type=Path)
     parser.add_argument("--preparation", type=Path)
+    parser.add_argument("--media-only", action="store_true")
+    parser.add_argument("--ffmpeg", type=Path)
     parser.add_argument("--source-root", type=Path, required=True)
     args = parser.parse_args()
     if args.cli:
-        public_witness(args.cli.resolve(), args.source_root.resolve())
+        public_witness(args.cli.resolve(), args.source_root.resolve(), args.media_only, args.ffmpeg)
     else:
         if not args.preparation:
             parser.error("--worker requires --preparation")

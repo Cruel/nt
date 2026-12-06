@@ -2537,7 +2537,7 @@ ProjectSession::GraphProof ProjectSession::semantic_graph_proof(std::uint64_t ex
 
 ProjectSession::FocusedWorkingPreparation
 ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::string_view subject,
-                                        std::string_view id)
+                                        std::string_view id, std::string_view locale)
 {
     FocusedWorkingPreparation result;
     result.working_revision = working_revision_;
@@ -2640,6 +2640,61 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
         if (localization.effective_json.empty())
             throw std::runtime_error("Focused Project localization is unavailable.");
         project.insert_or_assign("localization", Json::parse(localization.effective_json));
+        const auto& model = project.at("localization");
+        const auto& locales = model.at("locales");
+        result.locale =
+            locale.empty() ? member_string(model, "defaultLocale") : std::string(locale);
+        if (!locales.contains(result.locale))
+            throw std::runtime_error("Unknown focused locale: " + result.locale);
+        // Localization mappings are Project fields, not edges outgoing from
+        // a base Asset record. Select the realization along the declared
+        // parent chain, stopping on an explicit useSource, exactly as the
+        // runtime asset resolver does. Do not follow a variant's own mapping
+        // unless that variant is independently referenced by the Stage.
+        const auto base_owners = result.owners;
+        for (const auto& owner : base_owners) {
+            if (!owner.starts_with("assets/"))
+                continue;
+            const auto base_id = owner.substr(7);
+            const auto& mappings = model.at("assets");
+            std::set<std::string> visited;
+            auto current = result.locale;
+            while (!current.empty() && visited.insert(current).second) {
+                if (mappings.contains(current) && mappings.at(current).contains(base_id)) {
+                    const auto& target = mappings.at(current).at(base_id);
+                    if (!target.contains("useSource")) {
+                        const auto variant = member_string(target.at("asset").at("$ref"), "id");
+                        const auto variant_owner = "assets/" + variant;
+                        if (variant.empty() ||
+                            !graph.nodes.contains(record_key("assets", variant).to_string()))
+                            throw std::runtime_error("Missing focused localized Asset: " + variant);
+                        result.localized_assets.emplace(base_id, variant);
+                        result.owners.insert(variant_owner);
+                    }
+                    break;
+                }
+                if (current == member_string(model, "sourceLocale") || !locales.contains(current))
+                    break;
+                current = member_string(locales.at(current), "parentLocale");
+            }
+        }
+        // Font stacks are locale-owned presentation roots, including their
+        // parent chain (normal fallback still includes Project text settings).
+        std::set<std::string> font_locales;
+        auto font_locale = result.locale;
+        while (!font_locale.empty() && locales.contains(font_locale) &&
+               font_locales.insert(font_locale).second) {
+            const auto& definition = locales.at(font_locale);
+            if (definition.contains("fontStack") && definition.at("fontStack").is_array())
+                for (const auto& font : definition.at("fontStack").array_range()) {
+                    const auto font_id = member_string(font.at("$ref"), "id");
+                    if (font_id.empty() ||
+                        !graph.nodes.contains(record_key("assets", font_id).to_string()))
+                        throw std::runtime_error("Missing focused locale font: " + font_id);
+                    result.owners.insert("assets/" + font_id);
+                }
+            font_locale = member_string(definition, "parentLocale");
+        }
         const auto pin_record = [&](const std::string& owner) -> RoomSessionSnapshot {
             if (deleted_records_.contains(owner))
                 throw std::runtime_error("Focused dependency was deleted: " + owner);

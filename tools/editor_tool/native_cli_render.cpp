@@ -1,6 +1,7 @@
 #include "native_cli_render.hpp"
 #include "native_cli_paths.hpp"
 #include "native_focused_preview_preparation.hpp"
+#include "native_runtime_media.hpp"
 
 #include <noveltea/core/player_bootstrap.hpp>
 #include <nlohmann/json.hpp>
@@ -190,6 +191,7 @@ struct Fd {
 
 struct PrivateRoot {
     fs::path path;
+    fs::path media_work;
     PrivateRoot()
     {
         auto pattern = (fs::temp_directory_path() / "noveltea-render-XXXXXX").string();
@@ -200,6 +202,19 @@ struct PrivateRoot {
     ~PrivateRoot()
     {
         std::error_code ignored;
+        if (!media_work.empty()) {
+            // The job directory name binds the randomly created private
+            // root. Never follow a Project cache ancestor replaced by a link.
+            bool safe = true;
+            for (auto parent = media_work.parent_path();
+                 !parent.empty() && parent != parent.root_path(); parent = parent.parent_path())
+                if (fs::is_symlink(fs::symlink_status(parent, ignored))) {
+                    safe = false;
+                    break;
+                }
+            if (safe)
+                fs::remove_all(media_work, ignored);
+        }
         fs::remove_all(path, ignored);
     }
 };
@@ -635,15 +650,17 @@ Json prepare_request(const Options& options, const fs::path& root, const fs::pat
             result["exitCode"] = 3;
             result["diagnostics"].push_back(diagnostic("render.workspace", error));
         } else {
-            auto snapshot = session->prepare_focused_working(session->working_revision(), "stage",
-                                                             options.stage.id);
+            auto snapshot = session->prepare_focused_working(
+                session->working_revision(), "stage", options.stage.id, options.stage.locale);
             if (!snapshot.accepted) {
                 result["diagnostics"].push_back(diagnostic("render.admission", snapshot.error));
             } else {
                 auto prepared = prepare_focused_stage(snapshot, root, staging, options.stage);
                 result["exitCode"] = prepared.exit_code;
                 for (const auto& item : prepared.diagnostics)
-                    result["diagnostics"].push_back(diagnostic(item.code, item.message));
+                    result["diagnostics"].push_back(diagnostic(
+                        item.code, item.message,
+                        item.severity == core::ErrorSeverity::Warning ? "warning" : "error"));
                 if (prepared.prepared) {
                     const auto& value = *prepared.prepared;
                     result["proof"] = source_proof(snapshot);
@@ -682,7 +699,7 @@ void reprove(const Options& options, const fs::path& root, const fs::path& stagi
         if (!session)
             return 1;
         auto snapshot = session->prepare_focused_working(session->working_revision(), "stage",
-                                                         options.stage.id);
+                                                         options.stage.id, options.stage.locale);
         if (!snapshot.accepted || source_proof(snapshot) != proof ||
             !verify_focused_source_revisions(snapshot, root))
             return 1;
@@ -820,6 +837,10 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
                        {"timeoutMs", options->timeout_ms}};
         } else {
             root = fs::canonical(project_root);
+            const auto media_work = focused_media_work_directory(root, staging.path);
+            if (fs::exists(fs::symlink_status(media_work)))
+                fail(6, "render.private_root", "Focused media work directory already exists.");
+            staging.media_work = media_work;
             destination.emplace(options->output);
             destination->reject_sources(root, Json::object());
             auto preparation = prepare_request(*options, root, staging.path, deadline);
@@ -830,6 +851,7 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
             }
             request = std::move(preparation.at("request"));
             proof = std::move(preparation.at("proof"));
+            envelope["diagnostics"] = std::move(preparation.at("diagnostics"));
             destination->reject_sources(root, proof.at("sourceRevisions"));
         }
         const auto response =

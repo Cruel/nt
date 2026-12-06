@@ -431,11 +431,15 @@ public:
         std::map<std::string, std::string> source_revisions;
         std::map<std::string, std::string> text_overlays;
         std::map<std::string, std::string> shader_overlays;
+        std::string locale;
+        // The authored identity remains the resource identity. Only its
+        // selected physical realization changes for this detached snapshot.
+        std::map<std::string, std::string> localized_assets;
         std::vector<Diagnostic> diagnostics;
     };
     FocusedWorkingPreparation prepare_focused_working(std::uint64_t expected_revision,
-                                                      std::string_view subject,
-                                                      std::string_view id);
+                                                      std::string_view subject, std::string_view id,
+                                                      std::string_view locale = {});
     RoomSessionResult publish_material_compiler_result(std::uint64_t revision,
                                                        std::string_view material_id,
                                                        std::string_view native_tool_result_json);

@@ -4,6 +4,7 @@
 #include "native_authoring_resources.hpp"
 #include "native_authoring_shared.hpp"
 #include "native_runtime_materials.hpp"
+#include "native_runtime_media.hpp"
 #include "native_runtime_physical.hpp"
 #include "source_authority.hpp"
 
@@ -234,6 +235,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                 : options.locale;
         if (!localization.at("locales").contains(locale))
             throw Failure(4, "Unknown focused locale: " + locale);
+        if (snapshot.locale != locale)
+            throw Failure(4, "Focused source snapshot was admitted for another locale.");
 
         for (const auto& [path, revision] : snapshot.source_revisions) {
             check_cancelled(cancelled);
@@ -343,8 +346,6 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         for (const auto& asset : typed_catalog.value().assets) {
             const auto& id = asset.id;
             const auto& path = asset.path;
-            if (!asset.localized.empty())
-                throw Failure(4, "Focused localized Asset realization is not yet supported.");
             asset_paths.emplace(id.text(), path);
             kinds.emplace(id, asset.kind);
             if (asset.kind == core::compiled::AssetKind::Image) {
@@ -502,29 +503,39 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         auto catalog =
             core::compiled_feature_resources(typed_catalog.value().assets, typed.value().animations,
                                              typed_catalog.value().layouts, {});
+        // Preserve the authored Asset identity and logical path (including
+        // RML/CSS literal references), but read the selected locale's pinned
+        // physical bytes and image sampling policy.
+        auto media_project = project;
         for (const auto& asset : resources.at("assets")) {
             check_cancelled(cancelled);
             const auto id = checked_id<core::AssetId>(asset.at("id").get<std::string>());
             const auto kind = kinds.at(id);
             const auto path = asset.at("path").get<std::string>();
-            if (!staging.revisions.contains(path))
+            const auto selected = snapshot.localized_assets.find(id.text());
+            const auto selected_id =
+                selected == snapshot.localized_assets.end() ? id.text() : selected->second;
+            const auto& physical_asset = project.at("assets").at(selected_id).at("data");
+            const auto physical_path = physical_asset.at("source").at("path").get<std::string>();
+            if (physical_asset.at("kind") != asset.at("kind") ||
+                !staging.revisions.contains(physical_path))
                 throw Failure(4, "Unpinned focused Asset: " + id.text());
+            if (kind == core::compiled::AssetKind::Video) {
+                media_project["assets"][id.text()]["data"]["source"] = physical_asset.at("source");
+                continue;
+            }
             Json entry{{"resourceId", "asset:" + id.text()},
                        {"sourceKind", "authoring-asset"},
                        {"assetId", id.text()},
                        {"kind", asset.at("kind")}};
             if (kind == core::compiled::AssetKind::Image) {
-                entry["sampling"] = asset.at("sampling");
+                entry["sampling"] = physical_asset.value("sampling", "linear");
                 entry["retainAlphaCoverage"] = true;
             }
-            const auto bytes =
-                read_bounded(checked_path(staging.sources, path), Limits{}.max_resource_bytes, 4);
+            const auto bytes = read_bounded(checked_path(staging.sources, physical_path),
+                                            Limits{}.max_resource_bytes, 4);
             staging.stage_resource(path, bytes, std::move(entry));
         }
-        for (const auto& animation : typed.value().animations)
-            for (const auto& motion : animation.motions)
-                if (motion.video)
-                    throw Failure(4, "Focused video Animation preparation is not yet supported.");
         for (const auto& [id, material] : materials.at("materials").items()) {
             auto& dependencies = catalog[checked_id<core::MaterialId>(id)];
             for (const auto& [_, texture] : material.at("textures").items()) {
@@ -545,6 +556,88 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         const auto closure = graph.value().runtime_demand(roots);
         if (!closure)
             throw Failure(4, diagnostic_message(closure.error()));
+
+        // The authored graph is validated before its video motions are
+        // projected onto the existing focused preview's private stream
+        // transport. This is the same encoded VP9/alpha representation
+        // consumed by package playback and the editor presenter.
+        Json media{
+            {"fileEntries", Json::array()},
+            {"packageOptions", {{"fileEntries", Json::array()}, {"textEntries", Json::array()}}},
+            {"manifestPreview", {{"entryCount", 0}, {"assetCount", 0}}},
+            {"diagnostics", Json::array()}};
+        try {
+            prepare_native_runtime_media(media, media_project, staging.revisions, staging.sources,
+                                         cancelled, root);
+        } catch (const std::exception& error) {
+            throw Failure(6, error.what());
+        }
+        for (const auto& item : media.at("diagnostics")) {
+            core::Diagnostic warning{item.at("code").get<std::string>(),
+                                     item.at("message").get<std::string>()};
+            warning.severity = core::ErrorSeverity::Warning;
+            result.diagnostics.push_back(std::move(warning));
+        }
+        for (const auto& manifest : media.at("packageOptions").at("textEntries")) {
+            const auto prepared = Json::parse(manifest.at("text").get<std::string>());
+            for (const auto& motion : prepared.at("motions")) {
+                const auto animation_id = motion.at("animationId").get<std::string>();
+                const auto motion_id = motion.at("motionId").get<std::string>();
+                const auto key = motion.at("contentHash").get<std::string>();
+                const auto prefix = "prepared-video-" + key.substr(0, 16);
+                const auto stream_id = prefix + "-stream";
+                const auto& video = motion.at("browserVideo");
+                const auto stage_media = [&](const Json& entry, const std::string& id,
+                                             const std::string& kind) {
+                    const auto found =
+                        std::ranges::find_if(media.at("fileEntries"), [&](const auto& file) {
+                            return file.at("packagePath") == entry.at("path");
+                        });
+                    if (found == media.at("fileEntries").end())
+                        throw Failure(6, "Prepared media file entry is missing.");
+                    const auto path = fs::path(found->at("source").template get<std::string>());
+                    const auto relative = path.lexically_relative(root);
+                    if (relative.empty() || *relative.begin() == "..")
+                        throw Failure(6, "Prepared media cache escaped the Project root.");
+                    const auto bytes = read_bounded(checked_path(root, relative.generic_string()),
+                                                    Limits{}.max_resource_bytes, 6);
+                    if (digest(bytes) != found->at("expectedSha256"))
+                        throw Failure(6, "Prepared media cache digest mismatch.");
+                    staging.stage_resource(relative.generic_string(), bytes,
+                                           {{"resourceId", "asset:" + id},
+                                            {"sourceKind", "prepared-media"},
+                                            {"assetId", id},
+                                            {"kind", kind},
+                                            {"sampling", "linear"},
+                                            {"width", video.at("width")},
+                                            {"height", video.at("height")}});
+                };
+                stage_media(video, stream_id, "video");
+                if (motion.contains("alphaWebp"))
+                    stage_media(motion.at("alphaWebp"), prefix + "-alpha", "video-alpha");
+                auto animation = std::ranges::find_if(data.at("animations"), [&](const auto& item) {
+                    return item.at("id") == animation_id;
+                });
+                if (animation == data.at("animations").end())
+                    throw Failure(70, "Prepared Animation is absent from the typed document.");
+                auto& motions = animation->at("motions");
+                auto target = std::ranges::find_if(
+                    motions, [&](const auto& item) { return item.at("id") == motion_id; });
+                if (target == motions.end() || target->at("kind") != "video")
+                    throw Failure(70, "Prepared video motion does not match authored motion.");
+                Json frames = Json::array();
+                for (const auto& frame : motion.at("frames"))
+                    frames.push_back({{"image", {{"kind", "asset"}, {"id", stream_id}}},
+                                      {"durationMs", frame.at("durationMs")}});
+                target->erase("video");
+                target->erase("sourceRange");
+                (*target)["kind"] = "sprite-sequence";
+                (*target)["frames"] = std::move(frames);
+            }
+        }
+        auto projected = core::editor::decode_editor_stage_preview_document_text(data.dump());
+        if (!projected)
+            throw Failure(4, diagnostic_message(projected.error()));
 
         const auto resource_revision = digest(staging.manifest.dump());
         const auto document_revision = digest(Json{

@@ -16,6 +16,7 @@ runtime-user-settings	1	development	engine	engine/src/core/runtime_user_settings
 cli-json-protocol	1	development	editor	tools/editor_tool/native_cli.cpp,tools/editor_tool/native_cli_render.cpp	tools/editor_tool/native_cli.cpp,scripts/development-snapshot.mjs,tests/native_cli/focused_render.py
 engine-render-request	1	development	editor+engine	tools/editor_tool/native_cli_render.cpp	tools/editor_tool/engine_worker_render.cpp,tests/native_cli/focused_render.py
 engine-render-response	1	development	editor+engine	tools/editor_tool/engine_worker_render.cpp	tools/editor_tool/native_cli_render.cpp,tests/native_cli/focused_render.py
+prepared-media-cache	1	development	editor	tools/project_authoring/native_runtime_media.cpp	tools/project_authoring/native_runtime_media.cpp
 daemon-protocol	1	development	editor	tools/editor_tool/tooling_daemon_broker.cpp	tools/editor_tool/native_cli_daemon.cpp,tools/editor_tool/tooling_daemon_broker.cpp
 benchmark-run-config	1	development	build	apps/benchmark/benchmark_report.cpp	apps/benchmark/benchmark_report.cpp,apps/benchmark/main.cpp
 benchmark-result	1	development	build	apps/benchmark/benchmark_report.cpp	apps/benchmark/benchmark_report_tests.cpp

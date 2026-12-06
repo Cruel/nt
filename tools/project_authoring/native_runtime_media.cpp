@@ -13,6 +13,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iterator>
+#include <optional>
 #include <regex>
 #include <span>
 #include <sstream>
@@ -481,8 +482,113 @@ struct ColorConversion {
     return Json::parse(response.begin(), response.begin() + static_cast<std::ptrdiff_t>(size));
 }
 
+// One projection for both freshly transcoded and verified cached media.
+[[nodiscard]] Json append_prepared_video(const Json& request, const std::string& key,
+                                         const fs::path& destination, const Json& metadata,
+                                         Json& artifact)
+{
+    const auto animation = request.at("animationId").get<std::string>();
+    const auto motion = request.at("motionId").get<std::string>();
+    const auto& canvas = request.at("canvas");
+    const auto package_path = "assets/.prepared-media/" + segment(animation) + "/" +
+                              segment(motion) + "/" + key.substr(0, 16) + "/opaque.webm";
+    const auto append_file = [&](const std::string& filename, const std::string& path,
+                                 const std::string& suffix, const Json& hash) {
+        Json entry{{"source", (destination / filename).generic_string()},
+                   {"packagePath", path},
+                   {"storage", "stored"},
+                   {"expectedSha256", hash}};
+        artifact["packageOptions"]["fileEntries"].push_back(entry);
+        entry["assetId"] = "prepared-media:" + animation + ":" + motion + ":" + suffix;
+        entry["kind"] = "prepared-media";
+        artifact["fileEntries"].push_back(std::move(entry));
+    };
+    const auto append_warning = [&](std::string code, std::string message) {
+        const auto owner = "/animations/" + animation;
+        artifact["diagnostics"].push_back(
+            {{"code", std::move(code)},
+             {"severity", "warning"},
+             {"path", owner + "/data/motions"},
+             {"message", std::move(message)},
+             {"category", "Animations"},
+             {"boundaries", Json::array({"authoring", "runtime-package"})},
+             {"ownerPaths", Json::array({owner})}});
+    };
+    if (metadata.at("reducedPrecision") == true)
+        append_warning("animation.video.color-precision-reduced",
+                       "Video motion '" + motion +
+                           "' uses HDR or high-bit-depth color. Runtime preparation converts it to "
+                           "SDR/8-bit BT.709.");
+    if (metadata.at("audioIgnored") == true)
+        append_warning("animation.video.audio-ignored",
+                       "Video motion '" + motion +
+                           "' contains audio. Generic Animation is visual-only; embedded audio is "
+                           "ignored and removed from the prepared runtime representation.");
+    append_file("opaque.webm", package_path, "browser", metadata.at("videoSha256"));
+    Json result{
+        {"animationId", animation},
+        {"motionId", motion},
+        {"representation", "opaque-vp9-webm"},
+        {"contentHash", key},
+        {"browserVideo",
+         {{"path", package_path}, {"width", canvas.at("width")}, {"height", canvas.at("height")}}},
+        {"frames", metadata.at("frames")}};
+    if (!metadata.at("alphaSha256").is_null()) {
+        const auto alpha_path = package_path.substr(0, package_path.size() - 11) + "alpha.webp";
+        result["alphaWebp"] = {{"path", alpha_path}};
+        append_file("alpha.webp", alpha_path, "alpha", metadata.at("alphaSha256"));
+    }
+    return result;
+}
+
+[[nodiscard]] std::optional<Json> verified_video_cache(const fs::path& destination,
+                                                       const std::string& key)
+{
+    try {
+        const auto metadata_path = destination / "focused-cache.json";
+        if (fs::is_symlink(fs::symlink_status(destination)) ||
+            fs::is_symlink(fs::symlink_status(metadata_path)) ||
+            !fs::is_regular_file(metadata_path))
+            return std::nullopt;
+        auto metadata = Json::parse(read(metadata_path, 4ull * 1024 * 1024));
+        if (!metadata.is_object() || metadata.size() != 8 ||
+            metadata.at("schema") != "noveltea.private.prepared-media-cache" ||
+            metadata.at("version") != 1 || metadata.at("contentHash") != key ||
+            !metadata.at("reducedPrecision").is_boolean() ||
+            !metadata.at("audioIgnored").is_boolean())
+            return std::nullopt;
+        const auto& frames = metadata.at("frames");
+        if (!frames.is_array() || frames.empty() || frames.size() > 65536)
+            return std::nullopt;
+        std::uint64_t total = 0;
+        for (const auto& frame : frames) {
+            if (!frame.is_object() || frame.size() != 1 ||
+                !frame.at("durationMs").is_number_unsigned())
+                return std::nullopt;
+            const auto duration = frame.at("durationMs").get<std::uint64_t>();
+            if (duration == 0 || duration > 86'400'000 || total > 86'400'000 - duration)
+                return std::nullopt;
+            total += duration;
+        }
+        const auto matches = [&](const char* name, const Json& hash) {
+            const auto path = destination / name;
+            return hash.is_string() && !fs::is_symlink(fs::symlink_status(path)) &&
+                   fs::is_regular_file(path) &&
+                   "sha256:" + digest(read(path, 128ull * 1024 * 1024)) == hash;
+        };
+        if (!matches("opaque.webm", metadata.at("videoSha256")) ||
+            (!metadata.at("alphaSha256").is_null() &&
+             !matches("alpha.webp", metadata.at("alphaSha256"))))
+            return std::nullopt;
+        return metadata;
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
 [[nodiscard]] Json prepare_video(const Json& request, const Json& revisions, const fs::path& root,
-                                 Json& artifact, const std::function<bool()>& cancelled)
+                                 Json& artifact, const std::function<bool()>& cancelled,
+                                 const fs::path& cache_root, const fs::path& work_root)
 {
     const auto relative = request.at("sourcePath").get<std::string>();
     if (!revisions.contains(relative))
@@ -517,24 +623,29 @@ struct ColorConversion {
                                     {"representationVersion", 5},
                                     {"toolRelease", "ffmpeg-r3"}};
     const auto key = digest(source + std::string(1, '\0') + key_data.dump());
-    const auto parent = root / ".noveltea/build/prepared-media";
-    for (const auto& candidate : {root / ".noveltea", root / ".noveltea/build", parent}) {
+    const auto& cache = cache_root.empty() ? root : cache_root;
+    const auto parent = cache / ".noveltea/build/prepared-media";
+    for (const auto& candidate : {cache / ".noveltea", cache / ".noveltea/build", parent}) {
         std::error_code error;
         if (fs::is_symlink(fs::symlink_status(candidate, error)))
             throw VideoError("Prepared media staging directory traverses a symlink.");
     }
     fs::create_directories(parent);
+    const auto destination = parent / key;
+    if (!cache_root.empty()) {
+        if (const auto cached = verified_video_cache(destination, key))
+            return append_prepared_video(request, key, destination, *cached, artifact);
+    }
     fs::path stage;
     const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
     bool created = false;
     for (int attempt = 0; attempt < 32 && !created; ++attempt) {
-        stage =
-            parent / (key + ".partial-" + std::to_string(nonce) + "-" + std::to_string(attempt));
+        stage = (work_root.empty() ? parent : work_root) /
+                (key + ".partial-" + std::to_string(nonce) + "-" + std::to_string(attempt));
         created = fs::create_directory(stage);
     }
     if (!created)
         throw VideoError("Unable to reserve an isolated prepared media staging directory.");
-    const auto destination = parent / key;
     struct Cleanup {
         fs::path path;
         ~Cleanup()
@@ -752,6 +863,16 @@ struct ColorConversion {
         throw VideoError("Video source changed while preparing media.");
     const auto alpha_digest =
         encoded_alpha ? "sha256:" + digest(read(stage_alpha, 128ull * 1024 * 1024)) : std::string{};
+    const Json metadata{{"schema", "noveltea.private.prepared-media-cache"},
+                        {"version", 1},
+                        {"contentHash", key},
+                        {"frames", std::move(frames)},
+                        {"videoSha256", "sha256:" + digest(browser_bytes)},
+                        {"alphaSha256", encoded_alpha ? Json(alpha_digest) : Json(nullptr)},
+                        {"reducedPrecision", color.reduced_precision},
+                        {"audioIgnored", probe.stderr_text.find(" Audio:") != std::string::npos}};
+    if (!cache_root.empty())
+        write(stage / "focused-cache.json", metadata.dump());
     const auto existing_status = fs::symlink_status(destination);
     if (fs::exists(existing_status) &&
         (fs::is_symlink(existing_status) || !fs::is_directory(existing_status)))
@@ -789,86 +910,55 @@ struct ColorConversion {
             std::error_code ignored;
             fs::remove_all(displaced, ignored);
         }
+    } else if (!cache_root.empty()) {
+        fs::rename(stage / "focused-cache.json", destination / "focused-cache.json");
     }
-    const auto package_path = "assets/.prepared-media/" +
-                              segment(request.at("animationId").get<std::string>()) + "/" +
-                              segment(request.at("motionId").get<std::string>()) + "/" +
-                              key.substr(0, 16) + "/opaque.webm";
-    artifact["fileEntries"].push_back(
-        {{"source", (destination / "opaque.webm").generic_string()},
-         {"packagePath", package_path},
-         {"storage", "stored"},
-         {"assetId", "prepared-media:" + request.at("animationId").get<std::string>() + ":" +
-                         request.at("motionId").get<std::string>() + ":browser"},
-         {"kind", "prepared-media"},
-         {"expectedSha256", "sha256:" + digest(browser_bytes)}});
-    artifact["packageOptions"]["fileEntries"].push_back(
-        {{"source", (destination / "opaque.webm").generic_string()},
-         {"packagePath", package_path},
-         {"storage", "stored"},
-         {"expectedSha256", "sha256:" + digest(browser_bytes)}});
-    const auto append_warning = [&](std::string code, std::string message) {
-        const auto path =
-            "/animations/" + request.at("animationId").get<std::string>() + "/data/motions";
-        artifact["diagnostics"].push_back(
-            {{"code", std::move(code)},
-             {"severity", "warning"},
-             {"path", path},
-             {"message", std::move(message)},
-             {"category", "Animations"},
-             {"boundaries", Json::array({"authoring", "runtime-package"})},
-             {"ownerPaths",
-              Json::array({"/animations/" + request.at("animationId").get<std::string>()})}});
-    };
-    if (color.reduced_precision)
-        append_warning("animation.video.color-precision-reduced",
-                       "Video motion '" + request.at("motionId").get<std::string>() +
-                           "' uses HDR or high-bit-depth color. Runtime preparation converts it to "
-                           "SDR/8-bit BT.709.");
-    if (probe.stderr_text.find(" Audio:") != std::string::npos)
-        append_warning("animation.video.audio-ignored",
-                       "Video motion '" + request.at("motionId").get<std::string>() +
-                           "' contains audio. Generic Animation is visual-only; embedded audio is "
-                           "ignored and removed from the prepared runtime representation.");
-    Json result{{"animationId", request.at("animationId")},
-                {"motionId", request.at("motionId")},
-                {"representation", "opaque-vp9-webm"},
-                {"contentHash", key},
-                {"browserVideo", {{"path", package_path}, {"width", width}, {"height", height}}},
-                {"frames", std::move(frames)}};
-    if (encoded_alpha) {
-        const auto alpha_path = package_path.substr(0, package_path.size() - 11) + "alpha.webp";
-        result["alphaWebp"] = {{"path", alpha_path}};
-        artifact["fileEntries"].push_back(
-            {{"source", (destination / "alpha.webp").generic_string()},
-             {"packagePath", alpha_path},
-             {"storage", "stored"},
-             {"assetId", "prepared-media:" + request.at("animationId").get<std::string>() + ":" +
-                             request.at("motionId").get<std::string>() + ":alpha"},
-             {"kind", "prepared-media"},
-             {"expectedSha256", alpha_digest}});
-        artifact["packageOptions"]["fileEntries"].push_back(
-            {{"source", (destination / "alpha.webp").generic_string()},
-             {"packagePath", alpha_path},
-             {"storage", "stored"},
-             {"expectedSha256", alpha_digest}});
-    }
-    return result;
+    return append_prepared_video(request, key, destination, metadata, artifact);
 }
 
 } // namespace
 
+fs::path focused_media_work_directory(const fs::path& cache_root, const fs::path& private_root)
+{
+    return cache_root / ".noveltea/build/prepared-media" /
+           (".focused-" + digest(private_root.generic_string()));
+}
+
 void prepare_native_runtime_media(Json& artifact, const Json& project, const Json& revisions,
-                                  const fs::path& root, const std::function<bool()>& cancelled)
+                                  const fs::path& root, const std::function<bool()>& cancelled,
+                                  const fs::path& cache_root)
 {
     Json manifest{
         {"schema", "noveltea.private.prepared-media"}, {"version", 1}, {"motions", Json::array()}};
+    struct WorkDirectory {
+        fs::path path;
+        ~WorkDirectory()
+        {
+            if (!path.empty()) {
+                std::error_code ignored;
+                fs::remove_all(path, ignored);
+            }
+        }
+    } work;
     const auto animations = project.value("animations", Json::object());
     for (const auto& [id, record] : animations.items()) {
         const auto& data = record.at("data");
         for (const auto& motion : data.at("motions")) {
             if (motion.value("kind", "") != "video")
                 continue;
+            if (!cache_root.empty() && work.path.empty()) {
+                const auto candidate = focused_media_work_directory(cache_root, root.parent_path());
+                for (const auto& parent : {cache_root / ".noveltea", cache_root / ".noveltea/build",
+                                           candidate.parent_path()}) {
+                    if (fs::is_symlink(fs::symlink_status(parent)))
+                        throw VideoError("Prepared media work directory traverses a symlink.");
+                }
+                fs::create_directories(candidate.parent_path());
+                if (!fs::create_directory(candidate))
+                    throw VideoError("Cannot reserve focused media work directory.");
+                work.path = candidate;
+                fs::permissions(work.path, fs::perms::owner_all, fs::perm_options::replace);
+            }
             const auto asset_id = motion.at("video").at("$ref").at("id").get<std::string>();
             const auto& asset = project.at("assets").at(asset_id).at("data");
             if (asset.value("kind", "") != "video")
@@ -882,8 +972,8 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                 if (motion.contains(optional))
                     request[optional] = motion.at(optional);
             try {
-                manifest["motions"].push_back(
-                    prepare_video(request, revisions, root, artifact, cancelled));
+                manifest["motions"].push_back(prepare_video(request, revisions, root, artifact,
+                                                            cancelled, cache_root, work.path));
             } catch (const std::exception& error) {
                 throw VideoError("Cannot prepare Animation '" + id + "' motion '" +
                                  motion.at("id").get<std::string>() + "': " + error.what());
