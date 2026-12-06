@@ -894,9 +894,16 @@ async function main() {
       await settle();
       await orbit(15);
       await settle();
+      const previous = await capture();
       await orbit(-7.5);
-      await delay(55);
-      const immediate = await capture();
+      // Wait for a compositor frame reflecting the second orbit, rather
+      // than assuming a fixed 55 ms delay fences native rendering at 2x.
+      let immediate = await capture();
+      for (let i = 0; i < 50 && immediate.bytes.equals(previous.bytes); i++) {
+        await delay(20);
+        immediate = await capture();
+      }
+      assert.ok(!immediate.bytes.equals(previous.bytes), 'second camera orbit renders');
       await delay(350);
       const steady = await capture();
       assert.equal(
@@ -2036,11 +2043,35 @@ async function main() {
     return;
   }
   // Capture compositor output (not WebGL's non-preserved drawing buffer).
-  // Canvas uses cyan, World3D uses orange. Fixture meshes are neutral.
+  // Both viewport profiles use orange; the classifier also accepts the
+  // historic cyan witnesses. Fixture geometry is neutral. The rejected
+  // document witness intentionally displays an HTML error banner; exclude
+  // only its occupied rectangle, not any portion of the rendered gizmo.
   const selectionPixels = async () => {
-    const bitmap = (await win.webContents.capturePage()).toBitmap();
+    const banner = await evaluate(`(() => {
+      const frame = document.querySelector('iframe');
+      const status = frame.contentDocument.getElementById('status');
+      if (!status || getComputedStyle(status).display === 'none') return null;
+      const r = status.getBoundingClientRect(), f = frame.getBoundingClientRect();
+      return [r.left + f.left, r.top + f.top, r.right + f.left, r.bottom + f.top];
+    })()`);
+    const image = await win.webContents.capturePage();
+    const bitmap = image.toBitmap();
+    const { width, height } = image.getSize();
+    const scaleX = width / 960,
+      scaleY = height / 540;
     let count = 0;
     for (let i = 0; i < bitmap.length; i += 4) {
+      const x = (i / 4) % width,
+        y = Math.floor(i / 4 / width);
+      if (
+        banner &&
+        x >= banner[0] * scaleX &&
+        x < banner[2] * scaleX &&
+        y >= banner[1] * scaleY &&
+        y < banner[3] * scaleY
+      )
+        continue;
       const b = bitmap[i],
         g = bitmap[i + 1],
         r = bitmap[i + 2];
@@ -2119,7 +2150,11 @@ async function main() {
       },
     });
     const world = space === 'world-3d';
+    // A publication acknowledgement does not fence the Electron compositor.
+    // Establish the authored baseline after it has actually rendered.
+    await new Promise((resolve) => setTimeout(resolve, 350));
     const baselineCyan = await selectionPixels();
+    console.log(JSON.stringify({ space, phase: 'authored-baseline', baselineCyan }));
     const baselineGizmo = world ? await gizmoPixels() : 0;
     const config = {
       configurationId: space,
@@ -2978,6 +3013,14 @@ async function main() {
       type: 'set-stage-viewport-edit',
       configuration: { ...config, nodePath: [], selectionPath: [] },
     });
+    // Re-entering Edit now intentionally restores the retained workspace
+    // camera. These next witness points are defined in the authored view.
+    await send({ type: 'reset-stage-workspace-camera' });
+    await waitForPixels(
+      (count) => Math.abs(count - authoredRed) < 50,
+      'reference B reset restores authored camera',
+      redPixels,
+    );
     const point = [0.5 - 1 / (2 * 6 * Math.tan((25 * Math.PI) / 180) * (16 / 9)), 0.5];
     const hostInput = (kind, extra) =>
       evaluate(

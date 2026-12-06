@@ -572,3 +572,76 @@ semicircles, and unsafe axes are non-interactive), and cancel an active left-but
 transform/resize/pivot/marquee via RMB in both button-release orders.
 Idle RMB Fly must remain available. The previous #695 certification applies
 to its recorded revision, not automatically to these new production changes.
+
+### Final visual-pass automated recertification
+
+Production revision `a8c265fb509f8a66d58b49867a2f3da4634e5d26`:
+independent viewport style profiles, fixed-size weak-perspective gizmos,
+scene-projected constrained translation, persistent workspace cameras and
+Twink SmoothDamp wheel zoom. The certification follow-up changes only test
+witnesses and this ledger, not production behavior. Raw logs are under
+`build/reports/spatial-695-visual-final/` on the dev-nt host.
+
+- Fresh editor-enabled Linux Debug build in `build/issue-695-visual-linux`:
+  presentation suite 220 cases / 62,061 assertions; native bgfx readback
+  verifier passed under Xvfb. Linux and Web C++ policy and pinned clang-format
+  checks passed (805 files). The first native configuration omitted the player
+  target required by the dependency policy; reconfiguring with the target
+  enabled resolved this without bypassing the policy.
+- Optimized Web preview WASM SHA-256:
+  `d241e8456fc550be46674d1226200b372e68385c68ed1a8b0da5c583cfb6c017`.
+  Actual Electron/WebGL2 pixel suites at 1x and 2x passed, including 1,282
+  and 5,162 ring opacity samples respectively with zero incorrect blends,
+  exact centered Canvas and exterior World outline widths, eight readable
+  resize markers, stable geometry, camera retention and zero changed pixels
+  after paired-pivot Preview clearance. The 100-degree perspective witness
+  measured colored arc reaches of 94.365 and 94.034 logical pixels inside
+  the fixed 102-pixel view ring.
+- Stage/Composition/reference-B delta and host-hover certification passed.
+  Native delta p95 Canvas/World 0.195/0.255 ms (budget 5 ms); active gesture
+  sampling p95 0.005/0.005 ms (budget 1 ms). 360 events coalesced to 120 hover
+  samples, zero main-process IPC. Reference-B exported again; monitor hover
+  changed 824 pixels. The existing transparent stacked-output ownership
+  limitation remains assigned to #684.
+- Dedicated wheel and translation witnesses from the same production code
+  passed (logs `viewport-smooth-zoom/pixels.log` and
+  `viewport-translation-tracking/tracking.log`). Reversing the wheel burst
+  restored the original pixels in both spaces; perspective translation
+  tracking error was 0.000058 px (XY) and 0.000005 px (X).
+- Standalone Settings witness and actual packaged Settings/workbench witness
+  passed, including independent profiles, native style acknowledgments,
+  retained camera/selection and demo state, unchanged project files, diagnostic
+  isolation, persisted preferences and suspension/disposal. New package
+  `1.0.0-dev.a8c265fb509f-linux-x64-a8c265fb509f-20261206011700966`.
+  The standard package smoke initially timed out at an interactive desktop
+  keyring prompt; the retry with `CI=1 XDG_CURRENT_DESKTOP=none
+  DESKTOP_SESSION=none` passed all checks, including authenticated preview
+  and unauthenticated 403.
+- Full editor tests: 343 files / 2,721 tests passed, 15 files / 224 tests
+  skipped by configuration. Editor check passed again after witness changes.
+
+Witness corrections: the orthographic test's 36 px motion corresponds to
+1.2 units at a 300 px viewport and 10-unit vertical size; update snap/fine
+expectations accordingly. Sample the compact arrowhead at its current
+36 px radius. Match the current persisted size maximum (200). Exclude the
+actual DOM diagnostic banner from selection-color counts, wait for the
+second orbit's rendered frame before comparing stability, and reset the
+retained camera before using reference-B's authored-view coordinates.
+The acceptance budgets and production code are unchanged.
+
+Reuse the earlier #653 matched-host runtime counters and release-player
+symbol/shader/export isolation evidence recorded above: production changes
+since that run are editor-preview, editor UI and gated editor shader
+changes, not ordinary player rendering, authoring package export, runtime
+shader staging or player configuration. The new native readback also
+rechecks Preview isolation.
+
+**Physical disposition:** the maintainer visually approved the final
+viewport interaction refinements and requested this recertification and
+closure. This is evidence of the visual pass, not a completed platform
+matrix: no exact native Linux and WSLg physical checklist results with OS,
+backend and scaling were supplied, nor an explicit waiver of either
+environment. The dev-nt build host is WSL2; Xvfb/SwiftShader results do not
+constitute physical-display testing. All affected automated gates are now
+complete. The physical checklist remains the only outstanding #695 gate;
+do not mark it passed or close the issue on inferred platform evidence.

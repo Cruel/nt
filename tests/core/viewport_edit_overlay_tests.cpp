@@ -1858,17 +1858,17 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
     REQUIRE(overlay.update({204, 96}, 1));
     const auto moved = overlay.samples(1).at(node->occurrence).position;
     REQUIRE(moved);
-    CHECK(moved->x == Approx(1));
-    CHECK(moved->y == Approx(1));
+    CHECK(moved->x == Approx(1.2f));
+    CHECK(moved->y == Approx(1.2f));
     CHECK(moved->z == Approx(0));
     REQUIRE(
         overlay.set_snap_config(noveltea::editor_preview::ViewportSnapConfig{true, .25f, 15, .1f}));
     REQUIRE(overlay.update({210, 90}, 1));
-    CHECK(overlay.samples(1).at(node->occurrence).position->x == Approx(1.25f));
+    CHECK(overlay.samples(1).at(node->occurrence).position->x == Approx(1.5f));
     REQUIRE(overlay.update({204, 96}, 1, {.shift = true}));
     CHECK(overlay.samples(1).at(node->occurrence).position->x == Approx(0));
     REQUIRE(overlay.update({204, 96}, 1, {.shift = true, .ctrl_or_cmd = true}));
-    CHECK(overlay.samples(1).at(node->occurrence).position->x == Approx(.1f));
+    CHECK(overlay.samples(1).at(node->occurrence).position->x == Approx(.12f));
     REQUIRE(overlay.set_snap_config(std::nullopt));
     overlay.cancel();
     REQUIRE(
@@ -1906,7 +1906,7 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
     // not the desired logical handle size.
     auto compact = world_gizmo(frame, {}, identity_matrix, {}, {EditTool::Move},
                                WorldGizmoStyle{.radius = 36});
-    const auto compact_axis = pick(compact, {180, 150});
+    const auto compact_axis = pick(compact, {186, 150});
     REQUIRE(compact_axis);
     CHECK(compact_axis->axis == EditAxis::X);
     CHECK_FALSE(pick(compact, {210, 150}));

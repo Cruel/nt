@@ -458,7 +458,7 @@ try {
   await settings();
   assert.equal(
     await evaluate(`document.querySelector('input[aria-label="Gizmo size"]')?.value`),
-    '120',
+    '200',
   );
   assert.equal(
     await evaluate(`document.querySelector('input[aria-label="Handle pick tolerance"]')?.value`),
