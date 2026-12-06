@@ -163,6 +163,14 @@
         Module.ccall('noveltea_viewport_edit_clear', null, [], []);
     }
 
+    function previewModeForFocusedKind(kind) {
+      if (kind === 'room-preview') return 'room';
+      if (kind === 'stage-preview' || kind === 'composition-preview') return 'stage';
+      if (kind === 'layout-preview') return 'layout';
+      if (kind === 'shader-preview') return 'material';
+      return previewMode;
+    }
+
     function rebaseStageEditConfiguration(revision, retiredOverlayIds, disposition = 'applied') {
       const config = { ...stageEditConfiguration, revision };
       if (config.ownerKind === 'room-preview') {
@@ -3011,6 +3019,9 @@ thead, tbody, tfoot {
           send({ version: protocolVersion, type: 'command-result', requestId: completion.requestId, ok: false, error: diagnostics[0]?.message || 'Focused preview application failed.', errorCode: 'focused-preview.apply-failed' });
           return;
         }
+        // Focused preview panes apply documents directly without sending
+        // set-preview-mode, so keep previewMode aligned with the admitted kind.
+        previewMode = previewModeForFocusedKind(completion.kind);
         if (stageEditConfiguration && completion.kind === (stageEditConfiguration.ownerKind || 'stage-preview') &&
             completion.projectInstanceId === stageEditConfiguration.projectInstanceId &&
             completion.recordId === stageEditConfiguration.recordId) {

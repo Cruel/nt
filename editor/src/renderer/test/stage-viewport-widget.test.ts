@@ -7,8 +7,12 @@ function harness(previewMode = 'stage') {
   const widget = fs.readFileSync(path.resolve('../web/widget.html'), 'utf8');
   const start = widget.indexOf('let stageEditConfiguration = null;');
   const end = widget.indexOf('\n    let ', widget.indexOf('function stagePointerUp', start));
+  const appliedStart = widget.indexOf('focusedDocumentApplied(completion) {');
+  const appliedEnd = widget.indexOf('\n    };\n\n    window.addEventListener', appliedStart);
   expect(start).toBeGreaterThanOrEqual(0);
   expect(end).toBeGreaterThan(start);
+  expect(appliedStart).toBeGreaterThan(end);
+  expect(appliedEnd).toBeGreaterThan(appliedStart);
   const send = vi.fn();
   const ccall = vi.fn((name: string, ..._args: unknown[]): number | string | undefined => {
     if (name.endsWith('_begin') || name.endsWith('_configure') || name.endsWith('_camera'))
@@ -25,6 +29,10 @@ function harness(previewMode = 'stage') {
     releasePointerCapture: (id: number) => capture.delete(id),
   };
   let now = 100;
+  const focusedPendingRequests = new Map<
+    string,
+    { message: Record<string, unknown>; document: unknown }
+  >();
   const context = vm.createContext({
     send,
     Module: { ccall },
@@ -34,6 +42,10 @@ function harness(previewMode = 'stage') {
     previewActivityActive: true,
     previewActivityVisible: true,
     previewMode,
+    focusedPendingRequests,
+    focusedApplySequence: 0,
+    replaceFocusedDiagnostics: vi.fn(),
+    hideFailure: vi.fn(),
     document: { getElementById: () => canvas },
     window: {
       innerWidth: 100,
@@ -46,7 +58,10 @@ function harness(previewMode = 'stage') {
   });
   vm.runInContext(
     widget.slice(start, end) +
-      '\nthis.api = { setStageEditConfiguration, rebaseStageEditConfiguration, stagePointerDown, stagePointerMove, stagePointerUp, cancelStageDrag, stageLostPointerCapture, applyStageHostInput, releasedIds: () => [...stageReleasedIds] };',
+      '\nconst bridge = {\n      ' +
+      widget.slice(appliedStart, appliedEnd) +
+      '\n    };' +
+      '\nthis.api = { setStageEditConfiguration, rebaseStageEditConfiguration, stagePointerDown, stagePointerMove, stagePointerUp, cancelStageDrag, stageLostPointerCapture, applyStageHostInput, releasedIds: () => [...stageReleasedIds], previewMode: () => previewMode, completeFocusedDocument: (completion, message = {}) => { focusedApplySequence = completion.applySequence; focusedPendingRequests.set(completion.requestId, { message, document: {} }); bridge.focusedDocumentApplied(completion); } };',
     context,
   );
   const api = context.api as {
@@ -57,6 +72,22 @@ function harness(previewMode = 'stage') {
       disposition?: string,
     ): boolean;
     releasedIds(): string[];
+    previewMode(): string;
+    completeFocusedDocument(
+      completion: {
+        requestId: string;
+        hostGeneration: number;
+        applySequence: number;
+        projectInstanceId: string;
+        resourceStageGeneration: number;
+        kind: string;
+        recordId: string;
+        revision: string;
+        disposition: string;
+        diagnostics?: unknown[];
+      },
+      message?: Record<string, unknown>,
+    ): void;
     stagePointerDown(event: unknown): void;
     stagePointerMove(event: unknown): void;
     stagePointerUp(event: unknown): void;
@@ -97,6 +128,78 @@ function harness(previewMode = 'stage') {
 }
 
 describe('Stage viewport widget gesture transport', () => {
+  it('aligns previewMode on focused Room admission so Room Edit works from default runtime boot', () => {
+    const h = harness('runtime');
+    const revision = 'sha256:' + 'a'.repeat(64);
+    const semanticConfig = {
+      configurationId: 'room-semantic',
+      routeId: 'lease',
+      projectInstanceId: 'project',
+      recordId: 'hall',
+      revision,
+      ownerKind: 'room-preview',
+      nodePath: [],
+      tool: 'select',
+      hostInput: true,
+      roomSemantics: true,
+      roomSelection: [],
+    };
+    const mountConfig = {
+      configurationId: 'room-mounts',
+      routeId: 'lease',
+      projectInstanceId: 'project',
+      recordId: 'hall',
+      revision,
+      ownerKind: 'room-preview',
+      nodePath: [],
+      tool: 'select',
+      hostInput: true,
+    };
+    h.ccall.mockImplementation((name) =>
+      name === 'noveltea_room_viewport_gesture'
+        ? 'true'
+        : name === 'noveltea_room_viewport_pick'
+          ? 'null'
+          : 1,
+    );
+    // Before focused Room publication, the widget is still in runtime mode.
+    expect(() => h.api.setStageEditConfiguration(semanticConfig)).toThrow(
+      'Invalid read-only Room viewport configuration.',
+    );
+    // Admitting a focused room-preview document switches previewMode to 'room'
+    // without requiring a separate legacy set-preview-mode command.
+    h.api.completeFocusedDocument({
+      requestId: 'req-1',
+      hostGeneration: 1,
+      applySequence: 1,
+      projectInstanceId: 'project',
+      resourceStageGeneration: 1,
+      kind: 'room-preview',
+      recordId: 'hall',
+      revision,
+      disposition: 'applied',
+    });
+    expect(h.api.previewMode()).toBe('room');
+    expect(() => h.api.setStageEditConfiguration(semanticConfig)).not.toThrow();
+    expect(() => h.api.setStageEditConfiguration(mountConfig)).not.toThrow();
+    // Switching the pooled host to a focused stage-preview updates previewMode
+    // and tears down the prior Room edit configuration.
+    h.api.completeFocusedDocument({
+      requestId: 'req-2',
+      hostGeneration: 1,
+      applySequence: 2,
+      projectInstanceId: 'project',
+      resourceStageGeneration: 1,
+      kind: 'stage-preview',
+      recordId: 'stage-1',
+      revision,
+      disposition: 'applied',
+    });
+    expect(h.api.previewMode()).toBe('stage');
+    expect(() => h.api.setStageEditConfiguration(semanticConfig)).toThrow(
+      'Invalid read-only Room viewport configuration.',
+    );
+  });
   it('suspends Room Edit on publication, retaining only its same-lease workspace until reconfiguration', () => {
     const h = harness('room');
     const config = {

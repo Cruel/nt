@@ -420,7 +420,6 @@ async function main() {
   };
   await wait((m) => m.type === 'ready', 'ready');
   if (process.argv.includes('--room-viewport-only')) {
-    await send({ type: 'set-preview-mode', mode: 'room' });
     const seed = makeDocument('canvas-2d');
     delete seed.data.environment.profile.scalePolicy;
     const bounds = (x, y, width, height) => ({ x, y, width, height });
